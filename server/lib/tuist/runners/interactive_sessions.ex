@@ -12,6 +12,7 @@ defmodule Tuist.Runners.InteractiveSessions do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.User
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
   alias Tuist.Runners.Catalog
@@ -33,6 +34,9 @@ defmodule Tuist.Runners.InteractiveSessions do
   @vnc_relay_host_annotation "tuist.dev/vnc-relay-host"
   @vnc_relay_port_annotation "tuist.dev/vnc-relay-port"
   @vnc_relay_ready_at_annotation "tuist.dev/vnc-relay-ready-at"
+  # One port per guest from `DashboardVNCRelayPort` (infra/cluster-api-provider-tuist),
+  # below the sandbox port relay's 5910.
+  @vnc_relay_ports 5900..5909
 
   def vnc_session_id_annotation, do: @vnc_session_id_annotation
   def vnc_requested_at_annotation, do: @vnc_requested_at_annotation
@@ -491,16 +495,61 @@ defmodule Tuist.Runners.InteractiveSessions do
     annotations = get_in(pod, ["metadata", "annotations"]) || %{}
     session_id = Integer.to_string(session.id)
 
+    # tart-kubelet annotates the relay's host and port, but the host is
+    # derived from the Pod's Node (`Tuist.Environment.macos_relay_host/1`)
+    # and the port must be one the node's egress Service declares, so a
+    # compromised host cannot point the server at anything else, unless the
+    # kill switch (`FeatureFlags.macos_relay_derived_address_enabled?/1`) is on.
     with ^session_id <- annotations[@vnc_session_id_annotation],
          "ready" <- annotations[@vnc_state_annotation],
-         relay_host when is_binary(relay_host) and relay_host != "" <- annotations[@vnc_relay_host_annotation],
          relay_port_raw when is_binary(relay_port_raw) <- annotations[@vnc_relay_port_annotation],
-         {relay_port, ""} when relay_port > 0 and relay_port <= 65_535 <- Integer.parse(relay_port_raw) do
+         {relay_port, ""} <- Integer.parse(relay_port_raw),
+         {:ok, relay_host, relay_port} <-
+           vnc_relay_target(session, pod, annotations[@vnc_relay_host_annotation], relay_port) do
+      if {relay_host, relay_port} != {session.relay_host, session.relay_port} do
+        Logger.info(
+          "runners: VNC session #{session.id} of account #{session.account_id} requested by user #{session.requested_by_user_id} relays through #{relay_host}:#{relay_port}"
+        )
+      end
+
       mark_relay_ready(session, relay_host, relay_port)
     else
       _ -> {:ok, session}
     end
   end
+
+  defp vnc_relay_target(session, pod, reported_host, relay_port) do
+    derived? = FeatureFlags.macos_relay_derived_address_enabled?()
+    node_name = get_in(pod, ["spec", "nodeName"])
+    derived_host = Environment.macos_relay_host(node_name)
+    target = resolve_vnc_relay(derived?, derived_host, reported_host, relay_port)
+
+    # Polled on every refresh of the job page: warn once per target, or on
+    # every poll while the session is refused.
+    if (reported_host != derived_host or relay_port not in @vnc_relay_ports) and vnc_relay_changed?(session, target) do
+      Logger.warning(
+        "runners: node #{inspect(node_name)} reported VNC relay #{inspect(reported_host)}:#{relay_port} for session #{session.id}, " <>
+          "derived #{inspect(derived_host)} with a port in #{inspect(@vnc_relay_ports)}, " <>
+          if(target == :error, do: "refusing it", else: "dialing the #{if derived?, do: "derived", else: "reported"} one")
+      )
+    end
+
+    target
+  end
+
+  defp resolve_vnc_relay(true = _derived?, derived_host, _reported_host, relay_port)
+       when is_binary(derived_host) and relay_port in @vnc_relay_ports, do: {:ok, derived_host, relay_port}
+
+  defp resolve_vnc_relay(true = _derived?, _derived_host, _reported_host, _relay_port), do: :error
+
+  defp resolve_vnc_relay(false = _derived?, _derived_host, reported_host, relay_port)
+       when is_binary(reported_host) and reported_host != "" and relay_port in 1..65_535,
+       do: {:ok, reported_host, relay_port}
+
+  defp resolve_vnc_relay(false = _derived?, _derived_host, _reported_host, _relay_port), do: :error
+
+  defp vnc_relay_changed?(session, {:ok, host, port}), do: {host, port} != {session.relay_host, session.relay_port}
+  defp vnc_relay_changed?(_session, :error), do: true
 
   defp mark_relay_ready(session, relay_host, relay_port) do
     now = now()
@@ -617,6 +666,23 @@ defmodule Tuist.Runners.InteractiveSessions do
           {:ok, closed} -> closed
           {:error, changeset} -> Repo.rollback(changeset)
         end
+    end
+  end
+
+  @doc """
+  `:attached` while a client (a browser terminal, `tuist runner ssh` or an
+  MCP command) is connected to the session, else since when nobody has been:
+  its last client's disconnect, or its last activity when none ever connected.
+  The reconnect grace (`disconnect_grace_seconds/0`) counts from it.
+  """
+  def unattended_since(%InteractiveSession{id: id} = session) do
+    if active_connection?(id) do
+      :attached
+    else
+      InteractiveSessionConnection
+      |> where([connection], connection.interactive_session_id == ^id)
+      |> select([connection], max(connection.disconnected_at))
+      |> Repo.one() || session.last_activity_at || session.inserted_at
     end
   end
 

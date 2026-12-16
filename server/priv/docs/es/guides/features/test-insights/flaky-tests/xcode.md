@@ -10,11 +10,11 @@
 > [!IMPORTANT]
 > **Requisitos**
 >
-> - <.localized_link href="/guides/features/test-insights/xcode">Análisis de tests de Xcode</.localized_link> configurado. Tuist detecta tests inestables a partir de los eventos de análisis de tests que sube cada ejecución de tests.
+> - <.localized_link href="/guides/features/test-insights/xcode">Análisis de tests de Xcode</.localized_link> configurado. Tuist detecta tests inestables a partir de los eventos de análisis de tests subidos por cada ejecución de tests.
 
 <!-- @snippet: ./_intro -->
 
-![Página de Tests Inestables](/images/guides/features/test-insights/flaky-tests-page.png)
+![Página de tests inestables](/images/guides/features/test-insights/flaky-tests-page.png)
 
 ## Cómo funciona la detección de inestabilidad {#how-it-works}
 
@@ -52,7 +52,7 @@ Un test en cuarentena está en uno de dos modos:
 
 ### Ejecutar tests {#running-tests}
 
-`tuist xcodebuild test` es un envoltorio transparente que respeta ambos modos automáticamente. Úsalo igual que llamarías a xcodebuild:
+`tuist xcodebuild test` es un envoltorio transparente que respeta ambos modos automáticamente. Úsalo de la misma manera que llamarías a xcodebuild:
 
 ```sh
 tuist xcodebuild test -scheme MyScheme
@@ -78,17 +78,17 @@ xcodebuild test \
   $(tuist test case list --quarantined --skip-testing)
 ```
 
-Este es el comportamiento seguro por defecto fuera de `tuist xcodebuild test`: el ocultamiento de fallos para tests silenciados solo ocurre cuando pasas por ese comando, así que omitir ambos modos evita fallos espurios en CI. Si necesitas un control más fino, usa `tuist xcodebuild test` en su lugar.
+Este es el valor predeterminado seguro fuera de `tuist xcodebuild test`: el ocultamiento de fallos para tests silenciados solo ocurre cuando pasas por ese comando, así que omitir ambos modos evita fallos espurios en CI. Si necesitas un control más fino, pasa por `tuist xcodebuild test` en su lugar.
 
 ## Pruebas de estrés para tests nuevos {#stress-testing-new-tests}
 
 <!-- @snippet: ./_stress-intro -->
 
-Un caso de test se considera nuevo cuando no se ha ejecutado en CI en los últimos 90 días en la rama predeterminada del proyecto, o en un commit que desde entonces se haya integrado en ella. Con una cola de merge, un caso de test que la cola ejecutó se conoce una vez que el commit de la cola se integra, y sigue siendo nuevo si la cola lo descarta. Los commits se emparejan a través del <.localized_link href="/guides/features/test-insights/xcode#git-history">historial de Git</.localized_link> que Tuist recopila en CI.
+Un caso de test se considera nuevo cuando no se ha ejecutado en CI en los últimos 90 días en la rama predeterminada del proyecto, o en un commit que desde entonces se haya integrado en ella. Con una cola de merge, un caso de test que la cola haya ejecutado se conoce una vez que el commit de la cola se integra, y sigue siendo nuevo si la cola lo descarta. Los commits se emparejan a través del <.localized_link href="/guides/features/test-insights/xcode#git-history">historial de Git</.localized_link> que Tuist recopila en CI.
 
 <!-- @snippet: ./_stress-modes -->
 
-Pásalo antes de los argumentos transparentes, o establece `TUIST_TEST_STRESS_NEW_TESTS` para variar el modo por canal de CI:
+Pásalo antes de los argumentos transparentes, o establece `TUIST_TEST_STRESS_NEW_TESTS` para variar el modo por pipeline de CI:
 
 ```sh
 tuist xcodebuild test --stress-new-tests report -scheme MyScheme

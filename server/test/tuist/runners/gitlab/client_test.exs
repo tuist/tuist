@@ -45,6 +45,25 @@ defmodule Tuist.Runners.GitLab.ClientTest do
     assert {:error, :unauthorized} = Client.get_running_job("https://gitlab.com", nil)
   end
 
+  test "sandbox prebuild reads address a nested project and a file by their escaped paths" do
+    expect(SSRFGuard, :pin, 2, fn url -> {:ok, url, "gitlab.com"} end)
+
+    expect(Req, :request, 2, fn opts ->
+      assert {"private-token", "glpat-secret"} in opts[:headers]
+      send(self(), {:url, opts[:url]})
+      {:ok, %{status: 200, body: JSON.encode!(%{id: 9})}}
+    end)
+
+    assert {:ok, %{"id" => 9}} = Client.get_project("https://gitlab.com", "glpat-secret", "acme/mobile/ios/app")
+    assert_received {:url, "https://gitlab.com/api/v4/projects/acme%2Fmobile%2Fios%2Fapp"}
+
+    assert {:ok, _file} = Client.get_file("https://gitlab.com", "glpat-secret", 9, "config/tuist.toml", "release/1.0")
+
+    assert_received {:url, "https://gitlab.com/api/v4/projects/9/repository/files/config%2Ftuist.toml?ref=release%2F1.0"}
+
+    assert {:error, :unauthorized} = Client.get_project("https://gitlab.com", nil, "group/app")
+  end
+
   test "branch lookup escapes the exact ref and decodes a list" do
     expect(SSRFGuard, :pin, fn url -> {:ok, url, "gitlab.com"} end)
 

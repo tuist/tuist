@@ -1,0 +1,17 @@
+{{- /*
+Env the chart would otherwise set in the server's env list, where a runtime
+override could not beat it. The server reads it through envFrom, ahead of the
+optional server-overrides ConfigMap and Secret. The embedded Valkey's URL is
+in the Secret of the same name (redis.yaml), because it carries the password.
+*/}}
+{{- if and .Values.server.enabled .Values.server.runtimeOverrides.enabled .Values.server.cluster.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "server-defaults") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+data:
+  TUIST_CLUSTER_DISTRIBUTION_TLS: {{ include "tuist.distributionTLSMode" . | quote }}
+{{- end }}

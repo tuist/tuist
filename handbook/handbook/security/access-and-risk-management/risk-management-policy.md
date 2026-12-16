@@ -145,9 +145,8 @@ The following table outlines the specific risk management activities and respons
 
 | Role | Responsibility |
 | --- | --- |
-| President/CEO | Ultimately responsible for the acceptance and/or treatment of any risks to the organization. |
-| Chief Information Officer | Can approve the avoidance, remediation, transference, or acceptance of any risk cited in the Risk Register. |
-| IT Manager / Systems Engineer | Shall be responsible for the identification and treatment plan development of all Information Security related risks. This person shall be responsible for communicating risks to top management and adopting risk treatments in accordance with executive direction. |
+| Chief Executive Officer (CEO) | Ultimately responsible for the acceptance and/or treatment of any risks to the organization. |
+| Chief Technology Officer (CTO), holding the CIO, CISO and IT Manager duties | Identifies information security risks, develops their treatment plans, maintains the Risk Register, and can approve the avoidance, remediation, transference, or acceptance of any risk in it. Communicates risks to the CEO. |
 
 ## APPENDIX A - Risk assessment process
 

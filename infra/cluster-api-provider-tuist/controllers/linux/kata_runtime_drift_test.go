@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	encpem "encoding/pem"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -66,7 +67,7 @@ func newKataHarness(t *testing.T, kataRuntime bool, nodeLabels map[string]string
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name:        machine.Name,
 		Labels:      nodeLabels,
-		Annotations: map[string]string{kubeletConfigHashAnnotation: desiredKubeletConfigHash(ca, "v1.34", kataRuntime)},
+		Annotations: map[string]string{kubeletConfigHashAnnotation: desiredKubeletConfigHash(ca, "v1.34", kataRuntime, false)},
 	}}
 	node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
 
@@ -234,7 +235,7 @@ func TestRenderKataRuntimeRepairScript(t *testing.T) {
 
 	for _, want := range []string{
 		// Installs the runtime and registers the handler.
-		"kata-static-" + kataVersion + "-amd64.tar.zst",
+		"kata-go-static-" + kataVersion + "-amd64.tar.zst",
 		`runtime_path = "/opt/kata/bin/containerd-shim-kata-v2"`,
 		// Re-renders the kubelet unit so a future re-registration keeps the labels.
 		"tee /etc/systemd/system/kubelet.service > /dev/null <<'TUIST_EOF'",
@@ -295,7 +296,7 @@ func TestRenderKataRuntimeRepairScript(t *testing.T) {
 // install block must not re-pull the ~250 MiB kata tarball on each attempt —
 // while a kataVersion bump must still reinstall.
 func TestKataInstallIsGuardedByAVersionStamp(t *testing.T) {
-	setup := kataSetup("sudo ", "sudo -E ", true, false)
+	setup := kataSetup("sudo ", "sudo -E ", true, false, false)
 	if !strings.Contains(setup, `if [ "$(cat `+kataVersionStampPath+` 2>/dev/null)" != "`+kataVersion+`" ]; then`) {
 		t.Fatalf("expected the kata download to be guarded by a version stamp, got:\n%s", setup)
 	}
@@ -304,5 +305,20 @@ func TestKataInstallIsGuardedByAVersionStamp(t *testing.T) {
 	}
 	if stamp, download := strings.Index(setup, kataVersionStampPath), strings.Index(setup, "curl -fsSL -o /tmp/kata.tar.zst"); stamp > download {
 		t.Fatalf("expected the stamp check before the download (stamp=%d download=%d)", stamp, download)
+	}
+}
+
+// The release archive is unpacked into / as root, so a replaced upstream asset
+// must be refused before tar runs, not after (TUIST-X12-04).
+func TestKataInstallVerifiesTheArchiveDigestBeforeUnpacking(t *testing.T) {
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(kataStaticSHA256) {
+		t.Fatalf("kataStaticSHA256 is not a SHA-256 hex digest: %q", kataStaticSHA256)
+	}
+	setup := kataSetup("sudo ", "sudo -E ", true, false, false)
+	download := strings.Index(setup, "curl -fsSL -o /tmp/kata.tar.zst")
+	check := strings.Index(setup, `echo "`+kataStaticSHA256+`  /tmp/kata.tar.zst" | sha256sum -c -`)
+	unpack := strings.Index(setup, "tar --zstd -xf /tmp/kata.tar.zst -C /")
+	if download < 0 || check < 0 || unpack < 0 || !(download < check && check < unpack) {
+		t.Fatalf("expected download, digest check, unpack in that order (download=%d check=%d unpack=%d), got:\n%s", download, check, unpack, setup)
 	}
 }

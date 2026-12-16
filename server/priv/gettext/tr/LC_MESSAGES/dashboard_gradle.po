@@ -87,12 +87,12 @@ msgstr "Uygula"
 #: lib/tuist_web/live/gradle_build_live.html.heex:773
 #, elixir-autogen, elixir-format
 msgid "Artifact"
-msgstr "Yapıt"
+msgstr "Yapı Çıktısı"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:664
 #, elixir-autogen, elixir-format
 msgid "Artifact Transforms"
-msgstr "Yapıt Dönüşümleri"
+msgstr "Yapı Çıktısı Dönüşümleri"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:672
 #, elixir-autogen, elixir-format
@@ -283,13 +283,13 @@ msgstr "Önbellek indirmeleri, belirtilen dönemde uzak depolamadan indirilen ö
 #: lib/tuist_web/live/gradle_tasks_live.ex:362
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate"
-msgstr "Önbellek isabet oranı"
+msgstr "Önbellek isabeti oranı"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:157
 #: lib/tuist_web/live/gradle_overview_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate represents the percentage of cacheable tasks that were resolved from cache rather than being executed."
-msgstr "Önbellek isabet oranı, yürütülmek yerine önbellekten çözümlenen önbelleklenebilir görevlerin yüzdesini temsil eder."
+msgstr "Önbellek isabeti oranı, yürütülmek yerine önbellekten çözümlenen önbelleklenebilir görevlerin yüzdesini temsil eder."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:1212
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:107
@@ -322,7 +322,7 @@ msgstr "Önbelleklenebilir görevler"
 #: lib/tuist_web/live/gradle_build_live.html.heex:866
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks that were not found in cache."
-msgstr "Önbellekte bulunmayan önbelleklenebilir görevler."
+msgstr "Önbellekte bulunamayan önbelleklenebilir görevler."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:855
 #, elixir-autogen, elixir-format
@@ -375,7 +375,7 @@ msgstr "Yapılandırma"
 #: lib/tuist_web/live/mix_builds_live.html.heex:457
 #, elixir-autogen, elixir-format
 msgid "Configuration Insights"
-msgstr "Yapılandırma İçgörileri"
+msgstr "Yapılandırma İçgörüleri"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:394
 #, elixir-autogen, elixir-format
@@ -385,7 +385,7 @@ msgstr "Yapılandırma önbelleği"
 #: lib/tuist_web/live/gradle_build_live.html.heex:407
 #, elixir-autogen, elixir-format
 msgid "Configuration cache load"
-msgstr "Yapılandırma önbelleği yükleme"
+msgstr "Yapılandırma önbelleği yükleme süresi"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:384
 #, elixir-autogen, elixir-format
@@ -415,7 +415,7 @@ msgstr "Özel"
 #: lib/tuist_web/live/gradle_build_live.html.heex:1044
 #, elixir-autogen, elixir-format
 msgid "Download throughput"
-msgstr "İndirme hızı"
+msgstr "İndirme verim hızı"
 
 #: lib/tuist_web/live/gradle_build_live.ex:577
 #: lib/tuist_web/live/gradle_build_live.ex:617
@@ -666,12 +666,12 @@ msgstr "Isabet yok"
 #: lib/tuist_web/live/gradle_build_runs_live.html.heex:158
 #, elixir-autogen, elixir-format
 msgid "N/A"
-msgstr "N/A"
+msgstr "Yok"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:825
 #, elixir-autogen, elixir-format
 msgid "No artifact transforms"
-msgstr "Öğe dönüşümü yok"
+msgstr "Artifact dönüşümü yok"
 
 #: lib/tuist_web/live/gradle_overview_live.html.heex:713
 #: lib/tuist_web/live/mix_overview_live.html.heex:644
@@ -751,7 +751,7 @@ msgstr "İstenmedi"
 #: lib/tuist_web/live/gradle_build_live.html.heex:477
 #, elixir-autogen, elixir-format
 msgid "Operations can overlap. Build timing includes its settings and project configuration."
-msgstr "İşlemler örtüşebilir. Derleme süresi, ayarları ve proje yapılandırmasını içerir."
+msgstr "İşlemler çakışabilir. Derleme süresi, ayarları ve proje yapılandırmasını içerir."
 
 #: lib/tuist_web/live/gradle_build_live.ex:719
 #: lib/tuist_web/live/gradle_build_live.html.heex:325
@@ -823,7 +823,7 @@ msgstr "Proje"
 #: lib/tuist_web/live/mix_builds_live.html.heex:721
 #, elixir-autogen, elixir-format
 msgid "Ran at"
-msgstr "Çalıştırılma Zamanı"
+msgstr "Çalıştırılma zamanı"
 
 #: lib/tuist_web/live/gradle_build_runs_live.ex:303
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:45
@@ -850,14 +850,14 @@ msgstr "Uzak"
 #: lib/tuist_web/live/gradle_build_live.ex:725
 #, elixir-autogen, elixir-format
 msgid "Remote hit"
-msgstr "Uzak Önbellek İsabeti"
+msgstr "Uzak önbellek isabeti"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:178
 #: lib/tuist_web/live/gradle_build_runs_live.ex:257
 #: lib/tuist_web/live/gradle_build_runs_live.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "Requested tasks"
-msgstr "İstenen Görevler"
+msgstr "İstenen görevler"
 
 #: lib/tuist_web/live/gradle_build_live.ex:811
 #, elixir-autogen, elixir-format
@@ -880,7 +880,7 @@ msgstr "Çalıştırmalar: henüz veri yok"
 #: lib/tuist_web/live/gradle_build_runs_live.html.heex:19
 #, elixir-autogen, elixir-format
 msgid "Search project..."
-msgstr "Proje ara..."
+msgstr "Projeyi ara..."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:235
 #: lib/tuist_web/live/gradle_build_live.html.heex:498
@@ -894,7 +894,7 @@ msgstr "Ara..."
 #: lib/tuist_web/live/gradle_cache_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Set up Gradle cache for your project"
-msgstr "Projeniz için Gradle önbelleğini kurun"
+msgstr "Projeniz için Gradle önbelleğini yapılandırın"
 
 #: lib/tuist_web/live/gradle_build_live.ex:652
 #: lib/tuist_web/live/gradle_build_live.ex:819
@@ -934,7 +934,7 @@ msgstr "Sırala:"
 #: lib/tuist_web/live/gradle_build_live.html.heex:608
 #, elixir-autogen, elixir-format
 msgid "Started after"
-msgstr "Başlangıç sonrası"
+msgstr "Sonra başlatıldı"
 
 #: lib/tuist_web/live/gradle_build_live.ex:764
 #: lib/tuist_web/live/gradle_build_live.html.heex:117
@@ -981,12 +981,12 @@ msgstr "Görev"
 #: lib/tuist_web/live/gradle_build_live.html.heex:853
 #, elixir-autogen, elixir-format
 msgid "Task hits"
-msgstr "Görev önbellek isabetleri"
+msgstr "Görev isabetleri"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:864
 #, elixir-autogen, elixir-format
 msgid "Task misses"
-msgstr "Görev önbellek ıskalamaları"
+msgstr "Görev ıskalamaları"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:219
 #: lib/tuist_web/live/gradle_tasks_live.ex:45
@@ -1011,13 +1011,13 @@ msgstr "Testler"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:454
 #, elixir-autogen, elixir-format
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try filtering to narrow down the dataset."
-msgstr "10.000 girdi sınırına ulaşıldı, veriler yalnızca %{date} tarihine kadar dahil edilmiştir. Veri kümesini daraltmak için filtrelemeyi deneyin."
+msgstr "10.000 giriş limiti aşıldı, veriler yalnızca %{date} tarihine kadar dahil edilmiştir. Veri kümesini daraltmak için filtrelemeyi deneyin."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:177
 #: lib/tuist_web/live/mix_builds_live.html.heex:168
 #, elixir-autogen, elixir-format
 msgid "The average build duration with individual percentile intervals."
-msgstr "Ayrı ayrı yüzdelik dilim aralıklarıyla ortalama derleme süresi."
+msgstr "Tek tek yüzdelik dilim aralıklarıyla ortalama derleme süresi."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:146
 #: lib/tuist_web/live/mix_builds_live.html.heex:137
@@ -1034,7 +1034,7 @@ msgstr "Başarılı olan derlemelerin yüzdesi."
 #: lib/tuist_web/live/gradle_build_live.html.heex:874
 #, elixir-autogen, elixir-format
 msgid "The percentage of cacheable tasks that were cache hits (local + remote)."
-msgstr "Önbelleğe alınabilir görevlerin önbellek isabeti (yerel + uzak) oranı."
+msgstr "Önbelleklenebilir görevlerden önbellek isabeti (yerel + uzak) olanların yüzdesi."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:111
 #, elixir-autogen, elixir-format
@@ -1044,12 +1044,12 @@ msgstr "Toplam Gradle derleme sayısı."
 #: lib/tuist_web/live/gradle_build_live.html.heex:1219
 #, elixir-autogen, elixir-format
 msgid "This build has no cacheable task data."
-msgstr "Bu derleme için önbelleğe alınabilir görev verisi yok."
+msgstr "Bu derlemenin önbelleklenebilir görev verisi yok."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "This build has no task data."
-msgstr "Bu derleme için görev verisi yok."
+msgstr "Bu derlemenin görev verisi yok."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:386
 #, elixir-autogen, elixir-format
@@ -1104,7 +1104,7 @@ msgstr "Dönüşümler"
 #: lib/tuist_web/live/gradle_build_live.html.heex:826
 #, elixir-autogen, elixir-format
 msgid "Try adjusting your search or filters."
-msgstr "Aramanızı veya filtrelerinizi ayarlamayı deneyin."
+msgstr "Aramanızı veya filtrelerinizi değiştirmeyi deneyin."
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:29
 #, elixir-autogen, elixir-format
@@ -1135,7 +1135,7 @@ msgstr "Güncel"
 #: lib/tuist_web/live/gradle_build_live.html.heex:1062
 #, elixir-autogen, elixir-format
 msgid "Upload throughput"
-msgstr "Yükleme hızı"
+msgstr "Yükleme verimliliği"
 
 #: lib/tuist_web/live/gradle_build_live.ex:812
 #, elixir-autogen, elixir-format
@@ -1161,7 +1161,7 @@ msgstr "Neden isabet etmedi"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "You can set up the Gradle cache for your project by running:"
-msgstr "Projeniz için Gradle önbelleğini şu komutu çalıştırarak kurabilirsiniz:"
+msgstr "Gradle önbelleğini projeniz için şu komutu çalıştırarak kurabilirsiniz:"
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:371
 #: lib/tuist_web/live/gradle_cache_live.html.heex:438
@@ -1180,7 +1180,7 @@ msgstr "p50 derleme süresi"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:144
 #, elixir-autogen, elixir-format
 msgid "p50 cache hit rate"
-msgstr "p50 önbellek isabet oranı"
+msgstr "p50 önbellek isabeti oranı"
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:357
 #: lib/tuist_web/live/gradle_cache_live.html.heex:425
@@ -1199,7 +1199,7 @@ msgstr "p90 derleme süresi"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:143
 #, elixir-autogen, elixir-format
 msgid "p90 cache hit rate"
-msgstr "p90 önbellek isabet oranı"
+msgstr "p90 önbellek isabeti oranı"
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:343
 #: lib/tuist_web/live/gradle_cache_live.html.heex:412
@@ -1277,7 +1277,7 @@ msgstr "—"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Analytics could not be loaded"
-msgstr "Analitikler yüklenemedi"
+msgstr "Analizler yüklenemedi"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:513
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:345
@@ -1290,7 +1290,7 @@ msgstr "Kümülatif süre"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:300
 #, elixir-autogen, elixir-format
 msgid "Executions"
-msgstr "Yürütmeler"
+msgstr "Çalıştırmalar"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:93
 #, elixir-autogen, elixir-format
@@ -1320,7 +1320,7 @@ msgstr "Yola göre ara"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Showing the 10,000 entities with the most execution time. Narrow the filters to see more."
-msgstr "En yüksek yürütme süresine sahip 10.000 varlık gösteriliyor. Daha fazlasını görmek için filtreleri daraltın."
+msgstr "En çok yürütme süresine sahip 10.000 varlık gösteriliyor. Daha fazlasını görmek için filtreleri daraltın."
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:356
 #, elixir-autogen, elixir-format
@@ -1335,7 +1335,7 @@ msgstr "Farklı bir tarih aralığı deneyin veya filtreleri ayarlayın."
 #: lib/tuist_web/live/gradle_tasks_live.ex:346
 #, elixir-autogen, elixir-format
 msgid "Distinct tasks observed in matching builds. Each chart point counts distinct tasks in that interval."
-msgstr "Eşleşen derlemelerde gözlemlenen benzersiz görevler. Her grafik noktası, o aralıktaki benzersiz görevleri sayar."
+msgstr "Eşleşen yapımlarda gözlemlenen benzersiz görevler. Her grafik noktası, o aralıktaki benzersiz görev sayısını temsil eder."
 
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:198
 #, elixir-autogen, elixir-format
@@ -1373,12 +1373,12 @@ msgstr "p99 süre"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:308
 #, elixir-autogen, elixir-format
 msgid "Misses"
-msgstr "Iskalamalar"
+msgstr "Kaçırmalar"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:392
 #, elixir-autogen, elixir-format
 msgid "Task duration percentile across executions in the selected period."
-msgstr "Seçilen dönemde yürütmeler genelinde görev süresi yüzdelik dilimi."
+msgstr "Seçilen dönemdeki yürütmeler genelinde görev süresi yüzdeliği."
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:379
 #, elixir-autogen, elixir-format
@@ -1398,7 +1398,7 @@ msgstr "p99 görev süresi"
 #: lib/tuist_web/live/gradle_tasks_live.ex:391
 #, elixir-autogen, elixir-format
 msgid "Average task duration across executions in the selected period."
-msgstr "Seçilen dönemde yürütmeler genelinde ortalama görev süresi."
+msgstr "Seçilen dönemdeki yürütmeler genelinde ortalama görev süresi."
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:377
 #, elixir-autogen, elixir-format
@@ -1433,17 +1433,17 @@ msgstr "%{change} pp"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate does not apply to this task."
-msgstr "Bu görev için önbellek isabet oranı uygulanmaz."
+msgstr "Önbellek isabet oranı bu görev için geçerli değildir."
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:364
 #, elixir-autogen, elixir-format
 msgid "Remote cache hits divided by hits and confirmed misses. Local cache hits and up-to-date tasks are excluded."
-msgstr "Uzak önbellek isabetleri, isabetler ve doğrulanmış ıskalamaların toplamına bölünerek hesaplanır. Yerel önbellek isabetleri ve güncel görevler hariç tutulur."
+msgstr "Uzak önbellek isabetlerinin, isabetler ve doğrulanmış ıskalamaların toplamına bölümü. Yerel önbellek isabetleri ve güncel görevler hariçtir."
 
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "These builds did not report enough cache information to calculate a hit rate."
-msgstr "Bu derlemeler, isabet oranını hesaplamak için yeterli önbellek bilgisi raporlamadı."
+msgstr "Bu derlemeler, isabet oranını hesaplamak için yeterli önbellek bilgisi bildirmedi."
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:101
 #, elixir-autogen, elixir-format
@@ -1479,7 +1479,7 @@ msgstr "İsabet"
 #: lib/tuist_web/live/gradle_task_execution_live.ex:49
 #, elixir-autogen, elixir-format
 msgid "Miss"
-msgstr "Isınamama"
+msgstr "Isırmama"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:97
 #, elixir-autogen, elixir-format
@@ -1521,7 +1521,7 @@ msgstr "Önbellek isabeti"
 #: lib/tuist_web/live/mix_builds_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "The total number of mix compile runs."
-msgstr "Toplam mix derleme çalıştırma sayısı."
+msgstr "Mix derleme çalıştırmalarının toplam sayısı."
 
 #: lib/tuist_web/components/build_health.ex:49
 #: lib/tuist_web/live/gradle_build_live.html.heex:200
@@ -1532,19 +1532,19 @@ msgstr "Raporlanmadı"
 #: lib/tuist_web/components/build_health.ex:34
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved. Only builds with a reported estimate are included."
-msgstr "Önbellek isabetleriyle tahmini olarak kazanılan görev yürütme süresi. Paralel görevler çakışabileceğinden bu, geçen derleme süresindeki tasarruf değildir. Yalnızca tahmini değeri raporlanan derlemeler dahildir."
+msgstr "Önbellek isabetleriyle tahmini olarak kazanılan görev yürütme süresi. Paralel görevler çakışabileceğinden bu, geçen derleme süresindeki tasarruf değildir. Yalnızca tahmini süre raporlanan derlemeler dahil edilir."
 
 #: lib/tuist_web/components/build_health.ex:133
 #, elixir-autogen, elixir-format
 msgid "No task time estimates reported for this period."
-msgstr "Bu dönem için hiçbir görev süresi tahmini raporlanmadı."
+msgstr "Bu dönem için herhangi bir görev süresi tahmini raporlanmadı."
 
 #: lib/tuist_web/components/build_health.ex:31
 #: lib/tuist_web/components/build_health.ex:112
 #: lib/tuist_web/live/gradle_build_live.html.heex:186
 #, elixir-autogen, elixir-format
 msgid "Cumulative task time saved"
-msgstr "Birikimli görev süresi tasarrufu"
+msgstr "Birikimli kazanılan görev süresi"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:192
 #, elixir-autogen, elixir-format
@@ -1564,4 +1564,4 @@ msgstr "Raporlanan ad"
 #: lib/tuist_web/live/gradle_build_live.html.heex:213
 #, elixir-autogen, elixir-format
 msgid "Tuist Gradle plugin version"
-msgstr "Tuist Gradle eklentisi sürümü"
+msgstr "Tuist Gradle eklenti sürümü"

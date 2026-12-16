@@ -29,9 +29,11 @@ printf '%s %s' "$*" "${TUIST_CACHE_ENDPOINT-unset}" >"${TUIST_RUNNER_JIT_PATH}.o
 SH
 chmod +x "${fixtures}/executor"
 awk '/^if \[ -s "\$\{JIT_PATH\}.gitlab.json" \]/ {exit} {print}' run-job.sh |
-  sed -e "s|/usr/local/bin/tuist-job-runner|${fixtures}/executor|g" \
-      -e "s|/usr/local/bin/vitals.sh|${fixtures}/no-vitals|g" >"${fixtures}/run.sh"
-TUIST_RUNNER_JIT_PATH="${JIT_OUTPUT_PATH}" bash "${fixtures}/run.sh"
+  sed -e 's|${AGENT_BIN}/tuist-job-runner|'"${fixtures}/executor|g"  \
+      -e 's|${AGENT_BIN}/vitals.sh|'"${fixtures}/no-vitals|g" >"${fixtures}/run.sh"
+# A Tuist runner running this test exports its own cache routing; without
+# unsetting it, post_job tears down that runner's real Docker and cache volumes.
+TUIST_RUNNER_JIT_PATH="${JIT_OUTPUT_PATH}" env -u TUIST_DOCKER_CACHE -u TUIST_CACHE_VOLUME_URL bash "${fixtures}/run.sh"
 grep -q -- "--job-file ${JIT_OUTPUT_PATH}.api-job.json" "${JIT_OUTPUT_PATH}.observed"
 grep -q "http://kura-local:4000" "${JIT_OUTPUT_PATH}.observed"
 echo "ok: run-job.sh hands the staged job to the executor with the cache endpoint"

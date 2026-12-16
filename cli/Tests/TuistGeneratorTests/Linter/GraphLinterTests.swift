@@ -11,8 +11,10 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistGenerator
 
+@Suite(.coverageAttribution)
 struct GraphLinterTests {
     private var subject: GraphLinter!
     private var graphTraverser: MockGraphTraversing!
@@ -188,6 +190,115 @@ struct GraphLinterTests {
             result ==
                 []
         )
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedXcodeController
+    ) func lint_when_test_plan_references_unknown_target() async throws {
+        // Given
+        let path: AbsolutePath = "/project"
+        let projectPath: AbsolutePath = "/project/App"
+        let testPlan = TestPlan(
+            path: "/project/TestPlans/UnitTests.xctestplan",
+            testTargets: [
+                TestableTarget.test(target: TargetReference(projectPath: projectPath, name: "AppTests")),
+            ],
+            isDefault: true,
+            kind: .referenced
+        )
+        let scheme = Scheme.test(
+            name: "SomeScheme",
+            buildAction: .init(targets: []),
+            testAction: .test(targets: [], testPlans: [testPlan]),
+            runAction: nil,
+            archiveAction: nil,
+            profileAction: nil,
+            analyzeAction: nil
+        )
+        let project = Project.test(
+            path: projectPath,
+            name: "TuistProject",
+            targets: [
+                Target.test(name: "App"),
+            ]
+        )
+        let workspace = Workspace.test(
+            path: path,
+            name: "TuistWorkspace",
+            projects: [projectPath],
+            schemes: [scheme]
+        )
+        let graph = Graph.test(
+            path: path,
+            workspace: workspace,
+            projects: [projectPath: project]
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        let result = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
+
+        // Then
+        #expect(
+            result ==
+                [LintingIssue(
+                    reason: "Test plan UnitTests.xctestplan references target 'AppTests' in project at App, which does not exist",
+                    severity: .warning,
+                    category: .schemeTargetNotFound
+                )]
+        )
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedXcodeController
+    ) func lint_when_test_plan_references_known_target() async throws {
+        // Given
+        let path: AbsolutePath = "/project"
+        let projectPath: AbsolutePath = "/project/App"
+        let testPlan = TestPlan(
+            path: "/project/TestPlans/UnitTests.xctestplan",
+            testTargets: [
+                TestableTarget.test(target: TargetReference(projectPath: projectPath, name: "AppTests")),
+            ],
+            isDefault: true,
+            kind: .referenced
+        )
+        let scheme = Scheme.test(
+            name: "SomeScheme",
+            buildAction: .init(targets: []),
+            testAction: .test(targets: [], testPlans: [testPlan]),
+            runAction: nil,
+            archiveAction: nil,
+            profileAction: nil,
+            analyzeAction: nil
+        )
+        let project = Project.test(
+            path: projectPath,
+            name: "TuistProject",
+            targets: [
+                Target.test(name: "AppTests"),
+            ]
+        )
+        let workspace = Workspace.test(
+            path: path,
+            name: "TuistWorkspace",
+            projects: [projectPath],
+            schemes: [scheme]
+        )
+        let graph = Graph.test(
+            path: path,
+            workspace: workspace,
+            projects: [projectPath: project]
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        let result = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
+
+        // Then
+        #expect(result == [])
     }
 
     @Test(
@@ -2683,6 +2794,113 @@ struct GraphLinterTests {
 
         // Then
         #expect(results.isEmpty == true)
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedXcodeController
+    ) func loginItem_canBeEmbeddedInAMacOSAppAndTested_includingDependencies() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let app = Target.test(name: "App", platform: .macOS, product: .app)
+        let sut = Target.test(name: "LoginItem", platform: .macOS, product: .loginItem)
+        let uiTests = Target.test(name: "LoginItemUITests", platform: .macOS, product: .uiTests)
+        let dynamicFramework = Target.test(name: "DynamicFramework", platform: .macOS, product: .framework)
+        let staticFramework = Target.test(name: "StaticFramework", platform: .macOS, product: .staticFramework)
+        let xpcService = Target.test(name: "XPCService", platform: .macOS, product: .xpc)
+        let project = Project.test(
+            path: path,
+            targets: [app, sut, uiTests, dynamicFramework, staticFramework, xpcService]
+        )
+        let graph = Graph.test(
+            projects: [path: project],
+            dependencies: [
+                .target(name: app.name, path: path): [
+                    .target(name: sut.name, path: path),
+                ],
+                .target(name: uiTests.name, path: path): [
+                    .target(name: sut.name, path: path),
+                ],
+                .target(name: sut.name, path: path): [
+                    .target(name: dynamicFramework.name, path: path),
+                    .target(name: staticFramework.name, path: path),
+                    .target(name: xpcService.name, path: path),
+                ],
+            ]
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        let results = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
+
+        // Then
+        #expect(results.isEmpty == true)
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedXcodeController
+    ) func loginItem_cannotBeEmbeddedFromAnotherProject() async throws {
+        // Given
+        let temporaryPath = try #require(FileSystem.temporaryTestDirectory)
+        let appPath = temporaryPath.appending(component: "App")
+        let loginItemPath = temporaryPath.appending(component: "LoginItem")
+        let app = Target.test(name: "App", platform: .macOS, product: .app)
+        let sut = Target.test(name: "LoginItem", platform: .macOS, product: .loginItem)
+        let graph = Graph.test(
+            projects: [
+                appPath: Project.test(path: appPath, targets: [app]),
+                loginItemPath: Project.test(path: loginItemPath, targets: [sut]),
+            ],
+            dependencies: [
+                .target(name: app.name, path: appPath): [
+                    .target(name: sut.name, path: loginItemPath),
+                ],
+            ]
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        let results = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
+
+        // Then
+        #expect(results == [
+            LintingIssue(
+                reason: "Target App depends on the login item LoginItem from another project. Login items must be defined in the same project as the application that embeds them.",
+                severity: .error
+            ),
+        ])
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedXcodeController
+    ) func loginItem_cannotBeEmbeddedInAFramework() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let framework = Target.test(name: "Framework", platform: .macOS, product: .framework)
+        let sut = Target.test(name: "LoginItem", platform: .macOS, product: .loginItem)
+        let project = Project.test(path: path, targets: [framework, sut])
+        let graph = Graph.test(
+            projects: [path: project],
+            dependencies: [
+                .target(name: framework.name, path: path): [
+                    .target(name: sut.name, path: path),
+                ],
+            ]
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        let results = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
+
+        // Then
+        #expect(results == [
+            LintingIssue(
+                reason: "Target Framework has platforms 'macOS' and product 'dynamic framework' and depends on target LoginItem of type 'login item' and platforms 'macOS' which is an invalid or not yet supported combination.",
+                severity: .error
+            ),
+        ])
     }
 
     @Test(

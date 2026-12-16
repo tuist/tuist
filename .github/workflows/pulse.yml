@@ -1,6 +1,6 @@
 name: Pulse
 
-# Pulse is Tuist's fork of GreptimeDB (pulse/FORK.md). Upstream's own CI is not
+# Pulse is Tuist's observability database (pulse/FORK.md). Upstream's own CI is not
 # imported; this checks what the fork changes and that the server still builds.
 on:
   push:
@@ -40,23 +40,18 @@ jobs:
       fail-fast: false
       matrix:
         check:
-          # rustfmt follows every `mod`, even ones cfg'd out, so it needs the
-          # enterprise modules the import left out (FORK.md) to exist.
           - name: Format
             runner: tuist-linux
-            command: >-
-              sed -n 's/^ *- `\(src\/.*\.rs\)`$/\1/p' FORK.md | while read -r file; do
-              mkdir -p "$(dirname "$file")" && echo '// Not imported; see pulse/FORK.md.' > "$file"; done &&
-              cargo fmt --all -- --check
+            command: cargo fmt --all -- --check
           # The crates the fork changes. `nesting` holds the stack-overflow guards.
           - name: Test
             runner: tuist-linux-large
             command: cargo test --locked -p sql --lib
           - name: Build
             runner: tuist-linux-large
-            command: cargo check --locked --bin greptime
+            command: cargo check --locked --bin pulse
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: ./.github/actions/mise
@@ -64,7 +59,7 @@ jobs:
           install_args: "--locked protoc"
           github_token: ${{ github.token }}
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       # rust-toolchain.toml pins the fork's toolchain. Newer rustup no longer
       # installs it on `rustup show`, so install it by name.
       - name: Install the pinned toolchain
@@ -73,7 +68,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt
       - name: Cache Rust build
         if: matrix.check.name != 'Format'
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: pulse -> target
           key: pulse-${{ matrix.check.name }}

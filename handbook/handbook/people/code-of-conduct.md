@@ -17,7 +17,7 @@ This Code of Conduct outlines our expectations for all Tuist GmbH staff, as well
 
 ## Scope
 
-The Code of Conduct applies to all Tuist GmbH staff. This includes full-time, part-time, and contractor staff employed at every seniority level. The Code of Conduct is to be upheld during all professional functions and events, including but not limited to business hours at the Tuist GmbH office, during Tuist GmbH-related extracurricular activities and events, while attending conferences and other professional events on behalf of Tuist GmbH, and while working remotely and communicating on Tuist GmbH resources with other staff.
+The Code of Conduct applies to all Tuist GmbH staff. This includes full-time, part-time, and contractor staff employed at every seniority level. The Code of Conduct is to be upheld during all professional functions and events, including but not limited to working hours, during Tuist GmbH-related extracurricular activities and events, while attending conferences and other professional events on behalf of Tuist GmbH, and while working remotely and communicating on Tuist GmbH resources with other staff.
 We expect all Tuist GmbH staff to abide by this Code of Conduct in all business matters — online and in-person — as well as in all one-on-one communications with customers and staff pertaining to Tuist GmbH business.
 This Code of Conduct also applies to unacceptable behavior occurring outside the scope of business activities when such behavior has the potential to adversely affect the safety and well-being of Tuist GmbH staff and clients.
 
@@ -84,7 +84,7 @@ The following behaviors are considered harassment and are unacceptable within ou
 
 ## Weapons Policy
 
-No weapons will be allowed at Tuist GmbH events, office locations, or in other spaces covered by the scope of this Code of Conduct. Weapons include but are not limited to guns, explosives (including fireworks), and large knives such as those used for hunting or display, as well as any other item used for the purpose of causing injury or harm to others.
+No weapons will be allowed at Tuist GmbH events or in other spaces covered by the scope of this Code of Conduct. Weapons include but are not limited to guns, explosives (including fireworks), and large knives such as those used for hunting or display, as well as any other item used for the purpose of causing injury or harm to others.
 Anyone seen in possession of one of these items will be asked to leave immediately and will be subject to punitive action up to and including termination and involvement of law enforcement authorities. Tuist GmbH staff are further expected to comply with all state and local laws on this matter.
 
 ## Consequences of Non-Compliance

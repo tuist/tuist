@@ -1,11 +1,13 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import Path
 import Testing
 import TuistEnvironment
 import TuistSupport
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistServer
 @testable import TuistTesting
 
@@ -46,6 +48,7 @@ final class ServerCredentialsStoreTests: TuistUnitTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct ServerCredentialSerializationTests {
     @Test(.inTemporaryDirectory, arguments: ["tuist.example.json", "Tuist.Example..json"])
     func hostname_aliases_preserve_rejected_and_corrupt_files(filename: String) async throws {
@@ -77,6 +80,104 @@ struct ServerCredentialSerializationTests {
             #expect(try await subject.read(serverURL: serverURL) == nil)
             #expect(try await !fileSystem.exists(path))
         }
+    }
+
+    @Test(.inTemporaryDirectory) func credentials_are_only_accessible_by_their_owner() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let credentialsDirectory = directory.appending(component: "credentials")
+        let subject = ServerCredentialsStore(backend: .fileSystem, fileSystem: FileSystem(), configDirectory: directory)
+        let storedPath = credentialsDirectory.appending(component: "tuist.example.json")
+        let legacyPath = credentialsDirectory.appending(component: "legacy.example.json")
+        func permissions(_ path: AbsolutePath) throws -> Int {
+            try #require(FileManager.default.attributesOfItem(atPath: path.pathString)[.posixPermissions] as? Int)
+        }
+
+        try FileManager.default.createDirectory(
+            atPath: credentialsDirectory.pathString,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o755]
+        )
+        try await subject.store(
+            credentials: ServerCredentials(accessToken: "access-token"),
+            serverURL: try #require(URL(string: "https://tuist.example"))
+        )
+        #expect(try permissions(credentialsDirectory) == 0o700)
+        #expect(try permissions(storedPath) == 0o600)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: credentialsDirectory.pathString)
+        #expect(FileManager.default.createFile(
+            atPath: legacyPath.pathString,
+            contents: try JSONEncoder().encode(ServerCredentials(accessToken: "legacy-token")),
+            attributes: [.posixPermissions: 0o644]
+        ))
+        _ = try await subject.read(serverURL: try #require(URL(string: "https://legacy.example")))
+        #expect(try permissions(credentialsDirectory) == 0o700)
+        #expect(try permissions(legacyPath) == 0o600)
+    }
+
+    @Test(.inTemporaryDirectory) func credentials_are_not_shared_with_another_scheme_or_port_of_the_host() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let subject = ServerCredentialsStore(backend: .fileSystem, fileSystem: FileSystem(), configDirectory: directory)
+        let credentials = ServerCredentials(accessToken: "https-access-token", refreshToken: "https-refresh-token")
+        try await subject.store(credentials: credentials, serverURL: try #require(URL(string: "https://tuist.example")))
+
+        for url in ["https://tuist.example:443", "https://TUIST.EXAMPLE."] {
+            #expect(try await subject.read(serverURL: try #require(URL(string: url))) == credentials)
+        }
+        for url in [
+            "http://tuist.example",
+            "https://tuist.example:8443",
+            "http://tuist.example:443",
+            "http://tuist.example:8080",
+        ] {
+            #expect(try await subject.read(serverURL: try #require(URL(string: url))) == nil, "\(url)")
+        }
+
+        try await subject.delete(serverURL: try #require(URL(string: "http://tuist.example")))
+        #expect(try await subject.read(serverURL: try #require(URL(string: "https://tuist.example"))) == credentials)
+
+        let legacy = ServerCredentials(accessToken: "legacy-access-token")
+        try JSONEncoder().encode(legacy).write(to: URL(fileURLWithPath: directory.appending(
+            components: "credentials",
+            "tuist.example.json"
+        ).pathString))
+        for url in ["https://tuist.example", "https://tuist.example:8443"] {
+            #expect(try await subject.read(serverURL: try #require(URL(string: url))) == legacy, "\(url)")
+        }
+        #expect(try await subject.read(serverURL: try #require(URL(string: "http://tuist.example:8080"))) == nil)
+        try await subject.delete(serverURL: try #require(URL(string: "http://tuist.example:8080")))
+        #expect(try await subject.read(serverURL: try #require(URL(string: "https://tuist.example"))) == nil)
+
+        let localhost = ServerCredentials(accessToken: "localhost-access-token")
+        try JSONEncoder().encode(localhost).write(to: URL(fileURLWithPath: directory.appending(
+            components: "credentials",
+            "localhost.json"
+        ).pathString))
+        #expect(try await subject.read(serverURL: try #require(URL(string: "http://localhost:8080"))) == localhost)
+    }
+
+    @Test(.inTemporaryDirectory, arguments: ["https://x%2F..%2F..%2F..%2Fescaped", "https://.."])
+    func hosts_that_are_not_a_single_file_name_are_rejected(url: String) async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let configDirectory = directory.appending(component: "config")
+        let subject = ServerCredentialsStore(backend: .fileSystem, fileSystem: FileSystem(), configDirectory: configDirectory)
+        let serverURL = try #require(URL(string: url))
+
+        let storeError = await #expect(throws: ServerCredentialsStoreError.self) {
+            try await subject.store(credentials: ServerCredentials(accessToken: "access-token"), serverURL: serverURL)
+        }
+        let readError = await #expect(throws: ServerCredentialsStoreError.self) {
+            try await subject.read(serverURL: serverURL)
+        }
+        for error in [storeError, readError] {
+            guard case let .invalidServerURL(rejected) = error else {
+                Issue.record("Expected invalidServerURL, got \(String(describing: error))")
+                continue
+            }
+            #expect(rejected == url)
+        }
+        #expect(try await !FileSystem().exists(configDirectory))
+        #expect(try await FileSystem().glob(directory: directory, include: ["*.json"]).collect().isEmpty)
     }
 
     @Test func decodes_legacy_credentials_without_an_oauth_client() throws {

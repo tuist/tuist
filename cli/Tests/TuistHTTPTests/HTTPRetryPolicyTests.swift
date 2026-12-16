@@ -1,7 +1,9 @@
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistHTTP
 
+@Suite(.coverageAttribution)
 struct HTTPRetryPolicyTests {
     @Test func uses_defaults_when_environment_is_empty() {
         let subject = HTTPRetryPolicy(environment: [:])
@@ -18,6 +20,19 @@ struct HTTPRetryPolicyTests {
     @Test(arguments: [408, 429, 500, 502, 503, 504])
     func retryable_status_codes_are_not_permanent(statusCode: Int) {
         #expect(!HTTPRetryPolicy.isPermanentClientError(statusCode: statusCode))
+    }
+
+    @Test(arguments: [
+        (45, "and is throttling them. Try again in 45 seconds. Check"),
+        (1, "and is throttling them. Try again in 1 second. Check"),
+        (nil, "and is throttling them. Check"),
+        (0, "and is throttling them. Check"),
+        (-1, "and is throttling them. Check"),
+    ] as [(Int?, String)])
+    func authorization_throttled_error_states_the_retry_after_wait(retryAfterSeconds: Int?, expected: String) throws {
+        let description = try #require(AuthorizationThrottledError(retryAfterSeconds: retryAfterSeconds).errorDescription)
+
+        #expect(description.contains(expected))
     }
 
     @Test func uses_environment_overrides() {

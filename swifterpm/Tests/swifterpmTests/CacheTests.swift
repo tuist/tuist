@@ -322,6 +322,79 @@ struct CacheTests {
     }
 
     @Test
+    func anInstallationThatRunsOutOfSpaceRetriesOnceWithoutTheEntriesItDidNotUse() async throws {
+        try await withTemporaryDirectory { root in
+            _ = try await Cache(root: root)
+            // Used by the previous job minutes ago, inside the regular pruner's grace period.
+            let unused = try await cacheEntry(
+                root, "artifacts/old/Old-a", bytes: 10, lastUsed: Date().addingTimeInterval(-10 * 60)
+            )
+            let reused = try await cacheEntry(
+                root, "sources/kept/1-b", bytes: 10, lastUsed: Date().addingTimeInterval(-10 * 60)
+            )
+            let attempts = Counter()
+
+            let result = try await CachePruner.retryingWhenOutOfSpace(cacheDirectory: root) {
+                let attempt = await attempts.increment()
+                try await fileSystem.setFileTimes(
+                    of: reused.absolutePath, lastAccessDate: nil, lastModificationDate: Date()
+                )
+                if attempt == 1 {
+                    #expect(fileSystem.existsIncludingSymlinks(unused))
+                    throw ToolError.message("libFoo.a:  write error (disk full?).  Continue? (y/n/^C)")
+                }
+                // The retry starts with the space freed, not only scheduled for deletion.
+                let trash = root.appendingPathComponent(ScratchTrash.directoryName)
+                #expect(try await fileSystem.contentsOfDirectory(at: trash).isEmpty)
+                return attempt
+            }
+
+            #expect(result == 2)
+            #expect(!fileSystem.existsIncludingSymlinks(unused))
+            #expect(fileSystem.existsIncludingSymlinks(reused))
+        }
+    }
+
+    @Test(arguments: [
+        POSIXError(.ENOSPC) as any Error,
+        NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.fileWriteOutOfSpace.rawValue),
+        NSError(domain: "wrapper", code: 1, userInfo: [NSUnderlyingErrorKey: NSError(
+            domain: NSPOSIXErrorDomain, code: Int(ENOSPC)
+        )]),
+        ToolError.message("git: fatal: write error: No space left on device"),
+    ])
+    func outOfSpaceErrorsAreRecognized(_ error: any Error) {
+        #expect(CachePruner.isOutOfSpace(error))
+    }
+
+    @Test
+    func otherFailuresAndOutOfSpaceWithNothingToEvictAreNotRetried() async throws {
+        try await withTemporaryDirectory { root in
+            _ = try await Cache(root: root)
+            let attempts = Counter()
+            await #expect(throws: ToolError.self) {
+                try await CachePruner.retryingWhenOutOfSpace(cacheDirectory: root) {
+                    _ = await attempts.increment()
+                    throw ToolError.message("HTTP 404 for https://example.com/Foo.zip")
+                }
+            }
+            #expect(await attempts.value == 1)
+
+            // Everything in the cache was used by the failing attempt: nothing can make room.
+            let inUse = try await cacheEntry(root, "sources/a/1-a", bytes: 10, lastUsed: Date())
+            await #expect(throws: POSIXError.self) {
+                try await CachePruner.retryingWhenOutOfSpace(cacheDirectory: root) {
+                    _ = await attempts.increment()
+                    try await fileSystem.setFileTimes(of: inUse.absolutePath, lastAccessDate: nil, lastModificationDate: Date())
+                    throw POSIXError(.ENOSPC)
+                }
+            }
+            #expect(await attempts.value == 2)
+            #expect(fileSystem.existsIncludingSymlinks(inUse))
+        }
+    }
+
+    @Test
     func pruneMeasuresAnEntryOnceAndRemeasuresAReplacedOne() async throws {
         try await withTemporaryDirectory { root in
             _ = try await Cache(root: root)
@@ -351,5 +424,14 @@ struct CacheTests {
         try await fileSystem.atomicWrite(Data("x".utf8), to: file)
         try await fileSystem.setFileTimes(of: file.absolutePath, lastAccessDate: nil, lastModificationDate: lastUsed)
         return file
+    }
+}
+
+private actor Counter {
+    private(set) var value = 0
+
+    func increment() -> Int {
+        value += 1
+        return value
     }
 }

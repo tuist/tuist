@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
 
 WORKDIR /src
 COPY infra/rack-switch-controller/go.mod infra/rack-switch-controller/go.sum ./

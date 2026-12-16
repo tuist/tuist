@@ -4,43 +4,26 @@
 // The file lives in the repo so changes go through code review,
 // not via someone's browser session.
 //
-// HOW IT REACHES THE TAILNET: today, by hand. Paste this file into
-// the Tailscale admin console under "Access controls". Nothing in
-// CI applies it, so a merged change to this file has NO effect
-// until someone does that, a fact worth remembering when a fresh
-// grant appears not to work.
+// HOW IT REACHES THE TAILNET: .github/workflows/tailscale-policy.yml.
+// Pull requests validate this file and run its tests on Tailscale's
+// side; a merge to main applies it once a required reviewer approves
+// the `tailscale-policy` GitHub environment; an hourly check reports
+// drift. A merged change has no effect until that approval, a fact
+// worth remembering when a fresh grant appears not to work. Until the
+// workflow's identities are set up, it is still pasted by hand.
 //
-// Manual is a DECISION, not a platform limitation, and not an
-// oversight to go fix. Tailscale does expose the policy file over
-// its API (`GET`/`POST /api/v2/tailnet/<tailnet>/acl`, accepting
-// HuJSON and honouring `If-Match` for optimistic concurrency, plus
-// an `/acl/validate` endpoint), and ships an official GitHub Action,
-// `tailscale/gitops-acl-action`, that runs `action: test` on pull
-// requests and `action: apply` on merge.
+// The apply credential's `policy_file` scope is whole-file: it can
+// open production data planes, widen what existing credentials may
+// join as (tagOwners), take routes (autoApprovers) and turn on SSH
+// from a tag. It therefore holds no stored secret (GitHub OIDC
+// federated identity, minted only by that environment's job from the
+// workflow on main), and a person, never an agent, approves every
+// apply. Threat model, setup and break-glass:
+// infra/tailscale/README.md.
 //
-// We are not using it yet, because the `policy_file` scope is
-// whole-file: there is no way to authorise a credential for "may
-// edit the staging grants" and nothing else. A CI identity able to
-// apply this file could therefore add a
-// `tailscale.com/cap/kubernetes` grant on
-// `tag:tuist-k8s-production` handing its holder
-// `tuist-production-write`, exactly the elevation the JIT flow
-// exists to gate behind a stated intent, a TTL and a second human.
-// Automating the paste would put that capability behind "can land a
-// commit on main" instead. The `tests` block below cannot backstop
-// it either: Tailscale's test engine does not resolve `autogroup:*`,
-// so the human grants are precisely the ones an automated `apply`
-// would validate the least.
-//
-// Revisit when both halves have an answer: federated identity
-// (GitHub Actions OIDC, so no long-lived secret, see
-// https://tailscale.com/kb/1581/workload-identity-federation) for
-// the credential, and some way to keep production-tier grants off
-// the automated path. Until then, a human pastes it.
-//
-// Note the OAuth client we already have, used by tuist-ops's
-// TuistOps.JIT.TailscaleClient, is deliberately `users:read` only
-// and cannot write this file.
+// Note the OAuth client used by tuist-ops's
+// TuistOps.JIT.TailscaleClient is deliberately `users:read` only and
+// cannot write this file.
 //
 // There is no catch-all grant. Every path on the tailnet is one of the
 // grants below; a flow that is not listed is denied. When something stops
@@ -62,7 +45,7 @@
 //                            per env values file. Today every Mac the
 //                            env's operator bootstraps carries it:
 //                            the xcresult fleet, the runner fleet,
-//                            the image builders and the BER1 rack.
+//                            the image builders and the alder rack.
 //                            Each env joins with its own OAuth client
 //                            scoped to this tag, never a pre-auth key,
 //                            which Tailscale caps at 90 days and which
@@ -196,6 +179,13 @@
 		//               server dials it through the same egress Service
 		//               (server/lib/tuist/runners/interactive_sessions.ex).
 		//               Two guests is Apple's cap, hence 5901.
+		//   :5910       tart-kubelet's macOS sandbox port relay
+		//               (SandboxPortRelayPort in
+		//               scalewayapplesiliconmachine_controller.go). The server
+		//               dials it with a single-use ticket for one guest
+		//               loopback port (infra/tart-kubelet/macos-sandboxes.md).
+		//               Nothing listens until the fleet turns on
+		//               macosFleet.sandboxPortRelay.
 		//
 		// The grants are per env pair, so a staging cluster cannot reach a
 		// production mini at the tailnet layer, independently of which
@@ -203,17 +193,17 @@
 		{
 			"src": ["tag:tuist-k8s-staging"],
 			"dst": ["tag:tuist-macmini-staging"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 		{
 			"src": ["tag:tuist-k8s-canary"],
 			"dst": ["tag:tuist-macmini-canary"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 		{
 			"src": ["tag:tuist-k8s-production"],
 			"dst": ["tag:tuist-macmini-production"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 
 		// The same path to runner hosts, minus :9091: runner and builder
@@ -222,17 +212,17 @@
 		{
 			"src": ["tag:tuist-k8s-staging"],
 			"dst": ["tag:tuist-runner-host-staging"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 		{
 			"src": ["tag:tuist-k8s-canary"],
 			"dst": ["tag:tuist-runner-host-canary"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 		{
 			"src": ["tag:tuist-k8s-production"],
 			"dst": ["tag:tuist-runner-host-production"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 
 		// ---------------------------------------------------------------
@@ -251,6 +241,9 @@
 		//          this way or not at all. Without this port the VM cannot
 		//          connect, which is silent: its logs reach neither kubectl
 		//          nor Loki.
+		//   :8443  the same ClickHouse over HTTPS, which the xcresult VMs
+		//          move to at clickhouse.managed.tls.mode `use`. Granted
+		//          ahead of that step; 8123 goes once every env is at `only`.
 		//   :4317  the Alloy receiver's OTLP gRPC intake, for the xcresult
 		//          VMs' spans (TUIST_OTEL_EXPORTER_OTLP_ENDPOINT in
 		//          values-managed-production.yaml).
@@ -270,17 +263,17 @@
 		{
 			"src": ["tag:tuist-macmini-staging"],
 			"dst": ["tag:tuist-k8s-staging"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			"src": ["tag:tuist-macmini-canary"],
 			"dst": ["tag:tuist-k8s-canary"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			"src": ["tag:tuist-macmini-production"],
 			"dst": ["tag:tuist-k8s-production"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			// The in-cluster ClickHouse as a Tailscale Service, served by the
@@ -290,18 +283,28 @@
 			// cover.
 			"src": ["tag:tuist-macmini-production"],
 			"dst": ["svc:tuist-clickhouse-production"],
-			"ip":  ["tcp:8123"],
+			"ip":  ["tcp:8123", "tcp:8443"],
+		},
+		{
+			// The Tigris-backed VM image registry (infra/helm/vm-image-registry),
+			// read-only and without authentication: this grant is who may pull
+			// the Xcode images. Layer downloads redirect to signed Tigris URLs,
+			// so only manifests cross the tailnet. Staging only, until the
+			// staging cold-pull test passes.
+			"src": ["tag:tuist-macmini-staging", "tag:tuist-runner-host-staging"],
+			"dst": ["svc:tuist-vm-images-staging"],
+			"ip":  ["tcp:5000"],
 		},
 		{
 			// The same for staging's and canary's in-cluster ClickHouse.
 			"src": ["tag:tuist-macmini-staging"],
 			"dst": ["svc:tuist-clickhouse-staging"],
-			"ip":  ["tcp:8123"],
+			"ip":  ["tcp:8123", "tcp:8443"],
 		},
 		{
 			"src": ["tag:tuist-macmini-canary"],
 			"dst": ["svc:tuist-clickhouse-canary"],
-			"ip":  ["tcp:8123"],
+			"ip":  ["tcp:8123", "tcp:8443"],
 		},
 		{
 			// The CNPG pooler, for when it is served the same way
@@ -387,10 +390,10 @@
 		},
 
 		// ---------------------------------------------------------------
-		// BER1 rack.
+		// Alder rack.
 		// ---------------------------------------------------------------
 
-		// Production cluster -> the BER1 rack's Mac minis, on SSH only.
+		// Production cluster -> the alder rack's Mac minis, on SSH only.
 		//
 		// This is the FIRST-DIAL path for rack-owned Mac minis
 		// (RackAppleSiliconMachine). A rented mini has a public IP the
@@ -417,8 +420,9 @@
 		// One /32 per mini, matching exactly what the edges advertise
 		// (infra/helm/rack-edge/sites/ber1/tailnet-routes.sh, rendered from
 		// infra/rack-switch-fleet/sites/ber1.json, and the hosts' addresses
-		// in rackFleet.hosts in values-managed-production.yaml): b01-b16 at
-		// 10.10.0.101-10.10.0.116. Not the segment's /24, although the
+		// in rackFleet.hosts in values-managed-production.yaml): alder's b01-b21 at
+		// 10.10.0.101-10.10.0.121, and larch's a01-a10 at 10.20.0.101-10.20.0.110 and
+		// b01-b10 at 10.20.0.151-10.20.0.160. Not the segment's /24, although the
 		// edges' routes are auto-approved inside it: the segment also holds
 		// the edges (10.10.0.2, .3) and ber1-store-a (10.10.0.11), and a
 		// /24 here would hand SSH to any of them the moment an edge
@@ -443,6 +447,31 @@
 				"10.10.0.114/32",
 				"10.10.0.115/32",
 				"10.10.0.116/32",
+				"10.10.0.117/32",
+				"10.10.0.118/32",
+				"10.10.0.119/32",
+				"10.10.0.120/32",
+				"10.10.0.121/32",
+				"10.20.0.101/32",
+				"10.20.0.102/32",
+				"10.20.0.103/32",
+				"10.20.0.104/32",
+				"10.20.0.105/32",
+				"10.20.0.106/32",
+				"10.20.0.107/32",
+				"10.20.0.108/32",
+				"10.20.0.109/32",
+				"10.20.0.110/32",
+				"10.20.0.151/32",
+				"10.20.0.152/32",
+				"10.20.0.153/32",
+				"10.20.0.154/32",
+				"10.20.0.155/32",
+				"10.20.0.156/32",
+				"10.20.0.157/32",
+				"10.20.0.158/32",
+				"10.20.0.159/32",
+				"10.20.0.160/32",
 			],
 			"ip":  ["tcp:22"],
 		},
@@ -477,6 +506,31 @@
 				"10.10.0.114/32",
 				"10.10.0.115/32",
 				"10.10.0.116/32",
+				"10.10.0.117/32",
+				"10.10.0.118/32",
+				"10.10.0.119/32",
+				"10.10.0.120/32",
+				"10.10.0.121/32",
+				"10.20.0.101/32",
+				"10.20.0.102/32",
+				"10.20.0.103/32",
+				"10.20.0.104/32",
+				"10.20.0.105/32",
+				"10.20.0.106/32",
+				"10.20.0.107/32",
+				"10.20.0.108/32",
+				"10.20.0.109/32",
+				"10.20.0.110/32",
+				"10.20.0.151/32",
+				"10.20.0.152/32",
+				"10.20.0.153/32",
+				"10.20.0.154/32",
+				"10.20.0.155/32",
+				"10.20.0.156/32",
+				"10.20.0.157/32",
+				"10.20.0.158/32",
+				"10.20.0.159/32",
+				"10.20.0.160/32",
 			],
 			"ip":  ["tcp:22"],
 		},
@@ -504,7 +558,7 @@
 		},
 
 		// Production cluster -> rack 2's PDU and ATS cards (larch-pdu-a,
-		// larch-pdu-b, larch-ats-a, larch-ats-b), the same path as BER1's above,
+		// larch-pdu-b, larch-ats-a, larch-ats-b), the same path as alder's above,
 		// on rack 2's management VLAN. HTTPS only.
 		{
 			"src": ["tag:tuist-k8s-production"],
@@ -523,7 +577,7 @@
 			"ip":  ["tcp:22", "tcp:830"],
 		},
 
-		// Production cluster -> the BER1 rack's Linux nodes. SSH: the operator
+		// Production cluster -> the alder rack's Linux nodes. SSH: the operator
 		// joins each one over its own tailnet address and keeps it converged
 		// (RackLinuxMachine), through the macmini-egress ProxyGroup. 10250: the
 		// API server reaches each node's kubelet (logs, exec, port-forward)
@@ -534,7 +588,7 @@
 			"ip":  ["tcp:22", "tcp:10250"],
 		},
 
-		// The BER1 switches -> the Omada controller in the production cluster,
+		// The alder switches -> the Omada controller in the production cluster,
 		// on its device ports only. The switches are not on the tailnet: their
 		// traffic reaches it through the rack's edge node, translated to the
 		// edge node's own address, so the source here is the edge node's tag
@@ -549,7 +603,7 @@
 			"ip":  ["tcp:29811-29817", "tcp:8044", "udp:29810", "udp:19810"],
 		},
 
-		// BER1's Linux nodes -> the production Alloy receiver: pod logs to its
+		// Alder's Linux nodes -> the production Alloy receiver: pod logs to its
 		// loki.source.api (3100) and node-local Kura metrics to its
 		// prometheus.receive_http (9009), both from alloy-rack in
 		// infra/helm/k8s-monitoring, and Kura's traces to its OTLP HTTP
@@ -559,6 +613,19 @@
 			"src": ["tag:tuist-rack-edge", "tag:tuist-rack-node"],
 			"dst": ["tag:tuist-k8s-production"],
 			"ip":  ["tcp:3100", "tcp:9009", "tcp:4318"],
+		},
+
+		// Production rack minis -> the racks' VM image cache, a zot registry on
+		// a rack storage node (rackFleet.imageCache), which their tart-kubelet
+		// pulls golden bases from. Over the tailnet because one site's minis
+		// have no route to the other site's machines segment until the
+		// inter-site link carries it. The hosts only: their pf refuses the
+		// VMs the tailnet range, and zot takes pushes from whoever reaches it.
+		// Canary's borrowed rack host pulls through the same cache.
+		{
+			"src": ["tag:tuist-macmini-production", "tag:tuist-macmini-canary"],
+			"dst": ["tag:tuist-rack-node"],
+			"ip":  ["tcp:5000"],
 		},
 
 		// ---------------------------------------------------------------
@@ -610,7 +677,7 @@
 			"ip":  ["tcp:8043"],
 		},
 
-		// Admins -> SSH on the BER1 rack's Linux nodes. The edges' SSH is
+		// Admins -> SSH on the alder rack's Linux nodes. The edges' SSH is
 		// reachable over the tailnet only (their WAN drops inbound :22,
 		// infra/rack-switch-fleet/AGENTS.md "Closed from outside"), and the
 		// fleet tooling uses `tuist@ber1-edge-a` as its jump host
@@ -753,7 +820,7 @@
 	// predates this section and stays manually approved; it is the
 	// tailnet's own range and no grant here targets it.
 	//
-	// The BER1 edges' routes are auto-approved too, and only inside the
+	// The alder edges' routes are auto-approved too, and only inside the
 	// rack's machines segment. They advertise one /32 per Mac mini,
 	// rendered from the rack's inventory (infra/rack-switch-fleet), so
 	// racking a mini changes their routes and hand approval would be a step
@@ -793,6 +860,7 @@
 		"services": {
 			"svc:tuist-clickhouse-production": ["tag:tuist-k8s-production"],
 			"svc:tuist-clickhouse-staging":    ["tag:tuist-k8s-staging"],
+			"svc:tuist-vm-images-staging":     ["tag:tuist-k8s-staging"],
 			"svc:tuist-clickhouse-canary":     ["tag:tuist-k8s-canary"],
 			"svc:tuist-pg-pooler-production": ["tag:tuist-k8s-production"],
 		},
@@ -846,7 +914,7 @@
 	// cluster tags hold tcp:22 to the minis for drift updates, so the SSH
 	// policy is the only thing between them and a VM shell. The test
 	// engine doesn't resolve `autogroup:*`, so the admin rule has no
-	// accept assertion here; check it by hand after a paste.
+	// accept assertion here; check it by hand after an apply.
 	"sshTests": [
 		{
 			"src":  "tag:tuist-k8s-staging",
@@ -882,7 +950,7 @@
 	// human grants (Talos, MDM, Omada UI, rack SSH, macOS fleet SSH,
 	// staging kubectl) are
 	// exercised only by the live access decisions in the console. Check
-	// them by hand after a paste (NOTES.md in the draft lists how).
+	// them by hand after an apply.
 	"tests": [
 		// Cluster -> same-env Mac minis: scrape, drift SSH and VNC relay.
 		{
@@ -911,6 +979,7 @@
 				"10.10.0.101:5900",
 				"10.10.0.2:22",
 				"10.10.0.11:22",
+				"10.10.0.12:22",
 				"192.168.0.16:443",
 				"tag:tuist-rack-edge:22",
 			],
@@ -986,6 +1055,7 @@
 			"accept": [
 				"tag:tuist-k8s-staging:5432",
 				"tag:tuist-k8s-staging:8123",
+				"tag:tuist-k8s-staging:8443",
 				"tag:tuist-k8s-staging:4317",
 				"tag:tuist-k8s-staging:3100",
 				"10.128.0.10:4000",
@@ -996,6 +1066,7 @@
 				"tag:tuist-k8s-staging:80",
 				"tag:tuist-k8s-production:5432",
 				"tag:tuist-k8s-production:8123",
+				"tag:tuist-k8s-production:8443",
 				"tag:tuist-k8s-production:3100",
 				"tag:tuist-k8s-canary:5432",
 				"tag:tuist-macmini-staging:22",
@@ -1009,6 +1080,7 @@
 			"accept": [
 				"tag:tuist-k8s-canary:5432",
 				"tag:tuist-k8s-canary:8123",
+				"tag:tuist-k8s-canary:8443",
 				"tag:tuist-k8s-canary:4317",
 				"tag:tuist-k8s-canary:3100",
 			],
@@ -1023,8 +1095,10 @@
 			"accept": [
 				"tag:tuist-k8s-production:5432",
 				"tag:tuist-k8s-production:8123",
+				"tag:tuist-k8s-production:8443",
 				"tag:tuist-k8s-production:4317",
 				"tag:tuist-k8s-production:3100",
+				"tag:tuist-rack-node:5000",
 			],
 			"deny": [
 				"tag:tuist-k8s-production:443",
@@ -1055,6 +1129,7 @@
 			"deny": [
 				"tag:tuist-k8s-staging:5432",
 				"tag:tuist-k8s-staging:8123",
+				"tag:tuist-k8s-staging:8443",
 				"tag:tuist-k8s-staging:4317",
 				"tag:tuist-k8s-staging:443",
 				"tag:tuist-k8s-production:3100",
@@ -1077,6 +1152,7 @@
 			"deny": [
 				"tag:tuist-k8s-production:5432",
 				"tag:tuist-k8s-production:8123",
+				"tag:tuist-k8s-production:8443",
 				"tag:tuist-k8s-production:4317",
 				"tag:tuist-k8s-production:80",
 				"tag:tuist-k8s-production:9000",
@@ -1104,7 +1180,7 @@
 			],
 		},
 
-		// The BER1 rack and the production cluster: the operator to the rack
+		// The alder rack and the production cluster: the operator to the rack
 		// (every mini's first-dial address, the power cards, the Linux
 		// nodes), the switches to the Omada controller, and the rack nodes'
 		// telemetry.
@@ -1120,6 +1196,7 @@
 				"10.10.0.104:22",
 				"10.10.0.109:22",
 				"10.10.0.116:22",
+				"10.10.0.121:22",
 				"192.168.0.14:443",
 				"192.168.0.15:443",
 				"192.168.0.16:443",
@@ -1127,12 +1204,13 @@
 				"192.168.0.18:443",
 			],
 			"deny": [
-				// The edges' and ber1-store-a's addresses on the machines
+				// The edges' and the storage nodes' addresses on the machines
 				// segment are not granted, even if an edge advertised them.
 				"10.10.0.2:22",
 				"10.10.0.11:22",
+				"10.10.0.12:22",
 				"10.10.0.101:5900",
-				"10.10.0.117:22",
+				"10.10.0.122:22",
 				"192.168.0.16:80",
 			],
 		},

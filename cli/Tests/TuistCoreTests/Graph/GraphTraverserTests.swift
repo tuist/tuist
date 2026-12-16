@@ -1,6 +1,7 @@
 import FileSystem
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistSupport
 import XcodeGraph
@@ -8,6 +9,7 @@ import XCTest
 @testable import TuistCore
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct GraphTraverserPackageProductTests {
     @Test func packageProductsLinkedThroughStaticTargetsIncludesDirectAndTransitiveProducts() {
         // Given
@@ -536,6 +538,51 @@ final class GraphTraverserTests: TuistUnitTestCase {
 
         // Then
         XCTAssertEqual(appExtensionBundleDependencies, [
+            .product(target: bundle.name, productName: bundle.productNameWithExtension),
+        ])
+    }
+
+    func test_resourceBundleDependencies_when_app_depends_on_login_item_with_external_resources() {
+        // Given
+        // App -> LoginItem -> StaticLibrary (External) -> Bundle
+        let app = Target.test(name: "App", destinations: .macOS, product: .app)
+        let loginItem = Target.test(name: "LoginItem", destinations: .macOS, product: .loginItem)
+        let staticLibrary = Target.test(name: "StaticLibrary", destinations: .macOS, product: .staticLibrary)
+        let bundle = Target.test(name: "Bundle", destinations: .macOS, product: .bundle)
+        let project = Project.test(targets: [app, loginItem])
+        let externalProject = Project.test(
+            path: try! AbsolutePath(validating: "/ExternalProject"),
+            targets: [staticLibrary, bundle],
+            type: .external(hash: nil)
+        )
+        let graph = Graph.test(
+            path: project.path,
+            projects: [
+                project.path: project,
+                externalProject.path: externalProject,
+            ],
+            dependencies: [
+                .target(name: app.name, path: project.path): [.target(name: loginItem.name, path: project.path)],
+                .target(name: loginItem.name, path: project.path): [.target(
+                    name: staticLibrary.name,
+                    path: externalProject.path
+                )],
+                .target(name: staticLibrary.name, path: externalProject.path): [.target(
+                    name: bundle.name,
+                    path: externalProject.path
+                )],
+                .target(name: bundle.name, path: externalProject.path): [],
+            ]
+        )
+        let subject = GraphTraverser(graph: graph)
+
+        // When
+        let appBundles = subject.resourceBundleDependencies(path: project.path, name: app.name)
+        let loginItemBundles = subject.resourceBundleDependencies(path: project.path, name: loginItem.name)
+
+        // Then
+        XCTAssertTrue(appBundles.isEmpty)
+        XCTAssertEqual(loginItemBundles, [
             .product(target: bundle.name, productName: bundle.productNameWithExtension),
         ])
     }
@@ -1979,6 +2026,52 @@ final class GraphTraverserTests: TuistUnitTestCase {
 
         // Then
         XCTAssertTrue(got.isEmpty)
+    }
+
+    func test_embeddableFrameworks_when_appDependsOnLoginItem() throws {
+        // Given
+        // App ----------> LoginItem -> FrameworkA -> FrameworkB
+        // LoginItemUITests ↗        -> Precompiled.xcframework
+        let app = Target.test(name: "App", destinations: .macOS, product: .app)
+        let loginItem = Target.test(name: "LoginItem", destinations: .macOS, product: .loginItem)
+        let uiTests = Target.test(name: "LoginItemUITests", destinations: .macOS, product: .uiTests)
+        let frameworkA = Target.test(name: "FrameworkA", destinations: .macOS, product: .framework)
+        let frameworkB = Target.test(name: "FrameworkB", destinations: .macOS, product: .framework)
+        let project = Project.test(targets: [app, loginItem, uiTests, frameworkA, frameworkB])
+        let xcframework: GraphDependency = .testXCFramework(
+            path: "/xcframeworks/Precompiled.xcframework",
+            linking: .dynamic,
+            status: .required
+        )
+        let graph = Graph.test(
+            projects: [project.path: project],
+            dependencies: [
+                .target(name: app.name, path: project.path): [.target(name: loginItem.name, path: project.path)],
+                .target(name: uiTests.name, path: project.path): [.target(name: loginItem.name, path: project.path)],
+                .target(name: loginItem.name, path: project.path): [
+                    .target(name: frameworkA.name, path: project.path),
+                    xcframework,
+                ],
+                .target(name: frameworkA.name, path: project.path): [.target(name: frameworkB.name, path: project.path)],
+                .target(name: frameworkB.name, path: project.path): [],
+                xcframework: [],
+            ]
+        )
+        let subject = GraphTraverser(graph: graph)
+
+        // When
+        let appFrameworks = subject.embeddableFrameworks(path: project.path, name: app.name)
+        let loginItemFrameworks = subject.embeddableFrameworks(path: project.path, name: loginItem.name)
+        let uiTestsFrameworks = subject.embeddableFrameworks(path: project.path, name: uiTests.name)
+
+        // Then
+        XCTAssertEqual(appFrameworks, [
+            GraphDependencyReference(xcframework),
+            .product(target: "FrameworkA", productName: "FrameworkA.framework"),
+            .product(target: "FrameworkB", productName: "FrameworkB.framework"),
+        ])
+        XCTAssertTrue(loginItemFrameworks.isEmpty)
+        XCTAssertTrue(uiTestsFrameworks.isEmpty)
     }
 
     func test_librariesPublicHeadersFolders() throws {
@@ -3698,6 +3791,34 @@ final class GraphTraverserTests: TuistUnitTestCase {
         ])
     }
 
+    func test_linkableDependencies_when_appDependsOnLoginItem_staticDependency() throws {
+        // Given
+        // App -> LoginItem -> StaticFramework
+        let app = Target.test(name: "App", destinations: .macOS, product: .app)
+        let loginItem = Target.test(name: "LoginItem", destinations: .macOS, product: .loginItem)
+        let staticFramework = Target.test(name: "StaticFramework", destinations: .macOS, product: .staticFramework)
+        let project = Project.test(targets: [app, loginItem, staticFramework])
+        let graph = Graph.test(
+            projects: [project.path: project],
+            dependencies: [
+                .target(name: app.name, path: project.path): [.target(name: loginItem.name, path: project.path)],
+                .target(name: loginItem.name, path: project.path): [.target(name: staticFramework.name, path: project.path)],
+                .target(name: staticFramework.name, path: project.path): [],
+            ]
+        )
+        let subject = GraphTraverser(graph: graph)
+
+        // When
+        let appLinkable = try subject.linkableDependencies(path: project.path, name: app.name)
+        let loginItemLinkable = try subject.linkableDependencies(path: project.path, name: loginItem.name)
+
+        // Then
+        XCTAssertTrue(appLinkable.isEmpty)
+        XCTAssertEqual(loginItemLinkable, [
+            .product(target: "StaticFramework", productName: "StaticFramework.framework"),
+        ])
+    }
+
     func test_linkableDependencies_whenHostedTestTarget_withCommonStaticProducts() throws {
         // Given
         let staticFramework = Target.test(
@@ -5061,6 +5182,33 @@ final class GraphTraverserTests: TuistUnitTestCase {
         XCTAssertEqual(got.map(\.target.name), [
             "ExtensionKitExtension",
         ])
+    }
+
+    func test_loginItemDependencies() throws {
+        // Given
+        let app = Target.test(name: "App", destinations: .macOS, product: .app)
+        let loginItem = Target.test(name: "LoginItem", destinations: .macOS, product: .loginItem)
+        let framework = Target.test(name: "Framework", destinations: .macOS, product: .framework)
+        let project = Project.test(targets: [app, loginItem, framework])
+        let graph = Graph.test(
+            path: project.path,
+            projects: [project.path: project],
+            dependencies: [
+                .target(name: app.name, path: project.path): [
+                    .target(name: loginItem.name, path: project.path),
+                    .target(name: framework.name, path: project.path),
+                ],
+                .target(name: loginItem.name, path: project.path): [],
+                .target(name: framework.name, path: project.path): [],
+            ]
+        )
+        let subject = GraphTraverser(graph: graph)
+
+        // When
+        let got = subject.loginItemDependencies(path: project.path, name: app.name).sorted()
+
+        // Then
+        XCTAssertEqual(got.map(\.target.name), ["LoginItem"])
     }
 
     func test_recursiveDependencies_whet_targetHasRecursiveDependencies() throws {
@@ -6930,6 +7078,7 @@ private struct SDKPathAndStatus: Equatable {
     var status: LinkingStatus
 }
 
+@Suite(.coverageAttribution)
 struct GraphTraverserStaticXCFrameworksReachableViaCachedTargetsTests {
     private let projectPath = try! AbsolutePath(validating: "/Project")
     private let renderer = GraphDependency.testXCFramework(
@@ -7045,6 +7194,7 @@ struct GraphTraverserStaticXCFrameworksReachableViaCachedTargetsTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct GraphTraverserTargetsProcessingStaticXCFrameworkTests {
     private let projectPath = try! AbsolutePath(validating: "/Project")
 
@@ -7178,6 +7328,7 @@ struct GraphTraverserTargetsProcessingStaticXCFrameworkTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct GraphTraverserOrphanExternalTargetsLinkingStatusTests {
     @Test(arguments: [LinkingStatus.required, .optional, .none])
     func theDependenciesOfAPackageProductAreNotOrphansWhateverTheStatusOfTheEdgeToIt(status: LinkingStatus) throws {

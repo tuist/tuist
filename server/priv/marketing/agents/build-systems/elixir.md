@@ -1,6 +1,6 @@
 # Tuist with Mix and Elixir
 
-Tuist brings Mix- and ExUnit-native depth to one productivity platform for organizations with diverse build systems. The `tuist_ex` Hex package caches supported compiled dependencies, reports compilation/test evidence, and supports flaky-test detection and balanced test sharding alongside the platform's supported Gradle, Bazel, Xcode, and canary Once workflows. Keep your Elixir toolchain and existing task setup; you do not need the Tuist CLI for this integration.
+Tuist brings Mix- and ExUnit-native depth to one productivity platform for organizations with diverse build systems. The `tuist_ex` Hex package caches supported compiled dependencies, reports compilation/test evidence, and supports flaky-test detection and balanced test sharding alongside the platform's supported Gradle, Bazel, Xcode, and canary Struo workflows. Keep your Elixir toolchain and existing task setup; you do not need the Tuist CLI for this integration.
 
 ## One productivity platform, native depth
 
@@ -24,16 +24,18 @@ Those capabilities run the project. A single compile or test log does not explai
 
 ## First experiment
 
-Follow the [Elixir getting-started guide](/en/docs-markdown/guides/get-started/elixir-project). On Elixir 1.18+, create a Tuist project with **Mix (Elixir)** as its build system and add the documented `tuist_ex` dependency. Run the setup task to connect the project, enable dependency caching, and install cold-safe compile/test aliases. Review the generated configuration alongside setup steps in aliases you already have.
+Connect to [Tuist MCP](https://tuist.dev/mcp) as the user, then call `list_accounts` and choose the intended account with `can_create_projects: true`. If a new team account is needed, call `create_organization` with its agreed `handle`. Check `list_projects`, reuse the intended project or call `create_project` with `account_handle`, `project_handle` and `build_system: "mix"`, then confirm with `get_project`. The [MCP authentication guide](/en/docs-markdown/guides/features/agentic-coding/mcp#configuration) covers user consent and supported headless claims. No Tuist CLI is needed for this workflow.
+
+Follow the [Elixir getting-started guide](/en/docs-markdown/guides/get-started/elixir-project) on Elixir 1.18+ and add its documented `tuist_ex` 1.x dependency. Supply an authorized build identity or scoped `TUIST_TOKEN`; MCP sign-in does not authenticate local Mix tasks. Run setup to enable dependency caching and install cold-safe compile/test aliases. Review the generated configuration alongside setup steps in aliases you already have.
 
 ```sh
 mix deps.get
 mix tuist.setup --project account/project
-mix tuist.login
+mix compile
 mix test
 ```
 
-Confirm the test report, then change a source file and run `mix compile` to inspect compilation evidence. Pick one expensive dependency relationship or slow test to investigate. Collect representative durations before adding sharding. Use project-scoped CI credentials, not a developer's login.
+Confirm delivery through MCP with `list_mix_builds`, `get_mix_build` and `list_test_runs` for the selected account/project; match the IDs, timestamps and commit to the execution. Retry reads within a bounded wait for ingestion. Reporting fails open, so a passing command alone does not prove delivery. Then pick one expensive dependency relationship or slow test to investigate. Collect representative durations before adding sharding. Use scoped CI credentials, not a developer's login.
 
 ## Open infrastructure you can improve
 

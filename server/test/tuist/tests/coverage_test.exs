@@ -5,12 +5,15 @@ defmodule Tuist.Tests.CoverageTest do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Environment
   alias Tuist.IngestRepo
   alias Tuist.Tests
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
-  alias Tuist.Tests.CoverageFile
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.Coverage.Workers.CommitWorker
+  alias Tuist.Tests.CoverageReport
+  alias Tuist.Tests.CoverageRunFile
+  alias Tuist.Tests.TestCaseRun
   alias Tuist.Tests.Workers.PublishCoverageWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -91,38 +94,52 @@ defmodule Tuist.Tests.CoverageTest do
     end
   end
 
+  # The run's totals in the ledger every reader finds them through.
   defp published_totals(project, test) do
-    ClickHouseRepo.one(
-      from(c in CoverageRun,
+    Tuist.Repo.one(
+      from(c in CoverageReport,
         where: c.project_id == ^project.id and c.test_run_id == ^test.id,
-        group_by: c.test_run_id,
-        select: %{
-          covered_lines: fragment("argMax(?, ?)", c.covered_lines, c.version),
-          executable_lines: fragment("argMax(?, ?)", c.executable_lines, c.version),
-          partial: fragment("argMax(?, ?)", c.partial, c.version)
-        }
+        select: %{covered_lines: c.covered_lines, executable_lines: c.executable_lines, partial: c.partial}
       )
     )
   end
 
+  describe "create_test/1 with coverage paths" do
+    test "stores no coverage outside the project's paths and records the paths on the run", %{
+      project: project,
+      account: account
+    } do
+      paths = ["Sources/Calculator/**", "!Sources/Calculator/Untested.swift"]
+
+      {:ok, test} =
+        create_test(project, account, %{
+          coverage: Map.put(coverage([add(), untested(), formatter()]), :paths, paths)
+        })
+
+      assert {files, 1} = list_files(project, test)
+      assert Enum.map(files, & &1.path) == ["Sources/Calculator/Add.swift"]
+
+      stored =
+        IngestRepo.all(from(f in CoverageRunFile, where: f.test_run_id == ^test.id, select: f.path))
+
+      assert stored == ["Sources/Calculator/Add.swift"]
+
+      assert project |> published_totals(test) |> Map.take([:covered_lines, :executable_lines]) ==
+               %{covered_lines: 2, executable_lines: 5}
+
+      assert Repo.get_by!(CoverageReport, test_run_id: test.id).paths == paths
+    end
+  end
+
   describe "create_test/1 with a build system's coverage" do
     defp tool(test) do
-      ClickHouseRepo.one(
-        from(c in CoverageRun,
-          where: c.test_run_id == ^test.id,
-          group_by: c.test_run_id,
-          select: {
-            fragment("argMax(?, ?)", c.build_system, c.version),
-            fragment("argMax(?, ?)", c.coverage_tool, c.version),
-            fragment("argMax(?, ?)", c.coverage_tool_version, c.version)
-          }
-        )
-      )
+      report = Repo.get_by!(CoverageReport, test_run_id: test.id)
+      {report.build_system, report.coverage_tool, report.coverage_tool_version}
     end
 
     defp build_systems(test) do
       ClickHouseRepo.all(
-        from(f in CoverageFile, where: f.test_run_id == ^test.id, distinct: true, select: f.build_system)
+        from(f in CoverageRunFile, where: f.test_run_id == ^test.id, distinct: true, select: f.build_system)
       )
     end
 
@@ -154,16 +171,7 @@ defmodule Tuist.Tests.CoverageTest do
           coverage: %{tool: "llvm-cov", tool_version: "27.0", platform: "ios", partial: false, files: [add()]}
         })
 
-      platform =
-        ClickHouseRepo.one(
-          from(c in CoverageRun,
-            where: c.test_run_id == ^test.id,
-            group_by: c.test_run_id,
-            select: fragment("argMax(?, ?)", c.platform, c.version)
-          )
-        )
-
-      assert platform == "ios"
+      assert Repo.get_by!(CoverageReport, test_run_id: test.id).platform == "ios"
     end
 
     test "records Xcode coverage as measured by xccov with the run's Xcode", %{project: project, account: account} do
@@ -171,6 +179,32 @@ defmodule Tuist.Tests.CoverageTest do
 
       assert tool(test) == {"xcode", "xccov", "27.0"}
       assert build_systems(test) == ["xcode"]
+    end
+
+    test "schedules the commit's fold only once the run's test case runs are written", %{
+      project: project,
+      account: account
+    } do
+      {:ok, test} =
+        create_test(project, account, %{
+          xcode_coverage: coverage([add()]),
+          test_modules: [
+            %{
+              name: "AppTests",
+              status: "success",
+              duration: 10,
+              test_cases: [%{name: "testA", test_suite_name: "Suite", status: "success", duration: 5}]
+            }
+          ]
+        })
+
+      written_at =
+        ClickHouseRepo.one(from(r in TestCaseRun, where: r.test_run_id == ^test.id, select: max(r.inserted_at)))
+
+      assert [job] = all_enqueued(worker: CommitWorker)
+      delay = div(Environment.clickhouse_flush_interval_ms(), 1000) + 5
+      enqueued_at = job.scheduled_at |> DateTime.add(-delay, :second) |> DateTime.to_naive()
+      assert NaiveDateTime.compare(enqueued_at, written_at) != :lt
     end
 
     test "schedules a Mix run's uploaded coverage with the tool that measured it", %{
@@ -237,6 +271,19 @@ defmodule Tuist.Tests.CoverageTest do
       assert file_detail(project, test, "Missing.swift") == nil
     end
 
+    test "caps a count past UInt32's maximum instead of wrapping it", %{project: project, account: account} do
+      hot =
+        file("Sources/Calculator/Hot.swift", "hot1", ["Calculator"], [{1, 2 ** 32 + 5}, {2, 7}], [
+          %{name: "hot()", line_number: 1, execution_count: 2 ** 33, covered_lines: 2, executable_lines: 2}
+        ])
+
+      {:ok, test} = create_test(project, account, %{xcode_coverage: coverage([hot])})
+
+      detail = file_detail(project, test, "Sources/Calculator/Hot.swift")
+      assert detail.lines == [{1, 4_294_967_295}, {2, 7}]
+      assert [%{execution_count: 4_294_967_295}] = detail.functions
+    end
+
     test "keeps the report's counts for a file without line data", %{project: project, account: account} do
       counts_only = %{
         file("Sources/Calculator/Legacy.swift", "legacy1", ["Calculator"], [])
@@ -260,6 +307,21 @@ defmodule Tuist.Tests.CoverageTest do
       assert published_totals(project, test) == nil
       assert CoverageFixtures.targets_for_run(project.id, test.id) == []
     end
+  end
+
+  # Readers on another replica must see all of a report's rows or none, so a
+  # report larger than the insert chunk still lands as one part.
+  test "stores a report of several chunks as one part", %{project: project, account: account} do
+    files = for i <- 1..4_500, do: file("Sources/File#{i}.swift", "blob#{i}", ["App"], [{1, 1}, {2, 0}])
+
+    {:ok, test} = create_test(project, account, %{xcode_coverage: coverage(files)})
+
+    assert IngestRepo.query!(
+             "SELECT uniqExact(_part), count() FROM coverage_run_files WHERE project_id = {p:Int64} AND test_run_id = {id:UUID}",
+             %{"p" => project.id, "id" => test.id}
+           ).rows == [[1, 4_500]]
+
+    assert published_totals(project, test) == %{covered_lines: 4_500, executable_lines: 9_000, partial: false}
   end
 
   describe "coverage streamed to a file" do
@@ -348,8 +410,8 @@ defmodule Tuist.Tests.CoverageTest do
           xcode_coverage: coverage([tracked, untracked, outside])
         })
 
-      assert ClickHouseRepo.one(
-               from(c in CoverageRun,
+      assert Repo.one(
+               from(c in CoverageReport,
                  where: c.test_run_id == ^test.id,
                  select: %{
                    build_system: c.build_system,
@@ -368,15 +430,15 @@ defmodule Tuist.Tests.CoverageTest do
              }
 
       assert ClickHouseRepo.all(
-               from(f in CoverageFile,
+               from(f in CoverageRunFile,
                  where: f.test_run_id == ^test.id,
                  order_by: f.path,
-                 select: {f.path, f.in_repository, f.build_system, f.scope_kind, f.scope_id, f.evidence_kind}
+                 select: {f.path, f.in_repository, f.build_system}
                )
              ) == [
-               {"/tmp/DerivedSources/Outside.swift", false, "xcode", "run", "", "observed"},
-               {"Sources/Calculator/Add.swift", true, "xcode", "run", "", "observed"},
-               {"Sources/Calculator/Generated.swift", false, "xcode", "run", "", "observed"}
+               {"/tmp/DerivedSources/Outside.swift", false, "xcode"},
+               {"Sources/Calculator/Add.swift", true, "xcode"},
+               {"Sources/Calculator/Generated.swift", false, "xcode"}
              ]
     end
 
@@ -392,8 +454,8 @@ defmodule Tuist.Tests.CoverageTest do
         create_test(project, account, %{xcode_coverage: coverage([file("Sources/A.swift", nil, ["A"], [{1, 1}])])})
 
       formats =
-        ClickHouseRepo.all(
-          from(c in CoverageRun,
+        Repo.all(
+          from(c in CoverageReport,
             where: c.test_run_id in ^[tracked.id, untracked.id],
             select: {c.test_run_id, c.git_object_format}
           )
@@ -449,10 +511,9 @@ defmodule Tuist.Tests.CoverageTest do
     end
   end
 
-  describe "the xcode_coverage feature flag" do
-    test "drops the coverage of an account that does not have it", %{project: project, account: account} do
-      stub(Tuist.FeatureFlags, :coverage_enabled?, fn _account, _project -> false end)
-
+  describe "build systems without coverage" do
+    test "drop the coverage a run reports", %{account: account} do
+      project = ProjectsFixtures.project_fixture(account_id: account.id, build_system: :bazel)
       {:ok, test} = create_test(project, account, %{xcode_coverage: coverage([add()])})
 
       assert CoverageFixtures.run_summary(project.id, test.id) == nil
@@ -597,17 +658,32 @@ defmodule Tuist.Tests.CoverageTest do
       )
     end
 
+    test "publish a re-run shard's upload in place of the one still pending", %{project: project, account: account} do
+      shard_plan = ShardsFixtures.shard_plan_fixture(project_id: project.id, shard_count: 2)
+      sharded = %{shard_plan_id: shard_plan.id, shard_index: 1, xcode_coverage_partial: true}
+
+      {:ok, test} = create_test(project, account, Map.put(sharded, :xcode_coverage_storage_key, "first"))
+      {:ok, _rerun} = create_test(project, account, Map.put(sharded, :xcode_coverage_storage_key, "rerun"))
+
+      assert [%{args: %{"test_run_id" => test_run_id, "storage_key" => "rerun", "shard_index" => 1}}] =
+               all_enqueued(worker: PublishCoverageWorker)
+
+      assert test_run_id == test.id
+    end
+
     test "keep the most complete totals whatever order the reports land in", %{project: project, account: account} do
       {:ok, test} = create_test(project, account, %{xcode_coverage: coverage([add()])})
       {:ok, stored} = Tests.get_test(test.id)
       Coverage.publish(stored, Coverage.rows(project.id, other_shard()), 1)
 
       # The first shard's totals, computed before the second shard reported, land last.
-      [first_computation | _] =
-        ClickHouseRepo.all(from(c in CoverageRun, where: c.test_run_id == ^test.id, order_by: [asc: c.version]))
+      published = Repo.get_by!(CoverageReport, test_run_id: test.id)
 
-      IngestRepo.insert_all(CoverageRun, [
-        first_computation |> Map.from_struct() |> Map.delete(:__meta__) |> Map.put(:inserted_at, NaiveDateTime.utc_now())
+      CoverageFixtures.coverage_reports([
+        published
+        |> Map.from_struct()
+        |> Map.delete(:__meta__)
+        |> Map.merge(%{version: published.version - 1, covered_lines: 1, inserted_at: NaiveDateTime.utc_now()})
       ])
 
       assert published_totals(project, test) == %{covered_lines: 3, executable_lines: 5, partial: true}
@@ -662,6 +738,6 @@ defmodule Tuist.Tests.CoverageTest do
       |> Enum.sort()
 
     assert tables ==
-             ~w(coverage_commit_targets coverage_file_deltas coverage_files coverage_runs coverage_target_sources coverage_test_sources git_commit_files test_impact_diffs test_impact_run_tests test_impact_runs)
+             ~w(coverage_commit_targets coverage_file_deltas coverage_file_layouts coverage_files coverage_run_files)
   end
 end

@@ -19,7 +19,6 @@ defmodule Atlas.Support do
   alias Atlas.Support.Thread
   alias Atlas.Support.Workers.DeliverChatEmailVerification
   alias Atlas.Support.Workers.DeliverReply
-  alias Atlas.Support.Workers.PostNotification
   alias Atlas.SupportInbox.Workers.ClassifyInbound
   alias Atlas.Users
   alias AtlasWeb.Endpoint
@@ -272,7 +271,6 @@ defmodule Atlas.Support do
       |> case do
         {:ok, %{thread: thread, message: message}} ->
           audit_agent_feedback(thread, message)
-          enqueue_notification(:agent_feedback_received, thread.id, message_id: message.id)
           broadcast_thread_update(thread.id)
           {:ok, %{thread: thread, message: message}}
 
@@ -339,6 +337,7 @@ defmodule Atlas.Support do
     body = attrs |> value(:body) |> normalize_text()
     reply_all? = value(attrs, :reply_all) in [true, "true", "on"]
     attachments = attrs |> value(:attachments) |> List.wrap()
+    expected_recipients = value(attrs, :expected_recipients)
 
     cond do
       is_nil(body) ->
@@ -351,7 +350,7 @@ defmodule Atlas.Support do
         {:error, :chat_reply_attachments_unsupported}
 
       true ->
-        queue_reply(thread, body, reply_all?, attachments, actor, now)
+        queue_reply(thread, body, reply_all?, attachments, expected_recipients, actor, now)
     end
   end
 
@@ -362,9 +361,9 @@ defmodule Atlas.Support do
     end
   end
 
-  defp queue_reply(thread, body, reply_all?, attachments, actor, now) do
+  defp queue_reply(thread, body, reply_all?, attachments, expected_recipients, actor, now) do
     with {:ok, attachment_metadata} <- Attachments.store(thread, attachments) do
-      case queue_reply_transaction(thread, body, reply_all?, attachment_metadata, actor, now) do
+      case queue_reply_transaction(thread, body, reply_all?, attachment_metadata, expected_recipients, actor, now) do
         {:ok, _result} = result ->
           finish_reply(result, actor)
 
@@ -375,11 +374,16 @@ defmodule Atlas.Support do
     end
   end
 
-  defp queue_reply_transaction(thread, body, reply_all?, attachment_metadata, actor, now) do
+  defp queue_reply_transaction(thread, body, reply_all?, attachment_metadata, expected_recipients, actor, now) do
     Repo.transaction(fn ->
       thread = lock_thread!(thread.id)
       delivery_channel = reply_delivery_channel_for_thread(thread)
       previous_message = latest_email_message(thread.id)
+
+      # A caller that had the recipients approved sends to those or to nobody,
+      # even when new mail on the thread changed who reply-all reaches.
+      if expected_recipients && reply_recipients(thread, previous_message, reply_all?) != expected_recipients,
+        do: Repo.rollback(:recipients_changed)
 
       message =
         create_outbound_reply!(
@@ -457,11 +461,6 @@ defmodule Atlas.Support do
 
     if reply_delivery_channel_for_message(message) == "chat" do
       audit_reply_sent_in_chat(thread, message, actor)
-
-      enqueue_notification(:reply_delivered, thread.id,
-        message_id: message.id,
-        actor_id: actor.id
-      )
     else
       audit_reply_queued(thread, message, actor)
     end
@@ -474,7 +473,6 @@ defmodule Atlas.Support do
     thread = get_thread(updated_thread.id)
     message = Enum.find(thread.messages, &(&1.id == message.id))
     audit_chat(thread, message)
-    enqueue_notification(:chat_received, thread.id, message_id: message.id)
     enqueue_chat_email_verification(thread)
     broadcast_thread_update(thread.id)
     {:ok, %{thread: thread, message: message}}
@@ -499,7 +497,6 @@ defmodule Atlas.Support do
         |> case do
           {:ok, message} ->
             audit_note(thread, message, actor)
-            enqueue_notification(:note_added, thread.id, message_id: message.id, actor_id: actor.id)
             {:ok, Repo.preload(message, :author)}
 
           {:error, reason} ->
@@ -526,11 +523,6 @@ defmodule Atlas.Support do
       {:ok, updated_thread} ->
         audit_status(updated_thread, actor)
 
-        enqueue_notification(:status_changed, updated_thread.id,
-          actor_id: actor && actor.id,
-          status: updated_thread.status
-        )
-
       _result ->
         :ok
     end)
@@ -553,11 +545,6 @@ defmodule Atlas.Support do
       |> tap(fn
         {:ok, updated_thread} ->
           audit_assignment(updated_thread, actor)
-
-          enqueue_notification(:assigned, updated_thread.id,
-            actor_id: actor && actor.id,
-            assignee_id: updated_thread.owner_id
-          )
 
         _result ->
           :ok
@@ -624,11 +611,6 @@ defmodule Atlas.Support do
       |> case do
         {:ok, delivered_message} ->
           audit_reply_delivered(delivered_message.thread, delivered_message)
-
-          enqueue_notification(:reply_delivered, delivered_message.thread_id,
-            message_id: delivered_message.id,
-            actor_id: delivered_message.author_id
-          )
 
           :ok
 
@@ -840,6 +822,14 @@ defmodule Atlas.Support do
     |> Enum.map(&normalize_message_id/1)
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
+  end
+
+  @doc """
+  The `{to, cc}` addresses a reply to `thread` would go to now. Pass them back
+  as `expected_recipients` to `reply/3` to refuse the reply if they change.
+  """
+  def reply_recipients(%Thread{} = thread, reply_all?) do
+    reply_recipients(thread, latest_email_message(thread.id), reply_all?)
   end
 
   defp reply_recipients(thread, previous_message, reply_all?) do
@@ -1058,18 +1048,6 @@ defmodule Atlas.Support do
       target_label: thread.subject,
       metadata: %{"dashboard_path" => "/commercial/support/#{thread.id}", "owner_id" => thread.owner_id}
     })
-  end
-
-  defp enqueue_notification(event, thread_id, opts) do
-    case PostNotification.enqueue(event, thread_id, opts) do
-      {:ok, _job} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning(
-          "Could not enqueue #{event} support notification for conversation #{thread_id}: #{inspect(reason)}"
-        )
-    end
   end
 
   defp enqueue_chat_email_verification(thread) do

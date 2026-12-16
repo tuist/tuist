@@ -74,6 +74,116 @@ through Helm, without a separate human kubectl elevation.
 
 Server CI's Format job runs `scripts/server-clickhouse.test.sh` against the real local/CI launcher with stubbed ClickHouse/HTTP commands and child-process-only file limits. Cover low soft limits, already-raised limits, restricted hard ceilings, unsupported raises and the already-running fast path. The launcher raises ClickHouse's soft limit to its available hard limit before spawning it; do not replace this safeguard with seed retries or reduce seed coverage to hide file-descriptor exhaustion.
 
+## Deploy sources, credentials and action pins
+
+Production deploys (`server-deployment.yml` with `environment: production`, and
+every `tuist-ops-deployment.yml` run) start with
+`scripts/production-source-guard.sh`: the run must come from main,
+`commit_sha` must be a full SHA that main contains, and every pre-built
+`sha-<hex>` image override must name a commit on main. A run from main can name
+any commit or any image a branch build pushed, so checking `github.ref` alone is
+not enough. Pass new `sha-`-tagged override inputs to the guard too. Helm CI
+runs its test, `bash .github/scripts/production-source-guard.test.sh`.
+
+The guard does not close the path on its own. Image tags are mutable, and
+overrides in other forms (Kura runtime semvers, macOS runner, CAPI and xcresult
+processor tags, digests) cannot be traced to a commit and are not checked. The
+guard also lives in the workflow it protects. The `server-k8s-production`
+environment's main-only branch policy and required reviewers remain the
+control; those settings are not in the repository.
+
+Every branch's workflows can read repository secrets, including a
+repository-level `OP_SERVICE_ACCOUNT_TOKEN`, so never put a credential that can
+write to `main`, production or a public site behind one. A job that uses
+`OP_SERVICE_ACCOUNT_TOKEN` must always run in an environment that holds its own
+token; a job that also builds pull requests enters it only on main. Set it
+only in the env of the steps that call `op`, never at job or workflow level.
+
+Wrangler deploys (`docs-tuist-dev.yml`, `handbook.yml`,
+`project-description-docs.yml`, `status-deploy.yml`) read
+`op://tuist-cloudflare/Cloudflare` with the `OP_SERVICE_ACCOUNT_TOKEN` of the
+main-only `cloudflare` environment, whose service account reads only that
+vault. Jobs that also build pull
+requests enter it only on main (`environment: ${{ github.ref == 'refs/heads/main' && 'cloudflare' || '' }}`).
+
+Signing and publish credentials never use it. A job that signs or publishes
+names a main-only environment (`apple-signing`, `app-release`, `google-play`,
+`gradle-plugin-portal`) and reads `secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN`,
+which exists only as an environment secret, so a job outside the environment
+gets nothing rather than a broader token. A job that also runs on pull requests
+enters the environment only on main (`environment: ${{ github.ref == 'refs/heads/main' && 'apple-signing' || '' }}`).
+Apple notarization and uploads use the App Store Connect API key, never an
+Apple ID password. Hex packages publish through Workload Identity in the
+`hex-publish` environment with `id-token: write`; never set `HEX_API_KEY` in a
+publish job, because Hex prefers it. Vaults, environments and rotation:
+`infra/credential-rotation.md`, "Release signing and publishing credentials".
+
+Never add a personal access token. Use `github.token` with job `permissions:`
+first; jobs a pull request can reach use the read-only Tuist CI App
+(`vars.TUIST_CI_APP_CLIENT_ID`, `secrets.TUIST_CI_APP_PRIVATE_KEY`); writes
+`GITHUB_TOKEN` cannot make (other repositories, tags at off-main commits) use
+`actions/github-app-token` with `secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY`,
+naming every repository and permission. That secret exists only in the
+main-only environments `github-automation`, `gradle-plugin-portal` and
+`hex-publish`, so the job must name one of them.
+`scripts/main-only-secrets-check.py` (`main-only-secrets.yml`) enforces both
+rules: add any new main-only secret or vault to its `MAIN_ONLY_SECRETS` or
+`MAIN_ONLY_VAULTS`. A job that checks out a release branch loads that action from
+`github.sha`, since older branches lack it. See "GitHub tokens in CI" in
+`infra/credential-rotation.md`.
+
+Jobs that name an environment, write contents or packages, or run in a called
+workflow without their own `permissions:` set up mise through
+`actions/mise` (or `mise-install`, `setup-server-mix`) with the tool cache off
+(`cache: "false"`, `mise-cache: "false"`), never `jdx/mise-action` directly.
+Any job of the same branch scope can save that cache; a restored entry
+replaces mise and its `installs/`, and mise-action runs the restored mise
+before checking its hash. The same check enforces it, through local
+composites too. A cold install costs these jobs seconds. The same jobs never
+mount or restore mise's data directory, `~/.rustup` or `~/.cargo/bin` through
+`tuist/cache-volume` or `actions/cache` either; the check flags those paths.
+
+Deploy and release workflows and the composite actions under `actions/` use
+third-party actions by full commit SHA with the exact version in a trailing
+comment (`@<sha> # v4.4.0`). Renovate pins new references in those files and
+bumps SHA and comment together. `tuist/*` actions stay on major tags. Reusable
+workflows they call, such as `sandbox-image.yml`, follow the same rule:
+`scripts/action-pins-check.py` (`action-pins.yml`) takes the file patterns from
+`renovate.json`, follows every `uses: ./.github/workflows/...` call, and fails on
+a tag reference. Pin new references in called workflows by hand.
+
+Every `1password/install-cli-action` step sets `with: version:` to the
+`1password-cli` version in the root `mise.toml`, and the same check fails on
+any other value, including a missing one. Without it the action resolves
+"latest" from app-updates.agilebits.com at run time next to the
+service-account token, and an empty answer from that service failed a
+production deploy. Every step also uses the same commit of the action,
+`1a3160d5…` (v4.1.0), which verifies the CLI's signature (gpg on Linux,
+pkgutil on macOS); the check fails on any other commit, so a bump of the
+action also updates `OP_INSTALLER_COMMIT` in `scripts/action-pins-check.py`. Bump
+the version by hand in `mise.toml`, `mise.lock` (checksums from the release
+zips), `atlas/mise.toml`, `atlas/mise.lock`,
+`luft/mise.toml`, `swifterpm/mise.toml` and every workflow step at once.
+
+`sandbox-image.yml` and `sandboxd-image.yml` attest every image they push
+(GitHub build provenance) in a separate `attest` job, so the OIDC token that
+signs is never in the build job. Both deploy workflows run "Verify sandbox image
+provenance" before they touch a cluster: each image the deploy rolls out must
+be signed by the publishing workflow. Every caller up to the cascade must grant
+`id-token: write` and `attestations: write`, or GitHub refuses the run. A tag
+published before attestations existed can be allowed through the
+`SANDBOX_UNATTESTED_IMAGE_TAGS` repository variable. Production accepts only
+images signed by a run on main (`--source-ref`). The deploy workflows grant
+`attestations: read` for the check. The step's `ENFORCE` decides whether a
+missing attestation fails the deploy (after waiting up to five minutes for a
+late signature) or only warns at once. It is true for the environments listed,
+space-separated, in the `SANDBOX_PROVENANCE_ENFORCE` repository variable: roll
+out canary, then production, and clear the variable to revert without a
+deploy. A failed `attest` job does not fail its publisher (`continue-on-error`);
+an enforcing deploy then stops on the unsigned image. Re-run the failed attest
+job, not the whole workflow: a full re-run reuses the pushed tag and signs
+nothing, which leaves allowlisting or deleting the tag.
+
 ## Server production deployment
 
 `workflows/server-production-deployment.yml` decides whether a push deploys by
@@ -83,6 +193,28 @@ replaced by a non-deployable push must still deploy. That commit is the newest
 run of this workflow in HEAD's history with a successful `… / Deploy to tuist`
 job. Do not use the deployments API: other workflows record deployments to the
 same environment. When the base cannot be resolved, the push deploys.
+
+Consecutive runs overlap: there is no workflow-level lock. The release stage
+(`server-release-stage.yml`, lock `release-workflow-main-release`) recomputes
+versions inside its lock, since they come from the latest tags; builds run
+beside it. Build images by commit before the lock and only tag them inside it,
+as `build-capi-operator` and `build-xcresult-processor-image` do: the next
+run's release waits on the lock. Image publish locks (`sandbox-image.yml`,
+`sandboxd-image.yml`) are keyed on the image tag, so a run whose tag is
+published never waits behind another tag's build. The
+canary stage (`server-canary-stage.yml`, lock
+`release-workflow-main-canary`) holds canary from the deploy until every gate
+finishes. The production stage (`server-production-stage.yml`, lock
+`release-workflow-main-production`, shared by the hotfix leg) spans the server
+deploy and remote execution. Inside the canary and production locks,
+`scripts/cascade-order-guard.sh` skips a run whose commit does not contain the
+environment's last deploy, so a slower older run never rolls one back; Helm CI
+runs its `.test.sh`. GitHub lets the last job to reach a lock replace its
+pending one, whatever its commit, so before the canary lock
+`scripts/cascade-queue-guard.sh` stops a run when a newer run is already
+waiting for or in the canary stage. A push whose run a newer push's run already follows stops
+in `check-releases` (`superseded`). Keep gates inside the canary stage and
+every production write inside the production stage.
 
 tart-kubelet (with its embedded macOS sandbox tools) ships inside the
 `capi-scaleway@` operator image, and the operator's drift loop pushes it to the
@@ -111,70 +243,6 @@ Run Chrome-bearing steps under `dbus-run-session` so Linux startup has an isolat
 session bus instead of spending the capture budget on desktop-service discovery.
 Retain screenshot PNGs and Chrome diagnostic logs on failures, but keep browser
 profiles in the disposable validation directory, outside uploaded artifacts.
-
-## Atlas native
-
-`workflows/atlas-mobile.yml` builds Android, iOS, macOS and the Rust CLI through Once
-using `actions/atlas-native/` (see its `AGENTS.md`). Fork jobs have no OIDC permission
-and use only the local cache. Trusted builds use the `tuist/atlas-mobile` cache
-when authentication succeeds, except for Android and iOS device builds, which use local caching
-only so signed releases do not consume shared outputs written by PRs. Main builds publish the tested artifacts to the
-private Tuist project's `nightly` preview track after distinct build, test and
-language-specific lint jobs pass; pull requests never publish. The single
-`atlas-mobile.yml` pipeline's automatic path filters include only `atlas-native/**`
-and all jobs skip draft pull requests. Rust auth dependencies are resolved during
-Once graph loading, so SwiftLint jobs install Rust as well as SwiftLint/Once.
-The composite materializes locked third-party sources before graph validation;
-core test jobs run both navigation and authentication suites.
-Native iOS UI suites and isolated fixture apps remain local opt-in tools; CI does
-not run them or gate preview publication on them. Rust, CLI and iOS unit tests
-remain in the separate test jobs. Fixtures make no live account-management
-requests and never enter production source globs.
-Mobile artifacts are debug Android APKs, arm64 iOS simulator bundles and arm64
-iOS device bundles. The protected main-branch publication job re-signs a device
-bundle using the existing Tuist distribution certificate and Atlas-specific
-ad-hoc profile from 1Password, then publishes its IPA alongside the APK and
-simulator app in separate steps without the 1Password token. Android distribution
-is re-signed with a stable key only when the protected environment configures
-`ATLAS_ANDROID_KEYSTORE_REF`, its password reference, alias, and the same
-`ATLAS_ANDROID_APP_LINK_SHA256` allowlist used by the server. Without a key reference,
-Android nightly publication is skipped rather than distributing ephemeral debug
-identities; debug CI artifacts remain. Android and simulator publication precede
-iOS device signing so a profile capability update cannot block them. iOS signing
-requires an Associated Domains-enabled profile and requests only the hosted app
-link domain. Its provisioning guard accepts Apple's scalar wildcard authorization
-as well as domain arrays, without copying a wildcard into the app signature. Credential-free Android signing, associated-domain and APNs capability,
-keychain-lifecycle and launcher-packaging tests also gate publication through
-`test-distribution`, which runs on macOS because the iOS capability guards require
-PlistBuddy and plutil. That job also checks Live Activity extension embedding,
-separate profile/device/certificate authorization and inside-out signing without
-credentials. The device signing copy requires its own Live Activity ad-hoc profile;
-ordinary simulator/device builds never provision one. Android builds verify locked Firebase dependencies,
-explicitly merged SDK manifests, and
-library R IDs against the final APK. Portable importer integrity/resource tests
-run without provider credentials; device signing requires a Push-enabled profile.
-PR/fork builds never receive distribution secrets. These are not
-store releases; device installation requires a UDID registered in Atlas's profile. The CLI is uploaded as a
-host-labeled archive that preserves its executable permission, not a Tuist preview.
-The Tuist project must be connected to `tuist/tuist` for GitHub OIDC access.
-The publication job installs its own Java runtime and Android build-tools, even
-though it only consumes prebuilt APKs: Tuist needs `aapt2` for metadata inspection.
-SDK setup from Android build jobs does not carry across to the macOS publisher.
-Simulator uploads use `TUIST_PREVIEW_BUILD_VERSION` with a fresh Unix timestamp
-so cached binaries do not collide with existing previews. This overrides upload
-metadata without mutating or re-signing the bundle; device packaging already
-stamps its delivery copy before distribution signing.
-
-`atlas-macos-release.yml` distributes the separate native desktop app through
-Sparkle after trusted main build/test/lint/packaging gates. macOS release builds
-avoid PR-writable shared caches. Only the protected `atlas-macos-releases`
-environment receives distribution credentials. Signing requires a Push-enabled
-Developer ID profile for the desktop App ID, derives its macOS APNs entitlement,
-and notarizes/staples before creating the final signed update. Publish the
-immutable `atlas-macos@<epoch>` payload before replacing the separate
-`atlas-appcast` feed. Credential-free profile/signing/appcast fixtures gate this
-path; they do not establish Apple provisioning, live APNs or update-installation
-acceptance. See `atlas-native/macos/distribution/AGENTS.md` for operator setup.
 
 ## Community notifications
 
@@ -217,8 +285,9 @@ stable dispatch validates an immutable release-branch tip and exact next patch,
 then reuses validation and publishing with that source. Keep control code on
 main and recheck source/tag boundaries before publication. See the stable hotfix
 procedure in `tuist_ex/README.md`; validate the guard with
-`bash .github/scripts/tuist-ex-stable-release.test.sh`. The existing
-`HEX_API_KEY` secret used by Noora must be able to publish `tuist_ex`.
+`bash .github/scripts/tuist-ex-stable-release.test.sh`. Publishing uses Hex
+Workload Identity in the `hex-publish` environment, which hex.pm must trust for
+`tuist-ex-release.yml`.
 
 The optional `custom_cache_apfs` staging smoke input runs the candidate shared
 cache lifecycle and real APFS tests in a staging macOS runner. It validates native
@@ -266,10 +335,32 @@ Git configuration, so checkout's local authentication does not reach their nativ
 SwiftPM fetches. Keep the credential in the job environment, outside cached paths;
 never persist it or extend its host scope beyond github.com.
 
+## Runner profiles
+
+macOS jobs in every `tuist` repository run on `runs-on: tuist-macos`, the
+`tuist` account's protected `macos` profile. That profile, not the
+workflows, chooses the Xcode, and it follows the catalog default
+(`default: true` in `runnersFleet.xcodeVersions`,
+`infra/helm/tuist/values-managed-common.yaml`), so our CI shares the
+pool new accounts warm. When you move the default:
+
+- Set the profile's Xcode with the Tuist MCP
+  `update_runner_profile` (`account_handle: tuist`,
+  `profile_name: macos`). This moves every repository's jobs at once,
+  with no workflow change.
+- Set `.xcode-version` to the same Xcode in the same change. Cache keys
+  hash it, so a stale value reuses caches built with the old Xcode.
+
+Only a job that needs a specific Xcode names a versioned profile:
+CLI releases on `tuist-macos-26-0-1`, matching
+`.xcode-version-releases`, and the backward-compatibility acceptance job
+on `tuist-macos-26-6`, which needs an Xcode 26. Do not add others for
+jobs that only need a recent Xcode.
+
 ## CLI dependency volumes
 
 macOS jobs in `cli.yml`, `app.yml`, `tuist-project-tests.yml` and `tuist-project-coverage-backfill.yml` use the standard
-`tuist-macos-27-0` profile and install dependencies through `tuist/install`.
+`tuist-macos` profile and install dependencies through `tuist/install`.
 Custom volumes do not require the larger M4 shape. If host cache capacity is
 unavailable, each attachment falls back independently to an empty job-local directory; always
 run dependency installation and do not require a hit in ordinary jobs. Forks use
@@ -328,11 +419,10 @@ outputs, including manifest loading and ProjectDescription helper compilation.
 
 ## Server deploy cascade volumes
 
-The production cascade's acceptance job keeps mise's data directory, `~/.rustup`
-and `~/.cargo/bin` on one `server-deploy-acceptance-tools` volume: mise records
-an installed Rust as a link to `~/.cargo/bin`, so splitting them across volumes
-can restore a toolchain mise believes is installed but cannot run. It installs
-only `tuist` and `rust`, prunes superseded Tuist releases from the volume, and
+The production cascade's acceptance job (canary environment) installs only
+`tuist` and `rust`, fresh every run: mise, its installs and the Rust toolchain
+run next to its credentials and nothing verifies them, so they never come from
+a volume or cache (see "Deploy sources, credentials and action pins"). It
 installs dependencies through `tuist/install@v1`. `Swatinem/rust-cache` keeps the
 target and registry with `cache-bin: false`; never restore an archive into a
 volume path. Jobs that install part of the toolset run tasks with
@@ -385,11 +475,14 @@ server's project-local compile function must guard the bootstrap on
 `--no-compile`; list aliases pass flags only to their final action.
 The build, format and seed jobs retain both `deps` and `_build` through the normal
 setup action. Shards attach only `deps` and download the exact build. Always
-resolve dependencies and compile the builder on cache hits. On push, instrument
-only the current shards' downloaded builds for coverage; those builds are not
-retained in cache volumes. The builder always archives plain outputs, keeping
-its ordinary `_build` volume reusable by both main and PRs without copying.
-This trades one instrumentation pass in the builder for a pass in each coverage shard.
+resolve dependencies and compile the builder on cache hits. On push and pull
+requests, the builder instruments the current ClickHouse build once for
+coverage (`mix tuist.test.build --cover`), so shards skip the pass that cost
+each of them about 85 seconds on the 2-vCPU shape. Instrumenting rewrites BEAMs
+in place, so the builder copies `_build/test/lib/tuist` (manifests included)
+out of the volume first and moves it back right after the upload, before the
+oldest-supported ClickHouse plan: the `_build` volume and the floor shards'
+build stay plain. Never leave instrumented BEAMs in the volume.
 The _build volume owns CLDR downloads; do not restore an archive inside it.
 Keep mise archive caching enabled by default for jobs with additional tools;
 only the measured builder/shard/coverage-completion jobs opt out. Postgres service health checks poll
@@ -410,41 +503,47 @@ Keep `TUIST_DEV_ALL_LOCALES=1` in both phases. Fork pull requests run both unsha
 variants without Tuist authentication or `id-token: write`, like the CLI and
 Gradle fork fallbacks. The explicitly named unsharded fallback also runs both variants when the build-plan job fails, without changing that job's failure status. Never silently fall back to the whole suite inside an authenticated shard.
 
-On push to main, the current ClickHouse shards also run with `--cover`,
-reporting the server's coverage to `tuist/server`,
-and `coverage-complete` then runs `mix tuist.coverage.complete`. The build
-job plans them without `--cover`; `mix tuist.test --no-download --cover`
-instruments each disposable downloaded build using native line counters.
+On push to main and on pull requests, the current ClickHouse shards also run
+with `--cover`, reporting the server's coverage to `tuist/server`,
+and `coverage-complete` then runs `mix tuist.coverage.complete`; a pull
+request reports and completes its merge commit, the checkout's HEAD. Both
+need the lockfile `assume-unchanged` step, or the dirty checkout's coverage
+is discarded. `mix tuist.test --no-download --cover` finds the downloaded
+build already instrumented and only loads it with native line counters.
 Keep coverage
-off pull requests, the merge queue, the floor shards and the unsharded
-fallback, and never let it fail the run. Xcode coverage of `tuist/tuist` comes
+off forks and drafts (they never reach the sharded jobs), the merge queue,
+the floor shards and the unsharded fallback, and never let it fail the run. Xcode coverage of `tuist/tuist` comes
 from `tuist-project-tests.yml` (`tuist/tuist Tests`), which runs every macOS `tuist test` of the
 CLI and the app (cli.yml and app.yml keep builds, lint and the Linux suite). On
 a pull request the unit, app and acceptance tests run selectively: hashing
 skips whole targets, then `Tuist.swift`'s `.coverage()` strategy asks the server
-which XCTest tests of the targets left to run (Swift Testing and the
-acceptance targets, which don't link TestCoverageAttribution, always run when
-their target does; see `server/docs/coverage-test-selection.md`), and
+which tests of the targets left to run (Swift Testing tests outside
+`.coverageAttribution` suites and the acceptance targets, which don't link
+TestCoverageAttribution, always run when their target does; see `server/docs/coverage-test-selection.md`), and
 `coverage-complete` runs `tuist coverage complete` once all three finished,
 whatever their result (not on drafts or forks). On a push to main the
 `cache` job warms the binary cache first, uploading the compilation-cache plugin's `cas.log`
-and the CLI session logs when it fails, then the unit, app and acceptance tests run in full
-(`--no-selective-testing`), so every measured merge is a complete baseline for
-coverage-based test selection, and `coverage-complete`
-follows when unit and app passed and the acceptance run has finished. The unit, app and acceptance tests record per-target evidence,
-which the CLI reads from Xcode's raw profiles: the server carries
-targets selective testing skipped only from runs that recorded evidence under
-the same hash: main's full runs
-for every selective run and a pull request's own runs for its later pushes.
-The CLI's unit test targets and the app's `TuistMenuBarTests` also
+and the CLI session logs when it fails, then the unit, app and acceptance tests run
+selectively, like a pull request, and `coverage-complete`
+follows when unit and app passed and the acceptance run has finished. A nightly
+scheduled run tests main's head in full (`--no-selective-testing`) off the macOS
+peak, so coverage-based test selection always has a checkpoint at most a day old;
+keep at least one full run a day, because selection reads checkpoints only from full runs.
+The CLI's unit test targets and the app's `TuistMenuBarTests`
 link TestCoverageAttribution (as a dynamic framework), so their XCTest tests
-record per-test evidence: when a
-skipped target has no such same-hash run (or it fails the server's checks),
-those tests still carry one by one from the latest run whose executed files
-match, and so do tests skipped by identifier (`--skip-test-targets`,
-`-skip-testing`). Acceptance and Swift Testing tests have no per-test evidence,
-so in those cases they stay gaps (`not_linked`).
-Quarantined tests are outside the figure either way. Every merge runs on its own (no queue); a new push to a
+record per-test evidence: the server carries the tests of
+targets selective testing skipped from runs that recorded it under
+the same hash (main's full runs
+for every selective run and a pull request's own runs for its later pushes),
+or else one by one from the latest run whose executed files
+match, and so it does for tests skipped by identifier (`--skip-test-targets`,
+`-skip-testing`). Their Swift Testing suites carry `.coverageAttribution`, which
+runs them one at a time while a run records, so they record evidence too and
+the targets stay parallel;
+acceptance tests have none, so when skipped they stay gaps (`not_linked` or `no_evidence`).
+Quarantined tests are outside the figure either way. On main a run in progress
+finishes and only the newest push waits behind it, so pushes in between are never
+run and their changes land in the next run's diff; a new push to a
 pull request cancels its run in progress, so a superseded commit is never
 signalled. The default checkout is enough: every job of a run reports the same
 commit, on a pull request the run's merge commit (`GITHUB_SHA`; the depth-1
@@ -468,7 +567,10 @@ they cannot flip the CLI's own unit tests. The coverage runs pass no
 `--derived-data-path`: the CLI locates Xcode's derived data itself
 (`DerivedDataLocator`). If a run's export can't find it, it falls back to the
 result bundle's xccov report, which never covers cached code; the server shows
-that run's `coverage_tool` as `xccov`.
+that run's `coverage_tool` as `xccov`. Jobs that install Rust unlocked for the
+Cargo fixtures (unit tests, acceptance shards, the backfill) mark `mise.lock`
+`assume-unchanged` before testing, like `server.yml`: the install rewrites it,
+and a dirty checkout's coverage never counts toward the commit.
 
 Keep persistent cache mounts outside `RUNNER_TEMP`: GitHub's end-of-job temp
 cleanup deletes their contents before the cache-volume backend publishes them.
@@ -482,8 +584,9 @@ Only manually dispatched jobs get package-write permissions, and all writes go
 to the isolated `tuist-mix-benchmark` package, never the deployment cache or image
 tags. Count restore/export and asynchronous publication separately; a compilation
 speedup alone does not establish a net win. The deployment workflows share the
-stable `server-image-prod-hosted-amd64-projects-v1` volume after a measured win.
-Keep fetched dependencies layer-cached, retain only the four local projects,
+stable `server-image-prod-hosted-amd64-projects-v2` volume after a measured win.
+Keep fetched dependencies layer-cached, retain only the four local projects
+and their `phoenix-colocated` assets (commit rejects snapshots without them),
 and make attachment/preparation/export failures fall back without failing the
 image build. Historical deployment SHAs without the helper stay registry-only.
 Mix owns Elixir/OTP invalidation; native outputs never enter this snapshot.
@@ -499,7 +602,41 @@ not describe this as default-branch-only protection; deployments requiring that
 boundary need server-enforced per-key restrictions or account-wide writer policy.
 No workflow-side check can fence another job that can publish the same key.
 If a snapshot causes compilation to fail, clear that volume in Runners → Volumes
-or rotate its `-v1` key; do not retry the image build automatically.
+or rotate its `-vN` key; do not retry the image build automatically.
+
+The deploy workflows attach the `server-image-prod-hosted-…-projects-v2`
+volume only when they build the main commit the run was started for, because
+attaching also lets the job save it: `mix compile` reuses a restored BEAM whose
+Mix manifest still matches the checked-out source without recompiling it, so
+whoever saves this key can plant BEAMs a later main build ships unreviewed. The
+restore step runs only if `github.ref == 'refs/heads/main'`, and in
+`server-deployment.yml` also `env.DEPLOY_SHA == github.sha`: a run dispatched
+from main can name any `commit_sha`, including a branch commit, and the
+production source guard checks that only for production. Branch dispatches and
+manual builds of other commits build cold. The key moved from `-v1` to `-v2`
+with this gate, because branches could save `-v1` before it. A rerun of an
+older main run still saves that older main commit's snapshot; Mix recompiles
+what changed since, and the next main build replaces it.
+
+`scripts/main-only-secrets-check.py` fails when any job, privileged or not,
+attaches a `server-image-prod-hosted-` key or the `tuist-server-docker-mix`
+directory, through local composites too, with any `if:` other than an `&&`
+conjunction of exactly these terms: the main-ref test, one
+`<ref> == github.sha` for every other ref an `actions/checkout` in the job or
+its composites names, and `hashFiles('…') != ''` checks. Nothing else is
+accepted, so parentheses, negation, `||` and function wrappers fail, and a
+`run:` step that runs `git checkout` (or switch, reset, restore, worktree)
+makes the job fail outright. Keys and paths resolve `${{ env.NAME }}` from the
+step, job and workflow env; a key or path made only of other expressions counts
+as this cache when the job, its workflow env or the composite mentions it.
+Action names compare case-insensitively. The manual benchmark's isolated
+`server-image-prod-amd64-mix-benchmark-v1` key never feeds a deployed image and
+is exempt. Deliberate obfuscation, such as a key assembled in a shell step,
+still passes. These checks govern only the repository's own workflows: a branch
+that adds or modifies a workflow can still save the key, and a main-only
+**Save cache from** profile policy would not stop a run from main that builds
+another commit either. Closing that needs server-enforced per-key writer
+restrictions.
 
 The Docker smoke eval also runs the shipped activity-log parser with no arguments
 and requires its usage message and exit code 2. Keep that assertion: app startup
@@ -553,6 +690,17 @@ Automatic Atlas releases retain the conventional-scope policy. Manual recovery o
 
 The SwifterPM E2E workflow probes public Git HTTP status and isolated Git access after a failure. Keep probes credential-free and do not log authorization headers or change the test result.
 
+## Tailnet policy
+
+`workflows/tailscale-policy.yml` validates `infra/tailscale/acls.json` on pull
+requests, applies it on main behind the `tailscale-policy` environment's
+required reviewers, and checks drift hourly, all through GitHub OIDC federated
+identities and `scripts/tailscale-policy.sh`. Keep the apply job on a
+GitHub-hosted runner, never print the live policy (this repository's logs are
+public), and run `bash scripts/tailscale-policy.test.sh` from this directory
+with `hujsonfmt` on PATH. Agents never approve its deployment; see
+`infra/tailscale/README.md`.
+
 ## CodeQL
 
 `workflows/codeql.yml` replaces GitHub's CodeQL default setup. Default setup
@@ -564,7 +712,13 @@ are rejected.
 ## CLI Linux release
 
 `release-cli-linux` in `workflows/cli-build-publish.yml` builds both Linux
-tarballs on `tuist-linux-large` inside `swift:6.4.1-noble`. The fleet is amd64-only,
+tarballs inside `swift:6.4.1-noble`, x86_64 on `tuist-linux-large` (16 GB) and
+aarch64 on `tuist-linux-xlarge` (32 GB): the aarch64 cross-compile of TuistServer's
+generated OpenAPI code went past 16 GB while x86_64 peaks near 10 GB. Swift Build
+does not report a compiler the kernel kills for memory and links the stale objects
+in `.build`, so the job's memory check fails on any kill and warns above 75% of the
+limit. Treat undefined `TuistServer` symbols at link time as memory, not cache,
+until that check says otherwise. The fleet is amd64-only,
 so aarch64 is cross-compiled through the static Linux SDK and the bundle
 script checks the architecture and that the binary is static before packaging.
 The job builds `inputs.ref` with the bundler and SDK setup from the
@@ -590,12 +744,13 @@ removed. Keep the registry proxy, the resolve retry and the
 ## Runners acceptance
 
 `workflows/runners-acceptance.yml` runs a job on each Tuist Runners fleet of an
-environment and fails, naming the layer, when dispatch, the server's OIDC token,
-Kura reachability, Kura auth, the Kura data path, Xcode cache setup or remote
+environment and fails, naming the layer, when dispatch, a Linux runner VM that
+its host kills once the guest fills its RAM, the server's OIDC token, Kura
+reachability, Kura auth, the Kura data path, Xcode cache setup or remote
 cache hits break. Its scripts and fixture live in `scripts/runners-acceptance/`.
 The deploy cascade's `runners-acceptance` job runs it against canary through
 `gate.sh` and gates `production` on it; the hourly schedule runs it against
-production's rented fleet, the BER1 rack and the Linux pool.
+production's alder rack and Linux pool.
 Canary's macOS probe runs on ber1-runner-b02, which production lends canary
 (see "Lending a host to another env" in `infra/rack-nodes/AGENTS.md`); its
 jobs take canary's public cache, so the rack-local cache on ber1-store-a is
@@ -620,7 +775,8 @@ covered only by the production schedule.
   `node --test .github/scripts/runners-acceptance/acceptance.test.cjs` after
   `npm ci --ignore-scripts` at the repository root.
 - Canary also runs three sequential Docker-cache phases through
-  `runners-docker-cache-probe.yml` after both ordinary Linux probes: cold (which
+  `runners-docker-cache-probe.yml` beside the ordinary Linux probes, which only
+  read the Docker cache (they publish `unchanged`): cold (which
   also builds the changed source in-job), same-size write and final reuse. Each
   publication wait costs the deploy about 2.5 minutes, so the gate keeps only the
   cross-job transitions: the next job reads the cold job's mutable marker, and
@@ -636,6 +792,12 @@ covered only by the production schedule.
   agent's 25-second wait and the attach fails as `timeout`. The 120-second pauses are
   allowances, not publication proof; slow publication fails rather than retries.
   Keep production's scheduled probes usable while its Docker cache is disabled.
+  The deploy cascade runs these phases only when `check-releases` reports
+  `docker-cache-changed` (a Docker cache path changed since production's last
+  deploy, or no base was found); otherwise `gate.sh` dispatches with
+  `docker_cache=false` and requires only the native and container probes. A
+  manual dispatch and runner-image releases still run them. Add a path to that
+  list when it starts to affect a job's Docker cache.
 - Health checks are not enough: a Kura that cannot reach the server's token
   introspection answers `/up` and degrades every lookup into a slow miss. Keep
   the authenticated blob round trip and the rebuild from an empty local CAS,
@@ -691,9 +853,30 @@ covered only by the production schedule.
   an announcement's age), and the cascade passes the deployed images to the
   probes: Linux checks `EXPECTED_LINUX_IMAGE`, the macOS probe requires its
   `TUIST_RUNNER_IMAGE` to be one of `EXPECTED_MACOS_IMAGES`.
+- Production rolls macOS runner image releases out through the server
+  (`Tuist.Runners.ImageRollouts`), not deploys. `runner-image-release.yml`'s
+  `rollout` job lists the lines the release moves
+  (`scripts/runner-image-rollout-lines.sh`, tested by its `.test.sh`) and
+  reports them to `POST /api/internal/runners/image-releases` before it
+  dispatches the deploy; the server first pins each line to the image it runs
+  (the `tuist-runner-line-images` ConfigMap the chart reads), so that deploy
+  moves no production line. If the report fails, the deploy is not
+  dispatched. The server opens each line's `…-candidate` pool once its hosts
+  hold the target, and the `probe` job, which waits on the server, then
+  dispatches `runner-image-line-probes.yml` at the candidates with the
+  release, whose `report` job posts each line's result back. Waves advance on
+  the server's gate and promote by patching the pools. A release that skips
+  staging is expedited and promotes as soon as the server ticks.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
   cascade, like macOS's `runner-image-release.yml`: build, tag, stage on canary
-  and production (up to an hour), then dispatch the deployment.
+  and production (up to an hour), report production's default Ubuntu shapes to
+  the same endpoint (`scripts/linux-runner-image-rollout-lines.sh`, tested by its
+  `.test.sh` in `linux-runner-image.yml`), whose Linux rollout moves them wave by
+  wave, then dispatch the deployment for everything else. If the report fails,
+  the deploy is not dispatched. Its `probe` job dispatches the same line probes
+  with `platform=linux` (a `Linux <line> (<label>)` job running
+  `linux-runtime.sh`); their pickup bound is 45 minutes because a Linux
+  candidate starts no runner while its line has queued jobs.
 - To prove a broken endpoint fails fast, dispatch with `cache_endpoint` set to a
   wrong URL; it skips the expected-host check and overrides what dispatch hands
   each job.

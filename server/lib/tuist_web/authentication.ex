@@ -13,8 +13,10 @@ defmodule TuistWeb.Authentication do
   alias Phoenix.LiveView.Socket
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserMFA
+  alias Tuist.Accounts.UserPasskey
   alias Tuist.Accounts.UserToken
   alias Tuist.Analytics
   alias Tuist.Authorization
@@ -122,11 +124,15 @@ defmodule TuistWeb.Authentication do
   end
 
   @doc """
-  Returns the signed-in user for a user session or the signed-in Tuist app, or `nil`.
+  Returns the signed-in user for a user session or a signed-in first-party app (the
+  Tuist app or Luft), or `nil`.
 
-  The app's OAuth access tokens authenticate as the user's account with the user as
-  issuer. Other OAuth clients have the same token shape, so the app's grant is checked
-  (`Tuist.Push.oauth_session/2`). Account and project tokens return `nil`.
+  The apps' OAuth access tokens authenticate as the user's account with the user as
+  issuer. Other OAuth clients have the same token shape, so the grant's client is
+  checked (`Tuist.Push.first_party_session?/2`). The configured Luft server is
+  also admitted, but only with an active `luft:app` grant. This does not turn
+  it into a first-party client or grant project/account API permissions.
+  Account and project tokens return `nil`.
   """
   def app_user(conn) do
     case authenticated_subject(conn) do
@@ -135,7 +141,7 @@ defmodule TuistWeb.Authentication do
 
       %AuthenticatedAccount{issued_by: %User{} = user} ->
         with ["Bearer " <> bearer] <- get_req_header(conn, "authorization"),
-             {:ok, _session} <- Push.oauth_session(bearer, user) do
+             true <- Push.first_party_session?(bearer, user) or Push.luft_app_session?(bearer, user) do
           user
         else
           _ -> nil
@@ -222,24 +228,33 @@ defmodule TuistWeb.Authentication do
   if you are not using LiveView.
   """
   def log_in_user(conn, user, params \\ %{}) do
-    # An enrolled factor always means a challenge: a verified session is only
-    # issued by UserMFA.complete_challenge/2 and bound by log_in_user_session/3.
-    if UserMFA.enabled?(user) do
-      challenge = UserMFA.create_challenge(user, params)
+    # An enrolled factor means a challenge unless this browser already passed
+    # one for the same user, such as a passkey session that an organization's
+    # SSO sends through its provider. Verified sessions are only issued by
+    # UserMFA under the user lock and bound by log_in_user_session/3.
+    {current_token, conn} = ensure_user_token(conn)
 
-      conn
-      |> configure_session(renew: true)
-      |> BrowserSession.clear_authentication()
-      |> delete_remember_me_cookie()
-      |> put_session(:pending_mfa, challenge)
-      |> put_session(:pending_mfa_remember, params["remember_me"] == "true")
-      |> maybe_put_post_invitation_context(params[:post_invitation_return_to], user.id, params[:post_invitation_token])
-      |> redirect(to: ~p"/users/mfa")
-      |> halt()
+    with true <- UserMFA.challenge_required?(user, params),
+         %UserToken{} = session <- UserMFA.continue_verified_session(user, current_token, params) do
+      log_in_user_session(conn, session, params)
     else
-      token = Accounts.generate_user_session_token(user, params)
-      complete_user_login(conn, user, token, params)
+      false -> complete_user_login(conn, user, Accounts.generate_user_session_token(user, params), params)
+      nil -> challenge_mfa(conn, user, params)
     end
+  end
+
+  defp challenge_mfa(conn, user, params) do
+    challenge = UserMFA.create_challenge(user, params)
+
+    conn
+    |> configure_session(renew: true)
+    |> BrowserSession.clear_authentication()
+    |> delete_remember_me_cookie()
+    |> put_session(:pending_mfa, challenge)
+    |> put_session(:pending_mfa_remember, params["remember_me"] == "true")
+    |> maybe_put_post_invitation_context(params[:post_invitation_return_to], user.id, params[:post_invitation_token])
+    |> redirect(to: ~p"/users/mfa")
+    |> halt()
   end
 
   # MFA issues the credential atomically with proof consumption. Binding its
@@ -300,6 +315,23 @@ defmodule TuistWeb.Authentication do
 
   defp maybe_write_remember_me_cookie(conn, _token, _params) do
     delete_remember_me_cookie(conn)
+  end
+
+  @doc """
+  Binds this browser to a replacement session token, such as one issued when
+  an MFA factor changes.
+
+  The browser stays signed in across restarts only if its previous login did.
+  The remember-me cookie is the record of that choice: it outlives the
+  browser-session `_tuist_key` cookie, which mobile Safari often discards.
+  """
+  def replace_session_token(conn, token, auth_method) do
+    remember? = conn |> fetch_cookies() |> Map.fetch!(:req_cookies) |> Map.has_key?(@remember_me_cookie)
+    conn = BrowserSession.put_authentication(conn, token, auth_method, remember?)
+
+    if remember?,
+      do: put_resp_cookie(conn, @remember_me_cookie, token, @remember_me_options),
+      else: delete_remember_me_cookie(conn)
   end
 
   @doc """
@@ -528,6 +560,18 @@ defmodule TuistWeb.Authentication do
     on_mount(:require_sso_authentication, params, session, Phoenix.Component.assign(socket, :sso_members_only?, true))
   end
 
+  # See require_authenticated_user_for_previews/2. A live navigation inside the
+  # preview live_session runs only the on_mount hooks, not that plug, so a
+  # signed-out socket opened on a public preview must be checked here too.
+  def on_mount(:require_authenticated_user_for_previews, %{"id" => preview_id} = params, _session, socket) do
+    if authenticated?(socket.assigns) or preview_open_to_anonymous_visitors?(params) do
+      {:cont, socket}
+    else
+      path = ~p"/#{params["account_handle"]}/#{params["project_handle"]}/previews/#{preview_id}"
+      {:halt, LiveView.redirect(socket, to: login_path(~p"/users/log_in", path))}
+    end
+  end
+
   defp assign_browser_session_path(socket, params) do
     # The client supplies navigation state, never identity or authorization.
     # Match it to this view/action and its actual route scope before using it.
@@ -649,13 +693,13 @@ defmodule TuistWeb.Authentication do
 
     account_handle = get_in(socket.assigns, [:sso_route_params, "account_handle"])
 
-    case required_sso_organization(socket, account_handle, socket.assigns[:current_user_session]) do
+    case account_requirement(socket, account_handle, socket.assigns[:current_user_session]) do
       nil ->
         {:cont, socket}
 
-      _organization ->
+      _requirement ->
         # A socket cannot update the session cookie. Go through HTTP first,
-        # so redirect_to_sso_sign_in records this page, not an old return URL.
+        # so the plug's redirect records this page, not an old return URL.
         # Old clients without a valid path use this organization's entry page.
         return_to = socket.assigns[:browser_session_path] || ~p"/#{account_handle}/projects"
         {:halt, LiveView.redirect(socket, to: return_to)}
@@ -734,12 +778,15 @@ defmodule TuistWeb.Authentication do
   end
 
   def require_sso_authentication(%{params: %{"account_handle" => account_handle}} = conn, _opts) do
-    case required_sso_organization(conn, account_handle, conn.assigns[:current_user_session]) do
+    case account_requirement(conn, account_handle, conn.assigns[:current_user_session]) do
       nil ->
         conn
 
-      organization ->
+      {:sso, organization} ->
         redirect_to_sso_sign_in(conn, organization)
+
+      {:mfa, organization} ->
+        redirect_to_mfa_enrollment(conn, organization)
     end
   end
 
@@ -753,9 +800,12 @@ defmodule TuistWeb.Authentication do
     conn |> assign(:sso_members_only?, true) |> require_sso_authentication(opts)
   end
 
-  defp required_sso_organization(_subject, nil, _session), do: nil
+  # What the session still needs before it can use the account in the path:
+  # `{:sso, organization}` to sign in through the organization's provider, or
+  # `{:mfa, organization}` to pass a second factor. `nil` when nothing.
+  defp account_requirement(_subject, nil, _session), do: nil
 
-  defp required_sso_organization(subject, account_handle, session) do
+  defp account_requirement(subject, account_handle, session) do
     cond do
       TuistWeb.OperatorGrant.active_grant?(subject, account_handle) ->
         # An operator holding a valid grant for this account bypasses the
@@ -776,14 +826,32 @@ defmodule TuistWeb.Authentication do
       true ->
         with account when not is_nil(account) <- Accounts.get_account_by_handle(account_handle),
              organization_id when not is_nil(organization_id) <- account.organization_id,
-             {:ok, organization} <- Accounts.get_organization_by_id(organization_id),
-             true <- organization.sso_enforced and not is_nil(organization.sso_provider),
-             true <- sso_applies_to?(subject.assigns, organization),
-             false <- UserToken.satisfies_sso?(session, organization) do
-          organization
+             {:ok, organization} <- Accounts.get_organization_by_id(organization_id) do
+          cond do
+            sso_required?(subject.assigns, organization, session) -> {:sso, organization}
+            mfa_required?(subject.assigns, organization, session) -> {:mfa, organization}
+            true -> nil
+          end
         else
           _ -> nil
         end
+    end
+  end
+
+  defp sso_required?(assigns, organization, session) do
+    organization.sso_enforced and not is_nil(organization.sso_provider) and
+      sso_applies_to?(assigns, organization) and not UserToken.satisfies_sso?(session, organization)
+  end
+
+  # Only members are held to the requirement: everyone else sees no more than
+  # the organization's public data, as a signed-out visitor would.
+  defp mfa_required?(assigns, organization, session) do
+    with true <- Organization.mfa_required?(organization),
+         false <- UserToken.satisfies_mfa?(session, organization),
+         %User{} = user <- assigns[:current_user] do
+      Accounts.belongs_to_organization?(user, organization)
+    else
+      _ -> false
     end
   end
 
@@ -802,14 +870,20 @@ defmodule TuistWeb.Authentication do
   redirecting to the provider.
   """
   def require_sso_authentication_for_account_api(%{params: %{"account_handle" => account_handle}} = conn, _opts) do
-    case required_sso_organization(conn, account_handle, conn.assigns[:current_user_session]) do
+    case account_requirement(conn, account_handle, conn.assigns[:current_user_session]) do
       nil ->
         conn
 
-      _organization ->
+      {:sso, _organization} ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "Sign in with this organization's single sign-on provider to use its Tuist tools."})
+        |> halt()
+
+      {:mfa, _organization} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "This organization requires two-factor authentication. Set it up and sign in again."})
         |> halt()
     end
   end
@@ -817,7 +891,8 @@ defmodule TuistWeb.Authentication do
   @doc """
   Guards pages that issue credentials acting for the user in every account
   they can reach, such as OAuth authorizations and CLI device codes, so the
-  credential cannot be used to sidestep an organization's SSO enforcement.
+  credential cannot be used to sidestep an organization's SSO enforcement or
+  its two-factor requirement.
   """
   def require_sso_authentication_for_credentials(conn, _opts) do
     case current_user(conn) do
@@ -825,9 +900,14 @@ defmodule TuistWeb.Authentication do
         conn
 
       user ->
-        case Accounts.sso_requirement(user, conn.assigns[:current_user_session]) do
+        session = conn.assigns[:current_user_session]
+
+        case Accounts.sso_requirement(user, session) do
           :ok ->
-            conn
+            case Accounts.mfa_requirement(user, session) do
+              :ok -> conn
+              {:mfa_required, organization} -> redirect_to_mfa_enrollment(conn, organization)
+            end
 
           {:sign_in_with, organization} ->
             redirect_to_sso_sign_in(conn, organization)
@@ -840,6 +920,61 @@ defmodule TuistWeb.Authentication do
                   )
         end
     end
+  end
+
+  # Enrolling a factor replaces the session with one that passed it. A member
+  # who already has a passkey confirms it's them with it instead, on a page
+  # that returns to the one they asked for.
+  defp redirect_to_mfa_enrollment(conn, %Organization{} = organization) do
+    handle =
+      case Accounts.get_account_from_organization(organization) do
+        %{name: name} -> name
+        nil -> nil
+      end
+
+    if TuistWeb.UserPasskeyController.enabled?() and UserPasskey.list(current_user(conn)) != [] do
+      conn
+      |> put_flash(
+        :info,
+        dgettext("dashboard_auth", "%{organization} requires two-factor authentication. Use your passkey to continue.",
+          organization: handle
+        )
+      )
+      |> redirect(to: reauthentication_path(current_path(conn), mfa: true))
+      |> halt()
+    else
+      redirect_to_authenticator_enrollment(conn, handle)
+    end
+  end
+
+  @doc """
+  The page where a signed-in user confirms it's them before a sensitive
+  change, returning to `return_to` afterwards. With `mfa: true` it only offers
+  a second factor, for an organization that requires one.
+  """
+  def reauthentication_path(return_to, opts \\ []) do
+    query =
+      Enum.reject(
+        [return_to: session_return_to(return_to), mfa: if(opts[:mfa], do: "true")],
+        fn {_key, value} -> is_nil(value) end
+      )
+
+    ~p"/users/reauthenticate?#{query}"
+  end
+
+  defp redirect_to_authenticator_enrollment(conn, handle) do
+    conn
+    |> put_return_to(:user_return_to, current_path(conn))
+    |> put_flash(
+      :error,
+      dgettext(
+        "dashboard_auth",
+        "%{organization} requires two-factor authentication. Set up an authenticator app to continue.",
+        organization: handle
+      )
+    )
+    |> redirect(to: ~p"/users/settings/mfa")
+    |> halt()
   end
 
   defp redirect_to_sso_sign_in(conn, organization) do
@@ -900,22 +1035,23 @@ defmodule TuistWeb.Authentication do
     end
   end
 
-  def require_authenticated_user_for_previews(%{path_params: %{"id" => preview_id}} = conn, opts) do
-    case Tuist.AppBuilds.preview_by_id(preview_id, preload: :project) do
-      {:error, _} ->
-        require_authenticated_user(conn, opts)
+  def require_authenticated_user_for_previews(%{path_params: %{"id" => _} = path_params} = conn, opts) do
+    if preview_open_to_anonymous_visitors?(path_params), do: conn, else: require_authenticated_user(conn, opts)
+  end
 
-      {:ok, preview} ->
-        if (preview.visibility || preview.project.default_previews_visibility) == :public or
-             Authorization.authorize(
-               :preview_read,
-               nil,
-               preview.project
-             ) == :ok do
-          conn
-        else
-          require_authenticated_user(conn, opts)
-        end
+  # Only a preview of the project the URL names counts, so a public preview
+  # can't vouch for a URL under another project.
+  defp preview_open_to_anonymous_visitors?(%{
+         "account_handle" => account_handle,
+         "project_handle" => project_handle,
+         "id" => preview_id
+       }) do
+    with %Project{} = project <- Projects.get_project_by_account_and_project_handles(account_handle, project_handle),
+         {:ok, preview} <- Tuist.AppBuilds.preview_by_id(preview_id, project_id: project.id) do
+      (preview.visibility || project.default_previews_visibility) == :public or
+        Authorization.authorize(:preview_read, nil, project) == :ok
+    else
+      _ -> false
     end
   end
 
@@ -924,17 +1060,32 @@ defmodule TuistWeb.Authentication do
   defp maybe_store_return_to(conn), do: conn
 
   def signed_in_path(user) do
-    project =
-      if is_nil(user.last_visited_project_id) do
-        user |> Projects.get_all_project_accounts() |> List.first()
-      else
-        Projects.get_project_account_by_project_id(user.last_visited_project_id)
+    case signed_in_project(user) do
+      nil -> "/#{user.account.name}/projects"
+      project -> "/#{project.handle}"
+    end
+  end
+
+  @doc """
+  The billing page of the account `signed_in_path/1` lands the user in, so a
+  user who works in an organization upgrades that organization rather than
+  their personal account.
+  """
+  def signed_in_billing_path(user) do
+    account =
+      case signed_in_project(user) do
+        nil -> user.account
+        project -> project.account
       end
 
-    if project do
-      "/#{project.handle}"
+    "/#{account.name}/billing"
+  end
+
+  defp signed_in_project(user) do
+    if is_nil(user.last_visited_project_id) do
+      user |> Projects.get_all_project_accounts() |> List.first()
     else
-      "/#{user.account.name}/projects"
+      Projects.get_project_account_by_project_id(user.last_visited_project_id)
     end
   end
 end

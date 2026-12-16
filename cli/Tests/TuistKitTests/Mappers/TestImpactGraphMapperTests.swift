@@ -1,6 +1,7 @@
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistCore
 import TuistGit
@@ -8,6 +9,7 @@ import TuistServer
 import XcodeGraph
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TestImpactGraphMapperTests {
     private let gitController = MockGitControlling()
     private let resolveBaselineService = MockResolveTestImpactBaselineServicing()
@@ -35,15 +37,20 @@ struct TestImpactGraphMapperTests {
             gitHistoryService: gitHistoryService
         )
         given(gitHistoryService)
-            .publish(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .sync(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
             .willReturn(nil)
+        given(gitHistoryService)
+            .storeCommitFiles(
+                sha: .any, parentSHAs: .any, repositoryURL: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any
+            )
+            .willReturn(.unsupported)
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
         given(gitController).topLevelGitDirectory(workingDirectory: .any).willReturn(path)
         given(gitController).gitInfo(workingDirectory: .any)
             .willReturn(.test(branch: "feature", sha: "head", pullRequestNumber: 7))
         given(gitController).checkedOutCommit(workingDirectory: .any)
             .willReturn(GitCheckedOutCommit(sha: "head", parentSHAs: []))
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
     }
 
     @Test func leaves_the_graph_alone_without_a_selector() async throws {

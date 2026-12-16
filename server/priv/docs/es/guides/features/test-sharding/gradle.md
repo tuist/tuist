@@ -1,13 +1,13 @@
 ---
 {
-  "title": "Segmentación de tests de Gradle",
-  "titleTemplate": ":title · Segmentación de tests · Funcionalidades · Guías · Tuist",
-  "description": "Distribuye los tests de Gradle entre varios runners de CI con la segmentación de tests de Tuist."
+  "title": "Sharding de tests de Gradle",
+  "titleTemplate": ":title · Sharding de tests · Funcionalidades · Guías · Tuist",
+  "description": "Distribuye los tests de Gradle entre varios runners de CI con el sharding de tests de Tuist."
 }
 ---
-# Fragmentación de tests de Gradle {#gradle-test-sharding}
+# Fragmentación de tests en Gradle {#gradle-test-sharding}
 
-El plugin de Gradle para Tuist incluye soporte integrado para la fragmentación de tests. Planifica las suites de test que Tuist registró en ejecuciones anteriores de CI de las tareas de test de tus proyectos y utiliza el servidor de Tuist para crear planes de fragmentos equilibrados basados en datos históricos de tiempos.
+El plugin de Gradle para Tuist incluye soporte nativo para la fragmentación de tests. Planifica las suites de test que Tuist registró en ejecuciones anteriores de CI de las tareas de test de tus proyectos y utiliza el servidor de Tuist para crear planes de fragmentos equilibrados basados en datos históricos de tiempos.
 
 > [!IMPORTANT]
 > **Requisitos**
@@ -23,7 +23,7 @@ La fragmentación de tests sigue un flujo de trabajo de dos fases:
 
 ## Fase de compilación {#build-phase}
 
-Prepara los fragmentos de test usando la tarea `tuistPrepareTestShards`:
+Prepara los fragmentos de test utilizando la tarea `tuistPrepareTestShards`:
 
 ```sh
 ./gradlew tuistPrepareTestShards \
@@ -60,7 +60,7 @@ La referencia del fragmento se deriva automáticamente de las variables de entor
 
 ## Fase de test {#test-phase}
 
-Cada runner de fragmento ejecuta sus tests asignados usando la tarea estándar `test`. Cuando `TUIST_SHARD_INDEX` está establecida, el plugin obtiene automáticamente la asignación de fragmentos del servidor y filtra la ejecución de tests para incluir solo las suites asignadas. Las tareas de test en proyectos sin suites asignadas al fragmento se omiten.
+Cada runner de fragmento ejecuta sus tests asignados utilizando la tarea estándar `test`. Cuando `TUIST_SHARD_INDEX` está establecida, el plugin obtiene automáticamente la asignación de fragmentos del servidor y filtra la ejecución de tests para incluir solo las suites asignadas. Las tareas de test en proyectos sin suites asignadas al fragmento se omiten.
 
 El último fragmento ejecuta todas las tareas de test y excluye las suites asignadas a los otros fragmentos, de modo que las suites que aún no tienen ejecuciones registradas, como las recién añadidas, siguen ejecutándose.
 
@@ -74,11 +74,11 @@ Si estableces `-PtuistShardTestTask` en la fase de compilación, ejecuta esa mis
 
 <!-- @snippet: ./_ci-providers -->
 
-Cada trabajo de compilación y de fragmento necesita autenticarse antes de ejecutar Gradle. Instala la CLI de Tuist y ejecuta `tuist auth login` con la identidad OIDC de tu proveedor de CI, o expón un token de cuenta como `TUIST_TOKEN`. Consulta <.localized_link href="/guides/server/authentication#gradle-plugin-authentication">Autenticación del plugin de Gradle</.localized_link>. Los ejemplos siguientes omiten ese paso.
+Cada trabajo de compilación y fragmento necesita autenticarse antes de ejecutar Gradle. Instala la CLI de Tuist y ejecuta `tuist auth login` con la identidad OIDC de tu proveedor de CI, o expón un token de cuenta como `TUIST_TOKEN`. Consulta <.localized_link href="/guides/server/authentication#gradle-plugin-authentication">Autenticación del plugin de Gradle</.localized_link>. Los ejemplos siguientes omiten ese paso.
 
 ### GitHub Actions {#github-actions}
 
-Usa una estrategia de matriz para ejecutar fragmentos en paralelo:
+Utiliza una estrategia de matriz para ejecutar los fragmentos en paralelo:
 
 ```yaml
 name: Tests
@@ -238,7 +238,7 @@ steps:
       buildkite-agent pipeline upload .tuist-shard-pipeline.yml
 ```
 
-Cada paso generado tiene `TUIST_SHARD_INDEX` configurado en su entorno. Añade el comando de test a cada paso de fragmento usando un script compartido:
+Cada paso generado tiene `TUIST_SHARD_INDEX` configurada en su entorno. Añade el comando de test a cada paso de fragmento usando un script compartido:
 
 ```bash
 # .buildkite/shard-step.sh
@@ -310,7 +310,7 @@ workflows:
 
 ### Bitrise {#bitrise}
 
-En Bitrise, Tuist escribe `.tuist-shard-matrix.json` en el `BITRISE_DEPLOY_DIR`, poniéndolo a disposición como artefacto de compilación para las etapas posteriores del pipeline. Usa Bitrise Pipelines con flujos de trabajo paralelos predefinidos:
+En Bitrise, Tuist escribe `.tuist-shard-matrix.json` en `BITRISE_DEPLOY_DIR`, poniéndolo a disposición como artefacto de compilación para las etapas posteriores del pipeline. Usa Bitrise Pipelines con flujos de trabajo paralelos predefinidos:
 
 ```yaml
 # bitrise.yml
@@ -369,4 +369,4 @@ workflows:
 ```
 
 > [!TIP]
-> Bitrise no admite la creación dinámica de trabajos paralelos en tiempo de ejecución. Define un número fijo de flujos de trabajo de fragmento en tus etapas de pipeline; los flujos de trabajo dentro de una etapa se ejecutan en paralelo automáticamente.
+> Bitrise no admite la creación dinámica de trabajos paralelos en tiempo de ejecución. Define un número fijo de flujos de trabajo de fragmentos en tus etapas de pipeline; los flujos de trabajo dentro de una etapa se ejecutan en paralelo automáticamente.

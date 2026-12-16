@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Prepare additive KVM prerequisites before Helm switches any Linux pools.
-# Usage: runner-kvm-prepare.sh <rendered-json-array> <release> <namespace>
+# Usage: runner-kvm-prepare.sh <rendered-json-array> <release> <namespace> [<daemonset-release>]
+# The plugins' DaemonSets carry <daemonset-release>'s ownership, <release> by
+# default: with `runnerNodes.ownRelease` the runner-nodes release owns them.
 set -euo pipefail
 render="${1:?rendered JSON array required}"
 release="${2:?release required}"
 namespace="${3:?namespace required}"
+daemonset_release="${4:-$release}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fleets="$(jq -r '[.[] | select(.kind == "RunnerPool" and .spec.os == "linux" and .spec.nestedVirtualization == true) | .spec.fleetSelector] | unique[]' "$render")"
@@ -27,10 +30,10 @@ provider_image="$(jq -er '.spec.template.spec.containers[] | select(.name == "ma
 kubectl --request-timeout=30s -n "$provider_namespace" set image "deployment/$provider_name" "manager=$provider_image"
 kubectl -n "$provider_namespace" rollout status "deployment/$provider_name" --timeout=10m
 
-jq --arg release "$release" --arg ns "$namespace" '{apiVersion:"v1",kind:"List",items:[.[] |
+jq --arg release "$release" --arg daemonset_release "$daemonset_release" --arg ns "$namespace" '{apiVersion:"v1",kind:"List",items:[.[] |
   select(.metadata.labels["app.kubernetes.io/component"] == "kvm-device-plugin") |
   select(.kind == "ServiceAccount" or .kind == "ClusterRole" or .kind == "ClusterRoleBinding" or .kind == "DaemonSet") |
-  .metadata.annotations["meta.helm.sh/release-name"] = $release |
+  .metadata.annotations["meta.helm.sh/release-name"] = (if .kind == "DaemonSet" then $daemonset_release else $release end) |
   .metadata.annotations["meta.helm.sh/release-namespace"] = $ns |
   .metadata.labels["app.kubernetes.io/managed-by"] = "Helm"]}' "$render" > "$work/plugin.json"
 jq -e '.items | length == 4' "$work/plugin.json" >/dev/null
@@ -41,7 +44,7 @@ kubectl -n "$plugin_namespace" rollout status "daemonset/$plugin_name" --timeout
 
 # Exclusive-CPU pools get /dev/kvm from the NRI plugin instead, when the
 # release renders it; the gate below covers only the device plugin.
-jq --arg release "$release" --arg ns "$namespace" '{apiVersion:"v1",kind:"List",items:[.[] |
+jq --arg release "$daemonset_release" --arg ns "$namespace" '{apiVersion:"v1",kind:"List",items:[.[] |
   select(.kind == "DaemonSet" and .metadata.labels["app.kubernetes.io/component"] == "kvm-nri-plugin") |
   .metadata.annotations["meta.helm.sh/release-name"] = $release |
   .metadata.annotations["meta.helm.sh/release-namespace"] = $ns |

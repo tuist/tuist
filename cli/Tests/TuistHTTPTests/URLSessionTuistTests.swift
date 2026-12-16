@@ -4,9 +4,10 @@
     import TuistEnvironment
     import TuistEnvironmentTesting
 
+    import TestCoverageAttribution
     @testable import TuistHTTP
 
-    @Suite(.serialized)
+    @Suite(.serialized, .coverageAttribution)
     struct URLSessionTuistTests {
         @Test(.withMockedEnvironment())
         func all_Apple_session_factories_install_the_trust_policy_without_custom_anchors() {
@@ -26,6 +27,15 @@
                 .timeoutIntervalForRequest)
             #expect(URLSession.tuistDefault.configuration.timeoutIntervalForResource == URLSession.shared.configuration
                 .timeoutIntervalForResource)
+        }
+
+        @Test(.withMockedEnvironment())
+        func multipart_upload_lanes_give_concurrent_parts_separate_sessions() {
+            let concurrentParts = (1 ... 10).map { URLSession.tuistMultipartUpload(lane: $0) }
+            #expect(Set(concurrentParts.map(ObjectIdentifier.init)).count == 10)
+            #expect(!concurrentParts.contains { $0 === URLSession.tuistShared })
+            #expect(URLSession.tuistMultipartUpload(lane: 11) === URLSession.tuistMultipartUpload(lane: 1))
+            #expect(concurrentParts.allSatisfy { $0.delegate is TuistURLSessionDelegate })
         }
 
         @Test(.withMockedEnvironment())

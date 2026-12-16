@@ -1,19 +1,20 @@
-name: Notify Slack on failure
+name: Send CI failures to Amp
 
 on:
   workflow_run:
     workflows:
       - Android
       - App
-      - Cache
-      - Cache Deploy
-      - Cache Release
       - CLI
       - CLI Cache EE
       - CLI Canary Release
       - CLI Promote to Stable
       - CLI Release Candidate
+      - Cloudflare IP Ranges
       - CNPG Restore Drill
+      - Container Image Scan
+      - Elixir Dependency Audit
+      - External Vulnerability Scan
       - Gradle
       - Gradle Cache Acceptance
       - Gradle Release
@@ -23,6 +24,7 @@ on:
       - Mgmt Cluster Apply
       - Noora
       - Noora Storybook Deployment
+      - OpenSSH Noble Backport
       - Processor
       - Processor Deploy
       - Runners Acceptance
@@ -45,13 +47,21 @@ on:
 permissions: {}
 
 jobs:
-  notify:
-    # The weekly CLI releases also alert when cancelled: they share the cli-publish
-    # concurrency group with canaries, and a newer queued run cancels a pending one.
-    # Scheduled Runners Acceptance runs alert when cancelled too: its dispatch
-    # watchdog cancels the run when no runner picks a probe up.
+  # Sends the failure to the Amp CI failure listener (.amp/plugins/github-ci-failures.ts),
+  # which hands it to the thread named in the commit's Amp-Thread-ID trailer or starts a fix
+  # thread. It takes GitHub's workflow_run webhook format, but a repository webhook would send
+  # every run on every branch three times and exceed the Amp webhook's 10 events a minute, so
+  # this job forwards only the failures below.
+  # The weekly CLI releases also count when cancelled: they share the cli-publish
+  # concurrency group with canaries, and a newer queued run cancels a pending one.
+  # Scheduled Runners Acceptance runs count when cancelled too: its dispatch
+  # watchdog cancels the run when no runner picks a probe up.
+  # `branches: [main]` matches the head branch name, so a fork PR from its own
+  # `main` branch would also match; only forward runs of this repository's code.
+  amp:
     if: >-
       github.repository == 'tuist/tuist' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.conclusion == 'failure' ||
       (github.event.workflow_run.event != 'workflow_dispatch' &&
       contains(fromJSON('["CLI Promote to Stable", "CLI Release Candidate"]'), github.event.workflow_run.name) &&
@@ -60,40 +70,44 @@ jobs:
       github.event.workflow_run.name == 'Runners Acceptance' &&
       github.event.workflow_run.conclusion == 'cancelled'))
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
     steps:
-      - uses: 1password/install-cli-action@v2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load secrets from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.CACHE_OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
-          SLACK_WEBHOOK_URL=$(op read 'op://cache/SLACK_WEBHOOK_URL/password')
-          echo "::add-mask::$SLACK_WEBHOOK_URL"
-          echo "SLACK_WEBHOOK_URL=$SLACK_WEBHOOK_URL" >> $GITHUB_ENV
-      - name: Build Slack payload
+          AMP_CI_WEBHOOK_URL=$(op read 'op://cache/AMP_CI_WEBHOOK_URL/password')
+          AMP_CI_WEBHOOK_SECRET=$(op read 'op://cache/AMP_CI_WEBHOOK_SECRET/password')
+          echo "::add-mask::$AMP_CI_WEBHOOK_URL"
+          echo "::add-mask::$AMP_CI_WEBHOOK_SECRET"
+          echo "AMP_CI_WEBHOOK_URL=$AMP_CI_WEBHOOK_URL" >> $GITHUB_ENV
+          echo "AMP_CI_WEBHOOK_SECRET=$AMP_CI_WEBHOOK_SECRET" >> $GITHUB_ENV
+      - name: Send the failure to the Amp CI failure listener
         env:
-          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
-          EVENT: ${{ github.event.workflow_run.event }}
-          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          COMMIT_MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
-          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
         run: |
-          SHORT_SHA="${SHA:0:7}"
-          COMMIT_URL="${REPO_URL}/commit/${SHA}"
-          case "$CONCLUSION" in
-            cancelled) OUTCOME="was cancelled" ;;
-            timed_out) OUTCOME="timed out" ;;
-            *) OUTCOME="failed" ;;
-          esac
-          if [ "$EVENT" = "push" ]; then
-            TEXT=$(printf ':x: <%s|%s> %s on main for <%s|tuist%s>: %s' "$RUN_URL" "$WORKFLOW_NAME" "$OUTCOME" "$COMMIT_URL" "$SHORT_SHA" "$COMMIT_MESSAGE")
-          else
-            TEXT=$(printf ':x: <%s|%s> %s (triggered by %s)' "$RUN_URL" "$WORKFLOW_NAME" "$OUTCOME" "$EVENT")
-          fi
-          jq -n --arg text "$TEXT" '{text: $text}' > "$RUNNER_TEMP/slack-payload.json"
-      - uses: slackapi/slack-github-action@v2
-        with:
-          webhook: ${{ env.SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          payload-file-path: ${{ runner.temp }}/slack-payload.json
+          set -euo pipefail
+          # The listener treats a failure after a pass as a new breakage, and a failure after a
+          # failure as the same one. Cancelled and skipped runs say neither.
+          PREVIOUS=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?branch=main&status=completed&per_page=30" \
+            --jq "[.workflow_runs[] | select(.run_number < $RUN_NUMBER and (.conclusion | IN(\"success\", \"failure\", \"timed_out\", \"startup_failure\")))][0].conclusion // \"\"")
+          BODY="$RUNNER_TEMP/amp-ci-event.json"
+          jq -c '{action, repository: {full_name: .repository.full_name}, workflow_run: (.workflow_run | {id, name, run_number, run_attempt, event, conclusion, head_branch, head_sha, html_url, workflow_id, head_commit, head_repository: {full_name: .head_repository.full_name}})}' \
+            "$GITHUB_EVENT_PATH" > "$BODY"
+          SIGNATURE=$(openssl dgst -sha256 -hmac "$AMP_CI_WEBHOOK_SECRET" -r < "$BODY" | cut -d' ' -f1)
+          curl -sS --fail-with-body --retry 5 --retry-all-errors --max-time 30 -o /dev/null \
+            -H 'Content-Type: application/json' \
+            -H 'X-GitHub-Event: workflow_run' \
+            -H "X-GitHub-Delivery: notify-failure-$RUN_ID-$RUN_ATTEMPT" \
+            -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
+            -H "X-Tuist-Previous-Conclusion: $PREVIOUS" \
+            --data-binary "@$BODY" "$AMP_CI_WEBHOOK_URL"

@@ -156,6 +156,8 @@ public enum EnvKey: String, CaseIterable {
 
     case runnerSSHJobRef = "TUIST_RUNNER_SSH_JOB_REF"
     case runnerSSHPath = "TUIST_RUNNER_SSH_PATH"
+    case runnerVNCJobRef = "TUIST_RUNNER_VNC_JOB_REF"
+    case runnerVNCPath = "TUIST_RUNNER_VNC_PATH"
 
     // SCAFFOLD
 
@@ -205,6 +207,8 @@ public enum EnvKey: String, CaseIterable {
     case testShardSkipUpload = "TUIST_TEST_SHARD_SKIP_UPLOAD"
     case testShardArchivePath = "TUIST_TEST_SHARD_ARCHIVE_PATH"
     case testStressNewTests = "TUIST_TEST_STRESS_NEW_TESTS"
+    case testSnapshots = "TUIST_TEST_SNAPSHOTS"
+    case testSnapshotSet = "TUIST_TEST_SNAPSHOT_SET"
 
     // TEST SHOW
 
@@ -428,6 +432,24 @@ public enum EnvKey: String, CaseIterable {
     case coverageCompleteCommit = "TUIST_COVERAGE_COMPLETE_COMMIT"
     case coverageCompleteJSON = "TUIST_COVERAGE_COMPLETE_JSON"
 
+    // SNAPSHOTS UPLOAD
+
+    case snapshotsUploadPath = "TUIST_SNAPSHOTS_UPLOAD_PATH"
+    case snapshotsUploadSet = "TUIST_SNAPSHOTS_UPLOAD_SET"
+    case snapshotsUploadFullHandle = "TUIST_SNAPSHOTS_UPLOAD_FULL_HANDLE"
+    case snapshotsUploadDiffThreshold = "TUIST_SNAPSHOTS_UPLOAD_DIFF_THRESHOLD"
+    case snapshotsUploadSelective = "TUIST_SNAPSHOTS_UPLOAD_SELECTIVE"
+    case snapshotsUploadAllImageNamesFile = "TUIST_SNAPSHOTS_UPLOAD_ALL_IMAGE_NAMES_FILE"
+    case snapshotsUploadFailOnChanges = "TUIST_SNAPSHOTS_UPLOAD_FAIL_ON_CHANGES"
+    case snapshotsUploadJSON = "TUIST_SNAPSHOTS_UPLOAD_JSON"
+
+    // SNAPSHOTS DOWNLOAD
+
+    case snapshotsDownloadPath = "TUIST_SNAPSHOTS_DOWNLOAD_PATH"
+    case snapshotsDownloadSet = "TUIST_SNAPSHOTS_DOWNLOAD_SET"
+    case snapshotsDownloadFullHandle = "TUIST_SNAPSHOTS_DOWNLOAD_FULL_HANDLE"
+    case snapshotsDownloadJSON = "TUIST_SNAPSHOTS_DOWNLOAD_JSON"
+
     // ORGANIZATION UPDATE MEMBER
 
     case organizationUpdateMemberOrganizationName = "TUIST_ORGANIZATION_UPDATE_MEMBER_ORGANIZATION_NAME"
@@ -526,6 +548,15 @@ public enum EnvKey: String, CaseIterable {
     public func envValue<T: ExpressibleByArgument>() -> T? {
         guard let envValueString else {
             return nil
+        }
+        // ArgumentParser reads only `true` and `false`; the other clients (and our docs) also take `1`/`0`
+        // and `yes`/`no`, as in `TUIST_TEST_SELECTIVE_TESTING=0`, which would otherwise be ignored.
+        if T.self == Bool.self {
+            switch envValueString.lowercased() {
+            case "1", "true", "yes": return true as? T
+            case "0", "false", "no": return false as? T
+            default: return nil
+            }
         }
         return T(argument: envValueString)
     }

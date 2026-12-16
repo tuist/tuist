@@ -25,9 +25,6 @@
   }
 
   & > [data-part="cache-runs"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & [data-part="empty-cache-runs-table-card-section"] {

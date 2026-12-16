@@ -27,6 +27,16 @@ Every section below opens with what's missing today and then walks you through t
 
 ## Create the project
 
+For an agent-driven setup, follow <.localized_link href="/guides/get-started#account-and-project">MCP account and project creation</.localized_link> with `build_system: "xcode"`; `generated-xcode` is a CLI scaffolding choice, not an MCP build-system value. On a Mac, scaffold the local project separately in an empty directory:
+
+```bash
+tuist init --build-system generated-xcode --name MyApp --platform ios --no-server
+```
+
+Set the returned `account/project` as `fullHandle` in the generated `Tuist.swift`, preserving `project: .tuist()` and the other options. Set `url` there for a different Tuist server. Supply an authorized `TUIST_TOKEN` or supported workload identity for native build authentication; MCP authentication does not sign in the CLI. Continue with `tuist generate --no-open` and the repository's build/test commands. macOS and the Tuist CLI are still required, but browser login is not required when build credentials are available.
+
+For interactive setup instead:
+
 The fastest way to see it working is a fresh project. In an empty directory, run `tuist init` and choose **Create a generated project**, pick the platform, confirm the name, then authenticate and pick the account that should own the project.
 
 ```bash
@@ -34,7 +44,7 @@ mkdir MyApp && cd MyApp
 tuist init
 ```
 
-If you're driving this from a coding agent or a script, run `tuist auth login` first (the browser flow waits for you to press Enter), then use the non-interactive form:
+When choosing CLI provisioning instead of MCP, authenticate the CLI first, then use the non-interactive form:
 
 ```bash
 tuist init --build-system generated-xcode --name MyApp --platform ios --account <account>

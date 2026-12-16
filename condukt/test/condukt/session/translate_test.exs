@@ -65,5 +65,29 @@ defmodule Condukt.Session.TranslateTest do
       assert Translate.llm_opts([thinking_level: :high], [])[:reasoning_effort] == :high
       refute Keyword.has_key?(Translate.llm_opts([thinking_level: nil], []), :reasoning_effort)
     end
+
+    test "turns on Anthropic prompt caching with a breakpoint on the last message" do
+      for model <- ["anthropic:claude-haiku-4-5", %{provider: :anthropic, id: "claude-haiku-4-5"}] do
+        assert Enum.sort(Translate.llm_opts([model: model], [])[:provider_options]) ==
+                 [anthropic_cache_messages: true, anthropic_prompt_cache: true]
+      end
+
+      refute Keyword.has_key?(Translate.llm_opts([model: "openai:gpt-5"], []), :provider_options)
+    end
+
+    test "keeps the caller's own Anthropic cache settings" do
+      off = [request_options: [provider_options: [anthropic_prompt_cache: false]], model: "anthropic:claude-haiku-4-5"]
+      assert Translate.llm_opts(off, [])[:provider_options] == [anthropic_prompt_cache: false]
+
+      earlier = [
+        request_options: [provider_options: [anthropic_cache_messages: -2]],
+        model: "anthropic:claude-haiku-4-5"
+      ]
+
+      assert Enum.sort(Translate.llm_opts(earlier, [])[:provider_options]) == [
+               anthropic_cache_messages: -2,
+               anthropic_prompt_cache: true
+             ]
+    end
   end
 end

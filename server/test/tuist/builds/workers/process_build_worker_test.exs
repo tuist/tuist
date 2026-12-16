@@ -272,8 +272,9 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
       expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:error, :object_not_found} end)
       reject(&Builds.create_build/1)
 
-      assert {:error, :object_not_found} =
-               ProcessBuildWorker.perform(oban_job(job_args(build.id, account.id, project.id), 3, 7))
+      job = %{oban_job(job_args(build.id, account.id, project.id)) | meta: %{"snoozed" => 2}}
+
+      assert {:error, :object_not_found} = ProcessBuildWorker.perform(job)
     end
 
     test "discards the job when the project is not found", %{

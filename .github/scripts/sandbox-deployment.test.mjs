@@ -11,6 +11,7 @@ const root = join(scripts, '../..');
 const versionScript = join(scripts, 'sandbox-image-version.sh');
 const daemonVersionScript = join(scripts, 'sandboxd-image-version.sh');
 const tagScript = join(scripts, 'sandbox-live-image-tag.sh');
+const rootfsSourceScript = join(scripts, 'sandbox-rootfs-source.sh');
 const image = 'ghcr.io/tuist/tuist-sandbox-template';
 const daemonImage = 'ghcr.io/tuist/sandboxd';
 const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
@@ -57,6 +58,35 @@ test('unrelated server changes reuse the published template version', (t) => {
   assert.equal(version(dir), `sha-${sha.slice(0, 12)}`);
 });
 
+test('documentation changes reuse the template, guest skills do not', (t) => {
+  const dir = repository(t);
+  const sha = commit(dir, 'infra/sandbox-image/Dockerfile', 'FROM scratch');
+  for (const path of ['infra/sandbox-image/AGENTS.md', 'infra/sandbox-image/CLAUDE.md', 'infra/amp-orbs/README.md',
+    'infra/claude-code-runners/README.md', 'infra/sandbox-image/remote-execution.md']) {
+    commit(dir, path, path);
+    assert.equal(version(dir), `sha-${sha.slice(0, 12)}`, path);
+  }
+  const skill = commit(dir, 'infra/sandbox-image/agent-home/skills/example/SKILL.md', 'skill');
+  assert.equal(version(dir), `sha-${skill.slice(0, 12)}`);
+});
+
+test('the rootfs source ignores the tools drive binaries and the Tuist CLI pin', (t) => {
+  const dir = repository(t);
+  const sha = commit(dir, 'infra/sandbox-image/Dockerfile', 'FROM scratch');
+  for (const path of ['infra/sandbox-image/cmd/sbx-agent/main.go', 'infra/sandbox-image/cmd/sbx-worker/main.go',
+    'infra/sandbox-image/internal/guest/guest_linux.go', 'infra/sandbox-image/internal/toolsdrive/toolsdrive.go',
+    'infra/sandbox-image/cmd/sbx-imagebuild/main_test.go', 'infra/sandbox-image/AGENTS.md', 'infra/amp-orbs/Dockerfile',
+    'infra/sandbox-image/tuist-cli.env']) {
+    commit(dir, path, path);
+    assert.equal(version(dir, rootfsSourceScript), `sha-${sha.slice(0, 12)}`, path);
+  }
+  for (const path of ['infra/sandbox-image/Dockerfile', 'infra/sandbox-image/agent-home/skills/x/SKILL.md',
+    'infra/sandbox-image/internal/imagebuild/build.go', 'infra/sandbox-image/ci-guest-image']) {
+    const changed = commit(dir, path, `${path} changed`);
+    assert.equal(version(dir, rootfsSourceScript), `sha-${changed.slice(0, 12)}`, path);
+  }
+});
+
 test('image, bootstrap and publisher changes each select a new template', (t) => {
   const dir = repository(t);
   for (const path of ['infra/sandbox-image/Dockerfile', 'infra/sandbox-image/orb-bootstrap.sh', 'infra/amp-orbs/Dockerfile', 'infra/claude-code-runners/Dockerfile',
@@ -88,7 +118,7 @@ test('unrelated server, template and daemon documentation changes reuse the publ
   const dir = repository(t);
   const sha = commit(dir, 'infra/sandboxd/cmd/sandboxd/main.go', 'package main');
   for (const path of ['server/app.ex', 'infra/sandbox-image/Dockerfile', '.github/workflows/sandbox-image.yml',
-    'infra/sandboxd/AGENTS.md', 'infra/sandboxd/validation/README.md']) {
+    'infra/runner-cache/archive.go', 'infra/sandboxd/AGENTS.md', 'infra/sandboxd/validation/README.md']) {
     commit(dir, path, path);
   }
   assert.equal(version(dir, daemonVersionScript), `sha-${sha.slice(0, 12)}`);
@@ -97,7 +127,8 @@ test('unrelated server, template and daemon documentation changes reuse the publ
 test('daemon source, image and publisher changes each select a new daemon', (t) => {
   const dir = repository(t);
   for (const path of ['infra/sandboxd/cmd/sandboxd/main.go', 'infra/sandboxd/internal/vm/vm.go', 'infra/sandboxd/Dockerfile',
-    'infra/sandboxd/go.sum', 'infra/sandboxd/validation/validate-job.sh', '.github/workflows/sandboxd-image.yml',
+    'infra/sandboxd/go.sum', 'infra/sandboxd/validation/validate-job.sh', 'infra/runner-cache/sparse/sparse.go',
+    'infra/runner-cache/go.mod', '.github/workflows/sandboxd-image.yml',
     '.github/scripts/sandboxd-image-version.sh']) {
     const sha = commit(dir, path, path);
     assert.equal(version(dir, daemonVersionScript), `sha-${sha.slice(0, 12)}`);
@@ -247,7 +278,15 @@ test('all production legs require publication and promote the same template and 
     assert.equal(jobs[name].with.sandboxd_image_tag, '${{ needs.build-sandboxd.outputs.image_tag }}', name);
   }
   assert.ok(jobs.production.needs.includes('canary'));
-  assert.ok(jobs.production.needs.includes('acceptance-tests'));
+  // Each stage hands the same tags to every deploy inside it.
+  const canary = workflow('server-canary-stage.yml').jobs;
+  const production = workflow('server-production-stage.yml').jobs;
+  for (const leg of [canary.canary, canary['remote-execution-canary'], production.production, production['remote-execution']]) {
+    const tag = leg.with.sandbox_template_image_tag ?? leg.with.template_image_tag;
+    assert.equal(tag, '${{ inputs.sandbox_template_image_tag }}');
+    assert.equal(leg.with.sandboxd_image_tag, '${{ inputs.sandboxd_image_tag }}');
+  }
+  assert.equal(canary['acceptance-tests'].needs, 'canary');
   const deploy = workflow('server-deployment.yml');
   assert.ok(deploy.on.workflow_dispatch.inputs.sandbox_template_image_tag);
   assert.ok(deploy.on.workflow_call.inputs.sandbox_template_image_tag);
@@ -279,19 +318,64 @@ function assertPublisher(name) {
   assert.equal(publisher.jobs.test.permissions, undefined);
   assert.equal(publisher.jobs.build.if, "github.event_name != 'pull_request'");
   assert.equal(publisher.jobs.build.permissions.packages, 'write');
-  assert.equal(publisher.jobs.build.needs, 'test');
+  // The tag resolves first so the publish lock can be keyed on it.
+  assert.equal(publisher.jobs.build.needs, 'version', name);
+  assert.equal(publisher.jobs.version.if, "github.event_name != 'pull_request'", name);
+  assert.match(publisher.jobs.build.concurrency.group, /-\$\{\{ needs\.version\.outputs\.published == 'true' && format\('reuse-\{0\}-\{1\}', github\.run_id, github\.run_attempt\) \|\| needs\.version\.outputs\.image_tag \}\}$/, name);
+  assert.equal(publisher.jobs.build.outputs.image_tag, '${{ needs.version.outputs.image_tag }}', name);
   assert.equal(publisher.on.workflow_call.outputs.image_tag.value, '${{ jobs.build.outputs.image_tag }}');
-  const build = publisher.jobs.build.steps.find((s) => s.uses === 'docker/build-push-action@v6');
+  const build = publisher.jobs.build.steps.find((s) => s.uses?.startsWith('docker/build-push-action@') && s.with.push === true);
   assert.equal(build.if, "steps.existing.outputs.exists != 'true'");
-  assert.equal(build.with.tags, '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}');
+  assert.equal(build.with.tags, '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}');
   for (const step of publisher.jobs.test.steps) {
     assert.notEqual(step.with?.push, true, `${name} test job must not publish`);
   }
 }
 
+test('publishers attest every image they push, and deploys verify the images they roll out', () => {
+  for (const [name, published] of [['sandbox-image.yml', 6], ['sandboxd-image.yml', 1]]) {
+    const publisher = workflow(name);
+    const pushes = publisher.jobs.build.steps.filter((s) => s.with?.push === true);
+    assert.equal(pushes.length, published, name);
+    const attest = publisher.jobs.attest;
+    assert.deepEqual(attest.needs, 'build');
+    assert.deepEqual(attest.permissions, { 'id-token': 'write', attestations: 'write' });
+    assert.equal(publisher.jobs.build.permissions['id-token'], undefined, `${name} build must not sign`);
+    const subjects = attest.steps.map((s) => s.with['subject-digest']);
+    for (const push of pushes) {
+      const output = Object.entries(publisher.jobs.build.outputs)
+        .find(([, value]) => value === `\${{ steps.${push.id}.outputs.digest }}`)?.[0];
+      assert.ok(output, `${name}: ${push.name ?? push.id} exposes its digest`);
+      assert.ok(subjects.includes(`\${{ needs.build.outputs.${output} }}`), `${name}: ${output} is attested`);
+    }
+  }
+  for (const [name, images] of [
+    ['server-deployment.yml', ['tuist-sandbox-template:', 'sandboxd:']],
+    ['remote-execution-deployment.yml', ['tuist-sandbox-template:', 'tuist-remote-execution:', 'sandboxd:']],
+  ]) {
+    const steps = workflow(name).jobs.deploy.steps;
+    const verify = steps.findIndex((s) => s.name === 'Verify sandbox image provenance');
+    const kubeconfig = steps.findIndex((s) => /kubeconfig/i.test(s.name ?? ''));
+    assert.ok(verify >= 0 && (kubeconfig < 0 || verify < kubeconfig), name);
+    for (const image of images) assert.match(steps[verify].run, new RegExp(`verify "tuist/${image}`), `${name} ${image}`);
+    assert.match(steps[verify].run, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/\$workflow"/);
+    assert.equal(steps[verify].env.ENFORCE,
+      "${{ contains(format(' {0} ', vars.SANDBOX_PROVENANCE_ENFORCE), format(' {0} ', inputs.environment)) }}", name);
+  }
+});
+
+test('the template publisher exercises a new guest before pushing it', () => {
+  const steps = workflow('sandbox-image.yml').jobs.build.steps;
+  const check = steps.findIndex((s) => s.run?.includes('sandbox-image-check-guest.sh'));
+  const push = steps.findIndex((s) => s.with?.push === true);
+  assert.ok(check >= 0 && check < push);
+  assert.equal(steps[check].if, "steps.existing.outputs.exists != 'true'");
+});
+
 test('the daemon publisher tags what its version script names', () => {
-  const steps = workflow('sandboxd-image.yml').jobs.build.steps;
-  assert.match(steps.find((s) => s.id === 'version').run, /sandboxd-image-version\.sh/);
+  const publisher = workflow('sandboxd-image.yml');
+  const steps = publisher.jobs.build.steps;
+  assert.match(publisher.jobs.version.steps.find((s) => s.id === 'version').run, /sandboxd-image-version\.sh/);
   assert.match(steps.find((s) => s.id === 'existing').run, /sandbox-image-exists\.sh/);
 });
 
@@ -303,7 +387,10 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     const chart = join(root, 'infra/helm/tuist');
     const args = ['template', 'custom', chart, '--namespace', `tuist-${overlay}`,
       '-f', `${chart}/values-managed-common.yaml`, '-f', `${chart}/values-managed-${overlay}.yaml`,
-      '-f', `${chart}/values-ci.yaml`];
+      '-f', `${chart}/values-ci.yaml`,
+      // As the workflow's probe render: the DaemonSets ship in the
+      // runner-nodes release, rendered from the same templates.
+      '--set', 'runnerNodes.ownRelease=false'];
     if (environment === 'disabled') args.push('--set', 'sandboxes.enabled=false', '--set', 'ampOrbProvider.enabled=false');
     const initial = spawnSync('helm', args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
     assert.equal(initial.status, 0, initial.stderr);
@@ -313,9 +400,9 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     // Execute the workflow's actual selector and tag helper against Helm output.
     const selector = shell.slice(shell.indexOf('sandbox_namespace='), shell.indexOf('rm -f "$registry_render"'));
     assert.ok(selector.length > 0);
-    const selected = spawnSync('bash', ['-euc', 'add_set() { printf "%s=%s\\n" "$1" "$2"; }\n' + selector], {
+    const selected = spawnSync('bash', ['-euc', 'add_set() { printf "%s=%s\\n" "$1" "$2"; }\nvmm_render_sets=()\n' + selector], {
       cwd: root,
-      env: { ...env, registry_render: rendered, SANDBOX_TEMPLATE_IMAGE_TAG: 'sha-abcdef012345', SANDBOXD_IMAGE_TAG: 'sha-0123456789ab' },
+      env: { ...env, registry_render: rendered, GITHUB_ENV: join(dir, 'github-env'), SANDBOX_TEMPLATE_IMAGE_TAG: 'sha-abcdef012345', SANDBOXD_IMAGE_TAG: 'sha-0123456789ab' },
       encoding: 'utf8',
     });
     assert.equal(selected.status, 0, selected.stderr);
@@ -330,8 +417,16 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     });
     assert.equal(updated.status, 0, updated.stderr);
     assert.match(updated.stdout, /image: "ghcr.io\/tuist\/tuist-sandbox-template:sha-abcdef012345"/);
-    // Both the init container and sandboxd must select the installed version.
-    assert.equal((updated.stdout.match(/name: TEMPLATE_TAG\s+value: "sha-abcdef012345"/g) || []).length, 2);
+    // Only the template installer pins the version (once per template it
+    // installs); sandboxd follows the installer's current tag, so a template
+    // upgrade does not roll it.
+    const docs = updated.stdout.split(/^---$/m);
+    const installer = docs.find((doc) => /kind: DaemonSet/.test(doc) && /name: custom-tuist-sandboxd-template$/m.test(doc));
+    const daemon = docs.find((doc) => /kind: DaemonSet/.test(doc) && /name: custom-tuist-sandboxd$/m.test(doc));
+    const pins = installer.match(/name: TEMPLATE_TAG\s+value: "[^"]*"/g) || [];
+    assert.ok(pins.length >= 1);
+    for (const pin of pins) assert.match(pin, /"sha-abcdef012345"$/);
+    assert.doesNotMatch(daemon, /name: TEMPLATE_TAG\b/);
     assert.match(updated.stdout, /image: "ghcr.io\/tuist\/sandboxd:sha-0123456789ab"/);
   });
 }

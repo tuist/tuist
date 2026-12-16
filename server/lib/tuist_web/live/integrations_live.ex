@@ -7,7 +7,7 @@ defmodule TuistWeb.IntegrationsLive do
   alias Tuist.Authorization
   alias Tuist.Billing.Entitlements
   alias Tuist.EntireTrails
-  alias Tuist.FeatureFlags
+  alias Tuist.Environment
   alias Tuist.Origin
   alias Tuist.Origin.Client, as: OriginClient
   alias Tuist.Projects
@@ -26,7 +26,7 @@ defmodule TuistWeb.IntegrationsLive do
 
   @impl true
   def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
+    if Authorization.authorize(:account_integrations_update, current_user, selected_account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_integrations", "You are not authorized to perform this action.")
     end
@@ -41,7 +41,7 @@ defmodule TuistWeb.IntegrationsLive do
 
     vcs_connections = vcs_connections(selected_account)
     github_enterprise_available? = Entitlements.allows?(selected_account, :github_enterprise_server)
-    github_app_configured? = Tuist.Environment.github_app_configured?()
+    github_app_configured? = Environment.github_app_configured?()
 
     # When github.com isn't configured (no `TUIST_GITHUB_APP_*` env
     # vars on the deployment) but the account is entitled to GHES,
@@ -67,13 +67,14 @@ defmodule TuistWeb.IntegrationsLive do
       |> assign(github_client_url_error: nil)
       |> assign(github_api_url: if(github_installation, do: github_installation.api_url || "", else: ""))
       |> assign(github_api_url_error: nil)
+      |> assign(github_private_key_error: nil, github_credentials_flash: nil)
       |> assign(github_app_owner: "")
       |> assign(github_app_owner_error: nil)
       |> assign(show_github_enterprise_input: default_to_enterprise?)
       |> assign(github_enterprise_available?: github_enterprise_available?)
       |> assign(github_app_configured?: github_app_configured?)
       |> assign(github_card_visible?: github_card_visible?(selected_account, github_installation))
-      |> assign(runner_integrations_visible?: FeatureFlags.runners_enabled?(selected_account))
+      |> assign(runner_integrations_visible?: Environment.runners_available?())
       |> assign(buildkite_field_errors: %{})
       |> assign(buildkite_form_error: nil)
       |> assign(buildkite_flash: nil)
@@ -122,7 +123,7 @@ defmodule TuistWeb.IntegrationsLive do
   end
 
   def handle_event("create-entire-connection", _params, %{assigns: assigns} = socket) do
-    with :ok <- Authorization.authorize(:account_update, assigns.current_user, assigns.selected_account),
+    with :ok <- Authorization.authorize(:account_integrations_update, assigns.current_user, assigns.selected_account),
          project when not is_nil(project) <- entire_selected_project(assigns),
          repository when not is_nil(repository) <- entire_selected_repository(assigns),
          {:ok, _} <-
@@ -144,7 +145,7 @@ defmodule TuistWeb.IntegrationsLive do
   end
 
   def handle_event("delete-entire-connection", %{"connection_id" => id}, %{assigns: assigns} = socket) do
-    with :ok <- Authorization.authorize(:account_update, assigns.current_user, assigns.selected_account),
+    with :ok <- Authorization.authorize(:account_integrations_update, assigns.current_user, assigns.selected_account),
          {:ok, _} <- EntireTrails.disconnect(assigns.selected_account, id) do
       {:noreply, assign(socket, entire_connections: EntireTrails.connections(assigns.selected_account))}
     else
@@ -239,7 +240,7 @@ defmodule TuistWeb.IntegrationsLive do
 
   @impl true
   def handle_event("save-gitlab", params, %{assigns: %{selected_account: account}} = socket) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       attrs =
         params
         |> Map.take(["_id", "url", "runner_token", "api_token"])
@@ -287,7 +288,7 @@ defmodule TuistWeb.IntegrationsLive do
   # workspace from it. A token that sees several workspaces is held in
   # the socket while the customer picks one.
   def handle_event("connect-bitrise", params, %{assigns: %{selected_account: account}} = socket) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       api_token =
         case Map.get(params, "api_token") do
           token when token in [nil, ""] -> socket.assigns.bitrise_pending_token
@@ -343,7 +344,7 @@ defmodule TuistWeb.IntegrationsLive do
 
   @impl true
   def handle_event("add-bitrise-pool", params, %{assigns: %{selected_account: account}} = socket) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       attrs =
         params
         |> Map.take(["stack_identifier", "profile_label", "intro_secret"])
@@ -535,7 +536,7 @@ defmodule TuistWeb.IntegrationsLive do
   def handle_event("save-github-api-url", params, socket) do
     account = socket.assigns.selected_account
 
-    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+    if Authorization.authorize(:account_integrations_update, socket.assigns.current_user, account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_integrations", "You are not authorized to perform this action.")
     end
@@ -554,6 +555,82 @@ defmodule TuistWeb.IntegrationsLive do
       _ ->
         {:noreply,
          put_flash(socket, :error, dgettext("dashboard_integrations", "GitHub Enterprise integration not found."))}
+    end
+  end
+
+  @impl true
+  def handle_event("close-" <> id, _params, socket)
+      when id in ["github-private-key-modal", "github-webhook-secret-modal", "github-webhook-revoke-modal"] do
+    {:noreply, socket |> assign(github_private_key_error: nil) |> push_event("close-modal", %{id: id})}
+  end
+
+  @impl true
+  def handle_event("rotate-github-private-key", %{"private_key" => private_key}, socket) do
+    with {:ok, installation} <- authorized_enterprise_installation(socket),
+         {:ok, updated} <- VCS.rotate_github_app_private_key(installation, private_key) do
+      {:noreply,
+       socket
+       |> push_event("close-modal", %{id: "github-private-key-modal"})
+       |> assign(
+         github_app_installation: updated,
+         github_private_key_error: nil,
+         github_credentials_flash:
+           {"success",
+            dgettext(
+              "dashboard_integrations",
+              "Private key updated. You can now delete the old key in the App's settings on GitHub."
+            )}
+       )}
+    else
+      {:error, reason} ->
+        {:noreply,
+         assign(socket, github_private_key_error: github_private_key_error(reason), github_credentials_flash: nil)}
+    end
+  end
+
+  @impl true
+  def handle_event("rotate-github-webhook-secret", params, socket) do
+    with {:ok, installation} <- authorized_enterprise_installation(socket),
+         {:ok, updated} <- rotate_webhook_secret(installation, params) do
+      {:noreply,
+       socket
+       |> push_event("close-modal", %{id: "github-webhook-secret-modal"})
+       |> push_event("close-modal", %{id: "github-webhook-revoke-modal"})
+       |> assign(
+         github_app_installation: updated,
+         github_private_key_error: nil,
+         github_credentials_flash:
+           {"success",
+            if(params["mode"] == "retire",
+              do: dgettext("dashboard_integrations", "Previous webhook secret revoked."),
+              else: dgettext("dashboard_integrations", "Webhook secret rotated.")
+            )}
+       )}
+    else
+      {:error, _reason} ->
+        installation =
+          case authorized_enterprise_installation(socket) do
+            {:ok, installation} -> installation
+            _ -> socket.assigns.github_app_installation
+          end
+
+        {:noreply,
+         socket
+         |> push_event("close-modal", %{id: "github-webhook-secret-modal"})
+         |> assign(
+           github_app_installation: installation,
+           github_private_key_error: nil,
+           github_credentials_flash:
+             if(installation && installation.webhook_secret_rotation_pending,
+               do: nil,
+               else:
+                 {"error",
+                  dgettext(
+                    "dashboard_integrations",
+                    "Could not update webhook credentials. Refresh the page and try again."
+                  )}
+             )
+         )}
     end
   end
 
@@ -666,7 +743,7 @@ defmodule TuistWeb.IntegrationsLive do
 
     with {:ok, connection} <- Projects.get_vcs_connection(connection_id),
          connection = Tuist.Repo.preload(connection, project: [:account]),
-         :ok <- Authorization.authorize(:account_update, current_user, connection.project.account) do
+         :ok <- Authorization.authorize(:account_integrations_update, current_user, connection.project.account) do
       {:ok, _} = Projects.delete_vcs_connection(connection)
       vcs_connections = vcs_connections(selected_account, force: true)
       {:noreply, assign(socket, vcs_connections: vcs_connections)}
@@ -745,14 +822,14 @@ defmodule TuistWeb.IntegrationsLive do
           id={@actions_id}
           label={dgettext("dashboard_integrations", "Manage")}
         >
-          <.dropdown_item
+          <.menu_item
             label={dgettext("dashboard_integrations", "Remove connection")}
             value="remove"
             phx-click="delete-connection"
             phx-value-connection_id={@connection.id}
           >
-            <:left_icon><.trash /></:left_icon>
-          </.dropdown_item>
+            <:icon><.trash /></:icon>
+          </.menu_item>
         </.inline_dropdown>
       </div>
     </.card_section>
@@ -1012,7 +1089,7 @@ defmodule TuistWeb.IntegrationsLive do
   #   * The account is entitled to GHES (so they can start the manifest
   #     flow without github.com env vars on a self-hosted Tuist).
   defp github_card_visible?(account, github_installation) do
-    Tuist.Environment.github_app_configured?() or
+    Environment.github_app_configured?() or
       not is_nil(github_installation) or
       Entitlements.allows?(account, :github_enterprise_server)
   end
@@ -1093,7 +1170,7 @@ defmodule TuistWeb.IntegrationsLive do
             {attrs}
           />
         </:trigger>
-        <.line_divider />
+        <.content_divider />
         <div data-part="add-bitrise-pool">
           <.alert :if={@error} status="error" type="secondary" size="small" title={@error} />
           <.bitrise_pool_fields pools={@pools} profile_labels={@profile_labels} />
@@ -1357,4 +1434,52 @@ defmodule TuistWeb.IntegrationsLive do
     |> Enum.filter(& &1.vcs_connection)
     |> Enum.map(& &1.vcs_connection)
   end
+
+  defp rotate_webhook_secret(installation, %{"mode" => "retire"}) do
+    VCS.revoke_previous_github_app_webhook_secret(installation)
+  end
+
+  defp rotate_webhook_secret(installation, params) do
+    VCS.rotate_github_app_webhook_secret(installation,
+      revoke_previous: params["revoke_previous"] == "true" or params["mode"] == "emergency"
+    )
+  end
+
+  defp authorized_enterprise_installation(socket) do
+    account = socket.assigns.selected_account
+
+    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+      raise UnauthorizedError,
+            dgettext("dashboard_integrations", "You are not authorized to perform this action.")
+    end
+
+    case VCS.get_github_app_installation_for_account(account.id) do
+      {:ok, installation} ->
+        if GitHubAppInstallation.per_installation_credentials?(installation),
+          do: {:ok, installation},
+          else: {:error, :no_installation_credentials}
+
+      {:error, _} ->
+        {:error, :no_installation_credentials}
+    end
+  end
+
+  defp github_private_key_error(:invalid_private_key),
+    do: dgettext("dashboard_integrations", "Paste the complete PEM file, including its BEGIN and END lines.")
+
+  defp github_private_key_error(:app_mismatch),
+    do: dgettext("dashboard_integrations", "This key belongs to a different GitHub App.")
+
+  defp github_private_key_error(:unauthorized),
+    do: dgettext("dashboard_integrations", "GitHub did not accept this key for the App.")
+
+  defp github_private_key_error(:no_installation_credentials),
+    do: dgettext("dashboard_integrations", "GitHub Enterprise integration not found.")
+
+  defp github_private_key_error(_),
+    do:
+      dgettext(
+        "dashboard_integrations",
+        "Tuist could not reach your GitHub API URL to check the key. The current key was kept."
+      )
 end

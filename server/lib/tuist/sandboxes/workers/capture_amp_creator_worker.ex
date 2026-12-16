@@ -7,31 +7,72 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
 
   import Ecto.Query
 
+  alias Tuist.Accounts
+  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.User
   alias Tuist.OIDC
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Sandbox
 
   @audience "https://tuist.dev"
+  # Until its creator is captured, an Orb holds a place in the per-member limit
+  # unattributed Orbs share (`Tuist.Sandboxes.Concurrency`). Amp writes the
+  # identity about a minute after bootstrap, so a short poll frees the place soon.
+  @identity_poll_seconds 10
+  @identity_wait_limit_ms to_timeout(hour: 1)
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"sandbox_id" => id}}) do
+  def perform(%Oban.Job{args: %{"sandbox_id" => id}} = job) do
     case Repo.get(Sandbox, id) do
       %Sandbox{amp_orb_id: "amp-" <> uuid, state: :running} = sandbox
       when is_nil(sandbox.amp_creator_user_id) or is_nil(sandbox.amp_creator_email) ->
-        capture(sandbox, "T-" <> uuid)
+        capture(sandbox, "T-" <> uuid, job)
 
       _ ->
         :ok
     end
   end
 
-  # Detached bootstrap can still be running project setup for over ten minutes.
   # Keep trying while the Orb runs, without resuming it or delaying its startup.
   @impl Oban.Worker
-  def backoff(_job), do: 60
+  def backoff(_job), do: @identity_poll_seconds
 
-  defp capture(sandbox, thread_id) do
+  # The Tuist member with the creator's verified email, both sides verified,
+  # becomes whose per-member sandbox limit the Orb counts against from its
+  # next resume (`Tuist.Sandboxes.Concurrency`). Its first boot already ran.
+  defp link_member(sandbox, email) do
+    with %User{} = user <-
+           Repo.one(
+             from(u in User,
+               where:
+                 u.email == ^String.downcase(email) and not is_nil(u.email_verified_at) and
+                   u.active == true and is_nil(u.disabled_at)
+             )
+           ),
+         %Account{} = account <- Repo.get(Account, sandbox.account_id),
+         true <- member?(user, account) do
+      Repo.update_all(
+        from(s in Sandbox, where: s.id == ^sandbox.id and is_nil(s.created_by_user_id)),
+        set: [created_by_user_id: user.id]
+      )
+    end
+
+    :ok
+  end
+
+  defp member?(%User{id: id}, %Account{user_id: id}), do: true
+
+  defp member?(user, %Account{organization_id: organization_id}) when not is_nil(organization_id) do
+    case Accounts.get_organization_by_id(organization_id) do
+      {:ok, organization} -> Accounts.belongs_to_organization?(user, organization)
+      _ -> false
+    end
+  end
+
+  defp member?(_user, _account), do: false
+
+  defp capture(sandbox, thread_id, job) do
     # The guest's existing Amp workload identity signs the proof. Never accept
     # arbitrary guest output as a user ID, persist the JWT, or log its output.
     # macOS bootstrap installs in ~/.amp/bin, outside the exec bridge's PATH.
@@ -72,14 +113,74 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
           ),
           set: [amp_creator_email: email]
         )
+
+        link_member(sandbox, email)
       end
 
       :ok
     else
-      {:ok, %{exit_code: code}} when is_integer(code) -> {:error, {:creator_command_failed, code}}
-      {:error, :invalid_token} -> {:error, :invalid_creator_proof}
-      false -> {:error, :creator_thread_mismatch}
-      _ -> {:error, :creator_unavailable}
+      # Amp writes the Orb's workload identity minutes after boot, while its
+      # detached setup runs; until then the command exits 1 with "No workload
+      # identity request token is available". That wait is expected, so poll
+      # without spending attempts or reporting each one as an error. Giving up
+      # is reported once, since Oban does not report cancelled jobs.
+      {:ok, %{exit_code: code}} when is_integer(code) ->
+        if DateTime.diff(DateTime.utc_now(), job.inserted_at, :millisecond) < @identity_wait_limit_ms do
+          {:snooze, @identity_poll_seconds}
+        else
+          Sentry.capture_message("Amp Orb never produced a creator identity token",
+            level: :warning,
+            extra: %{sandbox_id: sandbox.id, exit_code: code}
+          )
+
+          {:cancel, {:creator_command_failed, code}}
+        end
+
+      # The daemon fences exec as soon as a pause starts, before the running
+      # database row changes. Let the next poll observe the settled lifecycle;
+      # never hold a residency or resume an Orb just to collect attribution.
+      {:error, "sandbox is being paused: " <> _} ->
+        {:snooze, @identity_poll_seconds}
+
+      {:error, "sandbox is not running: " <> _} ->
+        {:snooze, @identity_poll_seconds}
+
+      # A disconnected node can return with the Orb still running. Poll within
+      # the same identity deadline instead of reporting every transport retry.
+      {:error, reason} when reason in [:not_connected, :node_disconnected] ->
+        if DateTime.diff(DateTime.utc_now(), job.inserted_at, :millisecond) < @identity_wait_limit_ms do
+          {:snooze, @identity_poll_seconds}
+        else
+          Sentry.capture_message("Amp Orb creator attribution could not reach its node",
+            level: :warning,
+            extra: %{sandbox_id: sandbox.id, reason: reason}
+          )
+
+          {:cancel, {:creator_unavailable, reason}}
+        end
+
+      # A verified token that proves no creator, or proves another thread's,
+      # fails the same way on every retry.
+      {:error, :invalid_token} ->
+        give_up(sandbox, :invalid_creator_proof)
+
+      false ->
+        give_up(sandbox, :creator_thread_mismatch)
+
+      {:error, reason} ->
+        {:error, {:creator_unavailable, reason}}
+
+      _ ->
+        {:error, :creator_unavailable}
     end
+  end
+
+  defp give_up(sandbox, reason) do
+    Sentry.capture_message("Amp Orb creator proof was rejected",
+      level: :warning,
+      extra: %{sandbox_id: sandbox.id, reason: reason}
+    )
+
+    {:cancel, reason}
   end
 end

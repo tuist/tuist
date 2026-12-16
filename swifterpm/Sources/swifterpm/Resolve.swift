@@ -185,15 +185,51 @@ enum PackageResolver {
         forceResolvedVersions: Bool,
         forwardOutput: Bool
     ) async throws {
-        let bridged: Bool
-        let input: String
+        // SwiftPM runs every manifest with this environment, so credentials reach it only through a private netrc file.
+        let base = environment ?? Environment.current
+        let hasCredential = ["SWIFTPM_SOURCE_CONTROL_TOKEN", "SWIFTPM_NETRC_DATA"].contains { !(base[$0] ?? "").isEmpty }
+        // Without credentials, keep the caller's environment, including inheriting the process's when it is nil.
+        var environment = hasCredential ? base : environment
+        let netrcContents: String?
+        let netrcArguments: [String]?
         switch authentication {
-        case .native:
-            bridged = false
-            input = ""
         case let .inlineNetrc(contents):
-            bridged = true
-            input = contents
+            // Only when no source-control token is set; the bridge already carries the inline entries.
+            environment?["SWIFTPM_NETRC_DATA"] = nil
+            environment?["SWIFTPM_SOURCE_CONTROL_TOKEN"] = nil
+            netrcContents = contents
+            netrcArguments = ["--netrc"] + (Environment.netrc.keychainDisabled ? ["--disable-keychain"] : [])
+        case .native:
+            var supportsEnvironmentCredentials = false
+            if hasCredential {
+                let version = try await SystemProcess.run("swift", ["--version"], customEnvironment: base).stdoutString
+                supportsEnvironmentCredentials = NativeRegistryAuthentication.supportsEnvironmentCredentials(version)
+            }
+            // Older toolchains only lose the variables, so they need no registry settings. Settings native SwiftPM
+            // cannot read the same way, such as a `--config-path` naming a file, are unknown: credentials are withheld.
+            var registryHosts: [String]? = []
+            if supportsEnvironmentCredentials {
+                do {
+                    registryHosts = try await RegistryConfig.loadForNativeResolution(
+                        packageDir: packageDir, configPath: registryConfigurationPath, defaultRegistryURL: defaultRegistryURL
+                    ).registryURLs.compactMap(\.host)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    registryHosts = nil
+                }
+            }
+            let credentials = HTTPAuthorization.nativeCredentials(
+                environment: base,
+                netrc: Environment.netrc,
+                registryHosts: registryHosts,
+                supportsEnvironmentCredentials: supportsEnvironmentCredentials
+            )
+            if hasCredential {
+                environment = credentials.environment
+            }
+            netrcContents = credentials.netrcFile
+            netrcArguments = credentials.netrcArguments
         }
         let arguments = swiftPackageResolveArguments(
             packageDir: packageDir,
@@ -204,16 +240,17 @@ enum PackageResolver {
             disableSandbox: disableSandbox,
             scmToRegistryTransformation: scmToRegistryTransformation,
             forceResolvedVersions: forceResolvedVersions,
-            netrcArguments: bridged ? (Environment.netrc.keychainDisabled ? ["--disable-keychain"] : []) : nil
+            netrcArguments: netrcArguments
         )
         try await SystemProcess.run(
-            bridged ? "/bin/sh" : "swift",
-            bridged ? ["-c", NativeRegistryAuthentication.credentialOwnerScript, "swifterpm-netrc", "swift"] + arguments :
-                arguments,
+            netrcContents != nil ? "/bin/sh" : "swift",
+            netrcContents != nil
+                ? ["-c", NativeRegistryAuthentication.credentialOwnerScript, "swifterpm-netrc", "swift"] + arguments
+                : arguments,
             workingDirectory: packageDir,
             customEnvironment: environment,
-            input: input,
-            gracefulShutdown: bridged,
+            input: netrcContents ?? "",
+            gracefulShutdown: netrcContents != nil,
             forwardOutput: forwardOutput
         )
     }
@@ -760,6 +797,80 @@ enum PackageResolver {
         }
     }
 
+    /// The restoration path cannot fetch prebuilts (`WorkspacePrebuilts`), so without this a warm install into a scratch
+    /// directory that has none recorded, such as a fresh checkout, builds swift-syntax from source although SwiftPM would
+    /// have downloaded its prebuilt `MacroSupport`. SwiftPM records prebuilts whenever it resolves, and the forced-lockfile
+    /// validation resolves against the restored workspace without fetching sources, so run it when a source-control
+    /// swift-syntax pin has no recorded prebuilt. It only runs again for the same inputs when it recorded some, since a
+    /// validation that left the prebuilts unchanged is reused. Prebuilts are an optimization, so failures only warn, and only
+    /// when SwiftPM recorded none. Preparing the workspace detaches links into legacy shared Git checkouts for SwiftPM to
+    /// fetch again, which it can't do without the fetch credentials, so after a failure the restored links are put back.
+    static func recordMissingPrebuilts(
+        resolved: ResolvedPins,
+        packageDir: URL,
+        scratchDir: URL,
+        cacheDir: URL,
+        registryConfigurationPath: URL?,
+        defaultRegistryURL: String?,
+        disableSandbox: Bool,
+        scmToRegistryTransformation: SCMToRegistryTransformation
+    ) async throws {
+        let prebuiltIdentity = "swift-syntax"
+        func recordsPrebuilts() async throws -> Bool {
+            try await WorkspaceRestorer.existingWorkspacePrebuilts(scratchDir: scratchDir).contains {
+                ($0["identity"] as? String)?.lowercased() == prebuiltIdentity
+            }
+        }
+        guard resolved.pins.contains(where: {
+            PinKind.isSourceControl($0.kind) && $0.identity.lowercased() == prebuiltIdentity
+        }),
+            !(try await recordsPrebuilts())
+        else { return }
+        let checkouts = scratchDir.appendingPathComponent("checkouts")
+        func checkoutNames() async throws -> Set<String> {
+            guard try await fileSystem.exists(checkouts.absolutePath) else { return [] }
+            return Set(try await fileSystem.contentsOfDirectory(at: checkouts).map(\.lastPathComponent))
+        }
+        let restoredLinks = try await fileSystem.exists(checkouts.absolutePath)
+            ? try await fileSystem.contentsOfDirectory(at: checkouts).filter { fileSystem.isSymlink($0) }
+            .map { ($0.lastPathComponent, $0.resolvingSymlinksInPath()) }
+            : []
+        do {
+            try await assertResolvedFileUpToDate(
+                packageDir: packageDir,
+                scratchDir: scratchDir,
+                cacheDir: cacheDir,
+                registryConfigurationPath: registryConfigurationPath,
+                defaultRegistryURL: defaultRegistryURL,
+                disableSandbox: disableSandbox,
+                scmToRegistryTransformation: scmToRegistryTransformation
+            )
+        } catch {
+            try Task.checkCancellation()
+            let remainingCheckouts = try await checkoutNames()
+            for (name, destination) in restoredLinks where !remainingCheckouts.contains(name) {
+                if !(try await fileSystem.exists(checkouts.absolutePath)) {
+                    try await fileSystem.makeDirectory(at: checkouts.absolutePath, options: [.createTargetParentDirectories])
+                }
+                try await fileSystem.createSymbolicLink(
+                    from: checkouts.appendingPathComponent(name).absolutePath,
+                    to: destination.absolutePath
+                )
+            }
+            // SwiftPM records prebuilts while it resolves, before the forced-lockfile check that can fail, for example on
+            // a lockfile another Xcode wrote. This path doesn't force the lockfile, so only the prebuilts matter.
+            if try await recordsPrebuilts() {
+                Environment.debugHandler?(
+                    "SwiftPM recorded swift-syntax's prebuilts, then failed to validate Package.resolved: \(error)"
+                )
+            } else {
+                Environment.warningHandler?(
+                    "could not record SwiftPM's prebuilts, so swift-syntax builds from source: \(error)"
+                )
+            }
+        }
+    }
+
     private static func normalizeLoadedResolvedFile(
         _ resolved: ResolvedPins,
         packageDir: URL,
@@ -803,7 +914,7 @@ enum PackageResolver {
         guard try await fileSystem.exists(url.appendingPathComponent("Package.swift").absolutePath) else {
             return nil
         }
-        return url.standardizedFileURL
+        return url.syntacticallyStandardizedFileURL
     }
 
     static func sourceControlKind(location: String) async throws -> String {

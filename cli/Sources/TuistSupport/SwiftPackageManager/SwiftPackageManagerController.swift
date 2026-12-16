@@ -69,6 +69,9 @@ public protocol SwiftPackageManagerControlling {
 protocol SwifterPMResolving: Sendable {
     func resolveDependencies(_ request: SwifterPMResolutionRequest) async throws
     func updateDependencies(_ request: SwifterPMResolutionRequest) async throws
+    func runNativeSwiftPackage(
+        arguments: [String], environment: [String: String], netrcFile: String, printOutput: Bool
+    ) async throws
 }
 
 extension SwifterPM: SwifterPMResolving {
@@ -138,22 +141,7 @@ public struct SwiftPackageManagerController: SwiftPackageManagerControlling {
             return
         }
 
-        let command = try await buildResolveOrUpdateCommand(
-            packagePath: path,
-            extraArguments: arguments + ["resolve"]
-        )
-
-        let environment = resolutionEnvironment ?? environmentVariables()
-        let directories = try await nativeWorkspaceDirectories(packagePath: path, arguments: arguments)
-        try await SwifterPM().withNativeWorkspace(
-            packageDirectory: directories.package, scratchDirectory: directories.scratch
-        ) {
-            if printOutput {
-                try await commandRunner().runAndPrint(arguments: command, environment: environment)
-            } else {
-                try await commandRunner().runAndWait(arguments: command, environment: environment)
-            }
-        }
+        try await runNative(command: "resolve", packagePath: path, arguments: arguments, printOutput: printOutput)
     }
 
     public func update(at path: AbsolutePath, arguments: [String], printOutput: Bool) async throws {
@@ -168,22 +156,7 @@ public struct SwiftPackageManagerController: SwiftPackageManagerControlling {
             return
         }
 
-        let command = try await buildResolveOrUpdateCommand(
-            packagePath: path,
-            extraArguments: arguments + ["update"]
-        )
-
-        let environment = resolutionEnvironment ?? environmentVariables()
-        let directories = try await nativeWorkspaceDirectories(packagePath: path, arguments: arguments)
-        try await SwifterPM().withNativeWorkspace(
-            packageDirectory: directories.package, scratchDirectory: directories.scratch
-        ) {
-            if printOutput {
-                try await commandRunner().runAndPrint(arguments: command, environment: environment)
-            } else {
-                try await commandRunner().runAndWait(arguments: command, environment: environment)
-            }
-        }
+        try await runNative(command: "update", packagePath: path, arguments: arguments, printOutput: printOutput)
     }
 
     public func setToolsVersion(at path: AbsolutePath, to version: Version) async throws {
@@ -296,7 +269,7 @@ public struct SwiftPackageManagerController: SwiftPackageManagerControlling {
     private func nativeWorkspaceDirectories(
         packagePath: AbsolutePath, arguments: [String]
     ) async throws -> (package: Foundation.URL, scratch: Foundation.URL?) {
-        let cwd = Foundation.URL(fileURLWithPath: try await fileSystem.currentWorkingDirectory().pathString, isDirectory: true)
+        let cwd = try await fileSystem.currentWorkingDirectory()
         var package = Foundation.URL(fileURLWithPath: packagePath.pathString, isDirectory: true)
         var scratch: Foundation.URL?
         var index = 0
@@ -312,12 +285,40 @@ public struct SwiftPackageManagerController: SwiftPackageManagerControlling {
                 } else {
                     break
                 }
-                let url = Foundation.URL(fileURLWithPath: value, relativeTo: cwd).standardizedFileURL
+                // Syntactically, like SwiftPM's `AbsolutePath(argument:)`. `standardizedFileURL` would also drop a
+                // leading `/private`, so SwifterPM would record another spelling of the directory than Tuist uses.
+                let url = Foundation.URL(fileURLWithPath: try AbsolutePath(validating: value, relativeTo: cwd).pathString)
                 if parts[0] == "--package-path" { package = url } else { scratch = url }
             }
             index += 1
         }
         return (package, scratch)
+    }
+
+    /// Runs native `swift package resolve` or `update`. SwiftPM evaluates dependency manifests with its own environment
+    /// and sends `SWIFTPM_SOURCE_CONTROL_TOKEN` to every binary artifact host, so SwifterPM keeps credentials out of
+    /// that environment and hands them over as a private, host-scoped netrc file, whose flags replace the caller's.
+    private func runNative(command: String, packagePath: AbsolutePath, arguments: [String], printOutput: Bool) async throws {
+        let directories = try await nativeWorkspaceDirectories(packagePath: packagePath, arguments: arguments)
+        let credentials = try await SwifterPM().nativeResolutionCredentials(resolutionEnvironment ?? environmentVariables()) {
+            try await swifterPMRequest(command: command, packagePath: packagePath, arguments: arguments, printOutput: false)
+        }
+        let arguments = credentials.netrcArguments.map { arguments.removingNetrcArguments + $0 } ?? arguments
+        let swiftCommand = try await buildResolveOrUpdateCommand(packagePath: packagePath, extraArguments: arguments + [command])
+        try await SwifterPM().withNativeWorkspace(
+            packageDirectory: directories.package, scratchDirectory: directories.scratch
+        ) {
+            if let netrcFile = credentials.netrcFile {
+                try await swifterPM.runNativeSwiftPackage(
+                    arguments: Array(swiftCommand.dropFirst()), environment: credentials.environment,
+                    netrcFile: netrcFile, printOutput: printOutput
+                )
+            } else if printOutput {
+                try await commandRunner().runAndPrint(arguments: swiftCommand, environment: credentials.environment)
+            } else {
+                try await commandRunner().runAndWait(arguments: swiftCommand, environment: credentials.environment)
+            }
+        }
     }
 
     private var swifterPMIsEnabled: Bool {
@@ -372,6 +373,25 @@ public struct SwiftPackageManagerController: SwiftPackageManagerControlling {
 }
 
 extension [String] {
+    fileprivate var removingNetrcArguments: [String] {
+        var result: [String] = []
+        var index = startIndex
+        while index < endIndex {
+            let argument = self[index]
+            if argument == "--netrc-file" {
+                index += 2
+                continue
+            }
+            if !argument.hasPrefix("--netrc-file="),
+               !["--netrc", "--enable-netrc", "--disable-netrc", "--enable-keychain", "--disable-keychain"].contains(argument)
+            {
+                result.append(argument)
+            }
+            index += 1
+        }
+        return result
+    }
+
     fileprivate var containsPackagePathArgument: Bool {
         contains { argument in
             argument == "--package-path" || argument.hasPrefix("--package-path=")

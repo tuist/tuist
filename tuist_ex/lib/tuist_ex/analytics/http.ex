@@ -3,6 +3,7 @@ defmodule TuistEx.Analytics.HTTP do
 
   alias TuistEx.Analytics.Actor
   alias TuistEx.Analytics.Config
+  alias TuistEx.Analytics.DependencyInventory
   alias TuistEx.Analytics.Report
   alias TuistEx.Auth
   alias TuistEx.HTTP
@@ -65,7 +66,8 @@ defmodule TuistEx.Analytics.HTTP do
 
   @doc """
   Calls a project endpoint, `/api/projects/:account/:project` followed by
-  `suffix`, and returns `{:ok, decoded_body}` on 2xx.
+  `suffix`, and returns `{:ok, decoded_body}` on 2xx. A `:timeout` option
+  (milliseconds) replaces the request's default.
   """
   def project_request(method, suffix, body, options) do
     report? = method == :post and suffix in ["/tests", "/mix/builds"]
@@ -74,26 +76,41 @@ defmodule TuistEx.Analytics.HTTP do
          {:ok, token} <- if(report?, do: Auth.reporting_token(options), else: Auth.token(options)) do
       body = if report? and is_nil(token), do: report_body(body, suffix), else: body
 
-      url =
+      project_url =
         config.url <>
           "/api/projects/" <>
-          config.project_handle.account <> "/" <> config.project_handle.project <> suffix
+          config.project_handle.account <> "/" <> config.project_handle.project
+
+      url = project_url <> suffix
 
       report_headers =
         if report?,
           do: [{"x-tuist-ex-version", @version} | Actor.headers(options)],
           else: []
 
-      case HTTP.request(
-             method,
-             url,
-             body,
-             if(token, do: [{"authorization", "Bearer " <> token}], else: []) ++
-               report_headers ++ runner_headers(suffix, options)
-           ) do
-        {:ok, status, decoded} when status in 200..299 -> {:ok, decoded}
-        {:ok, status, decoded} -> {:error, {:http, status, decoded}}
-        {:error, reason} -> {:error, reason}
+      headers =
+        if(token, do: [{"authorization", "Bearer " <> token}], else: []) ++
+          report_headers ++ runner_headers(suffix, options)
+
+      response =
+        case Keyword.take(options, [:timeout, :deflate]) do
+          [] -> HTTP.request(method, url, body, headers)
+          timeouts -> HTTP.request(method, url, body, headers, timeouts)
+        end
+
+      case response do
+        {:ok, status, decoded} when status in 200..299 ->
+          if method == :post and suffix == "/mix/builds" and is_binary(token) and token != "" do
+            DependencyInventory.publish(project_url, token, body)
+          end
+
+          {:ok, decoded}
+
+        {:ok, status, decoded} ->
+          {:error, {:http, status, decoded}}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
@@ -116,7 +133,8 @@ defmodule TuistEx.Analytics.HTTP do
               xcode_coverage xcode_coverage_storage_key git_history stress_new_tests
               git_remote_url_origin coverage_evidence enumerated_tests changed_files base_branch
               merge_base_sha is_pull_request pull_request_number git_object_format history_source
-              history_fallback_reason git_dirty only_test_identifiers skip_test_identifiers)a
+              history_fallback_reason git_dirty only_test_identifiers skip_test_identifiers
+              test_impact_run_id coverage_enabled)a
     # Earlier network-publishing servers reject test runtime metadata they do not store.
     # Keep unsigned tests on their common contract, without changing build or signed metadata.
     keys =

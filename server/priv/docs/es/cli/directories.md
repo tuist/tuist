@@ -50,7 +50,7 @@ tuist auth login
 - **Projects**: Caché de proyectos de automatización generados
 - **EditProjects**: Caché para el comando edit
 - **Runs**: Datos analíticos de ejecuciones de tests y builds
-- **Binaries**: Artefactos binarios de build (no compartibles entre entornos)
+- **Binaries**: Binarios de artefactos de build (no compartibles entre entornos)
 - **SelectiveTests**: Caché de tests selectivos
 
 **Ejemplo:**
@@ -89,16 +89,16 @@ tuist generate
 
 ## Orden de prioridad {#precedence-order}
 
-Para determinar qué directorio usar, Tuist comprueba las variables de entorno en el siguiente orden:
+Al determinar qué directorio usar, Tuist comprueba las variables de entorno en el siguiente orden:
 
 1. **Variable específica de Tuist** (por ejemplo, `TUIST_XDG_CONFIG_HOME`)
 2. **Variable XDG estándar** (por ejemplo, `XDG_CONFIG_HOME`)
 3. **Ubicación predeterminada** (por ejemplo, `~/.config/tuist`)
 
 Esto te permite:
-- Usar variables XDG estándar para organizar todas tus aplicaciones de forma consistente
-- Sobrescribir con variables específicas de Tuist cuando necesites ubicaciones diferentes para Tuist
-- Confiar en los valores predeterminados razonables sin ninguna configuración
+- Usar variables XDG estándar para organizar todas tus aplicaciones de forma coherente
+- Usar variables específicas de Tuist cuando necesites ubicaciones distintas para Tuist
+- Confiar en valores predeterminados razonables sin necesidad de configuración
 
 ## Casos de uso comunes {#common-use-cases}
 

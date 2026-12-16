@@ -8,19 +8,26 @@ these schemas persist volume identities and per-job uses.
   the allocation. Read-only image `retain` and `download` requests may name a use
   from any node: hosts prefetch a custom HEAD (`prefetch_heads/4`, listed by
   `VolumePrefetch`) under the use that published it.
+- `Volume.paths` is what the host reported when publishing the saved head (nil
+  when unknown, as from an older agent); `sandbox_cache/2` ranks volumes by it
+  the way the sandbox guest binds them, so keep the two in step.
 - `prefetch_heads/4` lists, for a macOS host of a class or a Linux host of a
   fleet (Linux job shapes share its nodes), first up to 32
   `prewarm` HEADs (volumes at least two workflow runs used in the last seven
-  days and unused for four hours) and then up to 8 `recent` HEADs (used in the
+  days and unused for four hours) and then up to 64 `recent` HEADs (used in the
   last day). Each list takes the accounts in turn, most recently active first,
   and each account's volumes most recently used first. An idle volume's HEAD
   cannot change before its next job, so one download per host covers the whole
   idle period, including a weekend. Two runs leave out keys one run made for
-  itself (every `e2e-reuse-*` key). Hosts download only into free space. Each
+  itself (every `e2e-reuse-*` key). Hosts download into free space, making room
+  only from lineages their listing leaves out, which they also evict first. Each
   host gets only the repositories `VolumePlacement` places on it: every volume of
   an account's repository goes to the same hosts, half again as many as the
-  repository's jobs ran on at once over the week (rounded up) and at least two,
-  since holders also run other repositories' jobs, picked by rendezvous
+  repository's jobs ran on at once over the week (rounded up; a job spans from
+  its first use to the later of its last use's end and the job's completion, so
+  a cold checkout ended at once still counts) and at least two,
+  since holders also run other repositories' jobs; an account with no job on the
+  fleet for four days gets only the two, so its copies elsewhere give way. Picked by rendezvous
   hashing weighted by advertised cache capacity, and the caps apply per host.
   Dispatch then leaves a young job to an idle holder (`VolumeAffinities`). A
   schedule learned per
@@ -39,31 +46,44 @@ these schemas persist volume identities and per-job uses.
   names the volumes "Xcode cache" and "Module cache". There is no built-in
   per-account cache volume: HEADs, orphans and `runner-volume-masters` objects
   belong to custom volumes only.
-- `recent_job_volumes/3` predicts a queued job's custom volumes for dispatch
+- `recent_job_volume_ids/3` predicts a queued job's custom volumes for dispatch
   affinity and for the macOS Pod placement preferences in the scaling signals:
   the volumes jobs of the same repository, workflow name and job name attached
-  since a cutoff, each with the cache disk room a host reserves for it (what it
+  since a cutoff, and `[]` for a job of the repository that completed in that
+  time without attaching any; dispatch predicts a job with neither (a new or
+  renamed workflow or job) to attach every volume of the repository.
+  `volume_predictions/1` gives each live volume its saved head's generation and
+  the cache disk room a host reserves for it (what it
   is expected to write, as runner-cache's `Identity.ExpectedBytes` computes it
   from the capacity and the saved head's size, or the checkout growth
   reservation; keep the two in step). It starts from the account's
-  volumes so the uses `(volume_id, inserted_at)` index applies;
-  `VolumeAffinities` caches it per account and repository.
+  volumes so the uses `(volume_id, inserted_at)` index applies.
+  `VolumeAffinities` caches both per account and repository: the history,
+  which joins a week of uses to their jobs, for 15 minutes, and the volumes'
+  heads, which steering compares with what nodes hold, for one minute.
   `allocated_reserved_bytes/2` is the same room for the volumes running jobs
   already allocated, which `VolumeAffinities` subtracts from a host's advertised
   capacity so affinity never prefers a host that cannot fit a job's volumes.
 - A report's `mounted_generation` records the older saved generation a host
   mounted when the use's base was not local; only values below the base are kept.
-  Such uses may still publish (last publication wins). `older_copy?/1` drives the
-  "Older copy" dashboard badge and the API status description.
-- A cold report's `cold_reason` records why the host had no copy of a warm use's
-  volume (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
-  `evicted_<eviction reason>`). Only a known reason on a `warm: false` report of
-  a use with a base is kept, and the first one stays. `cold_reason_description/1`
-  adds it to the API status description.
+  On custom volumes, completion discards such uses so a newer head is never
+  replaced by content built on an older copy. Docker and checkout uses are
+  exempt: Docker merges with the head and a checkout publishes the host's
+  master. `older_copy?/1` also drives the "Older copy" dashboard badge and the
+  API status description.
+- A cold report's `cold_reason` records why the use started empty: a use
+  without a base gets `no_saved_copy`, whatever the host says; otherwise the
+  host's reason (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
+  `evicted_<eviction reason>`), kept only when known. A `deleted` report of a
+  use that never attached (a checkout the host could not give) keeps only an
+  explicit reason (`not_on_host`, `no_saved_copy` or `refused`) and leaves
+  `warm` unknown, since hosts end uses they served the same way. The first
+  reason stays. `cold_reason_description/1` adds it to the API status
+  description.
 - Increment generation under the volume row lock on deletion.
   Publication takes the same lock, so old clones cannot resurrect cleared data.
 - The live executed-job binding and `Identity` provider adapter determine scope
-  and trust for GitHub, Buildkite and GitLab. Never authorize from job variables.
+  and trust for GitHub, Buildkite, GitLab and Bitrise. Never authorize from job variables.
   Provider/instance/immutable scope join account/key/platform/architecture/UID in identity.
   PRs can read private clones; publication requires a successful eligible job
   and local fencing. Preserve legacy GitHub volume UUIDs when changing identity.
@@ -135,7 +155,8 @@ these schemas persist volume identities and per-job uses.
 - Allocation picks each use's capacity (`runner_cache_volume_uses.volume_bytes`).
   The host sends `requested_volume_bytes` (whole GB, 1 to 100; anything else is no
   request) and `max_volume_bytes` (absent: 32 GB). Each key has a default capacity
-  (`default_volume_bytes/1`): 30 GB for `tuist-xcode`, 20 GB for every other key.
+  (`default_volume_bytes/1`): 30 GB for `tuist-xcode` and keyed
+  `tuist-xcode-<key>` Xcode caches, 20 GB for every other key.
   With a saved head the capacity is the larger of the lineage capacity (the head
   use's `volume_bytes`, else the key default) and the request; without one it is
   the request or the key default. A capacity above the host maximum rolls back and
@@ -264,8 +285,12 @@ these schemas persist volume identities and per-job uses.
   (`/runners/cache-volumes/docker-seen`) inserts the row, with no use, when a job
   without a data root reports that it used Docker, and it binds through the open
   runner session whatever the job's status, since the report comes after the job.
-  Until then `allocate_docker/1` answers `{:error, :unseen}` (404). Publication
-  follows the profile's writer policy like any custom volume. A report for a
+  Until then `allocate_docker/1` answers `{:error, :unseen}` (404). Only `trusted`
+  (default-branch) jobs publish it, and only when their profile's writer policy
+  saves the default branch; every other job reads it. Never widen this to writer
+  branches: the job is root over the dockerd that writes the data root (it can
+  bind-mount `/var/lib/docker` into a container), so a job that publishes can
+  rewrite an image's layers under unchanged IDs and digests. A report for a
   `docker` use may carry `docker` (`images`, `build_cache_bytes`): the guest-written
   inventory is validated and stored on the use as `docker_images`, describes the
   volume page's Images tab on the dashboard (`Tuist.Runners.DockerCache`) and

@@ -8,7 +8,10 @@ tree per node. It is the third egress layer for tuist/tuist#12363:
 - The `kubernetes.io/egress-bandwidth` annotation (Cilium bandwidth manager)
   paces the NIC only and misses the node-local read path, and as a per-pod
   ceiling it can neither arbitrate between tenants (no floors) nor cap two
-  replicas at 1×C.
+  replicas at 1×C. kura-controller drops it from pods on this agent's pools
+  (see the per-tenant egress class in `../kura-controller/AGENTS.md`): its
+  single per-pod departure time stalls every connection of a busy pod behind
+  the slowest BBR-paced one, and this tree already enforces the ceiling.
 - The HAProxy regional gateway (#12506 pilot) bounds the customer read leg
   at L7 on ca-east only.
 - This agent is the kernel-level enforcement for all of it: work-conserving
@@ -73,6 +76,20 @@ dictate this shape — do not regress them:
   (`redirect_peer`, measured at node-local line rate). The bypass is an
   explicit per-IP allowlist — fail-safe polarity: a stale entry briefly
   shapes sibling traffic, never unshapes tenant traffic.
+- Traffic to the pod CIDRs of the node's private-network peers (same
+  `tuist.dev/private-network` label and `tuist.dev/private-network-members`
+  digest; the node's own CIDR excluded) is stamped with the shared class
+  `1:2` instead of the tenant's (`private_dsts` LPM map). Pod-to-pod traffic
+  is tunnelled to the peer's node address, which the provider's peer routes
+  send over the private link, so `1:2` hangs off the root qdisc beside the
+  public root class at `PRIVATE_NETWORK_MBPS` (`egressTreeAgent.privateNetworkMbps`,
+  0 = off) and skips the tenants' public ceilings. This is what lets remote
+  execution workers fill their node blob caches from Kura at the private
+  link's rate. Destinations that are node addresses (host-network gateways)
+  stay in the tenant class, so customer egress keeps its ceiling. Polarity
+  matches the sibling map: a missing prefix shapes in the tenant class, a
+  stale one in `1:2`, never unshaped. Programs loaded by an older agent lack
+  the map and are replaced once (`kura_egress_tree_link_upgrade_total`).
 
 ## Contracts
 
@@ -116,6 +133,17 @@ dictate this shape — do not regress them:
   Without it, `DEFAULT_NODE_EGRESS_MBPS` (observe mode) applies; with
   neither, the agent builds no tree and pods stay unshaped — it never
   invents a cap.
+- **Output, load (`PUBLISH_EGRESS_LOAD`, off by default):** about every
+  `LOAD_PUBLISH_INTERVAL` (1m) the agent writes `tuist.dev/kura-egress-load` on
+  its own Node: the tenant classes' send rate over the last few minutes, as a
+  total and per account handle (accounts under 1 Mbit/s count only in the
+  total), with the applied budget and the time it was observed
+  (`internal/load`). kura-controller reads it to place a rollout's primary
+  (`infra/kura-controller/controllers/primary_placement.go`) and treats a
+  reading older than five minutes as absent, so a failed write is logged and
+  skipped, never retried in a loop. The chart's `publishLoad` grants `patch
+  nodes` and a ValidatingAdmissionPolicy holding that grant to the caller's own
+  node (the pod-bound token's node-name claim) and to this one annotation.
 - **Device resolution:** the local Cilium agent's endpoint API over
   `/var/run/cilium/cilium.sock` (authoritative pod → `lxc*` mapping).
 - **Reconcile model:** event-driven with a slow backstop (the same split

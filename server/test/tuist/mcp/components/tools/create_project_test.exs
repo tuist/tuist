@@ -66,19 +66,22 @@ defmodule Tuist.MCP.Components.Tools.CreateProjectTest do
       assert %{"build_system" => "once"} = JSON.decode!(text)
     end
 
-    test "creates a Mix project" do
-      user = AccountsFixtures.user_fixture()
-      project_handle = "mcp-mix-project-#{TuistTestSupport.Utilities.unique_integer()}"
+    for build_system <- ["mix", "cargo"] do
+      @build_system build_system
+      test "creates a #{@build_system} project" do
+        user = AccountsFixtures.user_fixture()
+        project_handle = "mcp-#{@build_system}-project-#{TuistTestSupport.Utilities.unique_integer()}"
 
-      result =
-        CreateProject.call(%Plug.Conn{assigns: %{current_user: user}}, %{
-          "account_handle" => user.account.name,
-          "project_handle" => project_handle,
-          "build_system" => "mix"
-        })
+        result =
+          CreateProject.call(%Plug.Conn{assigns: %{current_user: user}}, %{
+            "account_handle" => user.account.name,
+            "project_handle" => project_handle,
+            "build_system" => @build_system
+          })
 
-      assert %{"content" => [%{"type" => "text", "text" => text}]} = result
-      assert %{"build_system" => "mix"} = JSON.decode!(text)
+        assert %{"content" => [%{"type" => "text", "text" => text}]} = result
+        assert %{"build_system" => @build_system} = JSON.decode!(text)
+      end
     end
 
     test "returns project changeset errors" do

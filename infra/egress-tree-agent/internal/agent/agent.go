@@ -12,6 +12,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	listersv1 "k8s.io/client-go/listers/core/v1"
+
+	"github.com/tuist/tuist/infra/egress-tree-agent/internal/load"
 )
 
 // Agent reconciles the shared per-node egress HTB tree: the trampoline
@@ -31,17 +33,23 @@ type Agent struct {
 	// those packets drop at the peer — past this threshold, unshaped beats
 	// blackholed.
 	ReturnDetachAfter int
+	// PrivateNetworkMbps is the ceiling of the shared private-network class.
+	// Zero leaves traffic to private-network peers in the tenant classes.
+	PrivateNetworkMbps int64
 
 	// Pods and Nodes are informer-backed listers, field-selected to this
 	// node by main. Reconcile reads only the local cache; the watch events
 	// behind it are what kick a cycle.
-	Pods      listersv1.PodLister
-	Nodes     listersv1.NodeLister
-	Endpoints *EndpointResolver
-	Tree      Tree
-	Attacher  Attacher
-	Metrics   *Metrics
-	Log       *slog.Logger
+	Pods  listersv1.PodLister
+	Nodes listersv1.NodeLister
+	// PrivateNodes lists the nodes attached to any private network (label-
+	// selected by main); nil when PrivateNetworkMbps is zero.
+	PrivateNodes listersv1.NodeLister
+	Endpoints    *EndpointResolver
+	Tree         Tree
+	Attacher     Attacher
+	Metrics      *Metrics
+	Log          *slog.Logger
 
 	// Converged desired state from previous cycles, kept only to log
 	// added/updated/removed transitions at info level without logging the
@@ -50,6 +58,7 @@ type Agent struct {
 	appliedBudget  int64
 	appliedClasses map[uint16]TenantClass
 	appliedPods    map[string]appliedPod
+	appliedPrivate []string
 
 	// Consecutive EnsureReturn failures; reset on success.
 	returnFailures int
@@ -111,12 +120,17 @@ func (a *Agent) reconcile(ctx context.Context) (bool, error) {
 	a.Metrics.NodeBudgetMbps.Set(float64(nodeMbps))
 
 	classes, attachments := Desired(pods)
+	privateMinor, privateCIDRs := a.privateDestinations()
+	for i := range attachments {
+		attachments[i].PrivateMinor = privateMinor
+		attachments[i].PrivateCIDRs = privateCIDRs
+	}
 
 	if err := a.Tree.EnsureDevices(ctx); err != nil {
 		return false, err
 	}
 	requeue := false
-	if err := a.Tree.EnsureTree(ctx, nodeMbps, classes); err != nil {
+	if err := a.Tree.EnsureTree(ctx, nodeMbps, a.PrivateNetworkMbps, classes); err != nil {
 		// Degrade to a requeue, not a cycle abort: one tenant's failing
 		// class must not block the other tenants' updates or any pod
 		// attach/detach, and packets to a missing class run unshaped
@@ -182,6 +196,8 @@ func (a *Agent) reconcile(ctx context.Context) (bool, error) {
 			a.Metrics.LinkAttaches.Inc()
 		case AttachReattach:
 			a.Metrics.LinkReattaches.Inc()
+		case AttachUpgrade:
+			a.Metrics.LinkUpgrades.Inc()
 		}
 		a.logPodChange(key, device, attachment, outcome)
 		active[device] = true
@@ -275,6 +291,9 @@ func (a *Agent) logPodChange(key, device string, attachment PodAttachment, outco
 		// external interference: warn, and pair with link_reattach_total.
 		a.Log.Warn("reattached pod program", "pod", key, "device", device,
 			"classid", ClassIDString(attachment.Minor), "siblings", attachment.SiblingIPs)
+	case outcome == AttachUpgrade:
+		a.Log.Info("replaced pod program from an older agent", "pod", key, "device", device,
+			"classid", ClassIDString(attachment.Minor), "siblings", attachment.SiblingIPs)
 	case outcome == AttachFirst:
 		a.Log.Info("attached pod program", "pod", key, "device", device,
 			"classid", ClassIDString(attachment.Minor), "siblings", attachment.SiblingIPs)
@@ -317,6 +336,30 @@ func diffStrings(old, current []string) (added, removed []string) {
 	return added, removed
 }
 
+// LoadCounters reads the sent-byte counter of every tenant class the last
+// reconcile applied, with the budget it applied, for the load published on
+// the Node (internal/load). A kernel class with no applied class behind it is
+// one being pruned and is left out. Call it from the reconcile goroutine: it
+// reads the reconcile's state.
+func (a *Agent) LoadCounters(ctx context.Context) (map[load.Class]uint64, int64, error) {
+	if a.appliedBudget <= 0 {
+		return nil, 0, nil
+	}
+	stats, _, err := a.Tree.Stats(ctx)
+	if stats == nil {
+		return nil, 0, err
+	}
+	counters := make(map[load.Class]uint64, len(stats))
+	for _, class := range stats {
+		applied, ok := a.appliedClasses[class.Minor]
+		if !ok {
+			continue
+		}
+		counters[load.Class{Minor: class.Minor, Account: applied.Account}] = class.SentBytes
+	}
+	return counters, a.appliedBudget, nil
+}
+
 func (a *Agent) exportStats(ctx context.Context, classes map[uint16]TenantClass, attachments []PodAttachment, deviceOf map[string]string) {
 	// Stats returns the class stats it collected even when the
 	// direct-packet read fails; export whatever arrived so the per-class
@@ -356,6 +399,7 @@ func (a *Agent) exportStats(ctx context.Context, classes map[uint16]TenantClass,
 	a.Metrics.PodRedirected.Reset()
 	a.Metrics.PodGuardPass.Reset()
 	a.Metrics.PodSiblingBypass.Reset()
+	a.Metrics.PodPrivateRedirected.Reset()
 	for _, attachment := range attachments {
 		device, ok := deviceOf[attachment.Namespace+"/"+attachment.Name]
 		if !ok {
@@ -368,6 +412,7 @@ func (a *Agent) exportStats(ctx context.Context, classes map[uint16]TenantClass,
 		a.Metrics.PodRedirected.WithLabelValues(attachment.Namespace, attachment.Name).Set(float64(counters[counterRedirected]))
 		a.Metrics.PodGuardPass.WithLabelValues(attachment.Namespace, attachment.Name).Set(float64(counters[counterGuardPass]))
 		a.Metrics.PodSiblingBypass.WithLabelValues(attachment.Namespace, attachment.Name).Set(float64(counters[counterSiblingBypass]))
+		a.Metrics.PodPrivateRedirected.WithLabelValues(attachment.Namespace, attachment.Name).Set(float64(counters[counterPrivate]))
 	}
 	if counters, err := a.Attacher.ReturnCounters(); err == nil {
 		a.Metrics.Returned.Set(float64(counters[counterReturned]))
@@ -427,4 +472,30 @@ func (a *Agent) shapedPods() ([]PodShape, int) {
 		})
 	}
 	return pods, skipped
+}
+
+// privateDestinations returns the private class and the pod CIDRs stamped
+// with it, or nothing when the node has no private class or is on no
+// private network. A failure to read this node leaves every pod in its
+// tenant class, the behaviour without the private class.
+func (a *Agent) privateDestinations() (uint16, []string) {
+	var cidrs []string
+	if a.PrivateNetworkMbps > 0 && a.PrivateNodes != nil {
+		self, err := a.Nodes.Get(a.NodeName)
+		nodes, listErr := a.PrivateNodes.List(labels.Everything())
+		if err == nil && listErr == nil {
+			cidrs = PrivatePeerCIDRs(self, nodes)
+		}
+	}
+	a.Metrics.PrivatePeerCIDRs.Set(float64(len(cidrs)))
+	if !slices.Equal(cidrs, a.appliedPrivate) {
+		added, removed := diffStrings(a.appliedPrivate, cidrs)
+		a.Log.Info("private-network destinations changed",
+			"cidrs", len(cidrs), "added", added, "removed", removed)
+		a.appliedPrivate = cidrs
+	}
+	if len(cidrs) == 0 {
+		return 0, nil
+	}
+	return privateClassMinor, cidrs
 }

@@ -348,24 +348,24 @@ defmodule AtlasWeb.LLMProviderSettingsLive do
                 <:button>
                   <.dropdown id={"provider-actions-#{provider.provider}"} icon_only>
                     <:icon><.dots_vertical /></:icon>
-                    <.dropdown_item
+                    <.menu_item
                       id={"update-#{provider.provider}-provider"}
                       label={gettext("Update credentials")}
                       value="update"
                       phx-click="configure_provider"
                       phx-value-provider={provider.provider}
                     >
-                      <:left_icon><.settings /></:left_icon>
-                    </.dropdown_item>
-                    <.dropdown_item
+                      <:icon><.settings /></:icon>
+                    </.menu_item>
+                    <.menu_item
                       id={"disconnect-#{provider.provider}-provider"}
                       label={gettext("Disconnect")}
                       value="disconnect"
                       phx-click="request_disconnect"
                       phx-value-provider={provider.provider}
                     >
-                      <:left_icon><.logout /></:left_icon>
-                    </.dropdown_item>
+                      <:icon><.logout /></:icon>
+                    </.menu_item>
                   </.dropdown>
                 </:button>
               </.button_cell>

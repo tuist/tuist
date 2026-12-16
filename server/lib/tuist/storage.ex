@@ -30,6 +30,18 @@ defmodule Tuist.Storage do
   # connection alive with whitespace in the meantime.
   @multipart_complete_http_opts [receive_timeout: 60_000, pool_timeout: 5_000]
 
+  @doc """
+  Whether a caller-supplied value is safe as one segment of an object key.
+
+  A `/` or a `.`/`..` segment would address keys outside the prefix the
+  caller's key is built under, as path-style S3 clients may resolve dot
+  segments (CVE-2026-59698). Same rule as the cache service's
+  `SafePathComponent`, plus control characters such as a trailing newline,
+  which that pattern's `$` lets through.
+  """
+  def valid_key_segment?(value) when is_binary(value), do: value =~ ~r/^(?!\.{1,2}\z)[^\/\\\x{0}-\x{1f}\x{7f}]+\z/u
+  def valid_key_segment?(_value), do: false
+
   def multipart_generate_url(object_key, upload_id, part_number, actor, opts \\ []) do
     opts =
       opts
@@ -76,19 +88,26 @@ defmodule Tuist.Storage do
         AzureBlob.multipart_generate_url(object_key, upload_id, part_number, opts)
 
       :s3 ->
-        {config, bucket_name} = s3_config_and_bucket(actor)
+        {config, bucket_name} = presign_config_and_bucket(actor)
 
         presigned_url_opts =
           [
             query_params: query_params,
             expires_in: Keyword.get(opts, :expires_in, 3600)
-          ] ++ signed_headers_opt(opts)
+          ] ++ addressing_opts(config) ++ signed_headers_opt(opts)
 
         {:ok, url} =
           ExAws.S3.presigned_url(config, method, bucket_name, object_key, presigned_url_opts)
 
         url
     end
+  end
+
+  # `ExAws.S3.presigned_url/5` reads the addressing style only from its options,
+  # not from the config that requests use. Passed only when enabled, so
+  # path-style URLs are generated exactly as before.
+  defp addressing_opts(config) do
+    for key <- [:virtual_host, :bucket_as_host], Map.get(config, key), do: {key, true}
   end
 
   # Passed only when there is something to sign, so a URL that signs no headers
@@ -349,6 +368,27 @@ defmodule Tuist.Storage do
     )
 
     exists
+  end
+
+  @doc """
+  Whether the store answered that `object_key` does not exist. Unlike
+  `object_exists?/2`, an unreachable or failing store is not a missing object.
+  """
+  def object_missing?(object_key, actor) do
+    case storage_provider(actor) do
+      :azure_blob ->
+        false
+
+      :s3 ->
+        {config, bucket_name} = s3_config_and_bucket(actor)
+
+        case bucket_name
+             |> ExAws.S3.head_object(object_key)
+             |> ExAws.request(with_http_opts(config, @metadata_http_opts)) do
+          {:error, {:http_error, 404, _}} -> true
+          _ -> false
+        end
+    end
   end
 
   def download_to_file(object_key, file_path, actor) do
@@ -641,6 +681,9 @@ defmodule Tuist.Storage do
 
   defp handle_delete_objects_response({:ok, response}) do
     case delete_object_errors(response) do
+      :unreadable ->
+        {:error, {:unexpected_response, response}}
+
       [] ->
         if successful_delete_objects_response?(response) do
           :ok
@@ -669,15 +712,24 @@ defmodule Tuist.Storage do
   defp delete_object_errors(%{"errors" => errors}), do: normalize_delete_errors(errors)
   defp delete_object_errors(%{"error" => error}), do: normalize_delete_errors(error)
 
+  defp delete_object_errors(""), do: []
+
+  # The body is an object store's reply; never fetch or expand a DTD it names.
+  # A reply SweetXml refuses (an entity declaration raises, a DTD fetch or
+  # malformed XML exits) is unreadable, so the deletion can't be confirmed.
   defp delete_object_errors(body) when is_binary(body) do
-    SweetXml.xpath(body, ~x"//Error"l,
+    body
+    |> SweetXml.parse(dtd: :none, quiet: true)
+    |> SweetXml.xpath(~x"//Error"l,
       key: ~x"./Key/text()"s,
       version_id: ~x"./VersionId/text()"s,
       code: ~x"./Code/text()"s,
       message: ~x"./Message/text()"s
     )
   rescue
-    _error -> []
+    _error -> :unreadable
+  catch
+    :exit, _reason -> :unreadable
   end
 
   defp delete_object_errors(_body), do: []
@@ -769,6 +821,9 @@ defmodule Tuist.Storage do
   rescue
     _ -> false
   end
+
+  defp presign_config_and_bucket(%S3Target{presign_config: %{} = config, bucket: bucket}), do: {config, bucket}
+  defp presign_config_and_bucket(actor), do: s3_config_and_bucket(actor)
 
   defp s3_config_and_bucket(%S3Target{config: config, bucket: bucket}), do: {config, bucket}
 

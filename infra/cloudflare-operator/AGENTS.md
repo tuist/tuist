@@ -5,11 +5,24 @@ against the Cloudflare API. It exists so zone-level Cloudflare
 configuration lives in git and reaches production through a reviewed
 PR, not through the Cloudflare dashboard.
 
-**Scope today: `CloudflareRateLimit`, `CloudflareCustomRule`, and
-`CloudflareBotManagement`.** Additional custom resources, such as
-cache rules, other zone settings, and Artificial Intelligence Crawl
+**Scope today: `CloudflareRateLimit`, `CloudflareCustomRule`,
+`CloudflareCacheRule`, `CloudflareRequestHeaderRule`,
+`CloudflareBotManagement`, and `CloudflareCustomCertificate`.** Additional
+custom resources, such as other zone settings, and Artificial Intelligence Crawl
 Control, should remain separate kinds rather than overloading any
 existing shape.
+
+`CloudflareCacheRule` manages one Cache Rule (`set_cache_settings` in
+the `http_request_cache_settings` phase) with the same adopt/create,
+read_only and retain semantics as the other rule kinds. It models only
+cache eligibility and edge/browser TTLs; adopting a rule replaces its
+action parameters, so adopt only rules that set nothing else.
+
+`CloudflareRequestHeaderRule` manages one request header Transform Rule
+(`rewrite` in the `http_request_late_transform` phase) with the same
+adopt/create, read_only and retain semantics. Each header is set to a static
+value or to an expression's result, or removed; adopting a rule replaces its
+action parameters.
 
 `CloudflareBotManagement` is settings-shaped rather than
 ruleset-shaped: a singleton per zone (identity is `spec.zoneId`, no
@@ -18,7 +31,21 @@ overlay + PUT. Fields are optional so a CR only manages what it sets;
 Cloudflare-side fields the CR does not model (AI Crawl Control today)
 round-trip verbatim.
 
-The kind deliberately does not expose `spec.retainOnDelete`. Deleting
+`CloudflareCustomCertificate` uploads a `kubernetes.io/tls` Secret in the
+operator's namespace (named in the chart's `customCertificateSecrets`, read
+uncached with `get` only) as a zone custom certificate, and re-uploads it in
+place when Cloudflare's reported expiry, hosts or bundle method differ, which
+is how a cert-manager renewal reaches the edge. It refuses a leaf whose names
+differ from `spec.hosts`, whose key does not match, or that expires within
+Cloudflare's 14-day upload minimum. Without `adopt` it binds to the custom
+certificate with the same hosts and key type (an ECDSA and an RSA certificate
+share a pack), else creates one. `retainOnDelete` defaults to false here:
+deleting the CR in `active` is the revert, handing the hostnames back to
+Universal SSL. A CR in `read_only` deletes nothing in Cloudflare, so a revert
+must not switch it to `read_only` first.
+Its use is in `infra/flux/cloudflare-config/edge-certificates/README.md`.
+
+`CloudflareBotManagement` deliberately does not expose `spec.retainOnDelete`. Deleting
 a `CloudflareBotManagement` CR drops the finalizer and leaves zone
 state untouched, always. Cloudflare has no reset-to-defaults endpoint
 and the notional "defaults" are plan-tier-specific, so a delete
@@ -38,7 +65,7 @@ update the same rule across reconciles with no client-side state.
 
 ## Safe-first-deploy design
 
-Both custom resource definitions are designed so the first deployment
+The rule custom resource definitions are designed so the first deployment
 against a live zone is provably zero-risk:
 
 - **`spec.mode` defaults to `read_only`.** In read_only the operator
@@ -111,11 +138,18 @@ them to `active`.
 
 The Cloudflare [application programming interface](https://developers.cloudflare.com/fundamentals/api/)
 token lives in a Kubernetes Secret referenced by the chart. The token
-needs `Zone:Read`, `Zone WAF:Edit`, and `Zone Settings:Edit` (the last
-covers the `bot_management` endpoint the `CloudflareBotManagement`
-reconciler PUTs to), where WAF means
+needs `Zone:Read`, `Zone WAF:Edit`, `Cache Rules:Edit` (for
+`CloudflareCacheRule`), `Transform Rules:Edit` (for
+`CloudflareRequestHeaderRule`), `Zone Settings:Edit` (the `bot_management`
+endpoint the `CloudflareBotManagement` reconciler PUTs to), where WAF means
 [Web Application Firewall](https://www.cloudflare.com/learning/ddos/glossary/web-application-firewall-waf/),
-scoped to the account and zone under management.
+scoped to the account and zone under management. `CloudflareCustomCertificate`
+uses a separate token when `--cloudflare-certificates-token-path` is set
+(chart `certificatesToken`, on in our Flux release): `Zone:Read`,
+`SSL and Certificates:Edit`, and `DNS:Edit` for the edge certificates'
+DNS-01 Issuer, which reads the same Secret. The file is read on every
+call, so the Secret may be created or rotated while the operator runs,
+and a missing token fails the call rather than falling back.
 
 ## Local development
 

@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 //! Frontend implementation of the [`EntityGraphProvider`]: the live connector that
-//! makes the computed `greptime_private.semantic_entities` /
+//! makes the computed `pulse_private.semantic_entities` /
 //! `semantic_relationships` tables produce rows.
 //!
 //! It enumerates the entity-identity declarations by iterating the catalog's
-//! `TableInfo` options (`greptime.semantic.entity.*`), builds the read-time
+//! `TableInfo` options (`pulse.semantic.entity.*`), builds the read-time
 //! derivation plans as typed DataFusion `Expr`s over the declaring tables'
 //! DataFrames (`operator::statement::semantic_graph`), and executes them through
 //! the query engine. Injected into the catalog manager after the engine is built,
@@ -130,7 +132,7 @@ impl EntityGraphProviderImpl {
         }
     }
 
-    /// Parses `greptime.semantic.entity.<type>.{id|descriptive|scope}` options of
+    /// Parses `pulse.semantic.entity.<type>.{id|descriptive|scope}` options of
     /// one table into per-type declarations. A type with no `id` columns is skipped.
     fn parse_declarations(table_info: &TableInfo) -> Vec<EntityDeclaration> {
         // entity_type -> (id_columns, descriptive_columns, scope_columns)
@@ -382,7 +384,7 @@ impl EntityGraphProviderImpl {
     /// Enumerates entity declarations and trace tables across a catalog. Trace
     /// tables are keyed off the engine-native `table_data_model` option (same
     /// check as the Jaeger query path) so pre-existing trace tables without the
-    /// newer `greptime.semantic.*` stamps are recognized too.
+    /// newer `pulse.semantic.*` stamps are recognized too.
     async fn enumerate(
         &self,
         catalog: &str,
@@ -865,7 +867,7 @@ mod tests {
     fn prom_table_info(name: &str, tags: &[&str], extra: &[(&str, &str)]) -> TableInfo {
         let mut column_schemas = vec![
             ColumnSchema::new(
-                "greptime_timestamp",
+                "pulse_timestamp",
                 ConcreteDataType::timestamp_millisecond_datatype(),
                 false,
             )
@@ -908,8 +910,8 @@ mod tests {
         let info = table_info(
             &["service_name"],
             &[
-                ("greptime.semantic.entity.service.id", "service_name"),
-                ("greptime.semantic.entity.host.id", "gone"),
+                ("pulse.semantic.entity.service.id", "service_name"),
+                ("pulse.semantic.entity.host.id", "gone"),
             ],
         );
         let declarations = EntityGraphProviderImpl::declarations_for(&info, conventions().unwrap());
@@ -919,8 +921,8 @@ mod tests {
         let info = table_info(
             &["service_name"],
             &[
-                ("greptime.semantic.entity.service.id", "service_name"),
-                ("greptime.semantic.entity.service.descriptive", "gone"),
+                ("pulse.semantic.entity.service.id", "service_name"),
+                ("pulse.semantic.entity.service.descriptive", "gone"),
             ],
         );
         assert!(
@@ -959,7 +961,7 @@ mod tests {
             declarations[1].descriptive_columns,
             vec!["namespace", "pod", "node"]
         );
-        assert_eq!(declarations[1].time_index, "greptime_timestamp");
+        assert_eq!(declarations[1].time_index, "pulse_timestamp");
     }
 
     #[test]
@@ -1035,7 +1037,7 @@ mod tests {
             &["service_name"],
             &[
                 (TABLE_DATA_MODEL, TABLE_DATA_MODEL_TRACE_V1),
-                ("greptime.semantic.entity.service.id", "gone"),
+                ("pulse.semantic.entity.service.id", "gone"),
             ],
         );
         assert!(sorted_declarations(&invalid_explicit).is_empty());
@@ -1153,7 +1155,7 @@ mod tests {
     #[test]
     fn explicit_declaration_suppresses_the_implicit_one() {
         let mut stamps = PROM_STAMPS.to_vec();
-        stamps.push(("greptime.semantic.entity.k8s.pod.id", "pod"));
+        stamps.push(("pulse.semantic.entity.k8s.pod.id", "pod"));
         let info = prom_table_info("kube_pod_info", &["namespace", "pod", "node"], &stamps);
         let declarations = sorted_declarations(&info);
         assert_eq!(declarations.len(), 2);
@@ -1170,9 +1172,9 @@ mod tests {
     ];
 
     #[test]
-    fn greptime_otel_resource_info_gets_implicit_declarations() {
+    fn pulse_otel_resource_info_gets_implicit_declarations() {
         let info = prom_table_info(
-            "greptime_otel_resource_info",
+            "pulse_otel_resource_info",
             &[
                 "job",
                 "instance",
@@ -1232,7 +1234,7 @@ mod tests {
         // Nothing here can produce a k8s.container, so the generic one must
         // stand or the container disappears instead of changing type.
         let no_k8s = prom_table_info(
-            "greptime_otel_resource_info",
+            "pulse_otel_resource_info",
             &["job", "container.id", "k8s.pod.uid"],
             OTEL_STAMPS,
         );
@@ -1243,9 +1245,9 @@ mod tests {
         // Same rule when a skipped explicit declaration blocks the implicit
         // one: nothing declares the type, so nothing may yield to it.
         let mut stamps = OTEL_STAMPS.to_vec();
-        stamps.push(("greptime.semantic.entity.k8s.container.id", "gone"));
+        stamps.push(("pulse.semantic.entity.k8s.container.id", "gone"));
         let broken_explicit = prom_table_info(
-            "greptime_otel_resource_info",
+            "pulse_otel_resource_info",
             &["job", "container.id", "k8s.pod.uid", "k8s.container.name"],
             &stamps,
         );
@@ -1258,7 +1260,7 @@ mod tests {
         assert!(declarations[0].superseded_by_columns.is_empty());
 
         let partial = prom_table_info(
-            "greptime_otel_resource_info",
+            "pulse_otel_resource_info",
             &["job", "service.name", "host.id"],
             OTEL_STAMPS,
         );
@@ -1274,7 +1276,7 @@ mod tests {
         let labels: &[&str] = &["job", "instance", "host.id"];
         assert!(
             sorted_declarations(&prom_table_info(
-                "greptime_otel_resource_info",
+                "pulse_otel_resource_info",
                 labels,
                 PROM_STAMPS
             ))
@@ -1284,7 +1286,7 @@ mod tests {
         stamps.push((PHYSICAL_TABLE_METADATA_KEY, "true"));
         assert!(
             sorted_declarations(&prom_table_info(
-                "greptime_otel_resource_info",
+                "pulse_otel_resource_info",
                 labels,
                 &stamps
             ))
@@ -1304,7 +1306,7 @@ mod tests {
         ];
         assert!(
             sorted_declarations(&prom_table_info(
-                "greptime_otel_resource_info",
+                "pulse_otel_resource_info",
                 labels,
                 &wrong_type
             ))

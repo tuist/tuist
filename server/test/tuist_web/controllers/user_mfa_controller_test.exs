@@ -11,11 +11,13 @@ defmodule TuistWeb.UserMFAControllerTest do
   alias Tuist.Accounts.Workers.SecurityNotificationWorker
   alias Tuist.Repo
   alias Tuist.Time
+  alias TuistWeb.RateLimit.Auth
 
   setup do
     current = DateTime.truncate(DateTime.utc_now(), :second)
     stub(Time, :utc_now, fn -> current end)
-    stub(TuistWeb.RateLimit.Auth, :hit, fn _ -> {:allow, 1} end)
+    stub(Auth, :hit, fn _ -> {:allow, 1} end)
+    stub(Auth, :hit_user, fn _ -> {:allow, 1} end)
     %{user: user_fixture(preload: [:account]), now: current}
   end
 
@@ -30,6 +32,8 @@ defmodule TuistWeb.UserMFAControllerTest do
     confirmed = enrollment |> recycle() |> post(~p"/users/settings/mfa/confirm", %{"mfa_code" => code(secret, now)})
     assert html_response(confirmed, 200)
     assert confirmed.resp_cookies["_tuist_key_auth"]
+    # The login did not ask to stay signed in, so neither does its replacement.
+    refute confirmed.resp_cookies["_tuist_key_auth"][:max_age]
     refute Accounts.get_user_session(old_token)
     new_token = get_session(confirmed, :user_token)
     assert new_token != old_token
@@ -39,6 +43,24 @@ defmodule TuistWeb.UserMFAControllerTest do
     assert restored.assigns.current_user.id == user.id
     assert restored.assigns.current_user_session.token == new_token
     assert restored.assigns.current_user_session.mfa_verified_at
+  end
+
+  test "MFA enrollment keeps a remembered browser signed in across restarts", %{user: user, now: now} do
+    enrollment = user |> login(%{"remember_me" => "true"}) |> recycle() |> post(~p"/users/settings/mfa/enroll")
+    secret = setup_secret(enrollment)
+
+    confirmed = enrollment |> recycle() |> post(~p"/users/settings/mfa/confirm", %{"mfa_code" => code(secret, now)})
+    assert confirmed.resp_cookies["_tuist_key_auth"].max_age > 0
+
+    # Replay only the cookies a browser keeps after it restarts.
+    restarted =
+      confirmed.resp_cookies
+      |> Enum.filter(fn {_name, cookie} -> is_integer(cookie[:max_age]) and cookie.max_age > 0 end)
+      |> Enum.reduce(build_conn(), fn {name, cookie}, conn -> put_req_cookie(conn, name, cookie.value) end)
+      |> get(~p"/#{user.account.name}/settings/authentication")
+
+    assert html_response(restarted, 200)
+    assert restarted.assigns.current_user_session.token == get_session(confirmed, :user_token)
   end
 
   test "enrollment requires a fresh session, confirms possession and revokes older sessions", %{user: user, now: now} do
@@ -106,36 +128,141 @@ defmodule TuistWeb.UserMFAControllerTest do
     assert stale |> recycle() |> post(~p"/users/settings/mfa/enroll") |> html_response(403) =~ "Sign in again"
   end
 
-  test "stale management pages offer sign-in and return to actionable settings", %{user: user, now: now} do
+  test "stale management pages confirm it's the user in place and return to actionable settings", %{
+    user: user,
+    now: now
+  } do
     signed_in = login(user)
     old_token = get_session(signed_in, :user_token)
+    created_at = Accounts.get_user_session(old_token).inserted_at
     stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
     path = ~p"/#{user.account.name}/settings/two-factor-authentication"
     settings = signed_in |> recycle() |> get(path)
     document = settings |> html_response(200) |> Floki.parse_document!()
     assert Floki.find(document, "[data-part='terms-notice']") == []
     assert Floki.find(document, "form[action='/users/settings/mfa/enroll']") == []
-    assert [logout] = Floki.attribute(document, "form", "action")
-    assert logout == "/users/log_out?" <> URI.encode_query(%{return_to: path})
-    assert Floki.attribute(document, "form input[name='_method']", "value") == ["delete"]
+    confirm_path = ~p"/users/reauthenticate?#{%{return_to: path}}"
+    assert Floki.attribute(document, "a[data-part='form'], [data-part='form'] a", "href") == [confirm_path]
 
-    signed_out = settings |> recycle() |> delete(logout)
-    assert redirected_to(signed_out) == path
+    page = settings |> recycle() |> get(confirm_path) |> html_response(200)
+    assert page =~ "Confirm it&#39;s you"
+
+    wrong = settings |> recycle() |> post(confirm_path, %{"password" => "not the password"})
+    assert html_response(wrong, 401) =~ "The password is incorrect."
+    assert Accounts.get_user_session(old_token)
+
+    confirmed = settings |> recycle() |> post(confirm_path, %{"password" => valid_user_password()})
+    assert redirected_to(confirmed) == path
+
+    # The token is replaced, but the session keeps its creation time, so
+    # confirming doesn't extend its absolute lifetime.
     refute Accounts.get_user_by_session_token(old_token)
-    redirected = signed_out |> recycle() |> get(path)
-    assert redirected_to(redirected) == ~p"/users/log_in?#{%{return_to: path}}"
-    assert get_session(redirected, :user_return_to) == path
+    session = Accounts.get_user_session(get_session(confirmed, :user_token))
+    assert session.inserted_at == created_at
+    assert session.auth_provider == "password"
+    refute session.mfa_verified_at
 
-    signed_in =
-      redirected
-      |> recycle()
-      |> post(~p"/users/log_in", %{"user" => %{"email" => user.email, "password" => valid_user_password()}})
-
-    assert redirected_to(signed_in) == path
-    {:ok, view, _} = signed_in |> recycle() |> live(path)
+    {:ok, view, _} = confirmed |> recycle() |> live(path)
     assert has_element?(view, "form[action='/users/settings/mfa/enroll']")
-    refute has_element?(view, "form[action^='/users/log_out']")
-    assert build_conn() |> get(~p"/users/log_in") |> html_response(200) =~ "terms-notice"
+  end
+
+  test "a second submission that lost the race to replace the session doesn't sign the browser out", %{
+    user: user,
+    now: now
+  } do
+    signed_in = login(user)
+    # What the second of two concurrent submissions loaded before waiting on
+    # the user lock, which the first then released with the session replaced.
+    stale_session = Accounts.get_user_session(get_session(signed_in, :user_token), preload: [:account])
+    stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
+    path = ~p"/#{user.account.name}/settings/authentication"
+
+    confirmed =
+      signed_in
+      |> recycle()
+      |> post(~p"/users/reauthenticate?#{%{return_to: path}}", %{"password" => valid_user_password()})
+
+    resubmitted =
+      build_conn()
+      |> init_test_session(%{})
+      |> assign(:current_user, user)
+      |> assign(:current_user_session, stale_session)
+      |> TuistWeb.UserReauthenticationController.create(%{"password" => valid_user_password(), "return_to" => path})
+
+    assert redirected_to(resubmitted) == path
+    refute Map.has_key?(resubmitted.resp_cookies, "_tuist_key_auth")
+    refute Map.has_key?(resubmitted.resp_cookies, "_tuist_web_user_remember_me")
+    assert Accounts.get_user_session(get_session(confirmed, :user_token))
+  end
+
+  test "confirming it's the user disconnects the replaced session and keeps it remembered", %{
+    user: user,
+    now: now
+  } do
+    signed_in = login(user, %{"remember_me" => "true"})
+    old_token = get_session(signed_in, :user_token)
+    %{value: old_remember} = signed_in.resp_cookies["_tuist_web_user_remember_me"]
+    TuistWeb.Endpoint.subscribe(UserToken.live_socket_id(old_token))
+    stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
+
+    confirmed = signed_in |> recycle() |> post(~p"/users/reauthenticate", %{"password" => valid_user_password()})
+
+    assert_receive %Phoenix.Socket.Broadcast{event: "disconnect"}
+    assert %{max_age: 2_592_000, value: remember} = confirmed.resp_cookies["_tuist_web_user_remember_me"]
+    assert remember != old_remember
+
+    assert build_conn()
+           |> put_req_cookie("_tuist_web_user_remember_me", remember)
+           |> get(~p"/#{user.account.name}/projects")
+           |> html_response(200)
+  end
+
+  test "confirming it's the user with a password is refused when password sign-in is off", %{
+    user: user,
+    now: now
+  } do
+    signed_in = login(user)
+    token = get_session(signed_in, :user_token)
+    stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
+    stub(Tuist.Environment, :email_auth_enabled?, fn -> false end)
+
+    page = signed_in |> recycle() |> get(~p"/users/reauthenticate") |> html_response(200)
+    refute page =~ "reauthenticate-password"
+
+    refused = signed_in |> recycle() |> post(~p"/users/reauthenticate", %{"password" => valid_user_password()})
+    assert html_response(refused, 401)
+    session = Accounts.get_user_session(token)
+    refute session.reauthenticated_at
+    refute UserMFA.fresh_session?(session, user)
+  end
+
+  test "confirming it's the user is limited per user, not only per address", %{user: user, now: now} do
+    signed_in = login(user)
+    token = get_session(signed_in, :user_token)
+    stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
+    stub(Auth, :hit_user, fn user_id when user_id == user.id -> {:deny, 10} end)
+
+    limited = signed_in |> recycle() |> post(~p"/users/reauthenticate", %{"password" => valid_user_password()})
+    assert html_response(limited, 401) =~ "exceeded the rate limit"
+    refute Accounts.get_user_session(token).reauthenticated_at
+  end
+
+  test "confirming it's the user with an authenticator app needs a code too", %{user: user, now: now} do
+    {signed_in, secret, _codes} = enroll(user, now)
+    later = DateTime.add(now, 301)
+    stub(Time, :utc_now, fn -> later end)
+
+    without_code = signed_in |> recycle() |> post(~p"/users/reauthenticate", %{"password" => valid_user_password()})
+    assert html_response(without_code, 401)
+
+    confirmed =
+      signed_in
+      |> recycle()
+      |> post(~p"/users/reauthenticate", %{"password" => valid_user_password(), "mfa_code" => code(secret, later)})
+
+    session = Accounts.get_user_session(get_session(confirmed, :user_token))
+    assert UserMFA.fresh_session?(session, user)
+    assert session.mfa_verified_at == DateTime.truncate(later, :second)
   end
 
   test "cancel discards only this browser's pending setup, never an enabled factor", %{user: user, now: now} do

@@ -176,12 +176,12 @@ defmodule TuistWeb.Plugs.MarkdownNegotiationPlugTest do
   end
 
   test "docs pages negotiate markdown for agent requests" do
-    expected_markdown = Docs.get_page("en", ["guides", "install-tuist"]).markdown
+    expected_markdown = Docs.get_page("en", ["guides", "get-started"]).markdown
 
     conn =
       build_conn()
       |> put_req_header("accept", "text/markdown")
-      |> get(~p"/en/docs/guides/install-tuist")
+      |> get(~p"/en/docs/guides/get-started")
 
     body = response(conn, 200)
 
@@ -190,6 +190,8 @@ defmodule TuistWeb.Plugs.MarkdownNegotiationPlugTest do
     assert [token_estimate] = get_resp_header(conn, "x-markdown-tokens")
     assert String.to_integer(token_estimate) > 0
     assert body == expected_markdown
+    assert body =~ "](/en/docs/guides/install-tuist)"
+    refute body =~ "<.localized_link"
     assert get_resp_header(conn, "cloudflare-cdn-cache-control") == ["no-store"]
     refute body =~ "<html"
   end

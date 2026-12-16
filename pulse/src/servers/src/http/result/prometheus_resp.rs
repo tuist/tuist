@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 //! prom supply the prometheus HTTP API Server compliance
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -56,7 +58,7 @@ use crate::error::{
     ArrowSnafu, CollectRecordbatchSnafu, DataFusionSnafu, Result, UnexpectedResultSnafu,
     status_code_to_http_status,
 };
-use crate::http::header::{GREPTIME_DB_HEADER_METRICS, collect_plan_metrics};
+use crate::http::header::{PULSE_DB_HEADER_METRICS, collect_plan_metrics};
 use crate::http::prometheus::{
     PromData, PromNativeHistogram, PromQueryResult, PromSeriesMatrix, PromSeriesVector,
     PrometheusResponse,
@@ -169,7 +171,7 @@ impl IntoResponse for PrometheusJsonResponse {
         }
 
         if let Some(m) = metrics.and_then(|m| HeaderValue::from_str(&m).ok()) {
-            resp.headers_mut().insert(&GREPTIME_DB_HEADER_METRICS, m);
+            resp.headers_mut().insert(&PULSE_DB_HEADER_METRICS, m);
         }
 
         resp
@@ -218,6 +220,44 @@ impl PrometheusJsonResponse {
     /// Merges data and annotations from another expanded PromQL query response.
     pub(crate) fn append_query_response(&mut self, mut other: Self) {
         self.data.append(other.data);
+        merge_annotations(&mut self.warnings, other.warnings.take());
+        merge_annotations(&mut self.infos, other.infos.take());
+    }
+
+    /// Tuist: merges the response of a range query's next time piece
+    /// (`ParsedPromQuery::split_by_time`). A series both return gets its
+    /// samples in time order, and series stay sorted by labels, as one query
+    /// would return them.
+    pub(crate) fn append_range_piece(&mut self, mut other: Self) {
+        if let (
+            PrometheusResponse::PromData(PromData {
+                result: PromQueryResult::Matrix(series),
+                ..
+            }),
+            PrometheusResponse::PromData(PromData {
+                result: PromQueryResult::Matrix(next),
+                ..
+            }),
+        ) = (&mut self.data, std::mem::take(&mut other.data))
+        {
+            let mut merged: BTreeMap<_, PromSeriesMatrix> = series
+                .drain(..)
+                .map(|series| (series.metric.clone(), series))
+                .collect();
+            for piece in next {
+                match merged.entry(piece.metric.clone()) {
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        let series = entry.get_mut();
+                        series.values.extend(piece.values);
+                        series.histograms.extend(piece.histograms);
+                    }
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(piece);
+                    }
+                }
+            }
+            *series = merged.into_values().collect();
+        }
         merge_annotations(&mut self.warnings, other.warnings.take());
         merge_annotations(&mut self.infos, other.infos.take());
     }
@@ -762,6 +802,48 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn append_range_piece_joins_series_across_pieces() {
+        fn piece(series: &[(&str, &[f64])], warning: &str) -> PrometheusJsonResponse {
+            let mut response =
+                PrometheusJsonResponse::success(PrometheusResponse::PromData(PromData {
+                    result_type: "matrix".to_string(),
+                    result: PromQueryResult::Matrix(
+                        series
+                            .iter()
+                            .map(|(host, times)| PromSeriesMatrix {
+                                metric: BTreeMap::from([("host".to_string(), host.to_string())]),
+                                values: times
+                                    .iter()
+                                    .map(|t| (*t, PromSampleValue::Number(*t)))
+                                    .collect(),
+                                histograms: vec![],
+                            })
+                            .collect(),
+                    ),
+                }));
+            response.warnings = Some(vec![warning.to_string()]);
+            response
+        }
+
+        // "b" spans both pieces, "c" only the first, "a" only the second.
+        let mut merged = piece(&[("b", &[1.0, 2.0]), ("c", &[1.0])], "w");
+        merged.append_range_piece(piece(&[("a", &[3.0]), ("b", &[3.0])], "w"));
+
+        assert_eq!(
+            serde_json::to_value(&merged.data).unwrap(),
+            serde_json::json!({
+                "resultType": "matrix",
+                "result": [
+                    {"metric": {"host": "a"}, "values": [[3.0, "3.0"]]},
+                    {"metric": {"host": "b"}, "values": [[1.0, "1.0"], [2.0, "2.0"], [3.0, "3.0"]]},
+                    {"metric": {"host": "c"}, "values": [[1.0, "1.0"]]},
+                ],
+            })
+        );
+        assert_eq!(merged.warnings, Some(vec!["w".to_string()]));
+    }
 
     #[tokio::test]
     async fn empty_stream_reads_as_empty_data() {

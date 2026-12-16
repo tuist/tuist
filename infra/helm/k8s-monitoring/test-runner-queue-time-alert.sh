@@ -8,7 +8,7 @@ source="${directory}/runner-queue-time-alert-rules.json"
 
 jq -e 'length == 1 and all(.[];
   .condition == "D" and .for == "30m" and .labels.severity == "warning" and
-  .noDataState == "OK" and .execErrState == "Error" and
+  .noDataState == "OK" and .execErrState == "KeepLast" and
   (.data[] | select(.refId == "C") | .model.expression) == "1 - $A / $B" and
   (.data[] | select(.refId == "D") | .model.expression) == "$B - $A > 0.1 * $B && $B >= 20")' "${source}" >/dev/null
 
@@ -21,20 +21,22 @@ jq '.[0] as $rule | ($rule.data | map({(.refId): .model.expr}) | add) as $q |
     for: $rule.for, labels: $rule.labels
   }]}]}' "${source}" > "${temporary}/rules.json"
 
-# Each case feeds per-minute increments for one platform: jobs that were not
-# held, how many of those took at most 10 s, and slow jobs held by a limit.
+# Each case feeds per-minute increments for one platform and pool: jobs that
+# were not held, how many of those took at most 10 s, and slow jobs held by a
+# limit.
 jq -n --arg rules "${temporary}/rules.json" --arg uid "$(jq -r '.[0].uid' "${source}")" '
   [
-    ["slow", "linux", 10, 8, 0, true],
-    ["on_target", "macos", 10, 10, 0, false],
-    ["at_target", "linux", 10, 9, 0, false],
-    ["too_few_jobs", "macos", 0.25, 0.125, 0, false],
-    ["held_jobs_left_out", "linux", 10, 10, 10, false],
-    ["only_held_jobs", "linux", 0, 0, 10, false]
+    ["slow", "linux", "pool", 10, 8, 0, true],
+    ["on_target", "macos", "pool", 10, 10, 0, false],
+    ["at_target", "linux", "pool", 10, 9, 0, false],
+    ["too_few_jobs", "macos", "pool", 0.25, 0.125, 0, false],
+    ["held_jobs_left_out", "linux", "pool", 10, 10, 10, false],
+    ["only_held_jobs", "linux", "pool", 0, 0, 10, false],
+    ["candidate_pool_left_out", "linux", "pool-candidate", 10, 0, 0, false]
   ] | map(
-    . as [$name, $platform, $jobs, $fast, $held, $firing] |
+    . as [$name, $platform, $fleet, $jobs, $fast, $held, $firing] |
     "tuist_runners_job_executor_queue_time_milliseconds" as $metric |
-    "env=\"production\",fleet=\"pool\",platform=\"\($platform)\"" as $labels |
+    "env=\"production\",fleet=\"\($fleet)\",platform=\"\($platform)\"" as $labels |
     {
       name: $name, interval: "1m", input_series: [
         {series: "\($metric)_count{\($labels),limit_held=\"false\"}", values: "0+\($jobs)x120"},

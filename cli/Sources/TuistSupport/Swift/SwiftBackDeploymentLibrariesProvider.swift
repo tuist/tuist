@@ -3,7 +3,6 @@ import Foundation
 import Mockable
 import Path
 import TuistProcess
-import TuistThreadSafe
 
 @Mockable
 public protocol SwiftBackDeploymentLibrariesProviding: Sendable {
@@ -27,8 +26,12 @@ public protocol SwiftBackDeploymentLibrariesProviding: Sendable {
 /// path is emitted directly (instead of setting `ADD_TOOLCHAIN_SPAN_BACK_DEPLOY_RPATH`) so the run
 /// path is present regardless of the Xcode build-system version, which matters for prebuilt SPM
 /// artifacts that already carry the `@rpath/libswiftCompatibilitySpan.dylib` load command.
-public final class SwiftBackDeploymentLibrariesProvider: SwiftBackDeploymentLibrariesProviding, @unchecked Sendable {
+public final class SwiftBackDeploymentLibrariesProvider: SwiftBackDeploymentLibrariesProviding, Sendable {
     @TaskLocal public static var current: SwiftBackDeploymentLibrariesProviding = SwiftBackDeploymentLibrariesProvider()
+
+    /// Package targets hold the runpaths in `<prefix>_build` and reference `$(<prefix>_$(ACTION))`, so archives,
+    /// whose actions aren't `build`, don't embed the build machine's toolchain path.
+    public static let runpathsSettingPrefix = "TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS"
 
     private static let compatibilitySpanDylib = "libswiftCompatibilitySpan.dylib"
     /// The versioned segment Apple's toolchains ship the Span back-deployment dylibs under. It is a
@@ -36,37 +39,35 @@ public final class SwiftBackDeploymentLibrariesProvider: SwiftBackDeploymentLibr
     /// so it is hardcoded rather than derived from the active toolchain's compiler version.
     private static let spanBackDeploymentSegment = "swift-6.2"
 
-    private let commandRunner: CommandRunning
-    private let fileSystem: FileSysteming
-    private let cachedRunpathSearchPaths: TuistThreadSafe.ThreadSafe<[String]?> = .init(nil)
+    /// `PackageInfoMapper` asks once per package target, all at once: without coalescing, each
+    /// caller missed the cache and ran its own `xcrun --find swiftc`. With xcrun's cache cold, as
+    /// after a Mac boots, each of those runs `xcodebuild -find`, and 229 of them at once (tuist/tuist)
+    /// added about 25 seconds to a generate.
+    private let cachedRunpathSearchPaths: AsyncCaching<[String]>
 
     public init(commandRunner: CommandRunning = CommandRunner(), fileSystem: FileSysteming = FileSystem()) {
-        self.commandRunner = commandRunner
-        self.fileSystem = fileSystem
+        cachedRunpathSearchPaths = AsyncCaching {
+            await Self.resolveRunpathSearchPaths(commandRunner: commandRunner, fileSystem: fileSystem)
+        }
     }
 
     public func runpathSearchPaths() async throws -> [String] {
-        if let cachedRunpathSearchPaths = cachedRunpathSearchPaths.value {
-            return cachedRunpathSearchPaths
-        }
-        let value = await resolveRunpathSearchPaths()
-        cachedRunpathSearchPaths.mutate { $0 = value }
-        return value
+        await cachedRunpathSearchPaths.value()
     }
 
-    private func resolveRunpathSearchPaths() async -> [String] {
+    private static func resolveRunpathSearchPaths(commandRunner: CommandRunning, fileSystem: FileSysteming) async -> [String] {
         // Always include the canonical Span back-deployment segment so a failed or empty toolchain
         // scan (e.g. `xcrun` unavailable, unexpected layout) doesn't silently drop the run path.
         // This matches `swift-build`, which hardcodes `swift-6.2` instead of scanning.
         var segments: Set<String> = [Self.spanBackDeploymentSegment]
-        if let libraryDirectory = try? await toolchainLibraryDirectory() {
-            segments.formUnion(await discoveredCompatibilitySpanSegments(in: libraryDirectory))
+        if let libraryDirectory = try? await toolchainLibraryDirectory(commandRunner: commandRunner) {
+            segments.formUnion(await discoveredCompatibilitySpanSegments(in: libraryDirectory, fileSystem: fileSystem))
         }
         return segments.sorted()
             .map { "$(TOOLCHAIN_DIR)/usr/lib/\($0)/$(PLATFORM_NAME)" }
     }
 
-    private func toolchainLibraryDirectory() async throws -> AbsolutePath {
+    private static func toolchainLibraryDirectory(commandRunner: CommandRunning) async throws -> AbsolutePath {
         let swiftcPath = try AbsolutePath(validating: try await commandRunner
             .capture(arguments: ["/usr/bin/xcrun", "--find", "swiftc"])
             .trimmingCharacters(in: .whitespacesAndNewlines))
@@ -74,18 +75,21 @@ public final class SwiftBackDeploymentLibrariesProvider: SwiftBackDeploymentLibr
         return swiftcPath.parentDirectory.parentDirectory.appending(component: "lib")
     }
 
-    private func discoveredCompatibilitySpanSegments(in libraryDirectory: AbsolutePath) async -> Set<String> {
+    private static func discoveredCompatibilitySpanSegments(
+        in libraryDirectory: AbsolutePath,
+        fileSystem: FileSysteming
+    ) async -> Set<String> {
         let entries = (try? await fileSystem.contentsOfDirectory(libraryDirectory)) ?? []
         var segments = Set<String>()
         for entry in entries where entry.basename.hasPrefix("swift-") {
-            if await shipsCompatibilitySpan(in: entry) {
+            if await shipsCompatibilitySpan(in: entry, fileSystem: fileSystem) {
                 segments.insert(entry.basename)
             }
         }
         return segments
     }
 
-    private func shipsCompatibilitySpan(in segmentDirectory: AbsolutePath) async -> Bool {
+    private static func shipsCompatibilitySpan(in segmentDirectory: AbsolutePath, fileSystem: FileSysteming) async -> Bool {
         let platforms = (try? await fileSystem.contentsOfDirectory(segmentDirectory)) ?? []
         for platform in platforms {
             let dylib = platform.appending(component: Self.compatibilitySpanDylib)

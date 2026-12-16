@@ -19,7 +19,8 @@ defmodule Tuist.Runners.VolumePrefetch do
   advertises, and dispatch leaves a repository's young jobs to its holders while
   one has an idle runner (`VolumeAffinities`). Peers are the Nodes of a macOS
   host class, or every Node of a Linux fleet, whose job shapes share its Nodes.
-  Hosts download these only into free space.
+  Hosts download these into free space, making room only by evicting copies
+  of lineages the list leaves out, and take those copies first under pressure.
   """
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client, as: K8sClient
@@ -28,9 +29,6 @@ defmodule Tuist.Runners.VolumePrefetch do
   alias Tuist.Runners.VolumeAffinities
 
   @host_service_account_prefix "tart-kubelet-"
-  # The Node label a platform's RunnerPools select their fleet by, as their Pods
-  # do: macOS hosts carry their CAPI fleet, Linux hosts their CAPI node pool.
-  @fleet_labels %{macos: "tuist.dev/fleet", linux: "node.cluster.x-k8s.io/pool"}
 
   @doc """
   The Node a runner host's ServiceAccount identifies, or `:error` for any other
@@ -55,7 +53,7 @@ defmodule Tuist.Runners.VolumePrefetch do
   def for_node(node_name, platform) when platform in [:macos, :linux] do
     with {:ok, node} <- K8sClient.get_node(node_name),
          labels when is_map(labels) <- get_in(node, ["metadata", "labels"]),
-         fleet when is_binary(fleet) <- labels[@fleet_labels[platform]],
+         fleet when is_binary(fleet) <- labels[VolumeAffinities.fleet_label(platform)],
          true <- platform_fleet?(fleet, platform),
          {:ok, peers} <- peers(node, fleet, platform),
          true <- Map.has_key?(peers, node_name) do
@@ -95,7 +93,7 @@ defmodule Tuist.Runners.VolumePrefetch do
   defp peers(node, fleet, platform) do
     class = node_class(node)
 
-    case K8sClient.list_nodes("#{@fleet_labels[platform]}=#{fleet}") do
+    case K8sClient.list_nodes("#{VolumeAffinities.fleet_label(platform)}=#{fleet}") do
       {:ok, %{"items" => items}} ->
         peers =
           for peer <- items,

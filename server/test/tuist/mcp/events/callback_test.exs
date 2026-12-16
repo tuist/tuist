@@ -29,6 +29,32 @@ defmodule Tuist.MCP.Events.CallbackTest do
              Callback.post("https://example.com/events", @secret, "sub_1", "evt_1", "{}")
   end
 
+  test "verification echoes challenges and reports only defined failure categories" do
+    stub(SSRFGuard, :pin, fn _url -> {:ok, "https://203.0.113.10/events", "example.com"} end)
+    stub(SSRFGuard, :connect_options, fn _host -> [] end)
+
+    expect(Req, :post, fn _url, options ->
+      %{"challenge" => challenge} = JSON.decode!(options[:body])
+      refute options[:redirect]
+      {:ok, %Req.Response{status: 200, body: %{"challenge" => challenge}}}
+    end)
+
+    assert :ok = Callback.verify("https://example.com/events", @secret, "sub_1")
+
+    for {response, category} <- [
+          {{:ok, %Req.Response{status: 200, body: "wrong challenge"}}, :challenge_failed},
+          {{:ok, %Req.Response{status: 302}}, :challenge_failed},
+          {{:ok, %Req.Response{status: 403, body: "private endpoint response"}}, :http_4xx},
+          {{:ok, %Req.Response{status: 503}}, :http_5xx},
+          {{:error, %Req.TransportError{reason: :timeout}}, :timeout},
+          {{:error, %Req.TransportError{reason: :econnrefused}}, :connection_refused},
+          {{:error, %Req.TransportError{reason: {:tls_alert, :unknown_ca}}}, :tls_error}
+        ] do
+      expect(Req, :post, fn _url, _options -> response end)
+      assert {:error, ^category} = Callback.verify("https://example.com/events", @secret, "sub_1")
+    end
+  end
+
   test "returns callback task errors without exiting the caller" do
     stub(SSRFGuard, :pin, fn _url -> raise "failed to resolve callback" end)
 

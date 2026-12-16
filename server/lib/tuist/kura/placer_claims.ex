@@ -9,10 +9,13 @@ defmodule Tuist.Kura.PlacerClaims do
 
   alias Tuist.Accounts.Account
   alias Tuist.Kura.AccountPolicies
+  alias Tuist.Kura.ClaimCeiling
   alias Tuist.Kura.PlacerClaim
   alias Tuist.Kura.Regions
   alias Tuist.Kura.Server
   alias Tuist.Repo
+
+  require Logger
 
   @doc """
   The account's claim: what a new instance in a storage-governed region is built
@@ -114,6 +117,52 @@ defmodule Tuist.Kura.PlacerClaims do
     )
     |> case do
       {:ok, _claim} -> :ok
+      {:error, changeset} -> {:error, changeset}
+    end
+  end
+
+  @doc """
+  The ceiling staff set for each account, by account id, for the accounts that
+  have one (see `Tuist.Kura.ClaimCeiling`). An absent account grows to its
+  plan's ceiling.
+  """
+  def ceilings(account_ids) do
+    ClaimCeiling
+    |> where([ceiling], ceiling.account_id in ^account_ids)
+    |> select([ceiling], {ceiling.account_id, ceiling.ceiling})
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  @doc """
+  Sets how far sizing may grow the account's claim, or with `nil` hands the
+  ceiling back to its plan. Leaves the sized claim and its evidence window
+  alone: the next sweep grows the account if its rollups already ask for it.
+
+  `set_by` is the operator's handle and `reason` why, as a claim proposal's
+  `resolved_by` records who applied it: the row keeps both, and a log line
+  records every change, including a removal.
+  """
+  def put_ceiling(%Account{id: account_id}, ceiling, set_by, reason)
+      when is_binary(set_by) and set_by != "" and is_binary(reason) and reason != "" do
+    with :ok <- write_ceiling(account_id, ceiling, set_by, reason) do
+      Logger.info(
+        "kura: claim ceiling of account #{account_id} set to #{ceiling || "its plan's"} by #{set_by}: #{inspect(reason)}"
+      )
+    end
+  end
+
+  defp write_ceiling(account_id, nil, _set_by, _reason) do
+    Repo.delete_all(where(ClaimCeiling, [ceiling], ceiling.account_id == ^account_id))
+    :ok
+  end
+
+  defp write_ceiling(account_id, ceiling, set_by, reason) when is_binary(ceiling) do
+    %ClaimCeiling{}
+    |> ClaimCeiling.changeset(%{account_id: account_id, ceiling: ceiling, set_by: set_by, reason: reason})
+    |> Repo.insert(on_conflict: {:replace, [:ceiling, :set_by, :reason, :updated_at]}, conflict_target: :account_id)
+    |> case do
+      {:ok, _ceiling} -> :ok
       {:error, changeset} -> {:error, changeset}
     end
   end

@@ -196,8 +196,8 @@ func TestCheckoutColdHostRestoresTheHeadAndBuildsFromTheExport(t *testing.T) {
 	if slots, _ := store.Snapshot(); len(slots) != 0 {
 		t.Fatalf("a cold checkout admitted a branch that cannot exist: %+v", slots)
 	}
-	if len(*reports) != 1 || (*reports)[0]["state"] != "deleted" || (*reports)[0]["id"] != checkoutTestUse {
-		t.Fatalf("the cold use was not ended: %v", *reports)
+	if len(*reports) != 1 || (*reports)[0]["state"] != "deleted" || (*reports)[0]["id"] != checkoutTestUse || (*reports)[0]["cold_reason"] != cachevolumes.ColdNotOnHost {
+		t.Fatalf("the cold use was not ended as not on this host: %v", *reports)
 	}
 
 	// The job's export is taken out of the share once the pod is gone.
@@ -330,5 +330,82 @@ func TestCheckoutSpareRoomNeverEvictsAMaster(t *testing.T) {
 	}
 	if exists(master) {
 		t.Fatal("a restore a job asked for no longer evicts an idle master")
+	}
+}
+
+// A lineage whose first master this host refused gets no checkout for a while,
+// so its jobs stop exporting what would be refused again.
+func TestCheckoutHostDeniesALineageItRefusedToStart(t *testing.T) {
+	root := t.TempDir()
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "host-pod", Namespace: "runners", UID: "host-uid"}}
+	share := checkoutRequest(t, root, pod)
+	checkouts := preparedCheckouts(t, filepath.Join(root, "checkouts"))
+	c, _, reports := checkoutAgent(t, root, checkoutGrantJSON(0), checkouts)
+	if err := c.requests(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(share, "checkout.request.response")); !strings.Contains(string(data), `"cold"`) {
+		t.Fatalf("a lineage no host refused was not granted: %s", data)
+	}
+
+	refused := exportFrom(t, checkouts, "branch", checkoutTestCommit, nil)
+	refused.Commit, refused.DefaultBranchJob, refused.MayStartMaster = strings.Repeat("6", 40), false, true
+	checkouts.Process(context.Background(), refused)
+	if checkouts.Master(checkoutTestScope, 1) != "" {
+		t.Fatal("the refused export started a master")
+	}
+
+	// The pod's next job asks again; a request with a response is not answered twice.
+	_ = os.Remove(filepath.Join(share, "checkout.request.response"))
+	checkoutRequest(t, root, pod)
+	if err := c.requests(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(share, "checkout.request.response")); !strings.Contains(string(data), `"denied"`) {
+		t.Fatalf("a lineage this host just refused was granted: %s", data)
+	}
+	if len(*reports) != 2 || (*reports)[1]["state"] != "deleted" || (*reports)[1]["id"] != checkoutTestUse {
+		t.Fatalf("the denied use was not ended: %v", *reports)
+	}
+	if (*reports)[0]["cold_reason"] != cachevolumes.ColdNoSavedCopy || (*reports)[1]["cold_reason"] != cachevolumes.ColdRefused {
+		t.Fatalf("the ended uses do not say why they got no checkout: %v", *reports)
+	}
+}
+
+func TestBlockCheckoutNeedsUSBDisksAndAnASIFLineage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		disks   bool
+		granted string
+	}{
+		{name: "host without USB disks"},
+		{name: "server granted a share lineage", disks: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "host-pod", Namespace: "runners", UID: "host-uid"}}
+			share := checkoutRequest(t, root, pod)
+			if err := os.WriteFile(filepath.Join(share, "checkout.request"), []byte(`{"checkout":true,"uid":501,"block":true}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			checkouts := preparedCheckouts(t, t.TempDir())
+			checkouts.Disks = &cachevolumes.ASIFCheckoutImages{APFSCheckoutImages: cachevolumes.APFSCheckoutImages{Run: fakeCheckoutRun}}
+			c, store, reports := checkoutAgent(t, root, checkoutGrantJSON(0), checkouts)
+			if tc.disks {
+				c.Disks = &USBDisks{Root: t.TempDir(), Shares: root}
+			}
+			if err := c.requests(context.Background(), pod); err != nil {
+				t.Fatal(err)
+			}
+			if data, _ := os.ReadFile(filepath.Join(share, "checkout.request.response")); !strings.Contains(string(data), `"denied"`) {
+				t.Fatal(string(data))
+			}
+			if slots, _ := store.Snapshot(); len(slots) != 0 {
+				t.Fatalf("journaled %+v", slots)
+			}
+			if tc.disks && (len(*reports) != 1 || (*reports)[0]["state"] != "deleted") {
+				t.Fatalf("the granted use was not ended: %v", *reports)
+			}
+		})
 	}
 }

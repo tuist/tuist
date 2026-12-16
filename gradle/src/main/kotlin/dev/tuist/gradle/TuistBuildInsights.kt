@@ -32,7 +32,6 @@ import org.gradle.internal.cc.impl.InputTrackingState
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
 import java.time.Instant
@@ -183,6 +182,7 @@ abstract class TuistBuildInsightsService :
     val buildId: String = UUID.randomUUID().toString()
 
     private val executionTelemetry = BuildExecutionTelemetry(rootDir = parameters.projectDir.asFile.get().path)
+    private val dependencies = ResolvedDependencies()
     private val configurationOperations = ConcurrentLinkedQueue<ConfigurationOperationReportEntry>()
     private val artifactTransforms = ConcurrentLinkedQueue<ArtifactTransformReportEntry>()
     private val buildStartTime = Time.currentTimeMillis()
@@ -209,6 +209,7 @@ abstract class TuistBuildInsightsService :
             recordConfigurationOperation(buildOperation.details, finishEvent)
             recordConfigurationCacheMetadata(finishEvent.result, finishEvent)
             recordArtifactTransform(buildOperation.details, finishEvent)
+            dependencies.record(buildOperation.details, finishEvent.result)
         } catch (error: LinkageError) {
             logger.debug("Tuist: Build operation is unavailable on this Gradle version", error)
         } catch (error: Exception) {
@@ -304,7 +305,9 @@ abstract class TuistBuildInsightsService :
         if (executionTelemetry.tasks.isEmpty() && !executionTelemetry.failures.buildFailed) return
 
         // GitHub uploads the summary when the step ends, so it must be written before Gradle returns.
-        val shouldUploadInBackground = (uploadInBackground ?: parameters.backgroundUpload.getOrElse(!ciDetector.isCi())) && !jobSummary.isEnabled
+        val shouldUploadInBackground = (uploadInBackground ?: parameters.backgroundUpload.getOrElse(!ciDetector.isCi())) && !jobSummary.isEnabled &&
+            // A JVM that exits with the build kills a background upload.
+            ProcessLifetime.outlivesBuild(objects)
         val observations = try {
             withoutMetadataInputTracking(objects.newInstance(MetricsInputTracking::class.java).state) {
                 val maxWorkers = try {
@@ -351,7 +354,10 @@ abstract class TuistBuildInsightsService :
             configurationProvider = configProvider,
             httpClients = httpClients,
             connectTimeoutMs = 10_000,
-            readTimeoutMs = 10_000
+            // The CLI's per-request inactivity timeout, as test reports use. The body is buffered
+            // and sent whole before the response is read, so this is how long the server may take
+            // to answer a large build.
+            readTimeoutMs = 120_000
         )
 
         val tasks = executionTelemetry.tasks.toList()
@@ -408,14 +414,11 @@ abstract class TuistBuildInsightsService :
                 try {
                     connection.requestMethod = "POST"
                     connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", "application/json")
                     ActorIdentifier.resolve(override = parameters.actorId.orNull)?.let {
                         connection.setRequestProperty(ActorIdentifier.HEADER, it)
                     }
 
-                    OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
-                        Gson().toJson(body, writer)
-                    }
+                    connection.writeReport(body, config)
 
                     when (val status = connection.responseCode) {
                         HttpURLConnection.HTTP_CREATED -> {
@@ -444,6 +447,9 @@ abstract class TuistBuildInsightsService :
                 } finally {
                     connection.disconnect()
                 }
+            }.also { accepted ->
+                // Outside the report retry loop: inventory is optional and must never replay the report.
+                if (accepted != null) dependencies.publish(httpClients, config, accepted.id)
             }
         }
 

@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 use std::any::Any;
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock, Weak};
@@ -23,13 +25,13 @@ use common_catalog::consts::{
 };
 use common_error::ext::BoxedError;
 use common_meta::cache::{
-    LayeredCacheRegistryRef, TableInfoCacheRef, TableNameCacheRef, TableRoute, TableRouteCacheRef,
-    ViewInfoCacheRef,
+    LayeredCacheRegistryRef, SchemaCacheRef, TableInfoCacheRef, TableNameCacheRef, TableRoute,
+    TableRouteCacheRef, ViewInfoCacheRef,
 };
 use common_meta::key::TableMetadataManagerRef;
 use common_meta::key::catalog_name::CatalogNameKey;
 use common_meta::key::flow::FlowMetadataManager;
-use common_meta::key::schema_name::SchemaNameKey;
+use common_meta::key::schema_name::{SchemaName, SchemaNameKey};
 use common_meta::key::table_info::TableInfoValue;
 use common_meta::key::table_name::TableNameKey;
 use common_meta::kv_backend::KvBackendRef;
@@ -283,6 +285,17 @@ impl CatalogManager for KvBackendCatalogManager {
     ) -> Result<bool> {
         if self.system_catalog.schema_exists(schema, query_ctx) {
             return Ok(true);
+        }
+
+        if let Some(schema_cache) = self.cache_registry.get::<SchemaCacheRef>() {
+            return schema_cache
+                .get_by_ref(&SchemaName {
+                    catalog_name: catalog.to_string(),
+                    schema_name: schema.to_string(),
+                })
+                .await
+                .context(TableMetadataManagerSnafu)
+                .map(|x| x.is_some());
         }
 
         self.table_metadata_manager
@@ -618,7 +631,7 @@ impl SystemCatalog {
             }
             DEFAULT_SCHEMA_NAME => self.numbers_table_provider.table_names(),
             // Computed entity-graph tables overlay the physical tables of
-            // `greptime_private` (the caller appends these to the physical list).
+            // `pulse_private` (the caller appends these to the physical list).
             DEFAULT_PRIVATE_SCHEMA_NAME => SemanticGraphTableProvider::table_names(),
             _ => vec![],
         }
@@ -783,5 +796,88 @@ mod tests {
             assert_eq!(table.table_info().meta.partition_key_indices, vec![1]);
         }
         assert_eq!(load_count.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn test_schema_exists_uses_schema_cache() {
+        use cache::{build_fundamental_cache_registry, with_default_composite_cache_registry};
+        use common_meta::cache::{CacheRegistryBuilder, LayeredCacheRegistryBuilder};
+        use common_meta::instruction::CacheIdent;
+        use common_meta::key::schema_name::SchemaNameValue;
+        use common_meta::kv_backend::memory::MemoryKvBackend;
+
+        use crate::information_schema::NoopInformationExtension;
+        use crate::kvbackend::KvBackendCatalogManagerBuilder;
+
+        let backend = Arc::new(MemoryKvBackend::default());
+        let caches = LayeredCacheRegistryBuilder::default()
+            .add_cache_registry(CacheRegistryBuilder::default().build())
+            .add_cache_registry(build_fundamental_cache_registry(backend.clone()));
+        let manager = KvBackendCatalogManagerBuilder::new(
+            Arc::new(NoopInformationExtension),
+            backend.clone(),
+            Arc::new(
+                with_default_composite_cache_registry(caches)
+                    .unwrap()
+                    .build(),
+            ),
+        )
+        .build();
+        let schema_cache = manager.cache_registry.get::<SchemaCacheRef>().unwrap();
+
+        // Missing schema is not cached negatively.
+        assert!(
+            !manager
+                .schema_exists("pulse", "public", None)
+                .await
+                .unwrap()
+        );
+
+        // Creating the schema becomes visible immediately and populates SchemaCache.
+        manager
+            .table_metadata_manager
+            .schema_manager()
+            .create(
+                SchemaNameKey::new("pulse", "public"),
+                Some(SchemaNameValue::default()),
+                true,
+            )
+            .await
+            .unwrap();
+        assert!(
+            manager
+                .schema_exists("pulse", "public", None)
+                .await
+                .unwrap()
+        );
+
+        // Removing the key directly from the backend still hits SchemaCache.
+        manager
+            .table_metadata_manager
+            .schema_manager()
+            .delete(SchemaNameKey::new("pulse", "public"))
+            .await
+            .unwrap();
+        assert!(
+            manager
+                .schema_exists("pulse", "public", None)
+                .await
+                .unwrap()
+        );
+
+        // Invalidating the schema cache entry exposes the deletion.
+        schema_cache
+            .invalidate(&[CacheIdent::SchemaName(SchemaName {
+                catalog_name: "pulse".to_string(),
+                schema_name: "public".to_string(),
+            })])
+            .await
+            .unwrap();
+        assert!(
+            !manager
+                .schema_exists("pulse", "public", None)
+                .await
+                .unwrap()
+        );
     }
 }

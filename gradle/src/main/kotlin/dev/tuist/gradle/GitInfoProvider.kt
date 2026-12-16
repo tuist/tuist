@@ -72,6 +72,10 @@ class ProcessGitInfoProvider(
 ) : GitInfoProvider {
 
     override fun branch(): String? {
+        // Set by the user on CI systems the plugin doesn't detect, where a checkout of a bare commit
+        // leaves git without a branch to name. It wins, as it does in the CLI and tuist_ex.
+        environmentProvider("TUIST_GIT_BRANCH")?.takeIf(String::isNotEmpty)?.let { return it }
+        // A detached checkout, which git names `HEAD`, has no branch of its own.
         val gitBranch =
             runCatching { gitCommandRunner(listOf("rev-parse", "--abbrev-ref", "HEAD")) }
                 .getOrNull()
@@ -83,22 +87,12 @@ class ProcessGitInfoProvider(
     }
 
     /**
-     * On a pull request's merge ref (`refs/pull/N/merge`), HEAD is a merge commit that exists only in
-     * the checkout, so the pull request's head, its second parent, is reported instead. A shallow
-     * checkout without that parent reports HEAD. On GitHub Actions, `GITHUB_SHA` is that merge
-     * commit: a workflow that checked out another commit, such as the pull request's head, reports
-     * HEAD, since that commit's second parent, if it has one, is not the pull request.
+     * The checkout's HEAD, which is what a run measures. On a pull request's merge ref
+     * (`refs/pull/N/merge`) that is the merge commit CI checked out, which the server keeps on the
+     * pull request's ref, off the branch.
      */
-    override fun commitSha(): String? {
-        val head = runCatching { gitCommandRunner(listOf("rev-parse", "HEAD")) }.getOrNull()?.takeIf(String::isNotBlank)
-        val mergeCommit = environmentProvider("GITHUB_SHA")?.takeIf(String::isNotEmpty)
-        if (ref()?.startsWith("refs/pull/") == true && (mergeCommit == null || mergeCommit == head)) {
-            runCatching { gitCommandRunner(listOf("rev-parse", "HEAD^2")) }.getOrNull()
-                ?.takeIf(String::isNotBlank)
-                ?.let { return it }
-        }
-        return head
-    }
+    override fun commitSha(): String? =
+        runCatching { gitCommandRunner(listOf("rev-parse", "HEAD")) }.getOrNull()?.takeIf(String::isNotBlank)
 
     override fun ref(): String? {
         val ciRef = ciRef()
@@ -106,8 +100,15 @@ class ProcessGitInfoProvider(
         return runCatching { gitCommandRunner(listOf("describe", "--tags", "--always")) }.getOrNull()?.takeIf(String::isNotBlank)
     }
 
+    /**
+     * CI checkouts often authenticate through the remote itself (`https://user:token@host/repo.git`),
+     * a credential that names nothing about the repository and must not leave the machine, so it is
+     * dropped here, as `tuist_ex` does. scp-style and `ssh://` remotes are kept as they are.
+     */
     override fun remoteUrlOrigin(): String? =
-        runCatching { gitCommandRunner(listOf("config", "--get", "remote.origin.url")) }.getOrNull()?.takeIf(String::isNotBlank)
+        runCatching { gitCommandRunner(listOf("config", "--get", "remote.origin.url")) }.getOrNull()
+            ?.takeIf(String::isNotBlank)
+            ?.replace(httpRemoteCredentials, "$1")
 
     private fun ciRef(): String? =
         refEnvironmentVariables
@@ -120,6 +121,11 @@ class ProcessGitInfoProvider(
             .firstOrNull { it.isNotEmpty() }
 
     companion object {
+        // The userinfo of an http(s) or ftp(s) URL, also behind a remote helper (`https::https://…`):
+        // everything up to the authority's last `@`.
+        private val httpRemoteCredentials =
+            Regex("^((?:[a-z][a-z0-9+.-]*::)?(?:https?|ftps?)://)[^/?#]*@", RegexOption.IGNORE_CASE)
+
         private val refEnvironmentVariables = listOf(
             // GitHub Actions
             "GITHUB_REF",

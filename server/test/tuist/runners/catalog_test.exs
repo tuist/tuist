@@ -117,6 +117,57 @@ defmodule Tuist.Runners.CatalogTest do
     end
   end
 
+  describe "macOS releases in pool names" do
+    test "a macOS release other than Tahoe goes between the Xcode and the shape" do
+      prefix = Tuist.Environment.runners_macos_pool_name_prefix()
+      shape = non_default_macos_shape()
+      profile = %{platform: :macos, xcode_version: "27.2", vcpus: shape.vcpus, memory_gb: shape.memory_gb}
+
+      assert Catalog.pool_name(Map.put(profile, :os_version, "macos-27")) ==
+               "#{prefix}-27-2-macos-27-#{shape.vcpus}vcpu-#{shape.memory_gb}gb"
+
+      assert Catalog.pool_name(Map.put(profile, :os_version, "macos-26")) ==
+               "#{prefix}-27-2-#{shape.vcpus}vcpu-#{shape.memory_gb}gb"
+
+      assert Catalog.pool_name(Map.put(profile, :os_version, nil)) ==
+               "#{prefix}-27-2-#{shape.vcpus}vcpu-#{shape.memory_gb}gb"
+    end
+
+    test "a beta channel shortens to -b only in front of a macOS release, matching the chart" do
+      prefix = Tuist.Environment.runners_macos_pool_name_prefix()
+      shape = non_default_macos_shape()
+      profile = %{platform: :macos, xcode_version: "27.3-beta", vcpus: shape.vcpus, memory_gb: shape.memory_gb}
+
+      assert Catalog.pool_name(Map.put(profile, :os_version, "macos-27")) ==
+               "#{prefix}-27-3-b-macos-27-#{shape.vcpus}vcpu-#{shape.memory_gb}gb"
+
+      assert Catalog.pool_name(Map.put(profile, :os_version, "macos-26")) ==
+               "#{prefix}-27-3-beta-#{shape.vcpus}vcpu-#{shape.memory_gb}gb"
+
+      assert Catalog.pool_name(%{platform: :macos, xcode_version: "27.3-beta", os_version: "macos-27"}) ==
+               "#{prefix}-27-3-b-macos-27"
+    end
+
+    test "Tahoe stands in for a profile without a macOS release" do
+      assert [%{os_version: "macos-27", label: "Golden Gate"}, %{os_version: "macos-26", label: "Tahoe", default?: true}] =
+               Catalog.macos_os_versions()
+
+      assert Catalog.xcode_versions_for_macos(nil) == Catalog.xcode_versions_for_macos("macos-26")
+      assert Catalog.xcode_versions_for_macos("macos-28") == []
+    end
+
+    test "the version label names the point release the images run when Helm passes one" do
+      assert [%{product_version: "27.2"}, %{os_version: "macos-26"} = tahoe] =
+               Catalog.parse_macos_os_versions_json(
+                 ~s([{"osVersion":"macos-27","productVersion":"27.2"},{"osVersion":"macos-26","default":true}])
+               )
+
+      refute Map.has_key?(tahoe, :product_version)
+
+      assert [%{version_label: "macOS 27.2"}, %{version_label: "macOS 26.6.2"}] = Catalog.macos_os_versions()
+    end
+  end
+
   describe "os_versions/0 and Linux pool names" do
     # The test config lists ubuntu-24.04 (default) and ubuntu-22.04.
     test "lists Ubuntu releases newest first with display labels" do
@@ -202,16 +253,6 @@ defmodule Tuist.Runners.CatalogTest do
 
     test "answers nil for a Linux profile" do
       assert Catalog.site_pool_name(%{platform: :linux, vcpus: 4, memory_gb: 16}) == nil
-    end
-
-    test "rented_pool_name/1 drops the site from a site's catalog pool and nothing else", %{
-      prefix: prefix,
-      shape_key: shape_key
-    } do
-      assert Catalog.rented_pool_name("#{prefix}-ber1-26-6") == "#{prefix}-26-6"
-      assert Catalog.rented_pool_name("#{prefix}-ber1-26-6-#{shape_key}") == "#{prefix}-26-6-#{shape_key}"
-      assert Catalog.rented_pool_name("tuist-runner-pool-ber1") == nil
-      assert Catalog.rented_pool_name("#{prefix}-26-6") == nil
     end
   end
 

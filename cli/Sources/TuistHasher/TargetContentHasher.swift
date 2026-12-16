@@ -20,6 +20,8 @@ public protocol TargetContentHashing {
 
 public struct TargetContentHash: Equatable {
     public var binaryCacheFingerprints: [String: String] = [:]
+    /// Architectures per SDK, keyed like `binaryCacheFingerprints`, only where they are fewer than the SDK's standard set.
+    public var binaryCacheArchitectures: [String: [String]] = [:]
     public let hash: String
     public let hashedPaths: [AbsolutePath: String]
     public let subhashes: TargetContentHashSubhashes
@@ -156,13 +158,10 @@ public struct TargetContentHasher: TargetContentHashing { // swiftlint:disable:t
         if let projectHash {
             // External packages use their revision instead of reading every header. The packaging
             // contract still contributes to both exact-target hashes and the reused SDK subhashes.
-            let headersHash = try graphTarget.target.headers?.sourceLayout.map { layout in
-                try contentHasher.hash([
-                    HeadersContentHasher.swiftPackageLayoutVersion,
-                    layout.moduleName,
-                    layout.publicHeaders.relative(to: layout.root).pathString,
-                    String(layout.usesDirectoryModuleMap),
-                ])
+            let headersHash = try graphTarget.target.headers.flatMap { headers in
+                try headers.sourceLayout.map { layout in
+                    try contentHasher.hash(HeadersContentHasher.swiftPackageLayoutInputs(headers: headers, layout: layout))
+                }
             }
             let subhashes = TargetContentHashSubhashes(
                 dependencies: dependenciesHash.hash,
@@ -254,7 +253,13 @@ public struct TargetContentHasher: TargetContentHashing { // swiftlint:disable:t
                     let compilerFlagsHash = try contentHasher.hash(
                         buildableFile.compilerFlags ?? ""
                     )
-                    var stringsToHash = [fileHash, compilerFlagsHash]
+                    // The path reaches the product through `#fileID` and private symbol names, so renaming or moving
+                    // a file changes the hash, as it does for `Target.sources`.
+                    var stringsToHash = [
+                        buildableFile.path.relative(to: buildableFolder.path).pathString,
+                        fileHash,
+                        compilerFlagsHash,
+                    ]
 
                     if publicHeaders.contains(buildableFile.path) {
                         stringsToHash.append("public-header")

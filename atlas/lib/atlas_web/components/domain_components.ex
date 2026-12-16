@@ -53,14 +53,14 @@ defmodule AtlasWeb.DomainComponents do
                       label={gettext("No project")}
                       color="neutral"
                       style="light-fill"
-                      size="large"
+                      size="medium"
                     />
                     <.badge
                       :for={project <- domain_projects(domain)}
                       label={project.name}
                       color="neutral"
                       style="light-fill"
-                      size="large"
+                      size="medium"
                     >
                       <:icon><.icon name="apps" /></:icon>
                     </.badge>
@@ -288,7 +288,7 @@ defmodule AtlasWeb.DomainComponents do
                 {attrs}
               />
             </:trigger>
-            <.line_divider />
+            <.content_divider />
             <.alert
               status="warning"
               type="secondary"
@@ -301,7 +301,7 @@ defmodule AtlasWeb.DomainComponents do
               type="basic"
               placeholder={@domain.name}
             />
-            <.line_divider />
+            <.content_divider />
             <:footer>
               <.modal_footer>
                 <:action>
@@ -345,14 +345,14 @@ defmodule AtlasWeb.DomainComponents do
               label={gettext("No project")}
               color="neutral"
               style="light-fill"
-              size="large"
+              size="medium"
             />
             <.badge
               :for={project <- domain_projects(@domain)}
               label={project.name}
               color="neutral"
               style="light-fill"
-              size="large"
+              size="medium"
             >
               <:icon><.icon name="apps" /></:icon>
             </.badge>

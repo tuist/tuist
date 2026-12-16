@@ -8,6 +8,7 @@ defmodule Tuist.Docs.Loader do
   alias Phoenix.HTML.Safe
   alias Tuist.Docs.HTML
   alias Tuist.Docs.Page
+  alias Tuist.Docs.Paths
   alias Tuist.Locale
   alias Tuist.Markdown
   alias Tuist.Runners.Catalog
@@ -59,9 +60,7 @@ defmodule Tuist.Docs.Loader do
                              else
                                [
                                  syntax_highlight: [
-                                   formatter:
-                                     {:html_multi_themes,
-                                      themes: [light: "github_light", dark: "github_dark"], default_theme: "light-dark()"}
+                                   formatter: :html_linked
                                  ]
                                ]
                              end)
@@ -168,7 +167,7 @@ defmodule Tuist.Docs.Loader do
     markdown = expand_snippets(markdown, source_path)
     markdown = expand_compile_time_macros(markdown)
     heading_lines = heading_lines(markdown)
-    {html, template, code_blocks} = render_markdown(markdown, source_path, locale, heading_lines)
+    {html, template} = render_markdown(markdown, source_path, locale, heading_lines)
 
     %Page{
       slug: slug,
@@ -177,8 +176,7 @@ defmodule Tuist.Docs.Loader do
       description: attrs["description"],
       body: html,
       body_template: template,
-      code_blocks: code_blocks,
-      markdown: markdown,
+      markdown: agent_markdown(markdown, locale),
       source_path: relative_path,
       headings: extract_headings(heading_lines),
       last_modified: file_last_modified(source_path)
@@ -194,7 +192,7 @@ defmodule Tuist.Docs.Loader do
     github_url = "https://github.com/tuist/tuist/tree/main/examples/xcode/#{dir_name}"
 
     markdown_with_link = markdown <> "\n\n[Check out example](#{github_url})\n"
-    {html, template, code_blocks} = render_markdown(markdown_with_link, readme_path, "en", heading_lines)
+    {html, template} = render_markdown(markdown_with_link, readme_path, "en", heading_lines)
 
     %Page{
       slug: slug,
@@ -203,7 +201,6 @@ defmodule Tuist.Docs.Loader do
       description: "Example: #{title}",
       body: html,
       body_template: template,
-      code_blocks: code_blocks,
       markdown: markdown_with_link,
       source_path: readme_path,
       headings: extract_headings(heading_lines),
@@ -301,6 +298,8 @@ defmodule Tuist.Docs.Loader do
     |> String.replace("{{runner_linux_shapes_table}}", runner_shapes_table(:linux))
     |> String.replace("{{runner_macos_shapes_table}}", runner_shapes_table(:macos))
     |> String.replace("{{runner_macos_xcode_versions}}", runner_xcode_versions_list())
+    |> String.replace("{{runner_macos_releases_table}}", runner_macos_releases_table())
+    |> String.replace("{{runner_macos_prebooted_simulators}}", runner_prebooted_simulators_table())
   end
 
   defp runner_shapes_table(platform) do
@@ -318,10 +317,92 @@ defmodule Tuist.Docs.Loader do
     """
   end
 
+  # The simulators each runner image ships pre-booted, from the runner image
+  # release the server was deployed with (`Tuist.Environment.runner_macos_prebooted_simulators/0`).
+  # A bundle profile lists its Xcodes; any other profile is one Xcode, with a
+  # `-macos-<major>` suffix off Tahoe. A device that names its `xcodes` is seen
+  # only by those Xcodes' jobs (bundle-26 unregisters the runtimes the job's
+  # Xcode did not install), so each set of Xcodes gets its own row.
+  defp runner_prebooted_simulators_table do
+    bundles = Map.new(Tuist.Environment.runner_macos_bundles(), &{&1.name, &1})
+
+    rows =
+      Tuist.Environment.runner_macos_prebooted_simulators()
+      |> Enum.reject(fn {_profile, devices} -> devices == [] end)
+      |> Enum.flat_map(fn {profile, devices} ->
+        {xcodes, os_version} =
+          case Map.fetch(bundles, profile) do
+            {:ok, bundle} -> {bundle.xcode_versions, bundle.os_version}
+            :error -> prebooted_profile_xcode(profile)
+          end
+
+        macos =
+          case Catalog.find_macos_os_version(os_version) do
+            %{label: label} -> label
+            nil -> os_version
+          end
+
+        devices
+        |> Enum.group_by(&Map.get(&1, :xcodes, xcodes))
+        |> Enum.map(fn {row_xcodes, row_devices} -> {macos, row_xcodes, row_devices} end)
+      end)
+      |> Enum.sort_by(fn {macos, xcodes, _} -> {macos, xcodes} end, :desc)
+      |> Enum.map_join("\n", fn {macos, xcodes, devices} ->
+        "| #{macos} | #{Enum.join(xcodes, ", ")} | #{prebooted_devices(devices)} |"
+      end)
+
+    if rows == "" do
+      "No runner image ships pre-booted simulators yet."
+    else
+      """
+      | macOS | Xcode | Pre-booted simulators |
+      | --- | --- | --- |
+      #{rows}
+      """
+    end
+  end
+
+  defp prebooted_profile_xcode(profile) do
+    case Regex.run(~r/^(.+)-(macos-\d+)$/, profile) do
+      [_, xcode, os_version] -> {[xcode], os_version}
+      nil -> {[profile], nil}
+    end
+  end
+
+  # `iPhone 18 Pro (iOS 27.0, iOS 27.2); iPhone Duo (iOS 27.2)`, devices in the
+  # order the image lists them.
+  defp prebooted_devices(devices) do
+    devices
+    |> Enum.group_by(& &1.name, & &1.runtime)
+    |> Enum.sort_by(fn {name, _} -> Enum.find_index(devices, &(&1.name == name)) end)
+    |> Enum.map_join("; ", fn {name, runtimes} -> "#{name} (#{runtimes |> Enum.uniq() |> Enum.join(", ")})" end)
+  end
+
   defp runner_xcode_versions_list do
     Enum.map_join(Catalog.xcode_versions(), "\n", fn version ->
       "- `#{version.xcode_version}`#{default_suffix(version.default?)}"
     end)
+  end
+
+  # The macOS releases runners and macOS sandboxes run, each with the Xcodes
+  # built for it. Both serve the same images with the same defaults
+  # (`Tuist.Sandboxes.Xcode`), so the runners and sandboxes pages share it.
+  defp runner_macos_releases_table do
+    rows =
+      Enum.map_join(Catalog.macos_os_versions(), "\n", fn release ->
+        xcodes =
+          Enum.map_join(Catalog.xcode_versions_for_macos(release.os_version), ", ", fn xcode ->
+            "`#{xcode.xcode_version}`#{default_suffix(release.default? and xcode.default?)}"
+          end)
+
+        "| #{release.label} (`#{release.os_version}`)#{default_suffix(release.default?)} | #{release.version_label} | #{xcodes} |"
+      end)
+
+    """
+    | Release | Version | Xcode |
+    | --- | --- | --- |
+    #{rows}
+    """
   end
 
   defp runner_default_profiles_table do
@@ -415,8 +496,8 @@ defmodule Tuist.Docs.Loader do
     safe_html = escape_heex_expressions(safe_html)
 
     case compile_heex_template(safe_html, source_path) do
-      {:ok, template} -> {html, template, code_blocks}
-      :error -> {html, nil, []}
+      {:ok, template} -> {html, restore_code_contents(template, code_blocks)}
+      :error -> {html, nil}
     end
   end
 
@@ -434,6 +515,11 @@ defmodule Tuist.Docs.Loader do
     _ -> :error
   end
 
+  # Highlighted code can nest tags in ways HEEx rejects, so it is swapped for a
+  # text marker while compiling and put back into the template's static strings
+  # afterwards. An expression per code element instead made pages with many of
+  # them take seconds to render on every request. The marker carries a hash of
+  # the code so templates that differ only in code get different fingerprints.
   defp extract_code_contents(html) do
     blocks = @code_content_regex |> Regex.scan(html) |> Enum.map(fn [_, _, content, _] -> content end)
 
@@ -444,12 +530,28 @@ defmodule Tuist.Docs.Loader do
       |> Enum.reverse()
       |> Enum.reduce({html, nil}, fn {[_full_idx, _open_idx, content_idx, _close_idx], idx}, {acc, _} ->
         {content_start, content_len} = content_idx
-        placeholder = "<%= raw(Enum.at(@_doc_code_blocks, #{idx})) %>"
+        placeholder = code_marker(idx, Enum.at(blocks, idx))
         acc = binary_replace_range(acc, content_start, content_len, placeholder)
         {acc, nil}
       end)
 
     {safe_html, blocks}
+  end
+
+  defp code_marker(idx, content), do: "TUISTDOCCODE#{idx}X#{:erlang.phash2(content)}X"
+
+  defp restore_code_contents(template, code_blocks) do
+    code_blocks = List.to_tuple(code_blocks)
+
+    Macro.prewalk(template, fn
+      static when is_binary(static) ->
+        Regex.replace(~r/TUISTDOCCODE(\d+)X\d+X/, static, fn _, idx ->
+          elem(code_blocks, String.to_integer(idx))
+        end)
+
+      node ->
+        node
+    end)
   end
 
   defp binary_replace_range(binary, start, len, replacement) do
@@ -558,6 +660,42 @@ defmodule Tuist.Docs.Loader do
     Regex.replace(@locale_aware_component_regex, markdown, "<.\\1 locale={@locale}")
   end
 
+  defp agent_markdown(markdown, locale) do
+    document = MDEx.parse_document!(markdown, @mdex_options)
+    code_ranges = Enum.map(List.wrap(document[MDEx.CodeBlock]) ++ List.wrap(document[MDEx.Code]), & &1.sourcepos)
+    links = ~r/<(\.localized_link|LocalizedLink)\s+([^>]+)>(.*?)<\/\1>/s
+
+    # Only the exported representation changes; browser components still resolve
+    # against the rendered locale. Code examples must remain verbatim.
+    links
+    |> Regex.scan(markdown, return: :index)
+    |> Enum.reverse()
+    |> Enum.reduce(markdown, fn [{offset, length}, _, {attrs_offset, attrs_length}, {text_offset, text_length}], result ->
+      prefix_lines = markdown |> binary_part(0, offset) |> String.split("\n")
+      position = {length(prefix_lines), byte_size(List.last(prefix_lines)) + 1}
+
+      if Enum.any?(code_ranges, &(position >= &1.start and position <= &1.end)) do
+        result
+      else
+        attrs = binary_part(markdown, attrs_offset, attrs_length)
+        [_, href] = Regex.run(~r/(?:href|to)="([^"]+)"/, attrs)
+
+        link_locale =
+          case Regex.run(~r/locale="([^"]+)"/, attrs) do
+            [_, explicit_locale] -> explicit_locale
+            nil -> locale
+          end
+
+        target = if String.starts_with?(href, "http"), do: href, else: Paths.public_path(link_locale, href)
+        text = binary_part(markdown, text_offset, text_length)
+
+        binary_part(result, 0, offset) <>
+          "[#{text}](#{target})" <>
+          binary_part(result, offset + length, byte_size(result) - offset - length)
+      end
+    end)
+  end
+
   defp convert_code_groups(markdown) do
     Regex.replace(@code_group_regex, markdown, fn _, indent, content ->
       # A code-group can be nested inside a list item, where each line carries a
@@ -632,7 +770,7 @@ defmodule Tuist.Docs.Loader do
 
       copy_button =
         EEx.eval_string(
-          ~s(<button data-part="copy" class="noora-neutral-button" data-size="large" aria-label="Copy code"><span data-part="copy-icon"><%= copy_icon %></span><span data-part="copy-check-icon"><%= copy_check_icon %></span></button>),
+          ~s(<button data-part="copy" class="noora-ghost-button" data-variant="secondary" data-size="large" aria-label="Copy code"><span data-part="copy-icon"><%= copy_icon %></span><span data-part="copy-check-icon"><%= copy_check_icon %></span></button>),
           copy_icon: @copy_icon,
           copy_check_icon: @copy_check_icon
         )

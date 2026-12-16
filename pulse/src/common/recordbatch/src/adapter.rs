@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 use std::fmt::{self, Display};
 use std::future::Future;
 use std::marker::PhantomData;
@@ -156,7 +158,7 @@ where
                 let mut columns = Vec::with_capacity(projected_schema.fields.len());
                 for (idx,field) in projected_schema.fields.iter().enumerate() {
                     let column = projected_column.column(idx);
-                    let extype = field.metadata().get("greptime:type").and_then(|s| ColumnExtType::from_str(s).ok());
+                    let extype = field.metadata().get("pulse:type").and_then(|s| ColumnExtType::from_str(s).ok());
                     let output = custom_cast(&column, field.data_type(), extype)?;
                     columns.push(output)
                 }
@@ -179,7 +181,7 @@ where
     }
 }
 
-/// Greptime SendableRecordBatchStream -> DataFusion RecordBatchStream.
+/// Pulse SendableRecordBatchStream -> DataFusion RecordBatchStream.
 /// The reverse one is [RecordBatchStreamAdapter].
 pub struct DfRecordBatchStreamAdapter {
     stream: SendableRecordBatchStream,
@@ -217,7 +219,7 @@ impl Stream for DfRecordBatchStreamAdapter {
     }
 }
 
-/// DataFusion [SendableRecordBatchStream](DfSendableRecordBatchStream) -> Greptime [RecordBatchStream].
+/// DataFusion [SendableRecordBatchStream](DfSendableRecordBatchStream) -> Pulse [RecordBatchStream].
 /// The reverse one is [DfRecordBatchStreamAdapter].
 /// It can collect metrics from DataFusion execution plan.
 pub struct RecordBatchStreamAdapter {

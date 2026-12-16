@@ -10,7 +10,7 @@
 > [!NOTE]
 > 自动生成的方案会自动包含 `tuist inspect build` 后置操作。
 >
-> 如果你不想在生成的方案中跟踪构建洞察，可以使用 [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 禁用它。
+> 如果你不想在生成的方案中跟踪构建洞察，请使用 [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 禁用该功能。
 
 如果你在使用带有自定义方案的生成项目，需要自行添加后置操作。对于 [Mise](https://mise.jdx.dev/)：
 

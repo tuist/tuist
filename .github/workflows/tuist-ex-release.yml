@@ -47,7 +47,7 @@ jobs:
       base-tag: ${{ steps.check.outputs.base-tag }}
       base-sha: ${{ steps.check.outputs.base-sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - uses: ./.github/actions/mise
@@ -82,18 +82,23 @@ jobs:
     if: needs.check.outputs.should-release == 'true'
     runs-on: tuist-linux
     timeout-minutes: 20
+    # Publishes with Hex Workload Identity: hex.pm trusts this workflow file in
+    # the main-only hex-publish environment and hands out a 15-minute token for
+    # this package only. No HEX_API_KEY may be set, or Hex uses it instead.
+    environment: hex-publish
     permissions:
       contents: write
+      id-token: write
     defaults:
       run:
         working-directory: tuist_ex
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: ${{ needs.check.outputs.source-sha }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: needs.check.outputs.base-tag != ''
         with:
           ref: ${{ github.sha }}
@@ -162,12 +167,33 @@ jobs:
               exit 1
               ;;
           esac
-        env:
-          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
-      - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
+      - uses: ./.github/actions/mise
         with:
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+          install_args: "--locked 1password-cli"
+          cache: "false"
+          # Only for the App token below; keep this job's toolchain env.
+          env: "false"
+      # From this workflow's revision: the checked-out source can be a release
+      # branch cut before this action existed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: .github-app-token
+          sparse-checkout: .github/actions/github-app-token
+          persist-credentials: false
+      # The release's tag points at source-sha, which for a patch release is an off-main
+      # commit whose workflow files differ from main's. Creating that tag needs
+      # the workflows permission, which GITHUB_TOKEN never has.
+      - id: release-token
+        uses: ./.github-app-token/.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          token: ${{ steps.release-token.outputs.token }}
           target_commitish: ${{ needs.check.outputs.source-sha }}
           tag_name: ${{ needs.check.outputs.next-version }}
           name: Tuist Elixir ${{ needs.check.outputs.next-version-number }}

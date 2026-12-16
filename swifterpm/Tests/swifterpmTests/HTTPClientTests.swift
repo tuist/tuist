@@ -1,11 +1,15 @@
 import Foundation
 import Testing
 @testable import SwifterPMCore
+#if canImport(TestCoverageAttribution)
+    import TestCoverageAttribution
+#endif
 
 #if canImport(FoundationNetworking)
     import FoundationNetworking
 #endif
 
+@Suite(.coverageAttribution)
 struct HTTPClientTests {
     @Test
     func retriesRequestTimeoutUntilItSucceeds() async throws {
@@ -33,6 +37,22 @@ struct HTTPClientTests {
                 #expect(String(data: data, encoding: .utf8) == "payload")
                 #expect(server.requestedPaths.count == 2)
             }
+        }
+    }
+
+    @Test
+    func retriesGitHubExpiredReleaseAssetLinkThroughTheOriginalURL() async throws {
+        try await withLocalHTTPServer { server in
+            server.respond(to: "/releases/download/Framework.zip", with: [.redirect(to: "/asset")])
+            server.respond(to: "/asset", with: [.status(618), .ok("payload")])
+
+            let data = try await HTTPClient.data(url: server.url(path: "/releases/download/Framework.zip"))
+
+            #expect(String(data: data, encoding: .utf8) == "payload")
+            #expect(server.requestedPaths == [
+                "/releases/download/Framework.zip", "/asset",
+                "/releases/download/Framework.zip", "/asset",
+            ])
         }
     }
 

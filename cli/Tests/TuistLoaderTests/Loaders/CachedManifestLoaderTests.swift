@@ -11,9 +11,11 @@ import TuistEnvironment
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistLoader
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 class CachedManifestLoaderTests {
     private var cacheDirectory: AbsolutePath!
     private var manifestLoader = MockManifestLoading()
@@ -190,6 +192,24 @@ class CachedManifestLoaderTests {
         #expect(recordedLoadProjectCalls == 2)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment()) func loadConfig_ignoresPlugins() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
+        try await stub(deprecatedManifest: ProjectDescription.Config(), at: path)
+        given(manifestLoader)
+            .register(plugins: .any)
+            .willReturn()
+        _ = try await subject.loadConfig(at: path)
+
+        // When
+        subject = try createSubject()
+        try await stubPlugins(withHash: "hash")
+        _ = try await subject.loadConfig(at: path)
+
+        // Then
+        #expect(recordedLoadConfigCalls == 1)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func load_environmentVariablesRemainTheSame() async throws {
         // Given
         let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
@@ -224,6 +244,30 @@ class CachedManifestLoaderTests {
 
         // Then
         #expect(recordedLoadProjectCalls == 2)
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment()) func load_sandboxPerCommandVariablesChange() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
+        let project = Project.test(name: "App")
+        try await stubProject(project, at: path)
+        let mockEnvironment = try #require(TuistEnvironment.Environment.mocked)
+        mockEnvironment.manifestLoadingVariables = [
+            "NAME": "A", "TUIST_COMMAND_ID": "1", "TUIST_OIDC_TOKEN": "a", "TUIST_SANDBOX_SNAPSHOT": "1",
+        ]
+        _ = try await subject.loadProject(at: path, disableSandbox: false)
+
+        // When
+        mockEnvironment.manifestLoadingVariables = [
+            "NAME": "A", "TUIST_COMMAND_ID": "2", "TUIST_OIDC_TOKEN": "b",
+            "TUIST_CACHE_ENDPOINT": "https://ber1.example", "TUIST_CONFIG_VERBOSE": "true",
+            "TUIST_TOKEN": "job-2", "TUIST_REMOTE_BUILD_SOURCE_URL": "https://storage.example/2",
+        ]
+        let result = try await subject.loadProject(at: path, disableSandbox: false)
+
+        // Then
+        #expect(result == project)
+        #expect(recordedLoadProjectCalls == 1)
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func load_tuistVersionRemainsTheSame() async throws {

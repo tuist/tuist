@@ -15,18 +15,26 @@ defmodule Condukt.MCP.Tool do
   prefixed according to the server spec.
   """
   def inline_tools(client, %Server{} = server) when is_pid(client) do
-    descriptors = Client.tools(client)
-    prefix = Server.prefix(server)
-    Enum.map(descriptors, &inline_for(client, server, prefix, &1))
+    {generation, descriptors} = Client.tool_catalog(client)
+    inline_tools(client, server, generation, descriptors)
   end
 
-  defp inline_for(client, server, prefix, %{"name" => name} = descriptor) do
+  def inline_tools(client, %Server{} = server, generation, descriptors) do
+    prefix = Server.prefix(server)
+    Enum.map(descriptors, &inline_for(client, server, prefix, generation, &1))
+  end
+
+  defp inline_for(client, server, prefix, generation, %{"name" => name} = descriptor) do
     %Inline{
       name: full_name(prefix, name),
       description: Map.get(descriptor, "description", ""),
       parameters: Map.get(descriptor, "inputSchema", @default_input_schema),
-      call: fn args, _ctx ->
-        Client.call_tool(client, name, args, timeout: server.request_timeout)
+      call: fn args, context ->
+        Client.call_tool(client, name, args,
+          timeout: server.request_timeout,
+          image_policy: context[:image_policy],
+          catalog_generation: generation
+        )
       end
     }
   end

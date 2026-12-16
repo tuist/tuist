@@ -2,13 +2,13 @@
 {
   "title": "プラグイン",
   "titleTemplate": ":title · エージェントコーディング · 機能 · ガイド · Tuist",
-  "description": "Cursor用Tuistプラグイン、またはベンダー非依存のエージェントプラグインパッケージをインストールします。"
+  "description": "Cursor用Tuistプラグイン、またはベンダー中立のエージェントプラグインパッケージをインストールします。"
 }
 ---
 
 # プラグイン
 
-Tuist はエージェントスキルとホスト型 MCP サーバーをプラグインとしてパッケージ化しているため、両方を一緒にインストールできます。お使いのコーディングエージェントに合ったパッケージを選択してください。
+Tuist はエージェントスキルとホスト型 MCP サーバーをプラグインとしてパッケージ化しているため、両方をまとめてインストールできます。お使いのコーディングエージェントに対応するパッケージを選択してください。
 
 ## Claude Code
 
@@ -27,7 +27,7 @@ claude plugin install tuist@tuist-plugins
 
 1. Cursor のサイドバーで**Customize**を開きます。
 2. **Tuist**を検索します。
-3. **Install**を選択し、現在のプロジェクト用にするかユーザーアカウント用にするかを選びます。
+3. **Install**を選択し、現在のプロジェクト用かユーザーアカウント用にインストールするかを選びます。
 
 Cursor で`/add-plugin`を入力しても、同じインストールフローを開くことができます。このプラグインは Tuist スキルを提供し、Cursor をホスト型 MCP サーバーに接続します。
 
@@ -51,4 +51,4 @@ Tuist スキルをインストールし、`https://tuist.dev/mcp`をリモート
 tuist auth login
 ```
 
-ホスト型 MCP サーバーは、必要に応じて独自のサインインを要求します。クライアント固有の設定および認証の詳細については、<.localized_link href="/guides/features/agentic-coding/mcp">MCP ガイド</.localized_link>をご覧ください。
+ホスト型 MCP サーバーは、必要に応じて独自のサインインを要求します。クライアント固有の設定と認証の詳細については、<.localized_link href="/guides/features/agentic-coding/mcp">MCP ガイド</.localized_link>をご覧ください。

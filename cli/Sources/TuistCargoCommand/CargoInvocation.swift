@@ -54,6 +54,11 @@ struct CargoInvocation: Equatable {
     }
 
     static func restrictingToModules(_ modules: [String], arguments: [String]) -> [String] {
+        intersecting(filterset(modules: modules), arguments: arguments)
+    }
+
+    /// The nextest arguments with `expression` intersected with their own filtersets.
+    static func intersecting(_ expression: String, arguments: [String]) -> [String] {
         var retained: [String] = []
         var expressions: [String] = []
         var index = 0
@@ -72,8 +77,8 @@ struct CargoInvocation: Equatable {
             }
             index += 1
         }
-        var selection = "(\(filterset(modules: modules)))"
-        // Nextest ORs repeated -E options. A shard must intersect their union, not add another alternative.
+        var selection = "(\(expression))"
+        // Nextest ORs repeated -E options. A selection must intersect their union, not add another alternative.
         if !expressions.isEmpty { selection += " and (\(expressions.map { "(\($0))" }.joined(separator: " or ")))" }
         return inserting(["-E", selection], into: retained)
     }

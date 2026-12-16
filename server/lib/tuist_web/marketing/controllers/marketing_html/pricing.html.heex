@@ -1,4 +1,5 @@
-<% signed_in? = not is_nil(TuistWeb.Authentication.current_user(assigns))
+<% current_user = TuistWeb.Authentication.current_user(assigns)
+signed_in? = not is_nil(current_user)
 
 plans = [
   %{
@@ -32,7 +33,12 @@ plans = [
         do: dgettext("marketing", "Upgrade now"),
         else: dgettext("marketing", "Upgrade on the go")
       ),
-    cta_href: ~p"/users/register",
+    # Registration redirects a signed-in user to their last project, not to where they can upgrade.
+    cta_href:
+      if(signed_in?,
+        do: TuistWeb.Authentication.signed_in_billing_path(current_user),
+        else: ~p"/users/register"
+      ),
     cta_variant: "primary",
     popular: true,
     traits: [
@@ -78,108 +84,7 @@ base_price = [
   }
 ]
 
-metered = [
-  %{
-    name: dgettext("marketing", "Cache egress"),
-    description:
-      dgettext(
-        "marketing",
-        "Data downloaded from the Module, Xcode, Gradle, and Bazel caches. Uploads and storage are free."
-      ),
-    hint: dgettext("marketing", "How is egress measured?"),
-    hint_text:
-      dgettext(
-        "marketing",
-        "Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
-      ),
-    values: [
-      "100 GB",
-      %{
-        value: "100 GB",
-        description: "+ $0.10 " <> dgettext("marketing", "per additional GB")
-      },
-      dgettext("marketing", "Custom")
-    ]
-  },
-  %{
-    name: dgettext("marketing", "Cache requests"),
-    description: dgettext("marketing", "Downloads served from any of your caches."),
-    hint: dgettext("marketing", "How are requests counted?"),
-    hint_text:
-      dgettext(
-        "marketing",
-        "Each download from a cache is one request. Every cache shares one allowance each billing period, and requests from Tuist Runners count at half."
-      ),
-    values: [
-      "1M",
-      %{
-        value: "1M",
-        description: "+ $0.01 " <> dgettext("marketing", "per additional 1,000")
-      },
-      dgettext("marketing", "Custom")
-    ]
-  },
-  %{
-    name: dgettext("marketing", "Tuist Runners"),
-    description:
-      dgettext(
-        "marketing",
-        "Managed macOS and Linux runners next to your cache, billed per minute of job time."
-      ),
-    hint: nil,
-    link: %{label: dgettext("marketing", "See every machine and rate"), href: "#runners"},
-    values: [
-      dgettext("marketing", "100 macOS minutes"),
-      %{
-        value: dgettext("marketing", "100 macOS minutes"),
-        description:
-          dgettext(
-            "marketing",
-            "+ from %{macos}/min on macOS and %{linux}/min on Linux",
-            macos: "$0.05",
-            linux: "$0.001"
-          )
-      },
-      dgettext("marketing", "Custom")
-    ]
-  },
-  %{
-    name: dgettext("marketing", "Test Insights"),
-    description:
-      dgettext(
-        "marketing",
-        "Track test results over time and catch flaky tests before they slow your team down."
-      ),
-    hint: dgettext("marketing", "Which test cases are billed?"),
-    hint_text:
-      dgettext(
-        "marketing",
-        "Only passing test cases are billed. Failed and skipped test cases, and tests run on Tuist Runners, are free."
-      ),
-    values: [
-      dgettext("marketing", "5M passing test cases"),
-      %{
-        value: dgettext("marketing", "5M passing test cases"),
-        description: "+ $2 " <> dgettext("marketing", "per additional million")
-      },
-      dgettext("marketing", "Custom")
-    ]
-  },
-  %{
-    name: dgettext("marketing", "Selective Testing"),
-    description:
-      dgettext(
-        "marketing",
-        "Speed up test runs by skipping test suites (test targets) whose tests are not impacted by the changes."
-      ),
-    hint: nil,
-    values: [
-      dgettext("marketing", "Unlimited"),
-      dgettext("marketing", "Unlimited"),
-      dgettext("marketing", "Unlimited")
-    ]
-  }
-]
+metered = pricing_metered_features()
 
 included = [
   %{
@@ -296,61 +201,8 @@ included = [
 
 features = base_price ++ metered ++ included
 
-runner_platforms = [
-  %{
-    id: "macos",
-    name: "macOS",
-    description: "Apple M5 Pro",
-    machines: [
-      %{vcpus: 8, memory_gb: 24, price: "$0.05"},
-      %{vcpus: 16, memory_gb: 48, price: "$0.10"}
-    ]
-  },
-  %{
-    id: "linux",
-    name: "Linux",
-    description: "x86-64",
-    machines: [
-      %{vcpus: 1, memory_gb: 2, price: "$0.001"},
-      %{vcpus: 2, memory_gb: 4, price: "$0.002"},
-      %{vcpus: 2, memory_gb: 8, price: "$0.0024"},
-      %{vcpus: 4, memory_gb: 8, price: "$0.004"},
-      %{vcpus: 4, memory_gb: 16, price: "$0.0048"},
-      %{vcpus: 8, memory_gb: 16, price: "$0.008"},
-      %{vcpus: 8, memory_gb: 32, price: "$0.0096"},
-      %{vcpus: 16, memory_gb: 32, price: "$0.016"},
-      %{vcpus: 16, memory_gb: 64, price: "$0.0192"}
-    ]
-  }
-]
-
-runner_terms = [
-  %{
-    title: dgettext("marketing", "100 free macOS and 2,500 free Linux minutes every month"),
-    description:
-      dgettext(
-        "marketing",
-        "Included on every plan, Air too. Linux minutes are counted on a 2 vCPU / 8 GB machine, so a smaller one runs longer."
-      )
-  },
-  %{
-    title: dgettext("marketing", "100 GB of cache volumes free"),
-    description:
-      dgettext(
-        "marketing",
-        "Keep dependencies and build outputs between jobs. Beyond 100 GB per account, storage is %{price} per GB-month.",
-        price: "$0.10"
-      )
-  },
-  %{
-    title: dgettext("marketing", "Yearly and volume discounts"),
-    description:
-      dgettext(
-        "marketing",
-        "Commit for a year or run at higher volume and we'll lower your rate."
-      )
-  }
-] %>
+runner_platforms = pricing_compute_platforms()
+runner_terms = pricing_runner_terms() %>
 <%!-- Redesigned pricing page (styles in css/routes/pricing.css). --%>
 <TuistWeb.Marketing.Layouts.marketing {assigns}>
   <main id="marketing-pricing">
@@ -397,7 +249,7 @@ runner_terms = [
             </div>
             <ul data-part="traits">
               <li :for={trait <- plan.traits} data-part="trait">
-                <.system_check />
+                <.check />
                 <span>{trait}</span>
               </li>
             </ul>
@@ -526,9 +378,9 @@ runner_terms = [
                   >
                     <%= cond do %>
                       <% value == :available -> %>
-                        <.system_check />
+                        <.check />
                       <% value == :unavailable -> %>
-                        <.math_x />
+                        <.close />
                       <% is_map(value) and Map.has_key?(value, :price) -> %>
                         <div data-part="value">{value.price}</div>
                         <div data-part="description">{value.description}</div>
@@ -565,16 +417,16 @@ runner_terms = [
         </div>
       </div>
 
-      <div data-part="runners" id="runners">
+      <div data-part="runners" id="compute">
         <div data-part="text">
-          <span data-part="eyebrow">{dgettext("marketing", "Compute")}</span>
-          <h2 data-part="title" id="pricing-runners-title">
-            {dgettext("marketing", "Tuist Runners")}
+          <span data-part="eyebrow">{dgettext("marketing", "Infrastructure")}</span>
+          <h2 data-part="title" id="pricing-compute-title">
+            {dgettext("marketing", "Compute")}
           </h2>
           <p data-part="description">
             {dgettext(
               "marketing",
-              "Run macOS and Linux CI jobs next to your cache, on any plan. You pay per minute of job time with no rounding up to whole minutes, and machine boot and cleanup are on us."
+              "Run CI jobs and remote actions next to your cache. Linux runners and remote execution share the same per-minute rates for equivalent CPU and memory. macOS rates apply to runners only."
             )}
           </p>
         </div>
@@ -630,7 +482,7 @@ runner_terms = [
         # split around it; a translation that drops %{price} keeps its text
         # and gets the figure after it instead of crashing the page.
         {hourly_before, hourly_after} =
-          case dgettext("marketing", "≈ %{price} per hour of job time", price: "\0")
+          case dgettext("marketing", "≈ %{price} per hour of compute time", price: "\0")
                |> String.split("\0", parts: 2) do
             [prefix, suffix] -> {prefix, suffix}
             [whole] -> {whole <> " ", ""}
@@ -719,6 +571,11 @@ runner_terms = [
             </div>
             <div data-part="machine">
               <p data-part="spec">
+                {if card.platform.id == "linux",
+                  do: dgettext("marketing", "Runners and remote execution"),
+                  else: dgettext("marketing", "Runners only")}
+              </p>
+              <p data-part="spec">
                 {card.platform.description} ·
                 <span data-machine-out="spec">{card.selected.spec}</span>
               </p>
@@ -740,9 +597,9 @@ runner_terms = [
 
         <%!-- The cards show one machine at a time, so every rate is also
         listed here for screen readers, crawlers, and the Markdown
-        conversion (the agent guides link here rather than quote rates). --%>
+        conversion. The authored pricing guide uses the same rate data. --%>
         <div class="sr-only">
-          <h3>{dgettext("marketing", "All Tuist Runners machines and rates")}</h3>
+          <h3>{dgettext("marketing", "All compute machines and rates")}</h3>
           <div :for={platform <- runner_platforms}>
             <h4>{platform.name} ({platform.description})</h4>
             <ul>
@@ -760,7 +617,7 @@ runner_terms = [
           <p data-part="access-text">
             {dgettext(
               "marketing",
-              "Tuist Runners are invite-only while we scale capacity. Tell us about your workloads and we'll get you set up, including yearly and volume pricing."
+              "Tell us about your workloads and we'll help you get set up. Yearly and volume pricing is available for runners."
             )}
           </p>
           <.button
@@ -769,7 +626,7 @@ runner_terms = [
             rel="noopener noreferrer"
             variant="secondary"
             size="large"
-            label={dgettext("marketing", "Request access")}
+            label={dgettext("marketing", "Contact us")}
           />
         </div>
       </div>
@@ -787,7 +644,7 @@ runner_terms = [
               <span data-part="label">{question}</span>
               <span
                 data-part="chevron"
-                class="noora-neutral-button"
+                class="noora-ghost-button"
                 data-size="medium"
                 data-icon-only
                 aria-hidden="true"

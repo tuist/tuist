@@ -5,8 +5,14 @@ defmodule TuistWeb.Webhooks.GitHubController do
   alias Tuist.Environment
   alias Tuist.Projects
   alias Tuist.Projects.Project
+  alias Tuist.Repo
+  alias Tuist.Runners.Dispatch
   alias Tuist.Runners.Workers.DispatchWorker
+  alias Tuist.Runners.Workers.RecordWorkflowRunWorker
+  alias Tuist.Runners.WorkflowRuns
+  alias Tuist.Snapshots
   alias Tuist.VCS
+  alias Tuist.VCS.GitHubAppInstallation
 
   require Logger
 
@@ -49,14 +55,21 @@ defmodule TuistWeb.Webhooks.GitHubController do
     app_id = app_id_from_request(conn, body)
 
     case find_matching_installation(conn, installation_id, app_id) do
-      {:ok, installation} ->
-        {:ok, installation.webhook_secret, assign(conn, :github_installation, installation)}
+      {:ok, installation, secret} ->
+        {:ok, secret, assign(conn, :github_installation, installation)}
 
       :error ->
         # No per-installation row matches. Fall back to the env var so
         # github.com webhooks (and any unsigned-by-us deliveries) still
         # get HMAC-checked.
-        Environment.github_app_webhook_secret()
+        raw_body = conn.assigns[:raw_body] |> List.wrap() |> IO.iodata_to_binary()
+        signature = conn |> get_req_header("x-hub-signature-256") |> List.first()
+
+        Enum.find(
+          Environment.github_app_webhook_secrets(),
+          Environment.github_app_webhook_secret(),
+          &webhook_signature_matches?(raw_body, &1, signature)
+        )
     end
   end
 
@@ -66,16 +79,25 @@ defmodule TuistWeb.Webhooks.GitHubController do
     raw_body = conn.assigns[:raw_body] |> List.wrap() |> IO.iodata_to_binary()
     signature = conn |> get_req_header("x-hub-signature-256") |> List.first()
 
-    candidates =
-      VCS.list_github_app_installations_for_webhook(
-        installation_id && to_string(installation_id),
-        app_id && to_string(app_id)
-      )
+    installation_id = installation_id && to_string(installation_id)
+    app_id = app_id && to_string(app_id)
+    # The context reloads GHES credentials by primary key so cached candidate
+    # discovery cannot bypass emergency revocation on another replica.
+    candidates = VCS.list_github_app_installations_for_webhook(installation_id, app_id)
 
+    match_signature(candidates, raw_body, signature)
+  end
+
+  # Each row accepts its current webhook secret and, for an hour after a
+  # rotation, the one it replaced.
+  defp match_signature(candidates, raw_body, signature) do
     Enum.find_value(candidates, :error, fn installation ->
-      if is_binary(installation.webhook_secret) and
-           webhook_signature_matches?(raw_body, installation.webhook_secret, signature) do
-        {:ok, installation}
+      installation
+      |> GitHubAppInstallation.accepted_webhook_secrets()
+      |> Enum.find(&webhook_signature_matches?(raw_body, &1, signature))
+      |> case do
+        nil -> nil
+        secret -> {:ok, installation, secret}
       end
     end)
   end
@@ -204,6 +226,9 @@ defmodule TuistWeb.Webhooks.GitHubController do
       "workflow_job" ->
         handle_workflow_job(conn, params)
 
+      "workflow_run" ->
+        handle_workflow_run(conn, params)
+
       _ ->
         conn
         |> put_status(:ok)
@@ -316,6 +341,36 @@ defmodule TuistWeb.Webhooks.GitHubController do
     end
   end
 
+  # GitHub sends `requested` when it creates a run attempt, before the run's
+  # jobs are queued. The run's cache scope inputs are stored so the jobs' Actions
+  # cache and cache volumes need not ask GitHub's API (`Tuist.Runners.WorkflowRuns`).
+  defp handle_workflow_run(conn, params) do
+    with %{"action" => "requested", "installation" => %{"id" => installation_id}} when is_integer(installation_id) <-
+           params,
+         %{} = run <- WorkflowRuns.from_webhook(params) do
+      args =
+        Map.merge(
+          %{
+            "run" => run,
+            "installation_id" => installation_id,
+            "delivery_guid" => conn |> get_req_header("x-github-delivery") |> List.first()
+          },
+          bound_account_args(conn)
+        )
+
+      case args |> RecordWorkflowRunWorker.new() |> Oban.insert() do
+        {:ok, _job} ->
+          conn |> put_status(:ok) |> json(%{status: "ok"})
+
+        {:error, reason} ->
+          Logger.warning("runners: failed to enqueue workflow run; returning 503", reason: inspect(reason))
+          conn |> put_status(:service_unavailable) |> json(%{status: "error", reason: "transient"})
+      end
+    else
+      _ -> conn |> put_status(:ok) |> json(%{status: "ok"})
+    end
+  end
+
   # A delivery signed with an installation row's own secret (GitHub
   # Enterprise Server) comes from a server its customer runs, so every body
   # field, the installation id and repository owner included, is the
@@ -364,6 +419,17 @@ defmodule TuistWeb.Webhooks.GitHubController do
     end
   end
 
+  # Jobs parked because the installation lacked a permission the App
+  # requests can run now.
+  defp handle_installation(conn, %{"action" => "new_permissions_accepted", "installation" => %{"id" => installation_id}})
+       when is_integer(installation_id) do
+    Dispatch.release_dispatch_holds(installation_id, bound_account_args(conn)["account_id"])
+
+    conn
+    |> put_status(:ok)
+    |> json(%{status: "ok"})
+  end
+
   defp handle_installation(conn, _params) do
     conn
     |> put_status(:ok)
@@ -390,7 +456,43 @@ defmodule TuistWeb.Webhooks.GitHubController do
         installation: installation
       }
 
-      resolve_bundle_size_approval(check_run, check_run_params, sender, repository_full_name)
+      resolve_bundle_size_approval(conn, check_run, check_run_params, sender, repository_full_name)
+    end
+
+    conn
+    |> put_status(:ok)
+    |> json(%{status: "ok"})
+  end
+
+  # The Approve and Reject buttons of a snapshot build's `tuist/snapshots` check run
+  # (`Tuist.Snapshots.Workers.CheckRunWorker`). GitHub shows requested
+  # actions only to people with write access to the repository, and the
+  # build must belong to a project connected to the repository the event
+  # comes from, so a check run on one repository can't approve another
+  # project's build. The press must also be signed by the installation the
+  # build's project is connected through: a GitHub Enterprise Server delivery is
+  # signed with its own installation's secret and its body, `external_id`
+  # and repository included, is whatever that server sends, so it speaks
+  # only for that installation's builds.
+  defp handle_check_run(
+         conn,
+         %{
+           "action" => "requested_action",
+           "check_run" => %{"name" => "tuist/snapshots" <> _, "external_id" => build_id},
+           "requested_action" => %{"identifier" => action},
+           "repository" => %{"full_name" => repository_full_name}
+         } = params
+       )
+       when action in ["approve_snapshots", "reject_snapshots"] do
+    with {:ok, build} <- Snapshots.get_build_by_id(build_id),
+         %{repository_full_handle: handle} = vcs_connection <- build.project.vcs_connection,
+         true <- signed_by_installation?(conn, vcs_connection.github_app_installation),
+         true <- String.downcase(handle) == String.downcase(repository_full_name) do
+      reviewer = [github_handle: sender_from_params(params).handle]
+
+      if action == "approve_snapshots",
+        do: Snapshots.approve_build(build, reviewer),
+        else: Snapshots.reject_build(build, reviewer)
     end
 
     conn
@@ -402,6 +504,30 @@ defmodule TuistWeb.Webhooks.GitHubController do
     conn
     |> put_status(:ok)
     |> json(%{status: "ok"})
+  end
+
+  # `resolve_webhook_secret/1` assigns the row whose own secret verified the
+  # delivery; with none assigned, the Tuist App's secret did, which signs for
+  # exactly the installations that have no secret of their own.
+  defp signed_by_installation?(conn, %GitHubAppInstallation{} = installation) do
+    case conn.assigns[:github_installation] do
+      nil -> is_nil(installation.webhook_secret)
+      signer -> signer.id == installation.id
+    end
+  end
+
+  defp signed_by_installation?(_conn, _installation), do: false
+
+  # The approval is attributed to a Tuist user through the sender's GitHub
+  # sign-in identity, which is a github.com account. A GitHub Enterprise
+  # Server press (signed by its own installation row) carries that server's
+  # numeric user id, which says nothing about github.com accounts, so it
+  # keeps only the handle.
+  defp attributable_sender(conn, sender) do
+    case conn.assigns[:github_installation] do
+      nil -> sender
+      _ghes -> %{sender | id: nil}
+    end
   end
 
   defp sender_from_params(%{"sender" => %{"id" => id, "login" => login}}), do: %{id: to_string(id), handle: login}
@@ -423,27 +549,33 @@ defmodule TuistWeb.Webhooks.GitHubController do
   # an unverifiable press should not pass it.
   #
   # A check run that does carry an id is a different case. Failing to resolve
-  # it means the bundle read came back empty, not that the project has no
-  # policy. `bundles` lives in ClickHouse, where a read is not guaranteed to
+  # it means the bundle read came back empty, or the bundle's project is not
+  # connected through the installation that signed the press, not that the
+  # project has no policy. `bundles` lives in ClickHouse, where a read is not guaranteed to
   # see a recent write, and a bundle can also age out of retention, so this is
   # reachable without anyone doing anything wrong. It leaves the check failing
   # and invites another press.
-  defp resolve_bundle_size_approval(check_run, check_run_params, sender, repository_full_name) do
+  defp resolve_bundle_size_approval(conn, check_run, check_run_params, sender, repository_full_name) do
     case check_run["external_id"] do
       bundle_id when is_binary(bundle_id) and bundle_id != "" ->
-        authorize_stamped_check_run(bundle_id, check_run, check_run_params, sender)
+        authorize_stamped_check_run(conn, bundle_id, check_run, check_run_params, sender, repository_full_name)
 
       _ ->
         authorize_unstamped_check_run(check_run, check_run_params, sender, repository_full_name)
     end
   end
 
-  defp authorize_stamped_check_run(bundle_id, check_run, check_run_params, sender) do
-    case project_for_bundle(bundle_id) do
+  defp authorize_stamped_check_run(conn, bundle_id, check_run, check_run_params, sender, repository_full_name) do
+    case project_for_bundle(conn, bundle_id, repository_full_name) do
       {:ok, project} ->
         case Bundles.authorize_bundle_size_approval(project, sender) do
           :ok ->
-            Bundles.record_bundle_size_approval(%{bundle_id: bundle_id, project_id: project.id, sender: sender})
+            Bundles.record_bundle_size_approval(%{
+              bundle_id: bundle_id,
+              project_id: project.id,
+              sender: attributable_sender(conn, sender)
+            })
+
             accept_bundle_size(check_run_params, sender)
 
           {:error, reason} ->
@@ -452,6 +584,9 @@ defmodule TuistWeb.Webhooks.GitHubController do
 
       {:error, :not_found} ->
         reject_bundle_size(check_run_params, check_run, sender, :bundle_not_found)
+
+      {:error, :repository_mismatch} ->
+        reject_bundle_size(check_run_params, check_run, sender, :repository_mismatch)
     end
   end
 
@@ -469,14 +604,29 @@ defmodule TuistWeb.Webhooks.GitHubController do
     |> Enum.any?(&(&1.bundle_size_approval_policy != :everyone))
   end
 
-  defp project_for_bundle(bundle_id) do
+  # The `external_id` is the sender's word, like the rest of a GitHub
+  # Enterprise Server body, so a bundle counts only when its project is
+  # connected through the installation that signed the press and to the
+  # repository the press comes from, as for snapshot reviews. Any other
+  # bundle is treated as unmatched: nothing is recorded for it.
+  defp project_for_bundle(conn, bundle_id, repository_full_name) do
     with project_id when is_integer(project_id) <- Bundles.get_bundle_project_id(bundle_id),
-         %Project{} = project <- Projects.get_project_by_id(project_id) do
-      {:ok, project}
+         %Project{} = project <- Projects.get_project_by_id(project_id),
+         project = Repo.preload(project, vcs_connection: :github_app_installation),
+         %{github_app_installation: installation} <- project.vcs_connection,
+         true <- signed_by_installation?(conn, installation) do
+      if same_repository?(project.vcs_connection.repository_full_handle, repository_full_name),
+        do: {:ok, project},
+        else: {:error, :repository_mismatch}
     else
       _ -> {:error, :not_found}
     end
   end
+
+  defp same_repository?(handle, full_name) when is_binary(full_name),
+    do: String.downcase(handle) == String.downcase(full_name)
+
+  defp same_repository?(_handle, _full_name), do: false
 
   defp accept_bundle_size(check_run_params, sender) do
     VCS.update_check_run(
@@ -535,6 +685,13 @@ defmodule TuistWeb.Webhooks.GitHubController do
 
   defp rejected_summary(_sender, :bundle_not_found) do
     "This check run could not be matched to its bundle, so who may accept could not be checked. Press Accept again in a moment."
+  end
+
+  # A repository renamed or transferred on GitHub keeps its check runs, which
+  # then arrive under the new name while the project still names the old one.
+  # Pressing again can't help, so say what to change instead.
+  defp rejected_summary(_sender, :repository_mismatch) do
+    "This check run's repository is not the one this project is connected to in Tuist. If the repository was renamed or transferred, reconnect it to the project under Settings > Integrations in Tuist, then press Accept again."
   end
 
   defp rejected_summary(_sender, :check_run_predates_policy) do

@@ -8,8 +8,10 @@
     import TuistXCResultService
     import XCResultParser
 
+    import TestCoverageAttribution
     @testable import TuistServer
 
+    @Suite(.coverageAttribution)
     struct ReportPublishingPayloadTests {
         private let serverURL = URL(string: "https://tuist.example")!
         private typealias MakeClient = @Sendable (URL, Bool) -> Client

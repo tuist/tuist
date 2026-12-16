@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt::Display;
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -42,8 +45,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use session::context::QueryContext;
 use snafu::{ResultExt, ensure};
-use tokio::sync::Mutex;
 use tokio::sync::oneshot::{self, Sender};
+use tokio::sync::{Mutex, Semaphore};
 use tonic::codegen::Service;
 use tower::{Layer, ServiceBuilder};
 use tower_http::compression::CompressionLayer;
@@ -69,10 +72,10 @@ use crate::http::prometheus::{
 use crate::http::result::arrow_result::ArrowResponse;
 use crate::http::result::csv_result::CsvResponse;
 use crate::http::result::error_result::ErrorResponse;
-use crate::http::result::greptime_result_v1::GreptimedbV1Response;
 use crate::http::result::influxdb_result_v1::InfluxdbV1Response;
 use crate::http::result::json_result::JsonResponse;
 use crate::http::result::null_result::NullResponse;
+use crate::http::result::pulse_result_v1::PulseV1Response;
 use crate::interceptor::LogIngestInterceptorRef;
 use crate::metrics::http_metrics_layer;
 use crate::metrics_handler::MetricsHandler;
@@ -85,8 +88,10 @@ use crate::query_handler::{
 };
 use crate::request_memory_limiter::ServerMemoryLimiter;
 use crate::server::Server;
+use crate::tls::{ReloadableTlsServerConfig, TlsMode, TlsOption, maybe_watch_server_tls_config};
 
 pub mod authorize;
+mod bounded_listener;
 #[cfg(feature = "dashboard")]
 mod dashboard;
 pub mod dyn_log;
@@ -107,8 +112,10 @@ pub mod pprof;
 pub mod prom_store;
 pub mod prometheus;
 pub mod result;
+pub mod sentry;
 pub mod splunk;
 mod timeout;
+pub mod tls_listener;
 pub mod utils;
 mod workload_scheduler;
 
@@ -164,7 +171,7 @@ const DEFAULT_BODY_LIMIT: ReadableSize = ReadableSize::mb(64);
 const DEFAULT_HTTP_API_ADDR_PORT: u16 = 4006;
 
 /// Authorization header
-pub const AUTHORIZATION_HEADER: &str = "x-greptime-auth";
+pub const AUTHORIZATION_HEADER: &str = "x-pulse-auth";
 
 // TODO(fys): This is a temporary workaround, it will be improved later
 // these APIs will bypass authentication.
@@ -202,6 +209,7 @@ pub struct HttpServer {
     batching_protocols: Vec<BatchingProtocol>,
     logical_batching_protocols: Vec<BatchingProtocol>,
     bind_addr: Option<SocketAddr>,
+    connection_limiter: Option<Arc<Semaphore>>,
     /// What this server instance exposes. See [`HttpServerKind`].
     kind: HttpServerKind,
 }
@@ -292,6 +300,21 @@ pub struct HttpOptions {
     /// The address to bind the dedicated HTTP API server, in the same form as
     /// `addr` (e.g. `127.0.0.1:4006`).
     pub api_server_addr: String,
+
+    /// Tuist: error events each service may send per minute to this server's
+    /// Sentry envelope endpoint; more are refused with Sentry's rate-limit
+    /// headers. 0 disables the limit. See http/sentry.rs.
+    pub sentry_events_per_minute: u32,
+
+    /// Tuist: TLS on the HTTP port. `prefer` serves TLS and plaintext on the
+    /// same port, `require` only TLS; see http/tls_listener.rs.
+    pub tls: TlsOption,
+
+    /// Tuist: maximum concurrent HTTP connections accepted on this listener.
+    /// 0 disables the cap. When active connections reach 75% of the cap,
+    /// HTTP/1.x responses carry `Connection: close` so idle keep-alive peers
+    /// release their slots instead of starving probes or other clients.
+    pub max_connections: usize,
 }
 
 impl Default for HttpOptions {
@@ -305,8 +328,36 @@ impl Default for HttpOptions {
             enable_cors: true,
             enable_api_server: false,
             api_server_addr: format!("127.0.0.1:{}", DEFAULT_HTTP_API_ADDR_PORT),
+            sentry_events_per_minute: sentry::DEFAULT_EVENTS_PER_MINUTE,
+            tls: TlsOption::default(),
+            max_connections: 0,
         }
     }
+}
+
+/// One semaphore per listener; `None` when `max_connections` is 0.
+fn connection_limiter(max_connections: usize) -> Option<Arc<Semaphore>> {
+    (max_connections > 0).then(|| Arc::new(Semaphore::new(max_connections)))
+}
+
+#[derive(Clone)]
+struct ConnectionPressure {
+    semaphore: Arc<Semaphore>,
+    shed_threshold: usize,
+}
+
+async fn shed_keepalive_under_pressure(
+    State(pressure): State<ConnectionPressure>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let is_http1 = req.version() < axum::http::Version::HTTP_2;
+    let mut res = next.run(req).await;
+    if is_http1 && pressure.semaphore.available_permits() <= pressure.shed_threshold {
+        res.headers_mut()
+            .insert(http::header::CONNECTION, HeaderValue::from_static("close"));
+    }
+    res
 }
 
 #[derive(Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -415,7 +466,7 @@ impl HttpRecordsOutput {
 
 #[derive(Serialize, Deserialize, Debug, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum GreptimeQueryOutput {
+pub enum PulseQueryOutput {
     AffectedRows(usize),
     Records(HttpRecordsOutput),
 }
@@ -428,7 +479,7 @@ pub enum ResponseFormat {
     Csv(bool, bool),
     Table,
     #[default]
-    GreptimedbV1,
+    PulseV1,
     InfluxdbV1,
     Json,
     Null,
@@ -442,7 +493,7 @@ impl ResponseFormat {
             "csvwithnames" => Some(ResponseFormat::Csv(true, false)),
             "csvwithnamesandtypes" => Some(ResponseFormat::Csv(true, true)),
             "table" => Some(ResponseFormat::Table),
-            "greptimedb_v1" => Some(ResponseFormat::GreptimedbV1),
+            "pulse_v1" => Some(ResponseFormat::PulseV1),
             "influxdb_v1" => Some(ResponseFormat::InfluxdbV1),
             "json" => Some(ResponseFormat::Json),
             "null" => Some(ResponseFormat::Null),
@@ -455,7 +506,7 @@ impl ResponseFormat {
             ResponseFormat::Arrow => "arrow",
             ResponseFormat::Csv(_, _) => "csv",
             ResponseFormat::Table => "table",
-            ResponseFormat::GreptimedbV1 => "greptimedb_v1",
+            ResponseFormat::PulseV1 => "pulse_v1",
             ResponseFormat::InfluxdbV1 => "influxdb_v1",
             ResponseFormat::Json => "json",
             ResponseFormat::Null => "null",
@@ -513,7 +564,7 @@ pub enum HttpResponse {
     Csv(CsvResponse),
     Table(TableResponse),
     Error(ErrorResponse),
-    GreptimedbV1(GreptimedbV1Response),
+    PulseV1(PulseV1Response),
     InfluxdbV1(InfluxdbV1Response),
     Json(JsonResponse),
     Null(NullResponse),
@@ -525,7 +576,7 @@ impl HttpResponse {
             HttpResponse::Arrow(resp) => resp.with_execution_time(execution_time).into(),
             HttpResponse::Csv(resp) => resp.with_execution_time(execution_time).into(),
             HttpResponse::Table(resp) => resp.with_execution_time(execution_time).into(),
-            HttpResponse::GreptimedbV1(resp) => resp.with_execution_time(execution_time).into(),
+            HttpResponse::PulseV1(resp) => resp.with_execution_time(execution_time).into(),
             HttpResponse::InfluxdbV1(resp) => resp.with_execution_time(execution_time).into(),
             HttpResponse::Json(resp) => resp.with_execution_time(execution_time).into(),
             HttpResponse::Null(resp) => resp.with_execution_time(execution_time).into(),
@@ -537,7 +588,7 @@ impl HttpResponse {
         match self {
             HttpResponse::Csv(resp) => resp.with_limit(limit).into(),
             HttpResponse::Table(resp) => resp.with_limit(limit).into(),
-            HttpResponse::GreptimedbV1(resp) => resp.with_limit(limit).into(),
+            HttpResponse::PulseV1(resp) => resp.with_limit(limit).into(),
             HttpResponse::Json(resp) => resp.with_limit(limit).into(),
             _ => self,
         }
@@ -545,18 +596,18 @@ impl HttpResponse {
 }
 
 pub fn process_with_limit(
-    mut outputs: Vec<GreptimeQueryOutput>,
+    mut outputs: Vec<PulseQueryOutput>,
     limit: usize,
-) -> Vec<GreptimeQueryOutput> {
+) -> Vec<PulseQueryOutput> {
     outputs
         .drain(..)
         .map(|data| match data {
-            GreptimeQueryOutput::Records(mut records) => {
+            PulseQueryOutput::Records(mut records) => {
                 if records.rows.len() > limit {
                     records.rows.truncate(limit);
                     records.total_rows = limit;
                 }
-                GreptimeQueryOutput::Records(records)
+                PulseQueryOutput::Records(records)
             }
             _ => data,
         })
@@ -569,7 +620,7 @@ impl IntoResponse for HttpResponse {
             HttpResponse::Arrow(resp) => resp.into_response(),
             HttpResponse::Csv(resp) => resp.into_response(),
             HttpResponse::Table(resp) => resp.into_response(),
-            HttpResponse::GreptimedbV1(resp) => resp.into_response(),
+            HttpResponse::PulseV1(resp) => resp.into_response(),
             HttpResponse::InfluxdbV1(resp) => resp.into_response(),
             HttpResponse::Json(resp) => resp.into_response(),
             HttpResponse::Null(resp) => resp.into_response(),
@@ -602,9 +653,9 @@ impl From<ErrorResponse> for HttpResponse {
     }
 }
 
-impl From<GreptimedbV1Response> for HttpResponse {
-    fn from(value: GreptimedbV1Response) -> Self {
-        HttpResponse::GreptimedbV1(value)
+impl From<PulseV1Response> for HttpResponse {
+    fn from(value: PulseV1Response) -> Self {
+        HttpResponse::PulseV1(value)
     }
 }
 
@@ -632,8 +683,8 @@ pub struct ApiState {
 }
 
 #[derive(Clone)]
-pub struct GreptimeOptionsConfigState {
-    pub greptime_config_options: String,
+pub struct PulseOptionsConfigState {
+    pub pulse_config_options: String,
 }
 
 #[derive(Clone)]
@@ -834,9 +885,36 @@ impl HttpServerBuilder {
         Self { router, ..self }
     }
 
-    pub fn with_greptime_config_options(self, opts: String) -> Self {
-        let config_router = HttpServer::route_config(GreptimeOptionsConfigState {
-            greptime_config_options: opts,
+    /// Tuist: Sentry SDKs report errors, logs, spans and sessions here; see
+    /// http/sentry.rs.
+    pub fn with_sentry_handler(
+        self,
+        handler: OpenTelemetryProtocolHandlerRef,
+        ingest_interceptor: Option<LogIngestInterceptorRef<Error>>,
+    ) -> Self {
+        let state = sentry::SentryState {
+            log_state: LogState {
+                log_handler: handler.clone(),
+                log_validator: None,
+                ingest_interceptor,
+            },
+            otlp_handler: handler,
+            limiter: Arc::new(sentry::EventLimiter::new(
+                self.options.sentry_events_per_minute,
+            )),
+        };
+        Self {
+            router: self.router.nest(
+                &format!("/{HTTP_API_VERSION}/sentry"),
+                HttpServer::route_sentry(state, self.memory_limiter.clone()),
+            ),
+            ..self
+        }
+    }
+
+    pub fn with_pulse_config_options(self, opts: String) -> Self {
+        let config_router = HttpServer::route_config(PulseOptionsConfigState {
+            pulse_config_options: opts,
         });
 
         Self {
@@ -888,6 +966,7 @@ impl HttpServerBuilder {
 
     pub fn build(self) -> HttpServer {
         HttpServer {
+            connection_limiter: connection_limiter(self.options.max_connections),
             options: self.options,
             batching_protocols: self.batching_protocols.clone(),
             logical_batching_protocols: self.logical_batching_protocols.clone(),
@@ -910,7 +989,7 @@ impl HttpServerBuilder {
     /// built-in, plugin and downstream route registered via `with_extra_router()`
     /// is present on both). The API server additionally installs an outer guard
     /// that exposes only the `/v1` and `/dashboard` namespaces, returning `404`
-    /// for everything else. This means downstream projects (e.g. enterprise) do
+    /// for everything else. This means downstream projects do
     /// not need to classify their routes as public/internal: non-`/v1`
     /// operational routes are hidden from the API listener automatically.
     ///
@@ -923,6 +1002,7 @@ impl HttpServerBuilder {
         let api_addr = self.options.api_server_addr.clone();
 
         let internal = HttpServer {
+            connection_limiter: connection_limiter(self.options.max_connections),
             options: self.options,
             batching_protocols: self.batching_protocols.clone(),
             logical_batching_protocols: self.logical_batching_protocols.clone(),
@@ -942,6 +1022,7 @@ impl HttpServerBuilder {
                 ..internal.options.clone()
             };
             Some(HttpServer {
+                connection_limiter: connection_limiter(api_options.max_connections),
                 options: api_options,
                 batching_protocols: self.batching_protocols,
                 logical_batching_protocols: self.logical_batching_protocols,
@@ -1160,6 +1241,19 @@ impl HttpServer {
                 ),
         );
 
+        let router = if let Some(semaphore) = self.connection_limiter.clone() {
+            let pressure = ConnectionPressure {
+                semaphore,
+                shed_threshold: self.options.max_connections / 4,
+            };
+            router.layer(middleware::from_fn_with_state(
+                pressure,
+                shed_keepalive_under_pressure,
+            ))
+        } else {
+            router
+        };
+
         // Seal the API listener last: this is the outermost layer, applied after
         // all middleware, debug routes and any caller/plugin routes, so that only
         // `/v1` and `/dashboard` paths can reach a handler. Excluded paths return
@@ -1368,6 +1462,34 @@ impl HttpServer {
             .with_state(log_state)
     }
 
+    fn route_sentry<S>(
+        state: sentry::SentryState,
+        memory_limiter: ServerMemoryLimiter,
+    ) -> Router<S> {
+        Router::new()
+            .route(
+                "/{service}/api/{project}/envelope/",
+                routing::post(sentry::envelope),
+            )
+            .route(
+                "/{service}/api/{project}/envelope",
+                routing::post(sentry::envelope),
+            )
+            .layer(middleware::from_fn_with_state(
+                memory_limiter,
+                memory_limit::decoded_body_accounting_middleware,
+            ))
+            .layer(ServiceBuilder::new().layer(RequestDecompressionLayer::new()))
+            // Tuist: replaces the server-wide body limit for these routes. The
+            // extractor applies it to the decompressed body.
+            .layer(DefaultBodyLimit::max(sentry::ENVELOPE_LIMIT))
+            .layer(middleware::from_fn_with_state(
+                BatchingProtocol::Logs,
+                set_http_write_batching,
+            ))
+            .with_state(state)
+    }
+
     fn route_pipelines<S>(log_state: LogState, memory_limiter: ServerMemoryLimiter) -> Router<S> {
         Router::new()
             .route("/ingest", routing::post(event::log_ingester))
@@ -1553,7 +1675,7 @@ impl HttpServer {
             })
     }
 
-    fn route_config<S>(state: GreptimeOptionsConfigState) -> Router<S> {
+    fn route_config<S>(state: PulseOptionsConfigState) -> Router<S> {
         Router::new()
             .route("/config", routing::get(handler::config))
             .with_state(state)
@@ -1628,7 +1750,7 @@ impl Server for HttpServer {
 
     async fn start(&mut self, listening: SocketAddr) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        let serve = {
+        let (serve, listening) = {
             let mut shutdown_tx = self.shutdown_tx.lock().await;
             ensure!(
                 shutdown_tx.is_none(),
@@ -1640,46 +1762,71 @@ impl Server for HttpServer {
             let app = self.build(self.make_app())?;
             let listener = tokio::net::TcpListener::bind(listening)
                 .await
-                .context(AddressBindSnafu { addr: listening })?
-                .tap_io(|tcp_stream| {
-                    if let Err(e) = tcp_stream.set_nodelay(true) {
-                        error!(e; "Failed to set TCP_NODELAY on incoming connection");
-                    }
-                });
-            let serve = axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            );
+                .context(AddressBindSnafu { addr: listening })?;
+            let listening = listener.local_addr().context(InternalIoSnafu)?;
+            let make_service = app.into_make_service_with_connect_info::<SocketAddr>();
+            let shutdown = rx.map(drop);
 
             // FIXME(yingwen): Support keepalive.
             // See:
             // - https://github.com/tokio-rs/axum/discussions/2939
             // - https://stackoverflow.com/questions/73069718/how-do-i-keep-alive-tokiotcpstream-in-rust
-            // let server = axum::Server::try_bind(&listening)
-            //     .with_context(|_| AddressBindSnafu { addr: listening })?
-            //     .tcp_nodelay(true)
-            //     // Enable TCP keepalive to close the dangling established connections.
-            //     // It's configured to let the keepalive probes first send after the connection sits
-            //     // idle for 59 minutes, and then send every 10 seconds for 6 times.
-            //     // So the connection will be closed after roughly 1 hour.
-            //     .tcp_keepalive(Some(Duration::from_secs(59 * 60)))
-            //     .tcp_keepalive_interval(Some(Duration::from_secs(10)))
-            //     .tcp_keepalive_retries(Some(6))
-            //     .serve(app.into_make_service());
+
+            let serve = if self.options.tls.mode == TlsMode::Disable {
+                let listener = listener.tap_io(|tcp_stream| {
+                    if let Err(e) = tcp_stream.set_nodelay(true) {
+                        error!(e; "Failed to set TCP_NODELAY on incoming connection");
+                    }
+                });
+                if let Some(semaphore) = self.connection_limiter.clone() {
+                    let listener = bounded_listener::BoundedListener::new(listener, semaphore)
+                        // A no-op tap, for axum's `ConnectInfo<SocketAddr>` impl.
+                        .tap_io(|_| {});
+                    axum::serve(listener, make_service)
+                        .with_graceful_shutdown(shutdown)
+                        .into_future()
+                        .boxed()
+                } else {
+                    axum::serve(listener, make_service)
+                        .with_graceful_shutdown(shutdown)
+                        .into_future()
+                        .boxed()
+                }
+            } else {
+                // Tuist: TLS on the same port; see http/tls_listener.rs.
+                self.options.tls.validate()?;
+                let tls = Arc::new(ReloadableTlsServerConfig::try_new(
+                    self.options.tls.clone(),
+                )?);
+                maybe_watch_server_tls_config(tls.clone())?;
+                let listener = tls_listener::MaybeTlsListener::new(
+                    listener,
+                    tls,
+                    self.options.tls.should_force_tls(),
+                    self.connection_limiter.clone(),
+                )
+                .context(InternalIoSnafu)?
+                // A no-op tap, for axum's `ConnectInfo<SocketAddr>` impl.
+                .tap_io(|_| {});
+                axum::serve(listener, make_service)
+                    .with_graceful_shutdown(shutdown)
+                    .into_future()
+                    .boxed()
+            };
 
             *shutdown_tx = Some(tx);
 
-            serve
+            (serve, listening)
         };
-        let listening = serve.local_addr().context(InternalIoSnafu)?;
-        info!("{} server is bound to {}", self.kind(), listening);
+        info!(
+            "{} server is bound to {} (TLS: {:?})",
+            self.kind(),
+            listening,
+            self.options.tls.mode
+        );
 
         common_runtime::spawn_global(async move {
-            if let Err(e) = serve
-                .with_graceful_shutdown(rx.map(drop))
-                .await
-                .context(InternalIoSnafu)
-            {
+            if let Err(e) = serve.await.context(InternalIoSnafu) {
                 error!(e; "Failed to shutdown http server");
             }
         });
@@ -1720,7 +1867,7 @@ mod test {
     use datatypes::prelude::*;
     use datatypes::schema::{ColumnSchema, Schema};
     use datatypes::vectors::{StringVector, UInt32Vector};
-    use header::constants::GREPTIME_DB_HEADER_TIMEOUT;
+    use header::constants::PULSE_DB_HEADER_TIMEOUT;
     use query::parser::PromQuery;
     use query::query_engine::DescribeResult;
     use session::context::QueryContextRef;
@@ -1805,7 +1952,7 @@ mod test {
         HttpServerBuilder::new(options)
             .with_sql_handler(instance)
             .with_metrics_handler(MetricsHandler)
-            .with_greptime_config_options("dummy = \"value\"".to_string())
+            .with_pulse_config_options("dummy = \"value\"".to_string())
     }
 
     #[tokio::test]
@@ -1955,11 +2102,10 @@ mod test {
 
     #[tokio::test]
     pub async fn test_extra_router_respects_api_surface() {
-        // Downstream routes added through `with_extra_router()` (e.g. enterprise
-        // plugins or the `RouterConfigurator`) are present on the full listener
-        // and on the API listener's router, but the API listener's outer guard
-        // hides every non-`/v1` path automatically. This is what keeps the
-        // feature correct for greptimedb-enterprise with no downstream changes.
+        // Downstream routes added through `with_extra_router()` (e.g. plugins or
+        // the `RouterConfigurator`) are present on the full listener and on the
+        // API listener's router, but the API listener's outer guard hides every
+        // non-`/v1` path automatically.
         let (tx, _rx) = mpsc::channel(100);
         let instance = Arc::new(DummyInstance { _tx: tx });
         let options = HttpOptions {
@@ -2044,7 +2190,7 @@ mod test {
 
         let res = client
             .options("/health")
-            .header("Access-Control-Request-Headers", "x-greptime-auth")
+            .header("Access-Control-Request-Headers", "x-pulse-auth")
             .header("Access-Control-Request-Method", "DELETE")
             .header("Origin", "https://example.com")
             .send()
@@ -2133,7 +2279,43 @@ mod test {
     fn test_http_options_default() {
         let default = HttpOptions::default();
         assert_eq!("127.0.0.1:4000".to_string(), default.addr);
-        assert_eq!(Duration::from_secs(0), default.timeout)
+        assert_eq!(Duration::from_secs(0), default.timeout);
+        assert_eq!(0, default.max_connections);
+    }
+
+    #[tokio::test]
+    async fn test_shed_keepalive_under_pressure() {
+        let (tx, _rx) = mpsc::channel(100);
+        let instance = Arc::new(DummyInstance { _tx: tx });
+        let options = HttpOptions {
+            max_connections: 4,
+            ..HttpOptions::default()
+        };
+        let server = HttpServerBuilder::new(options)
+            .with_sql_handler(instance)
+            .build();
+        let limiter = server
+            .connection_limiter
+            .clone()
+            .expect("limiter must be created when max_connections > 0");
+        let app = server.build(server.make_app()).unwrap();
+        let client = TestClient::new(app).await;
+
+        // Below 75% utilization (4 of 4 permits free): no Connection: close.
+        let res = client.get("/health").send().await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res.headers().get(http::header::CONNECTION).is_none());
+
+        // At 75% utilization (1 of 4 permits free, <= 4/4): HTTP/1.1 gets Connection: close.
+        let _held = limiter.acquire_many_owned(3).await.unwrap();
+        let res = client.get("/health").send().await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()
+                .get(http::header::CONNECTION)
+                .and_then(|v| v.to_str().ok()),
+            Some("close")
+        );
     }
 
     #[tokio::test]
@@ -2186,7 +2368,7 @@ mod test {
         let now = Instant::now();
         let res = client
             .get("/test/timeout")
-            .header(GREPTIME_DB_HEADER_TIMEOUT, "20ms")
+            .header(PULSE_DB_HEADER_TIMEOUT, "20ms")
             .send()
             .await;
         assert_eq!(res.status(), StatusCode::REQUEST_TIMEOUT);
@@ -2197,7 +2379,7 @@ mod test {
             Duration::from_millis(15),
             client
                 .get("/test/timeout")
-                .header(GREPTIME_DB_HEADER_TIMEOUT, "0s")
+                .header(PULSE_DB_HEADER_TIMEOUT, "0s")
                 .send(),
         )
         .await
@@ -2208,7 +2390,7 @@ mod test {
             client
                 .get("/test/timeout")
                 .header(
-                    GREPTIME_DB_HEADER_TIMEOUT,
+                    PULSE_DB_HEADER_TIMEOUT,
                     humantime::format_duration(Duration::default()).to_string(),
                 )
                 .send(),
@@ -2228,10 +2410,10 @@ mod test {
         let recordbatches = RecordBatches::try_new(schema.clone(), vec![]).unwrap();
         let outputs = vec![Ok(Output::new_with_record_batches(recordbatches))];
 
-        let json_resp = GreptimedbV1Response::from_output(outputs).await;
-        if let HttpResponse::GreptimedbV1(json_resp) = json_resp {
+        let json_resp = PulseV1Response::from_output(outputs).await;
+        if let HttpResponse::PulseV1(json_resp) = json_resp {
             let json_output = &json_resp.output[0];
-            if let GreptimeQueryOutput::Records(r) = json_output {
+            if let PulseQueryOutput::Records(r) = json_output {
                 assert_eq!(r.num_rows(), 0);
                 assert_eq!(r.num_cols(), 2);
                 assert_eq!(r.schema.column_schemas[0].name, "numbers");
@@ -2256,14 +2438,14 @@ mod test {
             Arc::new(StringVector::from(vec![
                 None,
                 Some("hello"),
-                Some("greptime"),
+                Some("pulse"),
                 None,
             ])),
         ];
         let recordbatch = RecordBatch::new(schema.clone(), columns).unwrap();
 
         for format in [
-            ResponseFormat::GreptimedbV1,
+            ResponseFormat::PulseV1,
             ResponseFormat::InfluxdbV1,
             ResponseFormat::Csv(true, true),
             ResponseFormat::Table,
@@ -2280,16 +2462,16 @@ mod test {
                     CsvResponse::from_output(outputs, with_names, with_types).await
                 }
                 ResponseFormat::Table => TableResponse::from_output(outputs).await,
-                ResponseFormat::GreptimedbV1 => GreptimedbV1Response::from_output(outputs).await,
+                ResponseFormat::PulseV1 => PulseV1Response::from_output(outputs).await,
                 ResponseFormat::InfluxdbV1 => InfluxdbV1Response::from_output(outputs, None).await,
                 ResponseFormat::Json => JsonResponse::from_output(outputs).await,
                 ResponseFormat::Null => NullResponse::from_output(outputs).await,
             };
 
             match json_resp {
-                HttpResponse::GreptimedbV1(resp) => {
+                HttpResponse::PulseV1(resp) => {
                     let json_output = &resp.output[0];
-                    if let GreptimeQueryOutput::Records(r) = json_output {
+                    if let PulseQueryOutput::Records(r) = json_output {
                         assert_eq!(r.num_rows(), 4);
                         assert_eq!(r.num_cols(), 2);
                         assert_eq!(r.schema.column_schemas[0].name, "numbers");
@@ -2313,7 +2495,7 @@ mod test {
                 }
                 HttpResponse::Csv(resp) => {
                     let output = &resp.output()[0];
-                    if let GreptimeQueryOutput::Records(r) = output {
+                    if let PulseQueryOutput::Records(r) = output {
                         assert_eq!(r.num_rows(), 4);
                         assert_eq!(r.num_cols(), 2);
                         assert_eq!(r.schema.column_schemas[0].name, "numbers");
@@ -2327,7 +2509,7 @@ mod test {
 
                 HttpResponse::Table(resp) => {
                     let output = &resp.output()[0];
-                    if let GreptimeQueryOutput::Records(r) = output {
+                    if let PulseQueryOutput::Records(r) = output {
                         assert_eq!(r.num_rows(), 4);
                         assert_eq!(r.num_cols(), 2);
                         assert_eq!(r.schema.column_schemas[0].name, "numbers");
@@ -2356,7 +2538,7 @@ mod test {
 
                 HttpResponse::Json(resp) => {
                     let output = &resp.output()[0];
-                    if let GreptimeQueryOutput::Records(r) = output {
+                    if let PulseQueryOutput::Records(r) = output {
                         assert_eq!(r.num_rows(), 4);
                         assert_eq!(r.num_cols(), 2);
                         assert_eq!(r.schema.column_schemas[0].name, "numbers");
@@ -2379,7 +2561,7 @@ mod test {
 
     #[test]
     fn test_response_format_misc() {
-        assert_eq!(ResponseFormat::default(), ResponseFormat::GreptimedbV1);
+        assert_eq!(ResponseFormat::default(), ResponseFormat::PulseV1);
         assert_eq!(ResponseFormat::parse("arrow"), Some(ResponseFormat::Arrow));
         assert_eq!(
             ResponseFormat::parse("csv"),
@@ -2395,8 +2577,8 @@ mod test {
         );
         assert_eq!(ResponseFormat::parse("table"), Some(ResponseFormat::Table));
         assert_eq!(
-            ResponseFormat::parse("greptimedb_v1"),
-            Some(ResponseFormat::GreptimedbV1)
+            ResponseFormat::parse("pulse_v1"),
+            Some(ResponseFormat::PulseV1)
         );
         assert_eq!(
             ResponseFormat::parse("influxdb_v1"),
@@ -2415,11 +2597,11 @@ mod test {
         assert_eq!(ResponseFormat::Csv(false, false).as_str(), "csv");
         assert_eq!(ResponseFormat::Csv(true, true).as_str(), "csv");
         assert_eq!(ResponseFormat::Table.as_str(), "table");
-        assert_eq!(ResponseFormat::GreptimedbV1.as_str(), "greptimedb_v1");
+        assert_eq!(ResponseFormat::PulseV1.as_str(), "pulse_v1");
         assert_eq!(ResponseFormat::InfluxdbV1.as_str(), "influxdb_v1");
         assert_eq!(ResponseFormat::Json.as_str(), "json");
         assert_eq!(ResponseFormat::Null.as_str(), "null");
-        assert_eq!(ResponseFormat::default().as_str(), "greptimedb_v1");
+        assert_eq!(ResponseFormat::default().as_str(), "pulse_v1");
     }
 
     #[test]

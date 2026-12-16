@@ -9,9 +9,45 @@ The chart-rendered `Cluster` CR ([`infra/helm/tuist/templates/postgresql-cnpg.ya
 - Web runtime grants are applied automatically by `Tuist.Release.migrate/0` when `TUIST_DATABASE_RUNTIME_ROLE` is set (the Helm chart sets it to `postgresql.cnpg.roles.web.name` for managed CNPG migration jobs). The migration role keeps owning schema changes, and the web role gets DML on application tables plus read-only access to `schema_migrations`.
 - [`tuist-processor-grants.sql`](./tuist-processor-grants.sql) — per-table grants for the `tuist_processor` role. The role itself is created declaratively by CNPG via `managed.roles[]`. **These grants are now applied automatically by `Tuist.Release.migrate/0` (`do_grant_processor_role`) on every migrate for managed CNPG envs**, so this file is a bootstrap/restore fallback for the window before the first migrate runs — keep it in sync with `do_grant_processor_role`. Pass `-v tuist_schema=<schema>` when the chart uses a non-`public` `postgresql.schema`.
 - [`tuist-swift-registry-sync-grants.sql`](./tuist-swift-registry-sync-grants.sql) — `oban_jobs` / `oban_peers` write grants for the `tuist_swift_registry_sync` role used by the Swift registry sync worker. The role itself is created declaratively by CNPG via `managed.roles[]`; this file adds the narrower per-table privileges the worker needs. Pass `-v tuist_schema=<schema>` when the chart uses a non-`public` `postgresql.schema`.
-- [`tuist-ops-ro-grants.sql`](./tuist-ops-ro-grants.sql) — `CONNECT` on the application database for the `tuist_ops_ro` role, plus an explicit `REVOKE` of write privileges on the application schema (defense-in-depth against a future grant-by-default change in Postgres widening `pg_read_all_data`). The role is for ad-hoc operator psql access; the `/ops/db` LiveView uses Tuist.Repo under the web runtime role and enforces read-only at the app layer (see `Tuist.Ops.Database.execute/2`).
-- [`tuist-grafana-ro-grants.sql`](./tuist-grafana-ro-grants.sql) — column-level `SELECT`s for the `tuist_grafana_ro` role, which backs the Grafana "Tuist Product Usage" dashboard and the runner cache volume warm-rate alert rule over the PDC tunnel. The role is created declaratively by CNPG via `managed.roles[]` with **no `inRoles`** — unlike `tuist_ops_ro` it must never inherit `pg_read_all_data`, because its password lives in Grafana Cloud and every table the dashboard reads sits next to a secret in the same row (`users.encrypted_password`, `projects.token`, `accounts.s3_secret_access_key`, `organizations.oauth2_encrypted_client_secret`). **These grants are applied automatically by `Tuist.Release.migrate/0` (`do_grant_grafana_role`) on every migrate for managed CNPG envs**, so this file is a bootstrap/restore fallback for the window before the first migrate runs — keep it in sync with `grafana_role_grant_statements/3` (a test asserts this). Pass `-v tuist_schema=<schema>` when the chart uses a non-`public` `postgresql.schema`.
-- [`pg-stat-statements.sql`](./pg-stat-statements.sql) — `CREATE EXTENSION pg_stat_statements`, enabling the per-query latency metrics (`cnpg_tuist_query_stats_*`) that back the dashboard's query-latency panels. The library is preloaded via the chart (`postgresql.cnpg.sharedPreloadLibraries`); this creates the reading view. **Runs against `postgres`, not `tuist`** (the metrics exporter queries the instance-global view from the maintenance database). Only relevant when `postgresql.cnpg.queryStats.enabled` is set. **Only for clusters bootstrapped before query-stats was enabled** — fresh clusters create the extension automatically via the Cluster CR's `bootstrap.initdb.postInitSQL`, and it persists across restores. (The operator now supports `Database.spec.extensions`, which could reconcile it declaratively on existing clusters instead.)
+- [`tuist-ops-ro-grants.sql`](./tuist-ops-ro-grants.sql) — `CONNECT` on the application database for the `tuist_ops_ro` role, plus an explicit `REVOKE` of write privileges on the application schema. Its column-level `SELECT`s (every column except credentials) are applied by `Tuist.Release.migrate/0` on every migrate; the role is deliberately not in `pg_read_all_data`. On a fresh cluster CNPG creates the role after the first migrate, so it reads nothing until the next migrate. The role is for ad-hoc operator psql access; the `/ops/db` LiveView uses Tuist.Repo under the web runtime role and enforces read-only at the app layer (see `Tuist.Ops.Database.execute/2`).
+- [`tuist-grafana-ro-grants.sql`](./tuist-grafana-ro-grants.sql) — column-level `SELECT`s for the `tuist_grafana_ro` role, which backs the Grafana "Tuist Product Usage" dashboard and the runner cache volume warm-rate alert rule over the PDC tunnel. The role is created declaratively by CNPG via `managed.roles[]` with **no `inRoles`** — unlike `tuist_ops_ro` it must never inherit `pg_read_all_data`, because its password lives in Grafana Cloud and every table the dashboard reads sits next to a secret in the same row (`users.encrypted_password`, `projects.slack_webhook_url`, `accounts.s3_secret_access_key`, `organizations.oauth2_encrypted_client_secret`). **These grants are applied automatically by `Tuist.Release.migrate/0` (`do_grant_grafana_role`) on every migrate for managed CNPG envs**, so this file is a bootstrap/restore fallback for the window before the first migrate runs — keep it in sync with `grafana_role_grant_statements/3` (a test asserts this). Pass `-v tuist_schema=<schema>` when the chart uses a non-`public` `postgresql.schema`.
+
+## Grafana runner incident reads
+
+The Grafana role also has explicit column-level reads on `runner_workflow_jobs`
+(queue/executor timing and job shape), `runner_claims` (current admission slots),
+`runner_concurrency_limits` (account/platform budgets), and `runner_sessions`
+(historical slot intervals). Historical concurrency-limit exclusions must use
+sessions: completed claims are deleted. Limits are current configuration, not
+versioned history; a changed limit cannot reconstruct its previous value.
+Repository/branch metadata, session `execution_identity`, logs, and transition
+outbox payloads are not included.
+
+Roll grant changes out through reviewed changes to `Tuist.Release` and the
+fallback SQL together, then the normal canary → acceptance → production server
+deployment. The managed migration Job sets `TUIST_DATABASE_GRAFANA_ROLE` and
+reconciles grants on every deploy; do not retrieve database credentials or use
+an ad-hoc privileged SQL session to repair Grafana access.
+
+After rollout, verify through the production Grafana Postgres datasource
+`afscyehfnzg8wf`: `current_user` and `session_user` must be `tuist_grafana_ro`,
+`transaction_read_only` must be `on`, and the role must have neither superuser
+privileges nor membership in `pg_read_all_data`. Rerun the blocked incident query:
+
+```sql
+SELECT workflow_job_id, account_id, fleet_name, enqueued_at, executor_claimed_at
+FROM runner_workflow_jobs
+WHERE platform = 'macos' AND enqueued_at > '2026-11-16 10:20:00+00'
+ORDER BY enqueued_at
+LIMIT 60;
+```
+
+Use `has_column_privilege` to verify the lifecycle allowlist and continued denial
+of `runner_sessions.execution_identity` and `runner_workflow_jobs.repository`;
+use `has_table_privilege` to confirm no writes or table-wide `SELECT` were granted.
+Check existing dashboard/cache-alert reads still work. Do not test write denial
+by attempting a production write. Keep this role column-scoped and without
+default grants on future tables or columns.
 
 ## When to run
 
@@ -57,12 +93,6 @@ kubectl cnpg psql -n "$NAMESPACE" "$CLUSTER" -- -d tuist -v "tuist_schema=$TUIST
 
 kubectl cnpg psql -n "$NAMESPACE" "$CLUSTER" -- -d tuist -v "tuist_schema=$TUIST_SCHEMA" -f - \
   < infra/cnpg/tuist-ops-ro-grants.sql
-
-# pg_stat_statements is instance-global and the metrics exporter reads it
-# from the maintenance database, so this one runs against `postgres`, not
-# `tuist`. Only needed where postgresql.cnpg.queryStats.enabled is set.
-kubectl cnpg psql -n "$NAMESPACE" "$CLUSTER" -- -d postgres -f - \
-  < infra/cnpg/pg-stat-statements.sql
 ```
 
 Each file ends with a sanity-check `SELECT … information_schema.role_table_grants …` query that prints the exact privilege set the role holds after the run. A clean run shows write privileges on the Oban tables and read-only privileges on the lookup tables the processors use.
@@ -108,8 +138,12 @@ There is no separate cluster-bootstrap step, so this is safe to flip on an exist
 
 ### Canary rollout backend budget
 
-Canary sets `max_connections: "300"` locally; production and self-hosted defaults
-are unchanged. The two web pods keep direct pools of 30. During one fixed-size
+Canary sets `max_connections: "300"` and production `"400"` by the same budget
+below; self-hosted defaults are unchanged. Production's web tier autoscales to
+7 pods with pools of 15 and rolls with `maxSurge: 2`, so its web share is
+2 × 7 × 15 = 210 and its total 360. On 2026-12-11, at 200, every production
+deploy hit `53300` while terminating pods still held their pools.
+The two canary web pods keep direct pools of 30. During one fixed-size
 rollout, both old pods can retain those pools throughout their 60-second
 termination grace period while both replacements connect: 4 × 30 = 120.
 Kubernetes excludes terminating pods from the surge limit, so neither counting
@@ -276,6 +310,148 @@ spec:
 Apply the manifest, wait for `phase: Cluster in healthy state`, run the
 validation queries, then `kubectl delete cluster` it. Backup state shows in the
 `ObjectStore`/`Cluster` status.
+
+## Operand Debian release and post-quantum TLS
+
+Postgres's TLS key exchange is decided by the server, and PostgreSQL 16 and 17
+can offer only one classical curve (`ssl_ecdh_curve`, which CNPG fixes at its
+default `prime256v1`). So clients that connect straight to the `-rw` Service get
+`secp256r1` even when they offer `X25519MLKEM768`. Only PostgreSQL 18's
+`ssl_groups` takes a list of groups, and the operand needs OpenSSL 3.5 (the
+`-trixie` images) for ML-KEM. The PgBouncer pooler already runs OpenSSL 3.5, so
+its clients negotiate ML-KEM today; its own link to Postgres does not.
+
+That takes two steps per environment, staging first:
+
+1. **Same major, trixie operand.** Set `postgresql.cnpg.image.tag` to the
+   current version's `-standard-trixie` tag in the environment's overlay. CNPG
+   rolls it like a minor update: replicas first, then a switchover. Nothing
+   changes for clients. The clusters are initdb'd with the C collation and the
+   migrations set no other collation, so glibc 2.36 → 2.41 reorders no index
+   and needs no REINDEX. Revert without a deploy:
+   `infra/helm/tuist/scripts/cnpg-operand-switch.sh <context> <namespace>
+   <version>-standard-bookworm` records the tag in the
+   `<release>-server-overrides` ConfigMap, which later deploys render, and
+   patches the Cluster. It rolls back the same way (80–100 seconds on
+   staging, with about 30 seconds of connection errors at the switchover).
+   See the chart README's "Post-quantum key exchange". Check an environment's collations
+   before its step:
+   `select datname, datlocprovider, datcollate from pg_database;` and
+   `select count(*) from pg_attribute where attcollation not in (0, 100, 950, 951);`
+   (100 is `default`, 950 `C`, 951 `POSIX`).
+2. **PostgreSQL 18 with `ssl_groups`**, by a blue/green migration (below).
+   CNPG's in-place major upgrade was rejected: it stops every instance, and
+   once it succeeds the only way back is a restore that loses the writes made
+   on 18.
+
+### PostgreSQL 18 blue/green migration (planned, not implemented)
+
+A second CNPG cluster on `18.x-standard-trixie` (18.7 or later; see below) is
+filled by logical replication from the PG16 cluster. Clients then move to it in
+a short write freeze, and replication in the other direction keeps the PG16
+cluster current for a fast revert. One environment at a time, staging first.
+
+**Preparation (each a normal deploy that changes no behaviour):**
+
+1. **A stable client endpoint.** Clients reach Postgres through
+   `<cluster>-rw` and `<cluster>-pooler-rw`, verify TLS against the
+   `<cluster>-ca` Secret, and check the certificate against the `-rw` name
+   (`tuist.cnpgTLSEnv`). Add chart-owned Services (`<release>-pg-active-rw`
+   and `<release>-pg-active-pooler-rw`) whose selectors pick the active
+   cluster's primary and pooler, and move every client to them. The active
+   cluster comes from the `TUIST_PG_ACTIVE_CLUSTER` key of the
+   `<release>-server-overrides` ConfigMap, read with `lookup` like the
+   operand switch, with the PG16 cluster as the default, so a cutover or
+   revert set at runtime holds through later deploys. The clients are: web,
+   processor, migrations, swift-registry-sync, the xcresult VMs' tailnet
+   proxy, tuist-ops, and Grafana's read-only role over PDC. Cutting over is
+   then a selector change, not a rolling restart of every client.
+2. **One CA and certificate name for both clusters.** Create the PG18
+   cluster with `certificates.serverCASecret` set to the PG16 cluster's CA
+   and `serverAltDNSNames` listing the old `-rw` name, so clients keep their
+   CA mount and `TUIST_DATABASE_SSL_SERVER_NAME`. Each cluster's
+   `externalClusters` entry for the other authenticates the subscription with
+   a dedicated `REPLICATION` role (password from ESO, like the other roles).
+3. **Replica identity.** Logical replication needs a key to apply
+   `UPDATE`/`DELETE`. `git_commit_parents`, `git_commit_listings` and
+   `users_roles` have no primary key but have a unique index each; a
+   migration sets `REPLICA IDENTITY USING INDEX` on them (the index must be
+   non-partial over `NOT NULL` columns; otherwise add primary keys). `oban_peers` is unlogged, so it isn't replicated; Oban rebuilds it
+   as nodes check in.
+4. **The PG18 cluster.** Name it `<release>-pg18` with its own Pooler,
+   `ScheduledBackup` and barman `ObjectStore`. Its barman `serverName` is the
+   new cluster name, so its archive never mixes with PG16's; the PG16 archive
+   and backups stay under the old name for PITR into PG16. Bootstrap it with
+   `bootstrap.initdb.import` (`type: microservice`, `schemaOnly: true`) from
+   the PG16 cluster, which dumps with 18.7's `pg_dump`. Older 18.x dumps fail
+   on 16.16's `pg_attver` column option. Managed roles and their ESO-synced
+   passwords are declared the same way, so every role logs in with its
+   current password. Set `ssl_groups: "X25519MLKEM768:X25519:prime256v1"`
+   from the start.
+5. **Extensions.** `plpgsql`, `citext` and `uuid-ossp` in `tuist`, and
+   `pg_stat_statements` there too through the chart's `Database` resource. All ship in the
+   `-standard` images; the schema import recreates the first three.
+   `pg_stat_statements` resets on the new cluster.
+6. **Replication.** A `Publication` (`allTables`) on PG16 and a
+   `Subscription` on PG18 copy the data, then stream changes. Wait for the
+   initial copy (about the database size at the primary's read throughput;
+   expect tens of minutes for production's 30-40 GiB) and for lag near zero.
+   Then compare row counts per table and run `amcheck` on PG18.
+
+**Freeze for schema changes.** Logical replication doesn't carry DDL, so no
+deploy with a migration may run from step 4 until the revert window closes.
+Check `priv/repo/migrations` before each deploy in that period.
+
+**Cutover (expected write outage: under a minute):**
+
+1. Fence writes on PG16: `ALTER DATABASE tuist SET
+   default_transaction_read_only = on`, then `pg_terminate_backend` the
+   application roles' sessions (`tuist_web`, `tuist_processor`,
+   `tuist_swift_registry_sync`, `tuist_app`). Reconnecting pools come back
+   read-only. Writes fail and Oban retries them; reads keep working.
+   Don't fence with `ALLOW_CONNECTIONS false` or `NOLOGIN`: the first also
+   blocks the subscription's walsender, and CNPG reconciles managed roles
+   back to `LOGIN`.
+2. Wait until the subscription has confirmed PG16's
+   `pg_current_wal_lsn()` from after the fence (`pg_stat_subscription`).
+3. Sync sequences: `kubectl cnpg subscription sync-sequences <pg18 cluster>
+   --subscription=<name>`. There are 69 sequences (68 serial or identity
+   columns). Logical replication never copies them, so skipping this step
+   causes duplicate-key errors on the first insert.
+4. Large objects aren't replicated either. Staging has none
+   (`select count(*) from pg_largeobject_metadata`). Check that it is 0 in
+   each environment before its cutover; if it isn't, copy them with
+   `pg_dump --large-objects` during the fence.
+5. Disable the subscription on PG18. Create a `Publication` on PG18 and a
+   `Subscription` on PG16 with `copy_data = false`, which keeps PG16 current
+   from this point for the revert.
+6. Set `TUIST_PG_ACTIVE_CLUSTER` to the PG18 cluster and patch the
+   `pg-active` Services' selectors to it with `kubectl` (no deploy). Pools
+   reconnect and write.
+7. Take a PG18 base backup right away, then compare row counts on both
+   sides.
+
+**Revert window.** While the reverse subscription runs, a revert is the same
+cutover backwards: fence PG18, wait for PG16 to catch up, sync sequences into
+PG16, lift the PG16 fence (`ALTER DATABASE tuist RESET
+default_transaction_read_only`), and set the key and the selectors back. It
+needs no deploy, and a deploy during the window keeps the selectors where the
+key points. Keep it open
+for 7 days, then drop the reverse subscription and the PG16 cluster. The
+publisher's replication slot retains WAL whenever the subscriber falls
+behind, so set `max_slot_wal_keep_size` on both clusters and alert on slot
+lag. A slot that hits the limit is invalidated, and the revert then becomes
+a restore.
+
+**Cost.**
+- Two clusters for the revert window: production doubles its Postgres
+  footprint (3 instances × 16 GiB memory limit, plus storage) for about two
+  weeks of migration and window.
+- The initial copy loads the PG16 primary. Run it off-peak.
+- No migrations during the freeze.
+- Chart work: the alias Services, the second Cluster/Pooler/backup set,
+  Publication and Subscription CRs, and the shared-CA wiring.
+- A staging rehearsal that also exercises the revert.
 
 ## Operator version & upgrade path
 

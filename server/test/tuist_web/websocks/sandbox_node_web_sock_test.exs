@@ -231,6 +231,147 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
     assert pid == replacement.pid
   end
 
+  defp macos_socket(node_name, control_uid) do
+    identity = %{platform: "darwin", generation: "node-uid", control_uid: control_uid}
+    {:ok, state} = SandboxNodeWebSock.init(%{node_name: node_name, identity: identity})
+    darwin = %{"platform" => "darwin", "generation" => "node-uid", "control_uid" => control_uid}
+    {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name, darwin)), state)
+    state
+  end
+
+  # Runs a node connection in another process until it is told to stop.
+  defp replacement_socket(node_name, control_uid) do
+    test_pid = self()
+
+    {:ok, pid} =
+      Task.start(fn ->
+        macos_socket(node_name, control_uid)
+        send(test_pid, :replaced)
+
+        receive do
+          :stop -> :ok
+        end
+      end)
+
+    assert_receive :replaced
+    pid
+  end
+
+  defp running_command(node_name, state) do
+    running = Task.async(fn -> Nodes.call(node_name, "exec", %{sandbox_id: "s1", cmd: ["sleep", "3"]}, []) end)
+    assert_receive {:sandbox_command, ref, "exec", args, from}
+    assert {:push, _frame, state} = SandboxNodeWebSock.handle_info({:sandbox_command, ref, "exec", args, from}, state)
+    {running, state}
+  end
+
+  # A macOS host hands its connection over to a new control Pod's: the new
+  # one connects while the old one still runs a command.
+  test "a control Pod handover answers the old connection's commands before it closes", %{node_name: node_name} do
+    {running, state} = running_command(node_name, macos_socket(node_name, "old-control"))
+    replacement = replacement_socket(node_name, "new-control")
+
+    assert_receive {:sandbox_node_superseded, "new-control"} = superseded
+    assert {:ok, state} = SandboxNodeWebSock.handle_info(superseded, state)
+    assert eventually(fn -> match?({:ok, ^replacement, _info}, Nodes.lookup(node_name)) end)
+
+    result = %{"type" => "result", "id" => "c1", "ok" => true, "data" => %{"exit_code" => 0}}
+    assert {:stop, :normal, {1000, "superseded"}, state} = SandboxNodeWebSock.handle_in(text(result), state)
+
+    assert {:ok, %{"exit_code" => 0}} = Task.await(running)
+    assert :ok = SandboxNodeWebSock.terminate(:normal, state)
+    assert {:ok, ^replacement, _info} = Nodes.lookup(node_name)
+    send(replacement, :stop)
+  end
+
+  # The same control Pod connects again after its connection dropped, so the
+  # old one will never answer.
+  test "a reconnect of the same connection fails its pending commands at once", %{node_name: node_name} do
+    {running, state} = running_command(node_name, macos_socket(node_name, "control"))
+    replacement = replacement_socket(node_name, "control")
+
+    assert_receive {:sandbox_node_superseded, "control"} = superseded
+    assert {:stop, :normal, {1000, "superseded"}, state} = SandboxNodeWebSock.handle_info(superseded, state)
+    assert :ok = SandboxNodeWebSock.terminate(:normal, state)
+    assert {:error, :node_disconnected} = Task.await(running)
+    send(replacement, :stop)
+  end
+
+  # A Linux node on a draining server moves to another connection while an
+  # archive still runs: the old socket exits once the new connection's
+  # socket takes the command, and the result reaches the original caller
+  # whether it arrives after the handover or just before it.
+  for result_first? <- [false, true] do
+    test "a draining server hands a node's running commands to its new connection (result first: #{result_first?})",
+         %{node_name: node_name} do
+      test_pid = self()
+
+      old =
+        Task.async(fn ->
+          {:ok, state} = SandboxNodeWebSock.init(%{node_name: node_name})
+          {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name, %{"handover" => true})), state)
+          send(test_pid, :tracked)
+
+          assert_receive {:sandbox_command, _ref, "archive", _args, _from} = command, 1_000
+          {:push, {:text, command}, state} = SandboxNodeWebSock.handle_info(command, state)
+          send(test_pid, {:command_id, JSON.decode!(command)["id"]})
+
+          stub(Tuist.Draining, :draining?, fn -> true end)
+          {:push, {:text, reconnect}, state} = SandboxNodeWebSock.handle_info(:drain_check, state)
+          send(test_pid, {:reconnect, JSON.decode!(reconnect)})
+
+          assert_receive :sandbox_node_superseded, 1_000
+          {:ok, state} = SandboxNodeWebSock.handle_info(:sandbox_node_superseded, state)
+          assert_receive {:sandbox_node_adopted, _answered, _waiting, _pid} = adopted, 1_000
+          {:stop, :normal, {1000, "handed over"}, state} = SandboxNodeWebSock.handle_info(adopted, state)
+          :ok = SandboxNodeWebSock.terminate(:normal, state)
+          state.pending
+        end)
+
+      assert_receive :tracked, 1_000
+      assert eventually(fn -> match?({:ok, pid, _info} when pid == old.pid, Nodes.lookup(node_name)) end)
+      running = Task.async(fn -> Nodes.call(node_name, "archive", %{sandbox_id: "s1"}, []) end)
+      assert_receive {:command_id, id}, 1_000
+      assert_receive {:reconnect, %{"type" => "reconnect"}}, 1_000
+      result = %{"type" => "result", "id" => id, "ok" => true, "data" => %{"bytes" => 42}}
+
+      replacement =
+        Task.async(fn ->
+          {:ok, new} = SandboxNodeWebSock.init(%{node_name: node_name})
+          {:ok, new} = SandboxNodeWebSock.handle_in(text(hello(node_name, %{"handover" => true})), new)
+          new = if unquote(result_first?), do: elem(SandboxNodeWebSock.handle_in(text(result), new), 1), else: new
+
+          assert_receive {:sandbox_node_adopt, _old, _offered} = adopt, 1_000
+          {:ok, new} = SandboxNodeWebSock.handle_info(adopt, new)
+          assert_receive :old_socket_exited, 1_000
+          {:ok, new} = if unquote(result_first?), do: {:ok, new}, else: SandboxNodeWebSock.handle_in(text(result), new)
+          new
+        end)
+
+      # The old socket hands over everything and exits before the new one
+      # answers.
+      assert Task.await(old) == %{}
+      send(replacement.pid, :old_socket_exited)
+
+      assert %{pending: pending, unclaimed: unclaimed} = Task.await(replacement)
+      assert pending == %{} and unclaimed == %{}
+      assert {:ok, %{"bytes" => 42}} = Task.await(running)
+    end
+  end
+
+  test "a draining server lets a node that cannot reconnect fail its commands as before", %{
+    node_name: node_name,
+    state: state
+  } do
+    stub(Tuist.Draining, :draining?, fn -> true end)
+    {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name)), state)
+    refute state.handover?
+
+    {running, state} = running_command(node_name, state)
+    assert {:stop, :normal, _close, state} = SandboxNodeWebSock.handle_info(:sandbox_node_superseded, state)
+    assert :ok = SandboxNodeWebSock.terminate(:normal, state)
+    assert {:error, :node_disconnected} = Task.await(running)
+  end
+
   test "events and reports are handed to the context", %{node_name: node_name, state: state} do
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name)), state)
     test_pid = self()
@@ -284,7 +425,9 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
     elastic = %{
       "pod_name" => "sandboxd-abc",
       "memory_floor_bytes" => 8_589_934_592,
-      "memory_ceiling_bytes" => 34_359_738_368
+      "memory_ceiling_bytes" => 34_359_738_368,
+      "cpu_floor_milli" => 250,
+      "cpu_ceiling_milli" => 8000
     }
 
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name, %{"elastic" => elastic})), state)
@@ -295,7 +438,9 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
                elastic: %{
                  pod_name: "sandboxd-abc",
                  memory_floor_bytes: 8_589_934_592,
-                 memory_ceiling_bytes: 34_359_738_368
+                 memory_ceiling_bytes: 34_359_738_368,
+                 cpu_floor_milli: 250,
+                 cpu_ceiling_milli: 8000
                }
              } = node
            ] = Enum.filter(Nodes.connected_nodes(), &(&1.name == node_name))
@@ -331,11 +476,16 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
   end
 
   test "a hello's direct exec endpoint reaches the node's presence", %{node_name: node_name, state: state} do
-    hello = hello(node_name, %{"direct_exec_endpoint" => "http://10.0.0.1:7071"})
+    hello =
+      hello(node_name, %{"direct_exec_endpoint" => "http://10.0.0.1:7071", "port_relay_endpoint" => "10.0.0.1:7072"})
+
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello), state)
 
     assert eventually(fn ->
-             match?({:ok, _pid, %{direct_exec_endpoint: "http://10.0.0.1:7071"}}, Nodes.lookup(node_name))
+             match?(
+               {:ok, _pid, %{direct_exec_endpoint: "http://10.0.0.1:7071", port_relay_endpoint: "10.0.0.1:7072"}},
+               Nodes.lookup(node_name)
+             )
            end)
 
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name, %{"direct_exec_endpoint" => "file:///etc"})), state)

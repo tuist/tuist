@@ -8,152 +8,95 @@
 # Business continuity and disaster recovery plan
 
 - **Policy owner:** Pedro Piñera Buendía
-- **Policy owner:** Effective Date: Oct 16, 2024
+- **Effective date:** Oct 16, 2024
 
 ## Purpose
 
-The purpose of this business continuity plan is to prepare Tuist GmbH in the event of service outages caused by factors
-beyond our control (e.g., natural disasters, man-made events), and to restore services to the widest extent possible in a
-minimum time frame.
+The purpose of this plan is to prepare Tuist GmbH for service outages caused by factors beyond our control (e.g., provider failures, natural disasters, man-made events), and to restore services to the widest extent possible in a minimum time frame.
 
 ## Scope
 
-All Tuist GmbH IT systems that are business critical. This policy applies to all employees of Tuist GmbH and to all relevant
-external parties, including but not limited to Tuist GmbH consultants and contractors.
-
-In the event of a loss of availability of a hosting service provider, the CTO will confer with the CTO to determine an
-appropriate response strategy.
+All Tuist GmbH systems that are business critical. This plan applies to all employees of Tuist GmbH and to relevant external parties, including consultants and contractors.
 
 ## General requirements
 
-In the event of a major disruption to production services and a disaster affecting the availability and/or security of the Tuist
-GmbH office, senior managers and executive staff shall determine mitigation actions.
+Tuist is a remote company without an office, so there is no site whose loss stops the company: people keep working from wherever they are. Business continuity is therefore about the services we run and the providers we depend on.
 
-A disaster recovery test, including a test of backup restoration processes, shall be performed on an annual basis.
+When a disaster affects production, the CTO decides on mitigation, and the CEO decides on anything that needs a business decision, such as taking the platform offline.
 
-## Alternate work facilities
-
-If the Tuist GmbH office becomes unavailable due to a disaster, all staff shall work remotely from their homes or any safe
-location.
+A disaster recovery test, including a restore from backup, shall be performed at least annually and recorded in Atlas.
 
 ## Communications and escalation
 
-Executive staff and senior managers should be notified of any disaster affecting Tuist GmbH facilities or operations.
+- Incidents are opened and paged through Grafana IRM, and coordinated in Slack.
+- Customers are informed through [the status page](https://status.tuist.dev) and, where needed, by email.
+- If Slack or Google Workspace is unavailable, the team coordinates by phone or a messenger agreed in advance.
+- Every major incident gets a postmortem in Atlas.
 
-Communications shall take place over approved channels such as email and [the status page](https://status.tuist.io).
-
-Key communication contacts are maintained in [this list](/security/human-and-incident-management/incident-response-management).
+Reporting and the incident process are described in [Incident response management](/security/human-and-incident-management/incident-response-management).
 
 ## Roles and responsibilities
 
-| Role                 | Responsibility                                                                                                                                                                                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| IT Manager           | The IT Manager shall lead BC/DR efforts to mitigate losses and recover the corporate network and information systems.                                                                                                                                                    |
-| Departmental Heads   | Each department head shall be responsible for communications with their departmental staff and any actions needed to maintain continuity of their business functions. Departmental heads shall communicate regularly with executive staff and the IT Manager.            |
-| Managers             | Managers shall be responsible for communicating with their direct reports and providing any needed assistance for staff to continue working from alternative locations.                                                                                                  |
-| VP of Global Support | The VP of Global Support, in conjunction with the CEO and CFO shall be responsible for any external and client communications regarding any disaster or business continuity actions that are relevant to customers and third parties.                                    |
-| VP of Engineering    | The VP of Engineering, in conjunction with the VP of Global Support, shall be responsible for leading efforts to maintain continuity of Tuist GmbH services to customers during a disaster.                                                                              |
-| Chief HR Officer     | The CHRO shall be responsible for internal communications to employees as well as any action needed to maintain physical health and safety of the workforce. The CHRO shall work with the IT Manager to ensure continuity of physical security at the Tuist GmbH office. |
+| Role | Responsibility |
+| --- | --- |
+| Chief Technology Officer (CTO) | Leads recovery of infrastructure and services, decides on technical mitigation, and runs the annual disaster recovery test. |
+| Chief Executive Officer (CEO) | Communicates with customers, partners, and authorities, and with the team about anything beyond the technical response. Makes business decisions during a disaster. |
+| Engineers | Respond to pages through Grafana IRM, carry out recovery procedures, and keep the status page current. |
 
 ## Continuity of critical services
 
-Procedures for maintaining continuity of critical services in a disaster can be found in Appendix A.
+Procedures by scenario are in Appendix A. Recovery Time Objectives (RTO) and Recovery Point Objectives (RPO) are in Appendix B.
 
-Recovery Time Objectives (RTO) and Recovery Point Objects (RPO) can be found in Appendix B.
+Our main protections are:
 
-Strategy for maintaining continuity of services can be seen in the following table:
+- PostgreSQL runs on CloudNativePG with replicas and backups to Tigris; ClickHouse is replicated and backed up to Tigris; the management cluster's etcd is snapshotted to Tigris hourly.
+- Clusters, platform components, and applications are defined as code in the repository, so they can be recreated from Git and 1Password.
+- macOS runner jobs fall back from the owned racks at NTT Berlin to rented hosts when the racks are unavailable.
 
 ## Plan activation
 
-This BC/DR shall be automatically activated in the event of the loss or unavailability of the Tuist GmbH office, or a natural
-disaster (i.e., severe weather, regional power outage, earthquake) affecting the larger Berlin, Germany region.
+This plan is activated when a disaster makes a critical service unavailable beyond what normal incident response can handle, such as the loss of a provider region, a cluster, or a primary database.
 
 ## Version history
 
-The version history of this document can be found in Tuist's [handbook](https://github.com/tuist/handbook) repository.
+The version history of this document can be found in Tuist's [repository](https://github.com/tuist/tuist/commits/main/handbook).
 
 ## Appendix A - Business continuity procedures by scenario
 
-**Business Continuity Scenarios**
+### Hetzner region or cluster unavailable
 
-### HQ Offline (power and/or network)
+1. Page through Grafana IRM and post on the status page.
+2. If the cluster cannot be recovered in place, recreate it from the cluster definitions in the repository.
+3. Restore PostgreSQL and ClickHouse from their Tigris backups and redeploy the applications.
 
-- CRM, Telephony, Video Conferencing/Screen Share & Corp Email unaffected
-- SUPPORT unaffected
-- HQ Staff offline (30-60 minutes)
-- Remote Staff unaffected (EU)
+### Tigris unavailable
 
-#### Procedure:
+1. Post on the status page. Customer artifacts and backups are unavailable until Tigris recovers.
+2. Pause any job that would delete or rewrite data until it does.
 
-1. HQ Staff relocate to home offices (30-60 minutes)
-2. Verify Telephony, CRM, & Email Connectivity at home offices (10 minutes)
-3. Remotely resume normal operations
+### NTT Berlin rack unavailable
 
-### Colo Offline (power and/or network)
+1. Jobs routed to the rack move to rented macOS hosts automatically.
+2. Fix the rack remotely through its out-of-band management, or on site.
 
-- CRM, Telephony, Video Conferencing/Screen Share & Corp Email unaffected
-- SUPPORT Offline
-- Production Database offline (redundant)
-- HQ Staff unaffected
-- Remote Staff unaffected (EU)
+### SaaS tools down
 
-#### Procedure:
-
-1. Notify Customer Base that proactive monitoring is offline
-2. Normal operations continue
-
-### Disaster Event at HQ
-
-- CRM, Telephony, Video Conferencing/Screen Share & Corp Email unaffected
-- SUPPORT offline
-- HQ Staff offline (variable impact)
-- Remote Staff unaffected (EU)
-
-#### Procedure:
-
-1. Activate Remote Staff (EU)
-2. Notify Customer Base of impaired functions & potential delays
-3. Commandeer Field Resources for Critical Response (SE Teams)
-
-### SaaS Tools Down
-
-- CRM, Telephony, Video Conferencing/Screen Share, or Corp Email Affected
-- SUPPORT partially affected (no new cases, manual triage required)
-- HQ Staff unaffected
-- Remote Staff unaffected (EU)
-
-#### Procedure:
-
-##### Telephony Down
-
-1. Notify Customer Base to use Support Portal or Email
-2. Support Staff use Mobile Phones and/or Land Lines as needed
-
-##### Email Down (Gmail/Corp Email)
-
-1. Support Staff manually manage 'case' related communications
-2. Support Staff use alternate email accounts as needed (Hotmail)
-
-##### CRM Down
-
-1. Notify Customer Base that CRM is down
-2. Activate 'Spreadsheet' Case Tracking (Google Sheets)
-3. Leverage 'Production' Database for Entitlements, Case History, Configuration data.
-
-##### Video Conferencing/ScreenShare Down (Zoom)
-
-1. Support Staff utilize alternate service as needed
+- **Slack:** coordinate by the fallback agreed in advance.
+- **Google Workspace:** existing sessions keep working; new logins to SSO-backed systems wait for recovery. Break-glass credentials are in 1Password.
+- **GitHub:** deploys pause; urgent fixes wait or are applied with break-glass access by the CTO.
+- **1Password:** running services keep their synchronized secrets; rotation waits for recovery.
 
 ## Appendix B - RTOs/RPOs
 
-| Rank | Asset | Affected Assets | Business Impact | Users | Owners | Recovery Time Objective (RTO) | Recovery Point Objective (RPO) | Comments / Gaps |
-| ---- | ------------ | ----------- | ----  | ----- | ----------- | ----------------------------- | ------------------------------ | --------------- |
-| 1 | Kubernetes clusters | Network | Core services | All | Engineering | 1 hour  |  | The recovery might depend on the vendor. |
-| 2 | Tigris Storage | Network | Core services | All | Engineering | 1 hour | | The recovery might depend on the vendor. |
-| 3 | PostgreSQL database | Network | Core services | All | Engineering | 1 hour | | The recovery might depend on the vendor. |
-| 4 | GitHub | Network | Inability to deploy critical fixes to our production infrastructure | All | Engineering | 30 min | | The recovery might depend on the vendor. |
-| 5 | Slack | Network | Inability to communicate with the team | All | Engineering | 30 min | | The recovery might depend on the vendor. |
-| 6 | Google Workspace | Network | Inability to perform administrative tasks | All | Engineering | 30 min | | The recovery might depend on the vendor. |
-| 7 | Company laptops | Hardware | Inability to work | All | IT Ops | 1 hour | | The recovery might depend on the vendor. |
-| 8 | Corporate office | Site | Inability to work | All | IT Ops | 1 hour | | The recovery might depend on the vendor. |
-| 9 | Corporate network | Network | Inability to work | All | IT Ops | 1 hour | | The recovery might depend on the vendor. |
+| Rank | Asset | Business Impact | Owner | Recovery Time Objective (RTO) | Recovery Point Objective (RPO) | Comments / Gaps |
+| ---- | ----- | --------------- | ----- | ----------------------------- | ------------------------------ | --------------- |
+| 1 | Kubernetes clusters | Core services | CTO | 1 hour | | The recovery might depend on the vendor. |
+| 2 | PostgreSQL (CloudNativePG) | Core services | CTO | 1 hour | | |
+| 3 | Tigris storage | Core services | CTO | 1 hour | | The recovery depends on the vendor. |
+| 4 | ClickHouse | Analytics | CTO | 4 hours | | |
+| 5 | GitHub | Inability to deploy fixes | CTO | 30 min | | The recovery depends on the vendor. |
+| 6 | 1Password | Inability to rotate or add secrets | CTO | 30 min | | The recovery depends on the vendor. |
+| 7 | Google Workspace | Inability to sign in to SSO-backed systems | CTO | 30 min | | The recovery depends on the vendor. |
+| 8 | Slack | Inability to communicate with the team | CTO | 30 min | | The recovery depends on the vendor. |
+| 9 | Owned racks at NTT Berlin | Rack-routed runner jobs move to rented hosts | CTO | 1 hour | | |
+| 10 | Laptops | One person unable to work | The person | 1 business day | | |

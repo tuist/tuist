@@ -14,12 +14,10 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     collected evidence for its target (no `.coverageAttribution` trait, or
     the test didn't run there).
   - `collection_off`: no ancestor run collected evidence at all.
-  - `not_linked`: ancestor runs collected evidence, but no test-level
-    evidence (`test` or `suite` scopes) for the test's target: the target
-    doesn't link TestCoverageAttribution. Its `target` scope doesn't count,
-    since the client reads every target's from Xcode's raw profiles. A target
-    whose evidence only expired reads as this too when other evidence is
-    live.
+  - `not_linked`: ancestor runs collected evidence, but none of the test's
+    target's tests recorded evidence of its own there
+    (`test_case_runs.coverage_evidence`): the target doesn't link
+    TestCoverageAttribution.
   - `test_failed`: the test failed in the run its evidence comes from.
   - `evidence_without_lines`: the evidence names files but not the lines.
   - `executed_file_changed`: a file the test executed changed since.
@@ -34,18 +32,20 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     listing, or no ancestor measured the schemes).
   - `unbuilt_file_uncarried`: a file no run at the commit compiled is
     unchanged, but tests whose coverage wasn't carried covered some of it.
-  - `evidence_expired`: ancestor runs collected evidence, but all of it is
-    past the coverage file retention
-    (`Tuist.Environment.coverage_retention_days/1`).
+  - `evidence_expired`: ancestor runs collected evidence, but no baseline
+    that hasn't expired holds any of them
+    (`Tuist.TestImpactAnalysis.Baseline`).
   - `overlapped`: an ancestor run recorded the test only as overlapping
     another test of its process (Swift Testing running in parallel), so
     nothing could be attributed to it.
-  - `dirty_run_excluded`: a scheme's coverage only came from CI runs on a
-    dirty checkout, which measured code that is not the commit's and never
-    count.
-  - `target_without_history`: selective testing skipped a test target that
-    no run was recorded under with its hash and the commit's baseline did
-    not execute, so which tests it holds is unknown.
+  - `dirty_run_excluded`: no longer recorded. It meant a scheme's coverage
+    only came from runs on a checkout with uncommitted changes, which didn't
+    count then; they count like any other run now. Kept for the figures
+    published before.
+  - `target_without_history`: selective testing skipped a test target the
+    commit's baseline did not execute, so which tests it holds is unknown. A target a passed
+    baseline run built under the same hash without recording a test holds
+    none, and isn't one.
   - `caller_selected_tests`: every run of a scheme executed only the tests
     its caller selected (`-only-testing`), so what the rest would have
     covered is unknown.
@@ -53,8 +53,10 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     coverage counters (a binary cache), and none of them ran every test from
     sources (`Tuist.Tests.Coverage.Instrumentation`).
   - `test_list_changed`: a skipped test target's test files changed since
-    the commit's baseline, and no run was recorded under its hash, so which
-    tests it holds now is unknown.
+    the commit's baseline, so which tests it holds now is unknown.
+  - `run_data_unavailable`: some of a run's data never reached every
+    database replica in time (`Tuist.Tests.Coverage.RunInputs`), so the
+    commit was folded without it.
   """
   import Bitwise
 
@@ -77,10 +79,43 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     :target_without_history,
     :caller_selected_tests,
     :uninstrumented_code,
-    :test_list_changed
+    :test_list_changed,
+    :run_data_unavailable
   ]
 
+  # What a reader can act on, in the order a commit's page lists them: each
+  # group shares one explanation and one fix.
+  @groups [
+    uninstrumented: [:uninstrumented_code],
+    caller_selected: [:caller_selected_tests],
+    no_evidence: [:collection_off, :not_linked, :no_evidence, :overlapped],
+    evidence_without_lines: [:evidence_without_lines],
+    evidence_expired: [:evidence_expired],
+    changed: [:executed_file_changed],
+    unidentified_tests: [:tracked_file_changed, :test_list_changed, :target_without_history],
+    unbuilt_files: [:unbuilt_file_changed, :unbuilt_file_uncarried],
+    no_history: [:no_ancestor, :listing_missing, :unbuilt_file_unknown],
+    test_failed: [:test_failed],
+    run_data: [:run_data_unavailable],
+    dirty: [:dirty_run_excluded]
+  ]
+
+  # A reason appended above must join a group, or the page would never say it.
+  if Enum.sort(Enum.flat_map(@groups, &elem(&1, 1))) != Enum.sort(@reasons),
+    do: raise(CompileError, description: "every gap reason must belong to exactly one group")
+
   @bits @reasons |> Enum.with_index() |> Map.new(fn {reason, index} -> {reason, 1 <<< index} end)
+
+  @doc """
+  The reasons grouped by what a reader can do about them, as
+  `[{group, reasons}]` in the order a commit's page lists them, only the
+  groups that occur.
+  """
+  def groups(reasons) do
+    for {group, members} <- @groups, present = Enum.filter(members, &(&1 in reasons)), present != [] do
+      {group, present}
+    end
+  end
 
   @doc "Every reason, in bit order."
   def all, do: @reasons

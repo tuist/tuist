@@ -2,10 +2,15 @@ import ArgumentParser
 import FileSystem
 import FileSystemTesting
 import Foundation
+import Path
+import TestCoverageAttribution
 import Testing
+import TuistEnvironment
+import TuistEnvironmentTesting
 import TuistProcess
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoTests {
     @Test func helpRecommendsNativeCargoTests() {
         let help = CargoCommand.helpMessage().split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -109,7 +114,37 @@ struct CargoTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct CargoReportingTests {
+    /// A CI system Tuist doesn't detect that checks out a bare commit: `CI` makes the run a CI run, as `tuist test`
+    /// reports it, without naming a provider an older server would refuse, and git's `HEAD` is not a branch.
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func reportsUndetectedCIWithoutAProviderAndADetachedCheckoutWithoutABranch() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let mockEnvironment = try #require(Environment.mocked)
+        func metadata(_ environment: [String: String], branch: String) async -> [String: Any] {
+            mockEnvironment.variables = environment
+            return await CargoReporting(
+                process: CargoProcess(runner: GitRevisionRunner(branch: branch)), directory: directory,
+                environment: environment, handle: "example/project", serverURL: URL(string: "https://example.com")!
+            ).metadata()
+        }
+        let machine = ["FLY_APP_NAME": "runner", "FLY_MACHINE_ID": "3d8d9e1c", "FLY_REGION": "iad"]
+
+        let detached = await metadata(machine.merging(["CI": "true"]) { $1 }, branch: "HEAD")
+        #expect(detached["is_ci"] as? Bool == true)
+        #expect(detached["ci_provider"] == nil)
+        #expect(detached["git_commit_sha"] as? String == "0123abcd")
+        #expect(detached["git_branch"] == nil)
+
+        let named = await metadata(machine.merging(["CI": "1", "TUIST_GIT_BRANCH": "main"]) { $1 }, branch: "HEAD")
+        #expect(named["git_branch"] as? String == "main")
+
+        let local = await metadata(machine, branch: "feature/widgets")
+        #expect(local["is_ci"] as? Bool == false)
+        #expect(local["git_branch"] as? String == "feature/widgets")
+    }
+
     @Test(.inTemporaryDirectory) func omitsNewMetadataUntilClusterWideSupportIsAdvertised() throws {
         let directory = try #require(FileSystem.temporaryTestDirectory)
         let reporting = CargoReporting(
@@ -123,6 +158,49 @@ struct CargoReportingTests {
         let values = try #require(metadata["values"] as? [String: String])
         #expect(values["tuist.os.type"] == "explicit")
         #expect(values["tuist.cpu.available_processors"] != nil)
+    }
+
+    @Test(.inTemporaryDirectory) func aDetachedBuildReportAppliesTheServersMetadataLimitWhenSent() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let reporting = CargoReporting(
+            process: CargoProcess(runner: RustupProbeRunner()), directory: directory,
+            environment: ["TUIST_BUILD_TAGS": "ci, nightly", "TUIST_BUILD_VALUE_TUIST.OS.TYPE": "explicit"],
+            handle: "example/project", serverURL: URL(string: "https://example.com")!
+        )
+        // As the detached sender reads it: the report file is JSON.
+        func written() throws -> [String: Any] {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": "build", CargoReporting.pendingMetadataKey: reporting.pendingMetadata(),
+            ])
+            return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        var supported = try written()
+        #expect(await CargoReporting.resolveMetadata(&supported) { 64 } == false)
+        #expect(supported[CargoReporting.pendingMetadataKey] == nil)
+        let metadata = try #require(supported["custom_metadata"] as? [String: Any])
+        #expect(metadata["tags"] as? [String] == ["ci", "nightly"])
+        #expect((metadata["values"] as? [String: String])?["tuist.os.type"] == "explicit")
+
+        var unsupported = try written()
+        // A server without custom metadata support drops it without its being invalid.
+        #expect(await CargoReporting.resolveMetadata(&unsupported) { 20 } == false)
+        #expect(unsupported[CargoReporting.pendingMetadataKey] == nil)
+        #expect(unsupported["custom_metadata"] == nil)
+        #expect(unsupported["id"] as? String == "build")
+
+        // 40 values fit the largest limit, so only the server's own limit of 30 makes them invalid.
+        let forty = Dictionary(uniqueKeysWithValues: (1 ... 40).map { ("TUIST_BUILD_VALUE_KEY\($0)", "value") })
+        let many = CargoReporting(
+            process: CargoProcess(runner: RustupProbeRunner()), directory: directory, environment: forty,
+            handle: "example/project", serverURL: URL(string: "https://example.com")!
+        )
+        var lower: [String: Any] = [CargoReporting.pendingMetadataKey: many.pendingMetadata()]
+        #expect(await CargoReporting.resolveMetadata(&lower) { 30 } == true)
+        #expect(lower["custom_metadata"] == nil)
+        var largest: [String: Any] = [CargoReporting.pendingMetadataKey: many.pendingMetadata()]
+        #expect(await CargoReporting.resolveMetadata(&largest) { 64 } == false)
+        #expect(largest["custom_metadata"] != nil)
     }
 
     @Test(.inTemporaryDirectory) func invalidNewCargoMetadataIsOmittedRatherThanRejectingTheBuildReport() throws {
@@ -287,6 +365,21 @@ struct CargoReportingTests {
         #expect(CargoCommand.delegatedArguments(in: ["tuist", "generate", "cargo", "--quiet"]) == nil)
     }
 
+    @Test func coverageCompleteIsAnAliasThatPassesOnTuistProject() {
+        let project = ["TUIST_PROJECT": "acme/rust"]
+        #expect(CargoCommand.coverageCompleteArguments(
+            in: ["tuist", "--verbose", "cargo", "coverage-complete", "--commit", "abc1234"], environment: project
+        ) == ["tuist", "--verbose", "coverage", "complete", "--cargo-alias", "--full-handle", "acme/rust", "--commit", "abc1234"])
+        #expect(CargoCommand.coverageCompleteArguments(
+            in: ["tuist", "cargo", "coverage-complete", "--full-handle=acme/explicit"], environment: project
+        ) == ["tuist", "coverage", "complete", "--cargo-alias", "--full-handle=acme/explicit"])
+        #expect(CargoCommand.coverageCompleteArguments(
+            in: ["tuist", "cargo", "coverage-complete", "--json"], environment: ["TUIST_PROJECT": ""]
+        ) == ["tuist", "coverage", "complete", "--cargo-alias", "--json"])
+        #expect(CargoCommand.coverageCompleteArguments(in: ["tuist", "cargo", "test"], environment: project) == nil)
+        #expect(CargoCommand.coverageCompleteArguments(in: ["tuist", "coverage", "complete"], environment: project) == nil)
+    }
+
     @Test func passesThroughOtherCommands() {
         #expect(!CargoInvocation(["metadata", "--format-version", "1"]).observesBuild)
         #expect(!CargoInvocation(["build", "--help"]).observesBuild)
@@ -359,7 +452,7 @@ struct CargoReportingTests {
     }
 }
 
-@Suite
+@Suite(.coverageAttribution)
 struct CargoNextestReportTests {
     @Test func separatesRustNamespaceFromName() {
         let nested = NextestReport.identity("tests::parser::unicode")
@@ -460,5 +553,22 @@ struct CargoNextestReportTests {
         let inventory = try JSONDecoder().decode(NextestInventory.self, from: data)
         #expect(inventory.modules == ["parser::integration"])
         #expect(inventory.enumeration.count == 2)
+    }
+}
+
+/// Answers the reporting's `git rev-parse HEAD --abbrev-ref HEAD` with a commit and the given branch, `HEAD` when detached.
+private struct GitRevisionRunner: CommandRunning {
+    let branch: String
+    func run(
+        arguments: [String],
+        environment _: [String: String],
+        workingDirectory _: AbsolutePath?
+    ) -> AsyncThrowingStream<ProcessEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            if arguments.contains("rev-parse") {
+                continuation.yield(.standardOutput(Array("0123abcd\n\(branch)\n".utf8)))
+            }
+            continuation.finish()
+        }
     }
 }

@@ -257,6 +257,33 @@ defmodule Tuist.StorageTest do
       assert_received {^event_name, ^event_ref, %{}, %{object_key: ^object_key}}
     end
 
+    test "presigns with the configured addressing style" do
+      object_key = "account/project/builds/hash/name"
+      expect(Environment, :s3_bucket_name, 2, fn -> "tuist" end)
+      expect(Environment, :s3_bucket_name, fn -> "cdn.example.com" end)
+
+      base = %{
+        access_key_id: "key",
+        secret_access_key: "secret",
+        region: "auto",
+        scheme: "https://",
+        host: "storage.example.com",
+        port: 443
+      }
+
+      expect(ExAws.Config, :new, fn :s3 -> Map.put(base, :virtual_host, true) end)
+      expect(ExAws.Config, :new, fn :s3 -> Map.put(base, :virtual_host, false) end)
+      expect(ExAws.Config, :new, fn :s3 -> Map.merge(base, %{virtual_host: true, bucket_as_host: true}) end)
+
+      virtual = URI.parse(Storage.generate_download_url(object_key, :test))
+      path = URI.parse(Storage.generate_download_url(object_key, :test))
+      bucket_host = URI.parse(Storage.generate_download_url(object_key, :test))
+
+      assert {virtual.host, virtual.path} == {"tuist.storage.example.com", "/#{object_key}"}
+      assert {path.host, path.path} == {"storage.example.com", "/tuist/#{object_key}"}
+      assert {bucket_host.host, bucket_host.path} == {"cdn.example.com", "/#{object_key}"}
+    end
+
     test "overrides the download filename" do
       url = "https://tuist.io/download-url"
       object_key = UUIDv7.generate()
@@ -580,6 +607,24 @@ defmodule Tuist.StorageTest do
       assert_received {^event_name, ^event_ref, %{duration: duration}, %{object_key: ^object_key}}
 
       assert is_number(duration)
+    end
+  end
+
+  describe "object_missing?/2" do
+    test "is true only when the store answers 404, never when it fails or cannot be reached" do
+      stub(Environment, :s3_bucket_name, fn -> "bucket" end)
+      stub(ExAws.Config, :new, fn :s3 -> %{} end)
+      stub(ExAws.S3, :head_object, fn "bucket", "key" -> %S3{} end)
+
+      for {answer, missing} <- [
+            {{:error, {:http_error, 404, %{}}}, true},
+            {{:ok, %{}}, false},
+            {{:error, {:http_error, 503, %{}}}, false},
+            {{:error, :timeout}, false}
+          ] do
+        expect(ExAws, :request, fn _operation, _opts -> answer end)
+        assert Storage.object_missing?("key", :test) == missing
+      end
     end
   end
 
@@ -1139,6 +1184,38 @@ defmodule Tuist.StorageTest do
       assert error.key == object_key
       assert error.code == "AccessDenied"
       assert error.message == "Access denied"
+    end
+
+    test "returns an error when a successful S3 delete reply declares entities" do
+      # Given
+      object_key = UUIDv7.generate()
+      bucket_name = UUIDv7.generate()
+
+      stub(Environment, :s3_bucket_name, fn -> bucket_name end)
+      stub(ExAws.Config, :new, fn :s3 -> %{} end)
+
+      delete_operation = %S3{body: UUIDv7.generate()}
+
+      expect(ExAws.S3, :delete_multiple_objects, fn ^bucket_name, [^object_key] ->
+        delete_operation
+      end)
+
+      expect(ExAws, :request, fn ^delete_operation, _opts ->
+        {:ok,
+         %{
+           status_code: 200,
+           body: """
+           <?xml version="1.0" encoding="UTF-8"?>
+           <!DOCTYPE DeleteResult [<!ENTITY key "#{object_key}">]>
+           <DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+             <Error><Key>&key;</Key><Code>AccessDenied</Code></Error>
+           </DeleteResult>
+           """
+         }}
+      end)
+
+      # When/Then
+      assert {:error, {:unexpected_response, %{status_code: 200}}} = Storage.delete_object(object_key, :test)
     end
 
     test "deletes object chunks concurrently" do

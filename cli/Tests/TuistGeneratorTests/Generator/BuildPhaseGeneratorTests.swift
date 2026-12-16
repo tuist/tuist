@@ -3,6 +3,7 @@ import FileSystemTesting
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import struct TSCUtility.Version
 import TuistCore
@@ -12,6 +13,7 @@ import XcodeProj
 @testable import TuistGenerator
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct BuildPhaseGenerationErrorTests {
     @Test(
         .withMockedSwiftVersionProvider,
@@ -33,6 +35,7 @@ struct BuildPhaseGenerationErrorTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct BuildPhaseGeneratorTests {
     var subject: BuildPhaseGenerator!
 
@@ -1597,6 +1600,53 @@ struct BuildPhaseGeneratorTests {
         #expect(
             pbxBuildPhase.files?.compactMap(\.settings) ==
                 [["ATTRIBUTES": ["RemoveHeadersOnCopy"]]]
+        )
+    }
+
+    @Test(
+        .withMockedSwiftVersionProvider,
+        .withMockedXcodeController,
+        .inTemporaryDirectory
+    ) func test_generateEmbedLoginItemsBuildPhase() throws {
+        // Given
+        let app = Target.test(name: "App", platform: .macOS, product: .app)
+        let loginItem = Target.test(name: "LoginItem", platform: .macOS, product: .loginItem)
+        let pbxproj = PBXProj()
+        let nativeTarget = PBXNativeTarget(name: "Test")
+        let fileElements = createProductFileElements(for: [app, loginItem])
+        let project = Project.test(targets: [app, loginItem])
+        let dependencies: [GraphDependency: Set<GraphDependency>] = [
+            .target(name: loginItem.name, path: project.path): Set(),
+            .target(name: app.name, path: project.path): Set([.target(name: loginItem.name, path: project.path)]),
+        ]
+        let graph = Graph.test(
+            path: project.path,
+            projects: [project.path: project],
+            dependencies: dependencies
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        try subject.generateEmbedLoginItemsBuildPhase(
+            path: project.path,
+            target: app,
+            graphTraverser: graphTraverser,
+            pbxTarget: nativeTarget,
+            fileElements: fileElements,
+            pbxproj: pbxproj
+        )
+
+        // Then
+        let pbxBuildPhase = try #require(nativeTarget.buildPhases.first as? PBXCopyFilesBuildPhase)
+        #expect(pbxBuildPhase.name == "Embed Login Items")
+        #expect(pbxBuildPhase.dstPath == "$(CONTENTS_FOLDER_PATH)/Library/LoginItems")
+        #expect(pbxBuildPhase.dstSubfolderSpec == .productsDirectory)
+        #expect(pbxBuildPhase.files?.compactMap { $0.file?.nameOrPath } == [
+            "LoginItem",
+        ])
+        #expect(
+            pbxBuildPhase.files?.compactMap(\.settings) ==
+                [["ATTRIBUTES": ["CodeSignOnCopy", "RemoveHeadersOnCopy"]]]
         )
     }
 

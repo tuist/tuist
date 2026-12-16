@@ -1,26 +1,32 @@
 # macOS + Xcode Base Image
 
-Layer 1 shared by runner and xcresult-processor Tart images. Keep Xcode/dev-tool installation here, not duplicated in downstream runtime layers.
+Layer 1 shared by runner and xcresult-processor Tart images. Keep Xcode and anything else large or slow to install here, not duplicated in downstream runtime layers. A base only rebuilds for a new Xcode, so a language runtime or small tool that has to stay current or ship quickly belongs in the runner image instead (Go is there).
 
 Built by `.github/workflows/macos-xcode-image.yml` on
 workflow_dispatch (we trigger it whenever Apple ships a new Xcode
 and we want it in the fleet, regardless of whether Cirrus has
 caught up).
 
-Per-Xcode image model — one Xcode per image, profile-selectable
-downstream. This mirrors Namespace's UX: each customer-facing
-profile (`runs-on: tuist-macos-xcode-26-4`, "Tahoe with Xcode
-26.4.x", etc.) maps onto a single image variant produced here.
-GitHub-hosted bakes ~6 Xcodes into one giant image so customers
-can `xcode-select` between them at job time; we explicitly didn't
-want that, because the choice happens at job-routing time, not
-xcode-select time, and a per-Xcode image is smaller, faster to
-pull, and faster to build.
+Two image models live side by side while runners move to the second:
+
+- **Per-Xcode images**, one Xcode each, which every active profile uses
+  today. Each customer-facing profile ("Tahoe with Xcode 26.4.x") maps
+  onto one image variant produced here.
+- **Bundles**, a few Xcodes of one macOS in one image
+  (`:bundle-<name>`, e.g. `bundle-27` holding 27.0, 27.1, 27.2 and 27.3).
+  Profiles still store one Xcode; the runner selects it when a job
+  claims the VM or a sandbox is created
+  (`infra/runner-image/select-xcode.sh`), so jobs never need
+  `xcode-select`. Fewer, shared pools keep more runners warm than one
+  small pool per Xcode. A three-Xcode bundle is about 101 GB on GHCR.
+  See "Building a bundle" below.
 
 Published to `ghcr.io/tuist/macos-tahoe-xcode:<xcode-version-dashes>`:
 
 | `xcode_version` | Pushed tag         | Bundle path                          | Alias                          |
 |-----------------|--------------------|--------------------------------------|--------------------------------|
+| 27.3            | `:27-3`            | `/Applications/Xcode_27.3.app`       | _(none — already major-minor)_ |
+| 27.2            | `:27-2`            | `/Applications/Xcode_27.2.app`       | _(none — already major-minor)_ |
 | 27.1            | `:27-1`            | `/Applications/Xcode_27.1.app`       | _(none — already major-minor)_ |
 | 27.0            | `:27-0`            | `/Applications/Xcode_27.0.app`       | _(none — already major-minor)_ |
 | 26.6            | `:26-6`            | `/Applications/Xcode_26.6.app`       | _(none — already major-minor)_ |
@@ -50,7 +56,8 @@ reports from inside it.
 ## Architecture: Layer 1 base for Tuist's macOS images
 
 ```
-ghcr.io/cirruslabs/macos-tahoe-base:latest   <- vendor base
+ghcr.io/cirruslabs/macos-tahoe-base:latest   <- vendor base (Golden Gate: our own
+                                                 ghcr.io/tuist/macos-golden-gate-base)
         ↓ + Xcode + dev tools + WWDR certs   <- this image (Layer 1)
 ghcr.io/tuist/macos-tahoe-xcode:26-4-1
         ↓ + runner agent + dispatch loop     <- infra/runner-image (Layer 2a)
@@ -73,7 +80,8 @@ thin runtime on top — ~2 min instead of ~30.
 
 ## What's in the image
 
-- One Xcode at `/Applications/Xcode_<xcode_version>.app`. When
+- One Xcode at `/Applications/Xcode_<xcode_version>.app` (a bundle
+  holds several, one per build that added one). When
   `xcode_version` is three-segment (has a patch), an additional
   `/Applications/Xcode_<major>.<minor>.app` symlink resolves to
   the same bundle.
@@ -201,7 +209,42 @@ gh workflow run macos-xcode-image.yml -f xcode_version=26.5
 gh workflow run macos-xcode-image.yml -f xcode_version=26.6
 gh workflow run macos-xcode-image.yml -f xcode_version=27.0
 gh workflow run macos-xcode-image.yml -f xcode_version=27.1
+gh workflow run macos-xcode-image.yml -f xcode_version=27.2
+gh workflow run macos-xcode-image.yml -f xcode_version=27.3
+gh workflow run macos-xcode-image.yml -f xcode_version=27.2 -f macos_version=27
 ```
+
+`macos_version` defaults to `26`, which builds over
+`cirruslabs/macos-tahoe-base` and pushes `macos-tahoe-xcode`. `27` builds
+over our own `tuist/macos-golden-gate-base` and pushes
+`macos-golden-gate-xcode` with the same tag, which the `<xcode>-macos-27`
+runner profiles use.
+
+### Golden Gate base
+
+Cirrus Labs publishes only `:latest` of `macos-golden-gate-base` and moves it
+when they get to a new macOS, which left our images on 27.2 after Apple
+shipped 27.2.1. `macos-golden-gate-base.yml` runs their templates
+(`infra/macos-golden-gate-base`, MIT, copied at cirruslabs/macos-image-templates
+d6a3774b29) from Apple's restore image on `runner-image-builder-2`, and pushes
+`ghcr.io/tuist/macos-golden-gate-base:<version dashes>` and `:latest`. For a new
+macOS 27 point release, take the IPSW URL and SHA-256 for `VirtualMac2,1`
+(ipsw.me lists both), then:
+
+```bash
+gh workflow run macos-golden-gate-base.yml -f macos_version=27.2.1 \
+  -f ipsw_url=https://updates.cdn-apple.com/.../UniversalMac_27.2.1_26B131_Restore.ipsw \
+  -f ipsw_sha256=<sha256>
+```
+
+The build fails unless the guest reports that `sw_vers -productVersion`. Then
+rebuild the Golden Gate bundle from its first Xcode (`bundle_first=true`, no
+`base_image`) and release it. The first stage types into the guest's desktop
+(`boot_command`); when it fails, compare the timing with Cirrus's current
+`templates/vanilla-golden-gate.pkr.hcl`. The base's
+`scripts/update-tcc-database.sh` grants the guest agent the privacy approvals
+`infra/runner-image/tcc-approvals.sh guest-agent` carries over; without them
+the runner image's screen capture check fails.
 
 Push tag: 26.4.1 → `:26-4-1`, 26.3 → `:26-3`, 26.1.1 → `:26-1-1`, 26.0.1 → `:26-0-1`,
 26.5 → `:26-5`, 26.6 → `:26-6`, 27.0 → `:27-0`, 27.1 → `:27-1`. Each invocation
@@ -210,7 +253,11 @@ side-by-side under their respective tags, and the customer
 fleet's profile picker chooses between them.
 
 The current Tahoe-era profile set is:
-- `:27-3-beta` (channel `:27-3-beta`)
+- `:27-3` (stable; the xcresult processor's base. Runners get 27.3 from the
+  bundles)
+- `:27-3-rc` (channel `:27-3-rc`; bundle-pre's base. The `:27-3-beta`
+  channel and its beta tags remain in GHCR, but are no longer a runner
+  profile)
 - `:27-2` (stable; the `:27-2-beta` channel and its beta tags remain in
   GHCR, but are no longer an active runner profile)
 - `:27-1` (stable; historical RC base and `.xip` tags remain in GHCR,
@@ -231,6 +278,100 @@ channel tag (`27.0-beta-6` also moves `:27-0-beta`), which is what
 no repo edit. Promotion is covered by the
 two sections below.
 
+## Building a bundle
+
+A bundle is built by chaining: each run clones the bundle so far
+(`base_image`) and adds one Xcode to it, skipping the developer tools
+and certificates the base already has. Start from a single-Xcode image:
+
+```
+gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-27 \
+  -f base_image=ghcr.io/tuist/macos-tahoe-xcode:27-0 -f xcode_version=27.1
+gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-27 \
+  -f base_image=ghcr.io/tuist/macos-tahoe-xcode:bundle-27 -f xcode_version=27.2
+```
+
+Each run publishes the immutable `:bundle-27-<xcode dashes>` for the
+Xcode it added and moves `:bundle-27` onto it. Run them one after the
+other: the second clones what the first published. The last Xcode added
+is the image's `xcode-select` default.
+
+A bundle that will not grow later is built in one run instead:
+`xcode_version` takes a space-separated list, installed in order in one
+VM and pushed once. The push dominates a chain step (22 to 42 minutes
+against about 20 to add an Xcode), so this skips most of the time:
+
+```
+gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-26 \
+  -f base_image=ghcr.io/tuist/macos-tahoe-xcode:26-0-1 \
+  -f xcode_version="26.1.1 26.3 26.5 26.6"
+```
+
+That publishes `:bundle-26-26-6` and `:bundle-26`. Tahoe bundle runs build
+on a 240 GB disk instead of 140 GB: each Xcode with its runtimes takes
+about 23 GiB.
+
+Chaining was measured against rebuilding the bundle from the macOS base
+(experiment branch `exp/xcode-bundle-tahoe-27`): adding 27.2 changed
+about 75 of 112 GB of the disk when chained, against about 95 of 113 GB
+rebuilt. Either way a host downloads tens of GB when an Xcode joins a
+bundle, so add Xcodes to a bundle rarely and start a new bundle for a new
+major. `bundle-27` is a runner profile (see "Active profiles" in
+`infra/runner-image/AGENTS.md`) with its own rack pools, which no Runner
+Profile routes to yet.
+
+## Warmed simulators
+
+Every bundle run boots the newest runtime's iPhones and the iOS
+simulators customer jobs use most once, waits for the guest's first-boot
+work to settle, and shuts them down (`warm-simulators.sh`). They ship
+shut down, so an unused one costs only disk, and a job's first boot of
+one is a warm boot. `warm_simulators` defaults on and is the opt-out;
+single-Xcode images, betas and the xcresult-processor base are never
+warmed. It used to be opt-in, set on a bundle's last link, and Xcode 27.3
+joined bundle-27 without it: sessions booted iOS 27.3 cold and ran their
+first tests at a load of 170 for about five minutes (2026-12-16).
+
+- **Set.** From usage: the server ranks the iOS simulators CI used on
+  each bundle's pools over the last 14 days (`Tuist.Runners.WarmSimulators`,
+  daily) into production's `tuist-runner-warm-simulators` ConfigMap, one
+  key per bundle tag. A warming run warms the default rule's devices on
+  the newest iOS runtime first (a runtime that just joined has no usage,
+  and it is what `name=` destinations and repository Macs boot), then
+  its bundle's list (the `warm-set` job) most-used first, then the rest
+  of the default rule's devices, up to six devices (three on bundle-26, whose disk budget is
+  tighter), skipping any the image lacks. Without usage, or when the read
+  fails, it warms the default rule: on each iOS runtime of the newest
+  major, the highest `iPhone <N> Pro` and `iPhone <N>`, and a
+  single-device runtime's device (iPhone Duo). `warm_simulator_devices`
+  replaces both and is warmed whole.
+- **Docs.** The runner images docs list the warmed devices ("Pre-booted
+  simulators"), generated: `infra/runner-image/agent-guide.sh prebooted`
+  records them in the image, the release in `build-manifest.json`,
+  `server-deployment.yml` in `runnersFleet.prebootedSimulators`, and the
+  server renders `{{runner_macos_prebooted_simulators}}` from it.
+- **Disk.** Each warmed device takes about 2 GB of the runner's disk
+  budget. Check the bundle's last "disk budget" line in
+  `runner-image-release.yml` before warming more.
+- **Cost.** About 12 GB (1.8 to 2.3 GB per device) and 23 to 24
+  minutes for six devices, one at a time on an 8 vCPU builder VM (the
+  workflow raises it from 4). Booting several at once was slower.
+- **Gain.** 12 to 22 s to `bootstatus` instead of 39 to 47 s on a
+  4 vCPU VM, and about half the simulator CPU in the minutes after.
+- **Hand-off.** The devices live in admin's home. `infra/runner-image`
+  moves them into runner's, where they still boot warm after the clone's
+  new serial (experiment branch `exp/simulator-warm-overlay`).
+
+Each link warms the runtimes installed so far; devices an earlier link
+warmed are skipped. To warm a bundle that exists, rebuild it in one run:
+
+```
+gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-27 \
+  -f bundle_first=true -f xcode_version="27.0 27.1 27.2 27.3"
+gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-26 \
+  -f bundle_first=true -f xcode_version="26.0.1 26.1.1 26.3 26.5 26.6"
+```
+
 ## Promoting a new Xcode to customer runners
 
 This image is just the base layer — pushing `:26-5` doesn't
@@ -249,7 +390,10 @@ automatically roll customer runners to Xcode 26.5. To promote:
    `xcodeOverrides` entry in each of the three managed env values
    files. The catalog entry is what renders the RunnerPool and what
    the Runner Profiles dropdown offers; `default: true` marks the
-   version `runs-on: tuist-macos` resolves to. Land this after the
+   version `runs-on: tuist-macos` resolves to for new accounts. Moving
+   `default: true` also means updating the `tuist` account's `macos`
+   profile, which moves our own CI ("Runner profiles" in
+   `.github/AGENTS.md`). Land this after the
    `runner-image@` release that publishes the new profile: a catalog
    entry deployed before it renders a pool whose image does not exist.
 4. Bump the inline `XCODE_VERSION` on

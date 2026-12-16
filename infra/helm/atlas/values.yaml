@@ -55,6 +55,32 @@ migrationJob:
   backoffLimit: 2
   # Optional separate credentials for migrations (required by the demo).
   appSecretName: ''
+# Egress NetworkPolicy for the web pods: DNS, the chart's own PostgreSQL,
+# ClickHouse and vector pods, and public addresses on TCP 80/443. Off by default
+# because standalone clusters may reach their database or mail relay privately.
+egressPolicy:
+  enabled: false
+  excludedIPv4:
+    - 0.0.0.0/8
+    - 10.0.0.0/8
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 172.16.0.0/12
+    - 192.0.0.0/24
+    - 192.168.0.0/16
+    - 198.18.0.0/15
+    - 224.0.0.0/4
+    - 240.0.0.0/4
+  # No IPv4-mapped range (::ffff:0:0/96): Kubernetes parses it as IPv4, so it
+  # is never a subset of ::/0 and the API rejects the policy. Mapped addresses
+  # leave as IPv4, which excludedIPv4 already covers.
+  excludedIPv6:
+    - ::1/128
+    - 64:ff9b::/96
+    - fc00::/7
+    - fe80::/10
+    - ff00::/8
 demo:
   enabled: false
   # Demo egress permits only DNS and this separately provisioned PostgreSQL.
@@ -104,13 +130,6 @@ tuistOps:
   tokenAudience: ops.tuist.dev
   tokenMountPath: /var/run/secrets/tuist-ops
   tokenExpirationSeconds: 3600
-# Pulse MCP upstreams, one per environment, each authenticated with its own
-# projected ServiceAccount token (audience `audience`). Empty by default; the
-# managed overlay lists the Tuist clusters.
-pulse:
-  tokenMountPath: /var/run/secrets/pulse
-  tokenExpirationSeconds: 3600
-  upstreams: []
 postgres:
   enabled: false
   instances: 1
@@ -187,6 +206,16 @@ clickhouse:
     pullPolicy: IfNotPresent
   database: atlas
   username: default
+  # Key in the app Secret holding the ClickHouse password, for the server, its
+  # backup job, and Atlas (which reads ATLAS_CLICKHOUSE_PASSWORD and falls back
+  # to SECRET_KEY_BASE). Defaults to SECRET_KEY_BASE, which also signs Atlas
+  # sessions and tokens; set ATLAS_CLICKHOUSE_PASSWORD, synced from an item of
+  # its own, so the database password and the session key leak and rotate
+  # apart. Switch with a copy of the current value first, so nothing changes;
+  # rotate later. The official image applies the password on start, and Atlas
+  # reads it only at boot, so restart the StatefulSet and the Atlas Deployment
+  # together by hand when the value changes.
+  passwordSecretKey: SECRET_KEY_BASE
   service:
     httpPort: 8123
     nativePort: 9000

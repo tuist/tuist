@@ -43,6 +43,7 @@ defmodule TuistWeb.WebMCPControllerTest do
       gradle_builds = names.("?page=builds&build_system=gradle")
       assert "list_gradle_builds" in gradle_builds
       assert "list_build_entities" in gradle_builds
+      assert "list_dependencies" in gradle_builds
       assert "list_projects" in gradle_builds
       assert "search_tuist" in gradle_builds
       refute "list_xcode_builds" in gradle_builds
@@ -165,7 +166,7 @@ defmodule TuistWeb.WebMCPControllerTest do
       conn =
         conn
         |> browser_session(nil)
-        |> put_req_header("authorization", "Bearer #{user.token}")
+        |> put_req_header("authorization", "Bearer #{AccountsFixtures.user_access_token(user)}")
         |> post_rpc(account_path(user.account), "tools/list", %{})
 
       assert json_response(conn, 401)

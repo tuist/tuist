@@ -31,7 +31,7 @@ spec:
         # PromEx in the release binds /metrics on :9091 in every TUIST_MODE
         # (it's a separate HTTP server, not the Phoenix endpoint). The Alloy
         # scraper finds the endpoint via these annotations and forwards to
-        # Grafana Cloud Prometheus — same path as the server pod. The Grafana
+        # the environment's Pulse — same path as the server pod. The Grafana
         # k8s-monitoring chart's annotationAutodiscovery feature is overridden
         # in helm/k8s-monitoring/values.yaml to look for the prometheus.io/*
         # namespace instead of its k8s.grafana.com/* default.
@@ -114,10 +114,13 @@ spec:
             # server/config/runtime.exs.
             - name: TUIST_MODE
               value: processor
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "server") }}{{ . | nindent 12 }}{{ end }}
             - name: TUIST_PROCESS_BUILD_QUEUE_CONCURRENCY
               value: {{ .Values.processor.queueConcurrency | quote }}
             - name: TUIST_PROCESS_BAZEL_TESTS_QUEUE_CONCURRENCY
               value: {{ .Values.processor.bazelTestQueueConcurrency | quote }}
+            - name: TUIST_PROCESS_SNAPSHOTS_QUEUE_CONCURRENCY
+              value: {{ .Values.processor.snapshotQueueConcurrency | quote }}
             {{- if ne .Values.postgresql.mode "cnpg" }}
             # Tells runtime.exs to use transaction-mode pooler settings:
             # `prepare: :unnamed` and no tcp_keepalives_* startup parameters.
@@ -133,13 +136,7 @@ spec:
             - name: TUIST_DATABASE_POOLED
               value: "1"
             {{- end }}
-            # Match the server / migration pods: the in-cluster Service is
-            # reached over plaintext. Without this, TUIST_USE_SSL_FOR_DATABASE
-            # defaults to "1" (runtime.exs) and only the processor would dial
-            # CNPG with SSL, diverging from the rest of the app's connection
-            # shape.
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" .Values.postgresql.cnpg.pooler.enabled) | nindent 12 }}
             {{- end }}
             # Override DATABASE_URL baked into priv/secrets/<env>.yml.enc with
             # the least-privilege tuist_processor role. Scope: SELECT/INSERT/
@@ -155,6 +152,7 @@ spec:
             {{- include "tuist.githubEnv" . | nindent 12 }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
+            {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
             - name: TUIST_SSO_REQUIRE_LOGIN_DOMAIN_VERIFICATION
               value: {{ .Values.server.ssoRequireLoginDomainVerification | ternary "true" "false" | quote }}
             # Tuist.License.assert_valid!/0 runs unconditionally at boot
@@ -166,6 +164,7 @@ spec:
             - name: TUIST_LOG_LEVEL
               value: {{ .Values.server.logLevel | quote }}
             {{- include "tuist.serverObjectStorageEnv" . | nindent 12 }}
+            {{- include "tuist.shardStorageEnv" . | trim | nindent 12 }}
             - name: TUIST_S3_BUCKET_NAME
               value: {{ include "tuist.objectStorageBucketDefault" . | quote }}
             - name: TUIST_S3_ENDPOINT
@@ -230,8 +229,14 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if include "tuist.cnpgCAMounted" . }}
+            {{- include "tuist.cnpgCAVolumeMount" . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.processor.tmpSizeLimit | quote }}
+        {{- if include "tuist.cnpgCAMounted" . }}
+        {{- include "tuist.cnpgCAVolume" . | nindent 8 }}
+        {{- end }}
 {{- end }}

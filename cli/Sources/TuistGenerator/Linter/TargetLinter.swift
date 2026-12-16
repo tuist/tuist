@@ -247,6 +247,15 @@ struct TargetLinter: TargetLinting {
     }
 
     private func lintValidPlatformProductCombinations(target: Target) -> [LintingIssue] {
+        if target.product == .loginItem, !target.isExclusiveTo(.macOS) {
+            return [
+                LintingIssue(
+                    reason: "'\(target.name)' can't have a product type '\(target.product)' because it is only supported on macOS. Use only the 'mac' destination.",
+                    severity: .error
+                ),
+            ]
+        }
+
         let invalidProductsForPlatforms: [Platform: [Product]] = [
             .iOS: [.watch2App, .watch2Extension, .tvTopShelfExtension],
         ]

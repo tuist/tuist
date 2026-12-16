@@ -276,6 +276,12 @@ public protocol GraphTraversing {
     ///   - name: Target name.
     func extensionKitExtensionDependencies(path: AbsolutePath, name: String) -> Set<GraphTargetReference>
 
+    /// Given a project directory and a target name, it returns all the dependencies that are login items.
+    /// - Parameters:
+    ///   - path: Path to the directory that contains the project.
+    ///   - name: Target name.
+    func loginItemDependencies(path: AbsolutePath, name: String) -> Set<GraphTargetReference>
+
     /// Given a project and a target name, it returns all the direct target dependencies of the target that represent Swift Macro
     /// executables.
     /// - Parameters:

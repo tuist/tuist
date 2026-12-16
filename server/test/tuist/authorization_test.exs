@@ -889,6 +889,19 @@ defmodule Tuist.AuthorizationTest do
     end
   end
 
+  test "can.update.account.sandboxes when the user is a member of the account, but not a viewer" do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    member = AccountsFixtures.user_fixture()
+    viewer = AccountsFixtures.user_fixture()
+    Accounts.add_user_to_organization(member, organization, role: :user)
+    Accounts.add_user_to_organization(viewer, organization, role: :viewer)
+
+    assert Authorization.authorize(:sandboxes_update, member, organization.account) == :ok
+    assert Authorization.authorize(:sandboxes_write, member, organization.account) == :ok
+    assert Authorization.authorize(:account_update, member, organization.account) == {:error, :forbidden}
+    assert Authorization.authorize(:sandboxes_update, viewer, organization.account) == {:error, :forbidden}
+  end
+
   test "can.use.account.sandboxes when an account token has the sandboxes write scope for that account" do
     account = AccountsFixtures.organization_fixture(preload: [:account]).account
     other_account = AccountsFixtures.organization_fixture(preload: [:account]).account
@@ -1727,6 +1740,54 @@ defmodule Tuist.AuthorizationTest do
 
     # Then
     assert Authorization.authorize(:ops_read, user, :ops) == :ok
+  end
+
+  describe "run session archives" do
+    setup do
+      organization = AccountsFixtures.organization_fixture()
+      account = Accounts.get_account_from_organization(organization)
+      project = ProjectsFixtures.project_fixture(account_id: account.id, visibility: :public)
+      %{organization: organization, account: account, project: project}
+    end
+
+    test "are not readable on a public project by anonymous visitors or other accounts' users", %{project: project} do
+      outsider = AccountsFixtures.user_fixture()
+
+      assert Authorization.authorize(:run_read, nil, project) == :ok
+      assert Authorization.authorize(:run_read, outsider, project) == :ok
+      assert Authorization.authorize(:run_read_session, nil, project) == {:error, :forbidden}
+      assert Authorization.authorize(:run_read_session, outsider, project) == {:error, :forbidden}
+    end
+
+    test "are readable by every member of the project's organization", %{organization: organization, project: project} do
+      for role <- [:admin, :user, :viewer] do
+        member = AccountsFixtures.user_fixture()
+        Accounts.add_user_to_organization(member, organization, role: role)
+
+        assert Authorization.authorize(:run_read_session, member, project) == :ok
+      end
+    end
+
+    test "are readable by the project itself and by the account's tokens with run scopes", %{
+      account: account,
+      project: project
+    } do
+      other_project = ProjectsFixtures.project_fixture(visibility: :public)
+
+      assert Authorization.authorize(:run_read_session, project, project) == :ok
+      assert Authorization.authorize(:run_read_session, other_project, project) == {:error, :forbidden}
+
+      token = %AuthenticatedAccount{account: account, scopes: ["project:runs:read"], all_projects: true}
+      assert Authorization.authorize(:run_read_session, token, project) == :ok
+
+      other_token = %AuthenticatedAccount{
+        account: AccountsFixtures.user_fixture().account,
+        scopes: ["project:runs:read"],
+        all_projects: true
+      }
+
+      assert Authorization.authorize(:run_read_session, other_token, project) == {:error, :forbidden}
+    end
   end
 
   describe "viewer role" do

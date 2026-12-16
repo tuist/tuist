@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,12 +37,15 @@ const (
 // ActionsStore stages GitHub Actions cache uploads on this host's cache
 // filesystem, `uploads/<id>/`, until they are copied to the entry's store.
 // Staging never takes the filesystem below Reserve, and nothing is kept once
-// the copy finished or failed.
+// the copy finished or failed, except while its job still reads it.
 type ActionsStore struct {
 	Root      string
 	Reserve   uint64
 	FreeBytes func(string) (uint64, error)
-	Log       *slog.Logger
+	// DirectIO is set when the filesystem's loop device writes with direct
+	// I/O: a page written back is then on disk, so flush needs no fsync.
+	DirectIO bool
+	Log      *slog.Logger
 	// writes bounds concurrent incoming streams, each holding up to
 	// archiveWritebackBytes of dirty pages.
 	writes chan struct{}
@@ -82,9 +86,9 @@ func (s *ActionsStore) PutBlock(ctx context.Context, id, block string, body io.R
 }
 
 // CommitBlocks ends the upload of entry id as its staged blocks, in list
-// order. The blocks stay where they are, already synced: they are linked into
-// `parts/` in order and only read to hash them, never rewritten into one file.
-// Unlisted blocks go.
+// order. The blocks stay where they are: they are linked into `parts/` in
+// order, never rewritten into one file nor read, since the job waits on this.
+// Digest hashes them once the job has its answer. Unlisted blocks go.
 func (s *ActionsStore) CommitBlocks(ctx context.Context, id string, blocks []string) error {
 	if !actionsEntryID.MatchString(id) || !s.uploading(id) || len(blocks) == 0 || len(blocks) > actionsMaxBlocks {
 		return ErrActionsUpload
@@ -115,51 +119,54 @@ func (s *ActionsStore) CommitBlocks(ctx context.Context, id string, blocks []str
 			return err
 		}
 	}
-	sum := sha256.New()
-	content := &partsReader{paths: paths}
-	defer content.Close()
-	if _, err := io.Copy(sum, readerWithContext{ctx, content}); err != nil {
-		return err
-	}
-	if err := os.WriteFile(s.blob(id)+".sha256", []byte(hex.EncodeToString(sum.Sum(nil))), 0o600); err != nil {
-		return err
-	}
 	return os.RemoveAll(filepath.Join(s.upload(id), "blocks"))
 }
 
-// Seal ends the upload of entry id, which must hold size bytes, and returns
-// its SHA-256. A sealed upload takes no more writes.
-func (s *ActionsStore) Seal(id string, size int64) (string, error) {
+// Seal ends the upload of entry id, which must hold size bytes. A sealed
+// upload takes no more writes.
+func (s *ActionsStore) Seal(id string, size int64) error {
 	if !actionsEntryID.MatchString(id) {
-		return "", ErrActionsUpload
+		return ErrActionsUpload
 	}
 	paths, err := s.content(id)
 	if err != nil {
-		return "", ErrActionsUpload
+		return ErrActionsUpload
 	}
 	var total int64
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
-			return "", ErrActionsUpload
+			return ErrActionsUpload
 		}
 		total += info.Size()
 	}
 	if total != size {
-		return "", ErrActionsUpload
+		return ErrActionsUpload
 	}
-	sum, err := os.ReadFile(s.blob(id) + ".sha256")
+	return os.RemoveAll(filepath.Join(s.upload(id), "blocks"))
+}
+
+// Digest returns the SHA-256 of sealed entry id: the one a single-request
+// upload computed while it arrived, else the hash of its parts, read now.
+func (s *ActionsStore) Digest(ctx context.Context, id string) (string, error) {
+	if sum, err := os.ReadFile(s.blob(id) + ".sha256"); err == nil {
+		return string(sum), nil
+	}
+	content, err := s.Open(id)
 	if err != nil {
 		return "", err
 	}
-	if err := os.RemoveAll(filepath.Join(s.upload(id), "blocks")); err != nil {
+	defer content.Close()
+	sum := sha256.New()
+	if _, err := io.Copy(sum, readerWithContext{ctx, content}); err != nil {
 		return "", err
 	}
-	return string(sum), nil
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-// Open opens the sealed upload of entry id for copying to its store.
-func (s *ActionsStore) Open(id string) (io.ReadCloser, error) {
+// Open opens the sealed upload of entry id, to copy it to its store or serve
+// it to the job that saved it until then.
+func (s *ActionsStore) Open(id string) (*partsReader, error) {
 	if !actionsEntryID.MatchString(id) || s.uploading(id) {
 		return nil, os.ErrNotExist
 	}
@@ -167,7 +174,7 @@ func (s *ActionsStore) Open(id string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &partsReader{paths: paths}, nil
+	return openParts(paths)
 }
 
 // content lists the files holding entry id in order: its single-request blob,
@@ -227,40 +234,89 @@ func (s *ActionsStore) blockPath(id, block string) string {
 
 func (s *ActionsStore) parts(id string) string { return filepath.Join(s.upload(id), "parts") }
 
-// partsReader reads files one after another, holding one open at a time: a
-// block list can name 50,000 blocks.
+// partsReader reads files one after another as one seekable stream, holding
+// one open at a time: a block list can name 50,000 blocks.
 type partsReader struct {
 	paths []string
-	file  *os.File
+	// ends holds each file's end offset in the stream.
+	ends   []int64
+	offset int64
+	file   *os.File
+	index  int
+}
+
+func openParts(paths []string) (*partsReader, error) {
+	ends := make([]int64, len(paths))
+	var total int64
+	for i, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		total += info.Size()
+		ends[i] = total
+	}
+	return &partsReader{paths: paths, ends: ends}, nil
+}
+
+// Size is the stream's length.
+func (r *partsReader) Size() int64 {
+	if len(r.ends) == 0 {
+		return 0
+	}
+	return r.ends[len(r.ends)-1]
 }
 
 func (r *partsReader) Read(p []byte) (int, error) {
-	for {
-		if r.file == nil {
-			if len(r.paths) == 0 {
-				return 0, io.EOF
-			}
-			file, err := os.Open(r.paths[0])
-			if err != nil {
-				return 0, err
-			}
-			r.file, r.paths = file, r.paths[1:]
-		}
-		n, err := r.file.Read(p)
-		if err == io.EOF {
+	if r.offset >= r.Size() {
+		return 0, io.EOF
+	}
+	i := sort.Search(len(r.ends), func(i int) bool { return r.ends[i] > r.offset })
+	if r.file == nil || r.index != i {
+		if r.file != nil {
 			r.file.Close()
 			r.file = nil
-			if n == 0 {
-				continue
-			}
-			err = nil
 		}
-		return n, err
+		file, err := os.Open(r.paths[i])
+		if err != nil {
+			return 0, err
+		}
+		r.file, r.index = file, i
 	}
+	start := int64(0)
+	if i > 0 {
+		start = r.ends[i-1]
+	}
+	if remaining := r.ends[i] - r.offset; int64(len(p)) > remaining {
+		p = p[:remaining]
+	}
+	n, err := r.file.ReadAt(p, r.offset-start)
+	r.offset += int64(n)
+	if err == io.EOF {
+		// A file shorter than it was when opened.
+		err = nil
+		if n == 0 {
+			err = io.ErrUnexpectedEOF
+		}
+	}
+	return n, err
+}
+
+func (r *partsReader) Seek(offset int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekCurrent:
+		offset += r.offset
+	case io.SeekEnd:
+		offset += r.Size()
+	}
+	if offset < 0 {
+		return 0, errors.New("negative position")
+	}
+	r.offset = offset
+	return offset, nil
 }
 
 func (r *partsReader) Close() error {
-	r.paths = nil
 	if r.file == nil {
 		return nil
 	}
@@ -297,8 +353,9 @@ func (s *ActionsStore) room(n uint64) error {
 	return nil
 }
 
-// flush writes file's dirty pages out and, once the store's streams staged
-// archiveWritebackBytes since the last fsync, fsyncs it. Writeback alone does
+// flush writes file's dirty pages out and, unless the loop device writes with
+// direct I/O, fsyncs it once the store's streams staged archiveWritebackBytes
+// since the last fsync. Writeback alone does
 // not bound dirty memory on the loop-mounted cache: the pages move to the
 // backing file, still charged to the agent, until an fsync flushes the loop
 // device. An fsync per block would cost the clients that send 1 MiB blocks one
@@ -308,6 +365,10 @@ func (s *ActionsStore) room(n uint64) error {
 func (s *ActionsStore) flush(file *os.File, n int64) error {
 	if err := startWriteback(file); err != nil {
 		return err
+	}
+	// The fsync costs about 0.5 s per GB staged (staging host, 2026-11-28).
+	if s.DirectIO {
+		return nil
 	}
 	if s.unflushed.Add(n) < archiveWritebackBytes {
 		return nil

@@ -16,6 +16,7 @@
           <div data-part="icon">
             <.git_commit :if={@subject.kind == :commit} />
             <.git_branch :if={@subject.kind == :branch} />
+            <.git_merge :if={@subject.kind == :pull_request} />
           </div>
         </div>
         <h1 data-part="label" aria-label={subject_title(@subject)}>{@subject.name}</h1>
@@ -48,7 +49,7 @@
                   label={commit_status_label(@summary)}
                   color={commit_status_color(@summary)}
                   style="light-fill"
-                  size="large"
+                  size="medium"
                 />
               </span>
             </span>
@@ -60,7 +61,7 @@
 
   <.tab_menu_horizontal>
     <.tab_menu_horizontal_item
-      :for={tab <- tabs(@subject)}
+      :for={tab <- tabs(@subject, @summary)}
       selected={@tab == tab}
       label={tab_label(@selected_project, tab)}
       patch={
@@ -77,8 +78,8 @@
   <%= if not @loading do %>
     <%!-- Overview --%>
     <.coverage_analytics_card
-      :if={@tab == "overview" and @subject.kind == :branch}
-      branch={@subject.branch}
+      :if={@tab == "overview" and @subject.kind != :commit}
+      branch={series_label(@subject)}
       latest={@latest}
       trends={@trends}
       points={@points}
@@ -95,7 +96,7 @@
       </:actions>
     </.coverage_analytics_card>
     <.card
-      :if={@tab == "overview" and @subject.kind != :branch}
+      :if={@tab == "overview" and @subject.kind == :commit}
       title={dgettext("dashboard_tests", "Analytics")}
       icon="chart_arcs"
       data-part="summary-card"
@@ -112,7 +113,11 @@
                 schemes: Enum.join(@summary.schemes, ", ")
               )
             }
-            value={"#{displayed_coverage(@summary)}%"}
+            value={
+              if Commits.incomplete?(@summary),
+                do: "≥ #{displayed_coverage(@summary)}%",
+                else: "#{displayed_coverage(@summary)}%"
+            }
           />
           <.widget
             id="widget-covered-lines"
@@ -134,6 +139,142 @@
             value={format_number(displayed_lines(@summary).executable_lines)}
           />
         </div>
+      </.card_section>
+    </.card>
+    <.card
+      :if={
+        @tab == "overview" and @subject.kind == :commit and
+          @tests.measured + @tests.carried + @tests.not_determined > 0
+      }
+      title={dgettext("dashboard_tests", "Tests")}
+      icon="subtask"
+      data-part="tests-card"
+    >
+      <.cache_breakdown
+        id="coverage-tests-breakdown-chart"
+        label={dgettext("dashboard_tests", "Tests:")}
+        segments={[
+          %{
+            name: dgettext("dashboard_tests", "Measured"),
+            count: @tests.measured,
+            color: "var:noora-chart-primary"
+          },
+          %{
+            name: dgettext("dashboard_tests", "Carried forward"),
+            count: @tests.carried,
+            color: "var:noora-chart-secondary"
+          },
+          %{
+            name: dgettext("dashboard_tests", "Not determined"),
+            count: @tests.not_determined,
+            color: "var:noora-chart-destructive",
+            url: gaps_href(assigns)
+          }
+        ]}
+      />
+      <.card_section
+        :if={
+          @tests.carried > 0 or @tests.not_determined > 0 or @tests.uncounted or
+            @summary.gap_files_count > 0
+        }
+        data-part="tests-notes-section"
+      >
+        <span :if={@tests.carried > 0} data-part="note">
+          {dngettext(
+            "dashboard_tests",
+            "The coverage of %{number} skipped test was carried forward from:",
+            "The coverage of %{number} skipped tests was carried forward from:",
+            @tests.carried,
+            number: format_count(@tests.carried)
+          )}
+          <span data-part="carried-from">
+            <.link_button
+              :for={sha <- @summary.carried_from}
+              label={short_sha(sha)}
+              navigate={commit_href(assigns, sha)}
+              variant="secondary"
+              size="small"
+              underline
+            />
+          </span>
+        </span>
+        <span :if={@tests.not_determined > 0} data-part="note">
+          {dngettext(
+            "dashboard_tests",
+            "The coverage of %{number} skipped test couldn't be determined.",
+            "The coverage of %{number} skipped tests couldn't be determined.",
+            @tests.not_determined,
+            number: format_count(@tests.not_determined)
+          )}
+          <.link_button
+            label={dgettext("dashboard_tests", "See why")}
+            patch={gaps_href(assigns)}
+            variant="secondary"
+            size="small"
+            underline
+          />
+        </span>
+        <span :if={@tests.uncounted} data-part="note">
+          {dgettext(
+            "dashboard_tests",
+            "Some skipped tests are in no count above, so the bar doesn't add up to the whole suite."
+          )}
+          <.link_button
+            label={dgettext("dashboard_tests", "See why")}
+            patch={gaps_href(assigns)}
+            variant="secondary"
+            size="small"
+            underline
+          />
+        </span>
+        <span :if={@summary.gap_files_count > 0} data-part="note">
+          {dngettext(
+            "dashboard_tests",
+            "%{number} file no run compiled couldn't be filled in.",
+            "%{number} files no run compiled couldn't be filled in.",
+            @summary.gap_files_count,
+            number: format_count(@summary.gap_files_count)
+          )}
+          <.link_button
+            label={dgettext("dashboard_tests", "See why")}
+            patch={gaps_href(assigns)}
+            variant="secondary"
+            size="small"
+            underline
+          />
+        </span>
+      </.card_section>
+    </.card>
+
+    <%!-- Gaps --%>
+    <.card
+      :if={@tab == "gaps"}
+      id="coverage-gaps"
+      title={dgettext("dashboard_tests", "Why the figure is a lower bound")}
+      icon="alert_triangle"
+    >
+      <.card_section>
+        <.alert
+          id="coverage-gaps-summary"
+          status="warning"
+          size="large"
+          title={gaps_summary_title(@summary)}
+          description={gaps_summary_description(@summary)}
+        />
+        <.alert
+          :for={{group, _reasons} <- @gap_groups}
+          id={"coverage-gap-#{group}"}
+          status="information"
+          type="secondary"
+          size="large"
+          title={gap_group_title(group)}
+        >
+          <div>{gap_group_description(group, @selected_project)}</div>
+          <div>
+            <strong>{dgettext("dashboard_tests", "What to do:")}</strong>
+            {gap_group_fix(group)}
+          </div>
+        </.alert>
       </.card_section>
     </.card>
 
@@ -172,28 +313,31 @@
             }
             secondary_text={dgettext("dashboard_tests", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={{value, label} <- target_sorts(@selected_project)}
               value={value}
               label={label}
               patch={
                 "?#{@uri.query |> Query.put("targets-sort-by", value) |> Query.drop("targets-sort-order") |> drop_paging()}"
               }
-              data-selected={@targets_sort_by == value}
-            >
-              <:right_icon :if={@targets_sort_by == value}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@targets_sort_by == value}
+            />
           </.dropdown>
           <.filter_dropdown
             id="coverage-targets-filter-dropdown"
             data-positioning-strategy="fixed"
             label={dgettext("dashboard_tests", "Filter")}
+            all_used_label={dgettext("dashboard_tests", "All filters in use")}
             available_filters={@available_filters}
             active_filters={@active_filters}
           />
         </div>
         <div :if={Enum.any?(@active_filters)} data-part="active-filters">
           <.active_filter :for={filter <- @active_filters} filter={filter} />
+          <.clear_filters
+            active_filters={@active_filters}
+            label={dgettext("dashboard_tests", "Clear filters")}
+          />
         </div>
         <div data-part="targets-table">
           <.table id="coverage-targets-table" rows={@target_rows}>
@@ -296,17 +440,15 @@
               }
               secondary_text={dgettext("dashboard_tests", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={{value, label} <- file_sorts()}
                 value={value}
                 label={label}
                 patch={
                   "?#{@uri.query |> Query.put("files-sort-by", value) |> Query.drop("files-sort-order") |> drop_paging()}"
                 }
-                data-selected={@files_sort_by == value}
-              >
-                <:right_icon :if={@files_sort_by == value}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@files_sort_by == value}
+              />
             </.dropdown>
           </div>
           <.coverage_files_table
@@ -345,7 +487,7 @@
       </:actions>
       <.card_section data-part="commits-section">
         <.alert
-          :if={@commits_ordered_by == :time and @subject.kind == :branch and @commit_rows != []}
+          :if={@commits_ordered_by == :time and @subject.kind != :commit and @commit_rows != []}
           id="coverage-commits-time-order"
           status="information"
           type="secondary"
@@ -388,23 +530,19 @@
             }
             secondary_text={dgettext("dashboard_tests", "Status:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="any"
               label={dgettext("dashboard_tests", "Any")}
               patch={"?#{@uri.query |> put_commits_status("any") |> drop_paging()}"}
-              data-selected={@commits_status == "any"}
-            >
-              <:right_icon :if={@commits_status == "any"}><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@commits_status == "any"}
+            />
+            <.menu_item
               :for={{value, label} <- commit_statuses()}
               value={value}
               label={label}
               patch={"?#{@uri.query |> put_commits_status(value) |> drop_paging()}"}
-              data-selected={@commits_status == value}
-            >
-              <:right_icon :if={@commits_status == value}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@commits_status == value}
+            />
           </.dropdown>
         </div>
         <div :if={@commit_rows != []} data-part="commits-table">
@@ -507,12 +645,17 @@
             id="coverage-runs-filter-dropdown"
             data-positioning-strategy="fixed"
             label={dgettext("dashboard_tests", "Filter")}
+            all_used_label={dgettext("dashboard_tests", "All filters in use")}
             available_filters={@available_filters}
             active_filters={@active_filters}
           />
         </div>
         <div :if={Enum.any?(@active_filters)} data-part="active-filters">
           <.active_filter :for={filter <- @active_filters} filter={filter} />
+          <.clear_filters
+            active_filters={@active_filters}
+            label={dgettext("dashboard_tests", "Clear filters")}
+          />
         </div>
         <div data-part="runs-table">
           <.table
@@ -520,8 +663,11 @@
             rows={@run_rows}
             row_navigate={
               fn run ->
-                url(
-                  ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-runs/#{run.test_run_id}"
+                TestRunLive.href(
+                  @selected_account,
+                  @selected_project,
+                  run.test_run_id,
+                  @current_path_and_query
                 )
               end
             }
@@ -529,7 +675,7 @@
             <:col :let={run} label={scheme_label(@selected_project)}>
               <.text_and_description_cell label={test_run_label(@selected_project, run.scheme)} />
             </:col>
-            <:col :let={run} label={dgettext("dashboard_tests", "Coverage")}>
+            <:col :let={run} label={dgettext("dashboard_tests", "Run coverage")}>
               <.coverage_cell covered={run.covered_lines} executable={run.executable_lines} />
             </:col>
             <:col :let={run} label={dgettext("dashboard_tests", "Run")}>

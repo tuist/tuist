@@ -1,7 +1,9 @@
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistSupport
 
+@Suite(.coverageAttribution)
 struct PackageManifestEnvironmentTests {
     @Test func automatic_defaults_stabilize_manifest_inputs_across_github_jobs_without_overrides() async {
         let packageInputs = [
@@ -19,7 +21,7 @@ struct PackageManifestEnvironmentTests {
             "TUIST_RUNNER_POD_NAME", "TUIST_RUNNER_POD_UID",
             "GITHUB_REF", "GITHUB_HEAD_REF", "GITHUB_BASE_REF", "GITHUB_SHA", "GITHUB_WORKFLOW_SHA",
             "GITHUB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL",
-            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL", "ACTIONS_RESULTS_URL", "SSH_AUTH_SOCK",
+            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL", "ACTIONS_RESULTS_URL", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
             "RUNNER_TEMP", "GITHUB_WORKSPACE", "GITHUB_EVENT_PATH",
             "MISE_GITHUB_TOKEN", "SHLVL", "_", "OLDPWD", "TUIST_CACHE_ENDPOINT", "TUIST_CACHE_MAX_BYTES",
         ]
@@ -63,6 +65,7 @@ struct PackageManifestEnvironmentTests {
     @Test func native_resolution_keeps_authentication_but_excludes_job_metadata() async {
         let credentials = [
             "SSH_AUTH_SOCK": "/agent.sock",
+            "SSH_AGENT_PID": "1618",
             "GITHUB_TOKEN": "git-token",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "oidc-token",
             "ACTIONS_ID_TOKEN_REQUEST_URL": "https://issuer.example/token",
@@ -88,16 +91,35 @@ struct PackageManifestEnvironmentTests {
     }
 
     @Test func automatic_defaults_exclude_tuist_metadata_without_a_provider_marker() async {
-        let filtered = await PackageManifestEnvironment.withConfiguration(.init()) {
-            PackageManifestEnvironment.filtered([
-                "TUIST_CACHE_SIGNING_GRANT": "grant",
-                "TUIST_RUNNER_POD_NAME": "pod",
-                "TUIST_RUNNER_POD_UID": "uid",
-                "TUIST_EE": "1",
-                "SSH_AUTH_SOCK": "/agent.sock",
+        let variables = [
+            "TUIST_CACHE_SIGNING_GRANT": "grant",
+            "TUIST_RUNNER_POD_NAME": "pod",
+            "TUIST_RUNNER_POD_UID": "uid",
+            "TUIST_RUNNER_POOL": "tuist-tuist-runner-pool-macos-ber1-b27-macos-27-trial-9vcpu",
+            "TUIST_RUNNER_IMAGE": "ghcr.io/tuist/tuist-runner@sha256:cdec",
+            "TUIST_JOB_ID": "4000000000000098",
+            "TUIST_JOB_COMMIT_SHA": "2286e67c4e744dd854fe6896ed9be1b60fad44a7",
+            "TUIST_COMMAND_ID": "command",
+            "TUIST_OIDC_TOKEN": "sandbox-token",
+            "TUIST_TOKEN": "remote-build-token",
+            "TUIST_REMOTE_BUILD_SOURCE_URL": "https://storage.example/patch?signature=1",
+            "TUIST_REMOTE_BUILD_PROJECT": "tuist/tuist",
+            "STRUO_PROGRESS": "/progress.jsonl",
+            "ONCE_PROGRESS": "/progress.jsonl",
+            "TUIST_SANDBOX_SNAPSHOT": "1",
+            "TUIST_SHARD_REFERENCE": "github-45690019550-tuist-1",
+            "TUIST_SHARD_INDEX": "1",
+            "TUIST_SHARD_PLAN_ID": "plan",
+            "TUIST_EE": "1",
+            "SSH_AUTH_SOCK": "/agent.sock",
+        ]
+        await PackageManifestEnvironment.withConfiguration(.init()) {
+            #expect(PackageManifestEnvironment.filtered(variables) == ["TUIST_EE": "1"])
+            #expect(PackageManifestEnvironment.filtered(variables, forDependencyResolution: true) == [
+                "TUIST_EE": "1", "SSH_AUTH_SOCK": "/agent.sock", "TUIST_OIDC_TOKEN": "sandbox-token",
+                "TUIST_TOKEN": "remote-build-token",
             ])
         }
-        #expect(filtered == ["TUIST_EE": "1", "SSH_AUTH_SOCK": "/agent.sock"])
     }
 
     @Test func automatic_defaults_exclude_shell_bookkeeping_and_tuist_cache_settings_without_a_provider_marker() async {
@@ -125,6 +147,7 @@ struct PackageManifestEnvironmentTests {
         let sessionVariables = [
             "PWD", "OLDPWD", "SHLVL", "_", "TERM_SESSION_ID", "ITERM_SESSION_ID", "SECURITYSESSIONID",
             "TMUX_PANE", "XPC_SERVICE_NAME", "__MISE_ORIG_PATH", "__MISE_ZSH_PRECMD_RUN",
+            "MISE_INSTALLED_TOOLS", "MISE_NO_HOOKS", "MISE_ORIGINAL_CWD", "MISE_PROJECT_ROOT",
             "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID",
         ]
 
@@ -148,7 +171,8 @@ struct PackageManifestEnvironmentTests {
                 "SSH_AUTH_SOCK": "/agent.sock",
             ])
         }
-        #expect(filtered == nil)
+        // Provider prefixes stay outside CI; the per-login SSH agent socket is hidden everywhere.
+        #expect(filtered == ["RUNNER_NAME": "local-name", "GITHUB_STATE": "/local/state"])
     }
 
     @Test func explicit_includes_restore_runner_and_tuist_metadata() async {

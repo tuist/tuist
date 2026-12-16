@@ -2,9 +2,13 @@ defmodule Tuist.Authorization.ChecksTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.OrganizationRole
   alias Tuist.Authorization.Checks
+  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -14,7 +18,7 @@ defmodule Tuist.Authorization.ChecksTest do
     %{user: user, organization: organization}
   end
 
-  describe "user_role" do
+  describe "permits" do
     test "returns true for role user when the user is a user of the organization", %{
       organization: organization,
       user: user
@@ -23,7 +27,7 @@ defmodule Tuist.Authorization.ChecksTest do
       Accounts.add_user_to_organization(user, organization, role: :user)
 
       # Then
-      assert Checks.user_role(user, organization.account, :user) == true
+      assert Checks.permits(user, organization.account, "project:runs:write") == true
     end
 
     test "returns false for role admin when the user is a user of the organization", %{
@@ -34,7 +38,7 @@ defmodule Tuist.Authorization.ChecksTest do
       Accounts.add_user_to_organization(user, organization, role: :user)
 
       # Then
-      assert Checks.user_role(user, organization.account, :admin) == false
+      assert Checks.permits(user, organization.account, "project:admin:write") == false
     end
 
     test "returns true for role user when the user is an admin of the organization", %{
@@ -45,7 +49,7 @@ defmodule Tuist.Authorization.ChecksTest do
       Accounts.add_user_to_organization(user, organization, role: :admin)
 
       # Then
-      assert Checks.user_role(user, organization.account, :user) == true
+      assert Checks.permits(user, organization.account, "project:runs:write") == true
     end
 
     test "returns false for role user when the user doesn't belong to the organization",
@@ -56,7 +60,7 @@ defmodule Tuist.Authorization.ChecksTest do
       organization = AccountsFixtures.organization_fixture()
 
       # Then
-      assert Checks.user_role(user, organization.account, :user) == false
+      assert Checks.permits(user, organization.account, "project:runs:write") == false
     end
 
     test "returns true for role user when the user is a user of the project's organization", %{
@@ -68,7 +72,7 @@ defmodule Tuist.Authorization.ChecksTest do
       Accounts.add_user_to_organization(user, organization, role: :user)
 
       # Then
-      assert Checks.user_role(user, project, :user) == true
+      assert Checks.permits(user, project, "project:runs:write") == true
     end
 
     test "returns false for role admin when the user is a user of the project's organization", %{
@@ -80,7 +84,7 @@ defmodule Tuist.Authorization.ChecksTest do
       Accounts.add_user_to_organization(user, organization, role: :user)
 
       # Then
-      assert Checks.user_role(user, project, :admin) == false
+      assert Checks.permits(user, project, "project:admin:write") == false
     end
 
     test "returns true for role user when the user is an admin of the project's organization", %{
@@ -92,7 +96,7 @@ defmodule Tuist.Authorization.ChecksTest do
       Accounts.add_user_to_organization(user, organization, role: :admin)
 
       # Then
-      assert Checks.user_role(user, project, :user) == true
+      assert Checks.permits(user, project, "project:runs:write") == true
     end
 
     test "returns false for role user when the user doesn't belong to the project's organization",
@@ -104,7 +108,42 @@ defmodule Tuist.Authorization.ChecksTest do
       project = ProjectsFixtures.project_fixture(account_id: organization.account.id)
 
       # Then
-      assert Checks.user_role(user, project, :user) == false
+      assert Checks.permits(user, project, "project:runs:write") == false
+    end
+
+    test "reads what the member's role grants from the organization's stored row", %{
+      organization: organization,
+      user: user
+    } do
+      # Given
+      Accounts.add_user_to_organization(user, organization, role: :user)
+
+      Repo.update_all(
+        from(r in OrganizationRole, where: r.organization_id == ^organization.id and r.preset == :user),
+        set: [permissions: ["project:runs:read", "project:admin:write"]]
+      )
+
+      # Then
+      for subject <- [user, Accounts.put_organization_roles(user)] do
+        assert Checks.permits(subject, organization.account, "project:admin:write") == true
+        assert Checks.permits(subject, organization.account, "project:runs:read") == true
+        assert Checks.permits(subject, organization.account, "project:runs:write") == false
+      end
+    end
+
+    test "grants the role's defaults when the organization has no stored row for it", %{
+      organization: organization,
+      user: user
+    } do
+      # Given
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      Repo.delete_all(from(r in OrganizationRole, where: r.organization_id == ^organization.id))
+
+      # Then
+      for subject <- [user, Accounts.put_organization_roles(user)] do
+        assert Checks.permits(subject, organization.account, "project:runs:write") == true
+        assert Checks.permits(subject, organization.account, "project:admin:write") == false
+      end
     end
 
     test "returns false when the subject is a project", %{
@@ -115,7 +154,7 @@ defmodule Tuist.Authorization.ChecksTest do
       project = ProjectsFixtures.project_fixture(account_id: organization.account.id)
 
       # Then
-      assert Checks.user_role(project, project, :user) == false
+      assert Checks.permits(project, project, "project:runs:write") == false
     end
   end
 

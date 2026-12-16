@@ -10,7 +10,7 @@ defmodule TuistWeb.RunnerWorkflowLive do
 
   alias Noora.Filter
   alias Tuist.Authorization
-  alias Tuist.FeatureFlags
+  alias Tuist.Environment
   alias Tuist.Runners.Analytics
   alias Tuist.Runners.Jobs
   alias TuistWeb.Utilities.Query
@@ -24,7 +24,7 @@ defmodule TuistWeb.RunnerWorkflowLive do
         %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket
       ) do
     if Authorization.authorize(:runners_read, current_user, selected_account) != :ok or
-         not FeatureFlags.runners_enabled?(selected_account) do
+         not Environment.runners_available?() do
       raise TuistWeb.Errors.NotFoundError,
             dgettext("dashboard_runners", "The page you are looking for doesn't exist or has been moved.")
     end
@@ -166,6 +166,7 @@ defmodule TuistWeb.RunnerWorkflowLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_runners", "Status"),
+        searchable: false,
         type: :option,
         options: [:queued, :claimed, :running, :success, :failure, :cancelled, :skipped],
         options_display_names: %{
@@ -184,6 +185,7 @@ defmodule TuistWeb.RunnerWorkflowLive do
         id: "branch",
         field: :head_branch,
         display_name: dgettext("dashboard_runners", "Branch"),
+        placeholder: dgettext("dashboard_runners", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

@@ -433,6 +433,62 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       assert automation.trigger_config["threshold"] == 3
     end
 
+    test "creates a test duration automation with its threshold in seconds and keeps it across an edit", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      {:ok, lv, _html} = open(conn, organization, project)
+
+      render_hook(lv, "open_create_automation_modal", %{})
+      render_hook(lv, "update_create_automation_form_name", %{"value" => "Slow tests"})
+      render_hook(lv, "update_create_automation_form_window_type", %{"data" => "rolling"})
+      render_hook(lv, "toggle_create_automation_form_trigger_state", %{"data" => "enabled"})
+      html = render_hook(lv, "update_create_automation_form_metric", %{"data" => "test_duration"})
+
+      # A slow test isn't flaky: the flaky label gives way to a Slack message.
+      assert html =~ "is slower than the threshold of automation"
+      refute html =~ "Mark test as flaky"
+      # The duration trigger has no state filter, and one picked earlier is dropped.
+      refute html =~ "create-automation-trigger-states"
+      # Flaky labels don't apply to slow tests, in either action menu (rendered
+      # in portals, which only `render/1` includes).
+      refute render(lv) =~ "add_label_flaky"
+      refute render(lv) =~ "remove_label_flaky"
+
+      render_hook(lv, "update_create_automation_form_statistic", %{"data" => "average"})
+      render_hook(lv, "update_create_automation_form_threshold", %{"value" => "2.5"})
+      render_hook(lv, "update_create_automation_form_window", %{"value" => "7d"})
+      html = render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "change_state"})
+
+      # The default Slack action has no channel yet: the summary leaves it out
+      # and the automation can't be created until one is picked.
+      refute html =~ "Slack: not configured"
+      render_hook(lv, "save_automation", %{})
+      assert [] = Automations.list_alerts(project.id)
+
+      render_hook(lv, "delete_create_automation_form_trigger_action", %{"index" => "0"})
+      render_hook(lv, "save_automation", %{})
+
+      expected = %{
+        "statistic" => "average",
+        "threshold" => 2500,
+        "comparison" => "gte",
+        "window_type" => "last_days",
+        "window" => "7d"
+      }
+
+      assert [%{monitor_type: "test_duration", trigger_config: ^expected} = automation] =
+               Automations.list_alerts(project.id)
+
+      assert [%{"type" => "change_state", "state" => "muted"}] = automation.trigger_actions
+
+      render_hook(lv, "edit_automation", %{"id" => automation.id})
+      render_hook(lv, "save_automation", %{})
+
+      assert [%{trigger_config: ^expected}] = Automations.list_alerts(project.id)
+    end
+
     test "defaults reliability-rate automations to less-than 90 percent", %{
       conn: conn,
       organization: organization,
@@ -495,6 +551,98 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
                %{"type" => "add_label", "label" => "flaky"},
                %{"type" => "change_state", "state" => "muted"}
              ] = automation.trigger_actions
+    end
+
+    test "adds a send_webhook action that only saves once an endpoint subscribed to the event is picked", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      {:ok, endpoint, _secret} =
+        Tuist.Webhooks.create_endpoint(organization.account.id, %{
+          "name" => "Amp flaky triage",
+          "url" => "https://example.com/amp",
+          "event_types" => ["automation.triggered"]
+        })
+
+      {:ok, lv, _html} = open(conn, organization, project)
+
+      render_hook(lv, "open_create_automation_modal", %{})
+      render_hook(lv, "update_create_automation_form_name", %{"value" => "Wake Amp"})
+      html = render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "send_webhook"})
+      assert html =~ "Amp flaky triage"
+      assert html =~ ~s(disabled="" type="button" phx-click="save_automation")
+
+      render_hook(lv, "save_automation", %{})
+      assert [] = Automations.list_alerts(project.id)
+
+      render_hook(lv, "update_create_automation_form_action_webhook", %{
+        "data" => endpoint.id,
+        "index" => "1",
+        "context" => "trigger"
+      })
+
+      render_hook(lv, "save_automation", %{})
+
+      assert [automation] = Automations.list_alerts(project.id)
+      endpoint_id = endpoint.id
+
+      assert [
+               %{"type" => "add_label"},
+               %{
+                 "type" => "send_webhook",
+                 "webhook_endpoint_id" => ^endpoint_id,
+                 "webhook_endpoint_name" => "Amp flaky triage"
+               }
+             ] = automation.trigger_actions
+    end
+
+    test "switches a Slack action to grouped delivery and edits its line template", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      alert =
+        AutomationsFixtures.automation_alert_fixture(
+          project: project,
+          trigger_actions: [%{"type" => "send_slack", "channel" => "C123", "channel_name" => "ios", "message" => "Flaky"}]
+        )
+
+      {:ok, lv, _html} = open(conn, organization, project)
+
+      html = render_hook(lv, "edit_automation", %{"id" => alert.id})
+      assert html =~ "One message per test as soon as it matches."
+      assert html =~ "create-automation-trigger-action-message-0"
+
+      html =
+        render_hook(lv, "update_create_automation_form_action_delivery", %{
+          "data" => "grouped",
+          "index" => "0",
+          "context" => "trigger"
+        })
+
+      assert html =~ "Waits 5 minutes"
+      refute html =~ "create-automation-trigger-action-message-0"
+      assert html =~ "create-automation-trigger-action-digest-message-0"
+
+      render_hook(lv, "update_create_automation_form_action_digest_message", %{
+        "value" => "{{test_case.name}} · {{event}}",
+        "index" => "0",
+        "context" => "trigger"
+      })
+
+      render_hook(lv, "save_automation", %{})
+
+      assert {:ok,
+              %{
+                trigger_actions: [
+                  %{
+                    "delivery" => "grouped",
+                    "channel" => "C123",
+                    "digest_message" => "{{test_case.name}} · {{event}}"
+                  }
+                ]
+              }} = Automations.get_alert(alert.id)
     end
 
     test "deleting all trigger actions does not save (validation rejects empty list)", %{

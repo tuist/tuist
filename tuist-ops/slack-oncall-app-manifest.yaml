@@ -1,0 +1,40 @@
+# Source-of-truth manifest for the customer-facing "Tuist On-call" Slack
+# app. Enterprise customers' named contacts mention it in their shared
+# Slack Connect channel to page Tuist's on-call engineer
+# (TuistOps.Paging). It is separate from Tuist Ops on purpose: it sits
+# in customers' channels, so it holds only what paging needs and says
+# nothing about internal operations.
+#
+# Create it at https://api.slack.com/apps → Create New App → From a
+# manifest. Slack checks the events URL with a request signed by this
+# app's secret, so before the first save drop `event_subscriptions`,
+# install the app, store its signing secret and bot token in
+# TUIST_OPS_BOT (`oncall_slack_signing_secret`, `oncall_slack_bot_token`),
+# deploy, then save the full manifest.
+
+display_information:
+  name: Tuist On-call
+  description: Page Tuist's on-call engineer from a shared channel
+  background_color: "#101010"
+
+features:
+  bot_user:
+    display_name: Tuist On-call
+    always_online: true
+
+oauth_config:
+  scopes:
+    bot:
+      # Receive mentions; external Slack Connect members' mentions arrive too.
+      - app_mentions:read
+      # Reply in the thread of the mention.
+      - chat:write
+
+settings:
+  event_subscriptions:
+    request_url: https://ops.tuist.dev/webhooks/slack/oncall/events
+    bot_events:
+      - app_mention
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

@@ -16,16 +16,29 @@ defmodule Tuist.MCP.Events.Workers.DeliveryWorker do
   def timeout(_job), do: to_timeout(second: 10)
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"subscription_id" => id, "event_id" => event_id, "body" => body}}) do
+  def perform(%Oban.Job{args: %{"subscription_id" => id, "event_id" => event_id, "body" => body} = args}) do
     case Repo.get(Subscription, id) do
       nil ->
         :ok
 
       subscription ->
         if SubscriptionAuthorization.authorized?(subscription) do
-          deliver(subscription, event_id, body)
+          # Keep the identity of deliveries already queued before message IDs
+          # were separated from event IDs, including any retries in flight.
+          deliver(subscription, Map.get(args, "message_id", event_id), body)
         else
           delete_subscription(subscription.id)
+
+          if subscription.protocol == :extension and DateTime.after?(subscription.refresh_before, DateTime.utc_now()) do
+            Callback.post(
+              subscription.callback_url,
+              subscription.signing_secret,
+              subscription.id,
+              "msg_terminated_" <> Ecto.UUID.generate(),
+              JSON.encode!(%{"type" => "terminated", "error" => %{"code" => -32_024, "message" => "Forbidden"}})
+            )
+          end
+
           :ok
         end
     end
@@ -47,36 +60,40 @@ defmodule Tuist.MCP.Events.Workers.DeliveryWorker do
     :ok
   end
 
-  defp handle_response({:ok, %{status: 410}}, subscription), do: delete_subscription(subscription.id)
+  defp handle_response({:ok, %{status: 410}}, %{protocol: :legacy} = subscription),
+    do: delete_subscription(subscription.id)
+
+  defp handle_response({:ok, %{status: 410}}, _subscription), do: {:discard, :event_rejected}
   defp handle_response({:ok, %{status: 413}}, _subscription), do: {:discard, :payload_rejected}
   defp handle_response({:ok, %{status: status}}, _subscription), do: {:error, {:callback_status, status}}
-  defp handle_response({:error, :timeout}, subscription), do: handle_timeout(subscription.id)
-  defp handle_response({:error, :overloaded}, _subscription), do: {:snooze, 5}
-  defp handle_response({:error, :invalid_callback_url}, _subscription), do: {:discard, :invalid_callback_url}
-  defp handle_response({:error, reason}, _subscription), do: {:error, reason}
 
-  defp handle_timeout(id) do
-    query =
-      from s in Subscription,
-        where: s.id == ^id,
-        select: {s.consecutive_timeouts, s.first_timeout_at},
-        update: [
-          inc: [consecutive_timeouts: 1],
-          set: [first_timeout_at: fragment("COALESCE(first_timeout_at, CURRENT_TIMESTAMP)")]
-        ]
+  defp handle_response({:error, :timeout}, subscription) do
+    {_, attempts} =
+      Repo.update_all(
+        from(s in Subscription,
+          where: s.id == ^subscription.id,
+          select: {s.consecutive_timeouts, s.first_timeout_at},
+          update: [
+            inc: [consecutive_timeouts: 1],
+            set: [first_timeout_at: fragment("COALESCE(first_timeout_at, CURRENT_TIMESTAMP)")]
+          ]
+        ),
+        []
+      )
 
-    {_, attempts} = Repo.update_all(query, [])
-
-    now = DateTime.utc_now()
-
-    if Enum.any?(attempts, fn {count, first_at} ->
-         count >= 3 and DateTime.diff(now, first_at, :second) >= 300
-       end) do
-      delete_subscription(id)
+    if subscription.protocol == :legacy and
+         Enum.any?(attempts, fn {count, first_at} ->
+           count >= 3 and DateTime.diff(DateTime.utc_now(), first_at, :second) >= 300
+         end) do
+      delete_subscription(subscription.id)
     else
       {:error, :timeout}
     end
   end
+
+  defp handle_response({:error, :overloaded}, _subscription), do: {:snooze, 5}
+  defp handle_response({:error, :invalid_callback_url}, _subscription), do: {:discard, :invalid_callback_url}
+  defp handle_response({:error, reason}, _subscription), do: {:error, reason}
 
   defp reset_timeouts(id) do
     Repo.update_all(from(s in Subscription, where: s.id == ^id),

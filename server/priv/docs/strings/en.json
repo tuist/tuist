@@ -8,6 +8,8 @@
       "other-features": { "text": "Other features" }
     },
     "items": {
+      "agent-frameworks": { "text": "Agent frameworks" },
+      "agent-platforms": { "text": "Agent platforms" },
       "agentic-coding": { "text": "Agentic coding" },
       "amp": { "text": "Amp" },
       "api": { "text": "API" },
@@ -23,28 +25,37 @@
       "compatibility": { "text": "Compatibility" },
       "coverage": { "text": "Coverage" },
       "data-retention": { "text": "Data retention" },
+      "devin": { "text": "Devin" },
       "docker": { "text": "Docker" },
+      "e2e": { "text": "e2e" },
       "elixir": { "text": "Elixir" },
       "elixir-cache": { "text": "Elixir cache" },
       "entire": { "text": "Entire" },
+      "gemini": { "text": "Gemini" },
       "github-actions": { "text": "GitHub Actions" },
       "gitlab-ci": { "text": "GitLab CI" },
       "gradle": { "text": "Gradle" },
       "grafana": { "text": "Grafana" },
+      "images": { "text": "Images" },
       "implicit-dependencies": { "text": "Implicit dependencies" },
       "iphone-app": { "text": "iPhone app" },
       "macos-app": { "text": "macOS app" },
+      "mastra": { "text": "Mastra" },
       "new-project": { "text": "New project" },
-      "once": { "text": "Once" },
-      "once-cache": { "text": "Once cache" },
-      "once-project": { "text": "Once project" },
-      "once-remote-execution": { "text": "Once remote execution" },
+      "once": { "text": "Struo" },
+      "once-cache": { "text": "Struo cache" },
+      "once-project": { "text": "Struo project" },
+      "once-remote-execution": { "text": "Struo remote execution" },
+      "opencode": { "text": "OpenCode" },
+      "orca": { "text": "Orca" },
       "origin": { "text": "Origin" },
+      "pi": { "text": "Pi" },
       "profiles": { "text": "Profiles" },
       "project-description": { "text": "Project description" },
       "release": { "text": "Release" },
       "release-calendar": { "text": "Release calendar" },
       "release-channels": { "text": "Release channels" },
+      "rex": { "text": "Rex" },
       "run-previews": { "text": "Run previews" },
       "rust": { "text": "Rust" },
       "rust-cache": { "text": "Rust cache" },
@@ -53,7 +64,12 @@
       "scim-provisioning": { "text": "SCIM provisioning" },
       "server-api": { "text": "Server API" },
       "single-sign-on": { "text": "Single Sign-On" },
+      "smolagents": { "text": "smolagents" },
       "supported-types": { "text": "Supported types" },
+      "testing": { "text": "Testing" },
+      "vercel-ai-sdk": { "text": "Vercel AI SDK" },
+      "openai-agents-sdk": { "text": "OpenAI Agents SDK" },
+      "langchain-deep-agents": { "text": "LangChain Deep Agents" },
       "webhooks": { "text": "Webhooks" },
       "xcodegen-project": { "text": "XcodeGen project" },
       "xcodeproj-integration": { "text": "Xcodeproj integration" },
@@ -178,6 +194,17 @@
         "examples": {
           "text": "Examples"
         },
+        "concepts": {
+          "text": "Concepts",
+          "items": {
+            "flaky-test": {
+              "text": "Flaky tests"
+            },
+            "build-cache": {
+              "text": "Build cache"
+            }
+          }
+        },
         "libraries": {
           "text": "Libraries"
         },
@@ -282,9 +309,6 @@
         },
         "status": {
           "text": "Status"
-        },
-        "metrics-dashboard": {
-          "text": "Metrics dashboard"
         }
       }
     },
@@ -503,6 +527,17 @@
                   "text": "Generated Xcode project"
                 }
               }
+            },
+            "snapshots": {
+              "text": "Snapshots",
+              "items": {
+                "generated-xcode-project": {
+                  "text": "Generated Xcode project"
+                }
+              }
+            },
+            "remote-builds": {
+              "text": "Remote"
             },
             "insights": {
               "text": "Insights",

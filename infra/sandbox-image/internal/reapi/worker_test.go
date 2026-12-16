@@ -158,6 +158,33 @@ func TestWorkerLeavesCachePublicationToCaller(t *testing.T) {
 	}
 }
 
+func TestPublishedResultLeavesOutTheExecutorsUsage(t *testing.T) {
+	w, m := harness(t)
+	d := action(t, m, "true", &re.Directory{}, nil)
+	response, cacheable := w.Execute(context.Background(), d)
+	if !cacheable {
+		t.Fatalf("not cacheable: %v", response)
+	}
+	usage, err := usageMetadata(Usage{CPUMs: 7, VCPUs: 2, MemoryGB: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Result.ExecutionMetadata.AuxiliaryMetadata = append(response.Result.ExecutionMetadata.AuxiliaryMetadata, usage)
+	if err := w.CAS.PublishResult(context.Background(), d, response.Result); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := m.GetActionResult(context.Background(), &re.GetActionResultRequest{ActionDigest: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadUsage(stored.ExecutionMetadata); ok || stored.ExitCode != 0 || stored.ExecutionMetadata.GetWorker() == "" {
+		t.Fatalf("stored result: %v", stored)
+	}
+	if _, ok := ReadUsage(response.Result.ExecutionMetadata); !ok {
+		t.Fatal("publishing changed the response the gateway still needs")
+	}
+}
+
 // publish stands in for the gateway, which stores cacheable results.
 func publish(t *testing.T, m *memoryCAS, d *re.Digest, response *re.ExecuteResponse, cacheable bool) {
 	t.Helper()
@@ -205,6 +232,101 @@ func TestMissingInputRetainsBazelRetryDetails(t *testing.T) {
 	if !ok || len(detail.Violations) != 1 || detail.Violations[0].Type != "MISSING" || detail.Violations[0].Subject != "blobs/"+missing.Hash+"/5" {
 		t.Fatalf("missing input details: %v", s.Details())
 	}
+}
+
+// The first connection reaches a cache that lacks an input the client
+// uploaded to another (a primary that moved); the worker reads it again on a
+// new connection and uploads its outputs there.
+func TestMissingInputIsReadAgainOnANewConnection(t *testing.T) {
+	for _, batched := range []bool{false, true} {
+		t.Run(fmt.Sprintf("batched=%v", batched), func(t *testing.T) {
+			w, stale := harness(t)
+			current := &memoryCAS{blobs: map[string][]byte{}, actions: map[string]*re.ActionResult{}}
+			if batched {
+				stale.batchRead = func(_ context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
+					return batchResponse(stale, r), nil
+				}
+				current.batchRead = func(_ context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
+					return batchResponse(current, r), nil
+				}
+			}
+			d := action(t, stale, "cat input > output", &re.Directory{Files: []*re.FileNode{{Name: "input", Digest: current.put([]byte("uploaded after the move\n"))}}}, []string{"output"})
+			for hash, b := range stale.blobs {
+				current.blobs[hash] = b
+			}
+			var reconnects atomic.Int32
+			w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+				reconnects.Add(1)
+				return serveMemory(t, current), nil
+			}
+			response, _ := w.Execute(context.Background(), d)
+			if response.Status.GetCode() != 0 || response.Result.GetExitCode() != 0 || len(response.Result.GetOutputFiles()) != 1 {
+				t.Fatalf("execute: %v", response)
+			}
+			if reconnects.Load() != 1 {
+				t.Fatalf("%d reconnects; want one", reconnects.Load())
+			}
+			if string(current.blobs[response.Result.OutputFiles[0].Digest.Hash]) != "uploaded after the move\n" {
+				t.Fatal("outputs were not uploaded on the new connection")
+			}
+		})
+	}
+	// An input the new primary receives from its replica after the reconnect
+	// is waited for.
+	t.Run("replicated later", func(t *testing.T) {
+		w, stale := harness(t)
+		current := &memoryCAS{blobs: map[string][]byte{}, actions: map[string]*re.ActionResult{}}
+		late := []byte("replicated after the move\n")
+		h := sha256.Sum256(late)
+		digest := &re.Digest{Hash: hex.EncodeToString(h[:]), SizeBytes: int64(len(late))}
+		d := action(t, stale, "cat input > output", &re.Directory{Files: []*re.FileNode{{Name: "input", Digest: digest}}}, []string{"output"})
+		for hash, b := range stale.blobs {
+			current.blobs[hash] = b
+		}
+		w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+			time.AfterFunc(400*time.Millisecond, func() { current.put(late) })
+			return serveMemory(t, current), nil
+		}
+		response, _ := w.Execute(context.Background(), d)
+		if response.Status.GetCode() != 0 || response.Result.GetExitCode() != 0 {
+			t.Fatalf("execute: %v", response)
+		}
+	})
+	// An input missing everywhere still fails the action, after one reconnect
+	// and at most the wait budget.
+	w, m := harness(t)
+	missing := &re.Digest{Hash: strings.Repeat("b", 64), SizeBytes: 5}
+	d := action(t, m, "true", &re.Directory{Files: []*re.FileNode{{Name: "missing", Digest: missing}}}, nil)
+	var reconnects atomic.Int32
+	w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+		reconnects.Add(1)
+		return serveMemory(t, m), nil
+	}
+	started := time.Now()
+	response, _ := w.Execute(context.Background(), d)
+	if status.FromProto(response.Status).Code() != codes.FailedPrecondition || reconnects.Load() != 1 {
+		t.Fatalf("input missing everywhere: %v after %d reconnects", response, reconnects.Load())
+	}
+	if took := time.Since(started); took > missingWaitBudget+time.Second {
+		t.Fatalf("input missing everywhere failed after %s", took)
+	}
+}
+
+func serveMemory(t *testing.T, m *memoryCAS) *grpc.ClientConn {
+	t.Helper()
+	listener := bufconn.Listen(1 << 20)
+	server := grpc.NewServer()
+	bs.RegisterByteStreamServer(server, m)
+	re.RegisterActionCacheServer(server, m)
+	re.RegisterContentAddressableStorageServer(server, m)
+	go server.Serve(listener)
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient("passthrough:///cas", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
 }
 
 func TestWorkerCompilesAndRunsCProgram(t *testing.T) {
@@ -277,7 +399,12 @@ func TestWorkerFailureAndTimeout(t *testing.T) {
 		timeout   time.Duration
 		code      codes.Code
 		exit      int32
-	}{{"failure", "printf failed >&2; exit 7", 0, codes.OK, 7}, {"timeout", "sleep 30", 30 * time.Millisecond, codes.DeadlineExceeded, 124}} {
+	}{
+		{"failure", "printf failed >&2; exit 7", 0, codes.OK, 7},
+		{"timeout", "sleep 30", 30 * time.Millisecond, codes.DeadlineExceeded, 124},
+		// Bazel's "eternal" test timeout: runs, under the worker's ceiling.
+		{"timeout above the ceiling", "exit 0", time.Hour, codes.OK, 0},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			w, m := harness(t)
 			d := action(t, m, test.cmd, &re.Directory{}, nil)
@@ -407,7 +534,17 @@ func TestWorkerRunsOnlyInAVMOfTheRequestedSize(t *testing.T) {
 			}
 		})
 	}
+	// Without the property the control plane picked the size, even one
+	// smaller than DefaultMemoryGB.
 	w, m := harness(t)
+	w.MemoryGB = 2
+	if r, _ := w.Execute(context.Background(), action(t, m, "touch executed", &re.Directory{}, nil)); r.Status.Code != int32(codes.OK) {
+		t.Fatalf("no size in a 2 GB VM: %v", r)
+	}
+	if r, _ := w.Execute(context.Background(), withProperty(t, m, action(t, m, "true", &re.Directory{}, nil), MemoryProperty, "4")); r.Status.Code != int32(codes.FailedPrecondition) {
+		t.Fatalf("4 GB asked in a 2 GB VM: %v", r)
+	}
+	w, m = harness(t)
 	d := withProperty(t, m, action(t, m, "true", &re.Directory{}, nil), "other", "x")
 	if r, _ := w.Execute(context.Background(), d); r.Status.Code != int32(codes.FailedPrecondition) {
 		t.Fatalf("unknown property: %v", r)
@@ -423,7 +560,7 @@ func TestWorkerExplainsOOMKillsAndSignals(t *testing.T) {
 		stderr    string
 	}{
 		// A wrapper whose child the OOM killer ended, like rules_rust's process_wrapper.
-		{"oom kill behind a wrapper", "printf partial >&2; exit 1", 0, 2, 1, "partial\ntuist: this action ran out of memory: the kernel's OOM killer ended 2 of its processes in a remote execution VM with 4 GB. Run it in a larger VM by adding exec_properties = {\"tuist-memory-gb\": \"8\"} to its target.\n"},
+		{"oom kill behind a wrapper", "printf partial >&2; exit 1", 0, 2, 1, "partial\ntuist: this action ran out of memory: the kernel's OOM killer ended 2 of its processes in a remote execution VM with 4 GB. Where automatic task sizing is on, its next run gets a larger VM; otherwise run it in one by adding exec_properties = {\"tuist-memory-gb\": \"8\"} to its target.\n"},
 		{"oom kill in the largest VM", "exit 1", 16, 1, 1, "\ntuist: this action ran out of memory: the kernel's OOM killer ended 1 of its processes in a remote execution VM with 16 GB. That is the largest VM size.\n"},
 		{"oom kill without failure", "printf ok >&2", 0, 1, 0, "ok"},
 		{"signal", "kill -TERM $$", 0, 0, 128, "\ntuist: the action's command was killed by signal 15 (terminated).\n"},

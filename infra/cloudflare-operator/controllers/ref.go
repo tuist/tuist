@@ -24,8 +24,10 @@ func makeRef(kindPrefix, name, uid string) string {
 // String constants callers pass as kindPrefix. Keep short — refs are
 // capped at 32 chars total by Cloudflare and the hash suffix eats 20.
 const (
-	rateLimitRefPrefix  = "cfrl_"
-	customRuleRefPrefix = "cfcustom_"
+	rateLimitRefPrefix     = "cfrl_"
+	customRuleRefPrefix    = "cfcustom_"
+	cacheRuleRefPrefix     = "cfcache_"
+	requestHeaderRefPrefix = "cfreqhdr_"
 )
 
 // sanityRef panics if the produced ref would violate Cloudflare's

@@ -4,10 +4,16 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
   alias Tuist.Bundles
   alias Tuist.Projects
+  alias Tuist.Repo
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.Workers.DispatchWorker
+  alias Tuist.Runners.Workers.RecordWorkflowRunWorker
+  alias Tuist.Runners.WorkflowJob
+  alias Tuist.Runners.WorkflowJobs
+  alias Tuist.Snapshots.Build
   alias Tuist.VCS
+  alias Tuist.VCS.GitHubAppInstallation
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.BundlesFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -251,7 +257,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       installation_id = "fresh-install-id"
       html_url = "https://github.example.com/organizations/x/settings/installations/fresh-install-id"
 
-      pending_row = %Tuist.VCS.GitHubAppInstallation{
+      pending_row = %GitHubAppInstallation{
         id: "00000000-0000-0000-0000-000000000001",
         account_id: user.account.id,
         installation_id: nil,
@@ -278,6 +284,32 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
         })
 
       assert result.status == 200
+    end
+
+    test "releases the installation account's parked runner jobs when it accepts new permissions", %{conn: conn} do
+      account = AccountsFixtures.user_fixture().account
+      other_account = AccountsFixtures.user_fixture().account
+      VCSFixtures.github_app_installation_fixture(account_id: account.id, installation_id: "770001")
+      held_until = DateTime.add(DateTime.utc_now(), 1800, :second)
+
+      for {workflow_job_id, account_id} <- [{770_011, account.id}, {770_012, other_account.id}] do
+        :ok =
+          WorkflowJobs.upsert_queued(%{workflow_job_id: workflow_job_id, account_id: account_id, fleet_name: "fleet-a"})
+
+        :ok = WorkflowJobs.hold_dispatch(workflow_job_id, held_until)
+      end
+
+      conn = put_req_header(conn, "x-github-event", "installation")
+
+      result =
+        GitHubController.handle(conn, %{
+          "action" => "new_permissions_accepted",
+          "installation" => %{"id" => 770_001}
+        })
+
+      assert result.status == 200
+      assert is_nil(Repo.get!(WorkflowJob, 770_011).dispatch_held_until)
+      assert Repo.get!(WorkflowJob, 770_012).dispatch_held_until
     end
 
     test "returns ok for installation events with non-deleted actions", %{conn: conn} do
@@ -564,6 +596,153 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       assert result.status == 200
     end
 
+    test "records nothing for a bundle whose project another installation's secret signed for", %{conn: conn} do
+      # Given
+      %{project: project} = bundle_size_check_run_setup()
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      other_tenant = AccountsFixtures.organization_fixture().account
+      signer = ghes_bundle_installation_fixture(other_tenant)
+
+      conn = conn |> put_req_header("x-github-event", "check_run") |> Plug.Conn.assign(:github_installation, signer)
+
+      expect(VCS, :update_check_run, fn params ->
+        assert params.installation.id == signer.id
+        assert params.conclusion == "action_required"
+        {:ok, %{"id" => 42}}
+      end)
+
+      # When
+      result = GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      assert result.status == 200
+      assert is_nil(Bundles.get_bundle_size_approval(bundle.id))
+    end
+
+    test "records an accept signed by the GHES installation the project is connected through", %{conn: conn} do
+      # Given
+      account = AccountsFixtures.organization_fixture().account
+      signer = ghes_bundle_installation_fixture(account)
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "org/repo", provider: :github]
+        )
+
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      conn = conn |> put_req_header("x-github-event", "check_run") |> Plug.Conn.assign(:github_installation, signer)
+
+      # A github.com account whose numeric id happens to equal the GHES sender's.
+      github_com_user = AccountsFixtures.user_fixture()
+      AccountsFixtures.oauth2_identity_fixture(user: github_com_user, provider: :github, id_in_provider: "999")
+
+      expect(VCS, :update_check_run, fn params ->
+        assert params.conclusion == "success"
+        {:ok, %{"id" => 42}}
+      end)
+
+      # When
+      result = GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      assert result.status == 200
+      approval = Bundles.get_bundle_size_approval(bundle.id)
+      assert approval.approved_by_handle == "octocat"
+      assert is_nil(approval.approved_by_user_id)
+    end
+
+    test "attributes a github.com accept to the Tuist user who signed in with that GitHub account", %{conn: conn} do
+      # Given
+      %{project: project} = bundle_size_check_run_setup()
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      user = AccountsFixtures.user_fixture()
+      AccountsFixtures.oauth2_identity_fixture(user: user, provider: :github, id_in_provider: "999")
+      conn = put_req_header(conn, "x-github-event", "check_run")
+
+      expect(VCS, :get_github_app_installation_by_installation_id, fn _ -> {:ok, %{installation_id: "12345"}} end)
+      expect(VCS, :update_check_run, fn _params -> {:ok, %{"id" => 42}} end)
+
+      # When
+      GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      assert Bundles.get_bundle_size_approval(bundle.id).approved_by_user_id == user.id
+    end
+
+    test "records nothing for a bundle whose project is connected to another repository", %{conn: conn} do
+      # Given
+      %{project: project} = bundle_size_check_run_setup(repository_full_handle: "org/other-repo")
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      conn = put_req_header(conn, "x-github-event", "check_run")
+
+      expect(VCS, :get_github_app_installation_by_installation_id, fn _ -> {:ok, %{installation_id: "12345"}} end)
+
+      expect(VCS, :update_check_run, fn params ->
+        assert params.conclusion == "action_required"
+        assert params.output.summary =~ "not the one this project is connected to"
+        assert hd(params.actions).identifier == "accept_bundle_size"
+        {:ok, %{"id" => 42}}
+      end)
+
+      # When
+      result = GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      assert result.status == 200
+      assert is_nil(Bundles.get_bundle_size_approval(bundle.id))
+    end
+
+    test "matches the repository regardless of letter case", %{conn: conn} do
+      # Given
+      %{project: project} = bundle_size_check_run_setup(repository_full_handle: "Org/Repo")
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      conn = put_req_header(conn, "x-github-event", "check_run")
+
+      expect(VCS, :get_github_app_installation_by_installation_id, fn _ -> {:ok, %{installation_id: "12345"}} end)
+
+      expect(VCS, :update_check_run, fn params ->
+        assert params.conclusion == "success"
+        {:ok, %{"id" => 42}}
+      end)
+
+      # When
+      GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      assert Bundles.get_bundle_size_approval(bundle.id).approved_by_handle == "octocat"
+    end
+
+    test "a GHES approver on a selected-approvers project is matched by that server's user id", %{conn: conn} do
+      # Given
+      account = AccountsFixtures.organization_fixture().account
+      signer = ghes_bundle_installation_fixture(account)
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "org/repo", provider: :github]
+        )
+
+      {:ok, project} = Projects.update_project(project, %{bundle_size_approval_policy: :selected})
+      BundlesFixtures.bundle_size_approver_fixture(project: project, github_handle: "octocat", github_id: "999")
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      conn = conn |> put_req_header("x-github-event", "check_run") |> Plug.Conn.assign(:github_installation, signer)
+
+      expect(VCS, :update_check_run, fn params ->
+        assert params.conclusion == "success"
+        {:ok, %{"id" => 42}}
+      end)
+
+      # When
+      GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      approval = Bundles.get_bundle_size_approval(bundle.id)
+      assert approval.approved_by_handle == "octocat"
+      assert is_nil(approval.approved_by_user_id)
+    end
+
     test "does not accept when a stamped check run cannot be matched to its bundle", %{conn: conn} do
       # A bundle read that comes back empty is not evidence that nobody needs
       # to be checked, so this must not take the accept path.
@@ -780,12 +959,123 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       assert conn.assigns[:github_installation].id == row_b.id
     end
 
+    test "accepts the secret a rotation replaced until its overlap ends", %{conn: conn} do
+      stub(Tuist.Environment, :github_app_webhook_secret, fn -> "env-secret" end)
+
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "888",
+          client_id: "Iv1.x",
+          private_key: "pem",
+          webhook_secret: "new-secret"
+        )
+
+      raw_body = ~s({"installation":{"id":"#{installation.installation_id}"}})
+
+      installation
+      |> GitHubAppInstallation.credentials_changeset(%{
+        previous_webhook_secret: "old-secret",
+        previous_webhook_secret_expires_at: DateTime.add(DateTime.utc_now(), 30, :minute)
+      })
+      |> Repo.update!()
+
+      signed = put_signed_body(conn, raw_body, "old-secret")
+      assert {:ok, "old-secret", signed} = GitHubController.resolve_webhook_secret(signed)
+      assert signed.assigns[:github_installation].id == installation.id
+
+      expired =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "890",
+          client_id: "Iv1.x",
+          private_key: "pem",
+          webhook_secret: "new-secret"
+        )
+
+      expired
+      |> GitHubAppInstallation.credentials_changeset(%{
+        previous_webhook_secret: "old-secret",
+        previous_webhook_secret_expires_at: DateTime.add(DateTime.utc_now(), -1, :minute)
+      })
+      |> Repo.update!()
+
+      expired_body = ~s({"installation":{"id":"#{expired.installation_id}"}})
+
+      assert GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), expired_body, "old-secret")) ==
+               "env-secret"
+    end
+
+    test "verifies a delivery signed with a secret rotated after the lookup was cached", %{conn: conn} do
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "889",
+          client_id: "Iv1.x",
+          private_key: "pem",
+          webhook_secret: "before-rotation"
+        )
+
+      raw_body = ~s({"installation":{"id":"#{installation.installation_id}"}})
+
+      assert {:ok, "before-rotation", _} =
+               GitHubController.resolve_webhook_secret(put_signed_body(conn, raw_body, "before-rotation"))
+
+      # Another replica rotates the secret; this one still has the old row cached.
+      installation
+      |> GitHubAppInstallation.credentials_changeset(%{webhook_secret: "after-rotation"})
+      |> Repo.update!()
+
+      assert {:ok, "after-rotation", _} =
+               GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), raw_body, "after-rotation"))
+    end
+
     test "falls back to the env-var secret when no row matches", %{conn: conn} do
       stub(Tuist.Environment, :github_app_webhook_secret, fn -> "env-secret" end)
 
       conn = %{conn | body_params: %{"installation" => %{"id" => 4242}}}
 
       assert GitHubController.resolve_webhook_secret(conn) == "env-secret"
+    end
+
+    test "rejects a revoked secret despite a warm lookup cache", %{conn: conn} do
+      stub(Tuist.Environment, :github_app_webhook_secret, fn -> "global" end)
+
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "891",
+          private_key: "pem",
+          webhook_secret: "revoked"
+        )
+
+      raw_body = ~s({"installation":{"id":"#{installation.installation_id}"}})
+      assert {:ok, "revoked", _} = GitHubController.resolve_webhook_secret(put_signed_body(conn, raw_body, "revoked"))
+
+      installation
+      |> GitHubAppInstallation.credentials_changeset(%{webhook_secret: "replacement"})
+      |> Repo.update!()
+
+      assert GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), raw_body, "revoked")) == "global"
+
+      assert post_signed_webhook(recycle(conn), "ping", JSON.decode!(raw_body), "revoked").status == 403
+
+      assert {:ok, "replacement", _} =
+               GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), raw_body, "replacement"))
+    end
+
+    test "accepts the staged global secret only before its shared deadline", %{conn: conn} do
+      stub(Tuist.Environment, :github_app_webhook_secret, fn -> "primary" end)
+
+      stub(Tuist.Environment, :github_app_webhook_rotation, fn ->
+        {"staged", DateTime.to_iso8601(DateTime.add(DateTime.utc_now(), 60, :second))}
+      end)
+
+      raw_body = ~s({"installation":{"id":424242}})
+      assert GitHubController.resolve_webhook_secret(put_signed_body(conn, raw_body, "staged")) == "staged"
+      stub(Tuist.Environment, :github_app_webhook_rotation, fn -> {"staged", "2000-01-01T00:00:00Z"} end)
+      assert GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), raw_body, "staged")) == "primary"
+      assert post_signed_webhook(recycle(conn), "ping", JSON.decode!(raw_body), "staged").status == 403
     end
 
     test "falls back to the env-var secret for github.com installations whose row carries no per-installation secret",
@@ -1015,6 +1305,63 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
     end
   end
 
+  describe "handle/2 workflow_run" do
+    defp workflow_run_params(action) do
+      %{
+        "action" => action,
+        "installation" => %{"id" => 42},
+        "workflow_run" => %{
+          "id" => 30_433_642,
+          "run_attempt" => 1,
+          "event" => "push",
+          "head_branch" => "main",
+          "head_commit" => %{"message" => "Fix the thing"},
+          "head_repository" => %{"id" => 123},
+          "repository" => %{"id" => 123},
+          "pull_requests" => []
+        },
+        "repository" => %{"id" => 123, "full_name" => "org/repo", "default_branch" => "main"}
+      }
+    end
+
+    test "enqueues the requested run's scope inputs", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("x-github-event", "workflow_run")
+        |> put_req_header("x-github-delivery", "run-delivery")
+        |> GitHubController.handle(workflow_run_params("requested"))
+
+      assert conn.status == 200
+
+      assert_enqueued(
+        worker: RecordWorkflowRunWorker,
+        args: %{
+          "installation_id" => 42,
+          "delivery_guid" => "run-delivery",
+          "run" => %{
+            "id" => 30_433_642,
+            "run_attempt" => 1,
+            "event" => "push",
+            "head_branch" => "main",
+            "head_repository" => %{"id" => 123},
+            "pull_requests" => [],
+            "repository" => %{"id" => 123, "full_name" => "org/repo", "default_branch" => "main"}
+          }
+        }
+      )
+    end
+
+    test "200s without enqueueing other actions", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("x-github-event", "workflow_run")
+        |> GitHubController.handle(workflow_run_params("completed"))
+
+      assert conn.status == 200
+      refute_enqueued(worker: RecordWorkflowRunWorker)
+    end
+  end
+
   describe "POST /webhooks/github tenant binding" do
     # These cases go through the endpoint, so the real `WebhookPlug` HMAC
     # check and `resolve_webhook_secret/1` pick the installation row, and
@@ -1046,7 +1393,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       %{attacker: attacker, victim: victim, victim_installation_id: victim_installation_id}
     end
 
-    defp ghes_installation_fixture(account, installation_id) do
+    defp ghes_installation_fixture(account, installation_id, webhook_secret \\ "s") do
       app_id = System.unique_integer([:positive])
 
       VCSFixtures.github_app_installation_fixture(
@@ -1058,7 +1405,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
         client_id: "Iv1.x",
         client_secret: "csec",
         private_key: "-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----",
-        webhook_secret: "s"
+        webhook_secret: webhook_secret
       )
     end
 
@@ -1200,7 +1547,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       attacker_job_id = System.unique_integer([:positive])
 
       :ok =
-        Tuist.Runners.WorkflowJobs.upsert_queued(%{
+        WorkflowJobs.upsert_queued(%{
           workflow_job_id: attacker_job_id,
           account_id: attacker.id,
           fleet_name: "macos-pool",
@@ -1329,21 +1676,162 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
       assert queued_count(tenant) == 1
     end
+
+    defp reviewable_snapshot_build(account, repository_full_handle) do
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: repository_full_handle, provider: :github]
+        )
+
+      Repo.insert!(%Build{
+        project_id: project.id,
+        set_name: "phone",
+        git_commit_sha: "abc123",
+        git_branch: "feature",
+        state: "processed",
+        changed_count: 1
+      })
+    end
+
+    defp snapshot_press(installation, build, repository_full_handle) do
+      %{
+        "action" => "requested_action",
+        "installation" => installation,
+        "check_run" => %{"id" => 77, "name" => "tuist/snapshots (phone)", "external_id" => build.id},
+        "requested_action" => %{"identifier" => "approve_snapshots"},
+        "repository" => %{"full_name" => repository_full_handle},
+        "sender" => %{"id" => 1, "login" => "trusted-reviewer"}
+      }
+    end
+
+    defp approved_by(build), do: Repo.get!(Build, build.id).approved_by_github_handle
+
+    test "a GHES tenant cannot approve another tenant's snapshot build",
+         %{conn: conn, attacker: attacker, victim: victim, victim_installation_id: victim_installation_id} do
+      attacker_installation = ghes_installation_fixture(attacker, "1008")
+      attacker_press = %{"id" => 1008, "app_id" => String.to_integer(attacker_installation.app_id)}
+
+      # A github.com-connected victim, whose check run lives on github.com.
+      github_com_build = reviewable_snapshot_build(victim, "victim/repo")
+
+      conn
+      |> post_signed_webhook("check_run", snapshot_press(attacker_press, github_com_build, "victim/repo"), "s")
+      |> assert_signature_accepted()
+
+      # A victim on another GHES host, with its own App and secret.
+      ghes_victim = AccountsFixtures.organization_fixture().account
+      ghes_installation_fixture(ghes_victim, "1009", "victim-secret")
+      ghes_build = reviewable_snapshot_build(ghes_victim, "victim/ghes-repo")
+
+      build_conn()
+      |> post_signed_webhook("check_run", snapshot_press(attacker_press, ghes_build, "victim/ghes-repo"), "s")
+      |> assert_signature_accepted()
+
+      assert approved_by(github_com_build) == nil
+      assert approved_by(ghes_build) == nil
+
+      # The same presses, delivered by each build's own installation, approve.
+      build_conn()
+      |> post_signed_webhook(
+        "check_run",
+        snapshot_press(%{"id" => victim_installation_id, "app_id" => 1}, github_com_build, "victim/repo"),
+        "github-com-env-secret"
+      )
+      |> assert_signature_accepted()
+
+      ghes_victim_installation = Repo.get_by!(GitHubAppInstallation, account_id: ghes_victim.id)
+
+      build_conn()
+      |> post_signed_webhook(
+        "check_run",
+        snapshot_press(
+          %{"id" => 1009, "app_id" => String.to_integer(ghes_victim_installation.app_id)},
+          ghes_build,
+          "victim/ghes-repo"
+        ),
+        "victim-secret"
+      )
+      |> assert_signature_accepted()
+
+      assert approved_by(github_com_build) == "trusted-reviewer"
+      assert approved_by(ghes_build) == "trusted-reviewer"
+    end
+
+    test "a GHES tenant cannot record a bundle size approval for another tenant's bundle",
+         %{conn: conn, attacker: attacker, victim: victim, victim_installation_id: victim_installation_id} do
+      stub(VCS, :update_check_run, fn _params -> {:ok, %{"id" => 42}} end)
+      attacker_installation = ghes_installation_fixture(attacker, "1010")
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: victim.id,
+          vcs_connection: [repository_full_handle: "victim/repo", provider: :github]
+        )
+
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+
+      press = fn installation ->
+        %{
+          "action" => "requested_action",
+          "installation" => installation,
+          "check_run" => %{"id" => 42, "name" => "tuist/bundle-size", "external_id" => bundle.id},
+          "requested_action" => %{"identifier" => "accept_bundle_size"},
+          "repository" => %{"full_name" => "victim/repo"},
+          "sender" => %{"id" => 1, "login" => "trusted-reviewer"}
+        }
+      end
+
+      conn
+      |> post_signed_webhook(
+        "check_run",
+        press.(%{"id" => 1010, "app_id" => String.to_integer(attacker_installation.app_id)}),
+        "s"
+      )
+      |> assert_signature_accepted()
+
+      assert is_nil(Bundles.get_bundle_size_approval(bundle.id))
+
+      # The same press from the victim's own github.com installation records.
+      build_conn()
+      |> post_signed_webhook(
+        "check_run",
+        press.(%{"id" => victim_installation_id, "app_id" => 1}),
+        "github-com-env-secret"
+      )
+      |> assert_signature_accepted()
+
+      assert Bundles.get_bundle_size_approval(bundle.id).approved_by_handle == "trusted-reviewer"
+    end
   end
 
   defp bundle_size_check_run_setup(opts \\ []) do
     user = AccountsFixtures.user_fixture(preload: [:account])
     organization = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
 
-    project_opts = [account_id: organization.account.id]
+    # A bundle-size check run is only posted through the project's GitHub
+    # connection, and a press counts only from the installation behind it.
+    project =
+      ProjectsFixtures.project_fixture(
+        account_id: organization.account.id,
+        vcs_connection: [
+          repository_full_handle: Keyword.get(opts, :repository_full_handle, "org/repo"),
+          provider: :github
+        ]
+      )
 
-    project_opts =
-      case Keyword.get(opts, :repository_full_handle) do
-        nil -> project_opts
-        handle -> Keyword.put(project_opts, :vcs_connection, repository_full_handle: handle, provider: :github)
-      end
+    %{user: user, project: project}
+  end
 
-    %{user: user, project: ProjectsFixtures.project_fixture(project_opts)}
+  defp ghes_bundle_installation_fixture(account) do
+    app_id = System.unique_integer([:positive])
+
+    VCSFixtures.github_app_installation_fixture(
+      account_id: account.id,
+      client_url: "https://ghes-#{app_id}.example.com",
+      app_id: to_string(app_id),
+      webhook_secret: "secret-#{app_id}"
+    )
   end
 
   defp check_run_params(bundle_id) do

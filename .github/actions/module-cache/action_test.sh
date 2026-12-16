@@ -13,11 +13,8 @@ export GITHUB_ENV="$fixture/github-env" CAPTURE_ARGS="$fixture/args"
 cat > "$fixture/bin/tuist-runner-cache" <<'HELPER'
 #!/bin/bash
 if [ "$1" = -h ]; then
-  if [ -n "${HELPER_SUPPORTS_SIZE-1}" ]; then
-    echo 'usage: tuist-runner-cache activate <module|xcode> [--size NGB]' >&2
-    exit 0
-  fi
-  echo 'usage: tuist-runner-cache activate <module|xcode>' >&2
+  echo "usage: tuist-runner-cache activate <module|xcode>${HELPER_SUPPORTS_SIZE- [--size NGB]}${HELPER_SUPPORTS_KEY- [--key NAME]}" >&2
+  [ -n "${HELPER_SUPPORTS_SIZE-1}" ] && exit 0
   exit 2
 fi
 printf '%s\n' "$@" > "$CAPTURE_ARGS"
@@ -49,6 +46,19 @@ printf '%s\n' activate "$cache" > "$fixture/expected"
 cmp "$fixture/expected" "$CAPTURE_ARGS"
 grep -q '^::warning::This runner image does not support the size input' "$fixture/out"
 echo 'ok: an image without sizes attaches at the current size and warns'
+
+TUIST_RUNNER_CACHE_KEY=rider TUIST_RUNNER_CACHE_SIZE=50gb activate > "$fixture/out"
+printf '%s\n' activate "$cache" --size 50gb --key rider > "$fixture/expected"
+cmp "$fixture/expected" "$CAPTURE_ARGS"
+if grep -q '^::warning::' "$fixture/out"; then echo 'FAIL: a supported key warned' >&2; exit 1; fi
+grep -q 'TUIST_RUNNER_CACHE_KEY: ${{ inputs.key }}' "$package/action.yml"
+echo "ok: $cache activation requests its own volume"
+
+TUIST_RUNNER_CACHE_KEY=rider HELPER_SUPPORTS_KEY= activate > "$fixture/out"
+printf '%s\n' activate "$cache" > "$fixture/expected"
+cmp "$fixture/expected" "$CAPTURE_ARGS"
+grep -q '^::warning::This runner image does not support the key input' "$fixture/out"
+echo 'ok: an image without keys attaches the shared volume and warns'
 
 HELPER_EXIT=3 HELPER_ENV='IGNORED=1' activate > "$fixture/out"
 [[ ! -s "$GITHUB_ENV" ]]

@@ -12,6 +12,10 @@ defmodule Tuist.Environment do
   @runtime_envs ~w(prod can stag preview)
   @default_database_schema "public"
   @postgres_identifier_regex ~r/^[a-zA-Z_][a-zA-Z0-9_]*$/
+  # Id of the single key every ciphertext was written under before the key
+  # ring, so its tag stays `AES.GCM.V1`.
+  @legacy_encryption_key_id "V1"
+  @encryption_key_id_regex ~r/\A[A-Za-z0-9_.-]{1,32}\z/
   @agent_auth_default_trusted_providers [
     %{
       "issuer" => "https://auth0.openai.com/",
@@ -286,6 +290,23 @@ defmodule Tuist.Environment do
     not hosted and enabled == true
   end
 
+  @doc """
+  The largest body, compressed or inflated, a credential-free report may send
+  (`TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES`). The endpoint's parser
+  limit still applies above it.
+  """
+  def network_trusted_insights_max_body_bytes do
+    Application.get_env(:tuist, :network_trusted_insights_max_body_bytes, 8_000_000)
+  end
+
+  @doc """
+  How many times the default item and structure limits a credential-free
+  report may reach (`TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER`).
+  """
+  def network_trusted_insights_limit_multiplier do
+    Application.get_env(:tuist, :network_trusted_insights_limit_multiplier, 1)
+  end
+
   def network_trusted_cache_access_enabled?(
         hosted \\ tuist_hosted?(),
         enabled \\ Application.get_env(:tuist, :network_trusted_cache_access, false)
@@ -304,6 +325,23 @@ defmodule Tuist.Environment do
       truthy?(System.get_env("TUIST_HOSTED", "0"))
   end
 
+  @doc """
+  Whether this deployment offers Tuist Runners, which every account on it can
+  use. Every deployment does except self-hosted installations, which have no
+  runner fleet.
+
+  This is also the source of truth for co-located private Kura cache
+  infrastructure.
+  """
+  def runners_available?(env \\ env(), hosted \\ tuist_hosted?()) do
+    not self_hosted?(env, hosted)
+  end
+
+  # A self-hosted server runs as production (or canary) without `TUIST_HOSTED`,
+  # which Tuist's managed deployments set. Development, test, staging and
+  # preview never run as production or canary.
+  defp self_hosted?(env, hosted), do: env in [:can, :prod] and not hosted
+
   # Enable only after every web/ingestion and build-processor replica accepts the expanded limit.
   # Before a downgrade, disable and drain in-flight reports before rolling back.
   def expanded_build_metadata_enabled? do
@@ -320,6 +358,18 @@ defmodule Tuist.Environment do
 
   def turnstile_required? do
     tuist_hosted?() and turnstile_enabled?()
+  end
+
+  @doc """
+  The comma-separated account IDs in `TUIST_LEGACY_BITRISE_ACCOUNT_IDS` that
+  may still use the retiring Bitrise repository mapping (`Tuist.OIDC`).
+  Entries that aren't account IDs are ignored, so a typo grants nobody.
+  """
+  def legacy_bitrise_account_ids(value \\ System.get_env("TUIST_LEGACY_BITRISE_ACCOUNT_IDS")) do
+    for entry <- String.split(value || "", ","),
+        {id, ""} <- [Integer.parse(String.trim(entry))],
+        id > 0,
+        do: id
   end
 
   def turnstile_site_key(secrets \\ secrets()) do
@@ -370,16 +420,19 @@ defmodule Tuist.Environment do
     end
   end
 
-  @coverage_retention_defaults %{files: 90, runs: 365}
+  @coverage_retention_defaults %{files: 31, runs: 365}
   @coverage_retention_environment_variables %{
     files: "TUIST_COVERAGE_FILE_RETENTION_DAYS",
     runs: "TUIST_COVERAGE_RUN_RETENTION_DAYS"
   }
 
   @doc """
-  How long coverage rows are kept in ClickHouse, in days: `files` for the
-  per-file detail (`coverage_files`) and `runs` for the run totals the trend
-  reads (`coverage_runs`). The tables' time-to-live is set from these when
+  How long coverage rows are kept, in days: `files` for the per-file detail
+  in ClickHouse (`coverage_files`, 31 by default) and `runs` for the run
+  totals in the PostgreSQL ledger (`coverage_reports`, 365 by default,
+  pruned daily). A commit's totals
+  and per-file figures (`coverage_commits`, `coverage_file_deltas`) outlive
+  the detail. The tables' time-to-live is set from these when
   they are created, or when `mix tuist.coverage.retention` (in a release,
   `Tuist.Release.apply_coverage_retention/0`) re-applies them.
   """
@@ -409,16 +462,20 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  The size, in bytes of the DEFLATE-compressed coverage, above which a client
-  that processed the result bundle itself uploads the coverage to object
-  storage instead of sending it inline with the run. Set with
-  `TUIST_COVERAGE_INLINE_THRESHOLD_BYTES`; 5 MB by default, well under the
-  request body limit the inline form is held to.
+  The size, in bytes, of a run's coverage above which a client that processed
+  the result bundle itself uploads the coverage to object storage instead of
+  sending it inline with the run. Set with
+  `TUIST_COVERAGE_INLINE_THRESHOLD_BYTES`; 500 KB by default. The request body
+  limit the inline form is held to applies after a compressed body is
+  inflated, and coverage compresses tenfold to fiftyfold, so the default stays
+  under it however a client measures the coverage: the Xcode CLI compares the
+  uncompressed size, while older Xcode CLIs, Mix and Gradle compare the
+  compressed size.
   """
   def coverage_inline_threshold_bytes(environment \\ System.get_env()) when is_map(environment) do
     case Map.get(environment, "TUIST_COVERAGE_INLINE_THRESHOLD_BYTES") do
-      nil -> 5_000_000
-      value -> parse_artifact_retention_days(value, "TUIST_COVERAGE_INLINE_THRESHOLD_BYTES") || 5_000_000
+      nil -> 500_000
+      value -> parse_artifact_retention_days(value, "TUIST_COVERAGE_INLINE_THRESHOLD_BYTES") || 500_000
     end
   end
 
@@ -426,7 +483,9 @@ defmodule Tuist.Environment do
   The most bytes an uploaded coverage report may inflate to before its
   publication is cancelled, from `TUIST_COVERAGE_MAX_INFLATED_BYTES`; 2 GB by
   default. DEFLATE expands up to about 1000:1, so without a ceiling a small
-  upload could fill the disk it is inflated to.
+  upload could fill the disk it is inflated to. A quarter of it bounds the
+  compressed upload, which is refused before it is downloaded
+  (`Tuist.Tests.Workers.PublishCoverageWorker.download/4`).
   """
   def coverage_max_inflated_bytes(environment \\ System.get_env()) when is_map(environment) do
     parse_artifact_retention_days(
@@ -512,13 +571,25 @@ defmodule Tuist.Environment do
   # Postgrex verifies the peer and hostname by default for `true` and keyword
   # lists, and sets SNI from the host of each connection, so neither is pinned
   # here. `true` also defers loading the OS trust store to connect time.
+  #
+  # TUIST_DATABASE_SSL_SERVER_NAME names the host the certificate must match
+  # when it differs from the one dialed: CNPG's PgBouncer pooler presents the
+  # cluster's `<cluster>-rw` certificate, which does not list the pooler's
+  # Service. It is sent as SNI and checked as the hostname.
   def database_ssl_options do
     ca_cert_file = System.get_env("TUIST_DATABASE_SSL_CA_CERT_FILE")
 
+    server_name =
+      case System.get_env("TUIST_DATABASE_SSL_SERVER_NAME") do
+        name when name in [nil, ""] -> []
+        name -> [server_name_indication: String.to_charlist(name)]
+      end
+
     cond do
       not truthy?(System.get_env("TUIST_DATABASE_SSL_VERIFY", "0")) -> [verify: :verify_none]
-      ca_cert_file in [nil, ""] -> true
-      true -> [cacertfile: validate_database_ca_cert_file!(ca_cert_file)]
+      ca_cert_file in [nil, ""] and server_name == [] -> true
+      ca_cert_file in [nil, ""] -> [cacerts: :public_key.cacerts_get()] ++ server_name
+      true -> [cacertfile: validate_database_ca_cert_file!(ca_cert_file)] ++ server_name
     end
   end
 
@@ -656,8 +727,25 @@ defmodule Tuist.Environment do
     end)
   end
 
+  @doc """
+  The server URL managed Kura nodes enroll, authorize and report against.
+
+  `TUIST_KURA_TUIST_TLS_URL` (the internal API over TLS, rendered by the chart
+  with `server.internalTLS.kura`) wins unless `TUIST_INTERNAL_TLS_CAP` is set:
+  the operator's runtime revert (`mise run k8s:internal-tls-cap`) moves Kura
+  back to the plaintext URL with every other internal caller.
+  """
   def kura_tuist_base_url do
-    System.get_env("TUIST_KURA_TUIST_BASE_URL")
+    kura_tuist_tls_url() || System.get_env("TUIST_KURA_TUIST_BASE_URL")
+  end
+
+  @doc "The internal TLS URL Kura nodes use, or nil while they stay on plaintext."
+  def kura_tuist_tls_url do
+    case {System.get_env("TUIST_KURA_TUIST_TLS_URL", ""), System.get_env("TUIST_INTERNAL_TLS_CAP", "")} do
+      {"", _cap} -> nil
+      {url, ""} -> url
+      {_url, _cap} -> nil
+    end
   end
 
   @doc "The public gRPC endpoint of the remote execution gateways, such as `grpcs://execution.tuist.dev`."
@@ -868,12 +956,26 @@ defmodule Tuist.Environment do
     System.get_env("TUIST_LICENSE_VERIFY_KEY") || get([:license, :verify_key], secrets)
   end
 
+  def license_algorithms(secrets \\ secrets()) do
+    System.get_env("TUIST_LICENSE_ALGORITHMS") || get([:license, :algorithms], secrets)
+  end
+
   def use_ipv6?(secrets \\ secrets()) do
     get([:use_ipv6], secrets)
   end
 
   def redis_conn_name do
     :redis
+  end
+
+  # PEM file with the CA that signs a `rediss://` Valkey's certificate, such as
+  # the embedded Valkey's chart-generated CA. Without it Redix verifies against
+  # CAStore.
+  def redis_ca_cert_file do
+    case System.get_env("TUIST_REDIS_CA_CERT_FILE") do
+      value when value in [nil, ""] -> nil
+      value -> value
+    end
   end
 
   def redis_url(secrets \\ secrets()) do
@@ -968,6 +1070,27 @@ defmodule Tuist.Environment do
     [:operator_email_domain] |> get(secrets, default_value: "tuist.dev") |> String.trim() |> String.downcase()
   end
 
+  @doc """
+  Handles of the organizations Tuist itself owns, such as `tuist`. Their
+  members, whatever their email domain, are workforce for the dormant-account
+  sweep (`Tuist.Accounts.Dormancy`). Comma-separated in
+  `TUIST_INTERNAL_ORGANIZATION_HANDLES`; matched case-insensitively. Empty by
+  default, so self-hosted instances, where a `tuist` handle can belong to
+  anyone, are not affected.
+  """
+  def internal_organization_handles(secrets \\ secrets()) do
+    case get([:internal_organization_handles], secrets) do
+      handles when is_binary(handles) ->
+        handles
+        |> String.split(",", trim: true)
+        |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+        |> Enum.reject(&(&1 == ""))
+
+      _ ->
+        []
+    end
+  end
+
   @doc "Whether the operator email domain is set explicitly instead of using the `tuist.dev` default."
   def operator_email_domain_configured?(secrets \\ secrets()) do
     case get([:operator_email_domain], secrets) do
@@ -976,18 +1099,24 @@ defmodule Tuist.Environment do
     end
   end
 
-  @doc "Configured immutable shard target IDs; malformed configuration disables enrollment."
+  @doc """
+  Configured immutable shard target IDs. Each store release publishes its own
+  map, so the runner-local and public stores arrive in separate variables. A
+  malformed map contributes no targets.
+  """
   def shard_storage_targets do
-    case JSON.decode(System.get_env("TUIST_SHARD_STORAGE_TARGETS") || "{}") do
-      {:ok, targets} when is_map(targets) -> targets
-      _ -> %{}
+    for name <- ["TUIST_SHARD_STORAGE_TARGETS", "TUIST_PUBLIC_SHARD_STORAGE_TARGETS"],
+        {:ok, targets} when is_map(targets) <- [JSON.decode(System.get_env(name) || "{}")],
+        reduce: %{} do
+      acc -> Map.merge(targets, acc)
     end
   end
 
   @doc """
-  PEM-encoded Ed25519 PUBLIC key used to verify operator access grant
-  tokens minted by ops.tuist.dev. nil when unset, in which case grant
-  verification fails closed (no operator grants are honoured).
+  PEM-encoded PUBLIC keys used to verify operator access grant tokens
+  minted by ops.tuist.dev: one Ed25519 key, or several PEM blocks one after
+  another while a key or algorithm rolls over. nil when unset, in which case
+  grant verification fails closed (no operator grants are honoured).
   """
   def operator_grant_public_key(secrets \\ secrets()) do
     get([:operator_grant, :public_key], secrets)
@@ -1000,6 +1129,34 @@ defmodule Tuist.Environment do
   """
   def operator_grant_audience(secrets \\ secrets()) do
     get([:operator_grant, :audience], secrets, default_value: "tuist-server")
+  end
+
+  @doc """
+  Extra PEM public keys operator grants may be signed with, beside
+  `operator_grant_public_key/1`: a successor key during a rollover. Read from
+  `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS`, which managed environments
+  keep in the operator-owned `tuist-server-overrides` Secret rather than the
+  chart, so adding or dropping a key is a Secret edit plus a rollout restart.
+  """
+  def operator_grant_additional_public_keys(secrets \\ secrets()) do
+    get([:operator_grant, :additional_public_keys], secrets)
+  end
+
+  @doc """
+  The JWS algorithms operator grants may use, as the comma-separated
+  `TUIST_OPERATOR_GRANT_ALGORITHMS`, or nil when unset, which accepts every
+  algorithm this release knows (`TuistWeb.OperatorGrant.accepted_algorithms/0`).
+  Names the release doesn't know are dropped there, so a list of only unknown
+  names accepts no grant.
+  """
+  def operator_grant_algorithms(secrets \\ secrets()) do
+    case get([:operator_grant, :algorithms], secrets) do
+      value when is_binary(value) and value != "" ->
+        value |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+      _ ->
+        nil
+    end
   end
 
   @doc """
@@ -1064,6 +1221,17 @@ defmodule Tuist.Environment do
       value when is_integer(value) -> value
       value when is_binary(value) -> String.to_integer(value)
     end
+  end
+
+  @doc """
+  Whether cache-signing grants carry a `kid` header: the RFC 7638 thumbprint
+  of the signing key, which lets a CLI that pins several keys (Ed25519 now,
+  ML-DSA later) pick the one that signed. Off by default, so a release changes
+  no grant until an environment sets `TUIST_CACHE_GRANT_KEY_ID=1`. Released
+  CLIs ignore the header, so turning it on or off changes nothing for them.
+  """
+  def cache_grant_key_id_enabled?(secrets \\ secrets()) do
+    [:cache_grant, :key_id] |> get(secrets) |> to_string() |> truthy?()
   end
 
   def faro_collector_url(secrets \\ secrets()) do
@@ -1310,15 +1478,6 @@ defmodule Tuist.Environment do
     slack_client_id(secrets) != nil and slack_client_secret(secrets) != nil
   end
 
-  @doc """
-  OAuth client ID for personal ChatGPT connections
-  (`Tuist.Accounts.AISubscriptions.ChatGPT`). The client must have OpenAI's
-  device authorization enabled; without it, ChatGPT sign-in stays unavailable.
-  """
-  def chatgpt_client_id(secrets \\ secrets()) do
-    get([:chatgpt, :client_id], secrets)
-  end
-
   def stripe_api_key(secrets \\ secrets()) do
     get([:stripe, :secret_key], secrets)
   end
@@ -1362,11 +1521,6 @@ defmodule Tuist.Environment do
   def github_token_update_package_releases(secrets \\ secrets()) do
     System.get_env("TUIST_GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES") ||
       get([:github, :token, :update_package_releases], secrets)
-  end
-
-  def github_token_update_packages(secrets \\ secrets()) do
-    System.get_env("TUIST_GITHUB_TOKEN_UPDATE_PACKAGES") ||
-      get([:github, :token, :update_packages], secrets)
   end
 
   def github_app_name(secrets \\ secrets()) do
@@ -1414,6 +1568,24 @@ defmodule Tuist.Environment do
 
   def github_oauth_configured?(secrets \\ secrets()) do
     github_app_client_id(secrets) != nil and github_app_client_secret(secrets) != nil
+  end
+
+  def github_app_webhook_rotation do
+    {System.get_env("TUIST_GITHUB_APP_WEBHOOK_ADDITIONAL_SECRET"),
+     System.get_env("TUIST_GITHUB_APP_WEBHOOK_ADDITIONAL_SECRET_EXPIRES_AT")}
+  end
+
+  def github_app_webhook_secrets(now \\ DateTime.utc_now()) do
+    additional =
+      with {secret, expiry} when is_binary(secret) and is_binary(expiry) <- __MODULE__.github_app_webhook_rotation(),
+           {:ok, expires_at, _} <- DateTime.from_iso8601(expiry),
+           :gt <- DateTime.compare(expires_at, now) do
+        [secret]
+      else
+        _ -> []
+      end
+
+    Enum.filter([__MODULE__.github_app_webhook_secret() | additional], &(is_binary(&1) and &1 != ""))
   end
 
   # The GitHub App used for VCS integration shares its client id/secret with
@@ -1601,8 +1773,53 @@ defmodule Tuist.Environment do
     get([:loki, :url], secrets)
   end
 
+  # The managed chart's `use` step sets TUIST_CLICKHOUSE_URL to the HTTPS URL
+  # and also passes the plaintext one. TUIST_CLICKHOUSE_TLS_OVERRIDE comes from
+  # a ConfigMap the chart does not own, so an operator can send clients back to
+  # plaintext with a restart and no deploy ("Encrypting internal links" in
+  # infra/helm/tuist/README.md). Temporary: remove once TLS is stable everywhere.
   def clickhouse_url(secrets \\ secrets()) do
-    get([:clickhouse, :url], secrets)
+    plaintext_url = System.get_env("TUIST_CLICKHOUSE_PLAINTEXT_URL")
+
+    if System.get_env("TUIST_CLICKHOUSE_TLS_OVERRIDE") in ["off", "serve"] and plaintext_url not in [nil, ""] do
+      plaintext_url
+    else
+      get([:clickhouse, :url], secrets)
+    end
+  end
+
+  # Connection options for a ClickHouse repo, from its URL's scheme. Ecto drops
+  # the scheme when it parses the URL, so it is passed back explicitly. An
+  # `https://` URL verifies the server against TUIST_CLICKHOUSE_CA_CERT_PEM
+  # (the managed server's chart-generated CA) or, without it, the OS store.
+  # The CA arrives as PEM content rather than a file because the xcresult
+  # processors run in Tart VMs that get env but no volumes.
+  def clickhouse_connection_options(url) do
+    case url && URI.parse(url) do
+      %URI{scheme: "https"} ->
+        cacerts =
+          case System.get_env("TUIST_CLICKHOUSE_CA_CERT_PEM") do
+            pem when pem in [nil, ""] -> :public_key.cacerts_get()
+            pem -> clickhouse_ca_certs!(pem)
+          end
+
+        [scheme: "https", tls_options: [verify: :verify_peer, cacerts: cacerts]]
+
+      _ ->
+        [scheme: "http", tls_options: []]
+    end
+  end
+
+  # tart-kubelet writes a VM's env file with newlines escaped as a literal
+  # `\\n` (infra/tart-kubelet escapeEnvValue), so the xcresult processors
+  # receive the PEM on one line.
+  defp clickhouse_ca_certs!(pem) do
+    pem = String.replace(pem, "\\n", "\n")
+
+    case for {:Certificate, der, :not_encrypted} <- :public_key.pem_decode(pem), do: der do
+      [] -> raise "TUIST_CLICKHOUSE_CA_CERT_PEM must hold PEM CA certificates"
+      ders -> ders
+    end
   end
 
   def ops_clickhouse_url(secrets \\ secrets()) do
@@ -1705,12 +1922,46 @@ defmodule Tuist.Environment do
     get([:cache_api_key], secrets)
   end
 
+  @doc """
+  The keys the cache webhooks accept a signature from: the legacy cache service's
+  `cache_api_key/1`, then Kura's own keys from
+  `TUIST_KURA_ANALYTICS_SIGNING_KEYS` (comma-separated, so a new one is
+  accepted before Kura signs with it). Kura used to sign with the cache API key
+  too; its own keys let either be read off a node or rotated without the
+  other.
+  """
+  def cache_webhook_secrets(secrets \\ secrets()) do
+    kura_keys =
+      case get([:kura_analytics, :signing_keys], secrets) do
+        value when is_binary(value) -> value |> String.split(",") |> Enum.map(&String.trim/1)
+        _ -> []
+      end
+
+    Enum.reject([cache_api_key(secrets) | kura_keys], &(&1 in [nil, ""]))
+  end
+
+  @doc """
+  Whether the Kura analytics webhooks refuse the fleet keys of
+  `cache_webhook_secrets/1` and accept only a signature with the tenant key of
+  the account a body names (`Tuist.Kura.AnalyticsSigning`).
+  """
+  def kura_analytics_tenant_keys_only?(secrets \\ secrets()) do
+    case get([:kura_analytics, :tenant_keys_only], secrets) do
+      value when is_binary(value) -> (value |> String.trim() |> String.downcase()) in ["1", "true", "yes", "on"]
+      value -> value == true
+    end
+  end
+
   def delegate_process_build? do
     truthy?(System.get_env("TUIST_DELEGATE_PROCESS_BUILD", "0"))
   end
 
   def delegate_process_bazel_tests? do
     truthy?(System.get_env("TUIST_DELEGATE_PROCESS_BAZEL_TESTS", "0"))
+  end
+
+  def delegate_process_snapshots? do
+    truthy?(System.get_env("TUIST_DELEGATE_PROCESS_SNAPSHOTS", "0"))
   end
 
   @doc """
@@ -1728,6 +1979,13 @@ defmodule Tuist.Environment do
     case System.get_env("TUIST_PROCESS_BUILD_QUEUE_CONCURRENCY") do
       value when is_binary(value) and value != "" -> String.to_integer(value)
       _ -> if processor_mode?(), do: 5, else: 2
+    end
+  end
+
+  def process_snapshots_queue_concurrency do
+    case System.get_env("TUIST_PROCESS_SNAPSHOTS_QUEUE_CONCURRENCY") do
+      value when is_binary(value) and value != "" -> String.to_integer(value)
+      _ -> 2
     end
   end
 
@@ -1881,6 +2139,24 @@ defmodule Tuist.Environment do
     end
   end
 
+  @doc """
+  The proxies allowed to report a client's address through forwarding headers
+  (`TUIST_TRUSTED_PROXIES`, comma-separated addresses, CIDRs and DNS names), or
+  `nil` to trust every private peer. See `TuistWeb.TrustedProxies`.
+  """
+  def trusted_proxies(secrets \\ secrets()) do
+    case get([:trusted_proxies], secrets) do
+      value when is_binary(value) ->
+        case split_endpoints(value) do
+          [] -> nil
+          entries -> entries
+        end
+
+      _ ->
+        nil
+    end
+  end
+
   def rate_limit_fallback_replicas do
     Application.get_env(:tuist, :rate_limit_fallback_replicas, 5)
   end
@@ -2012,8 +2288,28 @@ defmodule Tuist.Environment do
     get([:sentry, :dsn], secrets)
   end
 
+  # A second DSN that receives a copy of every error, for comparing Pulse with
+  # the primary backend. See TuistCommon.SentryHTTPClient. In-cluster
+  # instances (web, processor and registry sync pods, which Pulse's
+  # NetworkPolicy admits) post to Pulse's in-cluster address. The xcresult
+  # processors run in Tart VMs outside the cluster network, so they use
+  # `pulse_public_dsn` instead: the server's public Sentry endpoint, with an
+  # account token as the key.
+  def sentry_pulse_dsn(secrets \\ secrets(), mode \\ mode()) do
+    key = if mode == :xcresult_processor, do: :pulse_public_dsn, else: :pulse_dsn
+
+    case get([:sentry, key], secrets) do
+      dsn when dsn not in [nil, ""] -> dsn
+      _ -> nil
+    end
+  end
+
   def secret_key_base(secrets \\ secrets()) do
     get([:secret_key, :base], secrets)
+  end
+
+  def threat_indicator_rules do
+    Application.get_env(:tuist, :threat_indicator_rules, [])
   end
 
   def secret_key_password(secrets \\ secrets()) do
@@ -2025,6 +2321,55 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  Refuses to start hosted production and canary unless
+  `TUIST_SECRET_KEY_PASSWORD` and `TUIST_SECRET_KEY_TOKENS` are set and differ
+  from `TUIST_SECRET_KEY_BASE` and from each other. Each guards something
+  different: the base signs sessions, the password key peppers every stored
+  password and token hash, and the tokens key signs API credentials. Unset,
+  either falls back to the base, and then a leak of any one is a leak of the
+  others. Runs from `config/runtime.exs`, so a failing check also fails the
+  pre-upgrade migration job and stops the rollout before any pod restarts.
+  """
+  def validate_secret_keys!(secrets \\ secrets(), hosted_production? \\ secret_keys_guarded?(tuist_hosted?(), env()))
+
+  def validate_secret_keys!(_secrets, false), do: :ok
+
+  def validate_secret_keys!(secrets, true) do
+    keys = [
+      {"TUIST_SECRET_KEY_BASE", get([:secret_key, :base], secrets)},
+      {"TUIST_SECRET_KEY_PASSWORD", get([:secret_key, :password], secrets)},
+      {"TUIST_SECRET_KEY_TOKENS", get([:secret_key, :tokens], secrets)}
+    ]
+
+    for {name, value} <- keys, value in [nil, ""] do
+      raise "#{name} is not set; hosted production must not fall back to TUIST_SECRET_KEY_BASE"
+    end
+
+    for {{name, value}, index} <- Enum.with_index(keys),
+        {other, other_value} <- Enum.drop(keys, index + 1),
+        value == other_value do
+      raise "#{name} and #{other} hold the same value; each must be its own secret"
+    end
+
+    :ok
+  end
+
+  @doc "Whether `validate_secret_keys!/2` applies: hosted production and canary."
+  def secret_keys_guarded?(hosted?, env), do: hosted? and env in [:prod, :can]
+
+  @doc """
+  The key `Tuist.Guardian` verified tokens with before the current
+  `secret_key_tokens/1`, kept while tokens signed with it are still live. See
+  `Tuist.Guardian.SecretFetcher`.
+  """
+  def secret_key_tokens_previous(secrets \\ secrets()) do
+    case get([:secret_key, :tokens_previous], secrets) do
+      value when is_binary(value) -> if String.trim(value) == "", do: nil, else: value
+      _ -> nil
+    end
+  end
+
+  @doc """
   The private half of the keypair cache tokens are signed with, as a PEM.
 
   Absent unless a deployment has minted one, in which case cache tokens are
@@ -2033,6 +2378,15 @@ defmodule Tuist.Environment do
   """
   def secret_key_cache_tokens(secrets \\ secrets()) do
     get([:secret_key, :cache_tokens], secrets)
+  end
+
+  @doc """
+  One or more RSA private keys, concatenated as PEM, that sign the client
+  assertions organizations using `private_key_jwt` SSO verify. The first key
+  signs; all are published. See `Tuist.OAuth2.SSOClientAssertion`.
+  """
+  def sso_client_assertion_private_keys(secrets \\ secrets()) do
+    get([:sso, :client_assertion_private_keys], secrets)
   end
 
   @doc """
@@ -2048,8 +2402,148 @@ defmodule Tuist.Environment do
     truthy?(get([:cache_token, :signing_enabled], secrets, default_value: "0"))
   end
 
-  def secret_key_encryption(secrets \\ secrets()) do
-    get([:secret_key, :encryption], secrets, default_value: secret_key_base(secrets))
+  @doc """
+  The keys `Tuist.Vault` decrypts stored secrets with, as `{id, 32-byte key}`
+  pairs, the one it encrypts with first. The id is part of every ciphertext's
+  tag (`AES.GCM.<id>`), so it decides which key a value is decrypted with.
+
+  - `TUIST_SECRET_KEY_ENCRYPTION_KEYS`: comma-separated `id:base64` entries,
+    each decoding to exactly 32 bytes.
+  - `TUIST_SECRET_KEY_ENCRYPTION`: the original single key, id `V1`. Its raw
+    value is cut or zero-padded to 32 bytes, the derivation every value
+    written before the key ring used, so it stays readable. Without either
+    variable it falls back to `secret_key_base`, except in hosted production
+    and when `TUIST_SECRET_KEY_ENCRYPTION_KEY_IDS` leaves `V1` out.
+  - `TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY`: the id to encrypt with; the
+    first ring entry by default, or `V1` without a ring.
+  - `TUIST_SECRET_KEY_ENCRYPTION_KEY_IDS`: comma-separated ids the node must
+    hold; it refuses to boot when one is missing.
+
+  Hosted production and canary refuse to start unless the current key is
+  explicit, a full 32 bytes, and not derived from `secret_key_base`.
+  Rotation is in `Tuist.Release.reencrypt_vault/2`.
+  """
+  def encryption_keys(secrets \\ secrets(), hosted_production? \\ tuist_hosted?() and env() in [:prod, :can]) do
+    base = secret_key_base(secrets)
+    explicit_legacy = get([:secret_key, :encryption], secrets)
+    key_ids = get([:secret_key, :encryption_key_ids], secrets)
+
+    keys =
+      encryption_key_ring(secrets) ++
+        legacy_encryption_keys(explicit_legacy || base_derived_key(base, key_ids, hosted_production?))
+
+    keys = current_encryption_key_first(keys, get([:secret_key, :encryption_current_key], secrets))
+    require_encryption_key_ids!(keys, key_ids)
+
+    case keys do
+      _keys when not hosted_production? ->
+        keys
+
+      [] ->
+        raise "Set TUIST_SECRET_KEY_ENCRYPTION_KEYS: production must not encrypt stored secrets with a key derived from TUIST_SECRET_KEY_BASE"
+
+      [current | _retired] ->
+        validate_production_encryption_key!(current, explicit_legacy, base)
+        keys
+    end
+  end
+
+  # Without TUIST_SECRET_KEY_ENCRYPTION, V1 is derived from secret_key_base:
+  # values stored before an explicit key was set are under it. A deployment
+  # whose required key ids leave V1 out has retired it, so it is not derived.
+  defp base_derived_key(_base, _key_ids, true = _hosted_production?), do: nil
+  defp base_derived_key(base, key_ids, _hosted_production?) when key_ids in [nil, ""], do: base
+
+  defp base_derived_key(base, key_ids, _hosted_production?) do
+    if @legacy_encryption_key_id in encryption_key_ids(key_ids), do: base
+  end
+
+  defp encryption_key_ids(ids), do: ids |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+
+  defp current_encryption_key_first(keys, current_id) when current_id in [nil, ""], do: keys
+
+  defp current_encryption_key_first(keys, current_id) do
+    case Enum.split_with(keys, fn {id, _key} -> id == current_id end) do
+      {[current], retired} ->
+        [current | retired]
+
+      {[], _keys} ->
+        raise "TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY is #{inspect(current_id)}, which is not a configured encryption key id"
+    end
+  end
+
+  # The ids the deployment says every node must hold. A node started before
+  # the synced Secret has a new key refuses to boot, and picks the key up when
+  # it restarts, instead of serving without being able to read what other
+  # nodes will write with it.
+  defp require_encryption_key_ids!(_keys, ids) when ids in [nil, ""], do: :ok
+
+  defp require_encryption_key_ids!(keys, ids) do
+    held = Enum.map(keys, &elem(&1, 0))
+    missing = ids |> encryption_key_ids() |> Enum.reject(&(&1 in held))
+
+    if missing != [] do
+      raise "TUIST_SECRET_KEY_ENCRYPTION_KEY_IDS lists #{Enum.join(missing, ", ")}, which this node has no key for; " <>
+              "wait for the configuration Secret to sync and restart"
+    end
+  end
+
+  defp encryption_key_ring(secrets) do
+    case get([:secret_key, :encryption_keys], secrets) do
+      value when value in [nil, ""] -> []
+      value -> parse_encryption_keys!(value)
+    end
+  end
+
+  defp legacy_encryption_keys(nil), do: []
+  defp legacy_encryption_keys(raw), do: [{@legacy_encryption_key_id, legacy_encryption_key(raw)}]
+
+  # The single key's original derivation, kept bit for bit so data already
+  # stored under it decrypts: a longer value is cut to its first 32 bytes, a
+  # shorter one padded with zero bytes. It is not a key decoding, which is why
+  # the key ring takes base64 instead.
+  defp legacy_encryption_key(raw) when byte_size(raw) >= 32, do: binary_part(raw, 0, 32)
+  defp legacy_encryption_key(raw), do: raw <> :binary.copy(<<0>>, 32 - byte_size(raw))
+
+  @doc false
+  def parse_encryption_keys!(value) do
+    entries =
+      value
+      |> String.split(",", trim: true)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {entry, position} ->
+        with [id, encoded] <- entry |> String.trim() |> String.split(":", parts: 2),
+             true <- Regex.match?(@encryption_key_id_regex, id) and id != @legacy_encryption_key_id,
+             {:ok, <<_::binary-size(32)>> = key} <- Base.decode64(String.trim(encoded)) do
+          {id, key}
+        else
+          # Never echo the entry: it holds key material.
+          _ ->
+            raise "TUIST_SECRET_KEY_ENCRYPTION_KEYS entry #{position} must be `id:base64` with an id of " <>
+                    "letters, digits, `_`, `.` or `-` other than #{@legacy_encryption_key_id}, and a key decoding to 32 bytes"
+        end
+      end)
+
+    ids = Enum.map(entries, &elem(&1, 0))
+
+    if entries == [] or length(Enum.uniq(ids)) != length(ids) do
+      raise "TUIST_SECRET_KEY_ENCRYPTION_KEYS must list at least one key and no id twice"
+    end
+
+    entries
+  end
+
+  defp validate_production_encryption_key!({id, key}, explicit_legacy, base) do
+    cond do
+      id == @legacy_encryption_key_id and byte_size(explicit_legacy) < 32 ->
+        raise "TUIST_SECRET_KEY_ENCRYPTION is shorter than 32 bytes and would be zero-padded; encrypt with a TUIST_SECRET_KEY_ENCRYPTION_KEYS entry instead"
+
+      is_binary(base) and key == legacy_encryption_key(base) ->
+        raise "The current encryption key (#{id}) is derived from TUIST_SECRET_KEY_BASE; encrypt with a distinct TUIST_SECRET_KEY_ENCRYPTION_KEYS entry"
+
+      true ->
+        :ok
+    end
   end
 
   def oauth_client_id(secrets \\ secrets()) do
@@ -2070,6 +2564,69 @@ defmodule Tuist.Environment do
 
   def oauth_private_key(secrets \\ secrets()) do
     get([:oauth, :private_key], secrets)
+  end
+
+  @doc """
+  RSA private key (PEM) that signs OpenID Connect ID tokens: the first of
+  `oidc_signing_keys/1`. Without it the server is no OpenID Provider:
+  discovery answers 404 and no relying party client is registered.
+  """
+  def oidc_signing_key(secrets \\ secrets()) do
+    List.first(oidc_signing_keys(secrets))
+  end
+
+  @doc """
+  Every RSA private key (PEM) in `TUIST_OIDC_SIGNING_KEY`, which may hold
+  several concatenated PEM blocks. The first signs ID tokens; `/oauth2/jwks`
+  publishes the public half of all of them, each under the `kid` Boruta puts
+  in the tokens it signs. Rotation, so relying parties never meet a `kid`
+  they cannot find:
+
+  1. Append the new key after the current one (`cat current.pem new.pem`, no
+     blank line or CRLF: Boruta's `kid` is a hash of the exact PEM text, so
+     changing the current block's whitespace changes its `kid`) and deploy.
+     It is published, not used.
+  2. Once relying parties' cached key sets have expired (the JWKS response is
+     cacheable for an hour), move it first and deploy. It signs.
+  3. Once ID tokens signed with the old key have expired (an hour), remove the
+     old key and deploy.
+  """
+  def oidc_signing_keys(secrets \\ secrets()) do
+    case get([:oidc, :signing_key], secrets) do
+      value when is_binary(value) ->
+        # Boruta's kid is a hash of the exact PEM string, so a single key is
+        # returned untouched and each block keeps the whitespace after it:
+        # appending a key to the file must not change the kid of the one that
+        # is already signing.
+        case ~r/-----BEGIN ([A-Z ]+)-----.+?-----END \1-----\s*/s |> Regex.scan(value) |> Enum.map(&hd/1) do
+          [_] -> [value]
+          blocks -> blocks
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  @doc """
+  The Luft server (`luft.work`), a confidential OpenID Connect relying
+  party. Configured on the deployment that Luft signs people in to. The ID
+  must be a UUID: Boruta stores client IDs as `binary_id`.
+  """
+  def luft_server_oauth_client_id(secrets \\ secrets()) do
+    get([:luft_server, :oauth_client_id], secrets)
+  end
+
+  def luft_server_oauth_client_secret(secrets \\ secrets()) do
+    get([:luft_server, :oauth_client_secret], secrets)
+  end
+
+  @doc "Comma-separated exact redirect URIs of the Luft server."
+  def luft_server_oauth_redirect_uris(secrets \\ secrets()) do
+    case get([:luft_server, :oauth_redirect_uris], secrets) do
+      value when is_binary(value) -> value |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+      _ -> []
+    end
   end
 
   def oauth_configured?(secrets \\ secrets()) do
@@ -2100,6 +2657,21 @@ defmodule Tuist.Environment do
       kura_control_plane_client_secret(secrets) != nil
   end
 
+  @doc """
+  Whether the Kura endpoints still accept the deployment-wide control-plane
+  credential from a caller. Every managed pod held it, and it speaks for every
+  account, so it is turned off (`TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED=false`)
+  once the kura-controller hands each pod its tenant-bound credential
+  (`Tuist.Kura.ManagedCredentials`). On until then, so pods still on the
+  deployment credential keep working.
+  """
+  def kura_fleet_credential_accepted? do
+    case System.get_env("TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED") do
+      value when value in [nil, ""] -> true
+      value -> truthy?(value)
+    end
+  end
+
   def kura_introspection_client_id(secrets \\ secrets()), do: kura_control_plane_client_id(secrets)
 
   def kura_introspection_client_secret(secrets \\ secrets()), do: kura_control_plane_client_secret(secrets)
@@ -2111,6 +2683,16 @@ defmodule Tuist.Environment do
   end
 
   def pulse_config, do: Application.get_env(:tuist, :pulse, [])
+
+  @doc """
+  The symptoms evaluator (`symptoms/` at the repository root): `base_url` and
+  `token_path` for pulling its symptom log with a rotating projected token
+  (audience `tuist-symptoms-api`), and the `evaluator_namespace` and
+  `evaluator_service_account` whose projected token (audience
+  `tuist-symptoms-state`) may read the human state back. Unset outside the
+  Tuist deployment.
+  """
+  def symptoms_config, do: Application.get_env(:tuist, :symptoms, [])
 
   @doc """
   Path of the projected ServiceAccount token (audience `atlas-support-ingest`)
@@ -2158,6 +2740,24 @@ defmodule Tuist.Environment do
     System.get_env("TUIST_RUNNERS_NAMESPACE", "tuist-runners")
   end
 
+  # Unset until the isolated builder and its namespace policies are deployed.
+  def account_image_builder, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILDER")
+
+  # The Linux runner fleet (its node.cluster.x-k8s.io/pool) account image
+  # builders run on. The runners-controller frees an idle runner there for a
+  # builder that is waiting for a seat.
+  def account_image_builder_fleet, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILDER_FLEET", "runners-linux")
+
+  # The private registry for images Tuist builds (Tuist.Images.Registry).
+  def account_image_registry_host, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_HOST")
+  def account_image_registry_signing_key, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_SIGNING_KEY")
+  def account_image_registry_signing_cert, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_SIGNING_CERT")
+  def account_image_registry_pull_password, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_PULL_PASSWORD")
+
+  # Set by the chart when it renders each Linux shape's shared `-images`
+  # RunnerPool, so profiles can select account images only where a pool runs them.
+  def runner_linux_image_pools?, do: System.get_env("TUIST_RUNNER_LINUX_IMAGE_POOLS") == "1"
+
   @doc """
   Kubernetes namespace the sandboxd DaemonSet runs in. The node
   WebSocket endpoint only accepts ServiceAccount tokens reviewed
@@ -2166,6 +2766,44 @@ defmodule Tuist.Environment do
   """
   def sandboxes_namespace do
     System.get_env("TUIST_SANDBOXES_NAMESPACE", "tuist-sandboxes")
+  end
+
+  @doc """
+  The most the server raises a Linux sandbox daemon's CPU request to, in
+  millicores (chart `sandboxes.maxCpu`). It wins over the ceiling the daemon
+  reports, so raising it needs no daemon restart. Unset falls back to the
+  daemon's.
+  """
+  def sandbox_cpu_ceiling_milli do
+    case Integer.parse(System.get_env("TUIST_SANDBOX_CPU_CEILING_MILLI", "")) do
+      {milli, ""} when milli > 0 -> milli
+      _ -> nil
+    end
+  end
+
+  @doc """
+  The instant sandbox usage starts being billed (`Tuist.Sandboxes.Pricing`),
+  from `TUIST_SANDBOXES_BILLING_STARTS_AT` (ISO 8601, such as
+  `2026-12-07T00:00:00Z`). Usage before it, and all usage while it is
+  unset, is covered as early access: it is not reported to Stripe and does
+  not spend the free runner minutes.
+  """
+  def sandboxes_billing_starts_at, do: datetime_env("TUIST_SANDBOXES_BILLING_STARTS_AT")
+
+  @doc """
+  When the hosts of cloud simulators and emulators
+  (`Tuist.Sandboxes.Simulators`) start being billed, as an ISO 8601
+  datetime: set it when they are generally available. Until then, and while
+  it is unset, their usage is early access, as all sandbox usage is before
+  `sandboxes_billing_starts_at/0`.
+  """
+  def simulators_billing_starts_at, do: datetime_env("TUIST_SIMULATORS_BILLING_STARTS_AT")
+
+  defp datetime_env(name) do
+    case DateTime.from_iso8601(System.get_env(name, "")) do
+      {:ok, starts_at, _offset} -> starts_at
+      _ -> nil
+    end
   end
 
   @doc """
@@ -2182,9 +2820,24 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  Minutes a Linux Amp Orb stays paused before its archive is uploaded in the
+  background while its jail stays on its node as a cache
+  (`Tuist.Sandboxes.Archives`), or nil when unset or zero, which keeps every
+  paused Orb's jail owning its disk until it is archived. Requires the
+  archive tier (`sandbox_archive_after_hours/0`).
+  """
+  def sandbox_archive_cache_after_minutes do
+    case Integer.parse(System.get_env("TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES", "")) do
+      {minutes, ""} when minutes > 0 -> minutes
+      _ -> nil
+    end
+  end
+
+  @doc """
   Percentage of a node's reserved sandbox disk budget above which the
   archive sweep also archives recently paused Orbs. Defaults to 85; `0`
-  disables pressure archiving. Requires the archive tier to be enabled.
+  disables this trigger, not the one on the host's /data free space
+  (`Tuist.Sandboxes.Archives`). Requires the archive tier to be enabled.
   """
   def sandbox_archive_disk_high_water_percent do
     case Integer.parse(System.get_env("TUIST_SANDBOX_ARCHIVE_DISK_HIGH_WATER_PERCENT", "85")) do
@@ -2228,8 +2881,97 @@ defmodule Tuist.Environment do
     end
   end
 
+  @doc """
+  Tuist's Sign in with ChatGPT client (`TUIST_CHATGPT_CLIENT_ID`, and
+  `TUIST_CHATGPT_CLIENT_SECRET` for a confidential client). Zero to Bazel
+  offers ChatGPT only while a client ID is set; OpenAI issues it after
+  reviewing our application, so it is unset until then.
+  """
+  def chatgpt_client_id(secrets \\ secrets()), do: blank_to_nil(get([:chatgpt, :client_id], secrets))
+  def chatgpt_client_secret(secrets \\ secrets()), do: blank_to_nil(get([:chatgpt, :client_secret], secrets))
+
+  @doc "Scopes requested from OpenAI; ChatGPT plan usage needs its own scope beside the identity ones."
+  def chatgpt_scope(secrets \\ secrets()) do
+    get([:chatgpt, :scope], secrets,
+      default_value: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+    )
+  end
+
+  @doc """
+  Zero to Bazel's own GitHub App (`TUIST_ZERO_TO_BAZEL_GITHUB_APP_ID`,
+  `_SLUG` and `_PRIVATE_KEY`), which users install on the one repository
+  they migrate. It holds the code access the main Tuist app doesn't have:
+  contents, pull requests and workflows.
+  """
+  def zero_to_bazel_github_app_id(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :id], secrets))
+
+  def zero_to_bazel_github_app_slug(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :slug], secrets))
+
+  def zero_to_bazel_github_app_private_key(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :private_key], secrets))
+
+  defp blank_to_nil(value) when is_binary(value), do: if(String.trim(value) == "", do: nil, else: value)
+  defp blank_to_nil(value), do: value
+
   def anthropic_api_url do
     anthropic_api_url_override() || "https://api.anthropic.com"
+  end
+
+  @doc "Devin's API (`TUIST_DEVIN_API_URL` points the Devin integration at a stub)."
+  def devin_api_url do
+    case System.get_env("TUIST_DEVIN_API_URL") do
+      value when is_binary(value) and value != "" -> String.trim_trailing(value, "/")
+      _ -> "https://api.devin.ai"
+    end
+  end
+
+  @doc """
+  Base URL override for the Gemini Managed Agents self-hosted environment
+  poller and in-guest worker, or `nil` to use the public Gemini API. Set
+  `TUIST_GEMINI_API_URL` to point both at a stub.
+  """
+  def gemini_api_url_override do
+    case System.get_env("TUIST_GEMINI_API_URL") do
+      value when is_binary(value) ->
+        case value |> String.trim() |> String.trim_trailing("/") do
+          "" -> nil
+          url -> url
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def gemini_api_url do
+    gemini_api_url_override() || "https://generativelanguage.googleapis.com"
+  end
+
+  @doc """
+  Tuist's Claude Platform OAuth app for linked billing
+  (`Tuist.Accounts.ClaudeLinkedBilling`): its client ID, the client
+  assertion audience its Client authentication tab shows, and the
+  Workload Identity Federation ids of its operator service account.
+  Linked billing stays unavailable until every value is set.
+  """
+  def anthropic_linked_billing_config(secrets \\ secrets()) do
+    Map.new(
+      [
+        :client_id,
+        :client_assertion_audience,
+        :organization_id,
+        :workspace_id,
+        :service_account_id,
+        :federation_rule_id
+      ],
+      &{&1, get([:anthropic, :linked_billing, &1], secrets)}
+    )
+  end
+
+  def anthropic_auth_url do
+    get([:anthropic, :auth_url], secrets(), default_value: "https://auth.claude.com")
   end
 
   @doc """
@@ -2266,15 +3008,6 @@ defmodule Tuist.Environment do
     "TUIST_RUNNERS_SITE_POOLS"
     |> System.get_env("")
     |> parse_runners_site_pools()
-  end
-
-  @doc """
-  Whether the env rents a macOS fleet to back its sites' pools with. Helm sets
-  `TUIST_RUNNERS_RENTED_MACOS_FLEET=false` when the env racks its macOS pools
-  at a site and rents no hosts, so dispatch keeps those pools' jobs at the site.
-  """
-  def runners_rented_macos_fleet?(environment \\ System.get_env()) do
-    Map.get(environment, "TUIST_RUNNERS_RENTED_MACOS_FLEET") != "false"
   end
 
   @doc """
@@ -2366,6 +3099,47 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  The TokenReview username of the Linux sandbox daemon's ServiceAccount, the
+  only identity `Tuist.Sandboxes.NodeKeys` releases node keys to. Unset
+  refuses every request.
+  """
+  def sandboxd_service_account_username do
+    case System.get_env("TUIST_SANDBOXD_SERVICE_ACCOUNT_USERNAME") do
+      username when is_binary(username) and username != "" -> username
+      _ -> nil
+    end
+  end
+
+  @doc """
+  The ServiceAccounts in the sandboxes namespace that may connect as a Linux
+  sandbox node (`TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS`, comma-separated):
+  sandboxd and the remote execution workers. Unset accepts none.
+  """
+  def linux_sandbox_node_service_accounts do
+    "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS"
+    |> System.get_env("")
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  def sandbox_ports_domain, do: Application.get_env(:tuist, :sandbox_ports_domain)
+
+  def sandbox_ports_service_account_username, do: Application.get_env(:tuist, :sandbox_ports_service_account_username)
+
+  @doc """
+  Username of the ServiceAccount the `ssh tuist.run` gateway presents to
+  `POST /_internal/sandboxes/ssh` (`TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME`).
+  """
+  def sandbox_ssh_service_account_username, do: Application.get_env(:tuist, :sandbox_ssh_service_account_username)
+
+  @doc """
+  The host members `ssh` to (`TUIST_SANDBOX_SSH_HOST`, such as `tuist.run`),
+  set where the gateway runs. Without it the settings page hides SSH keys.
+  """
+  def sandbox_ssh_host, do: Application.get_env(:tuist, :sandbox_ssh_host)
+
+  @doc """
   Username of the ServiceAccount the Kura volumes CSI node plugin presents to
   `POST /_internal/kura/volume-keys` (`TUIST_KURA_VOLUMES_CSI_NODE_USERNAME`).
   """
@@ -2405,6 +3179,105 @@ defmodule Tuist.Environment do
   """
   def runner_macos_xcode_versions do
     Application.get_env(:tuist, :runner_macos_xcode_versions, [])
+  end
+
+  @doc """
+  The macOS Xcode bundles whose rack pools render, as `[%{name:, os_version:, xcode_versions:, flagged:}]`,
+  from `TUIST_RUNNER_MACOS_BUNDLES` (JSON, `tuist.macosBundles` in the chart).
+  A `flagged` bundle is in rollout: only accounts on
+  `runner_xcode_bundle_rollout` route to it. Empty when unset or unparseable.
+  """
+  def runner_macos_bundles, do: macos_bundles_env("TUIST_RUNNER_MACOS_BUNDLES")
+
+  @doc """
+  The Xcode bundles macOS sandboxes serve, as `[%{name:, os_version:, xcode_versions:}]`,
+  from `TUIST_MACOS_SANDBOX_BUNDLES` (JSON, `tuist.macosSandboxBundles` in the
+  chart: every runner bundle but a flagged one). Each of a bundle's Xcodes is a rack template
+  (`Tuist.Sandboxes.Xcode.bundle_template/2`). Empty when unset or unparseable.
+  """
+  def macos_sandbox_bundles, do: macos_bundles_env("TUIST_MACOS_SANDBOX_BUNDLES")
+
+  @doc """
+  The in-cluster address of a Mac node's relays: its per-Mac Tailscale egress
+  Service, `<node>.<TUIST_MACOS_EGRESS_NAMESPACE>.svc.cluster.local`, which
+  the CAPI operator names after the machine, as it names the Node
+  (`egressServiceHost` in `infra/cluster-api-provider-tuist`). The server
+  derives it rather than dialing the address a host reports, which a
+  compromised host could point at anything the server pod reaches. `nil`
+  without a namespace or for a name that is not one DNS label.
+  """
+  def macos_relay_host(node_name) when is_binary(node_name) do
+    namespace = System.get_env("TUIST_MACOS_EGRESS_NAMESPACE", "")
+
+    if namespace != "" and node_name =~ ~r/\A[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\z/ do
+      "#{node_name}.#{namespace}.svc.cluster.local"
+    end
+  end
+
+  def macos_relay_host(_node_name), do: nil
+
+  @doc """
+  The simulators each macOS runner profile's image ships pre-booted, as
+  `%{profile => [%{runtime:, name:}]}` keyed like `profiles.json` (`bundle-27`,
+  `bundle-27-macos-27`), from `TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS` (JSON,
+  `runnersFleet.prebootedSimulators` in the chart, which the deploy sets from
+  the runner image release). A device also carries `xcodes:` when only those
+  Xcodes' jobs see it: bundle-26's claims unregister the runtimes the job's
+  Xcode did not install. Empty when unset or unparseable.
+  """
+  def runner_macos_prebooted_simulators do
+    with json when json != "" <- System.get_env("TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS", ""),
+         {:ok, map} when is_map(map) <- JSON.decode(json) do
+      for {profile, devices} <- map, is_list(devices), into: %{} do
+        {profile,
+         for(
+           %{"runtime" => runtime, "name" => name} = device <- devices,
+           is_binary(runtime) and is_binary(name),
+           do: prebooted_simulator(runtime, name, device["xcodes"])
+         )}
+      end
+    else
+      _ -> %{}
+    end
+  end
+
+  defp prebooted_simulator(runtime, name, [_ | _] = xcodes) do
+    if Enum.all?(xcodes, &is_binary/1),
+      do: %{runtime: runtime, name: name, xcodes: xcodes},
+      else: %{runtime: runtime, name: name}
+  end
+
+  defp prebooted_simulator(runtime, name, _xcodes), do: %{runtime: runtime, name: name}
+
+  defp macos_bundles_env(name) do
+    with json when json != "" <- System.get_env(name, ""),
+         {:ok, list} when is_list(list) <- JSON.decode(json) do
+      for %{"name" => name, "xcodeVersions" => xcodes} = bundle <- list, is_binary(name), is_list(xcodes) do
+        %{
+          name: name,
+          os_version: Map.get(bundle, "osVersion", "macos-26"),
+          xcode_versions: xcodes,
+          flagged: bundle["flagged"] == true
+        }
+      end
+    else
+      _ -> []
+    end
+  end
+
+  @doc """
+  The Xcodes macOS sandboxes serve, the default first, from
+  `TUIST_MACOS_SANDBOX_XCODE_VERSIONS` (comma-separated), which the chart
+  renders from the runner catalog: its default Xcode, then its Tahoe images. Empty
+  when unset: sandboxes then boot only the `macos` template's Xcode.
+  `Tuist.Sandboxes.Xcode` validates `xcode_version` against it.
+  """
+  def macos_sandbox_xcode_versions do
+    "TUIST_MACOS_SANDBOX_XCODE_VERSIONS"
+    |> System.get_env("")
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
   end
 
   @doc """
@@ -2477,16 +3350,23 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  Least-privilege database role the internal Atlas query runner drops to via
-  `SET LOCAL ROLE` before executing operator-supplied SQL. Set to `tuist_ops_ro`
-  by the chart in managed environments (requires `GRANT tuist_ops_ro TO
-  tuist_web` — see `infra/cnpg/tuist-ops-ro-grants.sql`). Unset in dev/test, where
-  queries run as the default role.
+  Database role the internal Atlas query runner logs in as, with
+  `atlas_db_readonly_password/0`, to run operator-supplied SQL. `Tuist.Release`
+  grants it SELECT on every column except credentials. Set to `tuist_ops_ro` by
+  the chart in managed CNPG environments. Unset in dev/test, where queries run
+  on the application pool.
   """
   def atlas_db_readonly_role do
     case System.get_env("TUIST_ATLAS_DB_READONLY_ROLE") do
       role when role in [nil, ""] -> nil
       role -> role
+    end
+  end
+
+  def atlas_db_readonly_password do
+    case System.get_env("TUIST_ATLAS_DB_READONLY_PASSWORD") do
+      password when password in [nil, ""] -> nil
+      password -> password
     end
   end
 

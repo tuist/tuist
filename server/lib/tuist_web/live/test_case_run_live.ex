@@ -16,6 +16,7 @@ defmodule TuistWeb.TestCaseRunLive do
   alias Tuist.Tests
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.TestSelection.TestCaseRunTab
   alias TuistWeb.Utilities.Query
 
@@ -109,6 +110,15 @@ defmodule TuistWeb.TestCaseRunLive do
       socket
       |> assign(:selected_tab, selected_tab)
       |> assign(:uri, uri)
+      |> assign(
+        :test_run_href,
+        TestRunLive.run_back_href(
+          params["from"],
+          socket.assigns.selected_account,
+          socket.assigns.selected_project,
+          socket.assigns.test_case_run.test_run_id
+        )
+      )
 
     socket =
       if selected_tab == "selective-testing",
@@ -119,7 +129,11 @@ defmodule TuistWeb.TestCaseRunLive do
   end
 
   def handle_event("search-selection-files", %{"search" => search}, socket) do
-    {:noreply, push_patch(socket, to: "?" <> TestCaseRunTab.search_query(socket.assigns.uri, search), replace: true)}
+    {:noreply,
+     push_patch(socket,
+       to: socket.assigns.current_path <> "?" <> TestCaseRunTab.search_query(socket.assigns.uri, search),
+       replace: true
+     )}
   end
 
   @doc false
@@ -185,7 +199,8 @@ defmodule TuistWeb.TestCaseRunLive do
               size="small"
             />
           </div>
-          <.neutral_button
+          <.ghost_button
+            variant="secondary"
             href={
               ~p"/#{@project.account.name}/#{@project.name}/tests/test-cases/runs/#{@test_case_run.id}/attachments/#{@attachment.file_name}"
             }
@@ -193,13 +208,13 @@ defmodule TuistWeb.TestCaseRunLive do
             size="small"
           >
             <.download />
-          </.neutral_button>
-          <.neutral_button data-part="closed-collapsible-button" variant="secondary" size="small">
+          </.ghost_button>
+          <.ghost_button data-part="closed-collapsible-button" variant="secondary" size="small">
             <.chevron_down />
-          </.neutral_button>
-          <.neutral_button data-part="open-collapsible-button" variant="secondary" size="small">
+          </.ghost_button>
+          <.ghost_button data-part="open-collapsible-button" variant="secondary" size="small">
             <.chevron_up />
-          </.neutral_button>
+          </.ghost_button>
         </div>
         <div data-part="content">
           <a
@@ -243,7 +258,8 @@ defmodule TuistWeb.TestCaseRunLive do
               size="small"
             />
           </div>
-          <.neutral_button
+          <.ghost_button
+            variant="secondary"
             href={
               ~p"/#{@project.account.name}/#{@project.name}/tests/test-cases/runs/#{@test_case_run.id}/attachments/#{@attachment.file_name}"
             }
@@ -251,13 +267,13 @@ defmodule TuistWeb.TestCaseRunLive do
             size="small"
           >
             <.download />
-          </.neutral_button>
-          <.neutral_button data-part="closed-collapsible-button" variant="secondary" size="small">
+          </.ghost_button>
+          <.ghost_button data-part="closed-collapsible-button" variant="secondary" size="small">
             <.chevron_down />
-          </.neutral_button>
-          <.neutral_button data-part="open-collapsible-button" variant="secondary" size="small">
+          </.ghost_button>
+          <.ghost_button data-part="open-collapsible-button" variant="secondary" size="small">
             <.chevron_up />
-          </.neutral_button>
+          </.ghost_button>
         </div>
         <div data-part="content">
           <div
@@ -291,7 +307,8 @@ defmodule TuistWeb.TestCaseRunLive do
               size="small"
             />
           </div>
-          <.neutral_button
+          <.ghost_button
+            variant="secondary"
             href={
               ~p"/#{@project.account.name}/#{@project.name}/tests/test-cases/runs/#{@test_case_run.id}/attachments/#{@attachment.file_name}"
             }
@@ -299,7 +316,7 @@ defmodule TuistWeb.TestCaseRunLive do
             size="small"
           >
             <.download />
-          </.neutral_button>
+          </.ghost_button>
         </div>
       </div>
     </div>

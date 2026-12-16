@@ -1,0 +1,28 @@
+# Edge certificates for Cloudflare (../cloudflare-config/edge-certificates),
+# in their own Kustomization so their no-deploy revert can suspend it without
+# freezing the rest of the Cloudflare config. Its kustomization.yaml lists no
+# environment yet, so this applies nothing.
+#
+# Never set spec.suspend here: the revert sets it with kubectl under the
+# flux-client-side-apply field manager, which flux-system's server-side apply
+# leaves alone (it strips managers named kubectl*); a value in Git would
+# resume this Kustomization on the next sync and re-create what the revert
+# deleted.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cloudflare-edge-certificates
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: cloudflare-operator
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./infra/flux/cloudflare-config/edge-certificates
+  prune: true
+  wait: false
+  force: false

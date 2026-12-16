@@ -5,6 +5,30 @@ own node: [`cache_volumes/AGENTS.md`](cache_volumes/AGENTS.md). GitLab
 acquisition: [`gitlab/AGENTS.md`](gitlab/AGENTS.md). Bitrise pools:
 [`bitrise/AGENTS.md`](bitrise/AGENTS.md).
 
+- Enable the global `:runner_payload_minimization` flag only after every dispatch and poll replica has the replay guards. Keep the guards when disabling cleanup or rolling back; discarded payloads cannot be restored. See `server/data-export.md` for the retention and rollout contract.
+
+## Webhook account and spend boundaries
+
+- A github.com `workflow_job` delivery resolves its account only through the
+  installation row for its `installation.id` (`Dispatch.resolve_account/1`).
+  Never fall back to the repository owner's login: the App is public, so an
+  organization named like a Tuist handle (handles are citext) could otherwise
+  queue work, bind runners and record billable windows for that account.
+- A session binds one executed job and one job window. `RunnerSessions`
+  ignores a later report naming another job or a second window.
+- `Allowance.exhausted?/1` is checked at enqueue and again at claim, and
+  `minutes_used/1` counts open sessions whose window is not recorded yet.
+
+## Air fleet share
+
+`AirShare` caps what Air accounts (no live paid or open source subscription, no
+runner trial) hold together at `:runner_air_fleet_share_percent` (default 15,
+`TUIST_RUNNER_AIR_FLEET_SHARE_PERCENT`) of each platform's Ready, schedulable
+RunnerPool Nodes. `Claims.attempt/6` reads the budget before its transaction,
+never the cluster under locks, and serialises Air admission per platform with
+a non-blocking advisory lock. The scaling signals withhold Air jobs past the
+share. An unreadable cluster leaves the share unenforced (fail open).
+
 ## Rack sites
 
 The design and the alternatives considered are in [`sites.md`](sites.md).
@@ -25,15 +49,110 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   Pod, including jobs GitHub places on the runner; cleared on requeue).
   `Kura.RunnerCache` attributes jobs to a site by that column, falling back to
   the pool's site for rows claimed before it existed.
-- Cache affinity is a bounded claim preference only
-  (`Sites.prefer_cache_site/3`): a runner passes over a job whose account's
-  runner cache is warm at another site, and none at its own, for the job's
-  first 60 seconds in the queue. Never let it hold a job longer; it must not
-  stall work when the warm site is busy or dark. It reads nothing while no
-  available private region is at another site, so one site costs no query.
-- `SiteSpilloverWorker` is only the rented-fleet fallback, for an env that
-  rents macOS hosts. The rack pool is down (`Sites.status/1`) only when no Node
-  at any site fits or nothing claims.
+- No cache-site preference at claim: a runner takes the oldest job it can,
+  whichever site holds the account's runner cache. A 60-second preference was
+  removed on 2026-11-23: an account with a cache at one site only (`tuist`, at
+  larch) had most of its jobs wait out the full grace while idle runners at the
+  other site sat by. A job claimed away from its account's cache node reaches
+  it through the claim site's gateway entrance (`Kura.runner_cache_endpoint_url/3`).
+- There is no fallback off the rack: a macOS job waits for the rack while every
+  site is down.
+- Xcode bundles: a profile whose Xcode a racked bundle of its macOS release
+  holds (`Environment.runner_macos_bundles/0`, `Catalog.macos_bundle/1`)
+  queues on that bundle's pool; the chart renders no pool of its own for that
+  Xcode. Without a racked bundle pool it keeps its Xcode's pool. The profile's
+  Xcode still names the runner and is selected at claim. Golden Gate's bundle
+  is keyed `bundle-27-macos-27`, with pools `…-b27-macos-27`.
+  A bundle marked `flagged` in `runnersFleet.bundles` is in rollout: only
+  accounts on `runner_xcode_bundle_rollout` route to it, and its Xcodes keep
+  their own pools (and sandbox images) for everyone else. Dropping `flagged`
+  moves every account and retires those pools in the same deploy.
+- Runner image candidates: a line (an Xcode or bundle) with an entry in
+  `runnersFleet.runnerImageCandidateDigests` (or the stacked map) renders a
+  second rack pool on that image, `<pool>-candidate`, on the default shape
+  only. Accounts on `runner_image_candidate_rollout` queue on it; everyone
+  else, and every other shape, keeps the line's pool. The line's own pool
+  also claims the candidate's queued jobs (`Catalog.claimable_fleet_names/1`),
+  so they run on whichever image has a runner free first; the candidate claims
+  only its own. Explicit `shape-macos-…` labels stay on their requested pool, so image probes cannot fall back to the line's old image.
+  Claims record the claiming pool, so attribute a job's outcome
+  to an image by its claim, not its `fleet_name`
+  (`ImageCandidates.outcomes/2`, the deploy's promotion gate). The candidate
+  learns no warm floor and holds at most one warm runner: its jobs count
+  toward the line's learned floor (`LearnedWarmFloors`), so warm seats stay
+  on the image every account of the line can use. Removing the entry
+  retires the pool and strands the jobs still queued on it, so turn the flag
+  off and let them drain first, whether promoting or rolling back.
+  Nothing sets those maps anymore; the rollouts below create candidate pools
+  themselves.
+- `ImageRollouts` rolls each release out the way Kura rolls a tag: one active rollout per platform (`platform`
+  `:macos` for `runner-image`, `:linux` for `linux-runner-image`), account waves frozen at
+  creation (wave 0 from the flag's actors, then 5% / 25% / rest by recent
+  macOS jobs), 15/5-minute soaks, a 2-hour wave deadline that pauses, and
+  a `judge()` per line against its control: the routed accounts' jobs on
+  the line's own runners over the week before staging, since a rollout
+  routes too few jobs to compare against the line's share alone. A
+  candidate's few jobs are tested exactly (binomial, 1%) against the
+  control's rate, with a floor of three failures. A line without 3
+  candidate and 30 control jobs passes on its soak, and its
+  `line_promoted` event records `gate: soak_only`. Expedited rollouts
+  (`skip_staging`, an operator's `expedite/4`) skip the waves but, in
+  production, still open the candidates and promote only once every line's
+  probe passed; a failed probe or none within two hours pauses them, and
+  only `expedite/4` with `waive_probes: true` passes a line without one.
+  Every promoted line is then watched for a day: sessions record the image
+  their Pod ran (`runner_sessions.image`, read from the Pod at dispatch), and
+  every 15 minutes the line's jobs on the target image since promotion are
+  tested against the same accounts' jobs on the line the week before
+  staging (`ImageCandidates.promoted_outcomes/5`), with the same binomial
+  test at 0.1% and 20 jobs, since it looks 96 times. A regressed line is
+  re-pinned to its baseline when three quarters of its hosts still hold it
+  (`ImageStaging.baseline_cached?/2`), and dispatch then 410s idle Pods still
+  on the withdrawn image at their next poll instead of at the controller's
+  5% roll pace (`withdrawn_image?/1`); otherwise it stays and
+  `tuist_runners_image_rollout_attention` alerts. `revert_line/5` does the
+  same by hand (`force: true` re-pins without the baseline cached, so jobs
+  wait on a pull). Fast draining is only for a withdrawn image: draining
+  every promotion at once would boot the warm pools cold. A newer rollout
+  of the platform ends the watch. Dispatch routes a candidate pool
+  by the newest rollout that owns it (`candidate_routing/2`: started waves
+  only, nobody once it ended) and by the flag only before any rollout owns
+  it. `ImageReleases` (`POST /api/internal/runners/image-releases`) starts
+  one for `runner-image-release.yml` on main, proven by its GitHub OIDC
+  token from the server's own `server-k8s-<env>` environment; a re-run with
+  the same images returns the existing rollout. `ImageStaging` marks a line
+  staged from the Nodes' golden labels, leaving out hosts whose
+  `tuist.dev/budget-golden-*` labels (tart-kubelet) do not keep the target;
+  the line probes report to `.../image-releases/probes`.
+- Linux rollouts move one line per shape, the default Ubuntu release's pool
+  (`linux.<vcpus>vcpu-<gb>gb`); other releases and `-images` pools still move
+  with the deploy. `linux-runner-image-release.yml` reports them after its
+  stage job, so a Linux line counts as staged at once; its `probe` job then
+  dispatches `runner-image-line-probes.yml` with `platform=linux`, whose report
+  carries `"platform": "linux"`, and the gate is the macOS one. Linux hosts
+  have no spare seat at peak, so a Linux candidate keeps no runner warm
+  (`minWarmPoolFloor` 0, created with 0 replicas). Its scaling signals
+  (`Runners.scaling_signals_for_fleet/1`) report only pinned jobs (explicit
+  labels, such as the probe's), those past the account's headroom as
+  `withheld` so the candidate keeps the runner that will take them, and
+  nothing while a customer job waits on the line, its own or routed to the
+  candidate (the peak guard). The routed
+  customer jobs count in the line pool's queue instead, since its runners take
+  them, so the line's scale-up, preemption and reservations serve them. The controller sets
+  no Pod priority, so a Pod already asked for can still take a seat. Dispatch
+  routes a Linux profile to `<pool>-candidate` only while a rollout has it
+  open.
+- A rollout owns its pools through `LineImages`, not Helm. Reporting a
+  release pins each line to its baseline in the `tuist-runner-line-images`
+  ConfigMap, which the chart renders the line's pools on, so the deploy that
+  resolves the release's tags moves nothing. Wave 0 opens only once the
+  server created every line's `<pool>-candidate` (a copy of the line's pool,
+  `tuist.dev/managed-by: server`, no Helm ownership); completing the rollout
+  records the target there first, then patches `spec.image` on every shape
+  of the line. A candidate pool closes after its rollout ends and no job is
+  queued, claimed or running on it, unless a newer rollout reopened it.
+  `Catalog.candidate_pool_name/1` knows these pools from the database, not
+  `TUIST_RUNNERS_SITE_POOLS`; `Catalog.fleet_site/1` gives one its line's site.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.
@@ -52,11 +171,15 @@ independent. Old internal cohort labels remain hidden during rolling upgrades.
 
 ## GitHub Actions cache
 
-`ActionsCache` is the index of the GitHub Actions cache Linux hosts serve
-(see `infra/runner-cache/AGENTS.md`); only the storage agent calls it.
+`ActionsCache` is the index of the GitHub Actions cache Linux hosts and rack
+Macs serve (see `infra/runner-cache/AGENTS.md`); only the Linux storage agent
+and tart-kubelet call it.
 
 - Scope comes from `Identity.github_run/1` for the Pod's executed job, cached
-  per workflow run attempt. A same-repository pull request saves under
+  per workflow run attempt. It reads the run the App's `workflow_run`
+  `requested` webhook stored (`WorkflowRuns`, kept three days) and asks
+  GitHub's API (two requests, about 750 ms) only for runs it lacks; both are
+  GitHub's word, never the job's. A same-repository pull request saves under
   `refs/pull/<n>/merge` and reads its base branch; other runs of the repository
   save under `refs/heads/<head_branch>`; a run from a fork saves under
   `fork/<head repository ID>/<branch>`. Every job also reads the default branch.
@@ -66,9 +189,11 @@ independent. Old internal cohort labels remain hidden during rolling upgrades.
 - A save of an existing key and version in the job's ref is refused (409),
   except a reservation abandoned for an hour. Reservations are idempotent by
   the agent's entry ID, and commits by ID and node.
-- A reservation is placed in the account's own storage, otherwise in the shard
-  store (`actions_cache_bucket`) whose site is the node's, which must be on the
-  private network. Without one the save is refused and the job uses GitHub's
+- A reservation is placed in the account's own storage, otherwise in a shard
+  store (`actions_cache_bucket`) the node reaches (`Sites.actions_cache_location/1`):
+  for a Linux node, its own site's store on the private network; for a rack Mac,
+  a store whose `runner_endpoints` name its site, its own site's first, with
+  the Mac's upload and download URLs signed for that entrance. Without one the save is refused and the job uses GitHub's
   cache. Lookups only match entries the node's site can read. An entry commits
   only once its store holds the object.
 - Production serves an account only with `:runner_actions_cache`
@@ -99,6 +224,25 @@ independent. Old internal cohort labels remain hidden during rolling upgrades.
   `infra/linux-runner-image/image-rollout.md`.
 - OS does not change billing: metering is per shape (`billing_multiplier/3`).
 
+## Account images on runners
+
+- A Linux profile with `account_image_id` (one of the account's own
+  `converted` or `expired` `Tuist.Images`) queues on its shape's shared
+  `-images` pool (`Catalog.pool_name/1`), and the job row records the image's
+  digest-pinned source in `runner_image`. Profiles may select one only while
+  Helm renders those pools (`TUIST_RUNNER_LINUX_IMAGE_POOLS`) and, on canary
+  and production, the account has the `:account_images` flag
+  (`FeatureFlags.account_images_enabled?/1`), which also gates the image API
+  and MCP tools. Clearing an image is always allowed.
+- An `-images` Pod runs one job's image, so it claims only jobs whose
+  `runner_image` equals its runner container's image, read from the Pod the
+  controller created, never from the guest; an unreadable Pod takes nothing.
+  Its Pods are never stale against the pool's `spec.image`.
+- The scaling signals add `images` for those pools: queued jobs per image,
+  oldest first, within each account's headroom and the pool's dispatchable
+  count. The controller creates one Pod per job from it.
+- An image a profile references cannot be deleted (409).
+
 ## API jobs
 
 `Tuist.Runners.APIJobs` serves forges and orchestrators without a runner
@@ -109,9 +253,10 @@ reports through the job-scoped report endpoints, and outcomes reach the caller
 as `runner_job.started` / `runner_job.completed` webhooks.
 
 - Jobs are untrusted: no cache signing grant, no shared cache volumes.
-- The encrypted payload (script, env, secrets, clone token) is cleared on
-  completion, cancellation, lost Pod, and by `ExpireAPIJobWorker` a day after
-  creation. Never log or return it.
+- With early cleanup enabled, the encrypted payload (script, env, secrets, clone token) is cleared once
+  dispatch commits the job to a VM, which is never minted again, or when a job
+  that never started is cancelled or expires a day after creation.
+  `ExpireAPIJobWorker` also runs hourly as a backstop. Never log or return it.
 - `idempotency_key` is unique per account; a reused key returns the existing
   job. Cancellation of a running job travels back on the executor's log-post
   response (`cancel_requested`), so the executor polls with empty batches.

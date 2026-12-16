@@ -39,6 +39,12 @@ pub fn proxy_answered() {
 /// that answers but cannot use the store is running, so its advice is about the
 /// store access it is waiting on, not about starting the proxy.
 pub fn message(socket_path: &str, error: &str) -> String {
+    if socket_path.is_empty() {
+        return "The Tuist Xcode cache proxy could not be found: this build has no home \
+                directory to find its socket in. Compilations used the local cache only. \
+                Set HOME or TUIST_CAS_PROXY_SOCKET for the build."
+            .to_string();
+    }
     let advice = if error.contains(STORE_STALL_ERROR) {
         "Give tuist-cas-proxy access to that directory (System Settings > Privacy & Security > \
          Full Disk Access), or check endpoint-security software on this Mac."

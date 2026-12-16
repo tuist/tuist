@@ -1,0 +1,51 @@
+{{- /*
+Only the kube-impersonator's orb SSH tunnel (in the Pomerium pods) and the
+CAPI provider may reach an OVH Linux node's sshd from a pod. tuist-ops signs
+tuist-diag certificates for `source-address 192.168.0.0/16`, the pod network,
+because the tunnel dials the node from there; without this policy a leaked
+key and certificate work from any pod, past the tunnel's grant check and its
+close at expiry.
+
+A deny rule wins over every allow, so the deny names everyone else, as two
+selectors: a pod in any other namespace, and a pod in the provider's
+namespace that is not the provider. Only pods carry the namespace label, so
+node-to-node and external SSH are unchanged. `enableDefaultDeny: false`
+keeps this policy from switching the hosts to default deny.
+*/ -}}
+{{- if .Values.hostSSHHostPolicy.enabled }}
+{{- $p := .Values.hostSSHHostPolicy }}
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: host-ssh-from-tunnel-only
+spec:
+  nodeSelector:
+    matchLabels:
+      {{- toYaml $p.nodeSelector | nindent 6 }}
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: NotIn
+              values:
+                - {{ $p.tunnelNamespace | quote }}
+                - {{ $p.provider.namespace | quote }}
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - {{ $p.provider.namespace | quote }}
+            - key: k8s:app.kubernetes.io/component
+              operator: NotIn
+              values:
+                - {{ $p.provider.component | quote }}
+      toPorts:
+        - ports:
+            - port: "22"
+              protocol: TCP
+{{- end }}

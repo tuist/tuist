@@ -36,16 +36,18 @@ defmodule Tuist.MCP.Events.Workers.FanoutWorker do
     query = subscriptions(scope, name, now)
     query = if cursor, do: where(query, [s], s.id > ^cursor), else: query
 
-    ids = Repo.all(from s in query, order_by: [asc: s.id], limit: 100, select: s.id)
+    subscriptions = Repo.all(from s in query, order_by: [asc: s.id], limit: 100, select: {s.id, s.protocol})
 
-    case ids do
+    case subscriptions do
       [] ->
         :ok
 
       _ ->
         jobs =
-          Enum.map(ids, fn id ->
-            event_id = "evt_" <> Base.url_encode64(:crypto.hash(:sha256, "#{id}:#{source_id}"), padding: false)
+          Enum.map(subscriptions, fn {id, protocol} ->
+            identity = if protocol == :legacy, do: "#{id}:#{source_id}", else: "#{name}:#{source_id}"
+            event_id = "evt_" <> Base.url_encode64(:crypto.hash(:sha256, identity), padding: false)
+            message_id = if protocol == :legacy, do: event_id, else: "msg_event_" <> Ecto.UUID.generate()
 
             body = %{
               "eventId" => event_id,
@@ -56,13 +58,20 @@ defmodule Tuist.MCP.Events.Workers.FanoutWorker do
             }
 
             key = Queue.key(["delivery", id, event_id])
-            {key, DeliveryWorker.new(%{"subscription_id" => id, "event_id" => event_id, "body" => body})}
+
+            {key,
+             DeliveryWorker.new(%{
+               "subscription_id" => id,
+               "event_id" => event_id,
+               "message_id" => message_id,
+               "body" => body
+             })}
           end)
 
         case Queue.enqueue(jobs) do
           :ok ->
-            if length(ids) == 100,
-              do: enqueue_subscriptions(scope, name, source_id, data, now, List.last(ids)),
+            if length(subscriptions) == 100,
+              do: enqueue_subscriptions(scope, name, source_id, data, now, subscriptions |> List.last() |> elem(0)),
               else: :ok
 
           {:error, reason} ->

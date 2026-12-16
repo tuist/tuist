@@ -24,8 +24,18 @@ struct NextestInventory: Decodable {
     }
 
     struct BuildMetadata: Decodable {
+        struct Binary: Decodable {
+            let kind: String
+            /// Relative to the target directory, such as `debug/tool`.
+            let path: String
+        }
+
         let targetDirectory: String
-        enum CodingKeys: String, CodingKey { case targetDirectory = "target-directory" }
+        /// The binaries Cargo built that aren't test harnesses, by package ID.
+        let nonTestBinaries: [String: [Binary]]?
+        enum CodingKeys: String, CodingKey {
+            case targetDirectory = "target-directory"; case nonTestBinaries = "non-test-binaries"
+        }
     }
 
     let suites: [String: Suite]
@@ -43,6 +53,14 @@ struct NextestInventory: Decodable {
             suites.values.compactMap { suite in suite.binaryPath.map { ($0, suite.binaryID) } },
             uniquingKeysWith: { first, _ in first }
         )
+    }
+
+    /// The executables Cargo built for the tests (`CARGO_BIN_EXE_<name>`), by path: in the target directory, which
+    /// nextest reports where an archive was extracted. Nil when the listing doesn't say.
+    var executables: [String]? {
+        guard let metadata = buildMetadata, let binaries = metadata.nonTestBinaries else { return nil }
+        return binaries.values.flatMap { $0 }.filter { $0.kind == "bin-exe" }
+            .map { URL(fileURLWithPath: metadata.targetDirectory).appendingPathComponent($0.path).path }.sorted()
     }
 
     /// Where the sources an archive's binaries were built from are in this checkout: each path package's directory

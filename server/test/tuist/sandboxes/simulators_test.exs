@@ -1,0 +1,420 @@
+defmodule Tuist.Sandboxes.SimulatorsTest do
+  use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
+
+  import TuistTestSupport.Fixtures.SandboxesFixtures
+
+  alias Tuist.ClickHouseRepo
+  alias Tuist.Repo
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Ports
+  alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.SandboxEvent
+  alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Simulators
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AppBuildsFixtures
+
+  setup do
+    # Every Mac `create_sandbox/3` boots is a fixture of the caller's account.
+    stub(Sandboxes, :create_sandbox, fn account, attrs, opts ->
+      # Pinned to the tested image, not the sandbox default.
+      assert %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-27"} = attrs
+      # Billed only once simulators are (`Pricing.simulators_billing_started?/0`).
+      assert opts[:simulator_host]
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+    end)
+
+    # The create script answers the clone's UDID, then the session's devices.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      case opts[:env] do
+        %{"TUIST_DEVICE" => "iPhone" <> _ = type} ->
+          udid = String.upcase(Ecto.UUID.generate())
+
+          devices = %{
+            "devices" => %{
+              "com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [
+                %{"name" => type, "udid" => udid, "state" => "Booted", "isAvailable" => true}
+              ]
+            }
+          }
+
+          {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+
+        _delete ->
+          {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+      end
+    end)
+
+    stub(Sandboxes, :delete, fn sandbox -> Repo.delete(sandbox) end)
+    :ok
+  end
+
+  test "packs an account's simulators onto its Macs, three to a Mac, and never onto another account's" do
+    account = AccountsFixtures.account_fixture()
+    other = AccountsFixtures.account_fixture()
+
+    simulators = for _ <- 1..4, do: elem(Simulators.create(account, "iPhone 18 Pro"), 1)
+    {:ok, others} = Simulators.create(other, "iPhone 18 Pro")
+
+    hosts = simulators |> Enum.frequencies_by(& &1.sandbox_id) |> Map.values() |> Enum.sort()
+    assert hosts == [1, 3]
+    assert Enum.all?(simulators, &(&1.state == :ready and is_binary(&1.device_id)))
+    refute others.sandbox_id in Enum.map(simulators, & &1.sandbox_id)
+    assert Repo.get!(Sandbox, others.sandbox_id).account_id == other.id
+  end
+
+  test "a Mac goes with its last simulator" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
+    {:ok, second} = Simulators.create(account, "iPhone 18")
+    assert first.sandbox_id == second.sandbox_id
+
+    {:ok, _} = Simulators.delete(first)
+    assert Repo.get(Sandbox, first.sandbox_id)
+
+    {:ok, _} = Simulators.delete(second)
+    refute Repo.get(Sandbox, first.sandbox_id)
+
+    # The next create boots a new Mac.
+    {:ok, third} = Simulators.create(account, "iPhone 18 Pro")
+    refute third.sandbox_id == first.sandbox_id
+  end
+
+  test "a failed device create leaves neither its row nor an empty Mac" do
+    account = AccountsFixtures.account_fixture()
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 5, stdout: "", stderr: ""}} end)
+
+    assert {:error, {:device_not_found, "iPhone 1"}} = Simulators.create(account, "iPhone 1")
+    assert Simulators.list(account) == []
+    refute Repo.exists?(from(s in Sandbox, where: s.account_id == ^account.id))
+  end
+
+  test "only a completed launch in the registered cloud simulator counts as activation" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    other_mac = sandbox_fixture(account: account, platform: :darwin, template: "macos")
+
+    args = %{
+      "sandbox_id" => simulator.sandbox_id,
+      "session" => simulator.id,
+      "device" => simulator.device_id,
+      "app_id" => "dev.tuist.App"
+    }
+
+    expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 6, stdout: "", stderr: ""}} end)
+    assert {:error, :app_not_found} = Query.run(:launch_app, account, args)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "dev.tuist.App", stderr: ""}} end)
+    assert {:ok, _} = Query.run(:launch_app, account, Map.delete(args, "session"))
+    assert {:ok, _} = Query.run(:launch_app, account, %{args | "sandbox_id" => other_mac.id})
+    assert {:ok, %{app_id: "dev.tuist.App"}} = Query.run(:launch_app, account, args)
+
+    SandboxEvent.Buffer.flush()
+
+    assert ClickHouseRepo.all(
+             from(e in SandboxEvent,
+               where: e.account_id == ^account.id and e.event == "simulator_app_launched",
+               select: {e.sandbox_id, e.source}
+             )
+           ) == [{simulator.sandbox_id, "simulator"}]
+  end
+
+  test "logs and crash reports are read from the simulator's own device, whatever device the caller names" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    args = %{"simulator_id" => simulator.id, "device" => "booted", "session" => "other", "app_id" => "dev.tuist.App"}
+    test_pid = self()
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:env, opts[:env]})
+
+      stdout =
+        case opts[:env] do
+          %{"TUIST_SINCE" => _} ->
+            "1\n12:00:01.000 Df App[42:1] newest line\n"
+
+          _crashes ->
+            ~s(App-2026-12-14-120000.ips\t{"app_name":"App","bundleID":"dev.tuist.App","timestamp":"2026-12-14 12:00:00.00 +0000","bug_type":"309"}\nOld-2026-12-13.ips\tnot json\n)
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    assert {:ok, %{truncated: true, since_seconds: 60, logs: "12:00:01.000 Df App[42:1] newest line\n"}} =
+             Query.run({:simulator, :logs}, account, args)
+
+    assert_received {:env, %{"TUIST_DEVICE" => device, "TUIST_SESSION" => session, "TUIST_APP_ID" => "dev.tuist.App"}}
+    assert {device, session} == {simulator.device_id, simulator.id}
+
+    assert {:error, {:invalid_input, _}} = Query.run({:simulator, :logs}, account, Map.delete(args, "app_id"))
+    assert {:error, {:invalid_input, _}} = Query.run({:simulator, :logs}, account, Map.put(args, "since_seconds", 601))
+
+    assert {:ok, %{crashes: [first, second]}} = Query.run({:simulator, :crashes}, account, args)
+
+    assert first == %{
+             name: "App-2026-12-14-120000.ips",
+             app_name: "App",
+             bundle_id: "dev.tuist.App",
+             timestamp: "2026-12-14 12:00:00.00 +0000",
+             bug_type: "309"
+           }
+
+    assert %{name: "Old-2026-12-13.ips", app_name: nil} = second
+
+    expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 12, stdout: "", stderr: ""}} end)
+    assert {:error, :crash_not_found} = Query.run({:simulator, :crash}, account, Map.put(args, "name", "../x.ips"))
+  end
+
+  test "a stopped recording goes to the account's storage, and stopping without one is not_recording" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    args = %{"simulator_id" => simulator.id}
+    test_pid = self()
+
+    expect(Commands, :start, fn _sandbox, params ->
+      send(test_pid, {:start_env, params.env})
+      {:ok, %{id: Ecto.UUID.generate()}}
+    end)
+
+    assert {:ok, %{recording: true, max_seconds: 300}} = Query.run({:simulator, :record_start}, account, args)
+    assert_received {:start_env, %{"TUIST_DEVICE" => device, "TUIST_SESSION" => session}}
+    assert {device, session} == {simulator.device_id, simulator.id}
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:upload_url, opts[:env]["TUIST_UPLOAD_URL"]})
+      {:ok, %{exit_code: 0, stdout: "3577509\n", stderr: ""}}
+    end)
+
+    assert {:ok, %{size_bytes: 3_577_509, mime_type: "video/mp4", url: url}} =
+             Query.run({:simulator, :record_stop}, account, args)
+
+    assert_received {:upload_url, upload_url}
+    assert is_binary(upload_url) and upload_url != url
+    assert url =~ Tuist.Sandboxes.Uploads.object_prefix(account.id)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 11, stdout: "", stderr: ""}} end)
+    assert {:error, :not_recording} = Query.run({:simulator, :record_stop}, account, args)
+  end
+
+  test "Android emulators pack three to an account's android Linux host, apart from its Macs, and install APK Previews" do
+    account = AccountsFixtures.account_fixture()
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn
+      account, %{platform: :darwin}, _opts ->
+        {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+
+      account, attrs, opts ->
+        assert %{platform: :linux, template: "android", vcpus: 8, memory_mb: 16_384} = attrs
+        assert opts[:simulator_host]
+        {:ok, sandbox_fixture(account: account, platform: :linux, template: "android")}
+    end)
+
+    # The emulator runs as a command that holds the host awake.
+    stub(Commands, :start, fn _sandbox, params ->
+      send(test_pid, {:emulator, params.env})
+      {:ok, %{id: Ecto.UUID.generate()}}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:exec, opts[:env]})
+
+      stdout =
+        case opts[:env] do
+          %{"TUIST_APP_URL" => _} ->
+            "dev.tuist.android"
+
+          %{"TUIST_DEVICE" => "iPhone" <> _ = type} ->
+            udid = String.upcase(Ecto.UUID.generate())
+            device = %{"name" => type, "udid" => udid, "state" => "Booted", "isAvailable" => true}
+            udid <> "\n" <> JSON.encode!(%{"devices" => %{"iOS-27-2" => [device]}})
+
+          %{"TUIST_DEVICE" => "pixel" <> _ = type} ->
+            device = %{"name" => type, "udid" => "emulator-5554", "state" => "Booted", "isAvailable" => true}
+            "emulator-5554\n" <> JSON.encode!(%{"devices" => %{"Android-14" => [device]}})
+
+          _ ->
+            ""
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    {:ok, mac_simulator} = Simulators.create(account, "iPhone 18 Pro")
+
+    # Closed until the account's flag opens it, before any host boots.
+    stub(Tuist.FeatureFlags, :android_emulators_enabled?, fn ^account -> false end)
+    assert {:error, {:platform_not_enabled, :android}} = Simulators.create(account, nil, platform: :android)
+    refute_received {:emulator, _}
+
+    stub(Tuist.FeatureFlags, :android_emulators_enabled?, fn ^account -> true end)
+    emulators = for _ <- 1..4, do: elem(Simulators.create(account, nil, platform: :android), 1)
+
+    assert emulators |> Enum.frequencies_by(& &1.sandbox_id) |> Map.values() |> Enum.sort() == [1, 3]
+    refute mac_simulator.sandbox_id in Enum.map(emulators, & &1.sandbox_id)
+
+    assert Enum.all?(
+             emulators,
+             &match?(%{platform: :android, device_type: "pixel_7", device_id: "emulator-5554", state: :ready}, &1)
+           )
+
+    [emulator | _] = emulators
+    assert_received {:emulator, %{"TUIST_DEVICE" => "pixel_7", "TUIST_SESSION" => session}}
+    assert session == hd(emulators).id
+
+    project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(account_id: account.id)
+
+    subject = %Tuist.Accounts.AuthenticatedAccount{
+      account: account,
+      scopes: ["project:previews:read"],
+      all_projects: true
+    }
+
+    apk_preview = AppBuildsFixtures.preview_fixture(project: project)
+
+    AppBuildsFixtures.app_build_fixture(
+      preview: apk_preview,
+      supported_platforms: [:ios_simulator]
+    )
+
+    apk =
+      AppBuildsFixtures.app_build_fixture(
+        preview: apk_preview,
+        type: :apk,
+        supported_platforms: [:android]
+      )
+
+    ios_preview = AppBuildsFixtures.preview_fixture(project: project)
+
+    AppBuildsFixtures.app_build_fixture(
+      preview: ios_preview,
+      supported_platforms: [:ios_simulator]
+    )
+
+    assert {:ok, %{app_id: "dev.tuist.android", device: "emulator-5554"}} =
+             Simulators.install(emulator, {:preview, apk_preview.id}, subject: subject)
+
+    assert_received {:exec, %{"TUIST_APP_URL" => url, "TUIST_SESSION" => session}}
+    assert session == emulator.id
+    assert url =~ "/previews/#{apk.id}.apk"
+
+    assert {:error, :preview_not_runnable} = Simulators.install(emulator, {:preview, ios_preview.id}, subject: subject)
+
+    # Android has no screen recording yet.
+    assert {:error, :devices_unsupported} =
+             Query.run({:simulator, :record_start}, account, %{"simulator_id" => emulator.id})
+  end
+
+  test "device actions on a Linux sandbox that is not an android host are unsupported" do
+    account = AccountsFixtures.account_fixture()
+    sandbox = sandbox_fixture(account: account, platform: :linux)
+    reject(Sandboxes, :exec, 3)
+
+    assert {:error, :devices_unsupported} = Query.run(:devices, account, %{"sandbox_id" => sandbox.id})
+  end
+
+  test "each simulator's live view serves on its own port of the Mac, and watching it keeps the simulator" do
+    stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+    stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    account = user.account
+    {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
+    {:ok, second} = Simulators.create(account, "iPhone 18")
+    {:ok, third} = Simulators.create(account, "iPhone 18")
+    test_pid = self()
+
+    stub(Commands, :start, fn sandbox, params ->
+      send(test_pid, {:serve, sandbox.id, params.env})
+      {:ok, %{id: Ecto.UUID.generate()}}
+    end)
+
+    assert {:ok, view} = Query.run({:simulator, :view}, account, %{"simulator_id" => first.id}, user)
+    assert_received {:serve, host_id, %{"TUIST_VIEW_PORT" => "3300", "SIMSTREAM_TOKEN" => token} = env}
+
+    assert {host_id, token, env["TUIST_DEVICE"], env["TUIST_SESSION"]} ==
+             {first.sandbox_id, view.stream_token, first.device_id, first.id}
+
+    # Simulators nobody watches encode nothing, so the first view on a Mac
+    # holding three encodes at full size.
+    assert {env["TUIST_VIEW_SCALE"], env["TUIST_VIEW_BITRATE"]} == {"1", "12"}
+    assert view.websocket_url =~ ~r{^wss://[0-9a-f-]+\.ports\.example\.net/$}
+
+    assert {:ok, second_view} = Query.run({:simulator, :view}, account, %{"simulator_id" => second.id}, user)
+    assert_received {:serve, _, %{"TUIST_VIEW_PORT" => "3301", "TUIST_VIEW_SCALE" => "1"}}
+    refute second_view.stream_token == view.stream_token
+    refute second_view.url == view.url
+
+    # With two views watched, a third shares the encoder at half size.
+    assert {:ok, _} = Query.run({:simulator, :view}, account, %{"simulator_id" => third.id}, user)
+    assert_received {:serve, _, %{"TUIST_VIEW_PORT" => "3302", "TUIST_VIEW_SCALE" => "0.5", "TUIST_VIEW_BITRATE" => "6"}}
+
+    # Reopening a serving view keeps its port, URL and stream token.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    reject(&Commands.start/2)
+    assert {:ok, ^view} = Query.run({:simulator, :view}, account, %{"simulator_id" => first.id}, user)
+
+    # The gateway's checks of a viewer count as activity on that simulator only.
+    long_ago = DateTime.add(DateTime.utc_now(:second), -Simulators.idle_seconds() - 60, :second)
+    Repo.update_all(from(s in Simulator), set: [last_active_at: long_ago])
+    exposure_id = view.url |> URI.parse() |> Map.fetch!(:host) |> String.split(".") |> hd()
+    assert {:ok, _} = Ports.validate_access(exposure_id, view.access_token)
+    assert DateTime.after?(Repo.get!(Simulator, first.id).last_active_at, long_ago)
+    assert Repo.get!(Simulator, second.id).last_active_at == long_ago
+
+    # Deleting the simulator, even through a copy loaded before its view
+    # opened, revokes the view's URL.
+    {:ok, _} = Simulators.delete(first)
+    assert {:error, :unauthorized} = Ports.validate_access(exposure_id, view.access_token)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 13, stdout: "", stderr: ""}} end)
+    assert {:error, :view_unavailable} = Query.run({:simulator, :view}, account, %{"simulator_id" => second.id}, user)
+
+    # An emulator has no live view, and takes no port asking for one.
+    emulator =
+      Repo.insert!(%Simulator{
+        account_id: account.id,
+        sandbox_id: second.sandbox_id,
+        platform: :android,
+        device_type: "pixel_7",
+        state: :ready,
+        last_active_at: DateTime.utc_now(:second)
+      })
+
+    assert {:error, :devices_unsupported} =
+             Query.run({:simulator, :view}, account, %{"simulator_id" => emulator.id}, user)
+
+    assert is_nil(Repo.get!(Simulator, emulator.id).view_port)
+  end
+
+  test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, active} = Simulators.create(account, "iPhone 18 Pro")
+    {:ok, idle} = Simulators.create(account, "iPhone 18 Pro")
+    long_ago = DateTime.add(DateTime.utc_now(:second), -Simulators.idle_seconds() - 60, :second)
+    Repo.update_all(from(s in Simulator), set: [last_active_at: long_ago])
+
+    stuck =
+      Repo.insert!(%Simulator{
+        account_id: account.id,
+        sandbox_id: active.sandbox_id,
+        device_type: "iPhone 18 Pro",
+        last_active_at: long_ago,
+        inserted_at: long_ago
+      })
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: ~s({"devices":{}}), stderr: ""}} end)
+
+    {:ok, _} =
+      Query.run(:devices, account, %{"sandbox_id" => active.sandbox_id, "session" => active.id})
+
+    Simulators.reap()
+
+    assert [%{id: id}] = Simulators.list(account)
+    assert id == active.id
+    refute Repo.get(Simulator, idle.id)
+    refute Repo.get(Simulator, stuck.id)
+  end
+end

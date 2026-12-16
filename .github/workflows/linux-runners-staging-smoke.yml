@@ -33,6 +33,14 @@ on:
         description: Run only the Gradle container cache check
         type: boolean
         default: false
+      external_image:
+        description: Run only the check of a stock image Tuist did not build (tuist-staging-linux-stock)
+        type: boolean
+        default: false
+      docker_build:
+        description: Run only an uncached Docker build of the runners-controller image on runner_label
+        type: boolean
+        default: false
       expected_public_ip:
         description: Optional exact public IPv4 address required for runner egress qualification
         type: string
@@ -78,8 +86,56 @@ on:
 permissions: {}
 
 jobs:
+  # A job on stock ubuntu:24.04, an image without Tuist's runner agent: the
+  # Pod's `agent` init container supplies it (RunnerPool spec.agentImage).
+  external-image:
+    if: ${{ inputs.external_image }}
+    permissions:
+      contents: read
+    runs-on: tuist-staging-linux-stock
+    timeout-minutes: 15
+    steps:
+      - name: The job runs in the stock image, with the agent from the bundle
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          echo "$PRETTY_NAME, uid $(id -u)"
+          test "$VERSION_ID" = 24.04
+          test ! -e /usr/local/bin/tuist-cache-volume
+          test ! -e /home/runner/actions-runner
+          test -x /opt/tuist/bin/tuist-cache-volume
+          test "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-}" = 1
+          test "$(id -u)" = 0
+          test "${SSL_CERT_FILE:-}" = /opt/tuist/share/ca-certificates.crt
+      # A JS action runs on the runner's own node, and without git in the
+      # image it downloads the repository through the REST API.
+      - uses: actions/checkout@v4
+      - name: Checkout landed in the workspace
+        run: test -f "$GITHUB_WORKSPACE/README.md"
+  # A memory- and disk-heavy job for runner density checks: BuildKit pulls
+  # the Go image, downloads the modules and compiles four binaries with no
+  # layer or build cache, in the pool's Docker-in-Docker.
+  docker-build:
+    if: ${{ inputs.docker_build && !inputs.gradle_cache && !inputs.nested_kvm }}
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the runners-controller image without cache
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          docker build --no-cache --pull --progress=plain \
+            -f infra/runners-controller/Dockerfile -t tuist-density-probe .
+          echo "Docker build took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker image rm tuist-density-probe
+
   smoke:
-    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm }}
+    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image && !inputs.docker_build }}
     permissions:
       contents: read
     # Single-label form. `tuist-staging-linux` is the pool's unique
@@ -167,7 +223,7 @@ jobs:
   # empty and only shows up here — the `smoke` job above keeps
   # passing either way.
   container-smoke:
-    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm }}
+    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image && !inputs.docker_build }}
     runs-on: tuist-staging-linux
     timeout-minutes: 15
     # The only job here that reads repo state: `actions/checkout`
@@ -227,7 +283,7 @@ jobs:
   # kata_virtiofs.go in infra/cluster-api-provider-tuist); this keeps more files
   # than the default allows and fails on a host still running with it.
   file-budget:
-    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm }}
+    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image && !inputs.docker_build }}
     runs-on: tuist-staging-linux
     timeout-minutes: 15
     steps:

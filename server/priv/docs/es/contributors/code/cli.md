@@ -11,7 +11,7 @@ Fuente: [github.com/tuist/tuist/tree/main/Tuist](https://github.com/tuist/tuist/
 
 ## Para qué sirve {#what-it-is-for}
 
-La CLI es el corazón de Tuist. Se encarga de la generación de proyectos, los flujos de automatización (test, run, graph e inspect) y proporciona la interfaz con el servidor de Tuist para funcionalidades como autenticación, caché, insights, previews, registry y tests selectivos.
+La CLI es el núcleo de Tuist. Gestiona la generación de proyectos, los flujos de automatización (test, run, graph e inspect) y proporciona la interfaz con el servidor de Tuist para funcionalidades como autenticación, caché, insights, previews, registry y tests selectivos.
 
 ## Cómo contribuir {#how-to-contribute}
 
@@ -39,7 +39,7 @@ El proyecto generado se abre automáticamente. Si necesitas volver a abrirlo má
 
 #### Desde Xcode {#from-xcode}
 
-Edita el esquema `tuist` y establece argumentos como `generate --no-open`. Configura el directorio de trabajo en la raíz del proyecto (o usa `--path`).
+Edita el esquema `tuist` y configura argumentos como `generate --no-open`. Establece el directorio de trabajo en la raíz del proyecto (o usa `--path`).
 
 > [!WARNING]
 > **Compilación de ProjectDescription**

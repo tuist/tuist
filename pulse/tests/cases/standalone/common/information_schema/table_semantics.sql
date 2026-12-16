@@ -5,13 +5,13 @@ CREATE TABLE metrics_tagged (
   val DOUBLE,
 )
 WITH (
-  'greptime.semantic.signal_type' = 'metric',
-  'greptime.semantic.source' = 'opentelemetry',
-  'greptime.semantic.source_version' = '2.0',
-  'greptime.semantic.pipeline' = 'greptime_metric_v1',
-  'greptime.semantic.metric.metadata_quality' = 'declared',
-  'greptime.semantic.metric.type' = 'counter',
-  'greptime.semantic.metric.unit' = 'By'
+  'pulse.semantic.signal_type' = 'metric',
+  'pulse.semantic.source' = 'opentelemetry',
+  'pulse.semantic.source_version' = '2.0',
+  'pulse.semantic.pipeline' = 'pulse_metric_v1',
+  'pulse.semantic.metric.metadata_quality' = 'declared',
+  'pulse.semantic.metric.type' = 'counter',
+  'pulse.semantic.metric.unit' = 'By'
 );
 
 CREATE TABLE traces_tagged (
@@ -19,9 +19,9 @@ CREATE TABLE traces_tagged (
   span_name STRING,
 )
 WITH (
-  'greptime.semantic.signal_type' = 'trace',
-  'greptime.semantic.source' = 'opentelemetry',
-  'greptime.semantic.trace.conventions' = 'https://opentelemetry.io/schemas/1.27.0'
+  'pulse.semantic.signal_type' = 'trace',
+  'pulse.semantic.source' = 'opentelemetry',
+  'pulse.semantic.trace.conventions' = 'https://opentelemetry.io/schemas/1.27.0'
 );
 
 -- A table with no semantic options must not appear in the view.
@@ -63,28 +63,28 @@ CREATE TABLE altered_semantics (
   val DOUBLE,
 );
 
-ALTER TABLE altered_semantics SET 'greptime.semantic.signal_type' = 'metric', 'greptime.semantic.entity.service.id' = 'svc';
+ALTER TABLE altered_semantics SET 'pulse.semantic.signal_type' = 'metric', 'pulse.semantic.entity.service.id' = 'svc';
 
 SELECT table_name, signal_type, semantic_options
 FROM information_schema.table_semantics
 WHERE table_name = 'altered_semantics';
 
 -- Semantic options never share a statement with regular table options.
-ALTER TABLE altered_semantics SET 'greptime.semantic.source' = 'prometheus', 'ttl' = '7d';
+ALTER TABLE altered_semantics SET 'pulse.semantic.source' = 'prometheus', 'ttl' = '7d';
 
 -- Unknown semantic keys are rejected on SET.
-ALTER TABLE altered_semantics SET 'greptime.semantic.nonsense' = 'x';
+ALTER TABLE altered_semantics SET 'pulse.semantic.nonsense' = 'x';
 
 -- Values outside the key's domain are rejected.
-ALTER TABLE altered_semantics SET 'greptime.semantic.signal_type' = 'garbage';
+ALTER TABLE altered_semantics SET 'pulse.semantic.signal_type' = 'garbage';
 
 -- Entity columns must exist.
-ALTER TABLE altered_semantics SET 'greptime.semantic.entity.host.id' = 'no_such_column';
+ALTER TABLE altered_semantics SET 'pulse.semantic.entity.host.id' = 'no_such_column';
 
 -- Entity columns must render as strings.
-ALTER TABLE altered_semantics SET 'greptime.semantic.entity.host.id' = 'payload';
+ALTER TABLE altered_semantics SET 'pulse.semantic.entity.host.id' = 'payload';
 
-ALTER TABLE altered_semantics UNSET 'greptime.semantic.entity.service.id';
+ALTER TABLE altered_semantics UNSET 'pulse.semantic.entity.service.id';
 
 SELECT table_name, signal_type, semantic_options
 FROM information_schema.table_semantics
@@ -97,7 +97,7 @@ CREATE TABLE phy_sem (ts TIMESTAMP TIME INDEX, val DOUBLE) engine=metric with ("
 
 CREATE TABLE logical_sem (ts TIMESTAMP TIME INDEX, val DOUBLE, host STRING PRIMARY KEY) engine=metric with ("on_physical_table" = "phy_sem");
 
-ALTER TABLE logical_sem SET 'greptime.semantic.signal_type' = 'metric', 'greptime.semantic.entity.host.id' = 'host';
+ALTER TABLE logical_sem SET 'pulse.semantic.signal_type' = 'metric', 'pulse.semantic.entity.host.id' = 'host';
 
 SELECT table_name, signal_type, semantic_options
 FROM information_schema.table_semantics
@@ -106,7 +106,7 @@ WHERE table_name = 'logical_sem';
 -- Regular options still cannot be altered on logical tables.
 ALTER TABLE logical_sem SET 'ttl' = '7d';
 
-ALTER TABLE logical_sem UNSET 'greptime.semantic.entity.host.id';
+ALTER TABLE logical_sem UNSET 'pulse.semantic.entity.host.id';
 
 SELECT table_name, signal_type, semantic_options
 FROM information_schema.table_semantics
@@ -120,9 +120,9 @@ DROP TABLE phy_sem;
 -- including the declarations the built-in conventions derive. A whitelisted
 -- OTel descriptor table declares its entities without any entity option, and
 -- the generic container records the identity it yields to.
-CREATE TABLE greptime_otel_resource_info (
-  greptime_timestamp TIMESTAMP TIME INDEX,
-  greptime_value DOUBLE,
+CREATE TABLE pulse_otel_resource_info (
+  pulse_timestamp TIMESTAMP TIME INDEX,
+  pulse_value DOUBLE,
   "job" STRING,
   "instance" STRING,
   "service.name" STRING,
@@ -135,20 +135,20 @@ CREATE TABLE greptime_otel_resource_info (
   PRIMARY KEY ("job", "instance", "service.name", "host.id", "container.id", "container.name", "k8s.pod.uid", "k8s.pod.name", "k8s.container.name")
 )
 WITH (
-  'greptime.semantic.signal_type' = 'metric',
-  'greptime.semantic.source' = 'opentelemetry',
-  'greptime.semantic.metric.type' = 'info'
+  'pulse.semantic.signal_type' = 'metric',
+  'pulse.semantic.source' = 'opentelemetry',
+  'pulse.semantic.metric.type' = 'info'
 );
 
 SELECT table_name, entity_declarations
 FROM information_schema.table_semantics
-WHERE table_name = 'greptime_otel_resource_info';
+WHERE table_name = 'pulse_otel_resource_info';
 
 -- The same table under the wrong source stamp derives nothing: the column is
 -- empty and `source` names the reason.
 CREATE TABLE kube_pod_info (
-  greptime_timestamp TIMESTAMP TIME INDEX,
-  greptime_value DOUBLE,
+  pulse_timestamp TIMESTAMP TIME INDEX,
+  pulse_value DOUBLE,
   "namespace" STRING,
   "pod" STRING,
   "uid" STRING,
@@ -156,37 +156,37 @@ CREATE TABLE kube_pod_info (
   PRIMARY KEY ("namespace", "pod", "uid", "node")
 )
 WITH (
-  'greptime.semantic.signal_type' = 'metric',
-  'greptime.semantic.source' = 'influxdb'
+  'pulse.semantic.signal_type' = 'metric',
+  'pulse.semantic.source' = 'influxdb'
 );
 
 SELECT table_name, source, entity_declarations
 FROM information_schema.table_semantics
 WHERE table_name = 'kube_pod_info';
 
-ALTER TABLE kube_pod_info SET 'greptime.semantic.source' = 'prometheus';
+ALTER TABLE kube_pod_info SET 'pulse.semantic.source' = 'prometheus';
 
 SELECT table_name, source, entity_declarations
 FROM information_schema.table_semantics
 WHERE table_name = 'kube_pod_info';
 
-DROP TABLE greptime_otel_resource_info;
+DROP TABLE pulse_otel_resource_info;
 
 DROP TABLE kube_pod_info;
 
 -- A missing id column drops that entity alone: without `uid` there is no
 -- k8s.pod, and the k8s.node next to it still lands.
 CREATE TABLE kube_pod_info (
-  greptime_timestamp TIMESTAMP TIME INDEX,
-  greptime_value DOUBLE,
+  pulse_timestamp TIMESTAMP TIME INDEX,
+  pulse_value DOUBLE,
   "namespace" STRING,
   "pod" STRING,
   "node" STRING,
   PRIMARY KEY ("namespace", "pod", "node")
 )
 WITH (
-  'greptime.semantic.signal_type' = 'metric',
-  'greptime.semantic.source' = 'prometheus'
+  'pulse.semantic.signal_type' = 'metric',
+  'pulse.semantic.source' = 'prometheus'
 );
 
 SELECT table_name, entity_declarations
@@ -205,7 +205,7 @@ CREATE TABLE traces_untagged (
   service_name STRING,
   "resource_attributes.host.id" STRING,
   PRIMARY KEY (service_name)
-) WITH ('table_data_model' = 'greptime_trace_v1', 'append_mode' = 'true');
+) WITH ('table_data_model' = 'pulse_trace_v1', 'append_mode' = 'true');
 
 SELECT table_name, signal_type, semantic_options, entity_declarations
 FROM information_schema.table_semantics

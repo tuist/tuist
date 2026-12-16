@@ -4,3 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
+
+# Named like the package, as a binary crate's binary is: Cargo 1.100 builds the package in `target/debug/build/cov-fixture`.
+[[bin]]
+name = "cov-fixture"
+path = "src/main.rs"
+test = false

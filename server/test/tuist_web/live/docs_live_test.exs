@@ -8,6 +8,7 @@ defmodule TuistWeb.DocsLiveTest do
 
   alias Tuist.Accounts
   alias Tuist.Docs.CLI
+  alias Tuist.KeyValueStore
   alias TuistWeb.Helpers.OpenGraph
 
   setup do
@@ -16,6 +17,18 @@ defmodule TuistWeb.DocsLiveTest do
     end)
 
     stub(Accounts, :tuist_operator?, fn _ -> false end)
+
+    # The overview's video list lives under one node-wide cache key, so tests
+    # bypass it rather than see each other's results.
+    stub(KeyValueStore, :get, fn
+      [:docs, :latest_videos] -> nil
+      key -> Mimic.call_original(KeyValueStore, :get, [key])
+    end)
+
+    stub(KeyValueStore, :get_or_update, fn
+      [:docs, :latest_videos], _opts, fetch -> fetch.()
+      key, opts, fetch -> Mimic.call_original(KeyValueStore, :get_or_update, [key, opts, fetch])
+    end)
 
     :ok
   end
@@ -87,7 +100,7 @@ defmodule TuistWeb.DocsLiveTest do
     test "overview separates artifact types, publication workflows, and running previews", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/en/docs/guides/features/previews")
 
-      for {system, name} <- [{"xcode", "Xcode"}, {"gradle", "Gradle"}, {"bazel", "Bazel"}, {"once", "Once"}] do
+      for {system, name} <- [{"xcode", "Xcode"}, {"gradle", "Gradle"}, {"bazel", "Bazel"}, {"struo", "Struo"}] do
         assert has_element?(
                  view,
                  ~s(a[data-part="feature-card"][href="/en/docs/guides/features/previews/#{system}"]),
@@ -110,11 +123,11 @@ defmodule TuistWeb.DocsLiveTest do
       end
     end
 
-    test "keeps the Once guide accessible through Bazel", %{conn: conn} do
+    test "keeps the Struo guide accessible through Bazel", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/en/docs/guides/features/previews/bazel")
 
       assert has_element?(view, "#publish-from-once")
-      assert has_element?(view, ~s(main a[href="/en/docs/guides/features/previews/once"]))
+      assert has_element?(view, ~s(main a[href="/en/docs/guides/features/previews/struo"]))
     end
 
     test "publication guides link to common recipient guidance instead of repeating it", %{conn: conn} do
@@ -124,7 +137,7 @@ defmodule TuistWeb.DocsLiveTest do
         assert has_element?(overview, "main ##{anchor}")
       end
 
-      for system <- ["xcode", "gradle", "bazel", "once"] do
+      for system <- ["xcode", "gradle", "bazel", "struo"] do
         {:ok, view, _html} = live(conn, "/en/docs/guides/features/previews/" <> system)
 
         for anchor <- ["run-a-preview", "visibility", "tracks", "readme-badge"] do
@@ -152,7 +165,7 @@ defmodule TuistWeb.DocsLiveTest do
             {"xcode", "Xcode previews", "tuist share App"},
             {"gradle", "Gradle previews", "./gradlew :app:tuistShareDebug"},
             {"bazel", "Bazel previews", "--publish --project acme/app"},
-            {"once", "Once previews", "--allow-on-build"},
+            {"struo", "Struo previews", "--allow-on-build"},
             {"types", "Supported preview types", "--executable bin/my-tool"},
             {"run/cli", "Run previews with the CLI", "tuist run {url} -- --help"},
             {"run/macos", "Run previews with the macOS app", "brew install --cask tuist/tuist/tuist"},
@@ -190,28 +203,28 @@ defmodule TuistWeb.DocsLiveTest do
 
         assert has_element?(
                  view,
-                 ~s(a[href="/en/docs/guides/get-started/rust-project"] svg[fill="currentColor"])
+                 ~s(a[href="/en/docs/guides/get-started/rust-project"] svg path[fill="currentColor"])
                )
       end
     end
   end
 
-  describe "Once documentation" do
-    test "feature overviews link to served Once guides", %{conn: conn} do
+  describe "Struo documentation" do
+    test "feature overviews link to served Struo guides", %{conn: conn} do
       for {path, heading} <- [
-            {"cache", "Once cache"},
-            {"build-insights", "Once build insights"},
-            {"test-insights", "Once test insights"},
-            {"test-insights/flaky-tests", "Once flaky tests"},
-            {"test-sharding", "Once test sharding"}
+            {"cache", "Struo cache"},
+            {"build-insights", "Struo build insights"},
+            {"test-insights", "Struo test insights"},
+            {"test-insights/flaky-tests", "Struo flaky tests"},
+            {"test-sharding", "Struo test sharding"}
           ] do
         {:ok, overview, _html} = live(conn, "/en/docs/guides/features/" <> path)
-        href = "/en/docs/guides/features/#{path}/once"
-        assert has_element?(overview, ~s(a[data-part="feature-card"][href="#{href}"]), "Once")
+        href = "/en/docs/guides/features/#{path}/struo"
+        assert has_element?(overview, ~s(a[data-part="feature-card"][href="#{href}"]), "Struo")
 
         {:ok, view, _html} = live(conn, href)
         assert has_element?(view, "h1", heading)
-        assert has_element?(view, ~s(a[href="/en/docs/guides/get-started/once-project"] svg))
+        assert has_element?(view, ~s(a[href="/en/docs/guides/get-started/struo-project"] svg))
       end
     end
   end
@@ -234,11 +247,84 @@ defmodule TuistWeb.DocsLiveTest do
         assert document |> Floki.find("h1") |> Floki.text() == "One platform for faster build toolchains"
         assert length(Floki.find(document, "h1")) == 1
 
-        for anchor <- ["learn-more", "see-tuist-in-action", "open-source-and-community"] do
+        for anchor <- ["learn-more", "open-source-and-community"] do
           assert length(Floki.find(document, "h2##{anchor}")) == 1
           assert Floki.find(document, ~s(a[href="##{anchor}"])) != []
         end
       end
+    end
+
+    test "loads the latest YouTube videos after the page renders, skipping Shorts", %{conn: conn} do
+      test_pid = self()
+
+      entries =
+        Enum.map_join(
+          [
+            {"aaaaaaaaaaa", "Caching &amp; insights", "watch?v=aaaaaaaaaaa"},
+            {"bbbbbbbbbbb", "A Short", "shorts/bbbbbbbbbbb"},
+            {"ccccccccccc", "Selective testing", "watch?v=ccccccccccc"},
+            {"ddddddddddd", "Previews", "watch?v=ddddddddddd"},
+            {"eeeeeeeeeee", "Registry", "watch?v=eeeeeeeeeee"}
+          ],
+          fn {id, title, path} ->
+            ~s(<entry><yt:videoId>#{id}</yt:videoId><title>#{title}</title>) <>
+              ~s(<link rel="alternate" href="https://www.youtube.com/#{path}"/></entry>)
+          end
+        )
+
+      feed = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
+        <title>Tuist</title>
+        #{entries}
+      </feed>
+      """
+
+      stub(Req, :get, fn
+        "https://www.youtube.com/feeds/videos.xml" <> _, _opts ->
+          send(test_pid, :fetched_videos)
+          {:ok, %{status: 200, body: feed}}
+
+        _url, _opts ->
+          {:ok, %{status: 404, body: ""}}
+      end)
+
+      initial_html = conn |> get(~p"/en/docs") |> html_response(200)
+      refute_received :fetched_videos
+      refute initial_html =~ ~s(id="see-tuist-in-action")
+
+      {:ok, view, _html} = live(conn, ~p"/en/docs")
+      document = view |> render_async(5000) |> Floki.parse_document!()
+
+      cards = Floki.find(document, ~s([data-part="video-card"]))
+
+      assert Enum.map(cards, &(&1 |> Floki.attribute("href") |> List.first())) == [
+               "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+               "https://www.youtube.com/watch?v=ccccccccccc",
+               "https://www.youtube.com/watch?v=ddddddddddd"
+             ]
+
+      assert document |> Floki.find(~s([data-part="video-card"] img)) |> Floki.attribute("src") |> List.first() ==
+               "https://i.ytimg.com/vi/aaaaaaaaaaa/hq720.jpg"
+
+      assert Floki.find(document, ~s(a[href="#see-tuist-in-action"])) != []
+
+      assert document |> Floki.find(~s([data-part="video-card-info"])) |> List.first() |> Floki.text() =~
+               "Caching & insights"
+
+      assert document |> Floki.find("#docs-page-markdown") |> Floki.text() =~
+               "- [Selective testing](https://www.youtube.com/watch?v=ccccccccccc)"
+    end
+
+    test "hides the video section when YouTube is unavailable", %{conn: conn} do
+      stub(Req, :get, fn _url, _opts -> {:error, %Req.TransportError{reason: :timeout}} end)
+
+      {:ok, view, _html} = live(conn, ~p"/en/docs")
+      document = view |> render_async(5000) |> Floki.parse_document!()
+
+      assert Floki.find(document, "#see-tuist-in-action") == []
+      assert Floki.find(document, ~s(a[href="#see-tuist-in-action"])) == []
+      assert Floki.find(document, ~s(a[href="https://www.youtube.com/@tuistdev"])) != []
     end
 
     test "does not repeat the getting-started guide title while retaining child-page context", %{conn: conn} do
@@ -289,7 +375,7 @@ defmodule TuistWeb.DocsLiveTest do
       assert markdown =~ "[Insights](/en/docs/guides/features/test-insights)"
     end
 
-    test "shows the supported build systems on every feature card", %{conn: conn} do
+    test "shows build-system support where it applies to a feature card", %{conn: conn} do
       {:ok, lv, html} = live(conn, ~p"/en/docs")
       {:ok, document} = Floki.parse_document(html)
 
@@ -302,13 +388,14 @@ defmodule TuistWeb.DocsLiveTest do
         end)
 
       assert supported_systems == %{
-               "/en/docs/guides/features/cache" => ~w(apple gradle bazel elixir rust once),
-               "/en/docs/guides/features/build-insights" => ~w(apple gradle bazel elixir rust once),
+               "/en/docs/guides/features/cache" => ~w(apple gradle bazel elixir rust struo),
+               "/en/docs/guides/features/build-insights" => ~w(apple gradle bazel elixir rust struo),
                "/en/docs/guides/features/selective-testing" => ~w(apple),
-               "/en/docs/guides/features/test-insights/flaky-tests" => ~w(apple gradle bazel elixir rust once),
-               "/en/docs/guides/features/test-insights" => ~w(apple gradle bazel elixir rust once),
-               "/en/docs/guides/features/previews" => ~w(apple android once),
-               "/en/docs/guides/features/runners" => ~w(apple gradle bazel elixir rust once)
+               "/en/docs/guides/features/test-insights/flaky-tests" => ~w(apple gradle bazel elixir rust struo),
+               "/en/docs/guides/features/test-insights" => ~w(apple gradle bazel elixir rust struo),
+               "/en/docs/guides/features/previews" => ~w(apple android struo),
+               "/en/docs/guides/features/runners" => ~w(apple gradle bazel elixir rust struo),
+               "/en/docs/guides/features/sandboxes" => []
              }
 
       assert length(Floki.find(document, ~s([data-part="supported-icon"][title="elixir"] svg))) ==
@@ -316,17 +403,17 @@ defmodule TuistWeb.DocsLiveTest do
 
       assert length(Floki.find(document, ~s([data-part="supported-icon"][title="rust"] svg))) == 5
 
-      once_logo = Floki.parse_fragment!(render_component(&Noora.Icon.brand_once/1, %{}))
-      once_logos = Floki.find(document, ~s([data-part="supported-icon"][title="once"] svg))
+      struo_logo = Floki.parse_fragment!(render_component(&Noora.Icon.brand_once/1, %{}))
+      struo_logos = Floki.find(document, ~s([data-part="supported-icon"][title="struo"] svg))
 
-      assert Enum.map(once_logos, &Floki.attribute(&1, "path", "d")) ==
-               List.duplicate(Floki.attribute(once_logo, "path", "d"), 6)
+      assert Enum.map(struo_logos, &Floki.attribute(&1, "path", "d")) ==
+               List.duplicate(Floki.attribute(struo_logo, "path", "d"), 6)
 
       assert has_element?(lv, "#docs-cache-card", "Rust caching is experimental.")
       assert document |> Floki.find("#docs-page-markdown") |> Floki.text() =~ "Rust caching is experimental."
     end
 
-    test "introduces compute with runners and colocated cache infrastructure", %{conn: conn} do
+    test "introduces compute with runners and sandboxes", %{conn: conn} do
       {:ok, lv, html} = live(conn, ~p"/en/docs")
 
       assert has_element?(lv, "h2#compute", "Compute")
@@ -338,22 +425,29 @@ defmodule TuistWeb.DocsLiveTest do
                "cache infrastructure colocated next to compute for the best results"
              )
 
+      assert has_element?(
+               lv,
+               ~s(a[data-part="feature-card"][href="/en/docs/guides/features/sandboxes"]),
+               "Linux or macOS sandboxes"
+             )
+
       {:ok, document} = Floki.parse_document(html)
       markdown = document |> Floki.find("#docs-page-markdown") |> Floki.text()
 
       assert markdown =~ "## Compute"
       assert markdown =~ "[Runners](/en/docs/guides/features/runners)"
+      assert markdown =~ "[Sandboxes](/en/docs/guides/features/sandboxes)"
       assert markdown =~ "cache infrastructure colocated next to compute for the best results"
     end
 
-    test "positions Tuist as build infrastructure including Elixir, Rust, and Once", %{conn: conn} do
+    test "positions Tuist as build infrastructure including Elixir, Rust, and Struo", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/en/docs")
 
       assert has_element?(lv, "h1", "One platform for faster build toolchains")
       assert has_element?(lv, "#learn-more", "Explore Tuist's capabilities")
-      assert render(lv) =~ "Xcode, Gradle, Bazel, Elixir, Rust, and Once projects"
+      assert render(lv) =~ "Xcode, Gradle, Bazel, Elixir, Rust, and Struo projects"
       {:ok, document} = Floki.parse_document(render(lv))
-      assert document |> Floki.find("#docs-page-markdown") |> Floki.text() =~ "Elixir, Rust, and Once projects"
+      assert document |> Floki.find("#docs-page-markdown") |> Floki.text() =~ "Elixir, Rust, and Struo projects"
     end
 
     test "shows a Log in button with return_to when the user is not authenticated", %{
@@ -398,6 +492,13 @@ defmodule TuistWeb.DocsLiveTest do
   end
 
   describe "redirected docs URLs reached without an HTTP request" do
+    test "a live patch to a renamed Once guide navigates to Struo with its query", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/en/docs/guides/install-tuist")
+
+      assert {:error, {:live_redirect, %{to: "/en/docs/guides/features/cache/struo?tab=setup"}}} =
+               render_patch(lv, "/en/docs/guides/features/cache/once?tab=setup")
+    end
+
     test "navigates to the new page on a live patch to a moved page", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/en/docs/guides/install-tuist")
 
@@ -602,6 +703,22 @@ defmodule TuistWeb.DocsLiveTest do
         {:ok, view, _html} = live(conn)
         assert has_element?(view, "#docs-toc a[href='#builds']", builds)
         assert has_element?(view, "h2#builds", builds)
+      end
+    end
+
+    test "Struo sidebar links prefer current translations while keeping Once pages accessible", %{conn: conn} do
+      for locale <- ~w(ja es) do
+        {:ok, view, _html} = live(conn, "/#{locale}/docs")
+        path = "/#{locale}/docs/guides/get-started/struo-project"
+        legacy_path = "/#{locale}/docs/guides/get-started/once-project"
+
+        assert has_element?(view, "#docs-sidebar a[href='#{path}']")
+        refute has_element?(view, "#docs-sidebar a[href='#{legacy_path}']")
+
+        for page_path <- [path, legacy_path] do
+          {:ok, _view, html} = live(conn, page_path)
+          assert Floki.attribute(Floki.parse_document!(html), "html", "lang") == [locale]
+        end
       end
     end
 

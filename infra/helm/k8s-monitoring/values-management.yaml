@@ -1,10 +1,8 @@
 # Metrics-only monitoring for the Cluster API management cluster. The
 # management cluster must remain observable when a workload cluster is
 # unreachable, so it reports under its own cluster label and exports
-# KubeadmControlPlane desired/current/ready state.
-
-externalSecrets:
-  enabled: false
+# KubeadmControlPlane desired/current/ready state, MachineDeployment replica
+# counts, and each Machine's and HCloudMachine's phase and conditions.
 
 hcloudLoadBalancerExporter:
   enabled: true
@@ -14,13 +12,12 @@ k8s-monitoring:
     name: tuist-management
 
   destinations:
-    grafana-cloud-metrics:
+    # Management's own Pulse (infra/flux/pulse). Metrics only, like the rest
+    # of this overlay.
+    pulse-metrics:
+      type: prometheus
       extraLabels:
         env: management
-    grafana-cloud-traces:
-      processors:
-        tailSampling:
-          enabled: false
 
   clusterEvents:
     enabled: false
@@ -37,6 +34,8 @@ k8s-monitoring:
         includeMetrics:
           - kube_customresource_kubeadmcontrolplane_.*
           - kube_customresource_machinedeployment_.*
+          - kube_customresource_machine_.*
+          - kube_customresource_hcloudmachine_.*
           - kube_customresource_kustomization_.*
 
   integrations:
@@ -55,10 +54,10 @@ k8s-monitoring:
   collectors:
     alloy-metrics:
       includeDestinations:
-        - grafana-cloud-metrics
+        - pulse-metrics
     alloy-control-plane:
       includeDestinations:
-        - grafana-cloud-metrics
+        - pulse-metrics
     alloy-logs:
       enabled: false
     alloy-singleton:
@@ -77,7 +76,10 @@ k8s-monitoring:
             resources: ["kubeadmcontrolplanes"]
             verbs: ["list", "watch"]
           - apiGroups: ["cluster.x-k8s.io"]
-            resources: ["machinedeployments"]
+            resources: ["machinedeployments", "machines"]
+            verbs: ["list", "watch"]
+          - apiGroups: ["infrastructure.cluster.x-k8s.io"]
+            resources: ["hcloudmachines"]
             verbs: ["list", "watch"]
           - apiGroups: ["kustomize.toolkit.fluxcd.io"]
             resources: ["kustomizations"]
@@ -197,6 +199,90 @@ k8s-monitoring:
                       type: Gauge
                       gauge:
                         path: [status, replicas]
+              # Individual Machines, which the MachineDeployment counts above
+              # cannot name. A pool with replicas above spec and up-to-date
+              # below it is rolling or stuck; these say which Machine is in
+              # which phase and since when. On 2026-12-15 staging's md-0 sat
+              # at 6 Machines for 5 Hetzner servers after moving to cx43, and
+              # the reason was readable only from the management cluster.
+              # `pool` is the topology name (md-0), stable across rollouts,
+              # unlike the generated MachineDeployment name.
+              - groupVersionKind:
+                  group: cluster.x-k8s.io
+                  version: v1beta2
+                  kind: Machine
+                labelsFromPath:
+                  namespace: [metadata, namespace]
+                  machine: [metadata, name]
+                  workload_cluster: [metadata, labels, "cluster.x-k8s.io/cluster-name"]
+                  pool: [metadata, labels, "topology.cluster.x-k8s.io/deployment-name"]
+                  control_plane: [metadata, labels, "cluster.x-k8s.io/control-plane-name"]
+                metrics:
+                  - name: machine_status_phase
+                    help: The Machine's phase, 1 for the current one.
+                    each:
+                      type: StateSet
+                      stateSet:
+                        labelName: phase
+                        path: [status, phase]
+                        list: [Pending, Provisioning, Provisioned, Running, Deleting, Deleted, Failed, Unknown]
+                  - name: machine_created_timestamp_seconds
+                    help: When the Machine was created, so a phase's age can be alerted on.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, creationTimestamp]
+                  # Reason, not message: reasons are a small fixed set per
+                  # condition type, messages carry free text and IDs.
+                  - name: machine_status_condition
+                    help: Machine status conditions, 1 when the condition holds.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, conditions]
+                        labelsFromPath:
+                          type: ["type"]
+                          reason: ["reason"]
+                        valueFrom: ["status"]
+              # caph's view of each Hetzner Cloud Machine: the requested server
+              # type and why a server was not created. A sold-out type or a
+              # Hetzner API error shows only here, as a False condition's
+              # reason, while the Machine above just stays Provisioning.
+              - groupVersionKind:
+                  group: infrastructure.cluster.x-k8s.io
+                  version: v1beta1
+                  kind: HCloudMachine
+                labelsFromPath:
+                  namespace: [metadata, namespace]
+                  hcloudmachine: [metadata, name]
+                  workload_cluster: [metadata, labels, "cluster.x-k8s.io/cluster-name"]
+                metrics:
+                  - name: hcloudmachine_info
+                    help: The HCloudMachine's requested server type, Hetzner instance state and caph boot state.
+                    each:
+                      type: Info
+                      info:
+                        labelsFromPath:
+                          server_type: [spec, type]
+                          instance_state: [status, instanceState]
+                          boot_state: [status, bootState]
+                  - name: hcloudmachine_status_ready
+                    help: 1 when caph reports the server ready.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, ready]
+                        nilIsZero: true
+                  - name: hcloudmachine_status_condition
+                    help: HCloudMachine status conditions, 1 when the condition holds.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, conditions]
+                        labelsFromPath:
+                          type: ["type"]
+                          reason: ["reason"]
+                        valueFrom: ["status"]
               # Flux Kustomizations. Flux 2.9.5 exports gotk_reconcile_duration
               # and gotk_event_* but NOT gotk_reconcile_condition, so nothing
               # off the controllers themselves says whether a reconcile
@@ -229,8 +315,18 @@ k8s-monitoring:
                         labelsFromPath:
                           type: ["type"]
                         valueFrom: ["status"]
+                  # pinned_by and pinned_at come from the stamps
+                  # `mise run k8s:cluster-variable` writes when it pins a
+                  # workload Cluster (empty for a suspend made by hand), so
+                  # "Workload Cluster pinned against Flux" can name who to ask.
+                  # Both stay fixed until the pin is lifted, so they never
+                  # restart the alert's 24-hour window. Metric-level, because
+                  # a gauge's own labelsFromPath is relative to its path.
                   - name: kustomization_spec_suspend
                     help: 1 when the Kustomization is suspended and not reconciling.
+                    labelsFromPath:
+                      pinned_by: [metadata, annotations, "tuist.dev/pinned-by"]
+                      pinned_at: [metadata, annotations, "tuist.dev/pinned-at"]
                     each:
                       type: Gauge
                       gauge:

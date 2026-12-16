@@ -33,7 +33,7 @@ defmodule Tuist.Kura.LifecycleTest do
   # us-east co-locates an account's two replicas on one box, so an instance
   # reserves its plan's claim twice.
   @replicas 2
-  @air_resident_gib 8 * @replicas
+  @air_resident_gib 6 * @replicas
   @enterprise_resident_gib 16 * @replicas
   # What a Pro instance holds once sizing has grown it. Plans no longer start
   # apart, so a footprint that differs from Air's is one sizing produced.
@@ -459,6 +459,26 @@ defmodule Tuist.Kura.LifecycleTest do
       assert reload(server).status == :provisioning
     end
 
+    test "never leaves an idle Air instance archived without the hold that keeps it archived" do
+      account = account()
+      stub(Provisioner, :destroy, fn _server -> :ok end)
+      stub(Provisioner, :current_image_tag, fn _server -> {:error, :not_found} end)
+      server = active_instance(account, age_days: 30)
+      with_demand(account, 0, traffic_days_ago: 40)
+      Lifecycle.sweep()
+      elapse_drain(account)
+
+      # The reconciler dies right after the server's status commits.
+      stub(Kura, :archive_server, fn server ->
+        {:ok, _archived} = Mimic.call_original(Kura, :archive_server, [server])
+        raise "reconciler stopped"
+      end)
+
+      assert_raise RuntimeError, fn -> Lifecycle.reconcile() end
+      assert {:ok, []} = Lifecycle.provision_account(account.id, DateTime.utc_now())
+      assert reload(server).status == :drain_pending
+    end
+
     test "returns an idle Air archival on resolution once its hold has run out" do
       account = account()
       server = archive_idle(account)
@@ -627,9 +647,10 @@ defmodule Tuist.Kura.LifecycleTest do
         end
 
       under_pressure()
+      stub(Capacity, :placeable?, fn _region, _server -> true end)
 
       {:ok, region} = Regions.fetch(@region)
-      assert :ok = Admission.admit?(region, %Server{region: @region, status: :provisioning, storage_claim_size: "8Gi"})
+      assert :ok = Admission.admit?(region, %Server{region: @region, status: :provisioning, storage_claim_size: "6Gi"})
 
       assert :ok = Lifecycle.sweep()
 
@@ -749,6 +770,7 @@ defmodule Tuist.Kura.LifecycleTest do
     test "returns an instance archived under pressure when the account asks for the cache" do
       account = account()
       server = archive_under_pressure(account)
+      stub(Capacity, :placeable?, fn _region, _server -> true end)
 
       Demand.record(account.id)
       assert :ok = Lifecycle.reconcile()
@@ -1763,14 +1785,14 @@ defmodule Tuist.Kura.LifecycleTest do
       assert reload(server).status == :active
     end
 
-    test "archives a draining never-used instance even when the account asks for its cache mid-drain" do
+    test "archives a draining never-used instance even when the account reads its cache mid-drain" do
       account = account()
       server = unused_instance(account)
       assert :ok = Lifecycle.sweep()
       assert reload(server).status == :drain_pending
 
       elapse_drain(account)
-      Demand.record(account.id)
+      Demand.record(account.id, nil, traffic: true)
 
       ref = :telemetry_test.attach_event_handlers(self(), [[:tuist, :kura, :lifecycle, :archived]])
 
@@ -1778,6 +1800,23 @@ defmodule Tuist.Kura.LifecycleTest do
 
       assert reload(server).status == :archived
       assert_received {[:tuist, :kura, :lifecycle, :archived], ^ref, %{count: 1}, %{reason: "unused"}}
+    end
+
+    test "returns a draining never-used instance on a write and restarts its unused window" do
+      account = account(plan: :pro)
+      server = unused_instance(account)
+      assert :ok = Lifecycle.sweep()
+      assert reload(server).status == :drain_pending
+
+      elapse_drain(account)
+      assert :ok = Lifecycle.record_unused_drain_upload(account.id)
+
+      assert :ok = Lifecycle.reconcile()
+      assert reload(server).status == :active
+      assert reload_lifecycle(account).drain_reason == nil
+
+      assert :ok = Lifecycle.sweep()
+      assert reload(server).status == :active
     end
 
     test "does not return an archived never-used instance on the demand it already had" do

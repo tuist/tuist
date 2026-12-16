@@ -16,7 +16,7 @@ https://tuist.dev/en/docs/guides/get-started/bazel-project
 
 :::
 
-Follow this path to plug an existing Bazel workspace into Tuist. Tuist exposes a [Remote Execution API](https://github.com/bazelbuild/remote-apis) cache that Bazel connects to as a remote cache, and a Build Event Service stream that turns every build and test into visible data on the dashboard.
+Follow this path to plug an existing Bazel workspace into Tuist. Tuist exposes a [Remote Execution API](https://github.com/bazelbuild/remote-apis) cache that Bazel connects to as a remote cache, and a Build Event Service stream that turns every build and test into visible data on the dashboard. For an overview of what Tuist adds to Bazel, see [Bazel with Tuist](https://tuist.dev/build-systems/bazel). If you are moving from another Bazel provider, the [BuildBuddy](https://tuist.dev/compare/buildbuddy) and [EngFlow](https://tuist.dev/compare/engflow) comparisons cover what changes.
 
 Every section below opens with what's missing today and then walks you through the feature that fills the gap.
 
@@ -27,13 +27,17 @@ Every section below opens with what's missing today and then walks you through t
 
 ## Connect the workspace
 
+For an agent-driven setup, follow <.localized_link href="/guides/get-started#account-and-project">MCP account and project creation</.localized_link> with `build_system: "bazel"`, then call `get_bazel_integration_guide`. It binds the existing project in `tuist.toml`, configures Bazel through `tuist bazel setup`, and verifies cache and build evidence through MCP. An authorized `TUIST_TOKEN` or supported workload identity avoids browser login; the Tuist CLI is still needed for setup and its credential helper.
+
+For interactive setup instead:
+
 From the root of the Bazel workspace, run `tuist init`. Tuist detects the `WORKSPACE` / `MODULE.bazel` and offers **Integrate a Bazel workspace**. Authenticate in the browser and pick the account that should own the project.
 
 ```bash
 tuist init
 ```
 
-If you're driving this from a coding agent or a script, run `tuist auth login` first (the browser flow waits for you to press Enter), then use the non-interactive form:
+When choosing CLI setup instead of MCP, authenticate the CLI first, then use the non-interactive form:
 
 ```bash
 tuist init --build-system bazel --name <project-handle> --account <account>

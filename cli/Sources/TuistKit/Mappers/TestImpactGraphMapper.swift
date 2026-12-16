@@ -44,6 +44,7 @@ struct TestImpactGraphMapper: GraphMapping {
             modules: Set(left.map(\.target.name)).sorted(),
             skippedModules: Set(hashSkipped.map(\.target.name)).sorted(),
             platform: (invocation.platform ?? Self.sharedPlatform(of: left.isEmpty ? inScope : left))?.rawValue,
+            packageDirectories: CoveragePaths.localPackageDirectories(graph: graph),
             affectedModules: { affectedModules.affectedModules(path: $0) }
         )
 

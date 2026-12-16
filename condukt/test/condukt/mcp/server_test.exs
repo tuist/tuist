@@ -3,6 +3,33 @@ defmodule Condukt.MCP.ServerTest do
 
   alias Condukt.MCP.Server
 
+  test "protocol modes normalize without accepting arbitrary revisions or stateless HTTP+SSE" do
+    for {input, expected} <- [
+          {:auto, :auto},
+          {"auto", :auto},
+          {"2025-03-26", "2025-03-26"},
+          {"2026-07-28", "2026-07-28"}
+        ] do
+      assert {:ok, %Server{protocol: ^expected}} =
+               Server.normalize(%{
+                 "name" => "fake",
+                 "transport" => "http",
+                 "url" => "https://unused.invalid",
+                 "protocol" => input
+               })
+    end
+
+    assert {:error, :unsupported_protocol} =
+             Server.normalize(%Server{name: "fake", transport: {:stdio, command: "unused"}, protocol: "2099-01-01"})
+
+    assert {:error, :stateless_requires_stdio_or_streamable_http} =
+             Server.normalize(%Server{
+               name: "fake",
+               transport: {:http_sse, url: "https://unused.invalid"},
+               protocol: "2026-07-28"
+             })
+  end
+
   describe "normalize/1 with a struct" do
     test "validates a stdio transport spec" do
       server = %Server{name: "echo", transport: {:stdio, command: "/usr/bin/echo", args: []}}

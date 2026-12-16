@@ -48,11 +48,15 @@ defmodule Tuist.Runners.WorkflowJobs do
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobCompletion
+  alias Tuist.Runners.JobReports
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.Profile
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobTransitionEvent
+
+  require Logger
 
   @terminal_statuses ~w(completed cancelled)
   @live_statuses ~w(queued claimed running)
@@ -87,6 +91,22 @@ defmodule Tuist.Runners.WorkflowJobs do
     )
     |> Repo.all()
     |> Map.new()
+  end
+
+  @doc """
+  The jobs among `workflow_job_ids` whose lane reports its own finish
+  from inside the VM (`Tuist.Runners.JobReports.reported_providers/0`).
+  Their completion is the job's word rather than proof the VM stopped.
+  """
+  def reported_lane_ids([]), do: MapSet.new()
+
+  def reported_lane_ids(workflow_job_ids) when is_list(workflow_job_ids) do
+    from(j in WorkflowJob,
+      where: j.workflow_job_id in ^workflow_job_ids and j.provider in ^JobReports.reported_providers(),
+      select: j.workflow_job_id
+    )
+    |> Repo.all()
+    |> MapSet.new()
   end
 
   @doc """
@@ -453,10 +473,10 @@ defmodule Tuist.Runners.WorkflowJobs do
   `release_pod_missing/2` both funnel here inside their claim-delete
   transactions).
   """
-  def requeue(workflow_job_id) when is_integer(workflow_job_id) do
+  def requeue(workflow_job_id, reason \\ "unspecified") when is_integer(workflow_job_id) do
     workflow_job_id
     |> transition(["claimed", "running"], "queued", requeue_fields())
-    |> finish_requeue()
+    |> finish_requeue(reason)
   end
 
   @doc """
@@ -473,10 +493,11 @@ defmodule Tuist.Runners.WorkflowJobs do
   (newer handle) or completed (terminal status) misses the guard and
   is left alone. Returns `:ok` when applied, `:noop` otherwise.
   """
-  def requeue_by_handle(workflow_job_id, %DateTime{} = claimed_at) when is_integer(workflow_job_id) do
+  def requeue_by_handle(workflow_job_id, %DateTime{} = claimed_at, reason \\ "unspecified")
+      when is_integer(workflow_job_id) do
     workflow_job_id
     |> transition(["claimed", "running"], "queued", requeue_fields(), claimed_at: claimed_at)
-    |> finish_requeue()
+    |> finish_requeue(reason)
   end
 
   defp requeue_fields do
@@ -492,13 +513,22 @@ defmodule Tuist.Runners.WorkflowJobs do
     ]
   end
 
-  defp finish_requeue({:applied, row}) do
-    :telemetry.execute(Telemetry.event_name_job_requeued(), %{count: 1}, %{fleet: row.fleet_name})
+  # `reason` names the path that handed the job back, so the requeue counter
+  # and this log line say where requeues come from (2026-12-11: about 230 in
+  # 45 minutes, only 30 of them logged anywhere).
+  defp finish_requeue({:applied, row}, reason) do
+    Logger.info("runners: re-queued job",
+      workflow_job_id: row.workflow_job_id,
+      fleet: row.fleet_name,
+      reason: reason
+    )
+
+    :telemetry.execute(Telemetry.event_name_job_requeued(), %{count: 1}, %{fleet: row.fleet_name, reason: reason})
     Tuist.PubSub.broadcast(%{status: "queued"}, Jobs.topic(row.account_id), :runner_jobs_status_changed)
     :ok
   end
 
-  defp finish_requeue(:noop), do: :noop
+  defp finish_requeue(:noop, _reason), do: :noop
 
   @doc """
   The terminal status a conclusion maps to: `"cancelled"` for a
@@ -515,6 +545,14 @@ defmodule Tuist.Runners.WorkflowJobs do
   """
   def exists?(workflow_job_id) when is_integer(workflow_job_id) do
     Repo.exists?(from(j in WorkflowJob, where: j.workflow_job_id == ^workflow_job_id))
+  end
+
+  @doc """
+  Whether `account_id` has ever had a job on Tuist Runners, through any
+  provider.
+  """
+  def any_for_account?(account_id) when is_integer(account_id) do
+    Repo.exists?(from(j in WorkflowJob, where: j.account_id == ^account_id))
   end
 
   @doc """
@@ -621,6 +659,7 @@ defmodule Tuist.Runners.WorkflowJobs do
       head_sha: job.head_sha,
       requested_dispatch_label: job.requested_dispatch_label,
       enqueued_at: job.enqueued_at,
+      github_created_at: job.github_created_at,
       claimed_at: job.claimed_at,
       started_at: job.started_at,
       completed_at: job.completed_at,
@@ -824,19 +863,30 @@ defmodule Tuist.Runners.WorkflowJobs do
   the same candidate map shape in the same deterministic
   `(enqueued_at ASC, workflow_job_id ASC)` order. `enqueued_floor`
   mirrors the ClickHouse read's lookback bound so a flag flip cannot
-  resurface jobs the CH path had already aged out of view.
+  resurface jobs the CH path had already aged out of view. `fleet_names` may
+  be one pool or several (`Catalog.claimable_fleet_names/1`), with the claiming
+  pool first. Only profile-routed jobs may fall back to another pool.
   """
   def pick_queued_top_k(
-        fleet_name,
+        fleet_names,
         ineligible_account_ids,
         excluded_repositories,
         excluded_workflow_job_ids,
         k,
-        %DateTime{} = enqueued_floor
+        %DateTime{} = enqueued_floor,
+        opts \\ []
       )
-      when is_binary(fleet_name) and is_integer(k) and k > 0 do
+      when (is_binary(fleet_names) or is_list(fleet_names)) and is_integer(k) and k > 0 do
+    fleet_names = List.wrap(fleet_names)
+    own_fleet = List.first(fleet_names)
+    profile_labels = Profile.prefix() <> "%"
+
     from(j in WorkflowJob,
-      where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      where: j.fleet_name in ^fleet_names and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      # Explicit pool labels (including candidate image probes) must not run
+      # on a different image just because the line has an idle runner.
+      where: j.fleet_name == ^own_fleet or like(j.requested_dispatch_label, ^profile_labels),
+      where: ^not_held(),
       order_by: [asc: j.enqueued_at, asc: j.workflow_job_id],
       limit: ^k,
       select: %{
@@ -855,12 +905,14 @@ defmodule Tuist.Runners.WorkflowJobs do
         head_branch: j.head_branch,
         head_sha: j.head_sha,
         enqueued_at: j.enqueued_at,
+        inserted_at: j.inserted_at,
         requested_dispatch_label: j.requested_dispatch_label
       }
     )
     |> exclude_accounts(ineligible_account_ids)
     |> exclude_repositories(excluded_repositories)
     |> exclude_workflow_jobs(excluded_workflow_job_ids)
+    |> only_runner_image(Keyword.get(opts, :runner_image, :any))
     |> Repo.all()
     |> case do
       [] -> {:error, :empty}
@@ -868,25 +920,96 @@ defmodule Tuist.Runners.WorkflowJobs do
     end
   end
 
+  # A runner Pod of an `-images` pool runs one image, so it takes only jobs
+  # of that image. One whose image could not be read takes nothing.
+  defp only_runner_image(query, :any), do: query
+  defp only_runner_image(query, image) when is_binary(image), do: where(query, [j], j.runner_image == ^image)
+  defp only_runner_image(query, nil), do: where(query, false)
+
   @doc """
-  Moves `from_fleet`'s rows that are still `queued` and were enqueued
-  before `enqueued_before` onto `to_fleet`, where that fleet's runners
-  claim them and its autoscaler counts them. A row a runner claims first
-  is no longer `queued` and stays put. No outbox event: the move is not a
-  status change, and the row's next transition carries its new fleet to
-  ClickHouse. Returns the number of rows moved.
+  The dispatchable `queued` jobs of `fleet_name` as `{account_id,
+  runner_image}`, oldest first and at most `limit`, for an `-images` pool's
+  per-image demand.
   """
-  def move_queued(from_fleet, to_fleet, %DateTime{} = enqueued_before)
-      when is_binary(from_fleet) and is_binary(to_fleet) do
-    {moved, _} =
+  def queued_images(fleet_name, %DateTime{} = enqueued_floor, limit) when is_binary(fleet_name) do
+    Repo.all(
+      from(j in WorkflowJob,
+        where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+        where: not is_nil(j.runner_image),
+        where: ^not_held(),
+        order_by: [asc: j.enqueued_at, asc: j.workflow_job_id],
+        limit: ^limit,
+        select: {j.account_id, j.runner_image}
+      )
+    )
+  end
+
+  @doc """
+  Up to `limit` distinct job identities recently served by this fleet, newest
+  first, for speculative warm-spare cache placement. Return at most 100 jobs
+  from the bounded lookback before deduplicating and taking the identity limit.
+  Queued, skipped and cancelled jobs are not evidence of served demand.
+  """
+  def recent_volume_candidates(fleet_name, %DateTime{} = since, limit) do
+    from(j in WorkflowJob,
+      where: j.fleet_name == ^fleet_name and j.enqueued_at > ^since,
+      where: j.status in ["claimed", "running", "completed"],
+      where: is_nil(j.conclusion) or j.conclusion not in ["skipped", "cancelled"],
+      order_by: [desc: j.enqueued_at, desc: j.workflow_job_id],
+      limit: 100,
+      select: %{
+        account_id: j.account_id,
+        repository: j.repository,
+        workflow_name: j.workflow_name,
+        job_name: j.job_name
+      }
+    )
+    |> Repo.all()
+    |> Enum.uniq()
+    |> Enum.take(limit)
+  end
+
+  @doc """
+  Parks a `queued` job until `until`: dispatch, the autoscaler's queue counts
+  and the queue gauges skip it until then. For a job whose runner credential
+  cannot be minted until the customer acts (an uninstalled App, a missing
+  repository runner endpoint), which would otherwise be claimed, fail
+  and re-queue on every retry, and keep its pool scaled for work no runner
+  can take. A row that is no longer `queued` is left alone. Returns `:ok`
+  when the row was parked, `:noop` otherwise.
+  """
+  def hold_dispatch(workflow_job_id, %DateTime{} = until) when is_integer(workflow_job_id) do
+    case Repo.update_all(
+           from(j in WorkflowJob, where: j.workflow_job_id == ^workflow_job_id and j.status == "queued"),
+           set: [dispatch_held_until: until]
+         ) do
+      {1, _} -> :ok
+      {0, _} -> :noop
+    end
+  end
+
+  @doc """
+  Ends every dispatch hold on `account_id`'s jobs, for when the account fixed
+  what the holds were waiting on (it accepted the GitHub App's new
+  permissions). Returns the number of jobs released.
+  """
+  def release_dispatch_holds(account_id) when is_integer(account_id) do
+    {count, _} =
       Repo.update_all(
-        from(j in WorkflowJob,
-          where: j.fleet_name == ^from_fleet and j.status == "queued" and j.enqueued_at < ^enqueued_before
-        ),
-        set: [fleet_name: to_fleet, updated_at: DateTime.truncate(DateTime.utc_now(), :second)]
+        from(j in WorkflowJob, where: j.account_id == ^account_id and not is_nil(j.dispatch_held_until)),
+        set: [dispatch_held_until: nil]
       )
 
-    moved
+    count
+  end
+
+  @doc """
+  The condition that keeps a parked job (`hold_dispatch/2`) out of every read
+  of dispatchable queued work.
+  """
+  def not_held do
+    now = DateTime.utc_now()
+    dynamic([j], is_nil(j.dispatch_held_until) or j.dispatch_held_until <= ^now)
   end
 
   @doc """
@@ -895,7 +1018,8 @@ defmodule Tuist.Runners.WorkflowJobs do
   def queued_count_by_fleet(fleet_name, %DateTime{} = enqueued_floor) when is_binary(fleet_name) do
     Repo.aggregate(
       from(j in WorkflowJob,
-        where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor
+        where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+        where: ^not_held()
       ),
       :count
     )
@@ -922,6 +1046,7 @@ defmodule Tuist.Runners.WorkflowJobs do
   def queue_stats_by_fleet(%DateTime{} = enqueued_floor) do
     from(j in WorkflowJob,
       where: j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      where: ^not_held(),
       group_by: [j.fleet_name, j.account_id],
       select: {j.fleet_name, j.account_id, count(j.workflow_job_id), min(j.enqueued_at)}
     )
@@ -945,6 +1070,45 @@ defmodule Tuist.Runners.WorkflowJobs do
   def queued_count_by_fleet_and_account(fleet_name, %DateTime{} = enqueued_floor) when is_binary(fleet_name) do
     from(j in WorkflowJob,
       where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      where: ^not_held(),
+      group_by: j.account_id,
+      select: {j.account_id, count()}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  @doc """
+  How many of `fleet_name`'s queued jobs name a pool label rather than a
+  profile, so no other pool's runner may take them (`pick_queued_top_k/7`),
+  such as a line probe on a candidate pool.
+  """
+  def queued_pinned_count(fleet_name, %DateTime{} = enqueued_floor) when is_binary(fleet_name) do
+    profile_labels = Profile.prefix() <> "%"
+
+    Repo.one(
+      from(j in WorkflowJob,
+        where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+        where: not like(j.requested_dispatch_label, ^profile_labels),
+        where: ^not_held(),
+        select: count()
+      )
+    )
+  end
+
+  @doc """
+  The complement of `queued_pinned_count/2`, by account: `fleet_name`'s queued
+  jobs routed through a profile, which another pool's runners may take
+  (`pick_queued_top_k/7`), such as customer jobs a rollout routes to a
+  candidate pool. Returns `%{account_id => count}`.
+  """
+  def queued_routed_count_by_account(fleet_name, %DateTime{} = enqueued_floor) when is_binary(fleet_name) do
+    profile_labels = Profile.prefix() <> "%"
+
+    from(j in WorkflowJob,
+      where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      where: like(j.requested_dispatch_label, ^profile_labels),
+      where: ^not_held(),
       group_by: j.account_id,
       select: {j.account_id, count()}
     )
@@ -1029,6 +1193,7 @@ defmodule Tuist.Runners.WorkflowJobs do
     :account_id,
     :repository,
     :workflow_run_id,
+    :enqueued_at,
     :claimed_at,
     :started_at,
     :pod_name,
@@ -1065,6 +1230,24 @@ defmodule Tuist.Runners.WorkflowJobs do
   end
 
   @doc """
+  The GitHub workflow runs with a job enqueued after `enqueued_after`, one
+  `%{account_id, repository, workflow_run_id}` per run, feeding
+  `LostQueuedJobsWorker`. Rows enqueued before the run id was recorded
+  carry `0` and address no run.
+  """
+  def list_recent_github_runs(%DateTime{} = enqueued_after) do
+    Repo.all(
+      from(j in WorkflowJob,
+        where:
+          j.provider == "github" and j.enqueued_at > ^enqueued_after and j.workflow_run_id > 0 and
+            j.repository != "",
+        distinct: true,
+        select: %{account_id: j.account_id, repository: j.repository, workflow_run_id: j.workflow_run_id}
+      )
+    )
+  end
+
+  @doc """
   Decodes a transition event's JSONB payload back into the ClickHouse
   `runner_jobs` insert row: string keys to atoms, ISO-8601 datetimes
   to `DateTime` promoted to microsecond precision for
@@ -1088,6 +1271,7 @@ defmodule Tuist.Runners.WorkflowJobs do
       status: payload["status"],
       conclusion: payload["conclusion"],
       enqueued_at: parse_datetime(payload["enqueued_at"]),
+      github_created_at: parse_datetime(payload["github_created_at"]),
       claimed_at: parse_datetime(payload["claimed_at"]),
       started_at: parse_datetime(payload["started_at"]),
       completed_at: parse_datetime(payload["completed_at"]),
@@ -1231,6 +1415,7 @@ defmodule Tuist.Runners.WorkflowJobs do
       status: ch_status(row.status),
       conclusion: row.conclusion || "",
       enqueued_at: row.enqueued_at,
+      github_created_at: row.github_created_at,
       claimed_at: row.claimed_at,
       started_at: row.started_at,
       completed_at: row.completed_at,
@@ -1266,7 +1451,9 @@ defmodule Tuist.Runners.WorkflowJobs do
     job_name: "",
     head_branch: "",
     head_sha: "",
-    requested_dispatch_label: ""
+    requested_dispatch_label: "",
+    runner_image: nil,
+    github_created_at: nil
   ]
 
   defp base_row(attrs) do

@@ -3,6 +3,8 @@ package linux
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/url"
@@ -75,7 +77,12 @@ type RackInstall struct {
 	AuthorizedKeys []string
 }
 
-func rackBootSecretName(fleet string) string    { return fleet + "-boot" }
+func rackBootSecretName(fleet string) string { return fleet + "-boot" }
+
+// rackConsolePasswordHashAnnotation holds a SHA-512 crypt hash its installs set
+// as the host's console password in place of the minted one.
+const rackConsolePasswordHashAnnotation = "tuist.dev/console-password-hash"
+
 func rackConsoleSecretName(fleet string) string { return fleet + "-console" }
 
 // reconcileInstall publishes an install for a host that has no tailnet device
@@ -186,7 +193,7 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 		case device != nil:
 			previous = device.DeviceID
 		}
-		if err := r.publishInstall(ctx, host, previous, triggered, now); err != nil {
+		if err := r.publishInstall(ctx, host, previous, triggered, host.Spec.Role == "edge" && len(edges) == 0, now); err != nil {
 			conditions.MarkFalse(host, InstalledCondition, "InstallNotPublished", clusterv1.ConditionSeverityWarning, "%v", err)
 			setProvisioningState(host, infrav1.RackLinuxHostProvisioning, fmt.Sprintf("could not publish the install: %v", err), now)
 			return time.Minute, nil
@@ -220,7 +227,7 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "spec.online is false", now)
 		return 0, nil
 	}
-	if !device.Connected && !r.amtCanPower(host) {
+	if !device.Connected && !r.amtCanPower(host) && !r.bmcCanPower(host) {
 		conditions.MarkFalse(host, InstalledCondition, "WaitingForNetboot", clusterv1.ConditionSeverityWarning,
 			"install %s is published, but %s is offline and its AMT is not activated, so the operator cannot reboot it into it; boot its install stick or network entry by hand",
 			inst.KeyID, host.Spec.Hostname)
@@ -233,6 +240,46 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 			inst.KeyID, host.Spec.Hostname, waiting)
 		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "waiting for the boot server to serve the install", now)
 		return rackBootServerPoll, nil
+	}
+	if device.Connected {
+		// GRUB starts the installer partition without the firmware choosing
+		// anything: larch-store-a's firmware ignored every one-time boot and
+		// the installer entry heading its BootOrder (12 and 13 Dec 2026).
+		how, skipped, err := r.bootInstallerThroughGRUB(ctx, host)
+		switch {
+		case err != nil:
+			r.Recorder.Eventf(host, corev1.EventTypeWarning, "GRUBInstallerBootFailed", "Could not set %s's GRUB to boot its installer partition once, so its firmware boots it: %v", host.Spec.Hostname, err)
+		case skipped != "":
+			log.FromContext(ctx).Info("not booting the installer partition through GRUB", "reason", skipped)
+		default:
+			triggered := metav1.NewTime(now)
+			inst.TriggeredAt = &triggered
+			r.Recorder.Eventf(host, corev1.EventTypeNormal, "ReinstallStarted", "Rebooted %s into its installer once through GRUB (%s), for install %s", host.Spec.Hostname, how, inst.KeyID)
+			conditions.MarkFalse(host, InstalledCondition, "Reinstalling", clusterv1.ConditionSeverityInfo,
+				"%s was rebooted into its installer for install %s", host.Spec.Hostname, inst.KeyID)
+			setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "rebooted into the installer", now)
+			return 0, nil
+		}
+	}
+	if r.bmcCanPower(host) {
+		// The firmware ignores a one-time boot set from the running system
+		// (12 Dec 2026, larch-store-a), so the BMC sets it, with the host off.
+		how, err := r.bootNetworkOnceOverBMC(ctx, host)
+		if err != nil {
+			r.Recorder.Eventf(host, corev1.EventTypeWarning, "ReinstallNotStarted", "Could not power-cycle %s through its BMC into its network boot: %v", host.Spec.Hostname, err)
+			conditions.MarkFalse(host, InstalledCondition, "ReinstallNotStarted", clusterv1.ConditionSeverityWarning, "%v", err)
+			if errors.Is(err, errBMCLoginRefused) {
+				return amtPowerCheckInterval, nil
+			}
+			return time.Minute, nil
+		}
+		triggered := metav1.NewTime(now)
+		inst.TriggeredAt = &triggered
+		r.Recorder.Eventf(host, corev1.EventTypeNormal, "ReinstallStarted", "Power-cycled %s through its BMC into its network boot (%s), for install %s", host.Spec.Hostname, how, inst.KeyID)
+		conditions.MarkFalse(host, InstalledCondition, "Reinstalling", clusterv1.ConditionSeverityInfo,
+			"%s was power-cycled through its BMC into its network boot for install %s", host.Spec.Hostname, inst.KeyID)
+		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "power-cycled into the network boot", now)
+		return 0, nil
 	}
 	if !device.Connected {
 		// AMT boots the firmware's first network entry, which finds the install
@@ -250,14 +297,15 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "power-cycled into the network boot", now)
 		return 0, nil
 	}
-	if err := r.bootInstallerOnce(ctx, host); err != nil {
+	entry, err := r.bootInstallerOnce(ctx, host)
+	if err != nil {
 		r.Recorder.Eventf(host, corev1.EventTypeWarning, "ReinstallNotStarted", "Could not reboot %s into its installer: %v", host.Spec.Hostname, err)
 		conditions.MarkFalse(host, InstalledCondition, "ReinstallNotStarted", clusterv1.ConditionSeverityWarning, "%v", err)
 		return time.Minute, nil
 	}
 	triggered := metav1.NewTime(now)
 	inst.TriggeredAt = &triggered
-	r.Recorder.Eventf(host, corev1.EventTypeNormal, "ReinstallStarted", "Rebooted %s into its installer once, for install %s", host.Spec.Hostname, inst.KeyID)
+	r.Recorder.Eventf(host, corev1.EventTypeNormal, "ReinstallStarted", "Rebooted %s into its installer once (%s), for install %s", host.Spec.Hostname, entry, inst.KeyID)
 	conditions.MarkFalse(host, InstalledCondition, "Reinstalling", clusterv1.ConditionSeverityInfo,
 		"%s was rebooted into its installer for install %s", host.Spec.Hostname, inst.KeyID)
 	setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "rebooted into the installer", now)
@@ -266,7 +314,9 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 
 // publishInstall mints a join key and writes the host's seed and iPXE script to
 // the boot Secret, under the host's boot MAC.
-func (r *RackLinuxHostReconciler) publishInstall(ctx context.Context, host *infrav1.RackLinuxHost, previous string, triggered *metav1.Time, now time.Time) error {
+// firstEdge is an edge with no other edge of its site to go out through, whose
+// install carries the site's WAN in its netplan.
+func (r *RackLinuxHostReconciler) publishInstall(ctx context.Context, host *infrav1.RackLinuxHost, previous string, triggered *metav1.Time, firstEdge bool, now time.Time) error {
 	fleetKey, err := r.CredentialsManager.ReadFleetSSHKey(ctx, r.Install.FleetName)
 	if err != nil {
 		return err
@@ -291,6 +341,7 @@ func (r *RackLinuxHostReconciler) publishInstall(ctx context.Context, host *infr
 	}
 	seed := rackinstall.Seed{
 		KuraLVM:         kuraLVMRequested(host.Annotations),
+		KuraDataLVSize:  host.Annotations[rackinstall.KuraDataLVSizeAnnotation],
 		Host:            host.Spec.Hostname,
 		Role:            host.Spec.Role,
 		User:            firstNonEmpty(host.Spec.SSHUser, "tuist"),
@@ -302,6 +353,13 @@ func (r *RackLinuxHostReconciler) publishInstall(ctx context.Context, host *infr
 		Built:           now,
 		HostKey:         hostKey,
 		Edge:            rackEdgeNetwork(host.Spec.Edge),
+		// A hash its operators keep, such as in 1Password, set on the host as
+		// rackConsolePasswordHashAnnotation, takes the place of the minted
+		// console password.
+		ConsolePasswordHash: host.Annotations[rackConsolePasswordHashAnnotation],
+	}
+	if seed.Edge != nil {
+		seed.Edge.WANInNetplan = firstEdge
 	}
 	if hw := host.Status.Hardware; hw != nil && slices.Contains(r.Install.PreinstalledProducts, hw.Product) {
 		seed.ResidentInstaller = true
@@ -350,6 +408,7 @@ func (r *RackLinuxHostReconciler) publishInstall(ctx context.Context, host *infr
 		HostKeyFingerprint: hostKey.Fingerprint,
 		TriggeredAt:        triggered,
 	}
+	host.Status.WANInInstall = seed.Edge != nil && seed.Edge.WANInNetplan && seed.Edge.WAN != nil
 	r.Recorder.Eventf(host, corev1.EventTypeNormal, "InstallPublished",
 		"Published install %s for %s to boot from %s, with a single-use join key tagged %s valid until %s",
 		key.ID, host.Spec.Hostname, host.Status.BootMAC, strings.Join(host.Spec.Tailnet.Tags, ","), expires.UTC().Format(time.RFC3339))
@@ -361,8 +420,12 @@ func (r *RackLinuxHostReconciler) publishInstall(ctx context.Context, host *infr
 // connected to the tailnet, whose boot servers serve the host's netboot while
 // it is down. One being deleted is going away.
 func (r *RackLinuxHostReconciler) servingEdges(ctx context.Context, host *infrav1.RackLinuxHost) ([]string, error) {
+	return servingEdges(ctx, r.Client, host)
+}
+
+func servingEdges(ctx context.Context, c client.Reader, host *infrav1.RackLinuxHost) ([]string, error) {
 	hosts := &infrav1.RackLinuxHostList{}
-	if err := r.List(ctx, hosts, client.InNamespace(host.Namespace)); err != nil {
+	if err := c.List(ctx, hosts, client.InNamespace(host.Namespace)); err != nil {
 		return nil, err
 	}
 	var edges []string
@@ -559,14 +622,110 @@ func randomPassword(n int) (string, error) {
 
 // bootInstallerOnce sets the running host's firmware to boot its installer, the
 // install stick or else its network entry, on the next boot only, then reboots
-// it.
-func (r *RackLinuxHostReconciler) bootInstallerOnce(ctx context.Context, host *infrav1.RackLinuxHost) error {
+// it. It returns the entry it set, as the script reports it.
+func (r *RackLinuxHostReconciler) bootInstallerOnce(ctx context.Context, host *infrav1.RackLinuxHost) (string, error) {
 	out, err := runOnRackHost(ctx, r.Client, r.CredentialsManager, r.Install.FleetName, r.egress(), r.RunScript,
 		host, renderBootInstallerOnceScript(host.Status.BootMAC), rackBootInstallerTimeout)
 	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 	}
-	return nil
+	for _, line := range strings.Split(out, "\n") {
+		if entry, ok := strings.CutPrefix(strings.TrimSpace(line), "tuist-install: "); ok {
+			return entry, nil
+		}
+	}
+	return "", nil
+}
+
+// bootInstallerThroughGRUB sets the running host's GRUB to boot its installer
+// partition on the next boot only, then reboots it. It returns how, as the
+// script reports it, or why the host cannot be booted that way.
+func (r *RackLinuxHostReconciler) bootInstallerThroughGRUB(ctx context.Context, host *infrav1.RackLinuxHost) (how, skipped string, err error) {
+	servers := []string{r.Install.ServerURL}
+	if r.Install.InternetServerURL != "" {
+		servers = append(servers, r.Install.InternetServerURL)
+	}
+	var wans []rackinstall.StaticWAN
+	if e := host.Spec.Edge; e != nil && e.WAN != nil {
+		wans = append(wans, rackinstall.StaticWAN{Site: host.Spec.Location.Site, Address: e.WAN.Address, Gateway: e.WAN.Gateway, VLAN: int(e.WAN.VLAN)})
+	}
+	resident, err := rackinstall.ResidentUserData(servers, wans)
+	if err != nil {
+		return "", "", fmt.Errorf("render the resident installer: %w", err)
+	}
+	out, err := runOnRackHost(ctx, r.Client, r.CredentialsManager, r.Install.FleetName, r.egress(), r.RunScript,
+		host, renderBootInstallerThroughGRUBScript(resident), rackBootInstallerTimeout)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+	}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if reason, ok := strings.CutPrefix(line, "tuist-grub: skip: "); ok {
+			return "", reason, nil
+		}
+		if how, ok := strings.CutPrefix(line, "tuist-grub: "); ok {
+			return how, "", nil
+		}
+	}
+	return "", "", fmt.Errorf("the script reported neither a boot nor a reason not to: %s", strings.TrimSpace(out))
+}
+
+// renderBootInstallerThroughGRUBScript adds a GRUB entry that boots the
+// kernel and initrd of the installer partition's own first GRUB entry, sets it
+// as GRUB's one-time entry and reboots a few seconds later. GRUB clears a
+// one-time entry when it boots it, which it can do only where /boot/grub is on
+// a plain partition, so after a handover the host boots its installed system
+// again. Ubuntu's signed GRUB checks the installer's kernel under Secure Boot.
+// It first replaces the partition's resident seed with resident, today's: a
+// vendor writes the partition once, and the seed it wrote then lacks what the
+// installer learned since, such as forcing 25G on larch-store-a's N225P,
+// without which it never reached the network (13 Dec 2026).
+// It reports a reason and changes nothing on a host without the partition, or
+// whose GRUB cannot take the entry.
+func renderBootInstallerThroughGRUBScript(resident string) string {
+	return `set -eu
+part=/dev/disk/by-label/` + rackinstall.InstallerLabel + `
+grub=/boot/grub
+skip() { echo "tuist-grub: skip: $*"; exit 0; }
+[ -e "$part" ] || skip "no installer partition"
+[ -f "$grub/grub.cfg" ] || skip "no $grub/grub.cfg"
+grep -q 'next_entry' "$grub/grub.cfg" || skip "$grub/grub.cfg takes no one-time entry"
+grep -q 'custom.cfg' "$grub/grub.cfg" || skip "$grub/grub.cfg reads no custom.cfg"
+src=$(findmnt -no SOURCE -T "$grub")
+[ "$(lsblk -dno TYPE "$src")" = part ] || skip "$grub is on $src, where GRUB cannot clear a one-time entry"
+if [ -s "$grub/custom.cfg" ] && ! grep -q "^# tuist installer" "$grub/custom.cfg"; then
+  skip "$grub/custom.cfg holds entries of its own"
+fi
+mnt=$(mktemp -d)
+trap 'rmdir "$mnt" 2>/dev/null || true' EXIT
+mount -o ro "$part" "$mnt"
+entry=$(awk '/^[[:space:]]*menuentry[[:space:]]/ { n++ } n == 1 && /^[[:space:]]*(linux|linuxefi|initrd|initrdefi)[[:space:]]/ { sub(/^[[:space:]]+/, ""); print }' "$mnt/boot/grub/grub.cfg" 2>/dev/null || true)
+missing=
+for f in $(printf '%s\n' "$entry" | awk '{ print $2 }'); do
+  [ -f "$mnt$f" ] || missing="$missing $f"
+done
+[ -f "$mnt/nocloud/user-data" ] || missing="$missing /nocloud/user-data"
+umount "$mnt"
+[ "$(printf '%s\n' "$entry" | grep -c '^linux')" = 1 ] && [ "$(printf '%s\n' "$entry" | grep -c '^initrd')" = 1 ] ||
+  skip "the installer partition's first GRUB entry has no single kernel and initrd"
+[ -z "$missing" ] || skip "the installer partition lacks$missing"
+mount -o rw "$part" "$mnt"
+printf '%s' '` + base64.StdEncoding.EncodeToString([]byte(resident)) + `' | base64 -d >"$mnt/nocloud/user-data.new"
+mv "$mnt/nocloud/user-data.new" "$mnt/nocloud/user-data"
+sync
+umount "$mnt"
+{
+  echo "# tuist installer: booted once by the operator for a reinstall"
+  echo "menuentry 'tuist installer' --id tuist-installer {"
+  echo "	search --no-floppy --label --set=root ` + rackinstall.InstallerLabel + `"
+  printf '%s\n' "$entry" | sed 's/^/	/'
+  echo "}"
+} >"$grub/custom.cfg.new"
+mv "$grub/custom.cfg.new" "$grub/custom.cfg"
+grub-editenv "$grub/grubenv" set next_entry=tuist-installer
+echo "tuist-grub: next_entry=tuist-installer, the installer partition $(readlink -f "$part") with today's resident seed"
+nohup sh -c 'sleep 3; systemctl reboot' >/dev/null 2>&1 &
+`
 }
 
 // runOnRackHost runs script as root on a connected rack Linux host, over SSH
@@ -594,7 +753,7 @@ func withRackHostSSH(ctx context.Context, c client.Client, creds *credentials.Ma
 		return err
 	}
 	defer persistPin()
-	sshClient, closeSSH, err := dialSSH(ctx, firstNonEmpty(host.Spec.SSHUser, "tuist"), egress.dialTarget(host), key, timeout, hk)
+	sshClient, closeSSH, err := dialRackSSH(ctx, firstNonEmpty(host.Spec.SSHUser, "tuist"), egress.dialTarget(host), key, timeout, hk)
 	if err != nil {
 		return err
 	}
@@ -654,7 +813,11 @@ func rackHostKnownKey(ctx context.Context, creds *credentials.Manager, host *inf
 // ships, and otherwise the firmware's IPv4 network boot entry for mac. The
 // partition and the stick get a boot entry of their own, made afresh: the
 // firmware lists a removable disk only after booting with it, and turns an
-// entry whose partition is gone into another under the same name.
+// entry whose partition is gone into another under the same name. The
+// partition's entry goes first in BootOrder, as the preinstall puts it: the
+// ASUS firmware skipped a BootNext to it outside BootOrder, tried its network
+// entries and booted the old install (larch-store-a, 2026-12-12). The resident
+// installer hands every later boot over to the installed system.
 func renderBootInstallerOnceScript(mac string) string {
 	return fmt.Sprintf(`set -eu
 mac=%[1]s
@@ -667,7 +830,7 @@ entries() {
 if [ -e "$installer" ]; then
   part=$(readlink -f "$installer")
   for old in $(entries '%[5]s'); do efibootmgr -q -b "$old" -B; done
-  efibootmgr -q -C -d "/dev/$(lsblk -no PKNAME "$part")" -p 1 -L '%[5]s' -l '\EFI\boot\bootx64.efi'
+  efibootmgr -q -c -d "/dev/$(lsblk -no PKNAME "$part")" -p 1 -L '%[5]s' -l '\EFI\boot\bootx64.efi'
   entry=$(entries '%[5]s' | head -n 1)
   via="the installer partition $part"
 elif find_install_stick; then

@@ -58,6 +58,7 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
       assert {"User-Agent", "Tuist-Webhooks/1.0"} in headers
       assert {"Tuist-Event-Type", "test_case.updated"} in headers
       assert {"Tuist-Event-Id", args["event_id"]} in headers
+      assert {"Idempotency-Key", args["event_id"]} in headers
 
       {_, signature} = Enum.find(headers, fn {k, _} -> k == "Tuist-Signature" end)
       assert :ok = Signature.verify(body, signature, secret)
@@ -76,9 +77,44 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
     assert {:error, "HTTP 503"} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
   end
 
+  test "snoozes for the receiver's Retry-After on a 429, then falls back to the retry schedule", %{args: args} do
+    rate_limited = {:ok, %Req.Response{status: 429, headers: %{"retry-after" => ["17"]}, body: ""}}
+    stub(Req, :post, fn _url, _opts -> rate_limited end)
+
+    assert {:snooze, 17} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
+    assert {:error, "HTTP 429"} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 31})
+  end
+
   test "returns {:error, _} on a network error", %{args: args} do
     expect(Req, :post, fn _url, _opts -> {:error, :timeout} end)
     assert {:error, :timeout} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
+  end
+
+  test "gives up on a receiver that keeps the response going past the delivery deadline", %{args: args} do
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false])
+    {:ok, port} = :inet.port(listen)
+    stub(SSRFGuard, :pin, fn _url -> {:ok, "http://127.0.0.1:#{port}/hook", "127.0.0.1"} end)
+
+    # Each 1xx arrives well within receive_timeout, so only a total deadline ends the delivery.
+    receiver =
+      spawn(fn ->
+        {:ok, socket} = :gen_tcp.accept(listen)
+        {:ok, _request} = :gen_tcp.recv(socket, 0)
+
+        fn ->
+          Process.sleep(50)
+          :gen_tcp.send(socket, "HTTP/1.1 102 Processing\r\nx-progress: 1\r\n\r\n")
+        end
+        |> Stream.repeatedly()
+        |> Enum.find(&(&1 != :ok))
+      end)
+
+    on_exit(fn -> Process.exit(receiver, :kill) end)
+
+    {elapsed_us, result} = :timer.tc(fn -> DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1}) end)
+
+    assert {:error, %Req.TransportError{reason: :timeout}} = result
+    assert elapsed_us < 5_000_000
   end
 
   test "discards the job when the endpoint no longer exists", %{
@@ -225,9 +261,19 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
   end
 
   describe "backoff/1" do
-    test "follows the RFC schedule 1m → 5m → 30m → 2h → 8h → 24h" do
+    test "follows the RFC schedule 1m → 5m → 30m → 2h → 8h → 24h, ignoring rate-limit snoozes" do
       expected = [60, 300, 1800, 7200, 28_800, 86_400]
-      actual = for attempt <- 1..6, do: DeliveryWorker.backoff(%Oban.Job{attempt: attempt})
+
+      # Three rate-limit snoozes ran without spending an attempt or recording an error.
+      actual =
+        for failures <- 0..5,
+            do:
+              DeliveryWorker.backoff(%Oban.Job{
+                attempt: failures + 1,
+                meta: %{"snoozed" => 3},
+                errors: List.duplicate(%{}, failures)
+              })
+
       assert actual == expected
     end
   end

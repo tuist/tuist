@@ -8,10 +8,13 @@ source="${directory}/runner-macos-host-alert-rules.json"
 
 jq -e 'all(.[];
   .condition == "C" and .labels.severity == "warning" and
-  .noDataState == "OK" and .execErrState == "Error" and
+  .noDataState == "OK" and .execErrState == "KeepLast" and
   (.data[] | select(.refId == "C") | .model |
     .expression == "A" and .type == "threshold" and
     .conditions[0].evaluator == {params: [0], type: "gt"}))' "${source}" >/dev/null
+# test-pulse-environment-copies.sh keeps the other copies in step with these.
+jq 'map(select(.data[0].datasourceUid == "cg3i1jh2k1v5sb"))' "${source}" > "${temporary}/production.json"
+source="${temporary}/production.json"
 jq '{groups: [{name: "Runner host health", interval: "1m", rules: map({
   alert: .uid, expr: ("(" + (.data[] | select(.refId == "A") | .model.expr) + ") > 0"),
   for: .for, labels: .labels
@@ -50,6 +53,27 @@ jq --arg rules "${temporary}/rules.json" '
         }] else [] end)
       }]
     }
+  ) + (
+    ($ruleset | map(.uid) | index("runner-macos-wired-memory-prod")) as $wired |
+    [
+      ["builder_leaked", 17179869184, "7000000000+0x70", true],
+      ["builder_at_threshold", 10000000000, "4000000000+0x70", false],
+      ["builder_baseline", 17179869184, "1500000000+0x70", false],
+      ["rack_baseline", 68719476736, "3700000000+0x70", false],
+      ["leak_crosses_late", 10000000000, "3000000000+0x10 5000000000+0x60", false]
+    ] | map(. as [$name,$total,$wiredValues,$firing] |
+      {instance: $name, job: "tuist-macos-node-exporter", cluster: "tuist-production", env: "production"} as $labels |
+      ($labels | to_entries | map("\(.key)=\(.value|tojson)") | join(",")) as $encoded |
+      {
+        name: $name, interval: "1m", input_series: [
+          {series: "node_memory_wired_bytes{\($encoded)}", values: $wiredValues},
+          {series: "node_memory_total_bytes{\($encoded)}", values: "\($total)+0x70"}
+        ],
+        alert_rule_test: [["59m", "61m"][] as $time | {
+          eval_time: $time, alertname: $ruleset[$wired].uid,
+          exp_alerts: (if $time == "61m" and $firing then [{exp_labels: ($labels + $ruleset[$wired].labels)}] else [] end)
+        }]
+      })
   ) | . + [{name: "missing_metrics", interval: "1m", input_series: [],
     alert_rule_test: [$ruleset[] | {eval_time: "20m", alertname: .uid, exp_alerts: []}]
   }] | {rule_files: [$rules], evaluation_interval: "1m", tests: .}

@@ -1,12 +1,15 @@
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
+import TuistAlert
 import TuistEnvironment
 import TuistGit
 import TuistTesting
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct GitHistoryServiceTests {
     private let gitController = MockGitControlling()
     private let settingsService = MockGetGitHistorySettingsServicing()
@@ -14,6 +17,11 @@ struct GitHistoryServiceTests {
     private let uploadCommitsService = MockUploadCommitsServicing()
     private let missingListingsService = MockFindMissingCommitListingsServicing()
     private let uploadListingService = MockUploadCommitListingServicing()
+    private let missingHistoryService = MockFindMissingGitHistoryServicing()
+    private let uploadHistoryService = MockUploadGitHistoryServicing()
+    private let missingFilesService = MockFindMissingCommitFilesServicing()
+    private let uploadFilesService = MockUploadCommitFilesServicing()
+    private let filesStorage = MockCommitFilesStoring()
     private let subject: GitHistoryService
     private let workingDirectory = try! AbsolutePath(validating: "/repo")
     private let serverURL = URL(string: "https://tuist.dev")!
@@ -33,8 +41,22 @@ struct GitHistoryServiceTests {
             uploadCommitsService: uploadCommitsService,
             missingListingsService: missingListingsService,
             uploadListingService: uploadListingService,
+            missingHistoryService: missingHistoryService,
+            uploadHistoryService: uploadHistoryService,
+            missingFilesService: missingFilesService,
+            uploadFilesService: uploadFilesService,
+            filesStorage: filesStorage,
             cache: GitHistoryCache()
         )
+        // A server without the commit files endpoints unless a test says otherwise.
+        given(missingHistoryService)
+            .findMissingGitHistory(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any, filesSHA: .any, parentSHAs: .any
+            )
+            .willThrow(CommitFilesServiceError.notFound)
+        given(missingFilesService)
+            .findMissingCommitFiles(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any, parentSHAs: .any)
+            .willThrow(CommitFilesServiceError.notFound)
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
         given(gitController)
             .gitHistory(workingDirectory: .any, headSHA: .any, baseBranch: .any, limits: .any)
@@ -88,7 +110,7 @@ struct GitHistoryServiceTests {
             .willReturn(())
         gitController.reset()
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         let collected = GitHistory(
             objectFormat: "sha1",
             headSHA: "head",
@@ -145,7 +167,7 @@ struct GitHistoryServiceTests {
     @Test(.withMockedEnvironment())
     func neverDeepensADevelopersOwnClone() async throws {
         // Off CI, a coverage run still collects the history, but the clone is the developer's.
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
 
         let collected = await subject.collect(
             gitInfo: gitInfo,
@@ -169,7 +191,7 @@ struct GitHistoryServiceTests {
             .willThrow(TestError("the server predates the commit graph"))
         gitController.reset()
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(gitController)
             .gitHistory(workingDirectory: .any, headSHA: .any, baseBranch: .any, limits: .any)
             .willReturn(
@@ -208,10 +230,13 @@ struct GitHistoryServiceTests {
         #expect(await unknown?(["parent"]) == [])
     }
 
-    @Test(.withMockedEnvironment())
+    @Test(.withMockedEnvironment(), .withScopedAlertController())
     func collectsTheHistoryWithTheRemoteAndWhetherTheCheckoutIsDirty() async throws {
-        // A dirty checkout is collected in full but its listing is never uploaded.
-        given(gitController).hasUncommittedChanges(workingDirectory: .value(workingDirectory)).willReturn(true)
+        // A dirty checkout is collected in full but its listing is never uploaded, and the run says
+        // why its coverage won't count toward the commit.
+        given(gitController)
+            .uncommittedTrackedFiles(workingDirectory: .value(workingDirectory))
+            .willReturn((1 ... 12).map { "Sources/File\($0).swift" })
         given(missingCommitsService)
             .findMissingCommits(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any)
             .willReturn([])
@@ -228,7 +253,13 @@ struct GitHistoryServiceTests {
 
         let collected = try #require(
             await subject.collect(
-                gitInfo: gitInfo,
+                gitInfo: GitInfo(
+                    ref: "refs/heads/feature",
+                    branch: "feature",
+                    sha: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+                    remoteURLOrigin: "git@github.com:acme/app.git",
+                    baseBranch: "main"
+                ),
                 workingDirectory: workingDirectory,
                 fullHandle: "tuist/tuist",
                 serverURL: serverURL,
@@ -238,6 +269,23 @@ struct GitHistoryServiceTests {
 
         #expect(collected.payload.source == "client")
         #expect(collected.payload.dirty)
+        #expect(AlertController.current.warnings().map { $0.message.plain() } == [
+            """
+            This run's coverage won't count toward commit 1a2b3c4 because the checkout has uncommitted changes, so it measured code that isn't the commit's:
+                   - Sources/File1.swift
+                   - Sources/File2.swift
+                   - Sources/File3.swift
+                   - Sources/File4.swift
+                   - Sources/File5.swift
+                   - Sources/File6.swift
+                   - Sources/File7.swift
+                   - Sources/File8.swift
+                   - Sources/File9.swift
+                   - Sources/File10.swift
+                   and 2 more
+                 Commit or discard these changes, or keep the files the CI job writes out of the checkout.
+            """,
+        ])
         #expect(collected.payload.mergeBaseSHA == "base")
         #expect(collected.repositoryURL == "git@github.com:acme/app.git")
         #expect(collected.settings.commitFileLimit == 3)
@@ -270,10 +318,27 @@ struct GitHistoryServiceTests {
         verify(gitController).commitFiles(workingDirectory: .any, sha: .any, limit: .any).called(0)
     }
 
+    @Test(.withMockedEnvironment(), .withScopedAlertController())
+    func reportsADirtyCheckoutWithoutWarningWhenTheRunHasNoCoverage() async throws {
+        Environment.mocked?.variables["CI"] = "1"
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn(["Package.resolved"])
+
+        let collected = await subject.collect(
+            gitInfo: gitInfo,
+            workingDirectory: workingDirectory,
+            fullHandle: "tuist/tuist",
+            serverURL: serverURL,
+            coverage: false
+        )
+
+        #expect(collected?.payload.dirty == true)
+        #expect(AlertController.current.warnings().isEmpty)
+    }
+
     @Test(.withMockedEnvironment())
     func collectsOnCIWithoutCoverageButNeverUploadsAListing() async throws {
         Environment.mocked?.variables["CI"] = "1"
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(missingCommitsService)
             .findMissingCommits(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any)
             .willReturn(["head"])
@@ -326,7 +391,7 @@ struct GitHistoryServiceTests {
     func publishesOnceAndTheReportReusesTheCollection() async throws {
         // The stress gate publishes before its plan; the run's report then reads the same checkout.
         Environment.mocked?.variables["CI"] = "1"
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(missingCommitsService)
             .findMissingCommits(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any)
             .willReturn(["head"])
@@ -392,7 +457,7 @@ struct GitHistoryServiceTests {
     func theReportSendsNothingAgainAfterTestSelectionPublished() async throws {
         // Coverage-based test selection publishes before its baseline request; the run's report then
         // publishes and uploads for the same checkout, as `InspectResultBundleService` does.
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(missingCommitsService)
             .findMissingCommits(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any)
             .willReturn(["head"])
@@ -452,7 +517,7 @@ struct GitHistoryServiceTests {
     @Test(.withMockedEnvironment())
     func retriesCommitsTheEarlyPublishCouldNotUpload() async throws {
         Environment.mocked?.variables["CI"] = "1"
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(missingCommitsService)
             .findMissingCommits(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any)
             .willThrow(TestError("unavailable"))
@@ -531,7 +596,7 @@ struct GitHistoryServiceTests {
     func readsTheCheckoutWithoutFetchingWhenUnshallowingIsDisabled() async throws {
         Environment.mocked?.variables["CI"] = "1"
         Environment.mocked?.variables["TUIST_GIT_UNSHALLOW_ENABLED"] = "false"
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
 
         _ = await subject.collect(
             gitInfo: gitInfo,
@@ -557,7 +622,7 @@ struct GitHistoryServiceTests {
     ])
     func fetchesHistoryOnlyForCoverage(coverage: Bool, remoteAccess: GitHistoryRemoteAccess) async throws {
         Environment.mocked?.variables["CI"] = "1"
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
 
         _ = await subject.collect(
             gitInfo: gitInfo,
@@ -589,7 +654,7 @@ struct GitHistoryServiceTests {
         let gitController = MockGitControlling()
         stubConnectedHistory(gitController)
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(gitController)
             .gitHistory(workingDirectory: .any, headSHA: .any, baseBranch: .any, limits: .any)
             .willReturn(
@@ -655,7 +720,7 @@ struct GitHistoryServiceTests {
         let gitController = MockGitControlling()
         stubConnectedHistory(gitController)
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(gitController)
             .gitHistory(workingDirectory: .any, headSHA: .any, baseBranch: .any, limits: .any)
             .willReturn(
@@ -728,7 +793,7 @@ struct GitHistoryServiceTests {
 
     @Test(.withMockedEnvironment())
     func uploadsTheMissingCommitsAndTheListingOfACleanCheckoutOnce() async throws {
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(missingCommitsService)
             .findMissingCommits(
                 fullHandle: .any,
@@ -820,7 +885,7 @@ struct GitHistoryServiceTests {
 
     @Test(.withMockedEnvironment())
     func neverUploadsAListingTheServerHas() async throws {
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(missingCommitsService)
             .findMissingCommits(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any)
             .willReturn([])
@@ -886,7 +951,7 @@ struct GitHistoryServiceTests {
         let gitController = MockGitControlling()
         stubConnectedHistory(gitController)
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         given(gitController)
             .gitHistory(workingDirectory: .any, headSHA: .any, baseBranch: .any, limits: .any)
             .willReturn(
@@ -942,7 +1007,7 @@ struct GitHistoryServiceTests {
 
     @Test(.withMockedEnvironment())
     func uploadsNothingWithoutARemote() async throws {
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
         let local = GitInfo(ref: "refs/heads/feature", branch: "feature", sha: "head", remoteURLOrigin: nil, baseBranch: "main")
 
         let collected = await subject.collect(
@@ -1010,5 +1075,177 @@ struct GitHistoryServiceTests {
         #expect(collected.payload.baseBranch == "main")
         #expect(collected.payload.dirty == false)
         #expect(collected.history.commits.isEmpty)
+    }
+
+    // MARK: - Commit files
+
+    private func stubFilesSync(missingFiles: [MissingCommitFiles], pendingFiles: [String] = [], status: String?) {
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
+        missingHistoryService.reset()
+        given(missingHistoryService)
+            .findMissingGitHistory(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any, filesSHA: .any, parentSHAs: .any
+            )
+            .willReturn(MissingGitHistory(missingCommits: ["head"], missingFiles: missingFiles, pendingFiles: pendingFiles))
+        given(uploadHistoryService)
+            .uploadGitHistory(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, objectFormat: .any, commits: .any,
+                branchHeads: .any, files: .any
+            )
+            .willReturn(status)
+        given(filesStorage).store(.any, at: .any).willReturn()
+    }
+
+    private let target = MissingCommitFiles(
+        sha: "head",
+        bases: ["base"],
+        storageKey: "files/head",
+        uploadURL: URL(string: "https://storage/head")!
+    )
+
+    @Test(.withMockedEnvironment())
+    func syncsTheCommitsAndTheCommitsFilesInOneMissingRequestAndOneUpload() async throws {
+        stubFilesSync(missingFiles: [target], status: "written")
+        given(gitController)
+            .commitFilesUpload(workingDirectory: .any, sha: .value("head"), bases: .value(["base"]), limits: .any)
+            .willReturn(GitCommitFilesUpload(base: "base", output: Data("raw".utf8)))
+
+        _ = await subject.sync(
+            gitInfo: gitInfo, workingDirectory: workingDirectory, fullHandle: "tuist/tuist", serverURL: serverURL, coverage: true
+        )
+        let status = await subject.storeCommitFiles(
+            sha: "head", parentSHAs: ["base"], repositoryURL: gitInfo.remoteURLOrigin,
+            workingDirectory: workingDirectory, fullHandle: "tuist/tuist", serverURL: serverURL
+        )
+
+        #expect(status == .stored)
+        verify(missingHistoryService)
+            .findMissingGitHistory(
+                fullHandle: .any, serverURL: .any, repositoryURL: .value("git@github.com:acme/app.git"),
+                shas: .value(["base", "head"]), filesSHA: .value("head"), parentSHAs: .value(["base"])
+            )
+            .called(1)
+        verify(filesStorage).store(.value(Data("raw".utf8)), at: .value(URL(string: "https://storage/head")!)).called(1)
+        verify(uploadHistoryService)
+            .uploadGitHistory(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, objectFormat: .any,
+                commits: .matching { $0.map(\.sha) == ["head"] }, branchHeads: .any,
+                files: .value(GitCommitFilesReference(sha: "head", storageKey: "files/head", baseSHA: "base"))
+            )
+            .called(1)
+        // Stored by the sync, so selection asks nothing again, and the old endpoints stay unused.
+        verify(missingFilesService)
+            .findMissingCommitFiles(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any, parentSHAs: .any)
+            .called(0)
+        verify(uploadCommitsService)
+            .uploadCommits(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, objectFormat: .any, commits: .any, branchHeads: .any
+            )
+            .called(0)
+    }
+
+    @Test(.withMockedEnvironment())
+    func reliesOnNoFilesTheServerIsStillWriting() async throws {
+        stubFilesSync(missingFiles: [], pendingFiles: ["head"], status: nil)
+        missingFilesService.reset()
+        given(missingFilesService)
+            .findMissingCommitFiles(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any, parentSHAs: .any)
+            .willReturn(MissingCommitFilesResult(missing: [], pending: ["head"]))
+
+        _ = await subject.sync(
+            gitInfo: gitInfo, workingDirectory: workingDirectory, fullHandle: "tuist/tuist", serverURL: serverURL, coverage: true
+        )
+        let status = await subject.storeCommitFiles(
+            sha: "head", parentSHAs: ["base"], repositoryURL: gitInfo.remoteURLOrigin,
+            workingDirectory: workingDirectory, fullHandle: "tuist/tuist", serverURL: serverURL
+        )
+
+        #expect(status == .pending)
+        verify(filesStorage).store(.any, at: .any).called(0)
+    }
+
+    @Test(.withMockedEnvironment(), .withScopedAlertController())
+    func sendsTheTreeWhenTheServerRejectsTheDiff() async throws {
+        stubFilesSync(missingFiles: [target], status: "rejected")
+        given(gitController)
+            .commitFilesUpload(workingDirectory: .any, sha: .any, bases: .value(["base"]), limits: .any)
+            .willReturn(GitCommitFilesUpload(base: "base", output: Data("diff".utf8)))
+        given(gitController)
+            .commitFilesUpload(workingDirectory: .any, sha: .any, bases: .value([]), limits: .any)
+            .willReturn(GitCommitFilesUpload(base: nil, output: Data("tree".utf8)))
+        missingFilesService.reset()
+        given(missingFilesService)
+            .findMissingCommitFiles(
+                fullHandle: .any,
+                serverURL: .any,
+                repositoryURL: .any,
+                shas: .value(["head"]),
+                parentSHAs: .any
+            )
+            .willReturn(MissingCommitFilesResult(
+                missing: [MissingCommitFiles(
+                    sha: "head",
+                    bases: ["base"],
+                    storageKey: "files/head-2",
+                    uploadURL: URL(string: "https://storage/head-2")!
+                )],
+                pending: []
+            ))
+        given(uploadFilesService)
+            .uploadCommitFiles(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, sha: .any, storageKey: .any, baseSHA: .any
+            )
+            .willReturn("written")
+
+        _ = await subject.sync(
+            gitInfo: gitInfo, workingDirectory: workingDirectory, fullHandle: "tuist/tuist", serverURL: serverURL, coverage: true
+        )
+        let status = await subject.storeCommitFiles(
+            sha: "head", parentSHAs: ["base"], repositoryURL: gitInfo.remoteURLOrigin,
+            workingDirectory: workingDirectory, fullHandle: "tuist/tuist", serverURL: serverURL
+        )
+
+        #expect(status == .stored)
+        verify(filesStorage).store(.value(Data("tree".utf8)), at: .value(URL(string: "https://storage/head-2")!)).called(1)
+        verify(uploadFilesService)
+            .uploadCommitFiles(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, sha: .value("head"),
+                storageKey: .value("files/head-2"), baseSHA: .value(nil)
+            )
+            .called(1)
+    }
+
+    @Test(.withMockedEnvironment())
+    func keepsTodaysUploadsAgainstAServerWithoutCommitFiles() async throws {
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
+        given(missingCommitsService)
+            .findMissingCommits(fullHandle: .any, serverURL: .any, repositoryURL: .any, shas: .any)
+            .willReturn(["head"])
+        given(uploadCommitsService)
+            .uploadCommits(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, objectFormat: .any, commits: .any, branchHeads: .any
+            )
+            .willReturn(())
+
+        _ = await subject.sync(
+            gitInfo: gitInfo, workingDirectory: workingDirectory, fullHandle: "tuist/tuist", serverURL: serverURL, coverage: true
+        )
+        let status = await subject.storeCommitFiles(
+            sha: "head", parentSHAs: ["base"], repositoryURL: gitInfo.remoteURLOrigin,
+            workingDirectory: workingDirectory, fullHandle: "tuist/tuist", serverURL: serverURL
+        )
+
+        #expect(status == .unsupported)
+        verify(uploadCommitsService)
+            .uploadCommits(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, objectFormat: .any, commits: .any, branchHeads: .any
+            )
+            .called(1)
+        verify(uploadHistoryService)
+            .uploadGitHistory(
+                fullHandle: .any, serverURL: .any, repositoryURL: .any, objectFormat: .any, commits: .any,
+                branchHeads: .any, files: .any
+            )
+            .called(0)
     }
 }

@@ -10,6 +10,7 @@ import TuistHTTP
 @Mockable
 public protocol ConfigLoading: Sendable {
     func loadConfig(path: AbsolutePath) async throws -> TuistConfig.Tuist
+    func loadCargoConfig(path: AbsolutePath) async throws -> TuistConfig.Tuist
 }
 
 public struct ConfigLoader: ConfigLoading {
@@ -61,7 +62,8 @@ public struct ConfigLoader: ConfigLoading {
     }
 
     public func loadCargoConfig(path: AbsolutePath) async throws -> TuistConfig.Tuist {
-        let toml = try await tomlConfigLoader.loadConfig(at: path)
+        var toml = try await tomlConfigLoader.loadConfig(at: path)
+        if toml == nil { toml = try await tomlConfigLoader.loadCargoManifestConfig(at: path) }
         let config = toml.map(configFromToml) ?? .default
         applyRuntimeSettings(from: config)
         return config
@@ -72,7 +74,30 @@ public struct ConfigLoader: ConfigLoading {
             project: .defaultGeneratedProject(),
             fullHandle: tomlConfig.project,
             inspectOptions: .init(redundantDependencies: .init(ignoreTagsMatching: [])),
-            testInsights: .init(coverage: .init(upload: tomlConfig.testInsights?.coverage?.upload ?? false)),
+            testInsights: .init(
+                // Coverage paths and tracked files stay relative to the workspace root, which the Cargo client resolves
+                // them from.
+                coverage: .init(
+                    upload: tomlConfig.testInsights?.coverage?.upload ?? false,
+                    paths: tomlConfig.testInsights?.coverage?.paths ?? [],
+                    scope: {
+                        switch tomlConfig.testInsights?.coverage?.scope {
+                        case "test": return .test
+                        case "run": return .run
+                        // Unset: scoped to tests for a project with the coverage strategy.
+                        default: return tomlConfig.selectiveTesting?.strategy == "coverage" ? .test : .run
+                        }
+                    }()
+                ),
+                // Tracked files stay relative to the workspace root, which the Cargo client resolves them from.
+                selectiveTesting: tomlConfig.selectiveTesting.map {
+                    .init(
+                        strategy: $0.strategy == "coverage" ? .coverage : nil,
+                        trackedFiles: $0.trackedFiles ?? [],
+                        local: $0.local ?? false
+                    )
+                }
+            ),
             url: tomlConfig.url ?? Constants.URLs.production,
             network: .init(
                 proxy: tomlConfig.network?.proxy ?? true,

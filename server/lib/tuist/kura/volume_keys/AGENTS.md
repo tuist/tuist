@@ -16,5 +16,17 @@ volume passphrases and key-service sealing.
 - Issuance must stay independent of TLS terminators: TokenReview only for the
   audience derived from the request key, and seal with the pinned transport key
   plus volume id and key version as AAD. Never accept a key-independent audience.
+- The hybrid v3 transport (`mlkem_public_key` in the request) must keep the
+  ML-KEM key inside the audience hash and the combiner pinned to the vector the
+  Go clients share. `MLKEM768` is encapsulate-only pure Elixir because the
+  image's OpenSSL 3.0 has no ML-KEM; keep its Go-generated fixtures passing.
+  The clients switch to v3 per environment (`KEY_TRANSPORT` from an
+  unrendered ConfigMap); keep accepting
+  v2 until every client in every environment runs strict `v3`
+  (infra/kura-volumes-csi/security/key-management.md).
 - An already-mounted LUKS volume remains accessible after key-service denial.
   Never promise immediate revocation or protection against a privileged node.
+- `Tuist.Sandboxes.NodeKeys` wraps Linux sandbox node keys
+  (`sandbox_node_keys`) with the same `tuist_root` roots and transport keys.
+  `Rotation` does not rewrap them yet: rewrap them before retiring a root, or
+  every encrypted sandbox node loses its data on its next restart.

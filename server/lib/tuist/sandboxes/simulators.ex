@@ -1,0 +1,549 @@
+defmodule Tuist.Sandboxes.Simulators do
+  @moduledoc """
+  Cloud simulators: an agent asks for a simulator and gets one device on a
+  host of its own account, without holding the host itself.
+
+  An iOS simulator is a device `Tuist.Sandboxes.Devices.create/3` clones into
+  the device set named by the simulator's own `id`, which the agent passes as
+  `session` to the device tools. Up to three of one account's iOS simulators
+  share a Mac (`max_per_host/1`, see `@max_per_host`). An Android
+  emulator is an AVD named by that `id` on a Linux sandbox of the `android`
+  template, three to a host. A create past that boots another host for the
+  account. Hosts never hold two accounts' simulators: simulators are
+  processes of the VM, and the VM is the only boundary between accounts.
+
+  The hosts are ordinary sandboxes of the account (`purpose: :agent`), so
+  they count against its limits and are billed like any sandbox of their
+  platform. A simulator idle for `idle_seconds/0` is deleted (`reap/0`), and
+  a host left with no simulator is deleted with its last one.
+  """
+  import Ecto.Query
+
+  alias Tuist.Accounts.Account
+  alias Tuist.AppBuilds
+  alias Tuist.AppBuilds.AppBuild
+  alias Tuist.Authorization
+  alias Tuist.Environment
+  alias Tuist.FeatureFlags
+  alias Tuist.Repo
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.ExposedPort
+  alias Tuist.Sandboxes.Ports
+  alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Uploads
+  alias Tuist.Storage
+
+  require Logger
+
+  # iOS: three per 8 vCPU / 24 GiB VM, so six per rack host, which runs two
+  # such VMs (production, 2026-12-14, iPhone 18 Pro on iOS 27.2, every device
+  # driven at an agent's pace). Apps that sit still between taps held up to
+  # eight, swapping from four. Apps that keep rendering took about two cores
+  # each: two filled the VM, a third's create took up to 143 s and missed its
+  # AXe warm-up, and a fourth restarted the guest. Six was measured on idle
+  # iOS 26.5 home screens (2026-12-01).
+  @max_per_host %{ios: 3, android: 3}
+  @idle_seconds 900
+  # A simulator still `creating` after this lost its caller.
+  @stuck_seconds 300
+  # Pinned to Xcode 27.2 on macOS 27 (`macos-bundle-27-macos-27-xcode-27-2`),
+  # the image the macOS sandbox warm pools hold (production, 2026-12-14: the
+  # Mac came warm in 0.7 s, the first simulator call took 2.4 s, and cloning
+  # and booting an iPhone 18 Pro 9 s). Xcode 26.6's image mounts and scans all
+  # 16 of its runtimes first, which took 45 to 51 s of every first create.
+  # Without an Xcode the Mac takes the sandbox default, which can move; an
+  # `os_version` alone keeps the default Xcode, so both are pinned.
+  @host_shape %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-27"}
+  # Android emulators run on a Linux sandbox of the `android` template, whose
+  # KVM guest kernel exposes /dev/kvm (infra/sandbox-kvm-kernel). On staging
+  # (2026-12-14) one idle API 34 emulator held 3.6 GiB and two took 4.4 GiB
+  # of a 4 vCPU / 8 GiB sandbox, so three share 8 vCPU / 16 GiB. Each
+  # emulator's AVD keeps a 6 GB data partition and needs 7.2 GB free to
+  # start, so 24 GB holds three. A larger workspace only raised the host's
+  # disk ceiling: production (2026-12-16) refused a 40 GB one on every node
+  # for disk while it still placed Orbs.
+  @android_host_shape %{platform: :linux, vcpus: 8, memory_mb: 16_384, workspace_gb: 24}
+  @default_device %{ios: "iPhone 18 Pro", android: "pixel_7"}
+  @host_states [:creating, :running, :resuming, :paused]
+  # Every create looks for a host under this lock, so two creates do not
+  # both take the last slot of a Mac. Booting a new Mac happens outside it.
+  @lock_namespace 7304
+  @capacity_wait_ms 25_000
+  # The Mac ports simulators' live views serve on, one each.
+  @view_ports 3300..3399
+  @view_watched_seconds 300
+
+  def max_per_host(platform \\ :ios), do: Map.fetch!(@max_per_host, platform)
+  def default_device(platform), do: Map.fetch!(@default_device, platform)
+  def idle_seconds, do: @idle_seconds
+
+  @doc """
+  Creates a simulator of `device_type` on one of the account's hosts of its
+  `platform:` (`:ios`, the default, or `:android`) with a free slot, or on a
+  new one, and boots it. An iOS `device_type` is a simulator device type
+  (`iPhone 18 Pro`), an Android one a hardware profile (`pixel_7`).
+  """
+  def create(%Account{} = account, device_type, opts \\ []) do
+    platform = Keyword.get(opts, :platform, :ios)
+    device_type = device_type || default_device(platform)
+
+    with :ok <- platform_enabled(account, platform),
+         {:ok, simulator} <- reserve(account, platform, device_type, opts) do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+
+      case Devices.create(host, device_type, simulator.id) do
+        {:ok, device} ->
+          simulator
+          |> Ecto.Changeset.change(
+            device_id: device.id,
+            runtime: device.runtime,
+            state: :ready,
+            last_active_at: now()
+          )
+          |> Repo.update()
+
+        {:error, _reason} = error ->
+          remove(simulator)
+          error
+      end
+    end
+  end
+
+  @doc "The account's simulators, newest first."
+  def list(%Account{id: account_id}) do
+    Repo.all(from(s in Simulator, where: s.account_id == ^account_id, order_by: [desc: s.inserted_at, desc: s.id]))
+  end
+
+  def get(%Account{id: account_id}, id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         %Simulator{} = simulator <- Repo.get_by(Simulator, id: uuid, account_id: account_id) do
+      {:ok, simulator}
+    else
+      _ -> {:error, :simulator_not_found}
+    end
+  end
+
+  @doc "Deletes the simulator's device, its row, and its host when no simulator is left on it."
+  def delete(%Simulator{} = simulator) do
+    remove(simulator)
+    {:ok, simulator}
+  end
+
+  @doc """
+  Installs an app on the simulator, and launches it with `launch: true`.
+  `source` is `{:preview, id}`, a Preview of one of the account's projects
+  that `subject` may read, whose simulator build (an APK for an Android
+  emulator) it takes, or `{:upload, id}`, a zipped .app or an APK the caller
+  PUT to an `upload/1` URL. Either way the host downloads from a URL the
+  server signs for it.
+  """
+  def install(%Simulator{} = simulator, source, opts \\ []) do
+    account = Repo.get!(Account, simulator.account_id)
+    host = Repo.get!(Sandbox, simulator.sandbox_id)
+
+    with :ok <- ready(simulator),
+         {:ok, url} <- source_url(account, host, source, opts[:subject], simulator.platform) do
+      touch(host, simulator.id)
+      Devices.install(host, url, device: simulator.device_id, session: simulator.id, launch: opts[:launch] == true)
+    end
+  end
+
+  @doc "A presigned URL to PUT a zipped .app to, and the `id` `install/3` takes as `{:upload, id}`."
+  def upload(%Simulator{} = simulator) do
+    account = Repo.get!(Account, simulator.account_id)
+    {:ok, Uploads.create(account, Repo.get!(Sandbox, simulator.sandbox_id))}
+  end
+
+  @doc """
+  The log of the app `app_id` on the simulator over the last `since_seconds`
+  (default 60), as `Devices.logs/2` reads it: always one app's, since the
+  whole device logs far more than a response holds.
+  """
+  def logs(%Simulator{} = simulator, params) do
+    on_device(
+      simulator,
+      &Devices.logs(&1,
+        device: simulator.device_id,
+        session: simulator.id,
+        app_id: params["app_id"],
+        since: params["since_seconds"]
+      )
+    )
+  end
+
+  @doc "The crash reports of apps on the simulator, newest first (`Devices.crashes/3`)."
+  def crashes(%Simulator{} = simulator), do: on_device(simulator, &Devices.crashes(&1, simulator.device_id, simulator.id))
+
+  @doc "One crash report `crashes/1` listed, by its `name`."
+  def crash(%Simulator{} = simulator, name),
+    do: on_device(simulator, &Devices.crash(&1, simulator.device_id, name, simulator.id))
+
+  @doc """
+  Opens the simulator's live view and returns how `viewer` reaches it.
+
+  simstream (`Devices.start_view/2`) serves the device on a port of its Mac
+  that only this simulator uses (`view_port`), and the port is exposed
+  through the sandbox-ports gateway like any sandbox port, for members. A
+  program connects a WebSocket to `websocket_url` with `access_token` as
+  the `X-Tuist-Port-Token` header and `stream_token` as the WebSocket
+  subprotocol `token.<stream_token>`. The gateway checks `access_token`,
+  and so the viewer's access to the Mac (`Ports.authorize/2`, the rule the
+  simulator's device actions follow), when it connects and every 30
+  seconds after; each check counts as activity, so a watched simulator is
+  not reaped. `stream_token` is simstream's own, a second lock that
+  survives the exposure's token rotation. Opening a view that already
+  serves reuses it.
+  """
+  def view(%Simulator{platform: :android}, _viewer), do: {:error, :devices_unsupported}
+
+  def view(%Simulator{} = simulator, viewer) do
+    with :ok <- ready(simulator),
+         {:ok, simulator} <- assign_view_port(simulator) do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+      touch(host, simulator.id)
+
+      # Two opens at once would each start a daemon on the port; the second
+      # cannot listen and fails the wait.
+      started =
+        :global.trans({{__MODULE__, :view, simulator.id}, self()}, fn ->
+          Devices.start_view(host,
+            device: simulator.device_id,
+            session: simulator.id,
+            port: simulator.view_port,
+            token: view_token(simulator),
+            encoding: view_encoding(host, simulator)
+          )
+        end)
+
+      with :ok <- started,
+           {:ok, exposed} <- Ports.expose(host, simulator.view_port) do
+        url = Ports.url(exposed)
+
+        {:ok,
+         %{
+           simulator_id: simulator.id,
+           url: url,
+           websocket_url: String.replace_prefix(url, "https://", "wss://"),
+           access_token: Ports.access_token(exposed, viewer),
+           stream_token: view_token(simulator)
+         }}
+      end
+    end
+  end
+
+  # Six native-resolution streams saturate the Mac's shared hardware encoder
+  # (8.8 fps each), six half-size ones hold 59 fps (measured, 2026-12-14), so
+  # a view encodes at half size only when more than two simulators on the Mac
+  # are watched. A simulator that merely exists encodes nothing: counting
+  # every simulator halved the first view on a Mac holding three, which read
+  # as blurry text (2026-12-16). A view counts as watched while its simulator
+  # was active within simstream's idle exit, which the gateway's checks of an
+  # open view keep fresh. The bitrate follows the size: 5 Mbit/s left text at
+  # 1206x2622 soft.
+  defp view_encoding(%Sandbox{id: host_id}, %Simulator{id: id}) do
+    since = DateTime.add(now(), -@view_watched_seconds, :second)
+
+    watched =
+      Repo.aggregate(
+        from(s in Simulator,
+          where: s.sandbox_id == ^host_id and s.id != ^id and not is_nil(s.view_port) and s.last_active_at > ^since
+        ),
+        :count
+      )
+
+    if watched >= 2, do: %{scale: 0.5, bitrate: 6}, else: %{scale: 1, bitrate: 12}
+  end
+
+  # A port no other simulator on the Mac uses, taken once under the
+  # account's create lock and kept for the simulator's life.
+  defp assign_view_port(%Simulator{view_port: port} = simulator) when is_integer(port), do: {:ok, simulator}
+
+  defp assign_view_port(%Simulator{} = simulator) do
+    Repo.transaction(fn ->
+      Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, simulator.account_id])
+      fresh = Repo.get!(Simulator, simulator.id)
+
+      if fresh.view_port do
+        fresh
+      else
+        taken =
+          Repo.all(
+            from(s in Simulator,
+              where: s.sandbox_id == ^fresh.sandbox_id and not is_nil(s.view_port),
+              select: s.view_port
+            )
+          )
+
+        port = Enum.find(@view_ports, &(&1 not in taken))
+        fresh |> Ecto.Changeset.change(view_port: port) |> Repo.update!()
+      end
+    end)
+  end
+
+  # Derived rather than stored: the same simulator always gets the same one,
+  # so a reopened view keeps working with the daemon already serving.
+  defp view_token(%Simulator{id: id}) do
+    :hmac
+    |> :crypto.mac(:sha256, Environment.secret_key_base(), "tuist simulator view:" <> id)
+    |> Base.url_encode64(padding: false)
+  end
+
+  @doc """
+  Records activity on the simulator whose live view `port` serves. The
+  sandbox-ports gateway rechecks an open connection every 30 seconds, so a
+  simulator someone watches stays out of `reap/0`.
+  """
+  def touch_view(%ExposedPort{sandbox_id: sandbox_id, port: port}) do
+    Repo.update_all(from(s in Simulator, where: s.sandbox_id == ^sandbox_id and s.view_port == ^port),
+      set: [last_active_at: now()]
+    )
+
+    :ok
+  end
+
+  @doc "Starts recording the simulator's screen (`Devices.record_start/2`)."
+  def record_start(%Simulator{} = simulator),
+    do: on_device(simulator, &Devices.record_start(&1, device: simulator.device_id, session: simulator.id))
+
+  @doc """
+  Stops the recording and puts it in the account's storage, as an upload
+  (`Uploads`), so it is deleted soon after its download `url` expires at
+  `expires_at`.
+  """
+  def record_stop(%Simulator{} = simulator) do
+    account = Repo.get!(Account, simulator.account_id)
+
+    on_device(simulator, fn host ->
+      upload = Uploads.create(account, host)
+
+      with {:ok, %{size_bytes: size}} <-
+             Devices.record_stop(host, upload.upload_url, device: simulator.device_id, session: simulator.id) do
+        {:ok,
+         %{
+           device: simulator.device_id,
+           mime_type: "video/mp4",
+           size_bytes: size,
+           url: upload.download_url,
+           expires_at: upload.expires_at
+         }}
+      end
+    end)
+  end
+
+  defp on_device(%Simulator{} = simulator, fun) do
+    with :ok <- ready(simulator) do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+      touch(host, simulator.id)
+      fun.(host)
+    end
+  end
+
+  defp platform_enabled(account, :android) do
+    if FeatureFlags.android_emulators_enabled?(account), do: :ok, else: {:error, {:platform_not_enabled, :android}}
+  end
+
+  defp platform_enabled(_account, :ios), do: :ok
+
+  defp ready(%Simulator{state: :ready}), do: :ok
+  defp ready(%Simulator{state: state}), do: {:error, {:invalid_state, state}}
+
+  defp source_url(account, host, {:upload, id}, _subject, _platform), do: Uploads.download_url(account, host, id)
+
+  # A Preview of another account, or one the subject may not read, is not
+  # found, so its existence does not leak.
+  defp source_url(%Account{id: account_id}, _host, {:preview, id}, subject, platform) do
+    with {:ok, preview} <- AppBuilds.preview_by_id(id, preload: [:app_builds, project: :account]),
+         true <- preview.project.account_id == account_id,
+         :ok <- Authorization.authorize(:preview_read, subject, preview.project),
+         {:ok, build} <- simulator_build(preview, platform) do
+      key =
+        AppBuilds.storage_key(%{
+          account_handle: preview.project.account.name,
+          project_handle: preview.project.name,
+          app_build: build
+        })
+
+      {:ok, Storage.generate_download_url(key, preview.project.account, expires_in: 10 * 60)}
+    else
+      {:error, :preview_not_runnable} = error -> error
+      _ -> {:error, :preview_not_found}
+    end
+  end
+
+  defp simulator_build(preview, :android) do
+    case Enum.find(preview.app_builds, &(&1.type == :apk and :android in &1.supported_platforms)) do
+      %AppBuild{} = build -> {:ok, build}
+      nil -> {:error, :preview_not_runnable}
+    end
+  end
+
+  defp simulator_build(preview, :ios) do
+    case Enum.find(preview.app_builds, &(&1.type == :app_bundle and :ios_simulator in &1.supported_platforms)) do
+      %AppBuild{} = build -> {:ok, build}
+      nil -> {:error, :preview_not_runnable}
+    end
+  end
+
+  @doc """
+  Records activity on the simulator a device action named as its `session`
+  on `sandbox`, which keeps it from `reap/0`. Any other session is left alone.
+  """
+  def touch(%Sandbox{id: sandbox_id}, session) when is_binary(session) do
+    case Ecto.UUID.cast(session) do
+      {:ok, id} ->
+        Repo.update_all(from(s in Simulator, where: s.id == ^id and s.sandbox_id == ^sandbox_id),
+          set: [last_active_at: now()]
+        )
+
+        :ok
+
+      :error ->
+        :ok
+    end
+  end
+
+  def touch(_sandbox, _session), do: :ok
+
+  @doc "Records a completed app launch in a registered cloud simulator's device set."
+  def record_app_launch(%Sandbox{id: sandbox_id, account_id: account_id} = sandbox, session) do
+    # The guest uses the exact session string as its device-set name.
+    with {:ok, ^session} <- Ecto.UUID.cast(session),
+         true <-
+           Repo.exists?(
+             from(s in Simulator,
+               where:
+                 s.id == ^session and s.sandbox_id == ^sandbox_id and s.account_id == ^account_id and s.state == :ready
+             )
+           ) do
+      Events.record(sandbox, "simulator_app_launched")
+    else
+      _ -> :ok
+    end
+  end
+
+  @doc """
+  Deletes simulators idle for `idle_seconds/0` and ones whose create never
+  finished, and the hosts they leave empty. Runs every minute
+  (`Tuist.Sandboxes.Workers.ReapSimulatorsWorker`).
+  """
+  def reap do
+    idle = DateTime.add(now(), -@idle_seconds, :second)
+    stuck = DateTime.add(now(), -@stuck_seconds, :second)
+
+    from(s in Simulator,
+      where: (s.state == :ready and s.last_active_at < ^idle) or (s.state == :creating and s.inserted_at < ^stuck)
+    )
+    |> Repo.all()
+    |> Enum.each(&remove/1)
+  end
+
+  # Takes a slot on a host of the account and platform that has one, else
+  # boots a new host and takes a slot there.
+  defp reserve(account, platform, device_type, opts) do
+    case take_slot(account, platform, device_type, nil) do
+      {:ok, simulator} ->
+        {:ok, simulator}
+
+      {:error, :no_slot} ->
+        attrs = Map.put(host_shape(platform), :lifetime_seconds, Sandbox.max_lifetime_seconds())
+        wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
+
+        with {:ok, host} <- Sandboxes.create_sandbox(account, attrs, capacity_wait_ms: wait, simulator_host: true) do
+          take_slot(account, platform, device_type, host)
+        end
+    end
+  end
+
+  defp host_shape(:ios), do: @host_shape
+  defp host_shape(:android), do: Map.put(@android_host_shape, :template, Devices.android_template())
+
+  defp take_slot(%Account{id: account_id}, platform, device_type, new_host) do
+    Repo.transaction(fn ->
+      Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, account_id])
+
+      host_id = (new_host && new_host.id) || host_with_slot(account_id, platform)
+      if is_nil(host_id), do: Repo.rollback(:no_slot)
+
+      Repo.insert!(%Simulator{
+        account_id: account_id,
+        sandbox_id: host_id,
+        platform: platform,
+        device_type: device_type,
+        last_active_at: now()
+      })
+    end)
+  end
+
+  # A host booted for one simulator takes the others of its account and
+  # platform until full.
+  defp host_with_slot(account_id, platform) do
+    Repo.one(
+      from(s in Simulator,
+        join: h in Sandbox,
+        on: h.id == s.sandbox_id,
+        where:
+          s.account_id == ^account_id and s.platform == ^platform and h.state in ^@host_states and
+            is_nil(h.delete_requested_at),
+        group_by: s.sandbox_id,
+        having: count(s.id) < ^max_per_host(platform),
+        order_by: [desc: count(s.id)],
+        limit: 1,
+        select: s.sandbox_id
+      )
+    )
+  end
+
+  defp remove(%Simulator{} = simulator) do
+    host = Repo.get(Sandbox, simulator.sandbox_id)
+
+    if host && simulator.device_id && host.state in @host_states do
+      case Devices.delete(host, simulator.device_id, simulator.id) do
+        {:ok, _} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("sandboxes: simulator device not deleted (#{simulator.id})",
+            sandbox_id: simulator.sandbox_id,
+            reason: inspect(reason)
+          )
+      end
+    end
+
+    # Read as deleted, since a view may have opened after the caller loaded it.
+    {_, ports} = Repo.delete_all(from(s in Simulator, where: s.id == ^simulator.id, select: s.view_port))
+    # Another simulator on the Mac can take the port later; it gets a fresh exposure.
+    if host do
+      for port <- ports, port, do: Ports.unexpose(host, port)
+      delete_empty_host(host)
+    end
+  end
+
+  # The host's last simulator takes the host with it. Checked and marked under
+  # the create lock, so a create taking a slot on it either comes first and
+  # keeps the host, or comes after and boots a new one.
+  defp delete_empty_host(%Sandbox{} = host) do
+    {:ok, empty?} =
+      Repo.transaction(fn ->
+        Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, host.account_id])
+        empty? = not Repo.exists?(from(s in Simulator, where: s.sandbox_id == ^host.id))
+        # `host_with_slot/2` passes over a host whose delete was asked for.
+        if empty?, do: Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [delete_requested_at: now()])
+        empty?
+      end)
+
+    if empty? do
+      case Sandboxes.delete(host) do
+        {:ok, _} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("sandboxes: simulator host not deleted", sandbox_id: host.id, reason: inspect(reason))
+      end
+    end
+  end
+
+  defp now, do: DateTime.utc_now(:second)
+end

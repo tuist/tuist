@@ -92,12 +92,12 @@ msgstr "Artefato"
 #: lib/tuist_web/live/gradle_build_live.html.heex:664
 #, elixir-autogen, elixir-format
 msgid "Artifact Transforms"
-msgstr "Transformações de Artefatos"
+msgstr "Transformações de Artefato"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:672
 #, elixir-autogen, elixir-format
 msgid "Artifact transforms recorded for this build."
-msgstr "Transformações de artefatos registradas para esta build."
+msgstr "Transformações de artefatos registradas para esta compilação."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:329
 #: lib/tuist_web/live/gradle_cache_live.html.heex:399
@@ -113,7 +113,7 @@ msgstr "Média"
 #: lib/tuist_web/live/mix_overview_live.html.heex:629
 #, elixir-autogen, elixir-format
 msgid "Average build time"
-msgstr "Tempo médio de build"
+msgstr "Tempo médio de compilação"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:1046
 #, elixir-autogen, elixir-format
@@ -128,7 +128,7 @@ msgstr "Tempo médio de teste"
 #: lib/tuist_web/live/gradle_overview_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "Average time it takes to complete a Gradle build during the selected period."
-msgstr "Tempo médio para concluir uma build do Gradle durante o período selecionado."
+msgstr "Tempo médio para concluir uma compilação do Gradle durante o período selecionado."
 
 #: lib/tuist_web/live/gradle_overview_live.html.heex:155
 #, elixir-autogen, elixir-format
@@ -144,7 +144,7 @@ msgstr "Taxa média de upload em megabits por segundo."
 #: lib/tuist_web/live/mix_builds_live.html.heex:156
 #, elixir-autogen, elixir-format
 msgid "Avg. build duration"
-msgstr "Duração média do build"
+msgstr "Duração média da compilação"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:141
 #, elixir-autogen, elixir-format
@@ -167,23 +167,23 @@ msgstr "Branch"
 #: lib/tuist_web/live/mix_builds_live.html.heex:664
 #, elixir-autogen, elixir-format
 msgid "Build"
-msgstr "Build"
+msgstr "Compilação"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Build Details"
-msgstr "Detalhes do Build"
+msgstr "Detalhes da compilação"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:3
 #: lib/tuist_web/live/gradle_build_runs_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Build Runs"
-msgstr "Execuções de Build"
+msgstr "Execuções de compilação"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Build Setup"
-msgstr "Configuração do Build"
+msgstr "Configuração da compilação"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:145
 #: lib/tuist_web/live/gradle_builds_live.html.heex:539
@@ -192,7 +192,7 @@ msgstr "Configuração do Build"
 #: lib/tuist_web/live/mix_builds_live.html.heex:562
 #, elixir-autogen, elixir-format
 msgid "Build duration"
-msgstr "Duração do build"
+msgstr "Duração da compilação"
 
 #: lib/tuist_web/live/gradle_build_live.ex:33
 #: lib/tuist_web/live/gradle_build_live.ex:37
@@ -255,7 +255,7 @@ msgstr "CI"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:632
 #, elixir-autogen, elixir-format
 msgid "Cache Hit Rate"
-msgstr "Taxa de acertos de cache"
+msgstr "Taxa de acerto de cache"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:847
 #, elixir-autogen, elixir-format
@@ -283,13 +283,13 @@ msgstr "Os downloads de cache representam o tamanho total dos artefatos de cache
 #: lib/tuist_web/live/gradle_tasks_live.ex:362
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate"
-msgstr "Taxa de acertos de cache"
+msgstr "Taxa de acerto de cache"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:157
 #: lib/tuist_web/live/gradle_overview_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate represents the percentage of cacheable tasks that were resolved from cache rather than being executed."
-msgstr "A taxa de acertos de cache representa a porcentagem de tarefas passíveis de cache que foram resolvidas a partir do cache em vez de serem executadas."
+msgstr "A taxa de acerto de cache representa a porcentagem de tarefas que podem ser armazenadas em cache e foram resolvidas a partir do cache, em vez de serem executadas."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:1212
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:107
@@ -307,32 +307,32 @@ msgstr "Uploads de cache"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:257
 #, elixir-autogen, elixir-format
 msgid "Cache uploads represents the total size of cache artifacts uploaded to remote storage during the given period."
-msgstr "Os uploads de cache representam o tamanho total dos artefatos de cache enviados ao armazenamento remoto durante o período informado."
+msgstr "Os uploads de cache representam o tamanho total dos artefatos de cache enviados para o armazenamento remoto durante o período informado."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:908
 #, elixir-autogen, elixir-format
 msgid "Cacheable Tasks"
-msgstr "Tarefas passíveis de cache"
+msgstr "Tarefas cacheáveis"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:967
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks"
-msgstr "Tarefas cacheáveis"
+msgstr "Tarefas armazenáveis em cache"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:866
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks that were not found in cache."
-msgstr "Tarefas cacheáveis que não foram encontradas no cache."
+msgstr "Tarefas armazenáveis em cache que não foram encontradas no cache."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:855
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks that were retrieved from cache (local + remote)."
-msgstr "Tarefas cacheáveis que foram recuperadas do cache (local + remoto)."
+msgstr "Tarefas armazenáveis em cache recuperadas do cache (local + remoto)."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:919
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks:"
-msgstr "Tarefas cacheáveis:"
+msgstr "Tarefas armazenáveis em cache:"
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:71
 #: lib/tuist_web/live/gradle_cache_live.html.heex:102
@@ -490,7 +490,7 @@ msgstr "Falhou"
 #: lib/tuist_web/live/mix_overview_live.html.heex:468
 #, elixir-autogen, elixir-format
 msgid "Failed builds"
-msgstr "Compilações com falha"
+msgstr "Builds com falha"
 
 #: lib/tuist_web/live/gradle_overview_live.html.heex:338
 #: lib/tuist_web/live/mix_overview_live.html.heex:288
@@ -666,7 +666,7 @@ msgstr "Não reutilizado"
 #: lib/tuist_web/live/gradle_build_runs_live.html.heex:158
 #, elixir-autogen, elixir-format
 msgid "N/A"
-msgstr "N/D"
+msgstr "N/A"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:825
 #, elixir-autogen, elixir-format
@@ -677,7 +677,7 @@ msgstr "Sem transformações de artefatos"
 #: lib/tuist_web/live/mix_overview_live.html.heex:644
 #, elixir-autogen, elixir-format
 msgid "No builds yet"
-msgstr "Ainda sem builds"
+msgstr "Ainda não há builds"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:1218
 #, elixir-autogen, elixir-format
@@ -720,7 +720,7 @@ msgstr "Nenhuma entrada"
 #: lib/tuist_web/live/mix_overview_live.html.heex:525
 #, elixir-autogen, elixir-format
 msgid "No recent builds yet"
-msgstr "Ainda não há builds recentes"
+msgstr "Ainda sem builds recentes"
 
 #: lib/tuist_web/live/gradle_build_live.ex:806
 #, elixir-autogen, elixir-format
@@ -837,7 +837,7 @@ msgstr "Executado por"
 #: lib/tuist_web/live/mix_builds_live.html.heex:598
 #, elixir-autogen, elixir-format
 msgid "Recent Builds"
-msgstr "Builds Recentes"
+msgstr "Compilações Recentes"
 
 #: lib/tuist_web/live/gradle_build_live.ex:770
 #: lib/tuist_web/live/gradle_build_live.html.heex:999
@@ -1011,7 +1011,7 @@ msgstr "Testes"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:454
 #, elixir-autogen, elixir-format
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try filtering to narrow down the dataset."
-msgstr "O limite de 10.000 entradas foi atingido; os dados são incluídos apenas até %{date}. Tente filtrar para reduzir o conjunto de dados."
+msgstr "O limite de 10.000 entradas foi atingido, os dados são incluídos apenas até %{date}. Tente filtrar para reduzir o conjunto de dados."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:177
 #: lib/tuist_web/live/mix_builds_live.html.heex:168
@@ -1029,12 +1029,12 @@ msgstr "O número de builds que falharam."
 #: lib/tuist_web/live/mix_builds_live.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "The percentage of builds that succeeded."
-msgstr "A porcentagem de builds que foram bem-sucedidos."
+msgstr "A porcentagem de builds bem-sucedidos."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:874
 #, elixir-autogen, elixir-format
 msgid "The percentage of cacheable tasks that were cache hits (local + remote)."
-msgstr "A porcentagem de tarefas cacheáveis que resultaram em acertos de cache (local + remoto)."
+msgstr "A porcentagem de tarefas armazenáveis em cache que foram acertos de cache (locais + remotos)."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:111
 #, elixir-autogen, elixir-format
@@ -1044,12 +1044,12 @@ msgstr "O número total de builds do Gradle."
 #: lib/tuist_web/live/gradle_build_live.html.heex:1219
 #, elixir-autogen, elixir-format
 msgid "This build has no cacheable task data."
-msgstr "Este build não possui dados de tarefas cacheáveis."
+msgstr "Este build não tem dados de tarefas armazenáveis em cache."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "This build has no task data."
-msgstr "Este build não possui dados de tarefas."
+msgstr "Este build não tem dados de tarefas."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:386
 #, elixir-autogen, elixir-format
@@ -1080,7 +1080,7 @@ msgstr "Tamanho total dos artefatos de cache enviados ao cache remoto."
 #: lib/tuist_web/live/gradle_build_live.html.heex:680
 #, elixir-autogen, elixir-format
 msgid "Total time spent in recorded artifact transforms."
-msgstr "Tempo total gasto em transformações de artefatos registradas."
+msgstr "Tempo total gasto em transformações de artefato registradas."
 
 #: lib/tuist_web/live/gradle_build_live.ex:614
 #: lib/tuist_web/live/gradle_build_live.ex:682
@@ -1104,7 +1104,7 @@ msgstr "Transformações"
 #: lib/tuist_web/live/gradle_build_live.html.heex:826
 #, elixir-autogen, elixir-format
 msgid "Try adjusting your search or filters."
-msgstr "Tente ajustar sua pesquisa ou filtros."
+msgstr "Tente ajustar sua busca ou filtros."
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:29
 #, elixir-autogen, elixir-format
@@ -1175,7 +1175,7 @@ msgstr "p50"
 #: lib/tuist_web/live/mix_builds_live.html.heex:155
 #, elixir-autogen, elixir-format
 msgid "p50 build duration"
-msgstr "duração de build p50"
+msgstr "duração da build p50"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:144
 #, elixir-autogen, elixir-format
@@ -1194,7 +1194,7 @@ msgstr "p90"
 #: lib/tuist_web/live/mix_builds_live.html.heex:154
 #, elixir-autogen, elixir-format
 msgid "p90 build duration"
-msgstr "duração de build p90"
+msgstr "duração da build p90"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:143
 #, elixir-autogen, elixir-format
@@ -1213,7 +1213,7 @@ msgstr "p99"
 #: lib/tuist_web/live/mix_builds_live.html.heex:153
 #, elixir-autogen, elixir-format
 msgid "p99 build duration"
-msgstr "duração de compilação p99"
+msgstr "duração de build p99"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:142
 #, elixir-autogen, elixir-format
@@ -1283,7 +1283,7 @@ msgstr "Não foi possível carregar as análises"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:345
 #, elixir-autogen, elixir-format
 msgid "Cumulative time"
-msgstr "Tempo cumulativo"
+msgstr "Tempo acumulado"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:355
 #: lib/tuist_web/live/gradle_tasks_live.ex:514
@@ -1300,7 +1300,7 @@ msgstr "Incremental"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:276
 #, elixir-autogen, elixir-format
 msgid "No builds in this period"
-msgstr "Nenhuma compilação neste período"
+msgstr "Nenhum build neste período"
 
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:275
 #, elixir-autogen, elixir-format
@@ -1320,7 +1320,7 @@ msgstr "Pesquisar por caminho"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Showing the 10,000 entities with the most execution time. Narrow the filters to see more."
-msgstr "Mostrando as 10.000 entidades com maior tempo de execução. Refine os filtros para ver mais."
+msgstr "Exibindo as 10.000 entidades com maior tempo de execução. Refine os filtros para ver mais."
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:356
 #, elixir-autogen, elixir-format
@@ -1346,7 +1346,7 @@ msgstr "Sem dados neste período"
 #: lib/tuist_web/live/gradle_tasks_live.ex:523
 #, elixir-autogen, elixir-format
 msgid "Not cacheable"
-msgstr "Não armazenável em cache"
+msgstr "Não cacheável"
 
 #: lib/tuist_web/live/gradle_task_execution_live.ex:57
 #: lib/tuist_web/live/gradle_tasks_live.ex:524
@@ -1373,7 +1373,7 @@ msgstr "duração p99"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:308
 #, elixir-autogen, elixir-format
 msgid "Misses"
-msgstr "Falhas"
+msgstr "Falhas de cache"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:392
 #, elixir-autogen, elixir-format
@@ -1383,17 +1383,17 @@ msgstr "Percentil da duração da tarefa em todas as execuções no período sel
 #: lib/tuist_web/live/gradle_tasks_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "p50 task duration"
-msgstr "duração da tarefa p50"
+msgstr "duração p50 da tarefa"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:378
 #, elixir-autogen, elixir-format
 msgid "p90 task duration"
-msgstr "duração da tarefa p90"
+msgstr "duração p90 da tarefa"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:380
 #, elixir-autogen, elixir-format
 msgid "p99 task duration"
-msgstr "duração da tarefa p99"
+msgstr "duração p99 da tarefa"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:391
 #, elixir-autogen, elixir-format
@@ -1418,7 +1418,7 @@ msgstr "Execuções de tarefas"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:478
 #, elixir-autogen, elixir-format
 msgid "Try updating your search"
-msgstr "Tente atualizar sua busca"
+msgstr "Tente atualizar sua pesquisa"
 
 #: lib/tuist_web/helpers/gradle_task.ex:17
 #, elixir-autogen, elixir-format
@@ -1443,7 +1443,7 @@ msgstr "Acertos de cache remoto divididos por acertos e falhas confirmadas. Acer
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "These builds did not report enough cache information to calculate a hit rate."
-msgstr "Essas compilações não relataram informações de cache suficientes para calcular a taxa de acertos."
+msgstr "Essas builds não relataram informações de cache suficientes para calcular a taxa de acertos."
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:101
 #, elixir-autogen, elixir-format
@@ -1453,7 +1453,7 @@ msgstr "Tamanho do artefato"
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:79
 #, elixir-autogen, elixir-format
 msgid "Build path"
-msgstr "Caminho da compilação"
+msgstr "Caminho da build"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:53
 #, elixir-autogen, elixir-format
@@ -1527,17 +1527,17 @@ msgstr "O número total de execuções de compilação do Mix."
 #: lib/tuist_web/live/gradle_build_live.html.heex:200
 #, elixir-autogen, elixir-format
 msgid "Not reported"
-msgstr "Não reportado"
+msgstr "Não informado"
 
 #: lib/tuist_web/components/build_health.ex:34
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved. Only builds with a reported estimate are included."
-msgstr "Tempo estimado de execução de tarefas economizado por acertos de cache. Tarefas paralelas podem se sobrepor, então este não é o tempo total de build economizado. Apenas builds com uma estimativa reportada são incluídos."
+msgstr "Tempo estimado de execução de tarefas economizado por acertos de cache. Tarefas paralelas podem se sobrepor, portanto este não é o tempo total de build economizado. Apenas builds com estimativa informada são incluídos."
 
 #: lib/tuist_web/components/build_health.ex:133
 #, elixir-autogen, elixir-format
 msgid "No task time estimates reported for this period."
-msgstr "Nenhuma estimativa de tempo de tarefa reportada para este período."
+msgstr "Nenhuma estimativa de tempo de tarefa informada para este período."
 
 #: lib/tuist_web/components/build_health.ex:31
 #: lib/tuist_web/components/build_health.ex:112
@@ -1549,7 +1549,7 @@ msgstr "Tempo cumulativo de tarefa economizado"
 #: lib/tuist_web/live/gradle_build_live.html.heex:192
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved."
-msgstr "Tempo estimado de execução de tarefas economizado por acertos de cache. Tarefas paralelas podem se sobrepor, então este não é o tempo total de build economizado."
+msgstr "Tempo estimado de execução de tarefas economizado por acertos de cache. Tarefas paralelas podem se sobrepor, portanto este não é o tempo total de build economizado."
 
 #: lib/tuist_web/components/build_health.ex:66
 #, elixir-autogen, elixir-format
@@ -1559,7 +1559,7 @@ msgstr "Nenhuma comparação disponível"
 #: lib/tuist_web/live/gradle_build_runs_live.ex:241
 #, elixir-autogen, elixir-format
 msgid "Reported name"
-msgstr "Nome reportado"
+msgstr "Nome informado"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:213
 #, elixir-autogen, elixir-format

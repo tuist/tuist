@@ -1,8 +1,8 @@
 ---
 {
-  "title": "გენერირებული Xcode პროექტი",
+  "title": "Xcode-ის გენერირებული პროექტი",
   "titleTemplate": ":title · ბილდის ანალიტიკა · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "აკონტროლეთ ბილდის ანალიტიკა Tuist-ით გენერირებული Xcode პროექტისთვის Tuist დაშბორდზე."
+  "description": "Tuist-ის დაფაზე თვალყური ადევნეთ Tuist-ით გენერირებული Xcode-ის პროექტის ბილდის ანალიტიკას."
 }
 ---
 # გენერირებული Xcode პროექტი {#generated-xcode-project-build-insights}
@@ -10,9 +10,9 @@
 > [!NOTE]
 > ავტომატურად გენერირებული სქემები ავტომატურად შეიცავენ `tuist inspect build` post-action-ს.
 >
-> თუ არ გსურთ ბილდის ინსაიტების თრეკინგი გენერირებულ სქემებში, გათიშეთ ის [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist)-ის გამოყენებით.
+> თუ არ გსურთ ბილდის ინსაიტების თვალყურის დევნა გენერირებულ სქემებში, გათიშეთ ის [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist)-ის გამოყენებით.
 
-თუ იყენებთ გენერირებულ პროექტებს მორგებული სქემებით, post-action თავად უნდა დაამატოთ. [Mise](https://mise.jdx.dev/)-ისთვის:
+თუ იყენებთ გენერირებულ პროექტებს მორგებული სქემებით, post-action ხელით უნდა დაამატოთ. [Mise](https://mise.jdx.dev/)-ისთვის:
 
 ```swift
 let project = Project(
@@ -43,7 +43,7 @@ let project = Project(
 )
 ```
 
-თუ არ იყენებთ Mise-ს, უნდა დარწმუნდეთ, რომ `tuist` ხელმისაწვდომია სქემის გარემოში, რადგან Xcode-ის post-actions არ იღებენ თქვენი shell-ის `PATH`-ს. [Homebrew](https://brew.sh/)-ის ინსტალაციებისთვის:
+თუ არ იყენებთ Mise-ს, უნდა დარწმუნდეთ, რომ `tuist` ხელმისაწვდომია სქემის გარემოში, რადგან Xcode-ის post-actions არ იღებენ თქვენი shell-ის `PATH`-ს მემკვიდრეობით. [Homebrew](https://brew.sh/)-ის ინსტალაციებისთვის:
 
 ```swift
 buildAction: .buildAction(

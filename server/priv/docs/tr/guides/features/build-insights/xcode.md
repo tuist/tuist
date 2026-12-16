@@ -1,17 +1,17 @@
 ---
 {
-  "title": "Xcode Derleme İçgörüleri",
-  "titleTemplate": ":title · Derleme İçgörüleri · Özellikler · Kılavuzlar · Tuist",
-  "description": "Yerel ve CI derleme performansını izlemek için Tuist panosunda Xcode derleme analizlerini takip edin."
+  "title": "Xcode Derleme Analizleri",
+  "titleTemplate": ":title · Derleme Analizleri · Özellikler · Kılavuzlar · Tuist",
+  "description": "Yerel ve CI derleme performansını izlemek için Xcode derleme analizlerini Tuist kontrol panelinde takip edin."
 }
 ---
 # Xcode derleme içgörüleri {#xcode-build-insights}
 
-Büyük projeler üzerinde çalışırken aynı kodu tekrar tekrar derlemek gerekmemelidir. Tuist Build Insights, yerel ve CI derleme süreleri darboğaz haline gelmeden önce eğilimleri belirlemenizi sağlayan derleme analitiğini izlemenize olanak tanır.
+Büyük projelerde çalışmak, aynı kodun defalarca yeniden derlenmesini gerektirmemelidir. Tuist Build Insights, yerel ve CI derleme süreleri darboğaza dönüşmeden önce eğilimleri belirlemenizi sağlayan derleme analizlerini takip etmenize olanak tanır.
 
-Derleme içgörüleri, genellikle şemanızın post-action adımına eklenen `tuist inspect build` komutu tarafından sağlanır.
+Derleme içgörülerinin kaynağı `tuist inspect build` komutudur; bu komut genellikle şemanızın post-action adımına eklenir.
 
-Yerel derleme sürelerini izlemeye başlamak için, şemanızın post-action adımına `tuist inspect build` komutunu ekleyerek bu komuttan yararlanabilirsiniz:
+Yerel derleme sürelerini izlemeye başlamak için `tuist inspect build` komutunu şemanızın post-action adımına ekleyerek kullanabilirsiniz:
 
 ![Derlemeleri incelemek için post-action](/images/guides/features/build-insights/inspect-build-scheme-post-action.png)
 
@@ -41,7 +41,7 @@ $HOME/.local/bin/mise x -C $SRCROOT -- tuist inspect build
 > [!TIP]
 > **Mise yol çözümlemesi**
 >
-> Ortamınızın `PATH` değeri şema post-action tarafından devralınmaz, bu nedenle Mise'nin mutlak yolunu kullanın. Bu, Mise'yi nasıl yüklediğinize bağlıdır. Derleme ayarları bir hedeften devralınmalıdır, böylece `mise` `$SRCROOT` konumundan çalışabilir.
+> Ortamınızın `PATH` değeri şema post-action tarafından devralınmaz, bu nedenle Mise'in mutlak yolunu kullanın. Bu, Mise'i nasıl yüklediğinize bağlıdır. Derleme ayarları bir hedeften devralınmalıdır, böylece `mise` `$SRCROOT` üzerinden çalışabilir.
 
 [Homebrew](https://brew.sh/) için, Homebrew yollarını post-action ortamına ekleyin:
 

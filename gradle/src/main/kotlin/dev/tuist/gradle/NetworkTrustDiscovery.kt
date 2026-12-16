@@ -14,6 +14,18 @@ internal object NetworkTrustDiscovery {
             !host.endsWith(".tuist.dev") && !host.endsWith(".tuist.io")
     }
 
+    /**
+     * Whether [url] is an HTTPS URL of a host Tuist operates. A URL that does not parse, names a
+     * user, or uses another scheme is not Tuist's. This trusts every `*.tuist.dev` and `*.tuist.io`
+     * host, so none of them may serve content an account controls.
+     */
+    fun isTuistHosted(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val host = uri.host?.trimEnd('.')?.lowercase(Locale.ROOT) ?: return false
+        return uri.scheme?.lowercase(Locale.ROOT) == "https" && uri.userInfo == null &&
+            (host in setOf("tuist.dev", "tuist.io") || host.endsWith(".tuist.dev") || host.endsWith(".tuist.io"))
+    }
+
     fun available(uri: URI, capability: String, httpClients: TuistHttpClients): Boolean {
         if (!isSelfHosted(uri)) return false
         return get(uri.resolve("/.well-known/tuist.json"), httpClients) { body ->

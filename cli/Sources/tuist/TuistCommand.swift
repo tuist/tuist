@@ -12,6 +12,7 @@ import TuistBundleCommand
 import TuistCacheCommand
 import TuistCargoCommand
 import TuistConfigLoader
+import TuistCoverageCommand
 import TuistEnvironment
 import TuistGenerateCommand
 import TuistInitCommand
@@ -24,10 +25,16 @@ import TuistRegistryCommand
 import TuistRunCommand
 import TuistRunnerCommand
 import TuistSandboxCommand
+import TuistServer
 import TuistShareCommand
+import TuistSnapshotsCommand
 import TuistSupport
 import TuistTestCommand
 import TuistVersionCommand
+
+#if !os(macOS)
+    import TuistDumpCommand
+#endif
 
 #if os(macOS)
     import TuistCore
@@ -35,10 +42,9 @@ import TuistVersionCommand
     import TuistHTTP
     import TuistKit
     import TuistLoader
-    import TuistServer
 #endif
 
-public struct TuistCommand: AsyncParsableCommand {
+public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this type_body_length
     public init() {}
 
     public static var configuration: CommandConfiguration {
@@ -66,6 +72,7 @@ public struct TuistCommand: AsyncParsableCommand {
                         CacheStartCommand.self,
                         SampleHostMetricsCommand.self,
                         CleanCommand.self,
+                        DependenciesCommand.self,
                         DumpCommand.self,
                         EditCommand.self,
                         GenerateCommand.self,
@@ -77,13 +84,16 @@ public struct TuistCommand: AsyncParsableCommand {
                         RunCommand.self,
                         RunnerCommand.self,
                         SandboxCommand.self,
+                        SimulatorCommand.self,
                         ScaffoldCommand.self,
                         SetupCommand.self,
+                        SnapshotsCommand.self,
                         TeardownCommand.self,
                         TestCommand.self,
                         InspectCommand.self,
                         CoverageCommand.self,
                         XcodeBuildCommand.self,
+                        RemoteGradleCommand.self,
                     ]
                 ),
                 CommandGroup(
@@ -110,12 +120,19 @@ public struct TuistCommand: AsyncParsableCommand {
                     CargoCommand.self,
                     BuildCommand.self,
                     CacheCommand.self,
+                    DependenciesCommand.self,
+                    DumpCommand.self,
                     GenerateCommand.self,
                     RunCommand.self,
                     RunnerCommand.self,
                     SandboxCommand.self,
+                    SimulatorCommand.self,
+                    SnapshotsCommand.self,
                     TestCommand.self,
                     InspectCommand.self,
+                    CoverageCommand.self,
+                    RemoteXcodeBuildCommand.self,
+                    RemoteGradleCommand.self,
                 ]
             ))
             groups.append(CommandGroup(
@@ -158,7 +175,13 @@ public struct TuistCommand: AsyncParsableCommand {
         _ arguments: [String]? = nil,
         parseAsRoot: ((_ arguments: [String]?) throws -> ParsableCommand) = Self.parseAsRoot
     ) async throws {
-        if let cargoArguments = CargoCommand.delegatedArguments(in: arguments ?? Array(Environment.current.arguments)) {
+        var arguments = arguments ?? Array(Environment.current.arguments)
+        if let coverageComplete = CargoCommand.coverageCompleteArguments(
+            in: arguments, environment: Environment.current.variables
+        ) {
+            arguments = coverageComplete
+        }
+        if let cargoArguments = CargoCommand.delegatedArguments(in: arguments) {
             // Cargo owns its flags and exit status. Compiler hooks must never enter CLI analytics/authentication.
             do {
                 let command = try CargoCommand.parse(cargoArguments)
@@ -169,6 +192,16 @@ public struct TuistCommand: AsyncParsableCommand {
         let processedArguments = Array(processArguments(arguments)?.dropFirst() ?? [])
 
         #if os(macOS)
+            // `xcodebuild --remote` builds on Tuist's runners, so none of the local xcodebuild setup applies. On Linux
+            // `xcodebuild` is always the remote command.
+            if let remoteArguments = RemoteXcodeBuildCommand.delegatedArguments(in: processedArguments) {
+                do {
+                    let command = try RemoteXcodeBuildCommand.parse(remoteArguments)
+                    try await command.run()
+                } catch { RemoteXcodeBuildCommand.exit(withError: error) }
+                return
+            }
+
             try await CacheDirectoriesProvider.bootstrap()
 
             let executeCommand: () async throws -> Void
@@ -179,7 +212,16 @@ public struct TuistCommand: AsyncParsableCommand {
                 if processedArguments.first == ScaffoldCommand.configuration.commandName {
                     try await ScaffoldCommand.preprocess(processedArguments)
                 }
-                let command = try parseAsRoot(processedArguments)
+                let command: ParsableCommand
+                do {
+                    command = try parseAsRoot(processedArguments)
+                } catch {
+                    parsingError = error
+                    throw error
+                }
+                if let versionCommand = command as? VersionCommand {
+                    return try versionCommand.run()
+                }
                 let path = try await CommandArguments.path(in: processedArguments, command: command)
                 let config = try await ConfigLoader().loadConfig(path: path)
                 let serverURL = try ServerEnvironmentService().url(configServerURL: config.url)
@@ -200,17 +242,24 @@ public struct TuistCommand: AsyncParsableCommand {
                         && processedArguments.prefix(2) != ["bazel", "credential-helper"]
                         && processedArguments.first != "analytics-upload"
                     let optionalAuthentication = config.project.optionalAuthentication
+                    let compilationCacheVariables = XcodeBuildEnvironment.compilationCacheVariables(
+                        fullHandle: config.fullHandle,
+                        upload: config.xcodeCache.upload,
+                        environment: Environment.current.variables
+                    )
                     let runTrackableCommand = {
                         try await withHARRecorder(
                             networkFilePath: networkFilePath,
                             shouldRecordHAR: shouldRecordHAR
                         ) {
-                            try await trackableCommand.run(
-                                fullHandle: config.fullHandle,
-                                serverURL: serverURL,
-                                shouldTrackAnalytics: shouldTrackAnalytics,
-                                optionalAuthentication: optionalAuthentication
-                            )
+                            try await XcodeBuildEnvironment.$additionalVariables.withValue(compilationCacheVariables) {
+                                try await trackableCommand.run(
+                                    fullHandle: config.fullHandle,
+                                    serverURL: serverURL,
+                                    shouldTrackAnalytics: shouldTrackAnalytics,
+                                    optionalAuthentication: optionalAuthentication
+                                )
+                            }
                         }
                     }
                     if let nooraReadyCommand = command as? NooraReadyCommand {
@@ -225,13 +274,18 @@ public struct TuistCommand: AsyncParsableCommand {
                     }
                 }
             } catch {
-                parsingError = error
-                executeCommand = {
-                    try await withHARRecorder(
-                        networkFilePath: networkFilePath,
-                        shouldRecordHAR: true
-                    ) {
-                        try await executeTask(with: processedArguments)
+                if parsingError != nil {
+                    executeCommand = {
+                        try await withHARRecorder(
+                            networkFilePath: networkFilePath,
+                            shouldRecordHAR: true
+                        ) {
+                            try await executeTask(with: processedArguments)
+                        }
+                    }
+                } else {
+                    executeCommand = {
+                        throw error
                     }
                 }
             }
@@ -249,39 +303,37 @@ public struct TuistCommand: AsyncParsableCommand {
                     }
                 }
             } catch {
+                let effectiveError: Error
+                let isParsingError: Bool
+                if let parsingError, error is TuistServiceError {
+                    effectiveError = parsingError
+                    isParsingError = true
+                } else {
+                    effectiveError = error
+                    isParsingError = false
+                }
                 try await withLoggerForNoora(logFilePath: logFilePath) {
                     await Noora.$current.withValue(initNoora()) {
                         await onError(
-                            parsingError ?? error, isParsingError: parsingError != nil, logFilePath: logFilePath
+                            effectiveError,
+                            isParsingError: isParsingError,
+                            processedArguments: processedArguments,
+                            logFilePath: logFilePath
                         )
                     }
                 }
             }
         #else
-            try await withLoggerForNoora(logFilePath: logFilePath) {
-                do {
-                    let command = try parseAsRoot(processedArguments)
-                    let jsonThroughNoora = (command as? NooraReadyCommand)?.jsonThroughNoora ?? false
-                    try await Noora.$current.withValue(initNoora(jsonThroughNoora: jsonThroughNoora)) {
-                        if var asyncCommand = command as? AsyncParsableCommand {
-                            try await asyncCommand.run()
-                        } else {
-                            var mutableCommand = command
-                            try mutableCommand.run()
-                        }
-                        outputCompletion(
-                            logFilePath: logFilePath,
-                            shouldOutputLogFilePath: false
-                        )
-                    }
-                } catch {
-                    await onError(error, isParsingError: false, logFilePath: logFilePath)
-                }
-            }
+            try await executeOnLinux(processedArguments, logFilePath: logFilePath)
         #endif
     }
 
-    private static func onError(_ error: Error, isParsingError: Bool, logFilePath: AbsolutePath) async {
+    private static func onError(
+        _ error: Error,
+        isParsingError: Bool,
+        processedArguments: [String],
+        logFilePath: AbsolutePath
+    ) async {
         var errorAlertMessage: TerminalText?
         var errorAlertNextSteps: [TerminalText] = [
             "If the error is actionable, address it",
@@ -290,7 +342,23 @@ public struct TuistCommand: AsyncParsableCommand {
         ]
         let exitCode = exitCode(for: error).rawValue
 
-        if error.localizedDescription.contains("ArgumentParser") {
+        if isParsingError,
+           exitCode != 0,
+           let unknownSubcommand = SubcommandMatcher.match(
+               arguments: processedArguments,
+               root: subcommandTree(for: Self.self)
+           )
+        {
+            FileHandle.standardError.write(Data("\(unknownSubcommand.formattedMessage)\n".utf8))
+            let validationExitCode = ExitCode.validationFailure.rawValue
+            await prepareForExit(exitCode: validationExitCode, error: error)
+            _exit(validationExitCode)
+        }
+
+        let isArgumentParserError = error.localizedDescription.contains("ArgumentParser")
+            || (isParsingError
+                && (error is CleanExit || error is ValidationError || exitCode == ExitCode.validationFailure.rawValue))
+        if isArgumentParserError {
             await prepareForExit(exitCode: exitCode, error: error)
             exit(withError: error)
         }
@@ -301,15 +369,21 @@ public struct TuistCommand: AsyncParsableCommand {
         }
 
         var errorHandled = false
+        var shouldOutputLogFilePath = true
 
-        #if os(macOS)
-            if let clientError = error as? ClientError,
-               let underlyingAuthError = clientError.underlyingError as? ClientAuthenticationError
-            {
-                errorAlertMessage = "\(underlyingAuthError.errorDescription ?? "Unknown error")"
-                errorHandled = true
+        // The OpenAPI runtime wraps errors thrown by middlewares, such as missing or rejected credentials, in a
+        // ClientError whose description names the operation and middleware. Show the error it wraps instead.
+        if let clientError = error as? ClientError,
+           let underlyingError = clientError.underlyingError as? LocalizedError,
+           let description = underlyingError.errorDescription
+        {
+            errorAlertMessage = "\(description)"
+            if let credentialNextSteps = credentialNextSteps(for: underlyingError) {
+                errorAlertNextSteps = credentialNextSteps
+                shouldOutputLogFilePath = false
             }
-        #endif
+            errorHandled = true
+        }
 
         if !errorHandled, let fatalError = error as? FatalError {
             let isSilent = fatalError.type == .abortSilent || fatalError.type == .bugSilent
@@ -338,12 +412,22 @@ public struct TuistCommand: AsyncParsableCommand {
 
         outputCompletion(
             logFilePath: logFilePath,
-            shouldOutputLogFilePath: true,
+            shouldOutputLogFilePath: shouldOutputLogFilePath,
             errorAlertMessage: errorAlertMessage,
             errorAlertNextSteps: errorAlertNextSteps
         )
         await prepareForExit(exitCode: exitCode, error: error)
         _exit(exitCode)
+    }
+
+    private static func credentialNextSteps(for error: Error) -> [TerminalText]? {
+        if error as? ServerReportPublishingError == .invalidCredentials { return [] }
+        #if os(macOS)
+            if error is ClientAuthenticationError {
+                return ["Run \(.command("tuist auth login")) to sign in"]
+            }
+        #endif
+        return nil
     }
 
     private static func prepareForExit(exitCode: Int32, error: Error) async {
@@ -420,8 +504,90 @@ public struct TuistCommand: AsyncParsableCommand {
         }
     #endif
 
+    private static func subcommandTree(for command: ParsableCommand.Type) -> SubcommandNode {
+        let config = command.configuration
+        let directSubcommands = config.groupedSubcommands.flatMap(\.subcommands) + config.subcommands
+        var seen = Set<String>()
+        var children: [SubcommandNode] = []
+        for subcommand in directSubcommands {
+            let name = subcommand._commandName
+            if seen.insert(name).inserted {
+                children.append(subcommandTree(for: subcommand))
+            }
+        }
+        let acceptsPositionalArguments: Bool
+        #if os(macOS)
+            acceptsPositionalArguments = command == ScaffoldCommand.self
+        #else
+            acceptsPositionalArguments = false
+        #endif
+        return SubcommandNode(
+            name: command._commandName,
+            isDisplayed: config.shouldDisplay,
+            hasDefaultSubcommand: config.defaultSubcommand != nil,
+            acceptsPositionalArguments: acceptsPositionalArguments,
+            subcommands: children
+        )
+    }
+
     public static func processArguments(_ arguments: [String]? = nil) -> [String]? {
         let arguments = arguments ?? Array(Environment.current.arguments)
         return CommandLineArguments.removingGlobalFlags(arguments)
     }
 }
+
+#if !os(macOS)
+    extension TuistCommand {
+        fileprivate static func executeOnLinux(_ processedArguments: [String], logFilePath: AbsolutePath) async throws {
+            var isParsingError = false
+            do {
+                let command: ParsableCommand
+                do {
+                    command = try parseAsRoot(processedArguments)
+                } catch {
+                    isParsingError = true
+                    throw error
+                }
+                let nooraReadyCommand = command as? NooraReadyCommand
+                let jsonThroughNoora = nooraReadyCommand?.jsonThroughNoora ?? false
+                let runCommand = {
+                    try await Noora.$current.withValue(initNoora(jsonThroughNoora: jsonThroughNoora)) {
+                        if var asyncCommand = command as? AsyncParsableCommand {
+                            try await asyncCommand.run()
+                        } else {
+                            var mutableCommand = command
+                            try mutableCommand.run()
+                        }
+                    }
+                }
+                // As on macOS, only Noora-ready commands get the Noora logger, which prints to the
+                // terminal only with --verbose. Other commands print their results through
+                // Logger.current, so they keep the default logger.
+                if nooraReadyCommand != nil {
+                    try await withLoggerForNoora(logFilePath: logFilePath, runCommand)
+                } else {
+                    try await runCommand()
+                }
+                try await withLoggerForNoora(logFilePath: logFilePath) {
+                    Noora.$current.withValue(initNoora()) {
+                        outputCompletion(
+                            logFilePath: logFilePath,
+                            shouldOutputLogFilePath: false
+                        )
+                    }
+                }
+            } catch {
+                try await withLoggerForNoora(logFilePath: logFilePath) {
+                    await Noora.$current.withValue(initNoora()) {
+                        await onError(
+                            error,
+                            isParsingError: isParsingError,
+                            processedArguments: processedArguments,
+                            logFilePath: logFilePath
+                        )
+                    }
+                }
+            }
+        }
+    }
+#endif

@@ -51,6 +51,7 @@ defmodule Tuist.MCP.ServerTest do
       refute "clear_runner_volume" in tool_names
       assert "list_sandboxes" in tool_names
       assert "get_sandbox_analytics" in tool_names
+      assert "get_sandbox_usage" in tool_names
       assert "delete_sandbox" in tool_names
       assert "list_webhook_endpoints" in tool_names
       assert "get_webhook_endpoint" in tool_names
@@ -64,6 +65,9 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_gradle_build_step" in tool_names
       assert "list_bazel_build_steps" in tool_names
       assert "get_bazel_build_step" in tool_names
+      assert "list_bazel_remote_actions" in tool_names
+      assert "get_bazel_remote_action" in tool_names
+      assert "get_bazel_remote_action_log" in tool_names
       assert "list_xcode_build_steps" in tool_names
       assert "get_xcode_build_step" in tool_names
       assert "get_build_trace" in tool_names
@@ -76,12 +80,15 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_bazel_invocation_log" in tool_names
       assert "list_bazel_cache_events" in tool_names
       assert "get_bazel_cache_event" in tool_names
+      assert "record_build_release" in tool_names
+      assert "list_build_releases" in tool_names
       assert "list_cargo_builds" in tool_names
       assert "get_cargo_build" in tool_names
       assert "list_mix_builds" in tool_names
       assert "get_mix_build" in tool_names
       assert "list_once_runs" in tool_names
       assert "get_once_run" in tool_names
+      assert "list_dependencies" in tool_names
       assert "list_test_runs" in tool_names
       assert "list_test_module_runs" in tool_names
       assert "list_test_suite_runs" in tool_names
@@ -95,8 +102,13 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_coverage_file" in tool_names
       assert "query_pulse" in tool_names
       assert "get_pulse_analytics" in tool_names
-      assert "get_pulse_error_issue" in tool_names
-      assert "get_pulse_error_event" in tool_names
+
+      for name <-
+            ~w(get_pulse_error_issue query_pulse_metrics list_pulse_labels search_pulse_logs search_pulse_traces get_pulse_trace) do
+        assert name in tool_names
+      end
+
+      refute "get_pulse_error_event" in tool_names
       assert "list_bundles" in tool_names
       assert "get_bundle" in tool_names
       assert "get_bundle_artifact_tree" in tool_names
@@ -104,6 +116,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_generation" in tool_names
       assert "list_cache_runs" in tool_names
       assert "get_cache_run" in tool_names
+      assert "get_run" in tool_names
       assert "list_automation_alerts" in tool_names
       assert "get_automation_alert" in tool_names
       assert "list_automation_alert_revisions" in tool_names
@@ -112,13 +125,14 @@ defmodule Tuist.MCP.ServerTest do
       assert "list_test_case_run_attachments" in tool_names
       assert "list_projects" in tool_names
       assert "get_project" in tool_names
+      assert "update_project" in tool_names
       assert "connect_project_repository" in tool_names
       assert "disconnect_project_repository" in tool_names
       assert "list_project_tokens" in tool_names
       assert "list_previews" in tool_names
       assert "get_preview" in tool_names
       assert "get_latest_preview" in tool_names
-      assert server.version == "1.62.0"
+      assert server.version == "1.119.0"
 
       assert server.instructions =~
                "This server uses OAuth 2.0 with dynamic client registration; the client completes the standard browser authorization flow."
@@ -341,7 +355,7 @@ defmodule Tuist.MCP.ServerTest do
                title: "Invite Organization Member",
                readOnlyHint: false,
                openWorldHint: true,
-               destructiveHint: false
+               destructiveHint: true
              }
 
       assert CancelOrganizationInvitation.annotations() == %{

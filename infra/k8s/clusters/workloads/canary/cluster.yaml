@@ -18,7 +18,7 @@ spec:
   topology:
     classRef:
       name: tuist-hcloud
-    version: v1.36.6
+    version: v1.36.8
     controlPlane:
       replicas: 3
     variables:
@@ -55,12 +55,28 @@ spec:
       # check in `mgmt-cluster-apply.yml` fail permanently.
       - name: statefulRaidLevel
         value: 1
+      # Encryption at rest for Secrets: off -> identity-first ->
+      # secretbox-first, one completed control-plane roll per step, and the
+      # same way back. Never remove this entry; see "Encryption at rest" in
+      # infra/k8s/clusters/README.md.
+      - name: etcdEncryptionAtRest
+        value: secretbox-first
       # Insert InternalIP so the apiserver can reach kubelets on nodes with no
       # ExternalIP and an unresolvable Hostname (the Scaleway Elastic Metal kura
       # node + the macOS-PN fleet) for `kubectl logs`/`exec`. Flipping this
       # re-renders the apiserver patch and rolls this cluster's control plane.
       - name: kubeletPreferredAddressTypes
         value: ExternalIP,InternalIP,Hostname,InternalDNS,ExternalDNS
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md),
+      # only from main. Rolls the control plane when set or changed. Apply
+      # ci-deployers.yaml here first (ci-deployers-apply.yml), or OIDC jobs
+      # authenticate with no permissions.
+      - name: githubActionsOIDCAudience
+        value: tuist-k8s-canary
+      - name: githubActionsOIDCEnvironments
+        value: [server-k8s-canary]
+      - name: githubActionsOIDCRequireMain
+        value: true
     workers:
       machineDeployments:
         # ClickHouse's own pool: bare metal, tainted so nothing else lands on
@@ -102,10 +118,13 @@ spec:
             # in infra/k8s/clusters/README.md.
         - class: hcloud-worker
           name: md-0
-          # Holds the three CNPG instances (4Gi requests each) plus capacity
-          # for deploy hooks, such as the 512Mi ClickHouse schema-clone hook,
-          # and rolling-update surge pods.
-          replicas: 4
+          # Holds the three CNPG instances (4Gi requests each), Pulse's
+          # cluster topology (one etcd, Kafka, metasrv and datanode replica
+          # per node), plus capacity for deploy hooks, such as the 512Mi
+          # ClickHouse schema-clone hook, and rolling-update surge pods. Six,
+          # because three nodes already hold a CNPG instance and Pulse must stay
+          # schedulable after losing any one node.
+          replicas: 6
           failureDomain: fsn1
           rollout:
             strategy:

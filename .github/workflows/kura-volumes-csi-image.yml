@@ -136,7 +136,7 @@ jobs:
 
   borrowed-build:
     if: inputs.latency_only != true && inputs.metadata_only != true && github.repository == 'tuist/tuist' && inputs.fixture_images_only != true && github.event_name == 'workflow_dispatch' && inputs.borrowed_only == true
-    runs-on: ubuntu-24.04
+    runs-on: tuist-linux-large
     timeout-minutes: 60
     permissions:
       contents: read
@@ -435,7 +435,7 @@ jobs:
           tags: kura-borrowed-csi:fixture-${{ github.sha }}
           outputs: type=docker,dest=/tmp/kura-borrowed-csi.tar
           build-args: |
-            GO_VERSION=1.26.10
+            GO_VERSION=1.26.12
             VERSION=borrowed-fixture-${{ github.sha }}
             GO_TAGS=kuraborrowed
       - uses: actions/upload-artifact@v4

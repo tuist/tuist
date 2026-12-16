@@ -27,6 +27,8 @@ defmodule Tuist.Accounts.UserToken do
     field :auth_provider, :string
     field :auth_provider_organization_id, :string
     field :mfa_verified_at, :utc_datetime
+    # See `Tuist.Accounts.UserMFA.reauthenticate/3`.
+    field :reauthenticated_at, :utc_datetime
     belongs_to :auth_organization, Tuist.Accounts.Organization
     belongs_to :user, Tuist.Accounts.User
 
@@ -91,6 +93,21 @@ defmodule Tuist.Accounts.UserToken do
   end
 
   def satisfies_sso?(_, _), do: false
+
+  @doc """
+  Whether the browser `session` meets an organization's two-factor
+  requirement (`Tuist.Accounts.Organization.mfa_required?/2`). A session
+  passed a second factor when it was signed in with a passkey or completed
+  an authenticator-app or passkey challenge. A sign-in through the provider
+  of an organization that enforces single sign-on also counts for that
+  organization: its identity provider, not Tuist, owns the second factor.
+  """
+  def satisfies_mfa?(%UserToken{mfa_verified_at: %DateTime{}}, _organization), do: true
+
+  def satisfies_mfa?(%UserToken{} = session, organization),
+    do: organization.sso_enforced and satisfies_sso?(session, organization)
+
+  def satisfies_mfa?(_, _), do: false
 
   @doc """
   The single sign-on `proof` (a session, or a device code its session

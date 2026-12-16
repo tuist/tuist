@@ -42,6 +42,9 @@ defmodule TuistTestSupport.Cases.DataCase do
   """
   def setup_sandbox(tags) do
     Mimic.stub(Tuist.Tasks, :run_async, fn fun -> fun.() end)
+    # Object storage has no bucket in tests; code that stages objects and
+    # reads them back (`Tuist.GitHistory.FileChanges`) gets one in memory.
+    TuistTestSupport.ObjectStorage.stub()
 
     shared? = not tags[:async]
     repo_pid = Sandbox.start_owner!(Tuist.Repo, shared: shared?)

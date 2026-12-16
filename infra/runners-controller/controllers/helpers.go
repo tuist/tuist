@@ -1,9 +1,13 @@
 package controllers
 
 import (
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+
+	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 )
 
 const (
@@ -14,7 +18,116 @@ const (
 	nodeFilteredPIDPressure    = "pid_pressure"
 	nodeFilteredPrewarming     = "prewarming"
 	nodeFilteredPowerBudget    = "power_budget"
+	nodeFilteredTainted        = "tainted"
+	nodeFilteredDiskGuard      = "disk_guard"
 )
+
+// diskGuardTaintKey is the taint the runner-cache-volumes agent holds a Linux
+// runner host under while its /data runs low, before the kubelet's eviction
+// threshold. Runner Pods do not tolerate it, so the host is no capacity, its
+// idle runners are retired like a power-held host's, and its sandbox
+// allocation asks the server to reclaim it, which archives its paused
+// sandboxes while sandboxd still runs.
+//
+// CONTRACT: must match the cache-volumes agent's `diskGuardTaintKey`.
+const diskGuardTaintKey = "tuist.dev/disk-guard"
+
+// hasDiskGuardTaint reports whether the node is held for low disk.
+func hasDiskGuardTaint(node *corev1.Node) bool {
+	for _, taint := range node.Spec.Taints {
+		if taint.Key == diskGuardTaintKey {
+			return true
+		}
+	}
+	return false
+}
+
+// runnerToleratedTaintKeys are the NoSchedule taints every runner Pod
+// tolerates (podtemplate's nodePlacement): the fleets' own marker taints.
+// The reservation and floor keys are tolerated only by their own pool and
+// are handled by isReserved and sandboxFloorHosts; the kubelet's
+// node.kubernetes.io/ taints mirror the conditions and the cordon
+// nodeFilterReason already reads.
+var runnerToleratedTaintKeys = map[string]bool{
+	"tuist.dev/runner-tier":         true,
+	"tuist.dev/macos":               true,
+	podtemplate.ReservationTaintKey: true,
+	podtemplate.FloorTaintKey:       true,
+}
+
+// isLargeShapeHost reports whether the node is kept for pools with
+// spec.largeShapeHosts (podtemplate.LargeShapeHostLabel).
+func isLargeShapeHost(node *corev1.Node) bool {
+	return node.Labels[podtemplate.LargeShapeHostLabel] == "true"
+}
+
+// isRemoteExecutionHost reports whether the node runs a remote execution
+// worker (podtemplate.RemoteExecutionHostLabel).
+func isRemoteExecutionHost(node *corev1.Node) bool {
+	return node.Labels[podtemplate.RemoteExecutionHostLabel] == "true"
+}
+
+// poolMayUseNode reports whether the pool's Pods can schedule on the node as
+// far as the host-group labels go: only pools with spec.largeShapeHosts may
+// use a large-shape host, apart from one lent to a borrowing pool
+// (lentToPool), and those pools never use a remote execution host.
+func poolMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
+	if pool.Spec.OS != "linux" {
+		return true
+	}
+	if pool.Spec.LargeShapeHosts {
+		return !isRemoteExecutionHost(node)
+	}
+	return !isLargeShapeHost(node) || lentToPool(pool, node)
+}
+
+// lentToPool reports whether a large-shape host is lent to the pool
+// (spec.borrowLargeShapeHosts, podtemplate.LargeShapeLentLabel).
+func lentToPool(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
+	return pool.Spec.BorrowLargeShapeHosts && node.Labels[podtemplate.LargeShapeLentLabel] == podtemplate.ReservationValue(pool.Name)
+}
+
+// warmMayUseNode narrows poolMayUseNode for a large-shape pool's warm
+// capacity, its protected floor and the warm spares no queued job waits for:
+// while the fleet has large-shape hosts, they hold only those. A floor seat
+// that spilled onto a shared host kept its small runners and new sandboxes
+// off it: from 10:34 to 15:00 on 2026-12-11 the 16 vCPU floors held about
+// 2.3 shared hosts on average while their pools ran no jobs, and 4vcpu-16gb
+// and 8vcpu-32gb waited 153 and 232 s at p90. Queued jobs still reserve any
+// host poolMayUseNode allows.
+func warmMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node, group bool) bool {
+	if !poolMayUseNode(pool, node) {
+		return false
+	}
+	return !pool.Spec.LargeShapeHosts || !group || isLargeShapeHost(node)
+}
+
+// hasLargeShapeHost reports whether any of the nodes is a large-shape host.
+func hasLargeShapeHost(nodes []corev1.Node) bool {
+	for i := range nodes {
+		if isLargeShapeHost(&nodes[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasUntoleratedTaint reports a NoSchedule or NoExecute taint no runner Pod
+// tolerates, such as an operator's `tuist.dev/disk-hold`. Such a host seats
+// no runner, so it is no capacity and no reservation candidate: on
+// 2026-11-30 the fleet's one reservation sat on disk-held p9nkr three times
+// (12:50-14:00) until each timed out, and 16 vCPU jobs waited up to 984 s
+// on a fleet with room for them elsewhere.
+func hasUntoleratedTaint(node *corev1.Node) bool {
+	for _, taint := range node.Spec.Taints {
+		if taint.Effect == corev1.TaintEffectPreferNoSchedule || runnerToleratedTaintKeys[taint.Key] ||
+			strings.HasPrefix(taint.Key, "node.kubernetes.io/") {
+			continue
+		}
+		return true
+	}
+	return false
+}
 
 // powerBudgetTaintKey is the taint cluster-api-provider-tuist's RackSite
 // controller holds a rack Mac mini under while its power chain, or its whole
@@ -52,6 +165,8 @@ var nodeFilterReasons = []string{
 	nodeFilteredPIDPressure,
 	nodeFilteredPrewarming,
 	nodeFilteredPowerBudget,
+	nodeFilteredTainted,
+	nodeFilteredDiskGuard,
 }
 
 // corev1LocalRef is the obvious shorthand. We refer to the pool by
@@ -76,6 +191,12 @@ func nodeFilterReason(node *corev1.Node) string {
 	}
 	if hasPowerBudgetTaint(node) {
 		return nodeFilteredPowerBudget
+	}
+	if hasDiskGuardTaint(node) {
+		return nodeFilteredDiskGuard
+	}
+	if hasUntoleratedTaint(node) {
+		return nodeFilteredTainted
 	}
 
 	ready := false

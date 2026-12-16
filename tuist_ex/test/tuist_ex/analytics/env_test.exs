@@ -112,39 +112,32 @@ defmodule TuistEx.Analytics.EnvTest do
     assert Env.git_branch(environment) == "main"
     assert Env.git_commit_sha(environment) == "deadbeef"
     assert Env.git_remote_url_origin(environment) == "git@github.com:tuist/tuist.git"
+
+    assert Env.git_branch(
+             &%{
+               "TUIST_GIT_BRANCH" => "main",
+               "GIT_BRANCH" => "origin/main",
+               "CI_COMMIT_REF_NAME" => "v1.0.0"
+             }[&1]
+           ) == "main"
   end
 
-  test "reports a pull request's head rather than the merge commit its merge ref checks out" do
-    git = fn second_parent ->
-      fn
-        "rev-parse", ["HEAD^2"] -> second_parent
-        "rev-parse", ["HEAD"] -> "merge-commit"
-      end
+  test "reports the merge commit a pull request's merge ref checks out, which the run measured" do
+    git = fn
+      "rev-parse", ["HEAD"] -> "merge-commit"
     end
 
-    pull_request = &%{"GITHUB_REF" => "refs/pull/7/merge"}[&1]
+    assert Env.git_commit_sha(&%{"GITHUB_REF" => "refs/pull/7/merge"}[&1], git) == "merge-commit"
 
-    assert Env.git_commit_sha(pull_request, git.("pull-request-head")) == "pull-request-head"
-    # A shallow checkout lacks the merge commit's parents.
-    assert Env.git_commit_sha(pull_request, git.(nil)) == "merge-commit"
-
-    assert Env.git_commit_sha(&%{"GITHUB_REF" => "refs/heads/main"}[&1], git.("x")) ==
-             "merge-commit"
+    assert Env.git_commit_sha(
+             &%{"GITHUB_REF" => "refs/pull/7/merge", "GITHUB_SHA" => "merge-commit"}[&1],
+             git
+           ) == "merge-commit"
 
     assert Env.git_commit_sha(
              &%{"GITHUB_REF" => "refs/pull/7/merge", "GIT_COMMIT" => "deadbeef"}[&1],
-             git.("x")
+             git
            ) == "deadbeef"
-
-    github = fn sha -> &%{"GITHUB_REF" => "refs/pull/7/merge", "GITHUB_SHA" => sha}[&1] end
-
-    assert Env.git_commit_sha(github.("merge-commit"), git.("pull-request-head")) ==
-             "pull-request-head"
-
-    # A checkout of the pull request's head keeps GITHUB_REF at the merge ref;
-    # when that head is itself a merge commit, its second parent is not the
-    # pull request.
-    assert Env.git_commit_sha(github.("another-commit"), git.("main")) == "merge-commit"
   end
 
   test "takes the branch from the CI provider before git" do
@@ -168,6 +161,25 @@ defmodule TuistEx.Analytics.EnvTest do
     end
 
     assert Env.git_remote_url_origin(environment) == "https://github.com/acme/private.git"
+
+    # Also behind a git remote helper, whatever the case and however many `@` the userinfo holds.
+    assert Env.without_credentials(
+             "https::https://x-access-token:secret-token@github.com/acme/private.git"
+           ) ==
+             "https::https://github.com/acme/private.git"
+
+    assert Env.without_credentials("HTTPS::https://oauth2:p@ss@gitlab.com:8443/group/repo") ==
+             "HTTPS::https://gitlab.com:8443/group/repo"
+
+    assert Env.without_credentials("ftps::ftps://u:t@ftp.example.com/repo.git") ==
+             "ftps::ftps://ftp.example.com/repo.git"
+
+    # A helper whose userinfo names a profile rather than a secret keeps it.
+    assert Env.without_credentials("codecommit::us-east-1://profile@repo") ==
+             "codecommit::us-east-1://profile@repo"
+
+    assert Env.without_credentials("https://github.com/user@example.com/repo.git") ==
+             "https://github.com/user@example.com/repo.git"
 
     # Remotes without credentials, and the forms that are not web addresses, are left as they are.
     assert Env.without_credentials("https://github.com/acme/private.git") ==

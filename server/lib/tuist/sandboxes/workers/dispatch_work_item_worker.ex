@@ -23,10 +23,10 @@ defmodule Tuist.Sandboxes.Workers.DispatchWorkItemWorker do
     max_attempts: 3,
     unique: [keys: [:work_id], states: [:available, :scheduled, :executing], period: :infinity]
 
+  alias Tuist.Oban.Run
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Anthropic.Client
-  alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Router
 
   require Logger
@@ -50,24 +50,19 @@ defmodule Tuist.Sandboxes.Workers.DispatchWorkItemWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"agent_environment_id" => agent_environment_id, "item" => item} = args, attempt: attempt}) do
+  def perform(%Oban.Job{args: %{"agent_environment_id" => agent_environment_id, "item" => item} = args} = job) do
     with {:ok, %AgentEnvironment{enabled: true} = agent_environment} <-
            Sandboxes.get_agent_environment_by_id(agent_environment_id),
          {:ok, ciphertext} <- Base.decode64(args["secret"]),
          {:ok, secret} <- Tuist.Vault.decrypt(ciphertext) do
-      dispatch_or_wait(agent_environment, Map.put(item, "secret", secret), args["deadline_ms"], attempt)
+      dispatch_or_wait(agent_environment, Map.put(item, "secret", secret), args["deadline_ms"], Run.number(job))
     else
       _ -> :ok
     end
   end
 
-  defp dispatch_or_wait(
-         agent_environment,
-         %{"id" => work_id, "data" => %{"id" => session_id}} = item,
-         deadline_ms,
-         attempt
-       ) do
-    case Capacity.admission(Router.session_environment(agent_environment, item), session_id) do
+  defp dispatch_or_wait(agent_environment, %{"id" => work_id, "data" => %{"id" => session_id}} = item, deadline_ms, run) do
+    case Router.admission(agent_environment, item) do
       :ok ->
         _ = Router.dispatch(agent_environment, item)
         :ok
@@ -81,7 +76,7 @@ defmodule Tuist.Sandboxes.Workers.DispatchWorkItemWorker do
         ]
 
         if System.system_time(:millisecond) < deadline_ms do
-          if rem(attempt, @log_every) == 0, do: Logger.info("sandboxes: work item still waiting for a node", log)
+          if rem(run, @log_every) == 0, do: Logger.info("sandboxes: work item still waiting for a node", log)
           {:snooze, @check_seconds}
         else
           release(agent_environment, work_id, "no node had room for it before its deadline", log)

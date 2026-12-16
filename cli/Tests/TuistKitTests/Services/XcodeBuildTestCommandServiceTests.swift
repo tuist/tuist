@@ -6,10 +6,12 @@ import Path
 import Testing
 import TuistAlert
 import TuistAutomation
+import TuistConfig
 import TuistConfigLoader
 import TuistCore
 import TuistEnvironment
 import TuistEnvironmentTesting
+import TuistGit
 import TuistLoader
 import TuistRootDirectoryLocator
 import TuistServer
@@ -23,9 +25,10 @@ import XcodeGraph
 import protocol XcodeGraphMapper.XcodeGraphMapping
 import XCResultParser
 
+import TestCoverageAttribution
 @testable import TuistKit
 
-@Suite
+@Suite(.coverageAttribution)
 struct XcodeBuildTestCommandServiceTests {
     private let fileSystem = FileSystem()
     private let xcodeBuildController = MockXcodeBuildControlling()
@@ -621,9 +624,265 @@ struct XcodeBuildTestCommandServiceTests {
             )
             .called(1)
     }
+
+    /// A subject whose coverage-based test selection, over the `App` scheme of `App.xcodeproj` in
+    /// `directory` (`CoreTests` and `UITests`), skips `skippedTests`.
+    private func coverageSelectingSubject(
+        directory temporaryDirectory: AbsolutePath,
+        skippedTests: [SkippedTest]
+    ) -> (subject: XcodeBuildTestCommandService, createRunService: MockCreateTestImpactRunServicing, projectPath: AbsolutePath) {
+        Environment.mocked?.variables["TUIST_TEST_SELECTIVE_TESTING_LOCAL"] = "1"
+        let projectPath = temporaryDirectory.appending(component: "App.xcodeproj")
+        let reference = { TargetReference(projectPath: temporaryDirectory, name: $0) }
+        // `OtherTests` isn't in the scheme, so the selection doesn't ask about it.
+        let graph = Graph.test(projects: [temporaryDirectory: .test(
+            path: temporaryDirectory,
+            targets: [
+                .test(name: "App", product: .app),
+                .test(name: "CoreTests", product: .unitTests),
+                .test(name: "UITests", product: .uiTests),
+                .test(name: "OtherTests", product: .unitTests),
+            ],
+            schemes: [.test(name: "App", testAction: .test(targets: [
+                .test(target: reference("CoreTests")),
+                .test(target: reference("UITests")),
+            ]))]
+        )])
+        let xcodeGraphMapper = MockXcodeGraphMapping()
+        given(xcodeGraphMapper).map(at: .value(projectPath)).willReturn(graph)
+        let gitController = MockGitControlling()
+        given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
+        given(gitController).topLevelGitDirectory(workingDirectory: .any).willReturn(temporaryDirectory)
+        given(gitController).gitInfo(workingDirectory: .any).willReturn(.test(branch: "feature", sha: "head"))
+        given(gitController).checkedOutCommit(workingDirectory: .any)
+            .willReturn(GitCheckedOutCommit(sha: "head", parentSHAs: ["parent"]))
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
+        let gitHistoryService = MockGitHistoryServicing()
+        given(gitHistoryService)
+            .sync(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .willReturn(nil)
+        given(gitHistoryService)
+            .storeCommitFiles(
+                sha: .any, parentSHAs: .any, repositoryURL: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any
+            )
+            .willReturn(.stored)
+        let createRunService = MockCreateTestImpactRunServicing()
+        given(createRunService).createTestImpactRun(fullHandle: .any, serverURL: .any, request: .any)
+            .willReturn(.selected(TestImpactSelection(
+                runID: "run",
+                requested: 3,
+                selected: 3 - skippedTests.count,
+                skipped: skippedTests.count,
+                skippedTests: skippedTests
+            )))
+        let resolveBaselineService = MockResolveTestImpactBaselineServicing()
+        let subject = XcodeBuildTestCommandService(
+            fileSystem: fileSystem,
+            xcodeBuildController: xcodeBuildController,
+            configLoader: configLoader,
+            cacheDirectoriesProvider: cacheDirectoriesProvider,
+            uniqueIDGenerator: uniqueIDGenerator,
+            xcodeBuildArgumentParser: xcodeBuildArgumentParser,
+            derivedDataLocator: derivedDataLocator,
+            xcActivityLogController: xcActivityLogController,
+            uploadResultBundleService: uploadResultBundleService,
+            xcResultService: xcResultService,
+            rootDirectoryLocator: rootDirectoryLocator,
+            testQuarantineService: testQuarantineService,
+            testCaseListService: testCaseListService,
+            shardService: shardService,
+            serverEnvironmentService: serverEnvironmentService,
+            uploadBuildRunService: uploadBuildRunService,
+            testImpact: XcodeBuildTestImpact(
+                xcodeGraphMapper: xcodeGraphMapper,
+                serverEnvironmentService: serverEnvironmentService,
+                makeSelector: {
+                    TestImpactSelector(
+                        invocation: $0,
+                        gitController: gitController,
+                        resolveBaselineService: resolveBaselineService,
+                        createRunService: createRunService,
+                        gitHistoryService: gitHistoryService,
+                        reportsWithoutCredentials: { _ in false }
+                    )
+                }
+            )
+        )
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(.test(
+                fullHandle: "acme/app",
+                testInsights: .init(selectiveTesting: .init(strategy: .coverage))
+            ))
+        given(cacheDirectoriesProvider)
+            .cacheDirectory(for: .value(.runs))
+            .willReturn(temporaryDirectory.appending(component: "cache"))
+        given(uniqueIDGenerator).uniqueID().willReturn("unique-id")
+        given(xcodeBuildArgumentParser)
+            .parse(.any)
+            .willReturn(.test(derivedDataPath: temporaryDirectory.appending(component: "DerivedData")))
+        given(xcActivityLogController)
+            .mostRecentActivityLogFile(projectDerivedDataDirectory: .any, filter: .any)
+            .willReturn(nil)
+        return (subject, createRunService, projectPath)
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment(), .withMockedDependencies())
+    func appliesCoverageBasedTestSelectionToXcodebuild() async throws {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let (subject, createRunService, projectPath) = coverageSelectingSubject(
+            directory: temporaryDirectory,
+            skippedTests: [
+                SkippedTest(module: "UITests", suite: nil, name: nil),
+                SkippedTest(module: "CoreTests", suite: "MoneyTests", name: "testAdd()"),
+            ]
+        )
+        let argumentsDuringRun = LockedValue<[String]>([])
+        let skipFileDuringRun = LockedValue<String?>(nil)
+        given(xcodeBuildController)
+            .run(arguments: .any)
+            .willProduce { arguments in
+                argumentsDuringRun.mutate { $0 = arguments }
+                if let path = XcodeBuildEnvironment.additionalVariables[TestImpactSkipList.skipFileEnvironmentVariable] {
+                    let contents = try String(contentsOfFile: path, encoding: .utf8)
+                    skipFileDuringRun.mutate { $0 = contents }
+                }
+            }
+
+        try await subject.run(
+            passthroughXcodebuildArguments: ["test", "-project", projectPath.pathString, "-scheme", "App"],
+            mode: .off
+        )
+
+        verify(createRunService).createTestImpactRun(
+            fullHandle: .value("acme/app"),
+            serverURL: .any,
+            request: .matching { $0.modules == ["CoreTests", "UITests"] && $0.scheme == "App" }
+        ).called(1)
+        let arguments = argumentsDuringRun.value
+        let skipped = zip(arguments, arguments.dropFirst()).filter { $0.0 == "-skip-testing" }.map(\.1)
+        #expect(skipped == ["UITests"])
+        #expect(skipFileDuringRun.value == "CoreTests/MoneyTests/testAdd()\n")
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment(), .withMockedDependencies())
+    func finishesEarlyWhenCoverageBasedTestSelectionSkipsEveryTestTarget() async throws {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let (subject, _, projectPath) = coverageSelectingSubject(
+            directory: temporaryDirectory,
+            skippedTests: [
+                SkippedTest(module: "CoreTests", suite: nil, name: nil),
+                SkippedTest(module: "UITests", suite: nil, name: nil),
+            ]
+        )
+        given(xcodeBuildController).run(arguments: .any).willReturn()
+        given(uploadResultBundleService)
+            .uploadTestSummary(
+                testSummary: .any,
+                resultBundlePath: .any,
+                projectDerivedDataDirectory: .any,
+                config: .any,
+                shardPlanId: .any,
+                shardIndex: .any,
+                onlyTestIdentifiers: .any,
+                skipTestIdentifiers: .any,
+                stressNewTests: .any
+            )
+            .willReturn(Components.Schemas.RunsTest(
+                duration: 0,
+                id: "test-id",
+                project_id: 1,
+                test_case_runs: [],
+                _type: .test,
+                url: "https://tuist.dev/acme/app/runs/test-id"
+            ))
+
+        // xcodebuild fails ("There are no test bundles available to test") when every bundle is skipped.
+        try await subject.run(
+            passthroughXcodebuildArguments: ["test", "-project", projectPath.pathString, "-scheme", "App"],
+            mode: .local
+        )
+
+        verify(xcodeBuildController).run(arguments: .any).called(0)
+        verify(uploadResultBundleService)
+            .uploadTestSummary(
+                testSummary: .matching { $0.testModules.isEmpty && $0.status == .passed && $0.testPlanName == "App" },
+                resultBundlePath: .value(nil),
+                projectDerivedDataDirectory: .any,
+                config: .any,
+                shardPlanId: .any,
+                shardIndex: .any,
+                onlyTestIdentifiers: .any,
+                skipTestIdentifiers: .any,
+                stressNewTests: .any
+            )
+            .called(1)
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment(), .withMockedDependencies())
+    func scopesCoverageBasedTestSelectionToTheTestPlanAndTheCallersSelection() async throws {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let reference = { TargetReference(projectPath: temporaryDirectory, name: $0) }
+        let plan = { (name: String, isDefault: Bool, targets: [String]) in
+            TestPlan(
+                path: temporaryDirectory.appending(component: "\(name).xctestplan"),
+                testTargets: targets.map { TestableTarget.test(target: reference($0)) },
+                isDefault: isDefault
+            )
+        }
+        let graph = Graph.test(projects: [temporaryDirectory: .test(
+            path: temporaryDirectory,
+            targets: ["CoreTests", "CatalogTests", "UITests"].map { Target.test(name: $0, product: .unitTests) },
+            schemes: [.test(name: "App", testAction: .test(
+                targets: [.test(target: reference("CoreTests"))],
+                testPlans: [
+                    plan("Unit", true, ["CoreTests", "CatalogTests"]),
+                    plan("All", false, ["CoreTests", "CatalogTests", "UITests"]),
+                ]
+            ))]
+        )])
+        let names = { (testPlan: String?, only: [String], skip: [String]) in
+            XcodeBuildTestImpact.testTargets(
+                graph: graph,
+                scheme: "App",
+                testPlan: testPlan,
+                onlyTesting: only,
+                skipTesting: skip
+            )
+            .map(\.name)
+        }
+
+        // The scheme's default plan wins over its testables, and `-testPlan` picks another.
+        #expect(names(nil, [], []) == ["CoreTests", "CatalogTests"])
+        #expect(names("All", [], []) == ["CoreTests", "CatalogTests", "UITests"])
+        // `-only-testing` keeps the modules it names, down to single tests; `-skip-testing` drops whole modules only.
+        #expect(names("All", ["UITests/LoginTests/testLogin()"], []) == ["UITests"])
+        #expect(names("All", [], ["CatalogTests", "CoreTests/MoneyTests"]) == ["CoreTests", "UITests"])
+    }
 }
 
 @Mockable
 protocol XcodeGraphMapping: XcodeGraphMapper.XcodeGraphMapping {
     func map(at path: AbsolutePath) async throws -> Graph
+}
+
+private final class LockedValue<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: Value
+
+    init(_ storage: Value) {
+        self.storage = storage
+    }
+
+    var value: Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func mutate(_ transform: (inout Value) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        transform(&storage)
+    }
 }

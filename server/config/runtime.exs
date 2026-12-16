@@ -23,13 +23,29 @@ alias Tuist.Runners.Catalog
 # Initial Pulse enrollment is one stable organization account ID, never a handle
 # supplied by the browser. Leave unset outside the Tuist deployment.
 config :tuist, :pulse,
-  backend: Map.fetch!(%{"pulse" => :pulse, "greptime" => :greptime}, System.get_env("TUIST_PULSE_BACKEND", "pulse")),
   account_id:
     if(System.get_env("TUIST_PULSE_ACCOUNT_ID"), do: String.to_integer(System.fetch_env!("TUIST_PULSE_ACCOUNT_ID"))),
   base_url: System.get_env("TUIST_PULSE_URL"),
-  tenant: System.get_env("TUIST_PULSE_TENANT"),
   token: System.get_env("TUIST_PULSE_TOKEN"),
-  token_file: System.get_env("TUIST_PULSE_TOKEN_FILE")
+  # The Pulse CA while TLS to Pulse is on (TuistCommon.PulseTLS), else nil.
+  cacerts: TuistCommon.PulseTLS.cacerts(System.get_env())
+
+# The symptoms evaluator, whose symptom log the server mirrors and which reads
+# human state back. Leave unset outside the Tuist deployment.
+config :tuist, :symptoms,
+  base_url: System.get_env("TUIST_SYMPTOMS_URL"),
+  token_path: System.get_env("TUIST_SYMPTOMS_TOKEN_PATH"),
+  evaluator_namespace: System.get_env("TUIST_SYMPTOMS_EVALUATOR_NAMESPACE"),
+  evaluator_service_account: System.get_env("TUIST_SYMPTOMS_EVALUATOR_SERVICE_ACCOUNT")
+
+# Untrusted guest applications must use a separate registrable domain from
+# the Tuist app. The gateway also enforces this against the public suffix list.
+config :tuist,
+  sandbox_ports_domain: System.get_env("TUIST_SANDBOX_PORTS_DOMAIN"),
+  sandbox_ports_service_account_username: System.get_env("TUIST_SANDBOX_PORTS_SERVICE_ACCOUNT_USERNAME"),
+  # The `ssh tuist.run` gateway (`infra/sandbox-ssh`); unset refuses it.
+  sandbox_ssh_service_account_username: System.get_env("TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME"),
+  sandbox_ssh_host: System.get_env("TUIST_SANDBOX_SSH_HOST")
 
 # Explicit account-to-issuer trust, separate from account CI workload identities.
 if raw = System.get_env("TUIST_ATLAS_ENVIRONMENT_TRUST") do
@@ -97,6 +113,18 @@ config :tuist,
        System.get_env("TUIST_NETWORK_TRUSTED_INSIGHTS_ACCESS", System.get_env("TUIST_NETWORK_TRUSTED_REPORT_PUBLISHING")) ==
          "true"
 
+for {variable, key} <- [
+      {"TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES", :network_trusted_insights_max_body_bytes},
+      {"TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER", :network_trusted_insights_limit_multiplier}
+    ],
+    value = System.get_env(variable),
+    value not in [nil, ""] do
+  case Integer.parse(value) do
+    {integer, ""} when integer > 0 -> config :tuist, key, integer
+    _ -> raise "#{variable} must be a positive integer, got: #{inspect(value)}"
+  end
+end
+
 config :tuist, :runner_linux_cache_volumes, System.get_env("TUIST_RUNNER_LINUX_CACHE_VOLUMES") == "true"
 config :tuist, :runner_macos_cache_volumes, System.get_env("TUIST_RUNNER_MACOS_CACHE_VOLUMES") == "true"
 
@@ -153,7 +181,8 @@ end
 
 for {env_var, key} <- [
       {"TUIST_RUNNER_FREE_MONTHLY_MINUTES", :runner_free_monthly_minutes},
-      {"TUIST_RUNNER_LINUX_FREE_MONTHLY_MINUTES", :runner_linux_free_monthly_minutes}
+      {"TUIST_RUNNER_LINUX_FREE_MONTHLY_MINUTES", :runner_linux_free_monthly_minutes},
+      {"TUIST_RUNNER_AIR_FLEET_SHARE_PERCENT", :runner_air_fleet_share_percent}
     ] do
   case System.get_env(env_var) do
     nil ->
@@ -171,6 +200,29 @@ for {env_var, key} <- [
           raise "#{env_var} must be a non-negative integer. Got: #{inspect(raw)}"
       end
   end
+end
+
+# Comma-separated (`linux,macos`); empty turns fast growth off everywhere.
+case System.get_env("TUIST_RUNNER_LEARNED_WARM_FLOOR_FAST_GROWTH_PLATFORMS") do
+  nil ->
+    :ok
+
+  raw ->
+    platforms =
+      raw
+      |> String.split(",", trim: true)
+      |> Enum.map(fn
+        "linux" ->
+          :linux
+
+        "macos" ->
+          :macos
+
+        other ->
+          raise "TUIST_RUNNER_LEARNED_WARM_FLOOR_FAST_GROWTH_PLATFORMS names an unknown platform: #{inspect(other)}"
+      end)
+
+    config :tuist, :runner_learned_warm_floor_fast_growth_platforms, platforms
 end
 
 case System.get_env("TUIST_RUNNER_MACOS_SHAPES") do
@@ -206,6 +258,24 @@ case System.get_env("TUIST_RUNNER_MACOS_XCODE_VERSIONS") do
 
       xcodes ->
         config :tuist, :runner_macos_xcode_versions, xcodes
+    end
+end
+
+case System.get_env("TUIST_RUNNER_MACOS_OS_VERSIONS") do
+  nil ->
+    :ok
+
+  "" ->
+    :ok
+
+  json ->
+    case Catalog.parse_macos_os_versions_json(json) do
+      :error ->
+        raise "TUIST_RUNNER_MACOS_OS_VERSIONS is set but is not a valid JSON array " <>
+                "(Helm renders it from runnersFleet.macosVersions via toJson). Got: #{inspect(json)}"
+
+      os_versions ->
+        config :tuist, :runner_macos_os_versions, os_versions
     end
 end
 
@@ -346,6 +416,8 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       []
     end
 
+  clickhouse_connection = Tuist.Environment.clickhouse_connection_options(Tuist.Environment.clickhouse_url(secrets))
+
   config :libcluster, topologies: topologies
 
   # ## SSL Support
@@ -383,6 +455,7 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
 
   config :tuist, Tuist.ClickHouseRepo,
     url: Tuist.Environment.clickhouse_url(secrets),
+    scheme: clickhouse_connection[:scheme],
     pool_size: Tuist.Environment.clickhouse_pool_size(secrets),
     queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
     queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -410,11 +483,12 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       # parallel_hash (good for medium tables), and hash (fallback for large tables)
       join_algorithm: "direct,parallel_hash,hash"
     ],
-    transport_opts: [
-      keepalive: true,
-      show_econnreset: true,
-      inet6: Tuist.Environment.use_ipv6?(secrets)
-    ]
+    transport_opts:
+      [
+        keepalive: true,
+        show_econnreset: true,
+        inet6: Tuist.Environment.use_ipv6?(secrets)
+      ] ++ clickhouse_connection[:tls_options]
 
   if ops_clickhouse_url = Tuist.Environment.ops_clickhouse_url(secrets) do
     ops_clickhouse_url =
@@ -423,8 +497,11 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
         Tuist.Environment.clickhouse_url(secrets)
       )
 
+    ops_clickhouse_connection = Tuist.Environment.clickhouse_connection_options(ops_clickhouse_url)
+
     config :tuist, Tuist.OpsClickHouseRepo,
       url: ops_clickhouse_url,
+      scheme: ops_clickhouse_connection[:scheme],
       pool_size: Tuist.Environment.ops_clickhouse_pool_size(secrets),
       queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
       queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -432,15 +509,17 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
         max_threads: 2,
         max_memory_usage: 1024 * 1024 * 1024
       ],
-      transport_opts: [
-        keepalive: true,
-        show_econnreset: true,
-        inet6: Tuist.Environment.use_ipv6?(secrets)
-      ]
+      transport_opts:
+        [
+          keepalive: true,
+          show_econnreset: true,
+          inet6: Tuist.Environment.use_ipv6?(secrets)
+        ] ++ ops_clickhouse_connection[:tls_options]
   end
 
   config :tuist, Tuist.IngestRepo,
     url: Tuist.Environment.clickhouse_url(secrets),
+    scheme: clickhouse_connection[:scheme],
     pool_size: Tuist.Environment.clickhouse_buffer_pool_size(secrets),
     queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
     queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -450,11 +529,12 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       max_threads: Tuist.Environment.clickhouse_write_max_threads(secrets),
       max_memory_usage_for_user: Tuist.Environment.clickhouse_max_memory_usage_for_user_bytes(secrets)
     ],
-    transport_opts: [
-      keepalive: true,
-      show_econnreset: true,
-      inet6: Tuist.Environment.use_ipv6?(secrets)
-    ]
+    transport_opts:
+      [
+        keepalive: true,
+        show_econnreset: true,
+        inet6: Tuist.Environment.use_ipv6?(secrets)
+      ] ++ clickhouse_connection[:tls_options]
 
   config :tuist, Tuist.Repo, database_options
 
@@ -545,20 +625,52 @@ if Enum.member?([:prod, :stag, :can, :preview, :dev], env) do
 
   check_origin = if env == :dev, do: false, else: [app_url]
 
+  listener_options = [
+    ip: http_ip,
+    http_options: [
+      log_protocol_errors: :verbose
+    ],
+    # Bandit rejects requests with more than 50 headers by default (431).
+    # Cloudflare and ingress-nginx add about 26 forwarding headers, and
+    # Chromium sends the client hints tuist.dev requests via Accept-CH, so a
+    # plain form POST from Chrome went over the limit.
+    http_1_options: [
+      max_header_count: 60
+    ],
+    thousand_island_options: [
+      read_timeout: to_timeout(second: 15),
+      shutdown_timeout: to_timeout(second: 15)
+    ]
+  ]
+
   config :tuist, TuistWeb.Endpoint,
     url: [host: app_url_host, port: app_url_port, scheme: app_url_scheme],
     check_origin: check_origin,
-    http: [
-      ip: http_ip,
-      port: port,
-      http_options: [
-        log_protocol_errors: :verbose
-      ],
-      thousand_island_options: [
-        read_timeout: to_timeout(second: 15),
-        shutdown_timeout: to_timeout(second: 15)
-      ]
-    ]
+    http: [port: port] ++ listener_options
+
+  # The same endpoint over TLS 1.3 on a second port, for the in-cluster callers
+  # of the internal API (the Helm chart's server.internalTLS). The plaintext
+  # listener stays: the ingress and every other caller still use it.
+  # TUIST_INTERNAL_TLS_CAP=off is the operator's runtime revert: it skips the
+  # listener at the next restart without a deploy.
+  case {System.get_env("TUIST_INTERNAL_TLS_PORT"), System.get_env("TUIST_INTERNAL_TLS_CAP")} do
+    {internal_tls_port, cap} when internal_tls_port in [nil, ""] or cap == "off" ->
+      :ok
+
+    {internal_tls_port, _cap} ->
+      internal_tls_dir = System.get_env("TUIST_INTERNAL_TLS_DIR", "/var/run/secrets/server-internal-tls")
+
+      config :tuist, TuistWeb.Endpoint,
+        https:
+          [
+            port: String.to_integer(internal_tls_port),
+            certfile: Path.join(internal_tls_dir, "tls.crt"),
+            keyfile: Path.join(internal_tls_dir, "tls.key")
+          ] ++
+            Keyword.update!(listener_options, :thousand_island_options, fn options ->
+              Keyword.put(options, :transport_options, versions: [:"tlsv1.3"])
+            end)
+  end
 
   # ## Configuring the mailer
   #
@@ -604,6 +716,13 @@ if Tuist.Environment.error_tracking_enabled?() do
 
   if pod_name do
     config :sentry, server_name: pod_name
+  end
+
+  if pulse_dsn = Tuist.Environment.sentry_pulse_dsn(secrets) do
+    {pulse_dsn, transport_opts} =
+      TuistCommon.PulseTLS.endpoint(pulse_dsn, TuistCommon.PulseTLS.cacerts(System.get_env()))
+
+    config :tuist_common, sentry_pulse_dsn: pulse_dsn, sentry_pulse_transport_opts: transport_opts
   end
 end
 
@@ -786,11 +905,14 @@ otel_endpoint = Tuist.Environment.get([:otel, :exporter, :otlp, :endpoint])
 # burst for one project would otherwise hold :default's slots while it waits.
 # Disk snapshot archive uploads each hold a slot for up to half an hour, so
 # they take turns on their own queue instead of filling :default.
+# Devin session starts wait for a machine and boot it, so a burst of them
+# stays off :default.
 base_queues = [
-  threads: 10,
   remote_execution_maintenance: 1,
   runner_gitlab: 10,
+  devin: 10,
   default: 10,
+  dependency_scans: 1,
   alert_evaluations: 1,
   alert_evaluation_batches: 1,
   automation_notifications: 5,
@@ -798,15 +920,46 @@ base_queues = [
   webhooks: 20,
   push: 10,
   mcp_events: 5,
+  # Pulls the symptoms evaluator's log; one at a time per node, and the
+  # mirror's cursor lock serializes them across nodes.
+  pulse_symptoms: 1,
   storage_retention: 1,
   kura_provisioning: 10,
   coverage_deltas: 2,
+  # Copies coverage rows into a new layout once per release that changes it.
+  coverage_backfills: 1,
+  # Coverage totals waiting for every ClickHouse replica, and the copy of the
+  # totals published before the `coverage_reports` ledger. New queues, so
+  # servers still on the release before them never claim a job they have no
+  # worker for.
+  coverage_totals: 10,
+  coverage_reports_backfill: 1,
+  # Fills the ledger's run fields and retires ClickHouse's `coverage_runs`
+  # once its totals are all in the ledger. New queue, as above.
+  coverage_ledger_runs: 1,
+  # Copies where each commit's coverage deltas were written from ClickHouse
+  # into `coverage_commits`, once. New queue, as above.
+  coverage_delta_markers: 1,
+  # Copies impact runs and diffs a server upgraded straight past their move
+  # to PostgreSQL still holds only in ClickHouse. New queue, as above.
+  test_impact_copies: 1,
+  # Writes the test runs whose reports were answered before being written
+  # (`Tuist.Tests.Workers.IngestTestReportWorker`). Its own queue, so a burst
+  # of large runs doesn't hold `default`'s slots, and servers still on the
+  # release before it never claim a job they have no worker for.
+  test_reports: 5,
   sandbox_archives: 2,
-  sandbox_snapshot_copies: 1
+  sandbox_snapshot_copies: 1,
+  # Zero to Bazel runs: each holds an executor for up to an hour and a half.
+  bazel_migrations: 2
 ]
 
 process_build_queue = {:process_build, Tuist.Environment.process_build_queue_concurrency()}
 process_bazel_tests_queue = {:process_bazel_tests, Tuist.Environment.process_bazel_tests_queue_concurrency()}
+# Snapshot comparisons decode and diff full-resolution images, a few hundred
+# megabytes per job: they run on the processor pods with the other heavy
+# parsing, or on web pods with a bounded concurrency when there are none.
+process_snapshots_queue = {:process_snapshots, Tuist.Environment.process_snapshots_queue_concurrency()}
 process_xcresult_queue = {:process_xcresult, Tuist.Environment.process_xcresult_queue_concurrency()}
 # Swift registry sync queues. Consumed only by
 # `TUIST_MODE=swift_registry_sync` pods so the web tier doesn't
@@ -819,7 +972,7 @@ swift_registry_sync_queues = [swift_registry_sync: 1, swift_registry_release: 5]
 oban_queues =
   cond do
     Tuist.Environment.processor_mode?() ->
-      [process_build_queue, process_bazel_tests_queue]
+      [process_build_queue, process_bazel_tests_queue, process_snapshots_queue]
 
     Tuist.Environment.xcresult_processor_mode?() ->
       # Every queue start, including an Oban-only supervisor restart, is
@@ -839,6 +992,11 @@ oban_queues =
         if Tuist.Environment.delegate_process_bazel_tests?(),
           do: base,
           else: base ++ [process_bazel_tests_queue]
+
+      base =
+        if Tuist.Environment.delegate_process_snapshots?(),
+          do: base,
+          else: base ++ [process_snapshots_queue]
 
       if Tuist.Environment.delegate_process_xcresult?(), do: base, else: base ++ [process_xcresult_queue]
   end
@@ -883,9 +1041,9 @@ config :tuist, Oban,
     # that cap while holding oban_jobs at tens of thousands of rows. `limit`
     # lets one pass clear the steady churn (the :default queue alone
     # produces millions/week).
-    {Oban.Plugins.Pruner, max_age: 60 * 60 * 2, limit: 50_000},
-    {Oban.Plugins.Lifeline, rescue_after: to_timeout(minute: 30)},
-    {Oban.Plugins.Cron, crontab: crontab}
+    {Oban.Pruner, max_age: 60 * 60 * 2, limit: 50_000},
+    {Oban.Lifeline, rescue_after: to_timeout(minute: 30)},
+    {Oban.Cron, crontab: crontab}
   ]
 
 if !RuntimeConfig.peer_eligible?(mode) do
@@ -1063,15 +1221,23 @@ cache_token_signing_jwk =
     pem -> Tuist.CacheGuardian.signing_jwk!(pem)
   end
 
+# ID tokens carry Boruta's issuer as `iss`, which must equal the `issuer` the
+# OpenID Provider metadata advertises (OpenID Connect Discovery 1.0, section 3).
+config :boruta, Boruta.Oauth, issuer: Tuist.Environment.app_url([route_type: :app], secrets)
+
 config :tuist, Tuist.CacheGuardian,
   issuer: "tuist",
   allowed_algos: ["ES256"],
   secret_key: cache_token_signing_jwk
 
+Tuist.Environment.validate_secret_keys!(secrets)
+
 # Guardian
 config :tuist, Tuist.Guardian,
   issuer: "tuist",
-  secret_key: Tuist.Environment.secret_key_tokens(secrets)
+  secret_key: Tuist.Environment.secret_key_tokens(secrets),
+  previous_secret_key: Tuist.Environment.secret_key_tokens_previous(secrets),
+  secret_fetcher: Tuist.Guardian.SecretFetcher
 
 # Prometheus
 config :tuist, Tuist.PromEx,

@@ -39,8 +39,8 @@ on:
 # Top-level env does not cross the workflow_call boundary, so it is redeclared
 # here rather than inherited from the caller.
 env:
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
-  GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  GITHUB_TOKEN: ${{ github.token }}
   TUIST_ENABLE_CACHING: "true"
   MISE_GITHUB_ATTESTATIONS: 0
 
@@ -49,19 +49,29 @@ jobs:
     name: Release CLI
     runs-on: tuist-macos-26-0-1
     timeout-minutes: 75
+    # Main-only environment whose 1Password token reads only tuist-apple-signing.
+    # Backports dispatch from main, so the branch policy holds for them too.
+    environment: apple-signing
     permissions:
       contents: write
       id-token: write
       pull-requests: read
       statuses: write
       packages: write
-    env:
-      GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      # TuistCacheEE is private: a read-only Tuist CI App token checks out
+      # this repository and clones the submodule.
+      - id: ee-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          repositories: tuist,TuistCacheEE
+          permission-contents: read
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
+          token: ${{ steps.ee-token.outputs.token }}
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - uses: ./.github/actions/mise
@@ -88,7 +98,7 @@ jobs:
         run: tuist install --force-resolved-versions
       - name: Initialize TuistCacheEE submodule
         env:
-          TUIST_GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
+          TUIST_GITHUB_TOKEN: ${{ steps.ee-token.outputs.token }}
         run: mise run --no-deps --skip-tools cli:ee
       - name: Stamp the release version
         run: |
@@ -98,11 +108,11 @@ jobs:
       - name: Bundle CLI
         run: mise run --no-deps --skip-tools cli:bundle
         env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN }}
 
       - name: Upload CLI artifacts
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-artifacts
           path: |
@@ -121,26 +131,31 @@ jobs:
   # alone is about 7 minutes of single-threaded compilation per architecture,
   # so one job building both would roughly double the wall-clock time while
   # sharing only the host macros and package resolution.
+  # The aarch64 cross-compile of TuistServer's generated OpenAPI code needs
+  # more than 16 GB (x86_64 peaks near 10 GB), so that leg runs on 32 GB.
   release-cli-linux:
     name: Release CLI (Linux ${{ matrix.arch }})
-    runs-on: tuist-linux-large
+    runs-on: ${{ matrix.runner }}
     container:
       image: swift:6.4.1-noble
     timeout-minutes: 40
     strategy:
       matrix:
-        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: tuist-linux-large
+          - arch: aarch64
+            runner: tuist-linux-xlarge
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
       # The bundler comes from this workflow's revision rather than inputs.ref:
       # the matrix cross-compiles aarch64 on amd64 hosts, which release lines
       # cut before the bundler took TUIST_LINUX_ARCH cannot do. Their bundler
       # builds for the host and the aarch64 leg would package an x86_64 binary.
       - name: Check out the Linux bundler
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.workflow_sha }}
           path: .linux-bundler
@@ -203,13 +218,39 @@ jobs:
             sleep $((attempt * 10))
           done
       - name: Bundle CLI
+        id: bundle
         run: MISE_PROJECT_ROOT="$GITHUB_WORKSPACE" ./.linux-bundler/mise/tasks/cli/bundle-linux.sh
         env:
           TUIST_LINUX_ARCH: ${{ matrix.arch }}
+      # Swift Build does not report a compiler the kernel killed for memory: it
+      # links the objects .build already holds, so the job fails with undefined
+      # TuistServer symbols, or could package stale code. Fail on any kill, and
+      # warn while the build still fits but is close to the limit.
+      - name: Check compiler memory
+        if: ${{ !cancelled() && steps.bundle.outcome != 'skipped' }}
+        run: |
+          cgroup="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
+          peak="$(cat "$cgroup/memory.peak" 2>/dev/null || true)"
+          limit="$(cat "$cgroup/memory.max" 2>/dev/null || true)"
+          kills="$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null || true)"
+          if [ -z "$limit" ] || [ "$limit" = max ]; then
+            limit=$(( $(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo) * 1024 ))
+          fi
+          gb() { echo "$(( $1 / 1000000000 )).$(( $1 % 1000000000 / 100000000 ))"; }
+          if [ -z "$peak" ] || [ -z "$kills" ]; then
+            echo "::notice::Could not read the job container's memory usage from $cgroup."
+          elif [ "$kills" -gt 0 ]; then
+            echo "::error title=Compiler out of memory::The kernel killed ${kills} process(es) for memory (peak $(gb "$peak") of $(gb "$limit") GB). Swift Build links the stale objects in .build instead of reporting it, so undefined symbol errors above are a symptom. Run this leg on a runner with more memory."
+            exit 1
+          elif [ $(( peak * 4 )) -gt $(( limit * 3 )) ]; then
+            echo "::warning title=Compiler close to memory limit::The build peaked at $(gb "$peak") of $(gb "$limit") GB. Move this leg to a runner with more memory before it runs out."
+          else
+            echo "Peak memory: $(gb "$peak") of $(gb "$limit") GB."
+          fi
 
       - name: Upload CLI Linux artifacts
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-linux-${{ matrix.arch }}-artifacts
           path: |
@@ -226,23 +267,24 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    # Do not expose the workflow-level release token to the signing action.
+    # Pinned here so no privileged token set at workflow level reaches the
+    # signing action.
     env:
       GITHUB_TOKEN: ${{ github.token }}
       MISE_GITHUB_TOKEN: ${{ github.token }}
     steps:
       - name: Download CLI artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cli-artifacts
           path: artifacts
       - name: Download CLI Linux x86_64 artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cli-linux-x86_64-artifacts
           path: artifacts/linux-x86_64
       - name: Download CLI Linux aarch64 artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cli-linux-aarch64-artifacts
           path: artifacts/linux-aarch64
@@ -282,7 +324,7 @@ jobs:
           attest: false
           upload: false
       - name: Upload signed CLI manifest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-packslip
           path: ${{ steps.packslip.outputs.bundle }}
@@ -293,20 +335,36 @@ jobs:
     name: Publish CLI release
     needs: [release-cli, release-cli-linux, sign-cli]
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
-    env:
-      GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff"
+          install_args: "--locked git-cliff 1password-cli"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      # From this workflow's revision: the checked-out source can be a release
+      # branch cut before this action existed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: .github-app-token
+          sparse-checkout: .github/actions/github-app-token
+          persist-credentials: false
+      # The release's tag points at inputs.ref, which can be a release-branch
+      # commit whose workflow files differ from main's. Creating that tag needs
+      # the workflows permission, which GITHUB_TOKEN never has.
+      - id: release-token
+        uses: ./.github-app-token/.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
       - name: Get release notes
         id: release-notes
         working-directory: cli
@@ -334,21 +392,21 @@ jobs:
           echo "EOF" >> "$GITHUB_OUTPUT"
 
       - name: Download CLI artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cli-artifacts
       - name: Download CLI Linux x86_64 artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cli-linux-x86_64-artifacts
           path: build-linux-x86_64
       - name: Download CLI Linux aarch64 artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cli-linux-aarch64-artifacts
           path: build-linux-aarch64
       - name: Download signed CLI manifest
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cli-packslip
           path: build
@@ -363,7 +421,7 @@ jobs:
           mv build-linux-x86_64/tuist-linux-x86_64.tar.gz build/
           mv build-linux-aarch64/tuist-linux-aarch64.tar.gz build/
       - name: Create CLI GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: false
           repository: tuist/tuist
@@ -372,8 +430,8 @@ jobs:
           # reached it and every release was cut with github.token. GitHub answers
           # 403 "Resource not accessible by integration" to that token when the
           # tag it has to create points at the soaked release-branch commit rather
-          # than the tip of main, so the release token is passed explicitly.
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+          # than the tip of main, so the App token is passed explicitly.
+          token: ${{ steps.release-token.outputs.token }}
           # Pin the tag to the exact commit that was built, passed in as a
           # resolved SHA. github.sha would resolve to the caller's triggering
           # commit under workflow_call (main HEAD for a backport), not the
@@ -398,12 +456,22 @@ jobs:
             build/ProjectDescription.xcframework.zip
             build/tuist.spec.json
             build/packslip.sigstore.json
-      - name: Trigger Homebrew Formula Update
+      - name: Mint a homebrew-tuist dispatch token
         # Skipped only for canary/RC prereleases (update_homebrew=false). Stable
         # releases and backports both publish the per-version formula; the
         # homebrew-tuist aliases task is semver-aware, so brew install tuist
         # always resolves to the highest stable version regardless of order.
         if: ${{ inputs.update_homebrew }}
+        uses: ./.github-app-token/.github/actions/github-app-token
+        id: homebrew-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          repositories: homebrew-tuist
+          permission-actions: write
+      - name: Dispatch the Homebrew formula workflow
+        if: ${{ inputs.update_homebrew }}
+        env:
+          HOMEBREW_TOKEN: ${{ steps.homebrew-token.outputs.token }}
         run: |
           SHA256=$(cat build/SHASUMS256.txt | grep tuist.zip | awk '{print $1}')
-          mise run --no-deps --skip-tools cli:release:homebrew-formula --version "${{ inputs.version }}" --github-token "${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}" --sha256 "$SHA256"
+          mise run --no-deps --skip-tools cli:release:homebrew-formula --version "${{ inputs.version }}" --github-token "$HOMEBREW_TOKEN" --sha256 "$SHA256"

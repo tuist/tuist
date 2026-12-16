@@ -1,5 +1,6 @@
 defmodule Tuist.Runners.CacheVolumeBillingTest do
   use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
 
   alias Tuist.Repo
   alias Tuist.Runners.CacheVolumeBilling
@@ -153,6 +154,48 @@ defmodule Tuist.Runners.CacheVolumeBillingTest do
     end
   end
 
+  describe "billable_meter_value/3" do
+    setup %{account: account} do
+      # The account renews on the 1st; the current period is November's, so
+      # October's windows also check stepping back to the window's own period.
+      stub(Tuist.Billing, :current_billing_period, fn _account ->
+        {~U[2026-11-01 00:00:00Z], ~U[2026-12-01 00:00:00Z]}
+      end)
+
+      account |> volume() |> saved(~U[2026-09-01 00:00:00.000000Z], 600 * @gigabyte)
+      %{period_start: ~U[2026-10-01 00:00:00.000000Z], period_end: ~U[2026-11-01 00:00:00.000000Z]}
+    end
+
+    test "reports what the plain meter does without a contract allowance", %{account: account} = ctx do
+      assert CacheVolumeBilling.billable_meter_value(account, ctx.period_start, ctx.period_end) ==
+               CacheVolumeBilling.meter_value(account.id, ctx.period_start, ctx.period_end)
+    end
+
+    test "takes the extra included storage off the period's total, not each window", %{account: account} = ctx do
+      account = %{account | runner_cache_volume_included_gigabytes: 500}
+      middle = ~U[2026-10-16 12:00:00.000000Z]
+
+      # 600 GB for the 744 hours of October is 611.5 GB-months, 211.5 past the
+      # 400 the contract adds. Its first half (305.75) stays under them, so the
+      # whole overage lands on the second half.
+      assert CacheVolumeBilling.billable_meter_value(account, ctx.period_start, middle) == 0
+
+      assert CacheVolumeBilling.billable_meter_value(account, middle, ctx.period_end) ==
+               div(600 * 744 * 1000, 730) - 400_000
+    end
+  end
+
+  describe "included_byte_months/1" do
+    test "never goes below the Price's free tier", %{account: account} do
+      assert CacheVolumeBilling.included_byte_months(account) == 100 * @gigabyte
+
+      assert CacheVolumeBilling.included_byte_months(%{account | runner_cache_volume_included_gigabytes: 500}) ==
+               500 * @gigabyte
+
+      refute CacheVolumeBilling.change_included_storage(account, %{runner_cache_volume_included_gigabytes: 50}).valid?
+    end
+  end
+
   describe "stored_bytes/2" do
     test "sums every billed volume's latest saved size", %{account: account} do
       first = volume(account)
@@ -180,6 +223,12 @@ defmodule Tuist.Runners.CacheVolumeBillingTest do
       assert breakdown.gross == Money.new(1_500, :USD)
       assert breakdown.included_credit == Money.new(1_000, :USD)
       assert breakdown.charge == Money.new(500, :USD)
+
+      assert CacheVolumeBilling.period_breakdown(
+               %{account | runner_cache_volume_included_gigabytes: 500},
+               {period_start, period_end}
+             ).charge == Money.new(0, :USD)
+
       # No subscription to bill it to.
       assert breakdown.billed == nil
       assert breakdown.projected == nil

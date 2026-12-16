@@ -1,5 +1,5 @@
 // Validates a translated strings.xml against the English source.
-// Glossia runs it with GLOSSIA_SOURCE_PATH and GLOSSIA_TARGET_PATH; see android/L10N.md.
+// l10n runs it from the repository root; see android/L10N.md.
 import { readFileSync } from "node:fs";
 
 const escapes = { n: "\n", t: "\t", '"': '"', "'": "'", "\\": "\\", "@": "@", "?": "?" };
@@ -23,7 +23,7 @@ function parse(text, path) {
   while (!take(/^(?:<\/resources>)?/, "</resources>")[0]) {
     const [, name, raw] = take(/^<string\s+name="([a-z][a-z0-9_]*)"\s*>([^<]*)<\/string>/, '<string name="...">');
     const value = raw.trim().replace(/&(amp|lt|gt|quot|apos);/g, (_, entity) => entities[entity]);
-    // Glossia only extracts values in Android's quoted form.
+    // Keep the source catalog's Android quoted-string convention.
     const quoted = /^"((?:[^"\\]|\\(?:u[\da-fA-F]{4}|[nt"'\\@?]))*)"$/.exec(value);
     if (!quoted) throw new Error(`${path}: ${name} must be a quoted string, such as "Sign in"`);
     if (entries.has(name)) throw new Error(`${path}: duplicate string ${name}`);
@@ -47,9 +47,9 @@ function placeholders(value) {
   return tokens.sort().join(" ");
 }
 
-const { GLOSSIA_SOURCE_PATH: sourcePath, GLOSSIA_TARGET_PATH: targetPath } = process.env;
+const { L10N_SOURCE: sourcePath, L10N_OUTPUT: targetPath } = process.env;
 try {
-  if (!sourcePath || !targetPath) throw new Error("GLOSSIA_SOURCE_PATH and GLOSSIA_TARGET_PATH are required");
+  if (!sourcePath || !targetPath) throw new Error("L10N_SOURCE and L10N_OUTPUT are required");
   const source = parse(readFileSync(sourcePath, "utf8"), sourcePath);
   const target = parse(readFileSync(targetPath, "utf8"), targetPath);
   for (const [name, value] of source) {

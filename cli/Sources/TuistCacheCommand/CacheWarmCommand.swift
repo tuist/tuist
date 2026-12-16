@@ -45,7 +45,7 @@
         var targets: [String] = []
 
         @Flag(
-            help: "If passed, the command doesn't cache the targets passed in the `--targets` argument, but only their dependencies. Deprecated: use `--cache-profile only-external` instead.",
+            help: "If passed, only dependencies of the specified targets are cached. Deprecated: use `--cache-profile only-external` instead.",
             envKey: .cacheExternalOnly
         )
         var externalOnly: Bool = false
@@ -60,7 +60,7 @@
         @Flag(
             name: .customLong("upload"),
             inversion: .prefixedNo,
-            help: "When passed, the generated artifacts are stored only in the local cache and not uploaded to the remote cache.",
+            help: "Upload generated artifacts to the remote cache. Pass --no-upload to store them only in the local cache.",
             envKey: .cacheNoUpload,
             envValueInverted: true
         )
@@ -87,7 +87,7 @@
 
         @Flag(
             name: .long,
-            help: "When passed, the hashes of the cacheable frameworks in the given project are printed.",
+            help: "Print the hashes of cacheable frameworks without warming the cache. Deprecated: use `tuist hash cache` instead.",
             envKey: .cachePrintHashes
         )
         var printHashes: Bool = false

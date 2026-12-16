@@ -13,8 +13,9 @@ defmodule Tuist.Tests.RunSelections do
   and the avoided ones come from the selection, never from a skipped status.
   The scope is the executed tests plus the avoided ones.
 
-  How a run's avoided tests are counted, Xcode being the only build system
-  that selects today:
+  How a run's avoided tests are counted. Xcode hashes modules before
+  coverage decides; Mix has no hashing, so its impact runs skip no modules
+  and a Mix run without a baseline avoided nothing:
 
   - A run whose impact run (`Tuist.TestImpactAnalysis.Run`) confirmed a
     baseline takes its `skipped_count`: the tests coverage skipped, and the
@@ -37,12 +38,19 @@ defmodule Tuist.Tests.RunSelections do
   module, or `xcode_targets` for a hash, reads too much for the projects that
   test the most.
 
+  A run whose impact run confirmed a baseline also stores the estimated
+  duration of its avoided tests per reason (`avoided_duration_by`, in
+  milliseconds), as `Tuist.Tests.Selections.skipped_durations/1` times them
+  from the baseline; the others store none.
+
   A run narrowed with `only_test_identifiers` counts only the skipped modules
   it named whole. Several shards can share one impact run; reads count its
   avoided tests once (`test_impact_run_id`).
 
   Rows are recorded a few seconds after a run's command event or test run
-  arrives (`Tuist.Tests.Workers.RecordRunSelectionWorker`), and recomputed
+  arrives (`Tuist.Tests.Workers.RecordRunSelectionWorker`), once every
+  ClickHouse replica holds what the run's receipts recorded
+  (`Tuist.Tests.Coverage.RunInputs.run_status/2`), and recomputed
   whenever either arrives again: the latest computation wins. Older runs are
   filled by `backfill/3`.
   """
@@ -53,7 +61,10 @@ defmodule Tuist.Tests.RunSelections do
   alias Tuist.Environment
   alias Tuist.IngestRepo
   alias Tuist.TestImpactAnalysis.Run, as: ImpactRun
+  alias Tuist.TestImpactAnalysis.Storage
+  alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.RunSelection
+  alias Tuist.Tests.Selections
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCase
   alias Tuist.Tests.TestCaseRunByTestRun
@@ -79,6 +90,8 @@ defmodule Tuist.Tests.RunSelections do
   @event_chunk_size 200
   @backfill_page_size 200
   @backfill_budget_ms to_timeout(minute: 5)
+  # How soon a run whose rows some replica lacks is looked at again.
+  @replication_snooze_seconds 5
 
   # The reasons an avoided test is counted under.
   @module_hash "module_hash"
@@ -100,7 +113,11 @@ defmodule Tuist.Tests.RunSelections do
 
   @doc """
   Records one test run's row. `:not_found` while the run isn't stored, and
-  `{:pending, seconds}` while its test cases may still be in a buffer.
+  `{:pending, seconds}` while its test cases may still be in a buffer, or,
+  for a run whose writers recorded receipts (`Tuist.Tests.Coverage.Receipts`:
+  a run that stored coverage, or whose command event fed a fold), while some
+  replica lacks the test cases or targets they recorded. A run whose
+  receipts waited past the gate's ten minutes is recorded with what is there.
   """
   def record_run(project_id, test_run_id) do
     settle_ms = Environment.clickhouse_flush_interval_ms() + 5_000
@@ -112,11 +129,16 @@ defmodule Tuist.Tests.RunSelections do
       run ->
         age_ms = NaiveDateTime.diff(NaiveDateTime.utc_now(), run.inserted_at, :millisecond)
 
-        if age_ms < settle_ms do
-          {:pending, div(settle_ms - age_ms, 1000) + 1}
-        else
-          record(project_id, [test_run_id])
-          :ok
+        cond do
+          age_ms < settle_ms ->
+            {:pending, div(settle_ms - age_ms, 1000) + 1}
+
+          RunInputs.run_status(project_id, test_run_id) == :wait ->
+            {:pending, @replication_snooze_seconds}
+
+          true ->
+            record(project_id, [test_run_id])
+            :ok
         end
     end
   end
@@ -151,11 +173,17 @@ defmodule Tuist.Tests.RunSelections do
     counts = hit_counts(project_id, hits)
     now = NaiveDateTime.utc_now()
 
+    durations =
+      coverage
+      |> Enum.map(fn {_run, impact, _event} -> impact end)
+      |> Enum.uniq_by(& &1.id)
+      |> Map.new(&{&1.id, Selections.skipped_durations(&1)})
+
     coverage_rows =
       Enum.map(coverage, fn {run, impact, _event} ->
         by_hash = impact.skipped_modules |> Map.values() |> Enum.sum() |> min(impact.skipped_count)
         avoided_by = %{@module_hash => by_hash, @coverage => impact.skipped_count - by_hash}
-        row(run, impact.strategy, executed, avoided_by, by_hash, now)
+        row(run, impact.strategy, executed, avoided_by, Map.fetch!(durations, impact.id), by_hash, now)
       end)
 
     hashed_rows =
@@ -164,13 +192,13 @@ defmodule Tuist.Tests.RunSelections do
         avoided = run_counts |> Enum.map(&elem(&1, 0)) |> Enum.sum()
         estimated = for {tests, :estimated} <- run_counts, reduce: 0, do: (sum -> sum + tests)
         strategy = if impact, do: impact.strategy, else: @module_hash
-        row(run, strategy, executed, %{@module_hash => avoided}, estimated, now)
+        row(run, strategy, executed, %{@module_hash => avoided}, %{}, estimated, now)
       end)
 
     coverage_rows ++ hashed_rows
   end
 
-  defp row(run, strategy, executed, avoided_by, estimated, now) do
+  defp row(run, strategy, executed, avoided_by, avoided_duration_by, estimated, now) do
     avoided_by = avoided_by |> Enum.reject(fn {_reason, tests} -> tests == 0 end) |> Map.new()
     avoided = avoided_by |> Map.values() |> Enum.sum()
 
@@ -188,6 +216,7 @@ defmodule Tuist.Tests.RunSelections do
       avoided_tests: avoided,
       estimated_tests: estimated,
       avoided_by: avoided_by,
+      avoided_duration_by: avoided_duration_by |> Enum.reject(fn {_reason, ms} -> ms == 0 end) |> Map.new(),
       inserted_at: now
     }
   end
@@ -620,9 +649,7 @@ defmodule Tuist.Tests.RunSelections do
         %{}
 
       ids ->
-        from(r in ImpactRun, where: r.project_id == ^project_id and r.id in ^ids)
-        |> ClickHouseRepo.all()
-        |> Map.new(&{&1.id, &1})
+        Storage.get_runs(project_id, ids)
     end
   end
 
@@ -826,6 +853,66 @@ defmodule Tuist.Tests.RunSelections do
   end
 
   @doc """
+  One test run's `%{strategy, scope_tests, avoided_tests, estimated_tests}`,
+  or nil while its row is not recorded yet. The row carries the run's
+  `ran_at`, which bounds the read to its partition.
+  """
+  def get_run(project_id, test_run_id, %NaiveDateTime{} = ran_at) do
+    ClickHouseRepo.one(
+      from(s in RunSelection,
+        where: s.project_id == ^project_id and s.test_run_id == ^test_run_id and s.ran_at == ^usec(ran_at),
+        order_by: [desc: s.inserted_at],
+        limit: 1,
+        select: %{
+          strategy: s.strategy,
+          scope_tests: s.scope_tests,
+          avoided_tests: s.avoided_tests,
+          estimated_tests: s.estimated_tests
+        }
+      )
+    )
+  end
+
+  @doc """
+  The latest recorded strategy of each of `test_run_ids` that has a row, by
+  id: one read by the table's sorting key.
+  """
+  def strategies(project_id, test_run_ids) do
+    from(s in RunSelection,
+      where: s.project_id == ^project_id and s.test_run_id in ^test_run_ids,
+      group_by: s.test_run_id,
+      select: {s.test_run_id, fragment("argMax(?, ?)", s.strategy, s.inserted_at)}
+    )
+    |> ClickHouseRepo.all()
+    |> Map.new()
+  end
+
+  @doc """
+  The Flop filter of test runs by selection strategy (`coverage` or
+  `module_hash`), as `Tuist.Tests.Test`'s `selective_testing` field: `==`
+  keeps the runs whose latest row has the strategy, `!=` the others,
+  including runs without a row. A fallback recorded under its impact run's
+  strategy, so `coverage` includes them. Takes the project from
+  `extra_opts`, so only its rows are read, by the table's sorting key.
+  """
+  def strategy_filter(query, %Flop.Filter{op: op, value: strategy}, opts) do
+    project_id = Keyword.fetch!(opts, :project_id)
+
+    ids =
+      from(s in RunSelection,
+        where: s.project_id == ^project_id,
+        group_by: s.test_run_id,
+        having: fragment("argMax(?, ?)", s.strategy, s.inserted_at) == ^strategy,
+        select: s.test_run_id
+      )
+
+    case op do
+      :== -> from(t in query, where: t.id in subquery(ids))
+      :!= -> from(t in query, where: t.id not in subquery(ids))
+    end
+  end
+
+  @doc """
   The newest runs' effectiveness, as `[%{ran_at, is_ci, hit_rate}]` with the
   rate a percentage, at most `limit` of them.
   """
@@ -842,8 +929,10 @@ defmodule Tuist.Tests.RunSelections do
 
   @doc """
   A query of the effectiveness of each of the project's impact runs,
-  `%{test_impact_run_id, scope_tests, avoided_tests}`, read from the rows of
-  their test runs that ran from `since` on: the impact run's avoided tests
+  `%{test_impact_run_id, scope_tests, avoided_tests, module_hash_avoided,
+  coverage_avoided, module_hash_duration, coverage_duration}`, read from the
+  rows of their test runs that ran from `since` on: the impact run's avoided
+  tests and their estimated duration in milliseconds, in all and per reason,
   once, its runs' executed tests summed.
   """
   def by_impact_run(project_id, since) do
@@ -854,7 +943,11 @@ defmodule Tuist.Tests.RunSelections do
       select: %{
         test_impact_run_id: fragment("assumeNotNull(?)", s.test_impact_run_id),
         scope_tests: fragment("sum(? - ?) + max(?)", s.scope_tests, s.avoided_tests, s.avoided_tests),
-        avoided_tests: max(s.avoided_tests)
+        avoided_tests: max(s.avoided_tests),
+        module_hash_avoided: fragment("max(?['module_hash'])", s.avoided_by),
+        coverage_avoided: fragment("max(?['coverage'])", s.avoided_by),
+        module_hash_duration: fragment("max(?['module_hash'])", s.avoided_duration_by),
+        coverage_duration: fragment("max(?['coverage'])", s.avoided_duration_by)
       }
     )
   end

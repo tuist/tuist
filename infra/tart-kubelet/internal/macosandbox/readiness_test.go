@@ -94,3 +94,61 @@ esac
 		})
 	}
 }
+
+// A `tart exec` started before the guest agent listens keeps waiting on its
+// gRPC backoff, so readiness must come from a ping started after it instead
+// of from that one's budget running out.
+func TestGuestReadinessDoesNotWaitOnAnEarlyPing(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "tart")
+	script := `#!/bin/sh
+set -eu
+case "$1" in
+run)
+  vm="$TART_HOME/vms/sbx-readiness"
+  mkdir -p "$vm"
+  (sleep 1.3; touch "$TART_HOME/agent-up") &
+  while [ ! -f "$TART_HOME/exit" ]; do
+    if [ -f "$vm/sandbox-request.json" ]; then
+      id=$(sed 's/.*"id":"\([^"]*\)".*/\1/' "$vm/sandbox-request.json")
+      printf '{"id":"%s","action":"status","instance":"11111111-1111-1111-1111-111111111111","pid":1,"state":"running"}' "$id" > "$vm/sandbox-reply.json"
+    fi
+    sleep 0.02
+  done ;;
+exec)
+  echo >> "$TART_HOME/pings"
+  if [ ! -f "$TART_HOME/agent-up" ]; then exec sleep 30; fi
+  echo '{"type":"pong"}' ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := &tart.Client{Binary: binary, HomeDir: dir, LogDir: filepath.Join(dir, "logs")}
+	h, err := c.StartWithOptions(t.Context(), "readiness", tart.RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(filepath.Join(dir, "exit"), nil, 0600)
+		select {
+		case <-h.Done():
+		case <-time.After(3 * time.Second):
+			t.Error("fake runtime did not exit")
+		}
+	})
+	record := &Record{}
+	record.SandboxID = "readiness"
+	start := time.Now()
+	trace, err := (&TartRuntime{Client: c}).waitGuestReady(t.Context(), record, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The pings at 0 s and 1 s hang; the one at 2 s is answered.
+	if took := time.Since(start); took > 4*time.Second {
+		t.Fatalf("readiness took %s, as long as the first ping's budget: %v", took, trace)
+	}
+	if pings, _ := os.ReadFile(filepath.Join(dir, "pings")); len(pings) > guestPingsInFlight {
+		t.Fatalf("%d pings started, more than may overlap", len(pings))
+	}
+}

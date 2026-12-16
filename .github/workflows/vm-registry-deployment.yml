@@ -1,0 +1,156 @@
+name: VM Image Registry Deployment
+
+# Installs the Tigris-backed VM image registry (infra/helm/vm-image-registry)
+# on staging and, when `copy_images` is set, copies those images into it with
+# a Job in the cluster. Staging only until the staging cold-pull test passes.
+#
+# Signs in with GitHub OIDC as
+# github-actions:workflow:vm-registry-deployment.yml, which
+# infra/k8s/mgmt/ci-deployers-staging.yaml binds to tuist-ci-namespace-deployer
+# in `vm-image-registry` and nothing else.
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra/helm/vm-image-registry/**
+      - .github/workflows/vm-registry-deployment.yml
+  workflow_dispatch:
+    inputs:
+      copy_images:
+        description: >-
+          Space-separated image references to copy into the registry, such as
+          ghcr.io/tuist/tuist-runner@sha256:... The repository path is kept, so
+          Tart's mirror lookup finds the image under the same name.
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-image-registry-deploy-staging
+  cancel-in-progress: false
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  HELM_CHART_PATH: infra/helm/vm-image-registry
+  HELM_RELEASE_NAME: vm-image-registry
+  # The deployer cannot read Secrets, so Helm keeps its state in ConfigMaps.
+  HELM_DRIVER: configmap
+  NAMESPACE: vm-image-registry
+  # crane's debug image (it has a shell for the copy loop), 2026-12-16.
+  CRANE_IMAGE: gcr.io/go-containerregistry/crane@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b
+
+jobs:
+  deploy:
+    name: Deploy to staging
+    if: github.repository == 'tuist/tuist'
+    # GitHub-hosted on purpose: our runner fleet also runs customer jobs,
+    # whose host could ask for this job's OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    environment: server-k8s-staging
+    # packages: read lets the copy Job pull private ghcr.io packages with
+    # this job's GITHUB_TOKEN, which expires when the job ends.
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked helm kubectl"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - name: Validate chart without cluster credentials
+        run: |
+          set -euo pipefail
+          helm lint "$HELM_CHART_PATH" -f "$HELM_CHART_PATH/values-staging.yaml"
+          python3 -m venv "$RUNNER_TEMP/chart-tests"
+          "$RUNNER_TEMP/chart-tests/bin/pip" install --quiet PyYAML==6.0.3
+          "$RUNNER_TEMP/chart-tests/bin/python" "$HELM_CHART_PATH/test-chart.py"
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-staging
+      - name: helm upgrade --install
+        run: |
+          set -euo pipefail
+          # The namespace comes from ci-deployers-staging.yaml; the deployer
+          # cannot create it.
+          helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
+            --namespace "$NAMESPACE" \
+            -f "$HELM_CHART_PATH/values-staging.yaml" \
+            --atomic --wait --timeout 10m
+          kubectl -n "$NAMESPACE" wait --for=condition=Ready \
+            externalsecret/vm-image-registry-s3 --timeout=2m
+      - name: Copy images
+        if: inputs.copy_images != ''
+        env:
+          IMAGES: ${{ inputs.copy_images }}
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          job="copy-$RUN_ID"
+          for ref in $IMAGES; do
+            case "$ref" in
+              ghcr.io/tuist/*) ;;
+              *) echo "::error::Only ghcr.io/tuist images can be copied: $ref"; exit 1 ;;
+            esac
+          done
+          # The Job pulls with this job's GITHUB_TOKEN; the Secret is deleted
+          # below and the token expires with this job either way.
+          auth="$(printf '%s:%s' "$ACTOR" "$GH_TOKEN" | base64 -w0)"
+          jq -n --arg a "$auth" '{auths: {"ghcr.io": {auth: $a}}}' \
+            | kubectl -n "$NAMESPACE" create secret generic "$job-source" \
+                --from-file=config.json=/dev/stdin
+          trap 'kubectl -n "$NAMESPACE" delete secret "$job-source" --ignore-not-found' EXIT
+          jq -n --arg job "$job" --arg image "$CRANE_IMAGE" --arg images "$IMAGES" '{
+            apiVersion: "batch/v1", kind: "Job",
+            metadata: {name: $job},
+            spec: {
+              backoffLimit: 0, ttlSecondsAfterFinished: 86400, activeDeadlineSeconds: 18000,
+              template: {
+                metadata: {labels: {"tuist.dev/vm-image-registry-writer": "true"}},
+                spec: {
+                  restartPolicy: "Never",
+                  automountServiceAccountToken: false,
+                  nodeSelector: {"node.cluster.x-k8s.io/pool": "general"},
+                  securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532,
+                    seccompProfile: {type: "RuntimeDefault"}},
+                  containers: [{
+                    name: "copy", image: $image,
+                    command: ["/busybox/sh", "-ec", "for ref in $IMAGES; do dst=\"vm-image-registry-write:5000/${ref#ghcr.io/}\"; echo \"copying $ref\"; crane copy --insecure --jobs 2 \"$ref\" \"$dst\"; crane digest --insecure \"$dst\"; done"],
+                    env: [{name: "IMAGES", value: $images}, {name: "DOCKER_CONFIG", value: "/docker"}],
+                    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                      capabilities: {drop: ["ALL"]}},
+                    resources: {requests: {cpu: "500m", memory: "512Mi"}, limits: {cpu: "2", memory: "2Gi"}},
+                    volumeMounts: [{name: "source", mountPath: "/docker", readOnly: true},
+                                   {name: "tmp", mountPath: "/tmp"}]
+                  }],
+                  volumes: [{name: "source", secret: {secretName: ($job + "-source")}},
+                            {name: "tmp", emptyDir: {sizeLimit: "1Gi"}}]
+                }
+              }
+            }
+          }' | kubectl -n "$NAMESPACE" apply -f -
+          # Xcode images are tens of GB; Tigris to Tigris through the write
+          # pod. The Job's deadline bounds this loop.
+          until [ -n "$(kubectl -n "$NAMESPACE" get "job/$job" \
+              -o jsonpath='{.status.succeeded}{.status.failed}')" ]; do
+            sleep 30
+          done
+          kubectl -n "$NAMESPACE" logs "job/$job" --tail=200 || true
+          [ "$(kubectl -n "$NAMESPACE" get "job/$job" -o jsonpath='{.status.succeeded}')" = "1" ]
+      - name: Nonsecret diagnostics on failure
+        if: failure()
+        run: |
+          set +e
+          kubectl -n "$NAMESPACE" get deploy,svc,externalsecret,jobs,pods -o wide
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp | tail -50

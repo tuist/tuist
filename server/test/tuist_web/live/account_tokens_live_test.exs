@@ -171,7 +171,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
     {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/tokens")
 
     organization = account |> Repo.preload(:organization) |> Map.fetch!(:organization)
-    {:ok, _role} = Accounts.update_user_role_in_organization(user, organization, :user)
+    {:ok, _role} = Accounts.update_user_role_in_organization(user, organization, :user, enforce_last_admin: false)
 
     html =
       render_submit(lv, "create_account_token", %{
@@ -382,8 +382,10 @@ defmodule TuistWeb.AccountTokensLiveTest do
              "account:cache:write",
              "account:members:read",
              "account:members:write",
+             "account:pulse:write",
              "account:registry:read",
              "account:registry:write",
+             "account:remote_builds:write",
              "account:runners:read",
              "account:runners:write",
              "account:sandboxes:write",
@@ -469,7 +471,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
     assert html =~ "Revoke old-ci? This action cannot be undone."
     refute html =~ "data-confirm"
     document = Floki.parse_fragment!(html)
-    assert length(Floki.find(document, "#revoke-account-token-modal-portal .noora-line-divider")) == 1
+    assert length(Floki.find(document, "#revoke-account-token-modal-portal .noora-content-divider")) == 1
     assert Floki.find(document, ~s([data-part="revoke-account-token-modal-content"])) != []
 
     assert {:error, {:live_redirect, %{to: redirect_to}}} =
@@ -485,7 +487,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
     {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/tokens/#{token.id}")
 
     organization = account |> Repo.preload(:organization) |> Map.fetch!(:organization)
-    {:ok, _role} = Accounts.update_user_role_in_organization(user, organization, :user)
+    {:ok, _role} = Accounts.update_user_role_in_organization(user, organization, :user, enforce_last_admin: false)
 
     render_hook(lv, "revoke_account_token", %{})
 

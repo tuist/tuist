@@ -159,6 +159,7 @@ const (
 	EvictExpired    = "expired"
 	EvictIdle       = "idle"
 	EvictSuperseded = "superseded"
+	EvictUnlisted   = "unlisted"
 	EvictConflict   = "head_conflict"
 	EvictNoMetadata = "no_metadata"
 	EvictCleared    = "cleared"
@@ -167,11 +168,15 @@ const (
 // Cold reasons say why a warm identity's branch started empty on this host:
 // a download of its lineage was in flight, the host evicted its last copy
 // (ColdEvicted followed by the eviction reason), or the host has no record of
-// holding one.
+// holding one. A checkout the host could not give a job also says the lineage
+// has no saved copy anywhere yet (ColdNoSavedCopy) or that the host refuses to
+// start one from this lineage's exports (ColdRefused).
 const (
 	ColdDownloading = "downloading"
 	ColdEvicted     = "evicted_"
 	ColdNotOnHost   = "not_on_host"
+	ColdNoSavedCopy = "no_saved_copy"
+	ColdRefused     = "refused"
 )
 
 // evictionReasons are the reasons a master is evicted for, the suffixes a cold

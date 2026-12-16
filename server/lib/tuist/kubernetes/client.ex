@@ -25,6 +25,8 @@ defmodule Tuist.Kubernetes.Client do
   @token_path Path.join(@service_account_dir, "token")
   @ca_path Path.join(@service_account_dir, "ca.crt")
   @field_manager "tuist-server"
+  @resize_conflict_attempts 4
+  @resize_conflict_backoff_ms 250
 
   # ----- Generic verbs (used by Kura) -----
 
@@ -83,6 +85,16 @@ defmodule Tuist.Kubernetes.Client do
 
   def delete_kura_instance(namespace, name, opts \\ []) do
     delete("/apis/kura.tuist.dev/v1alpha1/namespaces/#{namespace}/kurainstances/#{name}", opts)
+  end
+
+  def list_kura_instances(namespace, opts \\ []) do
+    case request(:get, "/apis/kura.tuist.dev/v1alpha1/namespaces/#{namespace}/kurainstances",
+           opts: opts,
+           timeout: opts[:timeout]
+         ) do
+      {:ok, %{"items" => items}} -> {:ok, items}
+      {:error, _} = err -> err
+    end
   end
 
   # ----- Runner dispatch helpers -----
@@ -229,15 +241,22 @@ defmodule Tuist.Kubernetes.Client do
   this does not narrow the principal to a ServiceAccount; the caller compares
   the username itself.
 
+  A nil `audience` reviews the token for the apiserver's own audiences, as a
+  Pod's automounted token claims.
+
   Returns `{:error, :unauthenticated}` when the token is rejected or does not
   claim `audience`.
   """
-  def create_bound_token_review(token, audience, opts \\ []) when is_binary(token) and is_binary(audience) do
+  def create_bound_token_review(token, audience, opts \\ [])
+      when is_binary(token) and (is_binary(audience) or is_nil(audience)) do
+    # No audiences means the apiserver's own.
+    audiences = List.wrap(audience)
+
     body =
       JSON.encode!(%{
         "apiVersion" => "authentication.k8s.io/v1",
         "kind" => "TokenReview",
-        "spec" => %{"token" => token, "audiences" => [audience]}
+        "spec" => %{"token" => token, "audiences" => audiences}
       })
 
     case request(:post, "/apis/authentication.k8s.io/v1/tokenreviews",
@@ -248,7 +267,7 @@ defmodule Tuist.Kubernetes.Client do
          ) do
       {:ok, %{"status" => %{"authenticated" => true, "user" => %{"username" => username} = user} = status}}
       when is_binary(username) ->
-        if audience in (status["audiences"] || [audience]) do
+        if Enum.all?(audiences, &(&1 in (status["audiences"] || audiences))) do
           {:ok, %{username: username, uid: user["uid"], extra: Map.get(user, "extra") || %{}}}
         else
           {:error, :unauthenticated}
@@ -464,6 +483,31 @@ defmodule Tuist.Kubernetes.Client do
   """
   def resize_sandbox_daemon_memory(namespace, name, bytes, opts \\ [])
       when is_binary(namespace) and is_binary(name) and is_integer(bytes) and bytes > 0 do
+    resize_sandbox_daemon_memory(namespace, name, bytes, opts, @resize_conflict_attempts)
+  end
+
+  # The kubelet rewrites the Pod's status, more than once, while it applies a
+  # resize, such as the CPU one `Capacity.reconcile_allocation/1` sends just
+  # before this, which moves its resourceVersion between the read and the
+  # write. The caller holds the node's lock, so a fresh read is still the
+  # latest. An immediate single reread lost that race 11 times on 2026-12-10,
+  # each failing a `ReclaimCapacityWorker` run.
+  defp resize_sandbox_daemon_memory(namespace, name, bytes, opts, attempts) do
+    case patch_sandbox_daemon_memory(namespace, name, bytes, opts) do
+      {:error, "Kubernetes API patch " <> _ = reason} = conflict ->
+        if attempts > 1 and String.contains?(reason, " returned 409:") do
+          Process.sleep(@resize_conflict_backoff_ms)
+          resize_sandbox_daemon_memory(namespace, name, bytes, opts, attempts - 1)
+        else
+          conflict
+        end
+
+      result ->
+        result
+    end
+  end
+
+  defp patch_sandbox_daemon_memory(namespace, name, bytes, opts) do
     quantity = Integer.to_string(bytes)
     resources = %{requests: %{memory: quantity}, limits: %{memory: quantity}}
     path = "/api/v1/namespaces/#{namespace}/pods/#{name}"
@@ -472,18 +516,24 @@ defmodule Tuist.Kubernetes.Client do
     # PATCH in flight after the caller released its database lock; that write
     # must conflict if a newer resize or Pod replacement has already landed.
     case request(:get, path, opts: opts, timeout: 5_000) do
-      {:ok, %{"metadata" => %{"resourceVersion" => version, "uid" => uid}}}
+      {:ok, %{"metadata" => %{"resourceVersion" => version, "uid" => uid}} = pod}
       when is_binary(version) and is_binary(uid) ->
-        request(:patch, path <> "/resize",
-          opts: opts,
-          timeout: 5_000,
-          body:
-            JSON.encode!(%{
-              metadata: %{resourceVersion: version, uid: uid},
-              spec: %{containers: [%{name: "sandboxd", resources: resources}]}
-            }),
-          headers: [{"content-type", "application/strategic-merge-patch+json"}]
-        )
+        # Placements waiting on one growth each ask for it again; a Pod that
+        # already asks for the size needs no write.
+        if memory_resources(pod) == %{"requests" => quantity, "limits" => quantity} do
+          {:ok, pod}
+        else
+          request(:patch, path <> "/resize",
+            opts: opts,
+            timeout: 5_000,
+            body:
+              JSON.encode!(%{
+                metadata: %{resourceVersion: version, uid: uid},
+                spec: %{containers: [%{name: sandbox_vm_container(pod), resources: resources}]}
+              }),
+            headers: [{"content-type", "application/strategic-merge-patch+json"}]
+          )
+        end
 
       {:error, reason} ->
         {:error, reason}
@@ -492,6 +542,125 @@ defmodule Tuist.Kubernetes.Client do
         {:error, :invalid_pod}
     end
   end
+
+  defp memory_resources(pod) do
+    pod
+    |> get_in(["spec", "containers"])
+    |> List.wrap()
+    |> Enum.find(%{}, &(&1["name"] == sandbox_vm_container(pod)))
+    |> Map.get("resources", %{})
+    |> Map.new(fn {kind, values} -> {kind, values["memory"]} end)
+  end
+
+  @doc """
+  Resizes the CPU request of a sandbox daemon Pod's VM container
+  (`sandbox_vm_container/1`) in place, leaving its memory and its absent CPU limit alone. `target` gets the
+  CPU the kubelet has allocated the container in millicores (its request
+  while nothing is pending) and returns the request to ask for; nothing is
+  written when the Pod already asks for it. Fenced like
+  `resize_sandbox_daemon_memory/4`: the PATCH carries the resourceVersion
+  and UID the current request was read at. Returns
+  `{:ok, millicores, applied?}`: the request the Pod asks for afterwards and
+  whether the kubelet has already allocated it.
+  """
+  def resize_sandbox_daemon_cpu(namespace, name, target, opts \\ [])
+      when is_binary(namespace) and is_binary(name) and is_function(target, 1) do
+    path = "/api/v1/namespaces/#{namespace}/pods/#{name}"
+
+    with {:ok, %{"metadata" => %{"resourceVersion" => version, "uid" => uid}} = pod}
+         when is_binary(version) and is_binary(uid) <- request(:get, path, opts: opts, timeout: 5_000),
+         {:ok, requested} <- sandboxd_cpu_request(pod) do
+      allocated = sandboxd_cpu_allocated(pod, requested)
+
+      case target.(allocated) do
+        ^requested ->
+          {:ok, requested, requested == allocated}
+
+        milli when is_integer(milli) and milli > 0 ->
+          resources = %{requests: %{cpu: "#{milli}m"}}
+
+          with {:ok, _pod} <-
+                 request(:patch, path <> "/resize",
+                   opts: opts,
+                   timeout: 5_000,
+                   body:
+                     JSON.encode!(%{
+                       metadata: %{resourceVersion: version, uid: uid},
+                       spec: %{containers: [%{name: sandbox_vm_container(pod), resources: resources}]}
+                     }),
+                   headers: [{"content-type", "application/strategic-merge-patch+json"}]
+                 ) do
+            {:ok, milli, false}
+          end
+      end
+    else
+      {:error, reason} -> {:error, reason}
+      {:ok, _invalid_pod} -> {:error, :invalid_pod}
+    end
+  end
+
+  @doc """
+  The container of a sandbox daemon Pod whose cgroup holds the VMs, and so
+  the one the server resizes: `vmm` once the Pod runs Firecracker in its own
+  container, which outlives a `sandboxd` image upgrade, else `sandboxd`.
+  Takes the Pod (or its spec) as the API returns it.
+  """
+  def sandbox_vm_container(%{"spec" => spec}), do: sandbox_vm_container(spec)
+
+  def sandbox_vm_container(%{"containers" => containers}) when is_list(containers) do
+    if Enum.any?(containers, &(&1["name"] == "vmm")), do: "vmm", else: "sandboxd"
+  end
+
+  def sandbox_vm_container(_pod), do: "sandboxd"
+
+  # What the kubelet admitted, which a deferred growth has not reached yet.
+  defp sandboxd_cpu_allocated(pod, requested) do
+    pod
+    |> get_in(["status", "containerStatuses"])
+    |> List.wrap()
+    |> Enum.find(&(&1["name"] == sandbox_vm_container(pod)))
+    |> case do
+      %{"allocatedResources" => %{"cpu" => quantity}} -> quantity
+      %{"resources" => %{"requests" => %{"cpu" => quantity}}} -> quantity
+      _unreported -> nil
+    end
+    |> case do
+      nil ->
+        requested
+
+      quantity ->
+        case cpu_milli(quantity) do
+          {:ok, milli} -> milli
+          {:error, _invalid} -> requested
+        end
+    end
+  end
+
+  defp sandboxd_cpu_request(pod) do
+    pod
+    |> get_in(["spec", "containers"])
+    |> List.wrap()
+    |> Enum.find(&(&1["name"] == sandbox_vm_container(pod)))
+    |> case do
+      %{"resources" => %{"requests" => %{"cpu" => quantity}}} -> cpu_milli(quantity)
+      _no_request -> {:error, :invalid_pod}
+    end
+  end
+
+  defp cpu_milli(quantity) when is_binary(quantity) do
+    case Regex.run(~r/^(\d+)m$/, quantity) do
+      [_all, milli] ->
+        {:ok, String.to_integer(milli)}
+
+      nil ->
+        case Float.parse(quantity) do
+          {cores, ""} -> {:ok, round(cores * 1000)}
+          _other -> {:error, :invalid_pod}
+        end
+    end
+  end
+
+  defp cpu_milli(cores) when is_number(cores), do: {:ok, round(cores * 1000)}
 
   @doc """
   Deletes a runner Pod and its same-named per-Pod ServiceAccount.
@@ -553,6 +722,30 @@ defmodule Tuist.Kubernetes.Client do
          "metadata" => %{"namespace" => namespace, "name" => name}
        }) do
     {:ok, "/apis/apps/v1/namespaces/#{namespace}/deployments/#{name}"}
+  end
+
+  defp manifest_path(%{
+         "apiVersion" => "batch/v1",
+         "kind" => "Job",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/apis/batch/v1/namespaces/#{namespace}/jobs/#{name}"}
+  end
+
+  defp manifest_path(%{
+         "apiVersion" => "tuist.dev/v1alpha1",
+         "kind" => "RunnerPool",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/apis/tuist.dev/v1alpha1/namespaces/#{namespace}/runnerpools/#{name}"}
+  end
+
+  defp manifest_path(%{
+         "apiVersion" => "v1",
+         "kind" => "ConfigMap",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/api/v1/namespaces/#{namespace}/configmaps/#{name}"}
   end
 
   defp manifest_path(%{"kind" => kind}), do: {:error, "unsupported Kubernetes manifest kind #{kind}"}

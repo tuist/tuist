@@ -27,10 +27,36 @@ type Signals struct {
 	// floors of pools not in use are funded most used first. An older
 	// server omits it and it decodes as 0, which leaves recency to decide.
 	HoursWithJobs int32 `json:"hours_with_jobs"`
+	// ColdJobs is how many of the pool's jobs of the last two weeks arrived
+	// with another of its jobs in the 30 s before them: the jobs one warm
+	// runner does not cover, which boot cold unless the learned floor above
+	// it is funded. 0 when the pool had no job in the last day. Warm floors
+	// are funded most cold jobs first. An older server omits it and it
+	// decodes as 0, which leaves HoursWithJobs to decide, as before.
+	ColdJobs int32 `json:"cold_jobs"`
+	// RemoteExecutionFloorSlots is the remote execution floor the server
+	// learned from the first wave of the accounts' recent builds, in VM
+	// slots, or 0 when no account started a build in the last 30 minutes.
+	// Fleet-wide: every pool gets the same value. An older server omits it
+	// and it decodes as 0, which leaves the fixed floor.
+	RemoteExecutionFloorSlots int32 `json:"remote_execution_floor_slots"`
 	// PreferredNodes holds one Node per oldest queued job, in queue order: a
 	// host that holds the custom cache volumes the job is predicted to attach
 	// and has cache disk room for them. A Node repeats once per job it fits.
 	PreferredNodes []string `json:"preferred_nodes,omitempty"`
+	// RecentPreferredNodes supplies bounded recent-demand placement for macOS
+	// warm spares only when there are no queued candidates. Older servers omit
+	// it, leaving the existing golden-only placement unchanged.
+	RecentPreferredNodes []string `json:"recent_preferred_nodes,omitempty"`
+	// Images is an image pool's dispatchable queued jobs counted by the
+	// account image they run, oldest job first. Other pools omit it.
+	Images []ImageDemand `json:"images,omitempty"`
+}
+
+// ImageDemand is how many dispatchable jobs of an image pool run Image.
+type ImageDemand struct {
+	Image  string `json:"image"`
+	Queued int32  `json:"queued"`
 }
 
 // CurrentOccupancy returns the server's complete capacity-held signal.
@@ -59,7 +85,7 @@ func (s Signals) CurrentOccupancy() int32 {
 // it does not self-heal.
 //
 // One Pod is the whole fix: it is enough to enter the race for freed
-// headroom, and it enters tier 1 of AllocateFleet, which is granted even
+// headroom, and it enters tier 1 of AllocateCompute, which is granted even
 // past capacity. Sizing for the full withheld count instead would recreate
 // exactly the idle-Pod squatting the withholding exists to prevent, which
 // is why this saturates at 1 rather than scaling with `Withheld`.
@@ -79,11 +105,10 @@ func (s Signals) Load() int32 {
 	return s.CurrentOccupancy() + s.Queued + s.BlockedDemand()
 }
 
-// InUse reports whether the pool has load now or held a runner session in
-// the last hour. A pool with only a learned floor is not in use: the floor
-// keeps it warm for a burst that may come, not for one that is under way.
+// InUse reports dispatchable/occupied work or a session in the last hour.
+// Withheld-only work keeps its tier-1 contender, not priority warm spare.
 func (s Signals) InUse() bool {
-	return s.Load() > 0 || s.P95ConcurrentLastHour > 0
+	return s.CurrentOccupancy()+s.Queued > 0 || s.P95ConcurrentLastHour > 0
 }
 
 // PolicyKnobs are the per-pool autoscaling parameters from the
@@ -91,19 +116,55 @@ func (s Signals) InUse() bool {
 type PolicyKnobs struct {
 	MinWarmPoolFloor        int32
 	MaxLearnedWarmPoolFloor int32
+	MinLearnedWarmPoolFloor int32
 	MaxReplicas             int32
 	// IgnoreRecentPeak is `!autoscaling.holdRecentPeak`, inverted so the
 	// zero value keeps the default.
 	IgnoreRecentPeak bool
+	// HoldLearnedSpare keeps the whole learned spare on a quiet pool: the
+	// pool had work within `learnedSpareHoldMinutes`, or the time is inside
+	// its daily `learnedSpareFromHourUTC`..`learnedSpareUntilHourUTC`.
+	HoldLearnedSpare bool
 }
 
 // LearnedSpare is the idle runners the pool keeps above its load for the
 // next burst: the server's learned floor, capped by the pool's
 // `maxLearnedWarmPoolFloor`.
+//
+// The whole burst is kept only while the pool is in use (`InUse`: work now
+// or a job in the last hour). A quiet pool keeps one: the server learns the
+// floor for any pool with a job in the last day, so a pool that ran one
+// fan-out held its burst for the next 24 hours. On 2026-11-27 that was 8
+// runners on 26.3 (no job after 21:56 the day before), 7 on 27.0 and, from
+// 23:00, 7 on 27.2 with macOS 27, about half the 46-seat rack, while the
+// warm runners of 26.0.1 and 26.5, pools with a job every few hours, sat
+// Pending for six to nine hours. A burst on a quiet pool now boots cold
+// past its first runner, on seats left free rather than ones preemption has
+// to retire first.
+//
+// While the pool is in use the spare is at least `minLearnedWarmPoolFloor`.
+// The learned value is a 90th percentile over every account's jobs on the
+// pool, so one account's larger fan-outs fall in the 10% it leaves cold: on
+// bundle-27's 16 vCPU pool N26's 6-job fan-outs were 35 of 308 jobs, the
+// pool learned 4, and half of N26's jobs from 2026-12-01 to 12-03 waited
+// over 10 s for a whole host each. A pool the server learned nothing for
+// (no job in the last day, or no account that can claim) keeps none.
+//
+// `HoldLearnedSpare` counts the pool as in use past that hour. On the Linux
+// 16 vCPU 64 GB pool one account's 5-job bursts come one to four hours apart:
+// the 20:12 burst on 2026-12-05, 180 minutes after the pool's previous job,
+// found 2 warm runners and its last jobs waited 42 and 135 s.
 func LearnedSpare(s Signals, k PolicyKnobs) int32 {
+	inUse := s.InUse() || k.HoldLearnedSpare
 	spare := s.LearnedWarmFloor
+	if spare > 0 && spare < k.MinLearnedWarmPoolFloor && inUse {
+		spare = k.MinLearnedWarmPoolFloor
+	}
 	if spare > k.MaxLearnedWarmPoolFloor {
 		spare = k.MaxLearnedWarmPoolFloor
+	}
+	if spare > 1 && !inUse {
+		spare = 1
 	}
 	if spare < 0 {
 		return 0
@@ -111,7 +172,7 @@ func LearnedSpare(s Signals, k PolicyKnobs) int32 {
 	return spare
 }
 
-// WarmFloor is the pool's floor tier for the fleet allocator: the
+// WarmFloor is the pool's floor tier for the compute allocator: the
 // replicas it keeps before any p95 headroom. That is `minWarmPoolFloor`,
 // or load plus the learned spare when that is higher.
 func WarmFloor(s Signals, k PolicyKnobs) int32 {

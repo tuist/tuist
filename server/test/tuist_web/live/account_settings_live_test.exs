@@ -139,7 +139,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
 
     conn =
       conn
-      |> log_in_user(user)
+      |> log_in_operator(user)
       |> Plug.Conn.put_session("operator_grants", %{
         organization.account.name => %{
           tier: :admin,

@@ -42,6 +42,27 @@ defmodule Tuist.RemoteExecution.PromExPlugin do
           reporter_options: [buckets: @duration_buckets],
           description: "VM reservation, creation and preparation, by outcome."
         ),
+        distribution([:tuist, :remote_execution, :prepare_step, :duration, :milliseconds],
+          event_name: [:tuist, :remote_execution, :prepare_step],
+          measurement: :duration,
+          unit: {:native, :millisecond},
+          tags: [:step, :outcome],
+          reporter_options: [buckets: @duration_buckets],
+          description:
+            "Steps of a VM's preparation: the account lock, the reserve around it, placement (node lock and carve-out growth included), the node's create and the CAS preconnect."
+        ),
+        counter([:tuist, :remote_execution, :placement_refusals, :total],
+          event_name: [:tuist, :remote_execution, :placement_refusal],
+          tags: [:reason],
+          description:
+            "Workers a VM placement found no room on, by the first check that failed: disk_guard, cpu, disk_budget, disk_space, filesystem, memory (no growth or a held lock), or no_worker."
+        ),
+        counter([:tuist, :remote_execution, :task_sizing, :total],
+          event_name: [:tuist, :remote_execution, :task_sizing],
+          tags: [:reason],
+          description:
+            "Automatic task sizing decisions for actions of flagged accounts: unmeasured (default), the size asked for (explicit), the measured peak (measured_memory) or an OOM floor (oom_floor)."
+        ),
         counter([:tuist, :remote_execution, :leases, :total],
           event_name: [:tuist, :remote_execution, :lease],
           tags: [:outcome],

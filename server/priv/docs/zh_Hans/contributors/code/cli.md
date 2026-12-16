@@ -5,13 +5,13 @@
   "description": "为 Tuist CLI 做出贡献。"
 }
 ---
-# CLI {#cli}
+# 命令行界面 {#cli}
 
 来源：[github.com/tuist/tuist/tree/main/Tuist](https://github.com/tuist/tuist/tree/main/Tuist) 和 [github.com/tuist/tuist/tree/main/cli](https://github.com/tuist/tuist/tree/main/cli)
 
 ## 用途 {#what-it-is-for}
 
-CLI 是 Tuist 的核心。它负责项目生成、自动化工作流（测试、运行、依赖图和检查），并提供与 Tuist 服务器的接口，以支持身份验证、缓存、洞察、预览、注册表和选择性测试等功能。
+命令行界面是 Tuist 的核心。它负责项目生成、自动化工作流（测试、运行、依赖图和检查），并提供与 Tuist 服务器的接口，以支持身份验证、缓存、Insights、Previews、Registry 和选择性测试等功能。
 
 ## 如何贡献 {#how-to-contribute}
 
@@ -23,7 +23,7 @@ CLI 是 Tuist 的核心。它负责项目生成、自动化工作流（测试、
 ### 本地设置 {#set-up-locally}
 
 - 克隆仓库：`git clone git@github.com:tuist/tuist.git`
-- 使用[官方安装脚本](https://mise.jdx.dev/getting-started.html)安装 Mise（不要使用 Homebrew），然后运行 `mise install`
+- 使用 [官方安装脚本](https://mise.jdx.dev/getting-started.html)（而非 Homebrew）安装 Mise，并运行 `mise install`
 - 安装 Tuist 依赖：`tuist install`
 - 生成工作区：`tuist generate`
 
@@ -32,7 +32,7 @@ CLI 是 Tuist 的核心。它负责项目生成、自动化工作流（测试、
 > [!NOTE]
 > **`xed .`**
 >
-> 如果你尝试使用 `xed .` 打开项目，它将打开包而不是 Tuist 生成的工作区。请使用 `Tuist.xcworkspace`。
+> 如果你尝试使用 `xed .` 打开项目，它将打开软件包，而不是 Tuist 生成的工作区。请使用 `Tuist.xcworkspace`。
 
 
 ### 运行 Tuist {#run-tuist}
@@ -44,7 +44,7 @@ CLI 是 Tuist 的核心。它负责项目生成、自动化工作流（测试、
 > [!WARNING]
 > **ProjectDescription 编译**
 >
-> CLI 依赖于已构建的 `ProjectDescription`。如果运行失败，请先构建 `Tuist-Workspace` scheme。
+> 命令行界面依赖于 `ProjectDescription` 的构建。如果运行失败，请先构建 `Tuist-Workspace` scheme。
 
 
 #### 从终端 {#from-the-terminal}

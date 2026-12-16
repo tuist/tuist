@@ -59,7 +59,7 @@ defmodule Tuist.Kura.Workers.AwaitActivationWorkerTest do
     {:ok, first} = AwaitActivationWorker.enqueue(server)
 
     # What a deploy killing a run past the grace period leaves behind.
-    # `Oban.Plugins.Lifeline` only rescues it after 30 minutes, so without
+    # `Oban.Lifeline` only rescues it after 30 minutes, so without
     # reclaiming it the fast path would be off this server for that long.
     orphan(first, attempted_seconds_ago: 300)
 

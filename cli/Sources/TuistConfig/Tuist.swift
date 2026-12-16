@@ -37,9 +37,21 @@ public struct Tuist: Equatable, Hashable, Sendable {
     public struct TestInsights: Equatable, Hashable, Sendable {
         public struct Coverage: Equatable, Hashable, Sendable {
             public let upload: Bool
+            /// The globs coverage and coverage-based selection act on (a `!` pattern excludes), as the configuration
+            /// wrote them. Empty for the whole repository.
+            public let paths: [String]
+            public enum Scope: String, Equatable, Hashable, Sendable {
+                case run, test
+            }
 
-            public init(upload: Bool = false) {
+            /// What a run that uploads coverage records: `.test` adds per-test evidence (`TUIST_TEST_COVERAGE_SCOPE`
+            /// wins). The loaders resolve an unset scope: `.test` with the coverage strategy, `.run` otherwise.
+            public let scope: Scope
+
+            public init(upload: Bool = false, paths: [String] = [], scope: Scope = .run) {
                 self.upload = upload
+                self.paths = paths
+                self.scope = scope
             }
         }
 
@@ -51,8 +63,17 @@ public struct Tuist: Equatable, Hashable, Sendable {
             /// nil for the default selective testing, which skips only test targets whose hash already passed.
             public let strategy: Strategy?
 
-            public init(strategy: Strategy? = nil) {
+            /// The coverage strategy's tracked-file patterns, each made absolute from the project's root (a `!`
+            /// pattern keeps its `!` in front): a change to a file one matches runs every test in scope.
+            public let trackedFiles: [String]
+
+            /// Whether the coverage strategy selects outside CI too (`.coverage(local: true)`).
+            public let local: Bool
+
+            public init(strategy: Strategy? = nil, trackedFiles: [String] = [], local: Bool = false) {
                 self.strategy = strategy
+                self.trackedFiles = trackedFiles
+                self.local = local
             }
         }
 

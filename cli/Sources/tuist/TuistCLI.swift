@@ -10,8 +10,12 @@ import TuistSupport
 @_documentation(visibility: private)
 private enum TuistCLI {
     static func main() async throws {
+        CargoCommand.runsInTuistExecutable()
+        if let arguments = CargoCommand.hookArguments(in: CommandLine.arguments) {
+            exit(await CargoCommand.runHook(arguments))
+        }
         if let arguments = CargoCommand.delegatedArguments(in: CommandLine.arguments),
-           ["__compiler", "__native", "__script"].contains(arguments.first ?? "")
+           ["__compiler", "__native", "__script", "__test"].contains(arguments.first ?? "")
         {
             exit(await CargoCommand.runHook(arguments))
         }

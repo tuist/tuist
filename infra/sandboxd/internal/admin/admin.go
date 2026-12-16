@@ -24,6 +24,7 @@ type Backend interface {
 	List() []protocol.SandboxInfo
 	Templates() []protocol.TemplateInfo
 	BuildTemplate(ctx context.Context, name, tag string, shape template.Shape) error
+	InstallTemplate(ctx context.Context, args protocol.InstallTemplateArgs) (protocol.InstallTemplateResult, error)
 }
 
 type createRequest struct {
@@ -32,8 +33,29 @@ type createRequest struct {
 	TemplateTag string `json:"template_tag"`
 	VCPUs       int    `json:"vcpus"`
 	MemoryMB    int    `json:"memory_mb"`
-	WorkspaceGB int    `json:"workspace_gb"`
-	Hostname    string `json:"hostname"`
+	// MemoryRequestMB is protocol.CreateArgs.MemoryRequestMB.
+	MemoryRequestMB int    `json:"memory_request_mb"`
+	WorkspaceGB     int    `json:"workspace_gb"`
+	Hostname        string `json:"hostname"`
+	// FromDiskSnapshot and CacheImage are protocol.CreateArgs' fields of
+	// the same names.
+	FromDiskSnapshot string `json:"from_disk_snapshot"`
+	CacheImage       string `json:"cache_image"`
+	// FromArchive is protocol.CreateArgs' field of the same name.
+	FromArchive *protocol.ArchiveSource `json:"from_archive"`
+}
+
+type archiveDisksRequest struct {
+	PartSize int64    `json:"part_size"`
+	PartURLs []string `json:"part_urls"`
+}
+
+type pauseRequest struct {
+	SyncDisks bool `json:"sync_disks"`
+}
+
+type saveDisksRequest struct {
+	SnapshotID string `json:"snapshot_id"`
 }
 
 type execRequest struct {
@@ -48,6 +70,14 @@ type execResponse struct {
 	Stderr     string `json:"stderr"`
 	ExitCode   int    `json:"exit_code"`
 	DurationMs int64  `json:"duration_ms"`
+}
+
+// installRequest is protocol.InstallTemplateArgs without the name and tag,
+// which the path carries.
+type installRequest struct {
+	Image       string                     `json:"image"`
+	Artifact    *protocol.TemplateArtifact `json:"artifact"`
+	RootfsBytes int64                      `json:"rootfs_bytes"`
 }
 
 type buildRequest struct {
@@ -67,6 +97,8 @@ func NewHandler(backend Backend, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /v1/sandboxes/{id}", h.status)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/pause", h.pause)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/resume", h.resume)
+	mux.HandleFunc("POST /v1/sandboxes/{id}/save_disks", h.saveDisks)
+	mux.HandleFunc("POST /v1/disk_snapshots/{id}/archive", h.archiveDisks)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/delete", h.delete)
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}", h.delete)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", h.exec)
@@ -74,6 +106,7 @@ func NewHandler(backend Backend, log *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/worker/stop", h.stopWorker)
 	mux.HandleFunc("GET /v1/templates", h.templates)
 	mux.HandleFunc("POST /v1/templates/{name}/{tag}/build", h.build)
+	mux.HandleFunc("POST /v1/templates/{name}/{tag}/install", h.install)
 	return mux
 }
 
@@ -96,7 +129,7 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, sandbox.ErrAlreadyExists), errors.Is(err, sandbox.ErrBusy), errors.Is(err, sandbox.ErrNotRunning),
 		errors.Is(err, sandbox.ErrNotPaused), errors.Is(err, sandbox.ErrNoWorker), errors.Is(err, sandbox.ErrWorkerRunning):
 		status = http.StatusConflict
-	case errors.Is(err, errBadRequest):
+	case errors.Is(err, errBadRequest), errors.Is(err, sandbox.ErrCacheImage):
 		status = http.StatusBadRequest
 	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})
@@ -151,7 +184,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("id: %v", err)})
 		return
 	}
-	for field, value := range map[string]string{"template": req.Template, "template_tag": req.TemplateTag} {
+	for field, value := range map[string]string{"template": req.Template, "template_tag": req.TemplateTag, "from_disk_snapshot": req.FromDiskSnapshot, "cache_image": req.CacheImage} {
 		if value == "" {
 			continue
 		}
@@ -162,7 +195,8 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.backend.Create(r.Context(), protocol.CreateArgs{
 		SandboxID: id, Template: req.Template, TemplateTag: req.TemplateTag, VCPUs: req.VCPUs,
-		MemoryMB: req.MemoryMB, WorkspaceGB: req.WorkspaceGB, Hostname: req.Hostname,
+		MemoryMB: req.MemoryMB, MemoryRequestMB: req.MemoryRequestMB, WorkspaceGB: req.WorkspaceGB, Hostname: req.Hostname,
+		FromDiskSnapshot: req.FromDiskSnapshot, CacheImage: req.CacheImage, FromArchive: req.FromArchive,
 	})
 	if err != nil {
 		writeError(w, err)
@@ -189,7 +223,55 @@ func (h *handler) pause(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := h.backend.PauseWith(r.Context(), protocol.PauseArgs{SandboxID: id})
+	// A bodyless pause stays valid: the lifecycle scripts send none.
+	var req pauseRequest
+	if r.ContentLength != 0 {
+		if err := decode(r, &req); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	res, err := h.backend.PauseWith(r.Context(), protocol.PauseArgs{SandboxID: id, SyncDisks: req.SyncDisks})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) saveDisks(w http.ResponseWriter, r *http.Request) {
+	id, ok := segment(w, r, "id")
+	if !ok {
+		return
+	}
+	var req saveDisksRequest
+	if err := decode(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	if _, err := safepath.Segment(req.SnapshotID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("snapshot_id: %v", err)})
+		return
+	}
+	res, err := h.backend.SaveDisks(r.Context(), protocol.SaveDisksArgs{SandboxID: id, SnapshotID: req.SnapshotID})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) archiveDisks(w http.ResponseWriter, r *http.Request) {
+	id, ok := segment(w, r, "id")
+	if !ok {
+		return
+	}
+	var req archiveDisksRequest
+	if err := decode(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.backend.ArchiveDisks(r.Context(), protocol.ArchiveDisksArgs{SnapshotID: id, PartSize: req.PartSize, PartURLs: req.PartURLs})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -291,6 +373,32 @@ func (h *handler) stopWorker(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) templates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"templates": h.backend.Templates()})
+}
+
+// install is the server's install_template: from a template image or from an
+// account image artifact.
+func (h *handler) install(w http.ResponseWriter, r *http.Request) {
+	name, ok := segment(w, r, "name")
+	if !ok {
+		return
+	}
+	tag, ok := segment(w, r, "tag")
+	if !ok {
+		return
+	}
+	var req installRequest
+	if err := decode(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.backend.InstallTemplate(r.Context(), protocol.InstallTemplateArgs{
+		Name: name, Tag: tag, Image: req.Image, Artifact: req.Artifact, RootfsBytes: req.RootfsBytes,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *handler) build(w http.ResponseWriter, r *http.Request) {

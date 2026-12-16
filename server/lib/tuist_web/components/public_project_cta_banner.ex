@@ -46,17 +46,30 @@ defmodule TuistWeb.Components.PublicProjectCTABanner do
           <.button
             label={dgettext("dashboard", "Talk to us")}
             variant="secondary"
-            href="https://cal.tuist.dev/team/tuist/tuist"
+            href={booking_url(@account_name, @project_name)}
             target="_blank"
             size="large"
           />
         </div>
       </div>
-      <.neutral_button data-part="dismiss" size="medium">
+      <.ghost_button variant="secondary" data-part="dismiss" size="medium">
         <.close />
-      </.neutral_button>
+      </.ghost_button>
     </div>
     """
+  end
+
+  # Tagged here rather than by assets/shared/js/campaign-links.mjs, which the
+  # dashboard does not load: its paths name private accounts and projects.
+  # The banner only shows on public projects, so the path is safe to send.
+  defp booking_url(account_name, project_name) do
+    "https://cal.tuist.dev/team/tuist/tuist?" <>
+      URI.encode_query(
+        utm_source: "tuist.dev",
+        utm_medium: "referral",
+        utm_campaign: "cross-site",
+        utm_content: "/#{account_name}/#{project_name}"
+      )
   end
 
   @public_projects MapSet.new([{"tuist", "tuist"}, {"tuist", "android"}])

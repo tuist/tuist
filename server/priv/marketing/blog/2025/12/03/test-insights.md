@@ -14,10 +14,6 @@ As your test suite grows, you will inevitably face pains like slow test suites o
 
 Test Insights gives you a comprehensive overview of your overall test suite _over time_ along with a detailed report of every test run to ensure your test suite is healthy and is not slowing down your development. No one wants to be waiting an eternity for a CI pipeline to finish only for it to fail with a cryptic error message.
 
-👉 If you'd like to see it in action, check out the video below:
-
-<iframe title="Test Insights" width="560" height="315" src="https://videos.tuist.dev/videos/embed/29g22xYLk6Wjz1q5AHYKXC" style="border: 0px;" allow="fullscreen" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
-
 ## Getting started
 
 To get started with test insights, you will need a [Tuist account and a project](https://tuist.dev/en/docs/guides/server/accounts-and-projects). The best way to get started is to use our [CLI](https://tuist.dev/en/docs/guides/install-tuist) and run the `tuist init` command.

@@ -12,12 +12,16 @@ defmodule Tuist.Runners.APIJobs do
   The caller is the account itself, authenticated with an account token,
   but the script can come from anyone who can push to the repository. Jobs
   are therefore untrusted: they get no cache signing grant or shared cache
-  volumes.
+  volumes. Remote builds (`Tuist.Runners.RemoteBuilds`), which the server
+  writes the script for, read their repository's CI cache volumes but never
+  save them.
   """
 
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.FeatureFlags
+  alias Tuist.GitHub
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.APIJobs.Job
@@ -28,9 +32,11 @@ defmodule Tuist.Runners.APIJobs do
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.Runners.Workers.ExpireAPIJobWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
+  alias Tuist.VCS.GitHubAppInstallation
   alias Tuist.Webhooks.Dispatcher
 
   @default_timeout_minutes 60
@@ -95,27 +101,32 @@ defmodule Tuist.Runners.APIJobs do
           payload: JSON.encode!(payload)
         })
 
-      fn ->
-        case Repo.insert(changeset) do
-          {:ok, job} ->
-            :ok = enqueue(job, account, target)
-
-            {:ok, _} =
-              %{workflow_job_id: job.workflow_job_id}
-              |> ExpireAPIJobWorker.new(schedule_in: @queue_ttl_seconds)
-              |> Oban.insert()
-
-            job
-
-          {:error, changeset} ->
-            Repo.rollback(changeset)
-        end
-      end
+      fn -> insert_and_enqueue(changeset, attrs, account, target) end
       |> Repo.transaction()
       |> case do
         {:ok, job} -> {:ok, job, :created}
         {:error, changeset} -> idempotent_retry(account, attrs, changeset)
       end
+    end
+  end
+
+  defp insert_and_enqueue(changeset, attrs, account, target) do
+    case Repo.insert(changeset) do
+      {:ok, job} ->
+        # Server-created jobs (`RemoteBuilds`) store what they add to the
+        # job before any runner can claim it.
+        if attrs[:on_insert], do: attrs[:on_insert].(job)
+        :ok = enqueue(job, account, target)
+
+        {:ok, _} =
+          %{workflow_job_id: job.workflow_job_id}
+          |> ExpireAPIJobWorker.new(schedule_in: @queue_ttl_seconds)
+          |> Oban.insert()
+
+        job
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
     end
   end
 
@@ -156,18 +167,30 @@ defmodule Tuist.Runners.APIJobs do
     case Enum.find(["script", "timeout_minutes", "env", "secrets", "clone_token"], &(not valid_field?(&1, attrs))) do
       nil ->
         {:ok,
-         %{
-           "script" => script,
-           "env" => attrs[:env] || %{},
-           "secrets" => attrs[:secrets] || %{},
-           "clone_token" => attrs[:clone_token],
-           "timeout_seconds" => timeout * 60
-         }}
+         put_github_clone(
+           %{
+             "script" => script,
+             "env" => attrs[:env] || %{},
+             "secrets" => attrs[:secrets] || %{},
+             "clone_token" => attrs[:clone_token],
+             "timeout_seconds" => timeout * 60
+           },
+           attrs[:github_clone]
+         )}
 
       field ->
         {:error, {:invalid, field}}
     end
   end
+
+  # Server-created jobs (`RemoteBuilds`) name the installation and repository
+  # to clone from instead of a token, which `mint_acquisition/2` mints. The
+  # public API cannot set it.
+  defp put_github_clone(payload, %{"installation_id" => installation_id, "repository" => repository})
+       when is_binary(installation_id) and is_binary(repository),
+       do: Map.put(payload, "github_clone", %{"installation_id" => installation_id, "repository" => repository})
+
+  defp put_github_clone(payload, _github_clone), do: payload
 
   defp valid_field?("script", %{script: script}),
     do: is_binary(script) and script != "" and byte_size(script) <= @max_script_bytes
@@ -215,6 +238,7 @@ defmodule Tuist.Runners.APIJobs do
         account_id: account.id,
         fleet_name: target.pool_name,
         requested_dispatch_label: target.requested_dispatch_label,
+        runner_image: Map.get(target, :runner_image),
         platform: Atom.to_string(target.platform),
         vcpus: target.vcpus,
         memory_gb: target.memory_gb,
@@ -295,6 +319,38 @@ defmodule Tuist.Runners.APIJobs do
     :ok
   end
 
+  @doc """
+  Backstop for completion cleanup and per-job expiry. Clears settled jobs'
+  payloads and expires jobs past the queue TTL whose own expiry was lost.
+  Running is provisional until dispatch commits, so unfinished jobs must keep
+  their payloads here: a failed dispatch can still requeue them for retry.
+  """
+  def purge_stale_payloads do
+    if FeatureFlags.runner_payload_minimization_enabled?() do
+      Repo.update_all(
+        from(j in Job,
+          as: :job,
+          where:
+            not is_nil(j.payload) and
+              not exists(
+                from(w in WorkflowJob,
+                  where: w.workflow_job_id == parent_as(:job).workflow_job_id and is_nil(w.completed_at)
+                )
+              )
+        ),
+        set: [payload: nil]
+      )
+
+      threshold = DateTime.add(DateTime.utc_now(), -@queue_ttl_seconds)
+
+      from(j in Job, where: not is_nil(j.payload) and j.inserted_at < ^threshold, select: j.workflow_job_id)
+      |> Repo.all()
+      |> Enum.each(&expire/1)
+    end
+
+    :ok
+  end
+
   @doc "Whether the caller asked to cancel the job."
   def cancel_requested?(workflow_job_id) do
     Repo.exists?(from(j in Job, where: j.workflow_job_id == ^workflow_job_id and not is_nil(j.cancel_requested_at)))
@@ -307,22 +363,60 @@ defmodule Tuist.Runners.APIJobs do
   def mint_acquisition(account_id, workflow_job_id) do
     case get_job(workflow_job_id) do
       %Job{account_id: ^account_id, payload: encoded} = job when is_binary(encoded) ->
-        {:ok,
-         encoded
-         |> JSON.decode!()
-         |> Map.merge(%{
-           "workflow_job_id" => job.workflow_job_id,
-           "name" => job.name,
-           "repository_url" => job.repository_url,
-           "ref" => job.ref,
-           "commit_sha" => job.commit_sha,
-           "report_token" => JobReportToken.mint(job)
-         })}
+        with {:ok, payload} <- encoded |> JSON.decode!() |> put_clone_token(account_id),
+             {:ok, payload} <- RemoteBuilds.put_acquisition(payload, job) do
+          {:ok,
+           Map.merge(payload, %{
+             "workflow_job_id" => job.workflow_job_id,
+             "name" => job.name,
+             "repository_url" => job.repository_url,
+             "ref" => job.ref,
+             "commit_sha" => job.commit_sha,
+             "report_token" => JobReportToken.mint(job)
+           })}
+        end
+
+      %Job{account_id: ^account_id, payload: nil} ->
+        # Pod reconciliation can requeue a previously dispatched job. Its
+        # secrets are gone: fail it rather than looping through failed mints.
+        Jobs.with_workflow_job_ordering_lock(workflow_job_id, fn ->
+          case Repo.get(WorkflowJob, workflow_job_id) do
+            %WorkflowJob{status: status} when status in @unstarted_statuses ->
+              Claims.complete(workflow_job_id)
+              Jobs.complete(workflow_job_id, "failure")
+
+            _ ->
+              :ok
+          end
+        end)
+
+        {:error, :not_found}
 
       _ ->
         {:error, :not_found}
     end
   end
+
+  # Minted at claim, not at creation: a job can wait in the queue longer than
+  # an installation token lives. The token only reads the one repository,
+  # since the job runs code anyone who can push to it wrote. A failed mint
+  # leaves the job queued for the next claim.
+  defp put_clone_token(%{"github_clone" => %{"installation_id" => id, "repository" => repository}} = payload, account_id) do
+    with %GitHubAppInstallation{account_id: ^account_id} = installation <- Repo.get(GitHubAppInstallation, id),
+         {:ok, %{token: token}} <-
+           GitHub.App.create_scoped_installation_token(installation, [repository], %{"contents" => "read"}) do
+      # GitHub's Git endpoints take an installation token only as a Basic
+      # password; the job runner sends it with this username.
+      {:ok,
+       payload
+       |> Map.delete("github_clone")
+       |> Map.merge(%{"clone_token" => token, "clone_username" => "x-access-token"})}
+    else
+      _ -> {:error, :clone_token_unavailable}
+    end
+  end
+
+  defp put_clone_token(payload, _account_id), do: {:ok, payload}
 
   def record_job_finished(runner_name, account_id, report) do
     with :ok <- JobReports.record_job_finished(runner_name, account_id, report) do

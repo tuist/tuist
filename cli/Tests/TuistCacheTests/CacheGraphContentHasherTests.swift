@@ -10,9 +10,10 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistCache
 
-@Suite
+@Suite(.coverageAttribution)
 struct CacheGraphContentHasherTests {
     private var graphContentHasher: MockGraphContentHashing!
     private var contentHasher: MockContentHashing!

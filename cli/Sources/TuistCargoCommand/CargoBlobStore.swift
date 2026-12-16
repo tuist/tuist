@@ -20,10 +20,24 @@ struct CargoBlobStore {
     /// publication stored is not copied and hashed a second time.
     private static let published = Published()
 
-    /// Writes an index or record file atomically, creating its directory.
+    /// Writes an index or record file atomically, creating its directory. Unlike Foundation's `Data.write`, it does not
+    /// `fsync`: a seed build writes a record for every blob and compilation, and their flushes slowed every rustc
+    /// running beside them. Readers verify or decode what they read, so a write a crash loses is only a miss.
     static func write(_ data: Data, to file: URL) throws {
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
+        let directory = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temporary = directory.appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString).tmp").path
+        let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        do {
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard rename(temporary, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch {
+            unlink(temporary)
+            throw error
+        }
     }
 
     func path(_ digest: REAPI.Digest) -> URL {
@@ -41,6 +55,7 @@ struct CargoBlobStore {
     /// bytes stored even if the source changes meanwhile. A blob already stored is kept and its use renewed.
     @discardableResult
     func publish(_ file: URL, expecting expected: REAPI.Digest? = nil) throws -> REAPI.Digest {
+        let clock = CargoInputHasher.fileClock()
         let source = try? CargoInputHasher.identity(file)
         if let source, source.precise, let digest = Self.published.digest(file.path, source),
            expected.map({ $0 == digest }) ?? true, contains(digest)
@@ -51,11 +66,21 @@ struct CargoBlobStore {
         let blobs = root.appendingPathComponent("blobs", isDirectory: true)
         try FileManager.default.createDirectory(at: blobs, withIntermediateDirectories: true)
         let temporary = blobs.appendingPathComponent(".tmp-" + UUID().uuidString, isDirectory: false)
-        try FileManager.default.copyItem(at: file, to: temporary)
         do {
-            let digest = try REAPI.digest(file: temporary)
+            #if os(Linux)
+                /// No clones here: a copy reads every byte, so it hashes them as it goes. The blob's mode follows the
+                /// source's, as a copy's does.
+                let digest = try REAPI.digest(copying: file, to: temporary)
+                if let mode = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.posixPermissions] {
+                    try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: temporary.path)
+                }
+            #else
+                // A clone on APFS: the copy is nearly free, and the hash reads what was stored.
+                try FileManager.default.copyItem(at: file, to: temporary)
+                let digest = try REAPI.digest(file: temporary)
+            #endif
             if let expected, digest != expected { throw REAPICacheError.corruptBlob }
-            if let source, source.precise, (try? CargoInputHasher.identity(file)) == source {
+            if let source, CargoInputHasher.settled(source, before: clock), (try? CargoInputHasher.identity(file)) == source {
                 Self.published.set(file.path, source, digest)
             }
             if contains(digest) {

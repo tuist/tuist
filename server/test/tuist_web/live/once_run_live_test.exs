@@ -7,13 +7,21 @@ defmodule TuistWeb.OnceRunLiveTest do
   import Phoenix.LiveViewTest
 
   alias Once.Events.V1.ActionCompleted
+  alias Once.Events.V1.DeclaredLicense
+  alias Once.Events.V1.DependencyInventoryChunk
+  alias Once.Events.V1.DependencyInventoryCompleted
+  alias Once.Events.V1.DependencyInventoryCoverage
+  alias Once.Events.V1.OsvCoordinate
+  alias Once.Events.V1.ResolvedDependency
   alias Once.Events.V1.RunEvent
   alias Tuist.OnceEvents
+  alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.OnceEvents.Projector
+  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup %{project: project, organization: organization} do
-    project = project |> Ecto.Changeset.change(build_system: :once) |> Tuist.Repo.update!()
+    project = project |> Ecto.Changeset.change(build_system: :once) |> Repo.update!()
 
     {:ok, run} =
       OnceEvents.upsert_run(%{
@@ -30,6 +38,188 @@ defmodule TuistWeb.OnceRunLiveTest do
     %{run: run, path: "/#{organization.account.name}/#{project.name}/once/runs/#{run.run_id}"}
   end
 
+  test "dependency tab distinguishes missing, empty and partial evidence and exposes retained advisories", %{
+    conn: conn,
+    path: path,
+    run: run
+  } do
+    {:ok, view, _html} = live(conn, path <> "/dependencies")
+    assert has_element?(view, "#dependency-inventory", "No dependency inventory is available")
+
+    dependencies =
+      for {name, ecosystem} <- [
+            {"private-widget", nil},
+            {"unsupported-widget", "custom"},
+            {"pending-widget", "npm"},
+            {"affected-widget", "npm"},
+            {"checked-widget", "npm"}
+          ] do
+        %ResolvedDependency{
+          namespace: "resolver",
+          name: name,
+          version: "1.0.0",
+          source_id: <<1::256>>,
+          revision: if(name == "private-widget", do: "fixture-revision", else: ""),
+          declared_license:
+            if(name == "private-widget",
+              do: %DeclaredLicense{
+                declaration: "(MIT OR Apache-2.0) AND BSD-3-Clause",
+                provenance: "package.json#license"
+              }
+            ),
+          osv: if(ecosystem, do: %OsvCoordinate{ecosystem: ecosystem, name: name, version: "1.0.0"})
+        }
+      end
+
+    coverage = [%DependencyInventoryCoverage{resolver_id: String.duplicate("a", 64), resolver_family: "javascript.v1"}]
+
+    payloads = [
+      {:dependency_inventory_chunk, %DependencyInventoryChunk{scope_id: "app", dependencies: dependencies}},
+      {:dependency_inventory_completed,
+       %DependencyInventoryCompleted{
+         scope_id: "app",
+         chunk_count: 2,
+         dependency_count: 5,
+         state: :INVENTORY_STATE_COMPLETE,
+         coverage: coverage
+       }}
+    ]
+
+    events = payloads |> Enum.with_index(1) |> Enum.map(fn {payload, seq} -> %RunEvent{payload: payload, seq: seq} end)
+    Projector.project_all(events, run.project_id, run.run_id, nil)
+    OnceEvents.observe_acked_seq(run.project_id, run.run_id, 2)
+    OnceEvents.finalize_run(run, %{exit_status: 0})
+    {[app], false} = DependencyInventory.list_scopes(run, 1)
+    {rows, false} = DependencyInventory.list_dependencies(app, 1)
+
+    save_scan(rows, "affected-widget", "failed", [
+      %{"id" => "OSV-EXAMPLE-1", "summary" => "Example advisory", "fixed_versions" => ["2.0.0"]}
+    ])
+
+    save_scan(rows, "checked-widget", "succeeded", [])
+
+    render_patch(view, path <> "/dependencies?scope_page=2")
+    refute has_element?(view, "#build-dependency-scopes")
+    refute has_element?(view, "#dependency-inventory > .noora-card__section p", "This build may have dependencies")
+    assert has_element?(view, "#dependency-coverage-hint", "Incomplete dependency list")
+    assert has_element?(view, "#dependency-coverage-hint", "Without a successful scan: 4")
+    assert has_element?(view, "#dependency-coverage-hint", "Reported resolvers: javascript.v1")
+    assert has_element?(view, "#build-dependencies-table", "(MIT OR Apache-2.0) AND BSD-3-Clause")
+    assert has_element?(view, "#build-dependencies-table", "package.json#license")
+    assert has_element?(view, "#build-dependencies-table", "Not reported")
+
+    for label <- [
+          "Unmapped",
+          "Unsupported mapping",
+          "Scan pending",
+          "Lookup failed",
+          "Known vulnerabilities",
+          "No known matches"
+        ] do
+      assert has_element?(view, "#build-dependencies-table", label)
+    end
+
+    private = Enum.find(rows, &(&1.name == "private-widget"))
+    assert has_element?(view, "#build-dependencies-table th", "Version")
+
+    assert has_element?(
+             view,
+             ~s([id="#{private.id}"] button[aria-label="Toggle dependency details"][aria-expanded="false"])
+           )
+
+    refute has_element?(view, ~s([id="#{private.id}"]), "fixture-revision")
+    assert has_element?(view, ~s([id="#{private.id}-expanded"] code), "fixture-revision")
+    assert has_element?(view, ~s([id="#{private.id}-expanded"] code), Base.encode16(private.source_id, case: :lower))
+    refute has_element?(view, ~s([id="#{private.id}-expanded"] a))
+    assert has_element?(view, ~s(a[href="https://osv.dev/vulnerability/OSV-EXAMPLE-1"]), "View on OSV")
+    assert has_element?(view, "#build-dependencies-table", "Fixed versions listed by OSV: 2.0.0")
+    refute has_element?(view, "#build-dependencies-table th", "Scope")
+    render_patch(view, path <> "/dependencies?filter_vulnerabilities_op=%3D%3D&filter_vulnerabilities_val=known")
+    assert has_element?(view, "#build-dependencies-table", "affected-widget")
+    refute has_element?(view, "#build-dependencies-table", "checked-widget")
+    render_patch(view, path <> "/dependencies?filter_license_op=%3D~&filter_license_val=apache")
+    assert has_element?(view, "#build-dependencies-table", "private-widget")
+    refute has_element?(view, "#build-dependencies-table", "affected-widget")
+
+    empty_event = %RunEvent{
+      seq: 3,
+      payload:
+        {:dependency_inventory_completed,
+         %DependencyInventoryCompleted{scope_id: "empty", state: :INVENTORY_STATE_COMPLETE, coverage: coverage}}
+    }
+
+    Projector.project_all([empty_event], run.project_id, run.run_id, nil)
+    OnceEvents.observe_acked_seq(run.project_id, run.run_id, 3)
+    assert {[_, empty], false} = DependencyInventory.list_scopes(run, 1)
+    render_patch(view, path <> "/dependencies?scope=#{empty.id}")
+    refute has_element?(view, "#build-dependency-scopes")
+    assert has_element?(view, "[data-part=active-filters]", "empty")
+    assert has_element?(view, "#dependency-inventory", "No dependencies match your search or filters")
+    assert has_element?(view, "#dependency-coverage-hint", "Reported resolvers: javascript.v1")
+    refute has_element?(view, "#build-dependencies-table")
+  end
+
+  test "dependency controls search and sort across scopes before paging and retain the tab", %{
+    conn: conn,
+    path: path,
+    run: run
+  } do
+    events =
+      for {scope, seq} <- [{"app", 1}, {"worker", 2}] do
+        packages =
+          for i <- 10..60 do
+            %ResolvedDependency{name: "pkg-#{i}", version: "1.0", namespace: "npm", source_id: <<i::256>>}
+          end
+
+        chunk = %DependencyInventoryChunk{scope_id: scope, dependencies: packages}
+        %RunEvent{seq: seq, payload: {:dependency_inventory_chunk, chunk}}
+      end
+
+    Projector.project_all(events, run.project_id, run.run_id, nil)
+    path = path <> "/dependencies"
+    {:ok, view, _} = live(conn, path)
+    assert has_element?(view, "#build-dependencies-table th", "Scope")
+    assert has_element?(view, "#build-dependencies-table tbody td:nth-child(2)", "app")
+    assert has_element?(view, "#build-dependencies-table tbody td:nth-child(2)", "worker")
+    view |> form("#once-dependencies-search-form", %{search: "PKG"}) |> render_change()
+    render_click(view, "add_filter", %{"value" => "scope"})
+    render_click(view, "update_filter", %{"type" => "change_value", "payload_filter_id" => "scope", "value" => "worker"})
+    view |> element("#build-dependencies-table th a", "Dependency") |> render_click()
+    assert has_element?(view, "#build-dependencies-table tbody tr:first-child", "pkg-60")
+    refute has_element?(view, "#build-dependencies-table tbody td:nth-child(2)", "app")
+
+    link =
+      view
+      |> render()
+      |> Floki.parse_fragment!()
+      |> Floki.find("#dependency-inventory .noora-pagination-group a")
+      |> Floki.attribute("href")
+      |> Enum.find(&String.contains?(&1, "page=2"))
+
+    assert %{"filter_scope_val" => "worker", "search" => "PKG", "sort_order" => "desc"} =
+             URI.decode_query(URI.parse(link).query)
+
+    render_patch(view, path <> link)
+    send(view.pid, :refresh)
+    assert has_element?(view, "#build-dependencies-table tbody tr:first-child", "pkg-10")
+    view |> form("#once-dependencies-search-form", %{search: "%"}) |> render_change()
+    assert has_element?(view, "#once-dependencies-search")
+    refute has_element?(view, "#build-dependencies-table")
+  end
+
+  defp save_scan(rows, name, status, advisories) do
+    rows
+    |> Enum.find(&(&1.name == name))
+    |> Map.fetch!(:scan)
+    |> Ecto.Changeset.change(
+      status: status,
+      advisories: advisories,
+      scanned_at: DateTime.utc_now(:second),
+      database: "https://api.osv.dev/v1/query"
+    )
+    |> Repo.update!()
+  end
+
   @tag :build_environment
   test "existing Once version and host class belong to the build environment", %{conn: conn, path: path, run: run} do
     {:ok, _} =
@@ -42,7 +232,7 @@ defmodule TuistWeb.OnceRunLiveTest do
 
     {:ok, view, _} = live(conn, path)
 
-    for label <- ["Once version", "Host"] do
+    for label <- ["Struo version", "Host"] do
       assert has_element?(view, "#build-environment-content[hidden]", label)
       refute has_element?(view, "[data-part=build-details]", label)
     end
@@ -139,7 +329,7 @@ defmodule TuistWeb.OnceRunLiveTest do
              ~s(#once-cache-table a[href="https://github.com/org/repository/blob/abc123/src/main.c"])
            )
 
-    run |> Ecto.Changeset.change(git_rev: nil) |> Tuist.Repo.update!()
+    run |> Ecto.Changeset.change(git_rev: nil) |> Repo.update!()
     {:ok, view, _} = live(conn, path)
     assert has_element?(view, "#once-actions-table", "src/main.c")
     refute has_element?(view, ~s(#once-actions-table a[href*="/blob/"]))
@@ -181,7 +371,7 @@ defmodule TuistWeb.OnceRunLiveTest do
     end
 
     [action] = OnceEvents.list_actions(run, search: "src/file-3000.c")
-    action |> Ecto.Changeset.change(source_files: Enum.take(files, 4)) |> Tuist.Repo.update!()
+    action |> Ecto.Changeset.change(source_files: Enum.take(files, 4)) |> Repo.update!()
 
     for suffix <- ["?search=src%2Ffile-4.c", "/cache?cache_search=src%2Ffile-4.c"] do
       {:ok, view, _} = live(conn, path <> suffix)
@@ -201,7 +391,7 @@ defmodule TuistWeb.OnceRunLiveTest do
   end
 
   test "an expired run reads as interrupted rather than running", %{conn: conn, path: path, run: run} do
-    run |> Ecto.Changeset.change(finalization: "lost") |> Tuist.Repo.update!()
+    run |> Ecto.Changeset.change(finalization: "lost") |> Repo.update!()
 
     {:ok, view, _} = live(conn, path)
 
@@ -214,7 +404,7 @@ defmodule TuistWeb.OnceRunLiveTest do
   test "a cancelled run reads as cancelled rather than failed", %{conn: conn, path: path, run: run} do
     run
     |> Ecto.Changeset.change(finalization: "finalized", exit_status: 1, cancellation_reason: "SIGTERM")
-    |> Tuist.Repo.update!()
+    |> Repo.update!()
 
     {:ok, view, _} = live(conn, path)
 
@@ -226,7 +416,7 @@ defmodule TuistWeb.OnceRunLiveTest do
   test "a passed run that carries a cancellation reason still reads as passed", %{conn: conn, path: path, run: run} do
     run
     |> Ecto.Changeset.change(finalization: "finalized", exit_status: 0, cancellation_reason: "SIGTERM")
-    |> Tuist.Repo.update!()
+    |> Repo.update!()
 
     {:ok, view, _} = live(conn, path)
 
@@ -241,9 +431,9 @@ defmodule TuistWeb.OnceRunLiveTest do
     run: run
   } do
     {:ok, view, _} = live(conn, path <> "?page=2&sort_by=duration&sort_order=desc")
-    assert has_element?(view, "h1", "Once build")
+    assert has_element?(view, "h1", "Struo build")
     refute has_element?(view, "h1", "opaque")
-    assert has_element?(view, "[data-part=command-note]", "redacted by Once")
+    assert has_element?(view, "[data-part=command-note]", "redacted by Struo")
     assert row_count(view) == 10
 
     view |> form("#once-actions-search-form", %{search: "compiler"}) |> render_change()

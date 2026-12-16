@@ -203,11 +203,19 @@ public class CachedManifestLoader: ManifestLoading {
         let helpersHash = try await calculateHelpersHash(at: path)
         let environmentHash = calculateEnvironmentHash()
         let disableSandboxHash = "\(disableSandbox)".md5
+        // `ManifestLoader` compiles these without any helpers module, so plugins can't change them.
+        // Keying them on plugins split one cache entry between commands that register plugins
+        // before loading the config (`tuist generate`) and those that don't (`tuist inspect build`),
+        // so each evicted the other's.
+        let pluginsHash: String? = switch manifest {
+        case .config, .plugin, .package: nil
+        case .project, .template, .workspace, .packageSettings: try await pluginsHashCache.value?.value
+        }
 
         return Hashes(
             manifestHash: manifestHash,
             helpersHash: helpersHash,
-            pluginsHash: try await pluginsHashCache.value?.value,
+            pluginsHash: pluginsHash,
             environmentHash: environmentHash,
             disableSandboxHash: disableSandboxHash
         )
@@ -250,7 +258,9 @@ public class CachedManifestLoader: ManifestLoading {
     }
 
     private func calculateEnvironmentHash() -> String? {
-        let tuistEnvVariables = Environment.current.manifestLoadingVariables.map { "\($0.key)=\($0.value)" }.sorted()
+        let tuistEnvVariables = Environment.current.manifestLoadingVariables
+            .filter { !TuistEnvironment.Environment.perInvocationVariableKeys.contains($0.key) }
+            .map { "\($0.key)=\($0.value)" }.sorted()
         guard !tuistEnvVariables.isEmpty else {
             return nil
         }

@@ -43,7 +43,7 @@ let project = Project(
 )
 ```
 
-Mise kullanmıyorsanız, Xcode post-action'ları kabuğunuzun `PATH` değerini miras almadığından `tuist` öğesinin şema ortamında kullanılabilir olduğundan emin olmanız gerekir. [Homebrew](https://brew.sh/) kurulumları için:
+Mise kullanmıyorsanız, Xcode post-action'ları kabuğunuzun `PATH` değerini miras almadığından `tuist` öğesinin şema ortamında mevcut olduğundan emin olmanız gerekir. [Homebrew](https://brew.sh/) kurulumları için:
 
 ```swift
 buildAction: .buildAction(

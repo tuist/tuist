@@ -9,3 +9,6 @@ configuration:
     size:
       type: string
       pattern: "^[0-9]+[gG][bB]$"
+    key:
+      type: string
+      pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"

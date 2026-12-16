@@ -1,13 +1,13 @@
 ---
 {
-  "title": "Mejores prácticas",
+  "title": "Buenas prácticas",
   "titleTemplate": ":title · Proyectos · Funcionalidades · Guías · Tuist",
   "description": "Conoce las mejores prácticas para trabajar con proyectos generados por Tuist."
 }
 ---
 # Mejores prácticas {#best-practices}
 
-A lo largo de los años trabajando con distintos equipos y proyectos, hemos identificado un conjunto de mejores prácticas que recomendamos seguir al trabajar con Tuist y proyectos de Xcode. Estas prácticas no son obligatorias, pero pueden ayudarte a estructurar tus proyectos de forma que sean más fáciles de mantener y escalar.
+A lo largo de los años trabajando con distintos equipos y proyectos, hemos identificado un conjunto de mejores prácticas que recomendamos seguir al trabajar con Tuist y proyectos de Xcode. Estas prácticas no son obligatorias, pero pueden ayudarte a estructurar tus proyectos de forma que resulten más fáciles de mantener y escalar.
 
 ## Xcode {#xcode}
 
@@ -20,10 +20,10 @@ Muchas organizaciones usan configuraciones de compilación para modelar distinto
 - **Inconsistencias:** Si hay inconsistencias de configuración en todo el grafo, el sistema de compilación podría terminar usando la configuración incorrecta para algunos targets.
 - **Complejidad:** Los proyectos pueden acabar con una larga lista de configuraciones locales y entornos remotos difíciles de razonar y mantener.
 
-Las configuraciones de compilación se diseñaron para reflejar distintos ajustes de compilación, y los proyectos rara vez necesitan más que `Debug` y `Release`. La necesidad de modelar distintos entornos se puede abordar de otra forma:
+Las configuraciones de compilación se diseñaron para reflejar distintos ajustes de compilación, y los proyectos rara vez necesitan más que `Debug` y `Release`. La necesidad de modelar diferentes entornos puede resolverse de otra manera:
 
-- **En compilaciones Debug:** Puedes incluir en la app todas las configuraciones que deberían estar accesibles durante el desarrollo (por ejemplo, endpoints) y cambiarlas en tiempo de ejecución. El cambio puede realizarse mediante variables de entorno del esquema o con una interfaz dentro de la app.
-- **En compilaciones Release:** En caso de release, puedes incluir solo la configuración a la que está vinculada la compilación de release y omitir la lógica en tiempo de ejecución para cambiar configuraciones usando directivas del compilador.
+- **En compilaciones Debug:** Puedes incluir en la app todas las configuraciones que deberían ser accesibles durante el desarrollo (por ejemplo, endpoints) y cambiarlas en tiempo de ejecución. El cambio puede hacerse mediante variables de entorno del esquema de lanzamiento o con una interfaz dentro de la app.
+- **En compilaciones Release:** En caso de release, puedes incluir únicamente la configuración a la que está vinculada la compilación de release y evitar incluir la lógica en tiempo de ejecución para cambiar configuraciones usando directivas del compilador.
 
 > [!NOTE]
 > **Configuraciones no estándar**
@@ -122,21 +122,21 @@ Los agentes de programación y los colaboradores humanos trabajan cada vez más 
 
 #### Usa carpetas compilables para ediciones impulsadas por agentes {#worktrees-buildable-folders}
 
-Cuando un agente añade o elimina archivos, cualquier cosa que dependa de una lista de archivos en `Project.swift` requiere `tuist generate` antes de que el proyecto pueda compilarse de nuevo. Las [carpetas compilables](#buildable-folders) trasladan esa responsabilidad a los grupos sincronizados de Xcode, de modo que los cambios en el árbol de archivos ya no desencadenan una regeneración.
+Cuando un agente añade o elimina archivos, cualquier cosa que dependa de una lista de archivos en `Project.swift` requiere `tuist generate` antes de que el proyecto vuelva a compilarse. Las [carpetas compilables](#buildable-folders) trasladan esa responsabilidad a los grupos sincronizados de Xcode, de modo que los cambios en el árbol de archivos ya no desencadenan una regeneración.
 
 Combínalo con la `generated-projects` <.localized_link href="/guides/features/agentic-coding/skills">skill</.localized_link>, que enseña a los agentes el flujo de trabajo diario de un proyecto Tuist.
 
 #### No aísles la caché por worktree {#worktrees-shared-cache}
 
-Tuist sigue la <.localized_link href="/cli/directories">Especificación de directorios base XDG</.localized_link>, por lo que, por defecto, todos los worktrees en la misma máquina comparten `~/.cache/tuist` y `~/.local/state/tuist`. Eso es lo que quieres: los helpers compilados en un worktree, los plugins descargados en otro y los binarios de la caché de módulos obtenidos por un tercero son reutilizables.
+Tuist sigue la <.localized_link href="/cli/directories">Especificación de directorios base XDG</.localized_link>, así que por defecto todos los worktrees en la misma máquina comparten `~/.cache/tuist` y `~/.local/state/tuist`. Eso es lo que quieres: los helpers compilados en un worktree, los plugins descargados en otro y los binarios de la caché de módulos obtenidos por un tercero son reutilizables.
 
-Las invocaciones concurrentes de `tuist` entre worktrees se pueden ejecutar en paralelo de forma segura. Evita apuntar `TUIST_XDG_CACHE_HOME` a una ruta local del worktree a menos que necesites específicamente aislamiento; hacerlo obliga a cada worktree a recalentar helpers, plugins y binarios.
+Las invocaciones concurrentes de `tuist` entre worktrees se pueden ejecutar en paralelo de forma segura. Evita apuntar `TUIST_XDG_CACHE_HOME` a una ruta local del worktree a menos que necesites aislamiento específicamente; hacerlo obliga a cada worktree a recalentar helpers, plugins y binarios.
 
 #### Mantén el directorio temporal de SwiftPM por worktree {#worktrees-swiftpm-scratch}
 
-Swift Package Manager tiene sus propios controles de ruta. `--scratch-path` es el estado de trabajo mutable y por defecto es `.build`, mientras que `--cache-path` es el directorio de caché compartido. Esas dos rutas no deben tratarse igual cuando hay varios worktrees activos.
+Swift Package Manager tiene sus propios controles de ruta. `--scratch-path` es un estado de trabajo mutable y por defecto es `.build`, mientras que `--cache-path` es el directorio de caché compartido. Esas dos rutas no deben tratarse igual cuando hay varios worktrees activos.
 
-El comportamiento predeterminado de `tuist install` ya mantiene el directorio temporal de SwiftPM bajo el directorio del paquete, por lo que cada worktree obtiene su propio `.build`. Mantén ese aislamiento. Un único directorio temporal compartido de SwiftPM puede mezclar checkouts, intermedios de compilación, plugins, macros y archivos de bloqueo de ramas no relacionadas.
+El comportamiento predeterminado de `tuist install` de Tuist ya mantiene el directorio temporal de SwiftPM bajo el directorio del paquete, por lo que cada worktree obtiene su propio `.build`. Mantén ese aislamiento. Un único directorio temporal compartido de SwiftPM puede mezclar checkouts, intermedios de compilación, plugins, macros y archivos de bloqueo de ramas no relacionadas.
 
 Si pasas argumentos de SwiftPM a través de `tuist install -- ...` o mediante `installOptions` en `Tuist.swift`, comparte `--cache-path` cuando quieras obtener dependencias más rápido, pero deja `--scratch-path` sin establecer o apúntalo a un directorio local del worktree:
 
@@ -157,18 +157,22 @@ let tuist = Tuist(
 
 Usa una variable de entorno de contenedor o de CI para la ruta de la caché si necesita variar según Xcode, la toolchain de Swift o la plataforma. Evita confirmar un `--scratch-path` compartido en el repositorio.
 
-Si el estado de las dependencias parece corrupto solo en un worktree, elimina el directorio `.build` de ese worktree y vuelve a ejecutar `tuist install`. Si la caché compartida de SwiftPM parece sospechosa entre worktrees, usa `swift package purge-cache` antes de volver a instalar las dependencias.
+Si el estado de las dependencias parece corrupto solo en un worktree, elimina el directorio `.build` de ese worktree y ejecuta `tuist install` de nuevo. Si la caché compartida de SwiftPM parece sospechosa entre worktrees, usa `swift package purge-cache` antes de volver a instalar las dependencias.
 
 #### Apóyate en la caché de módulos {#worktrees-module-cache}
 
-La <.localized_link href="/guides/features/cache/module-cache">caché de módulos</.localized_link> es lo que hace viables los worktrees paralelos. Como Tuist calcula un <.localized_link href="/guides/features/projects/hashing">hash</.localized_link> determinista para cada target, dos worktrees que apuntan a ramas que comparten la mayor parte de su historial acertarán con los mismos binarios. Ejecuta `tuist cache` en cada commit a `main` desde CI; localmente, `tuist generate` en cada worktree extrae lo que puede de la caché y solo compila lo que tu rama ha cambiado realmente.
+La <.localized_link href="/guides/features/cache/module-cache">caché de módulos</.localized_link> es lo que hace viables los worktrees paralelos. Como Tuist calcula un <.localized_link href="/guides/features/projects/hashing">hash</.localized_link> determinista para cada target, dos worktrees que apuntan a ramas que comparten la mayor parte de su historial alcanzarán los mismos binarios. Ejecuta `tuist cache` en cada commit a `main` desde CI; localmente, `tuist generate` en cada worktree extrae lo que puede de la caché y solo compila lo que tu rama realmente cambió.
 
-Si un worktree recurre a compilaciones desde código fuente cuando esperabas un acierto de caché, sigue los <.localized_link href="/guides/features/projects/hashing#debugging">pasos de depuración del hashing</.localized_link>; los hashes no deterministas (causados normalmente por rutas absolutas en el proyecto) son la causa más común y se manifiestan claramente al comparar dos worktrees.
+Si un worktree recurre a compilaciones desde código fuente cuando esperabas un acierto de caché, sigue los <.localized_link href="/guides/features/projects/hashing#debugging">pasos de depuración del hashing</.localized_link>; los hashes no deterministas (causados habitualmente por rutas absolutas en el proyecto) son la causa más común y se manifiestan claramente al comparar dos worktrees.
 
 #### Acelera la resolución de paquetes Swift con el registro {#worktrees-registry}
 
-Cada worktree resuelve los paquetes Swift de forma independiente. En un proyecto con un grafo de dependencias grande, esto suma rápidamente. Cambiar al <.localized_link href="/guides/features/package-registries/swift">Tuist Registry</.localized_link> evita volver a clonar los historiales de git y reduce la resolución de minutos a segundos.
+Cada worktree resuelve los paquetes Swift de forma independiente. En un proyecto con un grafo de dependencias grande, eso suma rápidamente. Cambiar al <.localized_link href="/guides/features/package-registries/swift">Registro de Tuist</.localized_link> evita volver a clonar historiales de git y reduce la resolución de minutos a segundos.
 
-#### Da a los agentes acceso a las métricas del proyecto {#worktrees-mcp}
+#### Da a los agentes acceso a insights del proyecto {#worktrees-mcp}
 
-Una vez que las compilaciones y los tests se ejecutan en muchos worktrees, lo más útil que puede hacer un agente es razonar sobre *cuáles* de esas ejecuciones han regresionado, qué tests son inestables o cómo ha cambiado el tamaño del bundle. Tuist expone esos datos a través del <.localized_link href="/guides/features/agentic-coding/mcp">servidor MCP</.localized_link> y del paquete <.localized_link href="/guides/features/agentic-coding/skills">Skills</.localized_link>. Elige uno por flujo de trabajo y cíñete a él; mezclar ambos para la misma tarea suele producir un comportamiento inconsistente en los agentes.
+Una vez que las compilaciones y los tests se ejecutan en muchos worktrees, lo más útil que puede hacer un agente es razonar sobre *cuáles* de esas ejecuciones han regresado, qué tests son inestables o cómo ha cambiado el tamaño del bundle. Tuist expone esos datos a través del <.localized_link href="/guides/features/agentic-coding/mcp">servidor MCP</.localized_link> y del paquete <.localized_link href="/guides/features/agentic-coding/skills">Skills</.localized_link>. Elige uno por flujo de trabajo y mantente con él; mezclar ambos para la misma tarea tiende a producir un comportamiento inconsistente del agente.
+
+## Relacionado {#related}
+
+Lee [cómo Monzo mantiene consistente un proyecto modular en crecimiento con Tuist](https://tuist.dev/customers/monzo) para conocer la experiencia de un equipo aplicando proyectos generados a escala.

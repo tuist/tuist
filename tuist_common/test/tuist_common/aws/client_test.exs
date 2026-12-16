@@ -13,7 +13,7 @@ defmodule TuistCommon.AWS.ClientTest do
 
       expect(Req, :request, fn opts ->
         refute Keyword.has_key?(opts, :connect_options)
-        assert Keyword.get(opts, :finch) == TestFinch
+        assert Keyword.get(opts, :finch) == [name: TestFinch]
 
         {:ok, %Req.Response{status: 200, headers: %{}, body: "ok"}}
       end)
@@ -30,7 +30,7 @@ defmodule TuistCommon.AWS.ClientTest do
 
       expect(Req, :request, fn opts ->
         refute Keyword.has_key?(opts, :inet6)
-        assert Keyword.get(opts, :finch) == TestFinch
+        assert Keyword.get(opts, :finch) == [name: TestFinch]
 
         {:ok, %Req.Response{status: 200, headers: %{}, body: "ok"}}
       end)
@@ -49,7 +49,7 @@ defmodule TuistCommon.AWS.ClientTest do
 
       expect(Req, :request, fn opts ->
         refute Keyword.has_key?(opts, :connect_options)
-        assert Keyword.get(opts, :finch) == TestFinch
+        assert Keyword.get(opts, :finch) == [name: TestFinch]
         assert Keyword.get(opts, :timeout) == 5000
 
         {:ok, %Req.Response{status: 200, headers: %{}, body: "ok"}}
@@ -57,6 +57,30 @@ defmodule TuistCommon.AWS.ClientTest do
 
       assert {:ok, %{status_code: 200}} =
                Client.request(:get, "https://example.com", "", [], http_opts)
+    after
+      Application.delete_env(:tuist_common, :finch_name)
+      Application.delete_env(:ex_aws, :req_opts)
+    end
+
+    test "passes the pool timeout through the named Finch pool's options" do
+      Application.put_env(:tuist_common, :finch_name, TestFinch)
+
+      Application.put_env(:ex_aws, :req_opts,
+        pool_timeout: 1_000,
+        pool_max_idle_time: 30_000,
+        receive_timeout: 5_000
+      )
+
+      expect(Req, :request, fn opts ->
+        assert Keyword.get(opts, :finch) == [name: TestFinch, pool_timeout: 1_000]
+        refute Keyword.has_key?(opts, :pool_timeout)
+        refute Keyword.has_key?(opts, :pool_max_idle_time)
+        assert Keyword.get(opts, :receive_timeout) == 5_000
+
+        {:ok, %Req.Response{status: 200, headers: %{}, body: "ok"}}
+      end)
+
+      assert {:ok, %{status_code: 200}} = Client.request(:get, "https://example.com")
     after
       Application.delete_env(:tuist_common, :finch_name)
       Application.delete_env(:ex_aws, :req_opts)
@@ -170,12 +194,23 @@ defmodule TuistCommon.AWS.ClientTest do
       Application.put_env(:ex_aws, :req_opts, retry: false)
 
       spawn_link(fn ->
-        Req.request(url: url, finch: PoolTimeoutFinch, retry: false, receive_timeout: 5_000)
+        Req.request(
+          url: url,
+          finch: [name: PoolTimeoutFinch],
+          retry: false,
+          receive_timeout: 5_000
+        )
       end)
 
       Process.sleep(100)
 
-      assert {:error, %{reason: :pool_timeout}} = Client.request(:get, url, "", [], pool_timeout: 50)
+      warnings =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          assert {:error, %{reason: :pool_timeout}} =
+                   Client.request(:get, url, "", [], pool_timeout: 50)
+        end)
+
+      refute warnings =~ "deprecated"
     after
       Application.delete_env(:tuist_common, :finch_name)
       Application.delete_env(:ex_aws, :req_opts)
@@ -191,6 +226,30 @@ defmodule TuistCommon.AWS.ClientTest do
     after
       Application.delete_env(:tuist_common, :finch_name)
       Application.delete_env(:ex_aws, :req_opts)
+    end
+  end
+
+  describe "request/5 redirects" do
+    test "does not follow redirects when ExAws asks it not to" do
+      expect(Req, :request, fn opts ->
+        assert Keyword.get(opts, :redirect) == false
+        refute Keyword.has_key?(opts, :follow_redirect)
+        {:ok, %Req.Response{status: 302, headers: %{}, body: ""}}
+      end)
+
+      assert {:ok, %{status_code: 302}} =
+               Client.request(:put, "http://169.254.169.254/latest/api/token", "", [],
+                 follow_redirect: false
+               )
+    end
+
+    test "keeps Req's redirect default otherwise" do
+      expect(Req, :request, fn opts ->
+        refute Keyword.has_key?(opts, :redirect)
+        {:ok, %Req.Response{status: 200, headers: %{}, body: "ok"}}
+      end)
+
+      assert {:ok, %{status_code: 200}} = Client.request(:get, "https://example.com")
     end
   end
 end

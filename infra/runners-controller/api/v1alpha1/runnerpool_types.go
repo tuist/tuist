@@ -55,6 +55,25 @@ type RunnerPoolSpec struct {
 	// Image is the OCI ref of the runner Tart image, digest-pinned.
 	Image string `json:"image"`
 
+	// AgentImage is the OCI ref of Tuist's runner agent bundle (the Linux
+	// runner image's `agent` target), digest-pinned. Set it when Image is
+	// a job image Tuist did not build: an init container copies the bundle
+	// into a volume the runner container mounts at /opt/tuist, the runner
+	// starts from there, and the dind sidecar's externals come from this
+	// image rather than from Image. Linux only, and it requires the
+	// controller's separate sidecar image so the dispatch token never runs
+	// in Image. Empty runs Image as Tuist's runner image.
+	// +optional
+	AgentImage string `json:"agentImage,omitempty"`
+
+	// ImagePool makes the pool run account images: each runner Pod runs the
+	// image of one queued job (the server's per-image demand,
+	// `scaling.Signals.Images`) with the agent bundle from AgentImage, and
+	// takes only jobs of that image. Image is then unused by its Pods and
+	// never makes them stale. Linux only; requires AgentImage.
+	// +optional
+	ImagePool bool `json:"imagePool,omitempty"`
+
 	// FleetSelector is the value of `tuist.dev/fleet=<name>` Pods
 	// in this pool pin to via nodeSelector. Multiple RunnerPools
 	// can share a node fleet (bin-pack different images on the
@@ -111,6 +130,16 @@ type RunnerPoolSpec struct {
 	// +kubebuilder:default=14336
 	PodMemoryMB int32 `json:"podMemoryMB,omitempty"`
 
+	// PodDiskGB grows a macOS runner VM's disk to this many decimal GB
+	// before it boots (tart-kubelet's `tart set --disk-size`, from the
+	// Pod's `tuist.dev/guest-disk-gb` annotation); the guest grows its
+	// APFS container into the space. Zero keeps the image's disk. It can
+	// only grow the image's, and costs the host disk only as a job writes.
+	// Ignored for Linux pools.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	PodDiskGB int32 `json:"podDiskGB,omitempty"`
+
 	// RuntimeClass, when set, is stamped on the runner Pod's
 	// `spec.runtimeClassName`. The chart's `kata-qemu` RuntimeClass
 	// wraps each Pod in a microVM with its own kernel — required on
@@ -136,6 +165,35 @@ type RunnerPoolSpec struct {
 	// +optional
 	NestedVirtualization bool `json:"nestedVirtualization,omitempty"`
 
+	// LargeShapeHosts lets a Linux pool use the hosts labelled
+	// tuist.dev/large-shape-host=true, and prefer them. Pools without it
+	// never schedule there, and agent sandboxes are reclaimed from them, so
+	// those hosts stay free for shapes that need nearly a whole host (16
+	// vCPU on a RISE-L). Such a pool still runs on the rest of the fleet.
+	// +optional
+	LargeShapeHosts bool `json:"largeShapeHosts,omitempty"`
+
+	// BorrowLargeShapeHosts lets a Linux pool without largeShapeHosts
+	// reserve a large-shape host whose only runner is an idle warm one of a
+	// large shape, once its queued Pods have been refused for capacity for
+	// a minute. The reservation retires that runner and labels the host
+	// (podtemplate.LargeShapeLentLabel) so this pool's Pods may seat there
+	// until it releases. A host is lent only while another idle warm
+	// large-shape runner stays on the large-shape hosts beyond their own
+	// queued jobs.
+	// +optional
+	BorrowLargeShapeHosts bool `json:"borrowLargeShapeHosts,omitempty"`
+
+	// PairOnHost steers a Linux pool's Pods onto hosts that already run a
+	// Pod of the same shape, so a shape that takes half a host (8 vCPU on a
+	// RISE-L) fills hosts two at a time instead of leaving the other half to
+	// small runners. Other Linux pools prefer hosts without such a Pod. The
+	// match is by shape (CPU and memory), so a rollout's `-candidate` pool
+	// pairs with its line's pool. Preferences only: a Pod still lands
+	// wherever it fits.
+	// +optional
+	PairOnHost bool `json:"pairOnHost,omitempty"`
+
 	// ExclusiveCPUs gives each runner Pod whole physical cores to itself.
 	// The Pod carries one Guaranteed Pod-level budget (`spec.resources`,
 	// requests equal to limits at podCPUMilli and podMemoryMB) instead of
@@ -148,6 +206,16 @@ type RunnerPoolSpec struct {
 	// those hosts allocate whole physical cores of two threads each.
 	// +optional
 	ExclusiveCPUs bool `json:"exclusiveCPUs,omitempty"`
+
+	// GuestVCPUs caps how many CPUs an exclusive-CPU runner's guest brings
+	// online (`maxcpus=` on the Kata guest kernel command line). The host
+	// counts SMT threads as CPUs, so an exclusive Pod of podCPUMilli 8000 is
+	// four whole cores of two threads each; with GuestVCPUs 4 the guest runs
+	// one vCPU per core and the sibling threads stay idle, which gives the
+	// job four cores of throughput instead of two. Requires ExclusiveCPUs and
+	// at most podCPUMilli/1000. Zero leaves every CPU online.
+	// +optional
+	GuestVCPUs int32 `json:"guestVCPUs,omitempty"`
 
 	// Provisioning bounds how many Linux Kata sandboxes may be starting at
 	// once across pools that share this pool's FleetSelector, and how long a
@@ -258,6 +326,53 @@ type RunnerPoolAutoscaling struct {
 	// turns the learned floor off, leaving only MinWarmPoolFloor.
 	// +optional
 	MaxLearnedWarmPoolFloor int32 `json:"maxLearnedWarmPoolFloor,omitempty"`
+
+	// MinLearnedWarmPoolFloor raises the learned floor to at least this
+	// many while the pool is in use (work now or a job in the last hour),
+	// still capped by MaxLearnedWarmPoolFloor. For a pool where one
+	// account's fan-outs are larger than the pool's 90th percentile burst.
+	// 0, the default, keeps the learned value.
+	// +optional
+	MinLearnedWarmPoolFloor int32 `json:"minLearnedWarmPoolFloor,omitempty"`
+
+	// LearnedSpareHoldMinutes counts the pool as in use, for its learned
+	// floor, for this many minutes after it last had work
+	// (status.lastDemandAt, stamped every ten minutes), instead of only the
+	// hour the server's p95 looks back. For a pool whose bursts come a few
+	// hours apart. 0, the default, keeps the one hour.
+	// +optional
+	LearnedSpareHoldMinutes int32 `json:"learnedSpareHoldMinutes,omitempty"`
+
+	// LearnedSpareFromHourUTC and LearnedSpareUntilHourUTC count the pool
+	// as in use, for its learned floor, every day from the first hour
+	// (inclusive) until the second (exclusive), UTC, so the day's first
+	// burst lands on warm runners. Off unless From is below Until.
+	// +optional
+	LearnedSpareFromHourUTC int32 `json:"learnedSpareFromHourUTC,omitempty"`
+	// +optional
+	LearnedSpareUntilHourUTC int32 `json:"learnedSpareUntilHourUTC,omitempty"`
+
+	// ProtectFloorFromSandboxes keeps the pool's MinWarmPoolFloor idle
+	// runners on Linux from being reclaimed by sandbox carve-outs: they are
+	// not reported as reclaimable CPU or memory and are never retired for a
+	// carve-out's growth. A runner that fills a whole host then holds that
+	// host whole, so the shape always has seats for its floor. Each floor
+	// seat no idle runner holds yet marks a host for the server to place new
+	// sandbox work on last (annotation tuist.dev/sandbox-avoid-for) until a
+	// runner seats. Warm runners above the floor stay reclaimable.
+	// +optional
+	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
+
+	// DedicatedHosts keeps this many Linux hosts for the pool against other
+	// pools' queued jobs. Hosts marked for its protected floor
+	// (ProtectFloorFromSandboxes) normally lose their taint when queued jobs
+	// need their CPU; up to DedicatedHosts less the hosts its runners
+	// already hold, busy or idle, keep it. Past that the floor yields as
+	// before, so a busy pool does not take ever more hosts. It acts only
+	// through the floor's hosts, so a pool with MinWarmPoolFloor 0 keeps
+	// none. 0, the default, lets every floor host yield.
+	// +optional
+	DedicatedHosts int32 `json:"dedicatedHosts,omitempty"`
 
 	// MaxReplicas is the hard ceiling on the autoscaler-driven
 	// `spec.replicas` value. 0 disables autoscaling-driven scale

@@ -6,13 +6,14 @@
 #
 # Prerequisites:
 #   * pg_stat_statements preloaded (postgresql.cnpg.sharedPreloadLibraries).
-#   * The extension created in the `postgres` database, one-time via
-#     infra/cnpg/pg-stat-statements.sql (see infra/cnpg/README.md). Until
-#     then the exporter query errors and the metric is simply absent.
+#   * The extension in the application database, which the `Database`
+#     resource below has the operator create and keep, so every environment
+#     gets it through a deploy rather than a one-off psql run.
 #
-# The exporter runs this against `postgres` (target_databases). Because
-# pg_stat_statements is instance-global, a single target database yields
-# cluster-wide stats; the query filters to the application database by dbid
+# The exporter runs this against the application database
+# (target_databases). Because pg_stat_statements is instance-global, a
+# single target database yields cluster-wide stats; the query filters to
+# the application database by dbid
 # and buckets statements read/write/other, so the metric has 3 series (low
 # cardinality). Mean latency is derived in the dashboard as
 # rate(total_exec_time_ms) / rate(calls).
@@ -57,5 +58,25 @@ data:
             usage: "COUNTER"
             description: "Cumulative rows processed by the statements"
       target_databases:
-        - postgres
+        - {{ .Values.postgresql.cnpg.database | quote }}
+---
+# Adopts the application database the Cluster bootstrapped (the operator
+# reserves `postgres`, so the extension lives here) to declare the
+# extension. Only the listed fields are reconciled: the owner is the one
+# bootstrap set, and `retain` keeps the database if this object is deleted.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "pg-app-database") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+spec:
+  cluster:
+    name: {{ include "tuist.componentName" (dict "root" . "component" "pg") }}
+  name: {{ .Values.postgresql.cnpg.database | quote }}
+  owner: {{ .Values.postgresql.cnpg.owner | quote }}
+  databaseReclaimPolicy: retain
+  extensions:
+    - name: pg_stat_statements
 {{- end }}

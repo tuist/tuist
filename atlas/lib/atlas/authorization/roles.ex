@@ -14,7 +14,7 @@ defmodule Atlas.Authorization.Roles do
 
   @executive_slug "executive"
   @member_slug "member"
-  @member_excluded_areas ~w(finance documents admin time_off_approvals feature_flags)
+  @member_excluded_areas ~w(finance documents admin time_off_approvals feature_flags tuist_data)
 
   def executive_slug, do: @executive_slug
   def member_slug, do: @member_slug

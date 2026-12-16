@@ -598,7 +598,7 @@ defmodule TuistWeb.BuildEntityLiveTest do
       filter_options =
         html
         |> Floki.find(
-          ".noora-dropdown-item[data-value=git_branch], .noora-dropdown-item[data-value=status], .noora-dropdown-item[data-value=cache_status]"
+          ".noora-menu-item[data-value=git_branch], .noora-menu-item[data-value=status], .noora-menu-item[data-value=cache_status]"
         )
         |> Enum.map(&(&1 |> Floki.text() |> String.trim()))
 

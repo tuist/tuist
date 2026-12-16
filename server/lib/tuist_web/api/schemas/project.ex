@@ -23,6 +23,11 @@ defmodule TuistWeb.API.Schemas.Project do
         description: "The default branch of the project.",
         example: "main"
       },
+      sandbox_prebuild_interval_hours: %Schema{
+        type: :integer,
+        nullable: true,
+        description: "Prebuild schedule in hours (6, 24, or 168). Null when disabled."
+      },
       repository_url: %Schema{
         type: :string,
         description:

@@ -14,7 +14,7 @@ Git repositories are the centerpiece of the vast majority of software projects o
 You will need to install the Tuist GitHub app in the `Integrations` tab of your organization:
 ![An image that shows the integrations tab](/images/guides/integrations/gitforge/github/integrations.png)
 
-You can also install the app directly from GitHub. Log in to Tuist if needed, authorize the GitHub App so Tuist can verify your access to the installation, and choose the Tuist organization to connect. You must own the GitHub organization (or the personal GitHub account) where the app is installed. Only Tuist organizations you administer and your personal Tuist account are available. If only one account is available, Tuist connects it automatically without showing the chooser. When you start from Tuist, the organization is already selected and this step is skipped.
+You can also install the app directly from GitHub. Log in to Tuist if needed, authorize the GitHub App so Tuist can verify your access to the installation, and choose the Tuist organization to connect. You must own the GitHub organization (or the personal GitHub account) where the app is installed. Only Tuist organizations you administer and your personal Tuist account are available. Tuist skips the chooser only when the app is installed on your personal GitHub account and your personal Tuist account is the only option. For a GitHub organization, Tuist always asks, even if your personal account is the only option. If your team's Tuist organization isn't listed, choose **Create an organization**, or ask one of its administrators to make you an admin. The list updates while the page is open, so the organization appears without starting over, as long as you choose it within ten minutes of returning to Tuist. When you start from Tuist, the organization is already selected and this step is skipped.
 
 After that, you can add a project connection between your GitHub repository and your Tuist project:
 
@@ -52,6 +52,18 @@ Tuist requires the following **repository permissions** for PR comments and bund
 | Checks (`checks`) | Read and write | Creating and updating check runs, including bundle-size pass/fail checks |
 
 Tuist uses the `check_run` webhook event to handle bundle-size check actions. The manifest flow configures this subscription automatically.
+
+Apps registered before November 2026 also requested **Contents** (read), **Issues** (read and write), and the `Pull request` and `Issue comment` events. Tuist does not use them. You can remove them in the App's settings on your GitHub Enterprise Server instance; removing permissions takes effect without reinstalling the App.
+
+#### Rotating credentials {#rotating-credentials}
+
+Tuist stores the App's private key and webhook secret for your instance. An organization admin can replace both from the GitHub card on the organization's integrations page without reinstalling the App:
+
+- **Private key:** In the App's settings on your GitHub instance, generate a new private key. Click **Replace private key…**, paste the downloaded PEM file into the dialog, and confirm. Tuist checks that GitHub accepts the key for the App before storing it. Then delete the old key in the App's settings. GitHub Apps can have several active keys, so nothing stops working between the two steps.
+- **Webhook secret:** Click **Rotate webhook secret…** and confirm in the dialog. Tuist generates a new secret and sets it on the App through your GitHub API. By default, Tuist accepts deliveries signed with the previous secret for one more hour. If GitHub fails to confirm the update, the page shows **Couldn't confirm the secret update**. Click **Retry update** after checking the API connection. Tuist resends the saved replacement, including after a page reload; it does not restore the old configuration on an uncertain response.
+- **Suspected webhook-secret compromise:** Select **Revoke the old secret immediately** in the rotation dialog before confirming. Tuist stops accepting the old secret without an overlap, even if GitHub cannot confirm the replacement. This can interrupt deliveries until you retry. To end an existing overlap without generating another secret, click **Revoke…** in the **Previous secret** row and confirm. GitHub does not automatically redeliver failed webhooks; redeliver affected deliveries from the App's Advanced settings after recovery.
+
+Tuist does not store the App's OAuth client secret. You can delete client secrets in the App's settings.
 
 For manual App setup on github.com with a self-hosted Tuist server, see <.localized_link href="/guides/server/self-host/server#platform-github-registering-the-app">the self-hosting guide</.localized_link>.
 

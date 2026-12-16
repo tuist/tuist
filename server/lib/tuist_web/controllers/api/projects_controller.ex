@@ -6,10 +6,12 @@ defmodule TuistWeb.API.ProjectsController do
   alias Tuist.Accounts
   alias Tuist.Authorization
   alias Tuist.Projects
+  alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.Project
   alias TuistWeb.API.Schemas.ProjectBuildSystem
   alias TuistWeb.Authentication
+  alias TuistWeb.RateLimit
   alias TuistWeb.RemoteIp
 
   plug(TuistWeb.Plugs.CastAndValidate,
@@ -59,6 +61,8 @@ defmodule TuistWeb.API.ProjectsController do
     project_handle = Map.get(body_params, :name, nil)
     full_handle = Map.get(body_params, :full_handle, nil)
     build_system = Map.get(body_params, :build_system, nil)
+    # Keep existing projects and older clients on the same stored build-system identity.
+    build_system = if build_system == "struo", do: "once", else: build_system
 
     handles =
       if is_nil(project_handle) do
@@ -278,6 +282,12 @@ defmodule TuistWeb.API.ProjectsController do
              type: :string,
              description: "The default branch for the project."
            },
+           sandbox_prebuild_interval_hours: %Schema{
+             type: :integer,
+             enum: [0 | Tuist.Projects.Project.sandbox_prebuild_intervals()],
+             description:
+               "Prebuild schedule in hours: 6, 24 (daily), 168 (weekly), or 0 to disable. Omit to leave unchanged."
+           },
            visibility: %Schema{
              type: :string,
              enum: ["public", "private"],
@@ -334,15 +344,30 @@ defmodule TuistWeb.API.ProjectsController do
         })
 
       true ->
-        {:ok, project} =
-          Projects.update_project(project, %{
-            default_branch: Map.get(body_params, :default_branch, project.default_branch),
-            visibility: Map.get(body_params, :visibility, project.visibility)
-          })
+        attrs = Map.take(body_params, [:default_branch, :visibility, :sandbox_prebuild_interval_hours])
 
-        conn
-        |> put_status(:ok)
-        |> json(project_response(project, "#{account_handle}/#{project_handle}", include_repository_url: true))
+        attrs =
+          if attrs[:sandbox_prebuild_interval_hours] == 0,
+            do: Map.put(attrs, :sandbox_prebuild_interval_hours, nil),
+            else: attrs
+
+        case Projects.update_project(project, attrs) do
+          {:ok, project} ->
+            conn
+            |> put_status(:ok)
+            |> json(project_response(project, "#{account_handle}/#{project_handle}", include_repository_url: true))
+
+          {:error, changeset} ->
+            message =
+              changeset
+              |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+              |> Enum.flat_map(fn {_key, value} -> value end)
+              |> hd()
+
+            conn
+            |> put_status(:bad_request)
+            |> json(%Error{message: message})
+        end
     end
   end
 
@@ -352,7 +377,8 @@ defmodule TuistWeb.API.ProjectsController do
       full_name: full_name,
       token: "",
       default_branch: project.default_branch,
-      visibility: project.visibility
+      visibility: project.visibility,
+      sandbox_prebuild_interval_hours: project.sandbox_prebuild_interval_hours
     }
 
     # Clients shipped before the Project response schema stopped enumerating
@@ -388,31 +414,46 @@ defmodule TuistWeb.API.ProjectsController do
       no_content: "The project was successfully deleted.",
       unauthorized: {"You need to be authenticated to access this resource", "application/json", Error},
       forbidden: {"The authenticated subject is not authorized to perform this action", "application/json", Error},
-      not_found: {"The project was not found", "application/json", Error}
+      not_found: {"The project was not found", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
     }
   )
 
   def delete(%{path_params: %{"id" => id}} = conn, _params) do
     subject = Authentication.authenticated_subject(conn)
     project_account = Projects.get_project_account_by_project_id(id)
+    project = project_account && project_account.project
 
+    # The caller names the project only by its sequential id. A project the caller can't
+    # read answers exactly like a missing one, and both count as denials, so iterating ids
+    # reveals neither other tenants' handles nor which ids exist.
     cond do
-      is_nil(project_account) ->
-        conn
-        |> put_status(:not_found)
-        |> json(%Error{message: "Project not found."})
+      is_nil(project) or Authorization.authorize(:project_read, subject, project) != :ok ->
+        deny(conn, :not_found, "Project not found.")
 
-      Authorization.authorize(:project_delete, subject, project_account.project) != :ok ->
-        conn
-        |> put_status(:forbidden)
-        |> json(%Error{
-          message: "You don't have permission to delete the #{project_account.handle} project."
-        })
+      Authorization.authorize(:project_delete, subject, project) != :ok ->
+        deny(conn, :forbidden, "You don't have permission to delete this project.")
 
-      project_account ->
-        Projects.delete_project(project_account.project)
+      true ->
+        Projects.delete_project(project)
 
         send_resp(conn, :no_content, "")
+    end
+  end
+
+  defp deny(conn, status, message) do
+    case RateLimit.Authorization.hit(conn) do
+      {:allow, _count} ->
+        conn
+        |> put_status(status)
+        |> json(%Error{message: message})
+
+      {:deny, milliseconds_until_next_window} ->
+        conn
+        |> put_resp_header("retry-after", Integer.to_string(ceil(milliseconds_until_next_window / 1000)))
+        |> put_resp_header("x-tuist-throttle-reason", "authorization")
+        |> put_status(:too_many_requests)
+        |> json(%Error{message: "You have made too many unauthorized requests. Please try again later."})
     end
   end
 end

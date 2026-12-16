@@ -11,6 +11,11 @@ defmodule TuistWeb.API.AuthController do
   alias Tuist.Environment
   alias Tuist.OAuth.Apple
   alias TuistWeb.API.Schemas.AuthenticationTokens
+  alias TuistWeb.DeviceCodeHTML
+  alias TuistWeb.RemoteIp
+  alias TuistWeb.WarningsHeaderPlug
+
+  require Logger
 
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
@@ -40,7 +45,8 @@ defmodule TuistWeb.API.AuthController do
     summary: "Start a device sign-in.",
     description: """
     Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to \
-    open `verification_uri` and enter it. Then poll `getDeviceCode` with `device_code`, which is a secret, every \
+    open `verification_uri` and enter it, or open `verification_uri_complete`, which pre-fills it for them to \
+    check against the one you show. Then poll `getDeviceCode` with `device_code`, which is a secret, every \
     `interval` seconds until it returns tokens, for at most `expires_in` seconds.
     """,
     operation_id: "createDeviceCode",
@@ -54,6 +60,11 @@ defmodule TuistWeb.API.AuthController do
              device_code: %Schema{type: :string, description: "The secret code to poll for tokens with."},
              user_code: %Schema{type: :string, description: "The short code the person enters in the browser."},
              verification_uri: %Schema{type: :string, description: "The page where the person enters the code."},
+             verification_uri_complete: %Schema{
+               type: :string,
+               description:
+                 "The same page with the code filled in. The person still confirms it matches the one shown to them."
+             },
              expires_in: %Schema{type: :integer, description: "Seconds until the codes expire."},
              interval: %Schema{type: :integer, description: "Seconds to wait between polls."}
            },
@@ -63,12 +74,19 @@ defmodule TuistWeb.API.AuthController do
   )
 
   def create_device_code(conn, _params) do
-    {:ok, device_code} = Accounts.create_device_authorization()
+    {:ok, device_code} =
+      Accounts.create_device_authorization(%{
+        ip: RemoteIp.get(conn),
+        user_agent: conn |> get_req_header("user-agent") |> List.first()
+      })
+
+    user_code = Accounts.format_user_code(device_code.user_code)
 
     json(conn, %{
       device_code: device_code.code,
-      user_code: Accounts.format_user_code(device_code.user_code),
+      user_code: user_code,
       verification_uri: url(~p"/auth/device"),
+      verification_uri_complete: url(~p"/auth/device?#{%{code: user_code}}"),
       expires_in: Accounts.device_code_ttl_seconds(),
       interval: 1
     })
@@ -133,13 +151,47 @@ defmodule TuistWeb.API.AuthController do
         |> put_status(:accepted)
         |> json(%{})
 
+      link_code_polled_elsewhere?(conn, device_code) ->
+        Logger.warning(
+          "Device code poll refused: user_id=#{device_code.user_id} device_code_id=#{device_code.id} " <>
+            "approver_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
+        )
+
+        conn
+        |> put_link_sign_in_deprecation(device_code)
+        |> put_status(:bad_request)
+        |> json(%{
+          message:
+            "This sign-in was approved on a different network than the one finishing it. Update Tuist to its latest version and sign in again."
+        })
+
       Accounts.device_code_used?(device_code) ->
         device_code_already_used(conn)
 
       true ->
-        issue_device_code_tokens(conn, device_code)
+        conn
+        |> put_link_sign_in_deprecation(device_code)
+        |> issue_device_code_tokens(device_code)
     end
   end
+
+  # Codes without a user code come from the link flow, which old clients
+  # (CLI 4.216 and earlier) open with a code they chose. Anyone who sent the
+  # link can poll that code too, so only the approving browser's network gets
+  # the tokens. The flow is retired once those clients leave the documented
+  # support window (https://docs.tuist.dev/en/cli/compatibility).
+  defp link_code_polled_elsewhere?(conn, device_code) do
+    is_nil(device_code.user_code) and device_code.requester_ip != RemoteIp.get(conn)
+  end
+
+  defp put_link_sign_in_deprecation(conn, %{user_code: nil}) do
+    WarningsHeaderPlug.put_warning(
+      conn,
+      "This version of Tuist signs in through a link that stops working on #{DeviceCodeHTML.link_sign_in_end_date()}. Update Tuist to keep signing in through the browser."
+    )
+  end
+
+  defp put_link_sign_in_deprecation(conn, _device_code), do: conn
 
   # Consuming the code first means only one poll receives the tokens. A later
   # or losing concurrent poll gets a 400, which ends the CLI's polling with a
@@ -153,13 +205,18 @@ defmodule TuistWeb.API.AuthController do
     # Refreshing carries the claims over, so the tokens keep the SSO
     # sign-in that approved the code for `ensure_refresh_satisfies_sso/1`.
     claims =
-      Map.merge(
-        %{"email" => user.email, "preferred_username" => user.account.name},
-        UserToken.sso_claims(device_code)
-      )
+      %{"email" => user.email, "preferred_username" => user.account.name}
+      |> Map.merge(UserToken.sso_claims(device_code))
+      |> Map.merge(Authentication.origin_claims(RemoteIp.origin(conn)))
 
     case Accounts.issue_user_credential(user, fn -> consume_and_sign(device_code, user, claims) end) do
       {:ok, tokens} ->
+        # With the approval's log line, says where a device sign-in's tokens went.
+        Logger.info(
+          "Device code tokens issued: user_id=#{user.id} device_code_id=#{device_code.id} " <>
+            "requester_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
+        )
+
         conn
         |> put_status(:ok)
         |> json(tokens)
@@ -177,7 +234,7 @@ defmodule TuistWeb.API.AuthController do
       {:ok, refresh_token, _opts} =
         Authentication.encode_and_sign(user, claims, token_type: :refresh, ttl: @refresh_token_ttl)
 
-      {:ok, %{token: user.token, access_token: access_token, refresh_token: refresh_token}}
+      {:ok, %{access_token: access_token, refresh_token: refresh_token}}
     end
   end
 
@@ -273,7 +330,11 @@ defmodule TuistWeb.API.AuthController do
   end
 
   defp rotate_refresh_token(conn, refresh_token, sso_claims) do
-    case Authentication.refresh(refresh_token, ttl: @refresh_token_ttl, sso_claims: sso_claims) do
+    case Authentication.refresh(refresh_token,
+           ttl: @refresh_token_ttl,
+           sso_claims: sso_claims,
+           origin: RemoteIp.origin(conn)
+         ) do
       {:error, _} ->
         {:error, :invalid_refresh_token}
 
@@ -379,7 +440,18 @@ defmodule TuistWeb.API.AuthController do
   end
 
   defp authenticate_with_password(conn, email, password) do
-    case Accounts.get_user_by_email_and_password(email, password) do
+    result = Accounts.get_user_by_email_and_password(email, password)
+
+    # Same record as the browser sign-in, so a username spray split across
+    # the CLI and the web form is counted together per client_address.
+    Logger.info("authentication attempt",
+      auth_outcome: password_outcome(result),
+      auth_principal: Tuist.ThreatIndicators.principal(email),
+      # This pipeline has no observability context, so attach the source here.
+      client_address: conn |> RemoteIp.get() |> Tuist.ThreatIndicators.client_address()
+    )
+
+    case result do
       {:error, :not_confirmed} ->
         conn
         |> put_status(:unauthorized)
@@ -394,6 +466,10 @@ defmodule TuistWeb.API.AuthController do
         issue_user_tokens(conn, user)
     end
   end
+
+  defp password_outcome({:ok, _user}), do: "success"
+  defp password_outcome({:error, :not_confirmed}), do: "unconfirmed"
+  defp password_outcome({:error, _reason}), do: "invalid_credentials"
 
   defp issue_user_tokens(conn, user) do
     # Direct credential endpoints cannot silently skip an enrolled factor.
@@ -413,11 +489,24 @@ defmodule TuistWeb.API.AuthController do
         |> put_status(:unauthorized)
         |> json(%{message: "Your organization requires single sign-on. Sign in through your identity provider instead."})
 
+      # A password exchange proves no second factor, so it can't satisfy an
+      # organization that requires one.
+      Accounts.mfa_requirement(user, nil) != :ok ->
+        conn
+        |> put_status(:unauthorized)
+        |> json(%{message: "Your organization requires two-factor authentication. Use browser sign-in."})
+
       true ->
+        claims =
+          Map.merge(
+            %{"email" => user.email, "preferred_username" => user.account.name},
+            Authentication.origin_claims(RemoteIp.origin(conn))
+          )
+
         {:ok, access_token, _opts} =
           Authentication.encode_and_sign(
             user,
-            %{email: user.email, preferred_username: user.account.name},
+            claims,
             token_type: :access,
             ttl: @access_token_ttl
           )
@@ -425,7 +514,7 @@ defmodule TuistWeb.API.AuthController do
         {:ok, refresh_token, _opts} =
           Authentication.encode_and_sign(
             user,
-            %{email: user.email, preferred_username: user.account.name},
+            claims,
             token_type: :refresh,
             ttl: @refresh_token_ttl
           )

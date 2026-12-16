@@ -19,6 +19,11 @@ import (
 // listingResponseMaxBytes bounds the server's list, a few dozen entries.
 const listingResponseMaxBytes = 1 << 20
 
+// listingBackoff is how long a listed master refused for space is left alone.
+// Free space moves with jobs over hours, and a pass every ten minutes refused
+// the same lineages about 4,000 times a day across 18 hosts (2026-12-11).
+const listingBackoff = time.Hour
+
 // listing asks the server which custom and checkout HEADs this node should hold
 // (`/runners/cache-volumes/masters`) and restores the ones it lacks, one at a
 // time and only into free space, in the server's order: volumes runs keep
@@ -36,6 +41,11 @@ type listing struct {
 	installed        func(reason string, bytes int64)
 	logger           *slog.Logger
 	interval, budget time.Duration
+	// now defaults to time.Now.
+	now func() time.Time
+	// refused records when each listed HEAD (scope and generation) was last
+	// refused for space, so passes within listingBackoff skip it.
+	refused map[string]time.Time
 }
 
 type listedMaster struct {
@@ -97,6 +107,18 @@ func (l *listing) once(ctx context.Context) {
 		l.logger.Warn("list the masters to prefetch", "error", signedURL.ReplaceAllString(err.Error(), "<url>"))
 		return
 	}
+	now := time.Now()
+	if l.now != nil {
+		now = l.now()
+	}
+	if l.refused == nil {
+		l.refused = map[string]time.Time{}
+	}
+	for key, at := range l.refused {
+		if now.Sub(at) >= listingBackoff {
+			delete(l.refused, key)
+		}
+	}
 	for _, master := range masters {
 		if master.Kind == cachevolumes.KindCheckout {
 			if l.checkout != nil {
@@ -110,6 +132,10 @@ func (l *listing) once(ctx context.Context) {
 		}
 		if l.local(identity) {
 			l.decided(master, "held", nil)
+			continue
+		}
+		key := fmt.Sprintf("%s/%d", master.Scope, master.Generation)
+		if at, ok := l.refused[key]; ok && now.Sub(at) < listingBackoff {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -126,6 +152,7 @@ func (l *listing) once(ctx context.Context) {
 			l.installed(listingReason(master.Reason), identity.HeadSizeBytes)
 			l.decided(master, "restored", nil)
 		case errors.Is(err, cachevolumes.ErrCapacity):
+			l.refused[key] = now
 			l.decided(master, "no_space", err)
 		default:
 			l.decided(master, "failed", err)

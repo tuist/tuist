@@ -10,7 +10,6 @@ defmodule TuistWeb.AuthenticationPlugTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.AuthenticationPlug
-  alias TuistWeb.Headers
 
   # This is needed in combination with "async: false" to ensure
   # that mocks are used within the cache process.
@@ -166,10 +165,8 @@ defmodule TuistWeb.AuthenticationPlugTest do
           scopes: ["project:cache:read"]
         })
 
-      expect(Bcrypt, :verify_pass, 1, fn _secret, stored_hash ->
-        assert stored_hash == token.encrypted_token_hash
-        true
-      end)
+      # Checked against the token's digest, never bcrypt.
+      reject(&Bcrypt.verify_pass/2)
 
       conn =
         :get
@@ -221,7 +218,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
         Mimic.call_original(Tuist.Authentication, :authenticated_subject_snapshot, [token])
       end)
 
-      expect(Bcrypt, :verify_pass, length(credentials), fn _secret, _stored_hash -> true end)
+      # Account tokens are checked against their digest, so only the project
+      # tokens reach bcrypt.
+      expect(Bcrypt, :verify_pass, 10, fn _secret, _stored_hash -> true end)
       opts = AuthenticationPlug.init(:load_authenticated_subject)
 
       for _ <- 1..20, {value, expected_subject} <- credentials do
@@ -341,7 +340,10 @@ defmodule TuistWeb.AuthenticationPlugTest do
         token_id: token_id
       }
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
+
       expect(Accounts, :claimed_agent_registration_user, fn ^token_id -> user end)
 
       conn = :post |> conn("/mcp") |> put_req_header("authorization", "Bearer " <> token)
@@ -363,7 +365,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
         token_id: UUIDv7.generate()
       }
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
 
       conn = :get |> conn("/api/projects") |> put_req_header("authorization", "Bearer " <> token)
 
@@ -379,7 +383,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
       token = "oauth-access-token"
       authenticated_account = %AuthenticatedAccount{account: user.account, scopes: ["mcp"], issued_by: user}
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
 
       conn = :post |> conn("/mcp") |> put_req_header("authorization", "Bearer " <> token)
 
@@ -395,7 +401,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
       token = "oauth-access-token"
       authenticated_account = %AuthenticatedAccount{account: user.account, scopes: ["mcp"], issued_by: user}
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
 
       conn = :get |> conn("/api/projects") |> put_req_header("authorization", "Bearer " <> token)
 
@@ -415,7 +423,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
         issued_by: user
       }
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
 
       conn = :post |> conn("/mcp") |> put_req_header("authorization", "Bearer " <> token)
 
@@ -428,7 +438,7 @@ defmodule TuistWeb.AuthenticationPlugTest do
       # Given
       opts = AuthenticationPlug.init(:load_authenticated_subject)
       user = AccountsFixtures.user_fixture()
-      conn = :get |> conn("/") |> put_req_header("authorization", "Bearer " <> user.token)
+      conn = :get |> conn("/") |> put_req_header("authorization", "Bearer " <> AccountsFixtures.user_access_token(user))
 
       # When
       got = AuthenticationPlug.call(conn, opts)
@@ -436,49 +446,6 @@ defmodule TuistWeb.AuthenticationPlugTest do
       # Then
       assert TuistWeb.Authentication.current_user(got).id == user.id
       assert TuistWeb.Authentication.authenticated?(got) == true
-    end
-
-    test "loads the authenticated project with a legacy token" do
-      # Given
-      opts = AuthenticationPlug.init(:load_authenticated_subject)
-      project = ProjectsFixtures.project_fixture(preload: [:account])
-      conn = :get |> conn("/") |> put_req_header("authorization", "Bearer " <> project.token)
-
-      # When
-      got =
-        conn
-        |> Plug.Conn.put_req_header(Headers.cli_version_header(), "4.21.0")
-        |> AuthenticationPlug.call(opts)
-
-      # Then
-      assert TuistWeb.Authentication.current_project(got).id == project.id
-      assert TuistWeb.Authentication.authenticated?(got) == true
-
-      assert TuistWeb.WarningsHeaderPlug.get_warnings(got) ==
-               [
-                 "The project token you are using is deprecated. Please create a new token by running `tuist projects token create #{project.account.name}/#{project.name}."
-               ]
-    end
-
-    test "loads the authenticated project with a legacy token without warnings if the version is lower than 4.21.0" do
-      # Given
-      opts = AuthenticationPlug.init(:load_authenticated_subject)
-      project = ProjectsFixtures.project_fixture(preload: [:account])
-
-      conn =
-        :get
-        |> conn("/")
-        |> Plug.Conn.put_req_header(Headers.cli_version_header(), "4.20.0")
-        |> put_req_header("authorization", "Bearer " <> project.token)
-
-      # When
-      got = AuthenticationPlug.call(conn, opts)
-
-      # Then
-      assert TuistWeb.Authentication.current_project(got).id == project.id
-      assert TuistWeb.Authentication.authenticated?(got) == true
-
-      assert TuistWeb.WarningsHeaderPlug.get_warnings(got) == []
     end
 
     test "loads the authenticated project" do

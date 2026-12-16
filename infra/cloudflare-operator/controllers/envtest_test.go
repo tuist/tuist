@@ -221,3 +221,82 @@ func TestEnvtest_CRDDefaults(t *testing.T) {
 		t.Error("default paused should be false")
 	}
 }
+
+// TestEnvtest_CacheRuleAdmission confirms the CloudflareCacheRule CRD
+// admits the shape used for luft.work and rejects an override_origin
+// TTL without a default, which Cloudflare would otherwise reject at
+// reconcile time.
+func TestEnvtest_CacheRuleAdmission(t *testing.T) {
+	c, _, stop := envtestClient(t)
+	defer stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	valid := &cfv1alpha1.CloudflareCacheRule{
+		ObjectMeta: metav1.ObjectMeta{Name: "assets"},
+		Spec: cfv1alpha1.CloudflareCacheRuleSpec{
+			ZoneID:        "zone-abc",
+			Description:   "assets",
+			Expression:    `(starts_with(http.request.uri.path, "/assets/"))`,
+			Cache:         true,
+			EdgeTTL:       &cfv1alpha1.CacheTTL{Mode: "respect_origin"},
+			CreateNewRule: true,
+		},
+	}
+	if err := c.Create(ctx, valid); err != nil {
+		t.Fatalf("expected valid cache rule to be admitted: %v", err)
+	}
+
+	invalid := valid.DeepCopy()
+	invalid.ObjectMeta = metav1.ObjectMeta{Name: "override-without-default"}
+	invalid.Spec.EdgeTTL = &cfv1alpha1.CacheTTL{Mode: "override_origin"}
+	err := c.Create(ctx, invalid)
+	if err == nil {
+		t.Fatal("expected admission to reject override_origin without default")
+	}
+	if !strings.Contains(err.Error(), "default is required") {
+		t.Errorf("expected error to mention default, got %v", err)
+	}
+}
+
+// TestEnvtest_RequestHeaderRuleAdmission confirms the CRD admits a
+// dynamic header and rejects a `set` that gives both a value and an
+// expression, which Cloudflare would otherwise reject at reconcile time.
+func TestEnvtest_RequestHeaderRuleAdmission(t *testing.T) {
+	c, _, stop := envtestClient(t)
+	defer stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	valid := &cfv1alpha1.CloudflareRequestHeaderRule{
+		ObjectMeta: metav1.ObjectMeta{Name: "bot-classification"},
+		Spec: cfv1alpha1.CloudflareRequestHeaderRuleSpec{
+			ZoneID:      "zone-abc",
+			Description: "bot classification",
+			Expression:  `(http.host eq "tuist.dev")`,
+			Headers: []cfv1alpha1.RequestHeaderModification{
+				{Name: "X-Tuist-Bot-Category", Operation: "set", Expression: "cf.verified_bot_category"},
+				{Name: "X-Legacy", Operation: "remove"},
+			},
+			CreateNewRule: true,
+		},
+	}
+	if err := c.Create(ctx, valid); err != nil {
+		t.Fatalf("expected valid request header rule to be admitted: %v", err)
+	}
+
+	invalid := valid.DeepCopy()
+	invalid.ObjectMeta = metav1.ObjectMeta{Name: "value-and-expression"}
+	invalid.Spec.Headers = []cfv1alpha1.RequestHeaderModification{
+		{Name: "X-Both", Operation: "set", Value: "a", Expression: "cf.verified_bot_category"},
+	}
+	err := c.Create(ctx, invalid)
+	if err == nil {
+		t.Fatal("expected admission to reject a set with both value and expression")
+	}
+	if !strings.Contains(err.Error(), "exactly one of value or expression") {
+		t.Errorf("expected error to mention value or expression, got %v", err)
+	}
+}

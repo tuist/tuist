@@ -11,9 +11,8 @@ LAUNCH_FILE="${LAUNCH_DIR}/launch.json"
 # mise.toml's [env]._.source, so they are already exported in this task's
 # environment.
 server_port="${TUIST_SERVER_PORT:-}"
-cache_port="${TUIST_CACHE_PORT:-}"
 
-if ! [[ "${server_port}" =~ ^[0-9]+$ && "${cache_port}" =~ ^[0-9]+$ ]]; then
+if ! [[ "${server_port}" =~ ^[0-9]+$ ]]; then
   echo "claude:regenerate-launch-json: dev ports unset (run this via mise); skipping" >&2
   exit 0
 fi
@@ -28,12 +27,6 @@ cat > "${LAUNCH_FILE}" <<EOF
       "runtimeExecutable": "bash",
       "runtimeArgs": ["-c", "cd server && exec mise run dev"],
       "port": ${server_port}
-    },
-    {
-      "name": "Tuist Cache",
-      "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "cd cache && exec mix phx.server"],
-      "port": ${cache_port}
     },
     {
       "name": "Handbook",

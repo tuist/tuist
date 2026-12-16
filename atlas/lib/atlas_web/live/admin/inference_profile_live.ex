@@ -407,47 +407,39 @@ defmodule AtlasWeb.Admin.InferenceProfileLive do
       align="end"
       phx-click="open_edit_profile"
     >
-      <.dropdown_item
+      <.menu_item
         label={gettext("Use for Atlas inference")}
         value="atlas_inference"
         on_click="set_atlas_role"
         phx-value-role="inference"
         phx-value-enabled={if @profile.atlas_inference, do: "false", else: "true"}
-        data-selected={@profile.atlas_inference}
-      >
-        <:right_icon :if={@profile.atlas_inference}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@profile.atlas_inference}
+      />
+      <.menu_item
         label={gettext("Use for Atlas coding")}
         value="atlas_coding"
         on_click="set_atlas_role"
         phx-value-role="coding"
         phx-value-enabled={if @profile.atlas_coding, do: "false", else: "true"}
-        data-selected={@profile.atlas_coding}
-      >
-        <:right_icon :if={@profile.atlas_coding}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@profile.atlas_coding}
+      />
+      <.menu_item
         label={gettext("Use for Atlas embeddings")}
         value="atlas_embeddings"
         on_click="set_atlas_role"
         phx-value-role="embedding"
         phx-value-enabled={if @profile.atlas_embedding, do: "false", else: "true"}
-        data-selected={@profile.atlas_embedding}
-      >
-        <:right_icon :if={@profile.atlas_embedding}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@profile.atlas_embedding}
+      />
+      <.menu_item
         label={gettext("Use for Orbit")}
         value="atlas_orbit"
         on_click="set_atlas_role"
         phx-value-role="orbit"
         phx-value-enabled={if @profile.atlas_orbit, do: "false", else: "true"}
-        data-selected={@profile.atlas_orbit}
-      >
-        <:right_icon :if={@profile.atlas_orbit}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@profile.atlas_orbit}
+      />
+      <.menu_item
         label={
           if @profile.enabled,
             do: gettext("Disable profile"),

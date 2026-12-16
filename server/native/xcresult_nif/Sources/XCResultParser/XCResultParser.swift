@@ -140,34 +140,26 @@ public struct XCResultParser: Sendable {
         return TestResultStatuses(testCases: results)
     }
 
+    /// The bundle path comes from an uploaded archive and may hold any character, so Xcode tools
+    /// get it as its own argument and never through a shell.
     private func loadTestOutput(path: AbsolutePath) async throws -> XCResultTestOutput {
-        try await fileSystem
-            .runInTemporaryDirectory(prefix: "xcresult-test-results") { temporaryDirectory in
-                let tempFile = temporaryDirectory.appending(component: "test-results.json")
+        let output = try await execute([
+            "/usr/bin/xcrun", "xcresulttool", "get", "test-results", "tests", "--path", path.pathString,
+        ])
+        try output.requireSuccess(for: ["xcresulttool", "get", "test-results", "tests"])
 
-                let output = try await execute([
-                        "/bin/sh", "-c",
-                        // `exec` replaces the shell with the tool so cancellation, which signals
-                        // only the direct child, reaches xcresulttool instead of orphaning it.
-                        "exec /usr/bin/xcrun xcresulttool get test-results tests --path '\(path.pathString)' > '\(tempFile.pathString)'",
-                    ]
-                )
-                try output.requireSuccess(for: ["xcresulttool", "get", "test-results", "tests"])
-
-                let outputString = try await fileSystem.readTextFile(at: tempFile)
-                let jsonString = extractJSON(from: outputString)
-                guard let jsonData = jsonString.data(using: .utf8) else {
-                    throw XCResultParserError.failedToParseOutput(path)
-                }
-                do {
-                    return try JSONDecoder().decode(XCResultTestOutput.self, from: jsonData)
-                } catch {
-                    throw XCResultParserError.decodingFailed(
-                        step: "test-results", path: path,
-                        detail: describeDecodingFailure(error, output: jsonString)
-                    )
-                }
-            }
+        let jsonString = extractJSON(from: output.standardOutput)
+        guard let jsonData = jsonString.data(using: .utf8) else {
+            throw XCResultParserError.failedToParseOutput(path)
+        }
+        do {
+            return try JSONDecoder().decode(XCResultTestOutput.self, from: jsonData)
+        } catch {
+            throw XCResultParserError.decodingFailed(
+                step: "test-results", path: path,
+                detail: describeDecodingFailure(error, output: jsonString)
+            )
+        }
     }
 
     private func extractTestCaseStatuses(
@@ -182,7 +174,7 @@ public struct XCResultParser: Sendable {
             let status: TestStatus = if argumentNodes.isEmpty {
                 testStatus(from: node.result)
             } else {
-                argumentNodes.contains(where: { argumentStatus($0) == .failed }) ? .failed : .passed
+                parameterizedStatus(argumentNodes.map(argumentStatus))
             }
             results.append(
                 TestResultStatuses.TestCaseStatus(
@@ -555,7 +547,7 @@ public struct XCResultParser: Sendable {
             } else {
                 failures = testCaseFailures(
                     testName: name,
-                    suiteName: suiteName,
+                    suiteName: suiteName.map(innermostSuiteName),
                     node: node,
                     rootDirectory: rootDirectory,
                     actionLogFailures: actionLogFailures
@@ -566,7 +558,7 @@ public struct XCResultParser: Sendable {
         let status: TestStatus
         let duration: Int?
         if !arguments.isEmpty {
-            status = arguments.contains(where: { $0.status == .failed }) ? .failed : .passed
+            status = parameterizedStatus(arguments.map(\.status))
             duration = node.durationInSeconds.map { secondsToMilliseconds($0) }
                 ?? arguments.map(\.duration).reduce(0, +)
         } else {
@@ -598,6 +590,14 @@ public struct XCResultParser: Sendable {
             return testStatus(from: lastAttempt.result)
         }
         return repetitions.contains(where: { testStatus(from: $0.result) == .failed }) ? .failed : .passed
+    }
+
+    /// A parameterized test fails when one of its arguments failed and is skipped when all of them
+    /// were, as when a skip list cancels every argument case before it runs.
+    private func parameterizedStatus(_ argumentStatuses: [TestStatus]) -> TestStatus {
+        if argumentStatuses.contains(.failed) { return .failed }
+        if argumentStatuses.allSatisfy({ $0 == .skipped }) { return .skipped }
+        return .passed
     }
 
     private func mergeRepetitions(
@@ -658,10 +658,18 @@ public struct XCResultParser: Sendable {
         }
     }
 
+    /// Every component before the test name: a nested Swift Testing suite is identified as
+    /// `Outer/Inner/test()`, and xcodebuild only matches `-only-testing`/`-skip-testing` against the
+    /// whole `Outer/Inner` path.
     private func extractSuiteName(from identifier: String?) -> String? {
         guard let identifier else { return nil }
         let components = identifier.split(separator: "/")
-        return components.count >= 2 ? String(components[components.count - 2]) : nil
+        return components.count >= 2 ? components.dropLast().joined(separator: "/") : nil
+    }
+
+    /// The suite's own name, which the action log and the suite nodes are keyed by.
+    private func innermostSuiteName(_ suiteName: String) -> String {
+        suiteName.split(separator: "/").last.map(String.init) ?? suiteName
     }
 
     private func testStatus(from result: String?) -> TestStatus {
@@ -744,7 +752,8 @@ public struct XCResultParser: Sendable {
             .compactMap { suiteName, suiteTestCases in
                 guard let suiteName else { return nil }
                 let status: TestStatus = suiteTestCases.contains { $0.status == .failed } ? .failed : .passed
-                let duration = suiteDurations[suiteName] ?? suiteTestCases.compactMap(\.duration).reduce(0, +)
+                let duration = suiteDurations[suiteName] ?? suiteDurations[innermostSuiteName(suiteName)]
+                    ?? suiteTestCases.compactMap(\.duration).reduce(0, +)
                 return TestSuite(name: suiteName, status: status, duration: duration)
             }
     }
@@ -771,35 +780,27 @@ public struct XCResultParser: Sendable {
     }
 
     private func actionLog(from xcresultPath: AbsolutePath) async throws -> ActionLogSection {
-        try await fileSystem.runInTemporaryDirectory(prefix: "xcresult-action-log") { temporaryDirectory in
-            let tempFile = temporaryDirectory.appending(component: "action-log.json")
+        let output = try await execute([
+            "/usr/bin/xcrun", "xcresulttool", "get", "log", "--type", "action", "--compact", "--path", xcresultPath.pathString,
+        ])
+        if !output.succeeded, !output.standardError.contains("No action log available") {
+            try output.requireSuccess(for: ["xcresulttool", "get", "log", "--type", "action"])
+        }
 
-            let output = try await execute([
-                    "/bin/sh", "-c",
-                    // `exec` replaces the shell with the tool so cancellation, which signals
-                    // only the direct child, reaches xcresulttool instead of orphaning it.
-                    "exec /usr/bin/xcrun xcresulttool get log --type action --compact --path '\(xcresultPath.pathString)' > '\(tempFile.pathString)'",
-                ]
+        let logData = Data(output.standardOutput.utf8)
+        // An aborted or test-less xcresult has no action log: `xcresulttool
+        // get log --type action` prints "No action log available" and writes
+        // nothing. The action log only enriches durations and failure
+        // locations, so treat its absence as empty rather than failing the
+        // whole parse with an opaque decode error.
+        guard !logData.isEmpty else { return .empty }
+        do {
+            return try JSONDecoder().decode(ActionLogSection.self, from: logData)
+        } catch {
+            throw XCResultParserError.decodingFailed(
+                step: "action-log", path: xcresultPath,
+                detail: describeDecodingFailure(error, output: output.standardOutput)
             )
-            if !output.succeeded, !output.standardError.contains("No action log available") {
-                try output.requireSuccess(for: ["xcresulttool", "get", "log", "--type", "action"])
-            }
-
-            let logData = try await fileSystem.readFile(at: tempFile)
-            // An aborted or test-less xcresult has no action log: `xcresulttool
-            // get log --type action` prints "No action log available" and writes
-            // nothing. The action log only enriches durations and failure
-            // locations, so treat its absence as empty rather than failing the
-            // whole parse with an opaque decode error.
-            guard !logData.isEmpty else { return .empty }
-            do {
-                return try JSONDecoder().decode(ActionLogSection.self, from: logData)
-            } catch {
-                throw XCResultParserError.decodingFailed(
-                    step: "action-log", path: xcresultPath,
-                    detail: describeDecodingFailure(error, output: String(decoding: logData, as: UTF8.self))
-                )
-            }
         }
     }
 
@@ -868,12 +869,9 @@ public struct XCResultParser: Sendable {
             let temporaryDirectory = try await attachmentsExportDirectory(in: attachmentsDirectory)
 
             _ = try await execute([
-                    "/bin/sh", "-c",
-                    // `exec` replaces the shell with the tool so cancellation, which signals
-                    // only the direct child, reaches xcresulttool instead of orphaning it.
-                    "exec /usr/bin/xcrun xcresulttool export attachments --path '\(xcresultPath.pathString)' --output-path '\(temporaryDirectory.pathString)' 2>/dev/null",
-                ]
-            )
+                "/usr/bin/xcrun", "xcresulttool", "export", "attachments",
+                "--path", xcresultPath.pathString, "--output-path", temporaryDirectory.pathString,
+            ])
 
             let manifestPath = temporaryDirectory.appending(component: "manifest.json")
             guard try await fileSystem.exists(manifestPath) else {

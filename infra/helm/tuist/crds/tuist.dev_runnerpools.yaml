@@ -70,6 +70,12 @@ spec:
                 image:
                   type: string
                   description: OCI ref of the runner Tart image, digest-pinned.
+                agentImage:
+                  type: string
+                  description: Linux only, requires sidecarImage. OCI ref of the image that carries Tuist's runner agent under /opt/tuist-agent; an init container copies it into the runner Pod so `image` can be one Tuist did not build.
+                imagePool:
+                  type: boolean
+                  description: Linux only, requires agentImage. Each runner Pod runs the account image of one queued job instead of `image`, and takes only jobs of that image.
                 fleetSelector:
                   type: string
                   description: Value of `tuist.dev/fleet=<name>` Pods in this pool pin to via nodeSelector.
@@ -109,6 +115,15 @@ spec:
                   type: integer
                   default: 14336
                   description: Pod memory request matching the host's capacity minus substrate overhead.
+                podDiskGB:
+                  type: integer
+                  minimum: 0
+                  description: |
+                    macOS only. Grows the runner VM's disk to this many decimal GB
+                    before it boots (tart-kubelet runs `tart set --disk-size`
+                    from the Pod's `tuist.dev/guest-disk-gb` annotation), and the
+                    guest grows its APFS container into it. Zero keeps the image's
+                    disk; a size below it cannot shrink it.
                 idleTimeoutSeconds:
                   type: integer
                   description: |
@@ -137,6 +152,35 @@ spec:
                     sidecar to every Linux runner Pod. The microVM keeps
                     the sidecar's privileged surface off the bare-metal
                     host.
+                largeShapeHosts:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only. Lets the pool use the hosts labelled
+                    tuist.dev/large-shape-host=true, and prefer them. Pools
+                    without it never schedule there, and agent sandboxes are
+                    reclaimed from those hosts, so they stay free for shapes
+                    that need nearly a whole host. The pool still runs on the
+                    rest of the fleet.
+                borrowLargeShapeHosts:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only, for pools without largeShapeHosts. After its
+                    queued Pods have been refused for capacity for a minute,
+                    the pool may reserve a large-shape host whose only runner
+                    is an idle warm large-shape one, while another such
+                    runner stays warm beyond the large shapes' queued jobs.
+                    Its Pods seat there until the reservation releases.
+                pairOnHost:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only. The pool's Pods prefer hosts that already run
+                    a Pod of the same shape, and other Linux pools prefer
+                    hosts without one, so a shape taking half a host seats two
+                    per host. Matched by shape, so a rollout's candidate pool
+                    pairs with its line's. Preferences only.
                 nestedVirtualization:
                   type: boolean
                   description: |
@@ -155,6 +199,17 @@ spec:
                     runner and its sidecars share, and lands only on
                     `tuist.dev/pod-level-resource-managers=true` hosts.
                     podCPUMilli must be a whole, even number of CPUs.
+                guestVCPUs:
+                  type: integer
+                  format: int32
+                  minimum: 0
+                  description: |
+                    Caps how many CPUs an exclusive-CPU runner's guest
+                    brings online (`maxcpus=` on the Kata guest kernel
+                    command line). podCPUMilli 8000 pins four two-thread
+                    cores; guestVCPUs 4 runs one vCPU per core and leaves
+                    the sibling threads idle. Requires exclusiveCPUs and at
+                    most podCPUMilli/1000. Zero leaves every CPU online.
                 provisioning:
                   type: object
                   description: |
@@ -234,6 +289,71 @@ spec:
                         idle above the pool's load while the pool has had a
                         job in the last day. 0 turns the learned floor off,
                         leaving only minWarmPoolFloor.
+                    minLearnedWarmPoolFloor:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      description: |
+                        Raises the learned floor to at least this many while
+                        the pool is in use (work now or a job in the last
+                        hour), still capped by maxLearnedWarmPoolFloor. For a
+                        pool where one account's fan-outs are larger than the
+                        pool's 90th percentile burst. 0 keeps the learned
+                        value.
+                    learnedSpareHoldMinutes:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      description: |
+                        Counts the pool as in use, for its learned floor, for
+                        this many minutes after it last had work
+                        (status.lastDemandAt, stamped every ten minutes),
+                        instead of only the hour the server's p95 looks back.
+                        0 keeps the one hour.
+                    learnedSpareFromHourUTC:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      maximum: 23
+                      description: |
+                        With learnedSpareUntilHourUTC, counts the pool as in
+                        use, for its learned floor, every day from this hour
+                        (inclusive), UTC. Off unless below
+                        learnedSpareUntilHourUTC.
+                    learnedSpareUntilHourUTC:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      maximum: 24
+                      description: |
+                        End of the daily learnedSpareFromHourUTC window
+                        (exclusive), UTC.
+                    protectFloorFromSandboxes:
+                      type: boolean
+                      default: false
+                      description: |
+                        Linux only. Keeps the pool's minWarmPoolFloor idle
+                        runners from being reclaimed by sandbox carve-outs:
+                        they are not reported as reclaimable and never
+                        retired for a carve-out's growth, so a runner that
+                        fills a host keeps it whole. Each floor seat no idle
+                        runner holds yet marks a host for the server to place
+                        new sandbox work on last (annotation
+                        tuist.dev/sandbox-avoid-for) until a runner seats.
+                        Warm runners above the floor stay reclaimable.
+                    dedicatedHosts:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      description: |
+                        Linux only. Keeps this many hosts for the pool
+                        against other pools' queued jobs: up to this many
+                        less the hosts its runners hold, busy or idle, of
+                        the hosts marked for its protected floor keep their
+                        tuist.dev/floor-for taint when queued jobs need
+                        their CPU. Past that the floor yields as before.
+                        A pool with minWarmPoolFloor 0 keeps none. 0 lets
+                        every floor host yield.
                     maxReplicas:
                       type: integer
                       default: 0

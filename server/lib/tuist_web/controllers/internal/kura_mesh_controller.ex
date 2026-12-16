@@ -5,6 +5,7 @@ defmodule TuistWeb.Internal.KuraMeshController do
   alias Boruta.Oauth.Authorization.Client
   alias Tuist.Environment
   alias Tuist.Kura.Identity
+  alias Tuist.Kura.ManagedCredentials
   alias Tuist.Kura.Mesh
   alias Tuist.Kura.Registrations
   alias Tuist.Kura.SelfHostedClients
@@ -38,20 +39,29 @@ defmodule TuistWeb.Internal.KuraMeshController do
   end
 
   defp authorize_cache_policy(client_id, client_secret, tenant_id) do
-    if dedicated_kura_client?(client_id) do
-      with {:ok, _client} <-
-             Client.authorize(
-               id: client_id,
-               source: %{type: "basic", value: client_secret},
-               grant_type: "kura_registration"
-             ),
-           account when not is_nil(account) <- Identity.account_for_handle(tenant_id) do
-        {:ok, account}
-      else
-        _ -> {:error, :unauthorized}
-      end
+    cond do
+      ManagedCredentials.managed_client_id?(client_id) ->
+        authorize_managed(client_id, client_secret)
+
+      dedicated_kura_client?(client_id) ->
+        authorize_fleet_cache_policy(client_id, client_secret, tenant_id)
+
+      true ->
+        authorize_self_hosted(client_id, client_secret)
+    end
+  end
+
+  defp authorize_fleet_cache_policy(client_id, client_secret, tenant_id) do
+    with {:ok, _client} <-
+           Client.authorize(
+             id: client_id,
+             source: %{type: "basic", value: client_secret},
+             grant_type: "kura_registration"
+           ),
+         account when not is_nil(account) <- Identity.account_for_handle(tenant_id) do
+      {:ok, account}
     else
-      authorize_self_hosted(client_id, client_secret)
+      _ -> {:error, :unauthorized}
     end
   end
 
@@ -116,7 +126,7 @@ defmodule TuistWeb.Internal.KuraMeshController do
   # Deliberately without `peer_roles`. The published roles key each managed pod
   # by its internal `KURA_NODE_URL`, while a self-hosted node's peer list names
   # a managed region by its single public peer URL — and `region_gateways`
-  # (kura/src/sync/roles.rs) only honours a published role whose URL is present
+  # (kura/crates/kura-node/src/sync/roles.rs) only honours a published role whose URL is present
   # among the peers it can see. So a role published here could never match, the
   # node's local lowest-URL rule would decide anyway, and all the field actually
   # did was ship internal cluster DNS names to customer infrastructure. Roles
@@ -167,7 +177,7 @@ defmodule TuistWeb.Internal.KuraMeshController do
     case authorize_registration(conn, params) do
       {:ok, account, credential_kind} ->
         json(conn, %{
-          peers: Mesh.self_hosted_peer_urls(account),
+          peers: peer_urls(account, credential_kind),
           account_handle: account.name,
           account_aliases: Identity.handles(account),
           endpoint_redirects: Identity.endpoint_redirects(account),
@@ -274,20 +284,30 @@ defmodule TuistWeb.Internal.KuraMeshController do
   defp authorize_registration(conn, params) do
     case basic_credentials(conn) do
       {:ok, client_id, client_secret} ->
-        if dedicated_kura_client?(client_id) do
-          with {:ok, account} <- authorize_control_plane_registration(client_id, client_secret, params) do
-            {:ok, account, :managed}
-          end
-        else
-          with {:ok, account} <- authorize_self_hosted(client_id, client_secret) do
-            {:ok, account, :self_hosted}
-          end
+        cond do
+          ManagedCredentials.managed_client_id?(client_id) ->
+            with {:ok, account} <- authorize_managed(client_id, client_secret) do
+              {:ok, account, :managed}
+            end
+
+          dedicated_kura_client?(client_id) ->
+            with {:ok, account} <- authorize_control_plane_registration(client_id, client_secret, params) do
+              {:ok, account, :managed}
+            end
+
+          true ->
+            with {:ok, account} <- authorize_self_hosted(client_id, client_secret) do
+              {:ok, account, :self_hosted}
+            end
         end
 
       _ ->
         {:error, :unauthorized}
     end
   end
+
+  defp peer_urls(account, :managed), do: account |> Mesh.self_hosted_peer_urls() |> Mesh.dialable_from_managed()
+  defp peer_urls(account, :self_hosted), do: Mesh.self_hosted_peer_urls(account)
 
   defp peer_roles(account, :managed), do: Mesh.peer_roles(account)
   defp peer_roles(_account, :self_hosted), do: []
@@ -329,6 +349,15 @@ defmodule TuistWeb.Internal.KuraMeshController do
     end
   end
 
+  # A managed pod's tenant-bound credential speaks for its own account only,
+  # whatever tenant the request names.
+  defp authorize_managed(client_id, client_secret) do
+    case ManagedCredentials.verify(client_id, client_secret) do
+      {:ok, account} -> {:ok, account}
+      :error -> {:error, :unauthorized}
+    end
+  end
+
   defp authorize_self_hosted(client_id, client_secret) do
     case SelfHostedClients.verify(client_id, client_secret) do
       {:ok, account} -> {:ok, account}
@@ -336,8 +365,11 @@ defmodule TuistWeb.Internal.KuraMeshController do
     end
   end
 
+  # The deployment-wide credential acts for any tenant a request names, so it
+  # is honoured only until every managed pod holds its tenant-bound one.
   defp dedicated_kura_client?(client_id) do
-    Environment.kura_control_plane_configured?() and
+    Environment.kura_fleet_credential_accepted?() and
+      Environment.kura_control_plane_configured?() and
       client_id == Environment.kura_control_plane_client_id()
   end
 

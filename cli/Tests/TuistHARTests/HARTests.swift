@@ -1,8 +1,10 @@
 import Foundation
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistHAR
 
+@Suite(.coverageAttribution)
 struct HARTests {
     @Test
     func encode_decodesCorrectly() throws {

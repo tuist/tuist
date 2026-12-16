@@ -14,12 +14,31 @@ defmodule Tuist.MCP.Events.Payload do
     project_data(account, project, failure_context(args, %{"test_run_id" => id}), "tests/test-runs/#{id}")
   end
 
+  def data("dependency.vulnerability_reported", %{"build_id" => id, "finding_id" => finding}, {account, project}) do
+    fields = %{"build_system" => "once", "build_id" => id, "finding_id" => finding}
+    project_data(account, project, fields, "once/runs/#{URI.encode(id, &URI.char_unreserved?/1)}/dependencies")
+  end
+
   def data("ci_job.failed", %{"workflow_job_id" => id, "workflow_run_id" => run_id}, account) do
     %{
       "account_handle" => account,
       "workflow_job_id" => id,
       "workflow_run_id" => run_id,
       "url" => "#{Tuist.Environment.app_url()}/#{account}/runners/runs/#{run_id}/jobs/#{id}"
+    }
+  end
+
+  # The entity comes from the symptoms evaluator: untrusted, so it is bounded
+  # and typed `untrusted_json` for clients that hand it to a model.
+  def data("pulse_symptom.opened", %{"symptom_id" => id, "tier" => tier} = args, account) do
+    entity = Map.new(~w(service kind key), &{&1, args |> Map.get(&1) |> to_string() |> String.slice(0, 200)})
+
+    %{
+      "account_handle" => account,
+      "symptom_id" => id,
+      "tier" => tier,
+      "untrusted" => %{"type" => "untrusted_json", "value" => entity},
+      "url" => "#{Tuist.Environment.app_url()}/#{account}/pulse/symptoms/#{id}"
     }
   end
 

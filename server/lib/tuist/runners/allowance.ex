@@ -33,9 +33,11 @@ defmodule Tuist.Runners.Allowance do
   alias Tuist.Accounts.Account
   alias Tuist.Billing
   alias Tuist.KeyValueStore
+  alias Tuist.RemoteExecution.Usage, as: RemoteExecutionUsage
   alias Tuist.Runners.Billing, as: RunnerBilling
   alias Tuist.Runners.Prepaid
   alias Tuist.Runners.Trials
+  alias Tuist.Sandboxes.Pricing, as: SandboxPricing
 
   @priced_platforms [:macos, :linux]
 
@@ -100,6 +102,9 @@ defmodule Tuist.Runners.Allowance do
   @doc """
   True when `account` must not be given another runner job.
 
+  Checked when a job is queued and again when a runner claims it, since a
+  free account can queue far more than its allowance while it is unspent.
+
   Only ever true for an account with no paid plan. A paid account is
   never blocked: going past the allowance is exactly what it is billed
   for.
@@ -141,8 +146,17 @@ defmodule Tuist.Runners.Allowance do
         now = DateTime.utc_now()
         month_start = %{now | day: 1, hour: 0, minute: 0, second: 0, microsecond: {0, 6}}
 
+        # Remote execution and sandboxes are metered on the runner Prices,
+        # so they spend the same free minutes. Jobs still running spend them too,
+        # or a free account could run far past the allowance before its
+        # first job finished and was counted.
         account_id
-        |> milliseconds_by_platform(month_start, now)
+        |> RemoteExecutionUsage.metered_units_by_platform(month_start, now)
+        |> Map.new(&{&1.platform, &1.total_units})
+        |> Map.merge(
+          RunnerBilling.in_flight_units_by_platform(account_id, month_start, now),
+          fn _platform, finished, running -> finished + running end
+        )
         |> allowance_minutes()
       end
     )
@@ -225,6 +239,81 @@ defmodule Tuist.Runners.Allowance do
       platforms: platform_rows(account_id, period_start, period_end, usage_end, trial_window)
     }
   end
+
+  @doc """
+  What remote execution adds to `account`'s Linux charge over
+  `[period_start, usage_end]`.
+
+  Remote execution is reported on the Linux runner meter, so it shares that
+  Price's free minutes, and a runner trial, which takes the runner Prices
+  off the subscription, covers it too. Runner usage is taken to spend the
+  free minutes first and remote execution what is left. That leaves the
+  runner figures in `period_breakdown/2` as they were, and the two charges
+  add up to what the Linux meter bills.
+  """
+  def remote_execution_billed(%Account{id: account_id} = account, period_start, usage_end) do
+    trial_window = trial_window(account, period_start, usage_end)
+
+    runner_ms =
+      billable_units(trial_window, period_start, usage_end, fn from, to ->
+        account_id |> milliseconds_by_platform(from, to) |> Map.get(:linux, 0)
+      end)
+
+    remote_execution_ms =
+      billable_units(trial_window, period_start, usage_end, &RemoteExecutionUsage.compute_units(account_id, &1, &2))
+
+    Money.subtract(
+      Prepaid.on_demand_cost_for_milliseconds(:linux, billed_milliseconds(:linux, runner_ms + remote_execution_ms)),
+      Prepaid.on_demand_cost_for_milliseconds(:linux, billed_milliseconds(:linux, runner_ms))
+    )
+  end
+
+  @doc """
+  What sandboxes add to `account`'s runner charges over
+  `[period_start, usage_end]`, per platform: what a runner trial covered of
+  their billable usage (`Tuist.Sandboxes.Pricing.metered_units/3`) and what
+  is billed.
+
+  Sandboxes are reported on the runner meters, so they share each Price's
+  free minutes and a runner trial covers them too. Runners and remote
+  execution are taken to spend the free minutes first and sandboxes what is
+  left, so the runner and remote execution figures stay as they were and
+  the three charges add up to what each meter bills.
+  """
+  def sandbox_charges(%Account{id: account_id} = account, period_start, usage_end) do
+    trial_window = trial_window(account, period_start, usage_end)
+
+    Map.new(@priced_platforms, fn platform ->
+      sandbox_units = &(account_id |> SandboxPricing.metered_units(&1, &2) |> Map.get(platform, 0))
+
+      before_ms =
+        billable_units(trial_window, period_start, usage_end, fn from, to ->
+          runner_ms = account_id |> milliseconds_by_platform(from, to) |> Map.get(platform, 0)
+
+          if platform == :linux,
+            do: runner_ms + RemoteExecutionUsage.compute_units(account_id, from, to),
+            else: runner_ms
+        end)
+
+      sandbox_ms = billable_units(trial_window, period_start, usage_end, sandbox_units)
+
+      {platform,
+       %{
+         trial_covered:
+           Prepaid.on_demand_cost_for_milliseconds(platform, sandbox_units.(period_start, usage_end) - sandbox_ms),
+         billed:
+           Money.subtract(
+             Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, before_ms + sandbox_ms)),
+             Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, before_ms))
+           )
+       }}
+    end)
+  end
+
+  defp billable_units(nil, from, to, units), do: units.(from, to)
+
+  defp billable_units({covered_from, covered_to}, from, to, units),
+    do: units.(from, to) - units.(covered_from, covered_to)
 
   # `%{date => %{platform => ms}}`, one query per platform because each
   # platform's compute units are priced at its own rate and cannot be

@@ -1,0 +1,512 @@
+<div id="account-images">
+  <.alert
+    :for={kind <- [:info, :error]}
+    :if={Phoenix.Flash.get(@flash, kind)}
+    id={"images-flash-#{kind}"}
+    type="secondary"
+    status={if kind == :error, do: "error", else: "information"}
+    size="small"
+    title={Phoenix.Flash.get(@flash, kind)}
+  />
+
+  <%= if @selected do %>
+    <div data-part="action-buttons">
+      <.button
+        label={dgettext("dashboard_account", "Images")}
+        variant="secondary"
+        size="medium"
+        navigate={~p"/#{@selected_account.name}/images"}
+      >
+        <:icon_left><.icon name="arrow_left" /></:icon_left>
+      </.button>
+      <div data-part="header-actions">
+        <.button
+          :if={buildable?(@selected)}
+          id="build-image"
+          label={dgettext("dashboard_account", "Build image")}
+          variant="secondary"
+          size="medium"
+          phx-click="build"
+        >
+          <:icon_left><.icon name="hammer" /></:icon_left>
+        </.button>
+        <.modal
+          :if={updatable?(@selected, @pending)}
+          id={@update_modal_id}
+          title={dgettext("dashboard_account", "Update source")}
+          on_dismiss="dismiss_update"
+          on_open_change="update_modal_open_change"
+        >
+          <:trigger :let={attrs}>
+            <.button
+              id="update-image"
+              label={dgettext("dashboard_account", "Update source")}
+              variant="secondary"
+              size="medium"
+              {attrs}
+            >
+              <:icon_left><.icon name="reload" /></:icon_left>
+            </.button>
+          </:trigger>
+          <form
+            id="image-update-form"
+            data-part="modal-body"
+            phx-change="update_source_form"
+            phx-submit="update_source"
+          >
+            <span data-part="description">
+              {dgettext(
+                "dashboard_account",
+                "The new source builds beside the current one, which keeps running until the build succeeds. Then profiles run it on their next job and environments boot it on their next session."
+              )}
+            </span>
+            <.text_input
+              id="image-update-source"
+              name="source"
+              type="basic"
+              label={dgettext("dashboard_account", "Source")}
+              hint={
+                if @selected.source_ref,
+                  do:
+                    dgettext(
+                      "dashboard_account",
+                      "A public docker.io or ghcr.io image by tag or digest. Leave it empty to build what %{tag} points to now.",
+                      tag: @selected.source_ref
+                    ),
+                  else:
+                    dgettext(
+                      "dashboard_account",
+                      "A public docker.io or ghcr.io image by tag or digest, such as ubuntu:24.04. A tag is pinned to its current digest."
+                    )
+              }
+              value={@update_source}
+              placeholder={@selected.source_ref || "docker.io/library/ubuntu:24.04"}
+              phx-debounce="100"
+            />
+            <span :if={@update_error} id="image-update-error" data-part="form-error">
+              {@update_error}
+            </span>
+          </form>
+          <:footer>
+            <.modal_footer>
+              <:action>
+                <.button
+                  label={dgettext("dashboard_account", "Cancel")}
+                  variant="secondary"
+                  phx-click="dismiss_update"
+                />
+              </:action>
+              <:action>
+                <.button
+                  id="submit-update-image"
+                  label={dgettext("dashboard_account", "Build update")}
+                  variant="primary"
+                  type="submit"
+                  form="image-update-form"
+                />
+              </:action>
+            </.modal_footer>
+          </:footer>
+        </.modal>
+        <.button
+          :if={deletable?(@selected, @pending)}
+          id="delete-image"
+          label={dgettext("dashboard_account", "Delete image")}
+          variant="secondary"
+          size="medium"
+          phx-click="delete"
+          data-confirm={
+            dgettext(
+              "dashboard_account",
+              "Delete this image? Its registration and converted artifact are removed. Profiles and environments must stop using it first."
+            )
+          }
+        >
+          <:icon_left><.trash /></:icon_left>
+        </.button>
+      </div>
+    </div>
+
+    <div data-part="header">
+      <h1 data-part="title">{@selected.name}</h1>
+      <.status_badge
+        id="image-state"
+        status={state_status(@selected.state)}
+        label={state_label(@selected.state)}
+      />
+    </div>
+
+    <.alert
+      :if={@selected.state == "failed"}
+      id="image-build-failure"
+      type="secondary"
+      status="error"
+      size="large"
+      title={dgettext("dashboard_account", "The build failed")}
+    >
+      <span>{failure_explanation(@selected)}</span>
+      <span data-part="retry-hint">{retry_hint()}</span>
+    </.alert>
+
+    <.alert
+      :if={building?(@pending)}
+      id="image-pending-update"
+      type="secondary"
+      status="information"
+      size="large"
+      title={dgettext("dashboard_account", "Building an update")}
+    >
+      <span>
+        {dgettext(
+          "dashboard_account",
+          "Building %{source}. The image keeps running its current source until this build succeeds.",
+          source: short_source(@pending.source)
+        )}
+      </span>
+    </.alert>
+
+    <.alert
+      :if={@pending && @pending.state == "failed"}
+      id="image-update-failure"
+      type="secondary"
+      status="error"
+      size="large"
+      title={dgettext("dashboard_account", "The update failed")}
+    >
+      <span>
+        {dgettext(
+          "dashboard_account",
+          "%{source} did not build. The image still runs its current source.",
+          source: short_source(@pending.source)
+        )}
+      </span>
+      <span>{failure_explanation(@pending)}</span>
+    </.alert>
+
+    <.card
+      data-part="details-card"
+      icon="package"
+      title={dgettext("dashboard_account", "Details")}
+    >
+      <.card_section data-part="details-card-section">
+        <div data-part="metadata-grid">
+          <div data-part="metadata-row">
+            <div data-part="metadata">
+              <div data-part="title">{dgettext("dashboard_account", "Source")}</div>
+              <code id="image-source" data-part="label">{@selected.source}</code>
+            </div>
+          </div>
+          <div :if={@selected.source_ref} data-part="metadata-row">
+            <div data-part="metadata">
+              <div data-part="title">{dgettext("dashboard_account", "Tag")}</div>
+              <code id="image-source-ref" data-part="label">{@selected.source_ref}</code>
+            </div>
+          </div>
+          <div data-part="metadata-row">
+            <div data-part="metadata">
+              <div data-part="title">{dgettext("dashboard_account", "Sandbox template")}</div>
+              <code
+                :if={Images.sandbox_template(@selected)}
+                id="image-sandbox-template"
+                data-part="label"
+              >
+                {Images.sandbox_template(@selected)}
+              </code>
+              <span :if={is_nil(Images.sandbox_template(@selected))} data-part="label">
+                {dgettext("dashboard_account", "Available once the image is built")}
+              </span>
+            </div>
+          </div>
+          <div data-part="metadata-row">
+            <div data-part="metadata">
+              <div data-part="title">{dgettext("dashboard_account", "Platform")}</div>
+              <span data-part="label">{@selected.target_platform}</span>
+            </div>
+            <div data-part="metadata">
+              <div data-part="title">{dgettext("dashboard_account", "Last build requested")}</div>
+              <span data-part="label">{relative(@selected.build_requested_at)}</span>
+            </div>
+            <div data-part="metadata">
+              <div data-part="title">{dgettext("dashboard_account", "Registered")}</div>
+              <span data-part="label">{relative(@selected.inserted_at)}</span>
+            </div>
+          </div>
+        </div>
+      </.card_section>
+    </.card>
+
+    <.card
+      data-part="usage-card"
+      icon="chart_dots"
+      title={dgettext("dashboard_account", "Usage")}
+    >
+      <.card_section data-part="usage-card-section">
+        <div data-part="legends">
+          <.legend
+            title={dgettext("dashboard_account", "Runner jobs")}
+            value={@usage |> Enum.map(& &1.jobs) |> Enum.sum() |> to_string()}
+            style="primary"
+          />
+          <.legend
+            title={dgettext("dashboard_account", "Sandboxes")}
+            value={@usage |> Enum.map(& &1.sandboxes) |> Enum.sum() |> to_string()}
+            style="secondary"
+          />
+        </div>
+        <.chart
+          id="image-usage-chart"
+          type="bar"
+          extra_options={
+            %{
+              grid: %{width: "96%", left: "0.4%", right: "3%", height: "80%", top: "6%"},
+              tooltip: %{},
+              xAxis: %{
+                type: "category",
+                data: Enum.map(@usage, &Date.to_iso8601(&1.date)),
+                axisLabel: %{
+                  color: "var:noora-surface-label-secondary",
+                  formatter: "fn:toLocaleDate",
+                  customValues: [
+                    @usage |> List.first() |> Map.get(:date) |> Date.to_iso8601(),
+                    @usage |> List.last() |> Map.get(:date) |> Date.to_iso8601()
+                  ]
+                }
+              },
+              yAxis: %{
+                minInterval: 1,
+                splitNumber: 4,
+                splitLine: %{lineStyle: %{color: "var:noora-chart-lines"}},
+                axisLabel: %{color: "var:noora-surface-label-secondary"}
+              },
+              legend: %{show: false}
+            }
+          }
+          series={[
+            %{
+              name: dgettext("dashboard_account", "Runner jobs"),
+              data: Enum.map(@usage, & &1.jobs),
+              type: "bar",
+              stack: "usage",
+              color: "var:noora-chart-primary",
+              barMaxWidth: 18
+            },
+            %{
+              name: dgettext("dashboard_account", "Sandboxes"),
+              data: Enum.map(@usage, & &1.sandboxes),
+              type: "bar",
+              stack: "usage",
+              color: "var:noora-chart-secondary",
+              barMaxWidth: 18
+            }
+          ]}
+          y_axis_min={0}
+        />
+        <span data-part="usage-note">
+          {dgettext(
+            "dashboard_account",
+            "Runner jobs and sandboxes started from this image or its earlier sources over the last 14 days, in UTC."
+          )}
+        </span>
+      </.card_section>
+    </.card>
+
+    <.card
+      data-part="versions-card"
+      icon="history"
+      title={dgettext("dashboard_account", "Versions")}
+    >
+      <.card_section data-part="versions-card-section">
+        <.table id="image-versions-table" rows={@versions}>
+          <:col :let={version} label={dgettext("dashboard_account", "Source")}>
+            <.text_cell label={short_source(version.source)} />
+          </:col>
+          <:col :let={version} label={dgettext("dashboard_account", "Status")}>
+            <.badge_cell
+              :if={version.current}
+              label={dgettext("dashboard_account", "Current")}
+              color="success"
+              style="light-fill"
+            />
+            <.text_cell
+              :if={not version.current}
+              label={dgettext("dashboard_account", "Replaced")}
+            />
+          </:col>
+          <:col :let={version} label={dgettext("dashboard_account", "Converted")}>
+            <.text_cell label={relative(version.converted_at)} />
+          </:col>
+          <:empty_state>
+            <.table_empty_state
+              title={dgettext("dashboard_account", "No versions yet")}
+              subtitle={
+                dgettext(
+                  "dashboard_account",
+                  "Each successful build adds a version. Updating the source adds another and keeps the earlier ones here."
+                )
+              }
+            />
+          </:empty_state>
+        </.table>
+      </.card_section>
+    </.card>
+
+    <.card
+      data-part="references-card"
+      icon="stack_2"
+      title={dgettext("dashboard_account", "Used by")}
+    >
+      <.card_section data-part="references-card-section">
+        <.table id="image-references-table" rows={Map.get(@references, @selected.id, [])}>
+          <:col :let={ref} label={dgettext("dashboard_account", "Name")}>
+            <.text_cell label={ref.name} />
+          </:col>
+          <:col :let={ref} label={dgettext("dashboard_account", "Kind")}>
+            <.badge_cell label={reference_kind(ref.kind)} color="neutral" style="light-fill" />
+          </:col>
+          <:empty_state>
+            <.table_empty_state
+              title={dgettext("dashboard_account", "Not used yet")}
+              subtitle={
+                dgettext(
+                  "dashboard_account",
+                  "Select a built image in a runner profile or an agent environment. An image in use cannot be deleted."
+                )
+              }
+            />
+          </:empty_state>
+        </.table>
+      </.card_section>
+    </.card>
+  <% else %>
+    <div data-part="page-header">
+      <h1 data-part="title">{dgettext("dashboard_account", "Images")}</h1>
+      <span data-part="subtitle">
+        {dgettext(
+          "dashboard_account",
+          "Linux images built from public OCI sources. A built image runs in Linux sandboxes, agent environments and runner profiles."
+        )}
+      </span>
+    </div>
+
+    <.card_section data-part="table-card">
+      <div data-part="header">
+        <div data-part="title-group">
+          <span data-part="title">{dgettext("dashboard_account", "Registered images")}</span>
+          <span data-part="subtitle">
+            {dgettext("dashboard_account", "Up to %{count} images per account.",
+              count: Images.max_per_account()
+            )}
+          </span>
+        </div>
+        <div data-part="actions">
+          <.modal
+            id={@register_modal_id}
+            title={dgettext("dashboard_account", "Register image")}
+            on_dismiss="dismiss_register"
+            on_open_change="register_modal_open_change"
+          >
+            <:trigger :let={attrs}>
+              <.button
+                id="register-image"
+                label={dgettext("dashboard_account", "Register image")}
+                variant="secondary"
+                size="medium"
+                {attrs}
+              />
+            </:trigger>
+            <form
+              id="image-register-form"
+              data-part="modal-body"
+              phx-change="update_form"
+              phx-submit="register"
+            >
+              <.text_input
+                id="image-form-name"
+                name="name"
+                type="basic"
+                label={dgettext("dashboard_account", "Name")}
+                hint={
+                  dgettext(
+                    "dashboard_account",
+                    "Lowercase letters, digits and single hyphens, starting with a letter."
+                  )
+                }
+                value={@form_name}
+                placeholder="ubuntu"
+                phx-debounce="100"
+              />
+              <.text_input
+                id="image-form-source"
+                name="source"
+                type="basic"
+                label={dgettext("dashboard_account", "Source")}
+                hint={
+                  dgettext(
+                    "dashboard_account",
+                    "A public docker.io or ghcr.io image by tag or digest, such as ubuntu:24.04. A tag is pinned to its current digest."
+                  )
+                }
+                value={@form_source}
+                placeholder="docker.io/library/ubuntu:24.04"
+                phx-debounce="100"
+              />
+              <span :if={@form_error} id="image-form-error" data-part="form-error">
+                {@form_error}
+              </span>
+            </form>
+            <:footer>
+              <.modal_footer>
+                <:action>
+                  <.button
+                    label={dgettext("dashboard_account", "Cancel")}
+                    variant="secondary"
+                    phx-click="dismiss_register"
+                  />
+                </:action>
+                <:action>
+                  <.button
+                    id="submit-register-image"
+                    label={dgettext("dashboard_account", "Register")}
+                    variant="primary"
+                    type="submit"
+                    form="image-register-form"
+                  />
+                </:action>
+              </.modal_footer>
+            </:footer>
+          </.modal>
+        </div>
+      </div>
+
+      <.table
+        id="images-table"
+        rows={@images}
+        row_navigate={fn image -> ~p"/#{@selected_account.name}/images/#{image.id}" end}
+      >
+        <:col :let={image} label={dgettext("dashboard_account", "Name")}>
+          <.text_cell label={image.name} sublabel={short_source(image.source)} />
+        </:col>
+        <:col :let={image} label={dgettext("dashboard_account", "Status")}>
+          <.status_badge_cell status={state_status(image.state)} label={state_label(image.state)} />
+        </:col>
+        <:col :let={image} label={dgettext("dashboard_account", "Used by")}>
+          <.text_cell label={used_by_label(Map.get(@references, image.id, []))} />
+        </:col>
+        <:col :let={image} label={dgettext("dashboard_account", "Updated")}>
+          <.text_cell label={relative(image.updated_at)} />
+        </:col>
+        <:empty_state>
+          <.table_empty_state
+            title={dgettext("dashboard_account", "No images yet")}
+            subtitle={
+              dgettext(
+                "dashboard_account",
+                "Register a public image to build it for sandboxes and runners."
+              )
+            }
+          />
+        </:empty_state>
+      </.table>
+    </.card_section>
+  <% end %>
+</div>

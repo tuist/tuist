@@ -507,6 +507,40 @@ defmodule Tuist.KuraTest do
               _} = changeset.errors[:account_handle]
     end
 
+    test "refuses an instance name another account's server already holds, even a destroyed one", %{account: account} do
+      other = AccountsFixtures.organization_fixture().account
+      region = Regions.get("local-controller")
+      {:ok, ref} = region.provisioner.provision(account, region, %Server{})
+
+      Repo.insert!(%Server{
+        account_id: other.id,
+        region: "local-controller",
+        status: :destroyed,
+        url: "https://other.example.com",
+        provisioner_node_ref: ref
+      })
+
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      assert {"produces a Kura instance name another account already uses; contact Tuist support", _} =
+               changeset.errors[:account_handle]
+
+      assert Repo.aggregate(from(s in Server, where: s.provisioner_node_ref == ^ref), :count) == 1
+    end
+
+    test "reuses an instance name the same account held before", %{account: account} do
+      assert {:ok, first} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      first |> Ecto.Changeset.change(status: :destroyed) |> Repo.update!()
+
+      assert {:ok, second} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      assert second.provisioner_node_ref == first.provisioner_node_ref
+    end
+
     test "ignores unknown string keys instead of raising", %{account: account} do
       assert {:ok, server} =
                Kura.create_server(%{
@@ -536,7 +570,7 @@ defmodule Tuist.KuraTest do
       assert {:ok, server} =
                Kura.create_server(%{account_id: account.id, region: "us-east", image_tag: "0.5.2"})
 
-      assert server.storage_claim_size == "8Gi"
+      assert server.storage_claim_size == "6Gi"
     end
 
     test "pins runner creation and cold return before rendering an account-sized claim", %{account: account} do
@@ -583,7 +617,7 @@ defmodule Tuist.KuraTest do
                })
 
       assert server.account_id == account.id
-      assert server.storage_claim_size == "8Gi"
+      assert server.storage_claim_size == "6Gi"
     end
 
     test "pins nothing where the region sizes every instance alike", %{account: account} do
@@ -598,13 +632,13 @@ defmodule Tuist.KuraTest do
 
     test "reads the plan again on the cold return, which is when the volumes are rebuilt", %{account: account} do
       {:ok, server} = Kura.create_server(%{account_id: account.id, region: "us-east", image_tag: "0.5.2"})
-      assert server.storage_claim_size == "8Gi"
+      assert server.storage_claim_size == "6Gi"
 
       BillingFixtures.subscription_fixture(account_id: account.id, plan: :pro)
 
       assert {:ok, returned} = server |> archive() |> Kura.return_from_archive("0.5.2")
 
-      assert returned.storage_claim_size == "8Gi"
+      assert returned.storage_claim_size == "16Gi"
     end
 
     test "leaves a serving instance on the footprint it was built with", %{account: account} do
@@ -615,7 +649,7 @@ defmodule Tuist.KuraTest do
       # Nothing re-derives it: the claim cannot be expanded under a running
       # instance on this storage class, so the upgrade lands when the volumes
       # are next built.
-      assert Repo.get!(Server, server.id).storage_claim_size == "8Gi"
+      assert Repo.get!(Server, server.id).storage_claim_size == "6Gi"
     end
 
     test "builds a warm-handoff target at the claim the account is measured at", %{account: account} do
@@ -1413,7 +1447,7 @@ defmodule Tuist.KuraTest do
       stub(Tuist.Environment, :test?, fn -> false end)
 
       stub(Tuist.Environment, :kura_available_region_ids, fn ->
-        ["eu-west", "ber1-runners", "larch-runners"]
+        ["eu-west", "ber1-runners"]
       end)
 
       stub(Provisioner, :external_endpoint, fn %Server{region: region} ->
@@ -1443,60 +1477,31 @@ defmodule Tuist.KuraTest do
       assert Kura.runner_cache_endpoint_url(account, :macos, "larch") == nil
     end
 
-    test "a fleet at the larch site gets the account's node in larch-runners once it is active", %{account: account} do
-      {:ok, server} = Kura.create_server(%{account_id: account.id, region: "larch-runners", image_tag: "0.5.2"})
+    test "a site without a serving node of its own falls back to another site's through its entrance", %{
+      account: account
+    } do
+      [alder] = Repo.all(from(s in Server, where: s.account_id == ^account.id and s.region == "ber1-runners"))
+      via_larch = "https://tuist-ber1-runners-via-larch.kura.tuist.dev"
+      fresh = DateTime.to_iso8601(DateTime.truncate(DateTime.utc_now(), :second))
+      set_entrances = &(alder |> Repo.reload!() |> Ecto.Changeset.change(&1) |> Repo.update!())
+
+      set_entrances.(gateway_entrances: %{"larch" => %{"url" => via_larch, "observed_at" => fresh}})
+      assert Kura.runner_cache_endpoint_url(account, :macos, "larch") == via_larch
+      # Alder's own jobs keep alder's own host; an entrance is never handed to
+      # the site it belongs to.
+      assert Kura.runner_cache_endpoint_url(account, :macos, "ber1") == "https://tuist-ber1-runners.kura.tuist.dev"
+
+      # A stale entrance observation is not handed out: larch's gateway is dark.
+      set_entrances.(gateway_entrances: %{"larch" => %{"url" => via_larch, "observed_at" => "2020-01-01T00:00:00Z"}})
       assert Kura.runner_cache_endpoint_url(account, :macos, "larch") == nil
 
-      {:ok, _active} = Kura.activate_server(server, "0.5.2")
-      assert Kura.runner_cache_endpoint_url(account, :macos, "larch") == "https://tuist-larch-runners.kura.tuist.dev"
-    end
-  end
+      # Nor is a fresh entrance to a node that itself stopped serving.
+      set_entrances.(
+        gateway_entrances: %{"larch" => %{"url" => via_larch, "observed_at" => fresh}},
+        last_ready_at: ~U[2020-01-01 00:00:00Z]
+      )
 
-  describe "runner_cache_elsewhere/2" do
-    setup do
-      stub(Tuist.Environment, :dev?, fn -> false end)
-      stub(Tuist.Environment, :test?, fn -> false end)
-
-      stub(Tuist.Environment, :kura_available_region_ids, fn ->
-        ["eu-west", "ber1-runners"]
-      end)
-
-      stub(Provisioner, :external_endpoint, fn %Server{region: region} ->
-        {:ok,
-         %{url: "https://tuist-#{region}.kura.tuist.dev", observed_at: DateTime.truncate(DateTime.utc_now(), :second)}}
-      end)
-
-      warm = Accounts.get_account_from_user(AccountsFixtures.user_fixture())
-      cold = Accounts.get_account_from_user(AccountsFixtures.user_fixture())
-
-      {:ok, server} = Kura.create_server(%{account_id: warm.id, region: "ber1-runners", image_tag: "0.5.2"})
-      {:ok, _active} = Kura.activate_server(server, "0.5.2")
-
-      %{warm: warm, cold: cold}
-    end
-
-    test "names the accounts whose runner cache is at another site", %{warm: warm, cold: cold} do
-      assert Kura.runner_cache_elsewhere([warm.id, cold.id], "larch") == MapSet.new([warm.id])
-    end
-
-    test "names none whose cache is at the claiming site", %{warm: warm, cold: cold} do
-      assert Kura.runner_cache_elsewhere([warm.id, cold.id], "ber1") == MapSet.new()
-    end
-
-    test "ignores a node that is not active", %{warm: warm} do
-      Server
-      |> Repo.get_by!(account_id: warm.id, region: "ber1-runners")
-      |> Ecto.Changeset.change(status: :drain_pending)
-      |> Repo.update!()
-
-      assert Kura.runner_cache_elsewhere([warm.id], "larch") == MapSet.new()
-    end
-
-    test "reads nothing while every site region is at the claiming site", %{warm: warm} do
-      reject(&Repo.all/1)
-      reject(&Repo.all/2)
-
-      assert Kura.runner_cache_elsewhere([warm.id], "ber1") == MapSet.new()
+      assert Kura.runner_cache_endpoint_url(account, :macos, "larch") == nil
     end
   end
 
@@ -1506,7 +1511,7 @@ defmodule Tuist.KuraTest do
       stub(Tuist.Environment, :test?, fn -> false end)
 
       stub(Tuist.Environment, :kura_available_region_ids, fn ->
-        ["eu-west", "us-east", "us-west", "ber1-runners"]
+        ["ca-east", "eu-west", "us-east", "us-west", "ber1-runners"]
       end)
 
       user = AccountsFixtures.user_fixture()
@@ -1527,12 +1532,18 @@ defmodule Tuist.KuraTest do
 
     test "prefers the account's eu-west instance among the CLI's candidates", %{account: account} do
       activate_public_server!(account, "us-east")
-      activate_public_server!(account, "eu-west")
+      activate_public_server!(account, "ca-east")
+      server = activate_public_server!(account, "eu-west")
 
       handle = String.downcase(account.name)
+      internal = "http://kura-#{handle}-eu-west-1.kura.svc.cluster.local:4000"
 
-      assert Kura.runner_cache_endpoint_url(account, :linux) ==
-               "http://kura-#{handle}-eu-west-1.kura.svc.cluster.local:4000"
+      assert Kura.runner_cache_endpoint_url(account, :linux) == internal
+      assert Kura.public_cache_endpoint_url(account, internal) == server.url
+      assert Kura.public_cache_endpoint_url(account, "http://unmatched-cache:4000") == nil
+
+      other_account = Accounts.get_account_from_user(AccountsFixtures.user_fixture())
+      assert Kura.public_cache_endpoint_url(other_account, internal) == nil
     end
 
     test "falls back to the account's first instance when it has none in eu-west",
@@ -1583,6 +1594,11 @@ defmodule Tuist.KuraTest do
 
       assert Kura.runner_cache_endpoint_url(account, :linux) ==
                "http://kura-#{handle}-eu-west-1-m.kura.svc.cluster.local:4000"
+
+      assert Kura.public_cache_endpoint_url(account, "http://kura-#{handle}-eu-west-1-m.kura.svc.cluster.local:4000") ==
+               server.url
+
+      assert Kura.public_cache_endpoint_url(account, "http://kura-#{handle}-eu-west-1.kura.svc.cluster.local:4000") == nil
     end
 
     test "never hands macOS fleets a cluster-DNS URL", %{account: account} do
@@ -1662,6 +1678,30 @@ defmodule Tuist.KuraTest do
       assert Repo.get!(Server, server.id).status == :destroying
     end
 
+    test "a deployment read before begin_drain/1 cancelled it stays cancelled", %{server: server} do
+      stale = Repo.get_by!(Deployment, kura_server_id: server.id, status: :pending)
+
+      {:ok, _draining} = Kura.begin_drain(server)
+      assert Repo.reload!(stale).status == :cancelled
+
+      assert {:error, _changeset} = Kura.mark_running(stale)
+      assert Repo.reload!(stale).status == :cancelled
+    end
+
+    test "a deployment read before its server row was deleted cannot reopen and closes as a no-op", %{server: server} do
+      stale = Repo.get_by!(Deployment, kura_server_id: server.id, status: :pending)
+
+      Repo.delete!(Repo.get!(Server, server.id))
+      refute Repo.reload(stale)
+
+      assert {:error, :not_found} = Kura.mark_running(stale)
+      assert {:ok, _} = Kura.mark_succeeded(stale)
+      assert {:ok, _} = Kura.mark_failed(stale, "rollout failed")
+      assert {:ok, _} = Kura.mark_cancelled(stale, "server destroyed")
+      assert {:ok, _} = Kura.mark_superseded(stale, "superseded")
+      refute Repo.reload(stale)
+    end
+
     test "cancel_drain/1 refuses a server destroyed since it was read", %{account: account, server: server} do
       {:ok, draining} = Kura.begin_drain(server)
       {:ok, _} = Kura.destroy_server(draining)
@@ -1677,6 +1717,40 @@ defmodule Tuist.KuraTest do
 
       assert {:error, :not_archivable} = Kura.archive_server(draining)
       assert Repo.get!(Server, server.id).status == :destroying
+    end
+  end
+
+  describe "destroy_servers_for_account/1" do
+    test "tears down and marks destroyed every server, including one still provisioning" do
+      user = AccountsFixtures.user_fixture()
+      account = Accounts.get_account_from_user(user)
+
+      {:ok, provisioning} =
+        Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      {:ok, active} =
+        %{account_id: account.id, region: "eu-west", provisioner_node_ref: "kura-teardown-eu-west-1"}
+        |> Server.create_changeset()
+        |> Repo.insert()
+
+      {:ok, active} =
+        active
+        |> Server.status_changeset(%{status: :active, url: "https://x", current_image_tag: "0.5.2"})
+        |> Repo.update()
+
+      test_pid = self()
+
+      expect(Provisioner, :destroy, 2, fn server ->
+        send(test_pid, {:destroyed, server.id})
+        :ok
+      end)
+
+      assert :ok = Kura.destroy_servers_for_account(account.id)
+
+      assert_received {:destroyed, id} when id == provisioning.id
+      assert_received {:destroyed, id} when id == active.id
+      assert Repo.get!(Server, provisioning.id).status == :destroyed
+      assert Repo.get!(Server, active.id).status == :destroyed
     end
   end
 

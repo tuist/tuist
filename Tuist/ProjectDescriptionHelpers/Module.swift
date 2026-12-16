@@ -62,6 +62,7 @@ public enum Module: String, CaseIterable {
     case userInputReader = "TuistUserInputReader"
     case encodable = "TuistEncodable"
     case uniqueIDGenerator = "TuistUniqueIDGenerator"
+    case coverageMapping = "TuistCoverageMapping"
     case opener = "TuistOpener"
     case config = "TuistConfig"
     case configLoader = "TuistConfigLoader"
@@ -80,6 +81,8 @@ public enum Module: String, CaseIterable {
     case runCommand = "TuistRunCommand"
     case runnerCommand = "TuistRunnerCommand"
     case sandboxCommand = "TuistSandboxCommand"
+    case snapshotsCommand = "TuistSnapshotsCommand"
+    case coverageCommand = "TuistCoverageCommand"
     case shareCommand = "TuistShareCommand"
     case inspectCommand = "TuistInspectCommand"
     case android = "TuistAndroid"
@@ -429,11 +432,11 @@ public enum Module: String, CaseIterable {
              .acceptanceTesting, .simulator, .testing, .environmentTesting,
              .constants, .environment,
              .envKey, .versionCommand, .encodable,
-             .uniqueIDGenerator, .opener, .nooraExtension, .alert, .threadSafe, .macOSSDK,
+             .uniqueIDGenerator, .coverageMapping, .opener, .nooraExtension, .alert, .threadSafe, .macOSSDK,
              .tuistExtension, .config, .nooraTesting, .loggerTesting,
              .accountCommand, .organizationCommand, .projectCommand, .bundleCommand,
              .registryCommand, .generateCommand,
-             .runCommand, .shareCommand, .inspectCommand, .android:
+             .runCommand, .shareCommand, .inspectCommand:
             return nil
         default:
             return "\(rawValue)Tests"
@@ -480,6 +483,7 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.acceptanceTesting.targetName),
                     .target(name: Module.testing.targetName),
                     .target(name: Module.loggerTesting.targetName),
+                    .target(name: Module.nooraTesting.targetName),
                     .target(name: Module.environment.targetName),
                     .target(name: Module.kit.targetName),
                     .target(name: Module.initCommand.targetName),
@@ -601,9 +605,10 @@ public enum Module: String, CaseIterable {
         case .cacheCommand, .bazelCommand, .cargoCommand, .authCommand, .envKey, .versionCommand,
              .accountCommand, .organizationCommand, .projectCommand, .bundleCommand,
              .registryCommand, .buildCommand, .generateCommand, .testCommand,
-             .initCommand, .runCommand, .runnerCommand, .sandboxCommand, .shareCommand, .inspectCommand, .android:
+             .initCommand, .runCommand, .runnerCommand, .sandboxCommand, .snapshotsCommand, .coverageCommand, .shareCommand,
+             .inspectCommand, .android:
             moduleTags.append("domain:cli")
-        case .nooraExtension, .alert, .threadSafe, .macOSSDK, .encodable, .uniqueIDGenerator, .opener:
+        case .nooraExtension, .alert, .threadSafe, .macOSSDK, .encodable, .uniqueIDGenerator, .coverageMapping, .opener:
             moduleTags.append("domain:foundation")
         case .tuistExtension:
             moduleTags.append("domain:generation")
@@ -614,7 +619,7 @@ public enum Module: String, CaseIterable {
         case .projectDescription, .projectAutomation, .xcodeGraph, .xcodeMetadata, .xcodeGraphMapper, .support, .core,
              .swifterPMCore,
              .constants, .environment, .logging, .nooraExtension, .alert, .threadSafe, .macOSSDK, .encodable,
-             .uniqueIDGenerator, .opener, .config:
+             .uniqueIDGenerator, .coverageMapping, .opener, .config:
             moduleTags.append("layer:foundation")
         case .tuist, .tuistBenchmark, .tuistFixtureGenerator:
             moduleTags.append("layer:tool")
@@ -781,6 +786,8 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.runCommand.targetName),
                     .target(name: Module.runnerCommand.targetName),
                     .target(name: Module.sandboxCommand.targetName),
+                    .target(name: Module.snapshotsCommand.targetName),
+                    .target(name: Module.coverageCommand.targetName),
                     .target(name: Module.shareCommand.targetName),
                     .target(name: Module.inspectCommand.targetName),
                     .target(name: Module.constants.targetName),
@@ -793,6 +800,7 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.server.targetName),
                     .target(name: Module.tuistExtension.targetName),
                     .target(name: Module.versionCommand.targetName),
+                    .target(name: Module.snapshotsCommand.targetName),
                     .external(name: "GraphViz"),
                     .external(name: "ArgumentParser"),
                     .external(name: "SwiftToolsSupport"),
@@ -851,6 +859,7 @@ public enum Module: String, CaseIterable {
                 ]
             case .kit:
                 [
+                    .target(name: Module.coverageMapping.targetName),
                     .target(name: Module.config.targetName),
                     .target(name: Module.core.targetName),
                     .target(name: Module.jobSummary.targetName),
@@ -892,6 +901,7 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.envKey.targetName),
                     .target(name: Module.nooraExtension.targetName),
                     .target(name: Module.versionCommand.targetName),
+                    .target(name: Module.snapshotsCommand.targetName),
                     .target(name: Module.tuistExtension.targetName),
                     .target(name: Module.encodable.targetName),
                     .target(name: Module.uniqueIDGenerator.targetName),
@@ -1304,6 +1314,7 @@ public enum Module: String, CaseIterable {
                 ]
             case .cargoCommand:
                 [
+                    .target(name: Module.coverageMapping.targetName),
                     .target(name: Module.http.targetName),
                     .target(name: Module.cas.targetName),
                     .target(name: Module.core.targetName),
@@ -1390,6 +1401,11 @@ public enum Module: String, CaseIterable {
             case .uniqueIDGenerator:
                 [
                     .external(name: "Mockable"),
+                ]
+            case .coverageMapping:
+                [
+                    .external(name: "Crypto"),
+                    .external(name: "ZIPFoundation"),
                 ]
             case .opener:
                 [
@@ -1551,6 +1567,7 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.core.targetName),
                     .target(name: Module.tuistExtension.targetName),
                     .target(name: Module.support.targetName),
+                    .target(name: Module.snapshotsCommand.targetName),
                     .external(name: "Noora"),
                     .external(name: "ArgumentParser"),
                     .external(name: "Logging"),
@@ -1652,6 +1669,34 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.xcodeGraph.targetName),
                     .external(name: "Mockable"),
                 ]
+            case .snapshotsCommand:
+                [
+                    .target(name: Module.server.targetName),
+                    .target(name: Module.environment.targetName),
+                    .target(name: Module.envKey.targetName),
+                    .target(name: Module.configLoader.targetName),
+                    .target(name: Module.nooraExtension.targetName),
+                    .target(name: Module.support.targetName),
+                    .target(name: Module.git.targetName),
+                    .target(name: Module.alert.targetName),
+                    .external(name: "Crypto"),
+                    .external(name: "Noora"),
+                    .external(name: "ArgumentParser"),
+                ]
+            case .coverageCommand:
+                [
+                    .target(name: Module.server.targetName),
+                    .target(name: Module.environment.targetName),
+                    .target(name: Module.envKey.targetName),
+                    .target(name: Module.configLoader.targetName),
+                    .target(name: Module.nooraExtension.targetName),
+                    .target(name: Module.support.targetName),
+                    .target(name: Module.git.targetName),
+                    .target(name: Module.alert.targetName),
+                    .external(name: "Noora"),
+                    .external(name: "ArgumentParser"),
+                    .external(name: "Mockable"),
+                ]
             case .sandboxCommand:
                 [
                     .target(name: Module.server.targetName),
@@ -1729,11 +1774,18 @@ public enum Module: String, CaseIterable {
             case .tuist, .tuistBenchmark, .acceptanceTesting, .simulator, .testing, .environmentTesting,
                  .constants, .environment, .nooraTesting, .loggerTesting, .swifterPMCore,
                  .envKey, .versionCommand, .nooraExtension, .tuistExtension, .alert, .threadSafe, .macOSSDK, .encodable,
-                 .uniqueIDGenerator, .opener, .config,
+                 .uniqueIDGenerator, .coverageMapping, .opener, .config,
                  .accountCommand, .organizationCommand, .projectCommand, .bundleCommand,
                  .registryCommand, .generateCommand,
-                 .runCommand, .shareCommand, .inspectCommand, .android:
+                 .runCommand, .shareCommand, .inspectCommand:
                 []
+            case .android:
+                [
+                    .target(name: Module.environment.targetName),
+                    .external(name: "FileSystem"),
+                    .external(name: "FileSystemTesting"),
+                    .target(name: Module.process.targetName),
+                ]
             case .reapi:
                 [
                     .target(name: Module.testSupport.targetName),
@@ -1749,6 +1801,30 @@ public enum Module: String, CaseIterable {
                     .external(name: "GRPCCore"),
                     .external(name: "GRPCNIOTransportHTTP2"),
                 ]
+            case .snapshotsCommand:
+                [
+                    .target(name: Module.config.targetName),
+                    .target(name: Module.configLoader.targetName),
+                    .target(name: Module.environment.targetName),
+                    .target(name: Module.environmentTesting.targetName),
+                    .target(name: Module.git.targetName),
+                    .target(name: Module.server.targetName),
+                    .target(name: Module.nooraTesting.targetName),
+                ]
+            case .coverageCommand:
+                [
+                    .target(name: Module.alert.targetName),
+                    .target(name: Module.config.targetName),
+                    .target(name: Module.configLoader.targetName),
+                    .target(name: Module.environment.targetName),
+                    .target(name: Module.environmentTesting.targetName),
+                    .target(name: Module.git.targetName),
+                    .target(name: Module.nooraExtension.targetName),
+                    .target(name: Module.server.targetName),
+                    .target(name: Module.nooraTesting.targetName),
+                    .target(name: Module.testing.targetName),
+                    .external(name: "ArgumentParser"),
+                ]
             case .runnerCommand, .sandboxCommand:
                 [
                     .target(name: Module.config.targetName),
@@ -1759,6 +1835,8 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.server.targetName),
                     .target(name: Module.nooraTesting.targetName),
                     .external(name: "ArgumentParser"),
+                    .external(name: "FileSystem"),
+                    .external(name: "FileSystemTesting"),
                 ]
             case .xcodeGraph:
                 []
@@ -1801,6 +1879,7 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.environmentTesting.targetName),
                     .target(name: Module.nooraTesting.targetName),
                     .target(name: Module.server.targetName),
+                    .external(name: "ArgumentParser"),
                 ]
             case .testCommand:
                 [
@@ -1846,8 +1925,11 @@ public enum Module: String, CaseIterable {
                 ]
             case .cargoCommand:
                 [
+                    .target(name: Module.alert.targetName),
                     .target(name: Module.cas.targetName),
                     .target(name: Module.core.targetName),
+                    .target(name: Module.environment.targetName),
+                    .target(name: Module.environmentTesting.targetName),
                     .target(name: Module.process.targetName),
                     .target(name: Module.reapi.targetName),
                     .target(name: Module.server.targetName),
@@ -1948,6 +2030,7 @@ public enum Module: String, CaseIterable {
             case .kit:
                 [
                     .target(name: Module.appleArchiver.targetName, condition: .when([.macos])),
+                    .target(name: Module.coverageMapping.targetName),
                     .target(name: Module.config.targetName),
                     .target(name: Module.tuistExtension.targetName),
                     .target(name: Module.jobSummary.targetName),
@@ -2138,6 +2221,7 @@ public enum Module: String, CaseIterable {
                 ]
             case .server:
                 [
+                    .target(name: Module.alert.targetName),
                     .target(name: Module.android.targetName),
                     .target(name: Module.appleArchiver.targetName, condition: .when([.macos])),
                     .target(name: Module.environmentTesting.targetName),

@@ -7,7 +7,7 @@ defmodule TuistWeb.Storybook.ButtonDropdown do
   def function, do: &ButtonDropdown.button_dropdown/1
 
   def imports,
-    do: [{Noora.Dropdown, [dropdown_item: 1]}, {Noora.Icon, [chevron_left: 1, chevron_right: 1]}]
+    do: [{Noora.Menu, [menu_item: 1]}, {Noora.Icon, [chevron_left: 1, chevron_right: 1]}]
 
   def variations do
     [
@@ -19,9 +19,9 @@ defmodule TuistWeb.Storybook.ButtonDropdown do
         },
         slots: [
           """
-          <.dropdown_item value="1" label="Option 1" />
-          <.dropdown_item value="2" label="Option 2" />
-          <.dropdown_item value="3" label="Option 3" />
+          <.menu_item value="1" label="Option 1" />
+          <.menu_item value="2" label="Option 2" />
+          <.menu_item value="3" label="Option 3" />
           """
         ]
       },
@@ -38,8 +38,8 @@ defmodule TuistWeb.Storybook.ButtonDropdown do
             },
             slots: [
               """
-              <.dropdown_item value="1" label="Option 1" />
-              <.dropdown_item value="2" label="Option 2" />
+              <.menu_item value="1" label="Option 1" />
+              <.menu_item value="2" label="Option 2" />
               """
             ]
           },
@@ -52,8 +52,8 @@ defmodule TuistWeb.Storybook.ButtonDropdown do
             },
             slots: [
               """
-              <.dropdown_item value="1" label="Option 1" />
-              <.dropdown_item value="2" label="Option 2" />
+              <.menu_item value="1" label="Option 1" />
+              <.menu_item value="2" label="Option 2" />
               """
             ]
           }
@@ -70,8 +70,8 @@ defmodule TuistWeb.Storybook.ButtonDropdown do
           """
           <:icon_left><.chevron_left /></:icon_left>
           <:icon_right><.chevron_right /></:icon_right>
-          <.dropdown_item value="1" label="Option 1" />
-          <.dropdown_item value="2" label="Option 2" />
+          <.menu_item value="1" label="Option 1" />
+          <.menu_item value="2" label="Option 2" />
           """
         ]
       },
@@ -85,8 +85,8 @@ defmodule TuistWeb.Storybook.ButtonDropdown do
         },
         slots: [
           """
-          <.dropdown_item value="1" label="Option 1" />
-          <.dropdown_item value="2" label="Option 2" />
+          <.menu_item value="1" label="Option 1" />
+          <.menu_item value="2" label="Option 2" />
           """
         ]
       }

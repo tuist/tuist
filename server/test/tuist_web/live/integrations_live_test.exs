@@ -8,6 +8,8 @@ defmodule TuistWeb.IntegrationsLiveTest do
   alias Tuist.Entire.Client, as: Entire
   alias Tuist.Entire.Installation
   alias Tuist.EntireTrails
+  alias Tuist.Environment
+  alias Tuist.GitHub.App
   alias Tuist.Origin.Client, as: OriginClient
   alias Tuist.Origin.Installation, as: OriginInstallation
   alias Tuist.Projects
@@ -26,14 +28,14 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture(handle: "user123#{System.unique_integer([:positive])}")
-    stub(Tuist.Environment, :github_app_configured?, fn -> true end)
+    stub(Environment, :github_app_configured?, fn -> true end)
     # The integrations UI gates its Enterprise tab on
     # `Entitlements.allows?(account, :github_enterprise_server)` which
     # short-circuits to true on self-hosted (`tuist_hosted?` false).
     # CI runs with `TUIST_HOSTED=1`, so without this stub the tab is
     # hidden and every test that interacts with it fails. The dedicated
     # entitlement-gate describe block (further down) overrides this.
-    stub(Tuist.Environment, :tuist_hosted?, fn -> false end)
+    stub(Environment, :tuist_hosted?, fn -> false end)
 
     %{account: account} =
       organization =
@@ -107,7 +109,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       conn: conn,
       organization: organization
     } do
-      stub(Tuist.Environment, :dev?, fn -> true end)
+      stub(Environment, :dev?, fn -> true end)
       stub(OriginClient, :configured?, fn -> false end)
 
       {:ok, lv, html} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
@@ -120,7 +122,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
     end
 
     test "hides unconfigured Origin on a self-hosted release", %{conn: conn, organization: organization} do
-      stub(Tuist.Environment, :dev?, fn -> false end)
+      stub(Environment, :dev?, fn -> false end)
       stub(OriginClient, :configured?, fn -> false end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
@@ -133,7 +135,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       organization: organization,
       account: account
     } do
-      stub(Tuist.Environment, :dev?, fn -> false end)
+      stub(Environment, :dev?, fn -> false end)
       stub(OriginClient, :configured?, fn -> true end)
 
       {:ok, lv, html} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
@@ -152,7 +154,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
   describe "Origin account connections" do
     setup %{account: account} do
-      stub(Tuist.Environment, :origin_app_id, fn -> "app_tuist" end)
+      stub(Environment, :origin_app_id, fn -> "app_tuist" end)
       stub(OriginClient, :configured?, fn -> true end)
       installation = origin_installation_fixture(account)
 
@@ -204,8 +206,8 @@ defmodule TuistWeb.IntegrationsLiveTest do
              )
 
       assert origin_element?(lv, "#origin-project-dropdown.noora-dropdown")
-      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
-      refute origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/mirror")
+      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
+      refute origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/mirror")
       refute origin_element?(lv, "#origin-installation-dropdown")
       refute has_element?(lv, "[data-part=origin-card-section] select")
       refute has_element?(lv, "[data-part=origin-card-section] input[name=repository]")
@@ -286,7 +288,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
         assert html
                |> Floki.parse_document!()
-               |> Floki.find("#{card} > [data-part=content] > .noora-card__section")
+               |> Floki.find("#{card} [data-part=connection-card-section]")
                |> length() == 1
       end
 
@@ -361,7 +363,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
       {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
       render_async(lv)
-      refute origin_element?(lv, "#origin-project-dropdown-content-portal .noora-dropdown-item", project.name)
+      refute origin_element?(lv, "#origin-project-dropdown-content-portal .noora-menu-item", project.name)
       render_hook(lv, "select-origin-project", %{"project_id" => to_string(project.id)})
       render_hook(lv, "select-origin-repository", %{"repository" => "acme/native"})
       render_click(lv, "connect-origin-project")
@@ -440,7 +442,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       refute has_element?(lv, "[data-value='#{installation.id}']")
       render_hook(lv, "select-origin-installation", %{"installation_id" => installation.id})
       assert Repo.get!(OriginInstallation, installation.id).account_id == other.account.id
-      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
+      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
       refute origin_element?(lv, "#origin-installation-dropdown")
     end
 
@@ -459,7 +461,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       render_click(lv, "retry-origin-details")
       render_async(lv)
       refute origin_element?(lv, ".noora-alert", "Could not load Origin repositories")
-      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
+      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
     end
 
     test "shows loading feedback and prevents creation until repository discovery completes", %{
@@ -492,7 +494,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
       render_async(lv)
       refute origin_element?(lv, ".noora-alert", "Loading repositories...")
-      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
+      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
     end
 
     test "switching connected Origin accounts clears the repository and uses the selected installation", %{
@@ -531,7 +533,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       render_hook(lv, "select-origin-installation", %{"installation_id" => second.id})
       assert origin_element?(lv, "#origin-installation-dropdown-label-portal", "second")
       assert origin_element?(lv, "button[phx-click=connect-origin-project][disabled]")
-      refute origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
+      refute origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
       render_hook(lv, "select-origin-repository", %{"repository" => "second/native"})
       render_click(lv, "connect-origin-project")
       assert Repo.get_by!(Projects.VCSConnection, project_id: project.id).origin_app_installation_id == second.id
@@ -882,7 +884,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
     # github.com tab by default — clicking Install would generate a
     # broken `/apps//installations/new` URL because there is no global
     # app name to interpolate.
-    stub(Tuist.Environment, :github_app_configured?, fn -> false end)
+    stub(Environment, :github_app_configured?, fn -> false end)
 
     {:ok, lv, html} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
 
@@ -906,7 +908,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
     # Regression: the install URL interpolates `TUIST_GITHUB_APP_NAME`, so
     # with no github.com App configured the button linked to
     # `https://github.com/apps//installations/new`, which 404s on GitHub.
-    stub(Tuist.Environment, :github_app_configured?, fn -> false end)
+    stub(Environment, :github_app_configured?, fn -> false end)
 
     {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
 
@@ -961,6 +963,155 @@ defmodule TuistWeb.IntegrationsLiveTest do
       # Then: the connection should still exist
       assert {:ok, _} = Projects.get_vcs_connection(other_connection.id)
     end
+  end
+
+  test "rotates an Enterprise installation's private key and webhook secret", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    installation =
+      VCSFixtures.github_app_installation_fixture(
+        account_id: account.id,
+        client_url: "https://github.internal.example.com",
+        app_id: "42",
+        private_key: "old-pem",
+        webhook_secret: "old-secret"
+      )
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
+
+    assert has_element?(lv, "#github-private-key-modal button", "Replace private key…")
+    assert has_element?(lv, "#github-webhook-secret-modal button", "Rotate webhook secret…")
+    refute has_element?(lv, "input[name=revoke_previous][checked]")
+
+    expect(VCS, :rotate_github_app_private_key, fn %{id: id}, "bad" ->
+      assert id == installation.id
+      {:error, :app_mismatch}
+    end)
+
+    html = render_hook(lv, "rotate-github-private-key", %{"private_key" => "bad"})
+    assert html =~ "This key belongs to a different GitHub App."
+
+    expect(VCS, :rotate_github_app_private_key, fn installation, "new-pem" -> {:ok, installation} end)
+    html = render_hook(lv, "rotate-github-private-key", %{"private_key" => "new-pem"})
+    assert html =~ "Private key updated."
+    refute html =~ "This key belongs to a different GitHub App."
+
+    expect(App, :update_webhook_secret, fn _, _, _ -> :ok end)
+
+    assert render_hook(lv, "rotate-github-webhook-secret", %{}) =~ "Webhook secret rotated."
+    assert has_element?(lv, "#github-webhook-previous-secret", "Accepted until")
+    assert has_element?(lv, "#github-webhook-previous-secret #github-webhook-revoke-link", "Revoke…")
+    refute has_element?(lv, "#github-webhook-actions")
+    assert_push_event(lv, "close-modal", %{id: "github-webhook-secret-modal"})
+    refute render(lv) =~ "old-secret"
+
+    installation
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(previous_webhook_secret_expires_at: ~U[2000-01-01 00:00:00Z])
+    |> Repo.update!()
+
+    {:ok, expired, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
+    refute has_element?(expired, "#github-webhook-revoke-modal")
+    refute has_element?(expired, "#github-webhook-revoke-link")
+    refute has_element?(expired, "#github-webhook-previous-secret")
+  end
+
+  test "the immediate-revocation option keeps the old secret revoked when GitHub cannot confirm", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    installation =
+      VCSFixtures.github_app_installation_fixture(
+        account_id: account.id,
+        client_url: "https://github.example.com",
+        app_id: "42",
+        private_key: "pem",
+        webhook_secret: "old-secret"
+      )
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    expect(App, :update_webhook_secret, fn _, _, _ -> {:error, :timeout} end)
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
+    html = render_hook(lv, "rotate-github-webhook-secret", %{"revoke_previous" => "true"})
+    assert html =~ "Couldn&#39;t confirm the secret update"
+    assert html =~ "The old secret is no longer accepted."
+    assert Repo.reload!(installation).webhook_secret_rotation_pending
+    assert is_nil(Repo.reload!(installation).previous_webhook_secret)
+    refute has_element?(lv, "#github-webhook-secret-modal")
+    refute has_element?(lv, "#github-webhook-revoke-modal")
+    refute has_element?(lv, "#github-webhook-revoke-link")
+  end
+
+  test "recovers an unconfirmed rotation after reload without restoring an emergency-revoked secret", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    installation =
+      VCSFixtures.github_app_installation_fixture(
+        account_id: account.id,
+        client_url: "https://github.example.com",
+        app_id: "42",
+        private_key: "pem",
+        webhook_secret: "old-secret"
+      )
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    expect(App, :update_webhook_secret, fn _, _, _ -> {:error, :timeout} end)
+    path = ~p"/#{organization.account.name}/settings/integrations"
+    {:ok, lv, _} = live(conn, path)
+    html = render_hook(lv, "rotate-github-webhook-secret", %{})
+    assert html =~ "Couldn&#39;t confirm the secret update"
+    refute has_element?(lv, "#github-credentials-flash")
+    assert has_element?(lv, "#github-webhook-rotation-pending #github-webhook-retry-form button", "Retry update")
+    # Recovery offers only Retry; revocation lives in its own row below the notice.
+    refute has_element?(lv, "#github-webhook-rotation-pending #github-webhook-revoke-link")
+    assert has_element?(lv, "#github-webhook-previous-secret #github-webhook-revoke-link", "Revoke…")
+
+    refute has_element?(lv, "#github-webhook-actions")
+    assert has_element?(lv, "section[aria-labelledby=github-connections-title] #add-connection-modal")
+    target = Repo.reload!(installation).webhook_secret
+
+    {:ok, reloaded, html} = live(conn, path)
+    assert html =~ "The replacement is saved, but GitHub hasn&#39;t confirmed it."
+    assert has_element?(reloaded, "#github-webhook-retry-form button[type=submit][data-variant=primary]")
+    refute has_element?(reloaded, "#github-webhook-secret-modal")
+
+    render_hook(reloaded, "rotate-github-webhook-secret", %{"mode" => "retire"})
+    assert is_nil(Repo.reload!(installation).previous_webhook_secret)
+    refute has_element?(reloaded, "#github-webhook-revoke-link")
+    refute has_element?(reloaded, "button[phx-value-mode=retire]")
+    refute has_element?(reloaded, "button[phx-value-mode=emergency]")
+    assert render(reloaded) =~ "The old secret is no longer accepted."
+
+    expect(App, :update_webhook_secret, fn _, _, secret ->
+      assert secret == target
+      :ok
+    end)
+
+    html = reloaded |> form("#github-webhook-retry-form") |> render_submit()
+    assert html =~ "Webhook secret rotated."
+    refute has_element?(reloaded, "button", "Retry update")
+    refute Repo.reload!(installation).webhook_secret_rotation_pending
+    refute html =~ target
+  end
+
+  test "hides credential rotation for github.com installations", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    VCSFixtures.github_app_installation_fixture(account_id: account.id)
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
+
+    refute has_element?(lv, "#github-private-key-form")
+    refute has_element?(lv, "#github-webhook-secret-form")
   end
 
   test "updates and clears an existing Enterprise API URL without replacing the App or project connections", %{
@@ -1247,7 +1398,6 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
   describe "Bitrise" do
     setup do
-      stub(Tuist.FeatureFlags, :runners_enabled?, fn _ -> true end)
       :ok
     end
 
@@ -1424,7 +1574,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
   describe "GitHub Enterprise Server entitlement gate (hosted Tuist server)" do
     setup do
-      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Environment, :tuist_hosted?, fn -> true end)
       :ok
     end
 
@@ -1460,7 +1610,6 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
   describe "GitLab CI" do
     setup do
-      stub(Tuist.FeatureFlags, :runners_enabled?, fn _ -> true end)
       :ok
     end
 
@@ -1558,7 +1707,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
     end
 
     test "does not connect runners when the feature is disabled", %{conn: conn, account: account} do
-      stub(Tuist.FeatureFlags, :runners_enabled?, fn _ -> false end)
+      stub(Environment, :runners_available?, fn -> false end)
       {:ok, lv, html} = live(conn, ~p"/#{account.name}/settings/integrations")
       refute html =~ "connect-gitlab-form"
 
@@ -1573,7 +1722,6 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
   describe "Buildkite" do
     setup do
-      stub(Tuist.FeatureFlags, :runners_enabled?, fn _account -> true end)
       :ok
     end
 
@@ -1741,7 +1889,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
     end
 
     test "is hidden when runners are not enabled for the account", %{conn: conn, account: account} do
-      stub(Tuist.FeatureFlags, :runners_enabled?, fn _account -> false end)
+      stub(Environment, :runners_available?, fn -> false end)
 
       {:ok, _lv, html} = live(conn, ~p"/#{account.name}/settings/integrations")
 

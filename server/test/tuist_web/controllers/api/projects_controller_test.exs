@@ -13,6 +13,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.API.Spec
   alias TuistWeb.Authentication
+  alias TuistWeb.RateLimit.Authorization
 
   setup do
     user = AccountsFixtures.user_fixture(preload: [:account])
@@ -40,6 +41,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -92,6 +94,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -122,6 +125,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "tuist-org/my-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -152,6 +156,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "tuist-org/my-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -182,6 +187,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-gradle-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "gradle",
@@ -214,6 +220,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-bazel-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "bazel",
@@ -223,22 +230,23 @@ defmodule TuistWeb.API.ProjectsControllerTest do
       assert response["token"] == ""
     end
 
-    test "creates a Once project", %{conn: conn, user: user} do
-      conn = Authentication.put_current_user(conn, user)
+    test "creates Struo and legacy Once projects with the same build-system identity", %{conn: conn, user: user} do
+      for build_system <- ["struo", "once"] do
+        response =
+          conn
+          |> Authentication.put_current_user(user)
+          |> put_req_header("content-type", "application/json")
+          |> post(~p"/api/projects",
+            full_handle: "#{user.account.name}/my-#{build_system}-project",
+            build_system: build_system
+          )
+          |> json_response(:ok)
 
-      conn =
-        conn
-        |> put_req_header("content-type", "application/json")
-        |> post(~p"/api/projects",
-          full_handle: "#{user.account.name}/my-once-project",
-          build_system: "once"
-        )
+        refute Map.has_key?(response, "build_system")
 
-      response = json_response(conn, :ok)
-      refute Map.has_key?(response, "build_system")
-
-      assert {:ok, %{build_system: :once}} =
-               Projects.get_project_by_slug("#{user.account.name}/my-once-project")
+        assert {:ok, %{build_system: :once}} =
+                 Projects.get_project_by_slug("#{user.account.name}/my-#{build_system}-project")
+      end
     end
 
     test "creates a Mix project", %{conn: conn, user: user} do
@@ -275,6 +283,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-cargo-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "token" => ""
@@ -477,6 +486,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project_one.id,
                  "full_name" => "tuist-org/#{project_one.name}",
                  "default_branch" => project_one.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project_one.visibility),
                  "build_system" => Atom.to_string(project_one.build_system),
                  "token" => ""
@@ -488,6 +498,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project_two.id,
                  "full_name" => "#{user_account.name}/#{project_two.name}",
                  "default_branch" => project_two.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project_two.visibility),
                  "build_system" => Atom.to_string(project_two.build_system),
                  "token" => ""
@@ -530,6 +541,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project_one.id,
                  "full_name" => "tuist-org/#{project_one.name}",
                  "default_branch" => project_one.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project_one.visibility),
                  "build_system" => Atom.to_string(project_one.build_system),
                  "token" => ""
@@ -541,6 +553,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project_two.id,
                  "full_name" => "#{user_account.name}/#{project_two.name}",
                  "default_branch" => project_two.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project_two.visibility),
                  "build_system" => Atom.to_string(project_two.build_system),
                  "token" => ""
@@ -596,6 +609,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => allowed_project.id,
                  "full_name" => "#{account.name}/#{allowed_project.name}",
                  "default_branch" => allowed_project.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(allowed_project.visibility),
                  "build_system" => Atom.to_string(allowed_project.build_system),
                  "token" => ""
@@ -620,6 +634,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project.id,
                  "full_name" => "#{project.account.name}/#{project.name}",
                  "default_branch" => project.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project.visibility),
                  "build_system" => Atom.to_string(project.build_system),
                  "token" => ""
@@ -652,6 +667,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => project.id,
                "full_name" => "#{account.name}/#{project.name}",
                "default_branch" => project.default_branch,
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -698,6 +714,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => project.id,
                "full_name" => "#{account.name}/#{project.name}",
                "default_branch" => project.default_branch,
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -785,6 +802,55 @@ defmodule TuistWeb.API.ProjectsControllerTest do
   end
 
   describe "PUT /api/projects/:account_handle/:project_handle" do
+    test "sets, preserves, and disables the prebuild schedule", %{conn: conn, user: user} do
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      conn = Authentication.put_current_user(conn, user)
+      url = ~p"/api/projects/#{user.account.name}/#{project.name}"
+
+      for hours <- [6, 24, 168] do
+        response =
+          conn |> put_req_header("content-type", "application/json") |> put(url, sandbox_prebuild_interval_hours: hours)
+
+        assert json_response(response, :ok)["sandbox_prebuild_interval_hours"] == hours
+        assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == hours
+      end
+
+      response = conn |> put_req_header("content-type", "application/json") |> put(url, default_branch: "trunk")
+      assert json_response(response, :ok)["sandbox_prebuild_interval_hours"] == 168
+
+      response =
+        conn |> put_req_header("content-type", "application/json") |> put(url, sandbox_prebuild_interval_hours: 0)
+
+      assert json_response(response, :ok)["sandbox_prebuild_interval_hours"] == nil
+      assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == nil
+      assert Projects.get_project_by_id(project.id).default_branch == "trunk"
+    end
+
+    test "rejects invalid schedules and unauthorized schedule updates", %{conn: conn, user: user} do
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      {:ok, project} = Projects.update_project(project, %{sandbox_prebuild_interval_hours: 24})
+      url = ~p"/api/projects/#{user.account.name}/#{project.name}"
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> put(url, sandbox_prebuild_interval_hours: 12)
+
+      assert json_response(response, :bad_request)
+
+      stranger = AccountsFixtures.user_fixture(preload: [:account])
+
+      response =
+        conn
+        |> Authentication.put_current_user(stranger)
+        |> put_req_header("content-type", "application/json")
+        |> put(url, sandbox_prebuild_interval_hours: 0)
+
+      assert json_response(response, :forbidden)
+      assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == 24
+    end
+
     test "updates a Cargo project without exposing an unsupported enum to shipped clients", %{conn: conn, user: user} do
       project = ProjectsFixtures.project_fixture(account_id: user.account.id, build_system: :cargo)
 
@@ -800,6 +866,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => project.id,
                "full_name" => "#{user.account.name}/#{project.name}",
                "default_branch" => "develop",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "token" => ""
@@ -958,27 +1025,103 @@ defmodule TuistWeb.API.ProjectsControllerTest do
              }
     end
 
-    test "Returns an unauthenticated error if a user doesn't have a permission to delete the project",
-         %{
-           conn: conn,
-           user: user
-         } do
+    test "answers another tenant's project exactly like a missing one", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
 
       organization = AccountsFixtures.organization_fixture()
       account = Accounts.get_account_from_organization(organization)
       project = ProjectsFixtures.project_fixture(account_id: account.id)
+      missing_id = project.id + 1_000_000
 
       # When
-      conn = delete(conn, "/api/projects/#{project.id}")
+      other_tenant_conn = delete(conn, "/api/projects/#{project.id}")
+      missing_conn = delete(conn, "/api/projects/#{missing_id}")
 
       # Then
-      response = json_response(conn, :forbidden)
+      assert json_response(other_tenant_conn, :not_found) == %{"message" => "Project not found."}
+      assert other_tenant_conn.resp_body == missing_conn.resp_body
+      assert missing_conn.status == 404
+      refute other_tenant_conn.resp_body =~ account.name
+      assert Projects.get_project_by_id(project.id)
+    end
 
-      assert response == %{
-               "message" => "You don't have permission to delete the #{account.name}/#{project.name} project."
-             }
+    test "returns a forbidden error to a member who can read but not delete the project", %{
+      conn: conn,
+      user: user
+    } do
+      # Given
+      organization = AccountsFixtures.organization_fixture()
+      account = Accounts.get_account_from_organization(organization)
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+
+      # When
+      conn = conn |> Authentication.put_current_user(user) |> delete("/api/projects/#{project.id}")
+
+      # Then
+      assert json_response(conn, :forbidden) == %{"message" => "You don't have permission to delete this project."}
+      assert Projects.get_project_by_id(project.id)
+    end
+
+    test "throttles a member's forbidden deletes through the authorization rate limiter", %{
+      conn: conn,
+      user: user
+    } do
+      # Given
+      stub(Authorization, :hit, fn _conn -> {:deny, 30_000} end)
+      organization = AccountsFixtures.organization_fixture()
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      project = ProjectsFixtures.project_fixture(account_id: Accounts.get_account_from_organization(organization).id)
+
+      # When
+      conn = conn |> Authentication.put_current_user(user) |> delete("/api/projects/#{project.id}")
+
+      # Then
+      assert json_response(conn, :too_many_requests)
+      assert get_resp_header(conn, "retry-after") == ["30"]
+      assert Projects.get_project_by_id(project.id)
+    end
+
+    test "throttles denials through the authorization rate limiter, missing ids included", %{
+      conn: conn,
+      user: user
+    } do
+      # Given
+      stub(Authorization, :hit, fn _conn -> {:deny, 30_000} end)
+      conn = Authentication.put_current_user(conn, user)
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: AccountsFixtures.organization_fixture(preload: [:account]).account.id
+        )
+
+      # When
+      other_tenant_conn = delete(conn, "/api/projects/#{project.id}")
+      missing_conn = delete(conn, "/api/projects/#{project.id + 1_000_000}")
+
+      # Then
+      for denied_conn <- [other_tenant_conn, missing_conn] do
+        assert json_response(denied_conn, :too_many_requests)
+        assert get_resp_header(denied_conn, "retry-after") == ["30"]
+        assert get_resp_header(denied_conn, "x-tuist-throttle-reason") == ["authorization"]
+      end
+
+      assert other_tenant_conn.resp_body == missing_conn.resp_body
+      assert Projects.get_project_by_id(project.id)
+    end
+
+    test "doesn't count an owner's delete as a denial", %{conn: conn, user: user} do
+      # Given
+      reject(&Authorization.hit/1)
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+
+      # When
+      conn = conn |> Authentication.put_current_user(user) |> delete("/api/projects/#{project.id}")
+
+      # Then
+      assert response(conn, :no_content) == ""
+      refute Projects.get_project_by_id(project.id)
     end
   end
 
@@ -1087,7 +1230,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
     test "cannot delete a project of another account", %{conn: conn, account: account, other_project: other_project} do
       conn = conn |> bearer(account, ["project:admin:write"]) |> delete("/api/projects/#{other_project.id}")
 
-      assert json_response(conn, :forbidden)
+      assert json_response(conn, :not_found) == %{"message" => "Project not found."}
       assert Projects.get_project_by_id(other_project.id)
     end
   end

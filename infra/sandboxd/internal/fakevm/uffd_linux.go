@@ -36,7 +36,9 @@ func guestMemory(sock string, size int64) ([]byte, func(), error) {
 	if errno != 0 {
 		return nil, nil, fmt.Errorf("userfaultfd: %w", errno)
 	}
-	api := [3]uint64{0xAA, 0, 0}
+	// Firecracker asks for remove events, which its balloon's madvise sends.
+	const featureEventRemove = 1 << 3
+	api := [3]uint64{0xAA, featureEventRemove, 0}
 	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlAPI, uintptr(unsafe.Pointer(&api))); errno != 0 {
 		syscall.Close(int(fd))
 		return nil, nil, fmt.Errorf("UFFDIO_API: %w", errno)

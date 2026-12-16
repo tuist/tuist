@@ -32,7 +32,7 @@ defaults:
     working-directory: kura
 
 env:
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
   format:
@@ -415,6 +415,8 @@ jobs:
             specs: "spec/e2e/bytestream_admission_spec.sh"
           - shard_name: discovery-faults-handoff
             specs: "spec/e2e/discovery_spec.sh spec/e2e/faults_spec.sh spec/e2e/handoff_spec.sh"
+          - shard_name: runtime-safety
+            specs: "spec/e2e/runtime_safety_spec.sh"
           - shard_name: authorization-mtls
             specs: "spec/e2e/authorization_spec.sh spec/e2e/mtls_spec.sh spec/e2e/network_cache_spec.sh"
           - shard_name: large-artifact
@@ -474,10 +476,26 @@ jobs:
       - name: Load the prebuilt Docker image
         run: zstd -dc prebuilt-images/kura-e2e-images.tar.zst | docker load
 
+      - name: Run process fault tests in a dedicated memory cgroup
+        if: matrix.shard_name == 'runtime-safety'
+        run: |
+          shellspec_root=$(mise where shellspec)
+          shellspec_bin=$(realpath --relative-to="$shellspec_root" "$(mise which shellspec)")
+          docker run --rm --memory=2g --cpus=4 \
+            -v "$PWD:/specs:ro" -w /specs \
+            -v "$shellspec_root:/opt/shellspec:ro" \
+            -e KURA_RUNTIME_TEST_BIN=/usr/local/bin/kura \
+            --entrypoint /bin/bash "$KURA_IMAGE" -ec '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends jq nodejs python3
+              exec "/opt/shellspec/$1" spec/e2e/runtime_safety_spec.sh
+            ' bash "$shellspec_bin"
+
       - name: Configure the network-trusted cache tests
         if: matrix.shard_name == 'authorization-mtls'
         run: |
           echo "KURA_NETWORK_CACHE_TEST_IMAGE=$KURA_IMAGE" >> "$GITHUB_ENV"
 
       - name: Run end-to-end suite
+        if: matrix.shard_name != 'runtime-safety'
         run: shellspec ${{ matrix.specs }}

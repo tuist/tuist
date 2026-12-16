@@ -11,7 +11,7 @@
 
 ## 用途 {#what-it-is-for}
 
-CLI は Tuist の中心です。プロジェクトの生成、自動化ワークフロー（テスト、実行、グラフ、検査）を処理し、認証、キャッシュ、インサイト、プレビュー、レジストリ、選択的テストなどの機能のために Tuist サーバーへのインターフェースを提供します。
+CLI は Tuist の中心です。プロジェクトの生成、自動化ワークフロー（テスト、実行、グラフ、検査）を処理し、認証、キャッシュ、インサイト、プレビュー、レジストリ、選択的テストなどの機能向けに Tuist サーバーへのインターフェースを提供します。
 
 ## 貢献方法 {#how-to-contribute}
 
@@ -20,10 +20,10 @@ CLI は Tuist の中心です。プロジェクトの生成、自動化ワーク
 - macOS 14.0+
 - Xcode 26+
 
-### ローカル環境の設定 {#set-up-locally}
+### ローカルでのセットアップ {#set-up-locally}
 
-- リポジトリをクローン: `git clone git@github.com:tuist/tuist.git`
-- [Mise の公式インストールスクリプト](https://mise.jdx.dev/getting-started.html) を使用して Mise をインストールし（Homebrew は使用しない）、`mise install` を実行
+- リポジトリのクローン: `git clone git@github.com:tuist/tuist.git`
+- Mise を [公式インストールスクリプト](https://mise.jdx.dev/getting-started.html)（Homebrew ではなく）を使用してインストールし、`mise install` を実行
 - Tuist の依存関係をインストール: `tuist install`
 - ワークスペースを生成: `tuist generate`
 
@@ -35,11 +35,11 @@ CLI は Tuist の中心です。プロジェクトの生成、自動化ワーク
 > `xed .` を使用してプロジェクトを開こうとすると、Tuist が生成したワークスペースではなくパッケージが開きます。`Tuist.xcworkspace` を使用してください。
 
 
-### Tuist を実行 {#run-tuist}
+### Tuist の実行 {#run-tuist}
 
 #### Xcode から {#from-xcode}
 
-`tuist` スキームを編集し、`generate --no-open` のような引数を設定します。作業ディレクトリをプロジェクトのルートに設定するか（または `--path` を使用）。
+`tuist` スキームを編集し、`generate --no-open` などの引数を設定します。作業ディレクトリをプロジェクトルートに設定するか（または `--path` を使用）。
 
 > [!WARNING]
 > **ProjectDescription のコンパイル**
@@ -55,7 +55,7 @@ CLI は Tuist の中心です。プロジェクトの生成、自動化ワーク
 tuist generate --no-open
 ```
 
-次に Xcode で `tuist` 実行ファイルをビルドし、DerivedData から実行します:
+次に Xcode で `tuist` 実行可能ファイルをビルドし、DerivedData から実行します:
 
 ```bash
 tuist_build_dir="$(xcodebuild -workspace Tuist.xcworkspace -scheme tuist -configuration Debug -destination 'platform=macOS' -showBuildSettings | awk -F' = ' '/BUILT_PRODUCTS_DIR/{print $2; exit}')"
@@ -63,7 +63,7 @@ tuist_build_dir="$(xcodebuild -workspace Tuist.xcworkspace -scheme tuist -config
 "$tuist_build_dir/tuist" generate --path /path/to/project --no-open
 ```
 
-または Swift Package Manager を使用:
+または Swift Package Manager 経由:
 
 ```bash
 swift build --product ProjectDescription

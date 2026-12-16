@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 //! Sorted strings tables.
 
 use std::collections::HashMap;
@@ -83,7 +85,7 @@ pub fn with_field_id(mut field: Field, column_id: u32) -> Field {
     field
 }
 
-/// Stamps the `greptime.histogram` extension and reserved `PARQUET:field_id`s
+/// Stamps the `pulse.histogram` extension and reserved `PARQUET:field_id`s
 /// onto a native-histogram struct field (and its sub-fields / list element
 /// fields), so external readers can identify it by extension and resolve
 /// nested fields by id.
@@ -116,7 +118,7 @@ fn stamp_native_histogram_subfield_ids(field: &mut Field) -> crate::error::Resul
             }
             .build()
         })?;
-    // Tag the field with the greptime.histogram extension.
+    // Tag the field with the pulse.histogram extension.
     field.metadata_mut().insert(
         EXTENSION_TYPE_NAME_KEY.to_string(),
         HistogramExtensionType::NAME.to_string(),
@@ -511,7 +513,7 @@ mod tests {
     use ::parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
     use ::parquet::basic::LogicalType;
     use ::parquet::variant::{VariantArray, VariantType, json_to_variant};
-    use common_query::prelude::greptime_native_histogram;
+    use common_query::prelude::pulse_native_histogram;
     use datatypes::arrow::array::{
         ArrayRef, BinaryArray, DictionaryArray, Int64Array, StringArray, StructArray,
         TimestampMillisecondArray, UInt8Array, UInt32Array, UInt64Array,
@@ -705,7 +707,7 @@ mod tests {
     }
 
     /// Asserts `field` is a stamped native-histogram struct: it carries the
-    /// `greptime.histogram` extension and every sub-field (and list element)
+    /// `pulse.histogram` extension and every sub-field (and list element)
     /// carries its reserved `PARQUET:field_id` namespaced by `column_id`.
     fn assert_histogram_stamped(field: &Field, column_id: i32) {
         use arrow_schema::extension::ExtensionType;
@@ -720,7 +722,7 @@ mod tests {
                 .get(arrow_schema::extension::EXTENSION_TYPE_NAME_KEY)
                 .map(|s| s.as_str()),
             Some(HistogramExtensionType::NAME),
-            "histogram field must carry the greptime.histogram extension"
+            "histogram field must carry the pulse.histogram extension"
         );
         let ArrowDataType::Struct(children) = field.data_type() else {
             panic!("expected a struct, got {:?}", field.data_type());
@@ -758,16 +760,16 @@ mod tests {
     fn test_maybe_wrap_schema_native_histogram() {
         let schema = Arc::new(Schema::new(vec![
             Field::new(
-                "greptime_timestamp",
+                "pulse_timestamp",
                 ArrowDataType::Timestamp(TimeUnit::Millisecond, None),
                 false,
             ),
-            histogram_field(greptime_native_histogram(), 1),
+            histogram_field(pulse_native_histogram(), 1),
         ]));
 
         let wrapped = maybe_wrap_schema(&schema).unwrap();
         let hist = wrapped
-            .field_with_name(greptime_native_histogram())
+            .field_with_name(pulse_native_histogram())
             .expect("histogram field present");
         // The struct has 18 sub-fields.
         let ArrowDataType::Struct(children) = hist.data_type() else {
@@ -785,8 +787,8 @@ mod tests {
         use common_query::native_histogram::native_histogram_subfield_id;
 
         let schema = Arc::new(Schema::new(vec![
-            histogram_field(greptime_native_histogram(), 1),
-            histogram_field(greptime_native_histogram(), 7),
+            histogram_field(pulse_native_histogram(), 1),
+            histogram_field(pulse_native_histogram(), 7),
         ]));
         let wrapped = maybe_wrap_schema(&schema).unwrap();
         let h1 = &wrapped.fields()[0];
@@ -865,7 +867,7 @@ mod tests {
 
     /// Writes `schema` through `maybe_wrap_schema` and a real parquet
     /// [`ArrowWriter`], then returns the arrow schema read back from the file
-    /// footer. This proves the `greptime.histogram` extension and the nested
+    /// footer. This proves the `pulse.histogram` extension and the nested
     /// `PARQUET:field_id`s actually land on disk, not just in memory.
     ///
     /// `maybe_wrap_schema` is exactly what the SST parquet writer hands to
@@ -897,20 +899,20 @@ mod tests {
     #[test]
     fn test_maybe_wrap_schema_survives_parquet_roundtrip() {
         // On-disk contract: after writing through the parquet writer path, the
-        // footer still carries the greptime.histogram extension and every
+        // footer still carries the pulse.histogram extension and every
         // nested (sub-field + list-element) PARQUET:field_id.
         let schema = Arc::new(Schema::new(vec![
             Field::new(
-                "greptime_timestamp",
+                "pulse_timestamp",
                 ArrowDataType::Timestamp(TimeUnit::Millisecond, None),
                 false,
             ),
-            histogram_field(greptime_native_histogram(), 3),
+            histogram_field(pulse_native_histogram(), 3),
         ]));
 
         let on_disk = parquet_footer_arrow_schema(&schema);
         let hist = on_disk
-            .field_with_name(greptime_native_histogram())
+            .field_with_name(pulse_native_histogram())
             .expect("histogram field present");
         assert_histogram_stamped(hist, 3);
     }
@@ -941,11 +943,11 @@ mod tests {
         // id, wrapping, or panicking.
         let schema = Arc::new(Schema::new(vec![
             Field::new(
-                "greptime_timestamp",
+                "pulse_timestamp",
                 ArrowDataType::Timestamp(TimeUnit::Millisecond, None),
                 false,
             ),
-            histogram_field(greptime_native_histogram(), 12_582_912),
+            histogram_field(pulse_native_histogram(), 12_582_912),
         ]));
         let err = maybe_wrap_schema(&schema).unwrap_err();
         assert!(
@@ -969,7 +971,7 @@ mod tests {
         use datatypes::data_type::DataType;
 
         let field = Field::new(
-            greptime_native_histogram(),
+            pulse_native_histogram(),
             native_histogram_value_type().as_arrow_type(),
             true,
         );
@@ -997,11 +999,11 @@ mod tests {
         // surface a checked-conversion error instead.
         let schema = Arc::new(Schema::new(vec![
             Field::new(
-                "greptime_timestamp",
+                "pulse_timestamp",
                 ArrowDataType::Timestamp(TimeUnit::Millisecond, None),
                 false,
             ),
-            histogram_field(greptime_native_histogram(), u32::MAX),
+            histogram_field(pulse_native_histogram(), u32::MAX),
         ]));
         let err = maybe_wrap_schema(&schema).unwrap_err();
         assert!(

@@ -1,4 +1,5 @@
 import Foundation
+import SwifterPMCore
 
 public enum PackageManifestEnvironment {
     public struct Configuration: Sendable {
@@ -18,6 +19,10 @@ public enum PackageManifestEnvironment {
     }
 
     @TaskLocal public static var configuration = Configuration()
+
+    /// The variables SwiftPM reads credentials from. `swift package dump-package` runs without them: evaluating a
+    /// manifest needs none, and a dependency's manifest must not read them.
+    public static let swiftPMCredentialVariables = SwifterPM.credentialVariables
 
     public static func withConfiguration<T>(
         _ configuration: Configuration,
@@ -47,7 +52,10 @@ public enum PackageManifestEnvironment {
         if ["GITHUB_ACTIONS", "RUNNER_OS", "RUNNER_ARCH"].contains(key) { return true }
         guard forDependencyResolution else { return false }
         return [
+            "TUIST_OIDC_TOKEN",
+            "TUIST_TOKEN",
             "SSH_AUTH_SOCK",
+            "SSH_AGENT_PID",
             "GITHUB_TOKEN",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
             "ACTIONS_ID_TOKEN_REQUEST_URL",
@@ -68,14 +76,43 @@ public enum PackageManifestEnvironment {
             "SECURITYSESSIONID",
             "TMUX_PANE",
             "XPC_SERVICE_NAME",
+            // launchd gives the agent socket a new path at each macOS login or boot,
+            // so a machine restored from a disk snapshot never matched the manifests
+            // its snapshot cached. Native resolution keeps it for fetching.
+            "SSH_AUTH_SOCK",
+            // Every ssh-agent start, such as one per CI job, gets a new PID, so warm
+            // installs evaluated every manifest and validated the lockfile again.
+            "SSH_AGENT_PID",
             "__MISE_*",
+            // mise sets these for the hooks and tasks it runs, such as a
+            // postinstall hook running `tuist install`, and the shell lacks them.
+            "MISE_INSTALLED_TOOLS",
+            "MISE_NO_HOOKS",
+            "MISE_ORIGINAL_CWD",
+            "MISE_PROJECT_ROOT",
             "CLAUDECODE",
             "CLAUDE_*",
             "TUIST_CACHE_ENDPOINT",
             "TUIST_CACHE_MAX_BYTES",
             "TUIST_CACHE_SIGNING_GRANT",
-            "TUIST_RUNNER_POD_NAME",
-            "TUIST_RUNNER_POD_UID",
+            // Tuist Runners' per-host and per-job values (pool, image, pod, dispatch,
+            // the API job's ID, name and commit), which change between runs of one job.
+            "TUIST_RUNNER_*",
+            "TUIST_JOB_*",
+            // A Tuist sandbox sets these afresh for every command.
+            "TUIST_COMMAND_ID",
+            "TUIST_OIDC_TOKEN",
+            // A remote build gets a new account token and presigned source URLs for every job.
+            "TUIST_TOKEN",
+            "TUIST_REMOTE_BUILD_*",
+            "STRUO_PROGRESS",
+            "ONCE_PROGRESS",
+            // Set only on the Mac that builds a repository's disk snapshot, so with it
+            // the sessions restored from the snapshot never matched its manifests.
+            "TUIST_SANDBOX_SNAPSHOT",
+            // Test sharding identifies each run (`TUIST_SHARD_REFERENCE`, `TUIST_SHARD_PLAN_ID`)
+            // and shard (`TUIST_SHARD_INDEX`), and CI exports them job-wide.
+            "TUIST_SHARD_*",
         ].filter { pattern in variables.keys.contains { matches(key: $0, patterns: [pattern]) } }
 
         if variables["GITLAB_CI"] == "true" {
@@ -100,7 +137,7 @@ public enum PackageManifestEnvironment {
         }
 
         if variables["GITHUB_ACTIONS"] == "true" {
-            patterns += ["ACTIONS_*", "GITHUB_*", "MISE_GITHUB_TOKEN", "RUNNER_*", "SSH_AUTH_SOCK"]
+            patterns += ["ACTIONS_*", "GITHUB_*", "MISE_GITHUB_TOKEN", "RUNNER_*"]
         }
 
         if variables["BITRISE_IO"] == "true" {

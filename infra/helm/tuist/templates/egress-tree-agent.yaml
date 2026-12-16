@@ -18,9 +18,9 @@ metadata:
     {{- include "tuist.labels" . | nindent 4 }}
     app.kubernetes.io/component: egress-tree-agent
 ---
-# Cluster-scoped reads only: the agent watches its own Node (advertised
-# egress budget) and the pods scheduled onto that node (fieldSelector
-# spec.nodeName); both feed field-selected informers.
+# The agent watches its own Node (advertised egress budget) and the pods
+# scheduled onto that node (fieldSelector spec.nodeName); both feed
+# field-selected informers. With publishLoad it also patches its own Node.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -35,6 +35,13 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "watch"]
+  {{- if .Values.egressTreeAgent.publishLoad }}
+  # Writes tuist.dev/kura-egress-load on its own Node. RBAC cannot name a
+  # field or the caller's node, so the policy below holds it to exactly that.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["patch"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -51,6 +58,61 @@ subjects:
   - kind: ServiceAccount
     name: {{ $name }}
     namespace: {{ $namespace }}
+{{- if .Values.egressTreeAgent.publishLoad }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-node-load
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: egress-tree-agent
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["nodes"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: egress-tree-agent-only
+      expression: request.userInfo.username == 'system:serviceaccount:{{ $namespace }}:{{ $name }}'
+  variables:
+    - name: node
+      expression: "'authentication.kubernetes.io/node-name' in request.userInfo.extra && size(request.userInfo.extra['authentication.kubernetes.io/node-name']) == 1 ? request.userInfo.extra['authentication.kubernetes.io/node-name'][0] : ''"
+    - name: annotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: oldAnnotations
+      expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+  validations:
+    - expression: variables.node != '' && object.metadata.name == variables.node
+      message: The egress-tree agent can annotate only the node its pod runs on.
+    - expression: >-
+        object.spec == oldObject.spec
+        && has(object.metadata.labels) == has(oldObject.metadata.labels)
+        && (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels)
+        && has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences)
+        && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences)
+        && has(object.metadata.finalizers) == has(oldObject.metadata.finalizers)
+        && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)
+      message: The egress-tree agent cannot change node spec, labels, owners, or finalizers.
+    - expression: >-
+        variables.oldAnnotations.filter(k, k != 'tuist.dev/kura-egress-load').all(k, k in variables.annotations && variables.annotations[k] == variables.oldAnnotations[k])
+        && variables.annotations.filter(k, k != 'tuist.dev/kura-egress-load').all(k, k in variables.oldAnnotations)
+      message: The egress-tree agent can change only the tuist.dev/kura-egress-load annotation.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-node-load
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: egress-tree-agent
+spec:
+  policyName: {{ $name }}-node-load
+  validationActions: [Deny]
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -119,6 +181,10 @@ spec:
               value: ":{{ .Values.egressTreeAgent.metricsPort }}"
             - name: DEFAULT_NODE_EGRESS_MBPS
               value: {{ .Values.egressTreeAgent.defaultNodeEgressMbps | quote }}
+            - name: PRIVATE_NETWORK_MBPS
+              value: {{ .Values.egressTreeAgent.privateNetworkMbps | quote }}
+            - name: PUBLISH_EGRESS_LOAD
+              value: {{ .Values.egressTreeAgent.publishLoad | quote }}
           securityContext:
             # Privileged like every datapath agent on these nodes: it creates
             # host veth devices, installs qdiscs, writes net sysctls, and

@@ -133,6 +133,36 @@ final class InfoPlistContentProviderTests: XCTestCase {
         ])
     }
 
+    func test_content_whenMacosLoginItem() {
+        // Given
+        let target = Target.test(destinations: .macOS, product: .loginItem)
+
+        // When
+        let got = subject.content(
+            project: .empty(),
+            target: target,
+            extendedWith: ["ExtraAttribute": "Value"]
+        )
+
+        // Then
+        assertEqual(got, [
+            "CFBundleIconFile": "",
+            "CFBundleDevelopmentRegion": "$(DEVELOPMENT_LANGUAGE)",
+            "CFBundlePackageType": "APPL",
+            "NSHumanReadableCopyright": "Copyright ©. All rights reserved.",
+            "NSPrincipalClass": "NSApplication",
+            "CFBundleShortVersionString": "1.0",
+            "CFBundleName": "$(PRODUCT_NAME)",
+            "CFBundleInfoDictionaryVersion": "6.0",
+            "CFBundleVersion": "1",
+            "CFBundleExecutable": "$(EXECUTABLE_NAME)",
+            "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)",
+            "ExtraAttribute": "Value",
+            "LSMinimumSystemVersion": "$(MACOSX_DEPLOYMENT_TARGET)",
+            "LSUIElement": true,
+        ])
+    }
+
     func test_content_whenMacosFrameworkWithSources() {
         // Given
         let target = Target.test(destinations: .macOS, product: .framework, sources: ["/Example.swift"])

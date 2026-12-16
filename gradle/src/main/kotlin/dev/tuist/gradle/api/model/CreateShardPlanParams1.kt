@@ -33,6 +33,7 @@ import com.google.gson.annotations.SerializedName
  * @param shardMin Minimum number of shards.
  * @param shardTotal Exact number of shards. With suite granularity, the final shard is the catch-all.
  * @param skippedTestSuites Test suite names the built products take out of the run, as `Module/Suite`. They are excluded from the plan, including when a module's suites would otherwise be resolved from run history.
+ * @param testImpactRunId The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. Omit it on fallbacks and default selective testing.
  * @param testSuites Test suite names (for suite-level granularity).
  */
 
@@ -86,6 +87,10 @@ data class CreateShardPlanParams1 (
     /* Test suite names the built products take out of the run, as `Module/Suite`. They are excluded from the plan, including when a module's suites would otherwise be resolved from run history. */
     @SerializedName("skipped_test_suites")
     val skippedTestSuites: kotlin.collections.List<kotlin.String>? = null,
+
+    /* The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. Omit it on fallbacks and default selective testing. */
+    @SerializedName("test_impact_run_id")
+    val testImpactRunId: java.util.UUID? = null,
 
     /* Test suite names (for suite-level granularity). */
     @SerializedName("test_suites")

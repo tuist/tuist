@@ -19,6 +19,8 @@ defmodule Tuist.Projects do
   alias Tuist.Projects.ProjectToken
   alias Tuist.Projects.VCSConnection
   alias Tuist.Repo
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.ThreatIndicators
   alias Tuist.VCS.GitHubAppInstallation
 
   require Logger
@@ -58,18 +60,14 @@ defmodule Tuist.Projects do
     Repo.aggregate(maybe_filter_visibility(query, opts), :count, :id)
   end
 
-  def legacy_token?(token) do
-    not String.starts_with?(token, "tuist_")
+  def has_remote_execution_projects?(%Account{id: account_id}) do
+    Repo.exists?(from p in Project, where: p.account_id == ^account_id and p.build_system in [:bazel, :once])
   end
 
   def get_project_by_full_token(full_token) do
-    if legacy_token?(full_token) do
-      Repo.one(from(p in Project, where: p.token == ^full_token, preload: [:account]))
-    else
-      case get_project_token(full_token) do
-        {:error, _} -> nil
-        {:ok, token} -> get_project_by_id(token.project_id)
-      end
+    case get_project_token(full_token) do
+      {:error, _} -> nil
+      {:ok, token} -> get_project_by_id(token.project_id)
     end
   end
 
@@ -353,8 +351,11 @@ defmodule Tuist.Projects do
     end
   end
 
+  # New projects get no legacy token: `ProjectToken`s and OIDC replace it, and
+  # it was never shown to anyone. `token:` sets one, for tests of projects
+  # that still have one.
   def create_project(%{name: name, account: %{id: account_id}}, opts \\ []) do
-    token = Keyword.get(opts, :token, Tuist.Tokens.generate_token())
+    token = Keyword.get(opts, :token)
     created_at = Keyword.get(opts, :created_at, DateTime.utc_now())
     visibility = Keyword.get(opts, :visibility, :private)
 
@@ -377,6 +378,8 @@ defmodule Tuist.Projects do
     |> case do
       {:ok, %{project: project}} ->
         seed_kura_cache_demand(project, Keyword.get(opts, :origin))
+        # ARTEX names its apps after task numbers (i871-probe); flag, don't refuse.
+        ThreatIndicators.observed(ThreatIndicators.name_indicator(project.name), threat_subject: "project:#{project.id}")
         {:ok, project}
 
       {:error, _step, changeset, _changes} ->
@@ -385,7 +388,7 @@ defmodule Tuist.Projects do
   end
 
   def create_project!(%{name: name, account: %{id: account_id}}, opts \\ []) do
-    token = Keyword.get(opts, :token, Tuist.Tokens.generate_token())
+    token = Keyword.get(opts, :token)
     created_at = Keyword.get(opts, :created_at, DateTime.utc_now())
     visibility = Keyword.get(opts, :visibility, :private)
     preload = Keyword.get(opts, :preload, [])
@@ -441,6 +444,9 @@ defmodule Tuist.Projects do
       |> Ecto.Multi.run(:delete_command_events, fn _repo, _changes ->
         CommandEvents.delete_project_events(project.id)
         {:ok, :deleted}
+      end)
+      |> Ecto.Multi.run(:delete_remote_build_sources, fn _repo, _changes ->
+        {:ok, RemoteBuilds.delete_project_sources(project.id)}
       end)
       |> Ecto.Multi.delete(:delete_project, project)
       |> Repo.transaction()

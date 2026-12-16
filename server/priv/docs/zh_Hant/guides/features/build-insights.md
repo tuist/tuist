@@ -2,17 +2,17 @@
 {
   "title": "建置洞察",
   "titleTemplate": ":title · 功能 · 指南 · Tuist",
-  "description": "使用 Tuist 建置洞察追蹤 Xcode、Gradle、Bazel、Elixir、Rust 和 Once 專案的建置效能。"
+  "description": "使用 Tuist Build Insights 追蹤 Xcode、Gradle、Bazel、Elixir、Rust 和 Struo 專案的建置效能。"
 }
 ---
 # 建置洞察 {#build-insights}
 
-使用「建置洞察」追蹤本機與 CI 的建置效能。目前支援 Xcode、Gradle、Bazel、Elixir、Rust 與 Once。
+使用「建置洞察」追蹤本機與 CI 的建置效能。目前支援 Xcode、Gradle、Bazel、Elixir、Rust 與 Struo。若要逐步調查建置緩慢與 CI 成本上升的問題，請參閱 [Slow builds](https://tuist.dev/solutions/slow-builds) 與 [CI costs](https://tuist.dev/solutions/ci-costs)。
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="在 Tuist 儀表板中追蹤 Xcode Scheme 的後置動作耗時、建置設定與建置中繼資料。"
+    details="在 Tuist 儀表板中追蹤 Xcode Scheme 的後續動作耗時、建置設定與建置中繼資料。"
     link="/guides/features/build-insights/xcode"
 />
   <.home_card
@@ -37,12 +37,12 @@
 />
   <.home_card
     title="Rust"
-    details="使用 Tuist CLI 追蹤 Cargo 指令持續時間、觀察到的 rustc 呼叫，以及編譯器診斷。"
+    details="透過 Tuist CLI 追蹤 Cargo 指令持續時間、觀察到的 rustc 叫用，以及編譯器診斷。"
     link="/guides/features/build-insights/rust"
 />
   <.home_card
-    title="Once"
-    details="即時追蹤執行，並檢視圖形動作、持續時間、失敗與快取決策。"
-    link="/guides/features/build-insights/once"
+    title="Struo"
+    details="即時追蹤執行，並檢查圖形動作、持續時間、失敗與快取決策。"
+    link="/guides/features/build-insights/struo"
 />
 </.home_cards>

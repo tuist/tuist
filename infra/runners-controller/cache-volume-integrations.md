@@ -1,6 +1,6 @@
 # Cache volume integrations
 
-GitHub Actions, Buildkite and GitLab CI share entry points for Linux and native
+GitHub Actions, Buildkite, GitLab CI and Bitrise share entry points for Linux and native
 macOS jobs, with server identity adapters. They share private per-job local image clones, per-volume
 capacity (see [Size](#size)), seven-day idle expiry, generation fencing, teardown checks and the dashboard.
 macOS uses the [APFS backend](../tart-kubelet/custom-cache-volumes.md), including
@@ -11,8 +11,9 @@ for the managed `tuist-xcode` and `tuist-module` volumes. Provider and platform 
 | GitHub Actions | `tuist/cache-volume@v1`, key, one or more paths (one per line) and `cache-hit` output | Same-repository push, schedule, workflow_dispatch or pull request on any branch, narrowed by the runner profile |
 | Buildkite | `tuist/cache-volume#v1` plugin with a list of volumes, each with a key and one or more paths | Webhook or schedule on any branch, no tag; PRs only from the pipeline's repository; narrowed by the runner profile |
 | GitLab CI | Installed `tuist-cache-volume` command or reusable before_script include | Push, schedule or web branch pipeline on any branch, no tag; MR pipelines only for same-project MRs with a connection API token; narrowed by the runner profile |
+| Bitrise | `git::https://github.com/tuist/cache-volume-bitrise.git@v1` step with a key, up to 16 paths (one per line) and an optional size | Any branch build, no tag and no pull request; never the default branch, which Bitrise does not report; narrowed by the runner profile. Wired for Linux runners only |
 
-All three entry points are packaged and automatically released from `main`.
+All four entry points are packaged and automatically released from `main`.
 The initial distribution-repository setup and local-image/Kata fleet smoke gates remain
 rollout work. Publishing a wrapper does not enable storage on the fleet.
 Neither packaging nor fake-coordinator tests establish live storage compatibility.
@@ -41,11 +42,12 @@ existing `release:check cache-volume` and git-cliff version calculation. A share
 - `tuist/cache-volume`: standalone GitHub action.
 - `tuist/cache-volume-buildkite-plugin`: Buildkite plugin with executable hook.
 - `tuist/cache-volume-gitlab`: reusable `cache-volume.yml` for `include:remote`.
+- `tuist/cache-volume-bitrise`: Bitrise step (`step.yml`, executable `step.sh`).
 
-As a one-time bootstrap, create those repositories with a `main` branch and give
-`TUIST_RELEASE_GITHUB_TOKEN` write access. Each release pushes the generated main
+As a one-time bootstrap, create those repositories with a `main` branch and
+install the Tuist Automation GitHub App on them with contents write. Each release pushes the generated main
 branch, immutable version tag and moving major tag atomically. The monorepo tag
-is recorded only after all three pushes succeed. Releases are serialized;
+is recorded only after all four pushes succeed. Releases are serialized;
 stale runs predating the latest monorepo release are rejected.
 
 If publication is interrupted, rerun the workflow or dispatch it on current main.
@@ -55,6 +57,17 @@ artifacts. Conflicting source commits fail closed. After recovery records that
 version, the workflow dispatches a new main run to release any later changes.
 Rolling back consumers means pinning an earlier immutable tag or
 commit; a code rollback on main produces a new release instead of rewriting tags.
+
+The [Bitrise step](../../ci/cache-volume/bitrise/README.md) passes one `--path` per
+nonblank line of its `paths` input in one client call and validates every input
+first. The Linux image writes the three pod-local routing variables into the
+job env file the build start hook reads (`~/.bitrise/tuist-runner-job.env`),
+as a fallback: the Bitrise agent does pass the pod's environment through to the
+build (seen on 0.47.2 in production on 2026-12-16), but Bitrise doesn't document
+it. The step exports only those three from the file, as data, when the build's
+environment lacks them. The Bitrise CLI copies `git::` step references with
+`rsync`, which the image carries from 0.48.2. `run-job.sh` runs the volume
+teardown after the agent exits, as for every provider.
 
 The [GitLab include and example](../../ci/cache-volume/gitlab/README.md) compose
 an attachment snippet into `before_script` without replacing other setup.
@@ -125,6 +138,26 @@ permission from the mount request or job environment.
   permission. Missing credentials, identity mismatch or denied API access
   decline attachment instead of guessing. Calls retain SSRF pinning,
   response bounds, no redirects and no automatic acquisition retry.
+
+- **Bitrise:** the session binding comes from the build start hook's report
+  (`Bitrise.record_build_started/3`), and a bound session refuses another
+  build. At the build's first allocation the server reads that build with the
+  connection's API token (`GET /apps/{app}/builds/{build}`), checks its slug,
+  app and stack against the account's mapping, and requires it to be running on
+  a worker. Scope is the app slug under provider instance `bitrise.io`. The API
+  returns `branch`, `tag` (null when none), `pull_request_id` (0 when none) and
+  `triggered_by`. A build with a branch, no tag and no pull request carries
+  its branch as the writer branch; others read, with reason `tag`,
+  `pull_request` or `no_branch`. Bitrise documents `triggered_by` as the
+  caller's value for API and scheduled builds, so it grants nothing, and manual
+  and API branch builds save like
+  webhook ones: anyone who can start a build of the app can save its branch's
+  volume. Bitrise reports no default branch, so `trusted` is always false and
+  a default-branch-only profile must list the branch. The normalized identity is
+  stored on `runner_bitrise_builds.cache_volume_identity`; a failed read stores
+  nothing and declines attachment. A disabled connection declines it too. Builds complete on the
+  server's poll, which records the outcome publication waits for; Bitrise's
+  "aborted with success" (status 4) is cancelled and never saves.
 
 The verified identity and `can_publish` decision are persisted when allocating;
 later purging GitLab's temporary assignment does not lose them. PR/MR and other
@@ -201,3 +234,21 @@ reuse across hosts, simultaneous clones, failure/cancellation, PR/MR and other
 branches, clear during a job, and delayed cleanup. Validate local filesystem provisioning,
 local-image/Kata mount propagation and capacity failure behavior. Keep the feature
 disabled until those checks pass; the live fleet must pass the local-image rollout gates.
+
+Bitrise passed production validation on 2026-12-16, using a Tuist-owned
+workspace with a 5 GB Android SDK volume: cold and warm builds, failed and
+aborted builds, PR and tag builds (read-only), and clearing during a successful
+build all behaved as described above. A successful build saved about three
+minutes after it ended, once the poll recorded it. A build on a host without a
+copy starts empty (`not_on_host`, or `downloading` while a prefetch is in
+flight) and doesn't restore from object storage, so the host hit rate decides
+whether a build is warm: 1–4 s against 32–46 s to download the same SDK.
+Bitrise volumes group by the app title for prefetch placement (`VolumePlacement`,
+half again the week's peak concurrency, at least two hosts) and dispatch affinity
+(`VolumeAffinities`), but Bitrise hands an agent any build of its pool, so
+affinity only helps when the builds of a burst attach the same volumes. Measure
+the host hit rate of a burst of concurrent builds against the fleet's host count
+before promising a setup time. Bursts of five on 2026-12-16 were warm on 2 of
+5 builds before `7108ff0822` deployed and 3 of 5 after it, once the burst had
+set the repository's peak concurrency. A burst right after the first save,
+when only the saving host held a copy, was warm on 1 of 5.

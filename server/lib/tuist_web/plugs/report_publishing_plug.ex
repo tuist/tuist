@@ -127,11 +127,15 @@ defmodule TuistWeb.Plugs.ReportPublishingPlug do
       Enum.any?(@protected_fields, &(value(body, &1) not in [nil, "", [], %{}]))
   end
 
+  # Self-hosted instances may scale every limit with
+  # `TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER`.
   defp bounded_report?(body, kind) when is_map(body) do
+    multiplier = Environment.network_trusted_insights_limit_multiplier()
+
     Enum.all?(@limits, fn {key, maximum} ->
       items = value(body, key) || []
-      is_list(items) and length(items) <= maximum
-    end) and structure_budget(body, if(kind == :test, do: 100_000, else: 1_000_000), 0) >= 0
+      is_list(items) and length(items) <= maximum * multiplier
+    end) and structure_budget(body, if(kind == :test, do: 100_000, else: 1_000_000) * multiplier, 0) >= 0
   end
 
   defp bounded_report?(_, _), do: false

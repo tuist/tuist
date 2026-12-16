@@ -18,7 +18,6 @@ defmodule Tuist.Accounts.User do
   @valid_email_regex ~r/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
 
   schema "users" do
-    field :token, :string
     field :email, :string
     field :password, :string, virtual: true
     field :encrypted_password, :string, default: ""
@@ -39,6 +38,10 @@ defmodule Tuist.Accounts.User do
     # accessible project). Maps organization id to the role names the user holds
     # there. Never persisted or cast; nil = not resolved = read it per check.
     field :organization_roles, :map, virtual: true
+    # Set with `organization_roles`: maps `{organization_id, role_name}` to the
+    # permission keys the organization's row for that role grants (nil without
+    # a row).
+    field :organization_role_permissions, :map, virtual: true
     belongs_to :last_visited_project, Project, foreign_key: :last_visited_project_id
     # The organization whose SCIM provisioning created the account, if any.
     belongs_to :provisioned_by_organization, Organization, foreign_key: :provisioned_by_organization_id
@@ -54,7 +57,6 @@ defmodule Tuist.Accounts.User do
   def create_user_changeset(user, attrs) do
     user
     |> cast(attrs, [
-      :token,
       :email,
       :password,
       :encrypted_password,
@@ -64,11 +66,10 @@ defmodule Tuist.Accounts.User do
       :email_verified_at
     ])
     |> update_change(:email, &String.downcase/1)
-    |> validate_required([:token, :email])
+    |> validate_required([:email])
     |> validate_format(:email, @valid_email_regex, message: "must be a valid email address")
     |> validate_password_strength()
     |> encrypt_password()
-    |> unique_constraint(:token, name: "index_users_on_token")
     |> unique_constraint(:email, name: "index_users_on_email")
   end
 

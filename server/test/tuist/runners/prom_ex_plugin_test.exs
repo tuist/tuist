@@ -3,9 +3,12 @@ defmodule Tuist.Runners.PromExPluginTest do
 
   import Ecto.Query
   import TuistTestSupport.Fixtures.AccountsFixtures
+  import TuistTestSupport.Fixtures.BillingFixtures
 
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
+  alias Tuist.Runners.AirShare
+  alias Tuist.Runners.Allowance
   alias Tuist.Runners.Claims
   alias Tuist.Runners.ConcurrencyLimit
   alias Tuist.Runners.Jobs
@@ -54,7 +57,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_queue_length())
       stub_pool_list(["fleet-poll"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
 
       :ok =
         Jobs.enqueue(%{
@@ -94,7 +97,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_queue_length())
       stub_pool_list(["fleet-age"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
 
       # Relative to now, not fixed dates: the poll only scans back
       # `@queue_lookback_days`, so absolute timestamps would age out of
@@ -142,7 +145,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_queue_length())
       stub_pool_list(["linux-capped"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
       now = DateTime.utc_now()
 
       # Fills the default 32 vCPU / 64 GB Linux budget exactly, so no
@@ -188,7 +191,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_queue_length())
       stub_pool_list(["linux-headroom"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
       now = DateTime.utc_now()
 
       :ok =
@@ -222,8 +225,8 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_queue_length())
       stub_pool_list(["linux-mixed"])
 
-      capped = account_fixture()
-      served = account_fixture()
+      capped = pro_account_fixture()
+      served = pro_account_fixture()
       now = DateTime.utc_now()
 
       assert {:ok, _} =
@@ -275,7 +278,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_queue_length())
       stub_pool_list(["linux-nolimit"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
       Repo.delete_all(from(limit in ConcurrencyLimit, where: limit.account_id == ^account.id))
       now = DateTime.utc_now()
 
@@ -302,6 +305,67 @@ defmodule Tuist.Runners.PromExPluginTest do
       assert_in_delta dispatchable, 3 * 60 * 60, 60
     end
 
+    # A free account past its allowance is refused at every claim, so its
+    # queued jobs wait on the account, not on the fleet, as a capped
+    # account's do. Another account's wait on the same fleet stays visible.
+    test "leaves out an account whose free allowance is spent", %{handler_id: handler_id} do
+      attach_collector(handler_id, Telemetry.event_name_queue_length())
+      stub_pool_list(["linux-allowance"])
+
+      spent = account_fixture()
+      paid = pro_account_fixture()
+      Mimic.stub(Allowance, :exhausted?, fn account -> account.id == spent.id end)
+
+      enqueue_waiting("linux-allowance", [{999_150, spent.id, 240}, {999_151, paid.id, 45}])
+
+      PromExPlugin.execute_queue_length_telemetry_event()
+
+      assert_receive {:telemetry_event, [:tuist, :runners, :queue, :length],
+                      %{count: 2, oldest_dispatchable_age_seconds: dispatchable}, %{fleet: "linux-allowance"}},
+                     500
+
+      assert_in_delta dispatchable, 45 * 60, 60
+    end
+
+    test "leaves out Air accounts once Air accounts hold their share of the fleet",
+         %{handler_id: handler_id} do
+      attach_collector(handler_id, Telemetry.event_name_queue_length())
+      stub_pool_list(["linux-air-full"])
+
+      air = account_fixture()
+      paid = pro_account_fixture()
+      subscription_fixture(account_id: paid.id, plan: :pro)
+      Mimic.stub(AirShare, :remaining_jobs, fn _resources -> 0 end)
+
+      enqueue_waiting("linux-air-full", [{999_160, air.id, 240}, {999_161, paid.id, 45}])
+
+      PromExPlugin.execute_queue_length_telemetry_event()
+
+      assert_receive {:telemetry_event, [:tuist, :runners, :queue, :length],
+                      %{oldest_dispatchable_age_seconds: dispatchable}, %{fleet: "linux-air-full"}},
+                     500
+
+      assert_in_delta dispatchable, 45 * 60, 60
+    end
+
+    test "keeps an Air account's wait while the Air share has room", %{handler_id: handler_id} do
+      attach_collector(handler_id, Telemetry.event_name_queue_length())
+      stub_pool_list(["linux-air-room"])
+
+      air = account_fixture()
+      Mimic.stub(AirShare, :remaining_jobs, fn _resources -> 2 end)
+
+      enqueue_waiting("linux-air-room", [{999_170, air.id, 240}])
+
+      PromExPlugin.execute_queue_length_telemetry_event()
+
+      assert_receive {:telemetry_event, [:tuist, :runners, :queue, :length],
+                      %{oldest_dispatchable_age_seconds: dispatchable}, %{fleet: "linux-air-room"}},
+                     500
+
+      assert_in_delta dispatchable, 240 * 60, 60
+    end
+
     # One account queued on two fleets must resolve identically on both;
     # the limits and usage behind that decision are read once for the
     # whole poll rather than per fleet.
@@ -309,7 +373,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_queue_length())
       stub_pool_list(["linux-shared-a", "linux-shared-b"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
       now = DateTime.utc_now()
 
       assert {:ok, _} =
@@ -367,7 +431,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       # tick only because it has a queued row.
       stub_pool_list([])
 
-      account = account_fixture()
+      account = pro_account_fixture()
 
       :ok =
         Jobs.enqueue(%{
@@ -405,7 +469,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_queue_length())
       stub_pool_list(["fleet-diverged"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
 
       :ok =
         Jobs.enqueue(%{
@@ -444,7 +508,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_claims_count())
       stub_pool_list(["fleet-claims"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
 
       {:ok, _} =
         Claims.attempt(123_456, account.id, "fleet-claims", "pod-x", %{
@@ -481,7 +545,7 @@ defmodule Tuist.Runners.PromExPluginTest do
       attach_collector(handler_id, Telemetry.event_name_session_clamp())
       stub_pool_list(["fleet-leaking"])
 
-      account = account_fixture()
+      account = pro_account_fixture()
       now = DateTime.utc_now()
 
       Repo.insert!(%RunnerSession{
@@ -514,7 +578,7 @@ defmodule Tuist.Runners.PromExPluginTest do
     test "emits a final zero for a fleet that lost its pool and its clamped rows", %{handler_id: handler_id} do
       attach_collector(handler_id, Telemetry.event_name_session_clamp())
 
-      account = account_fixture()
+      account = pro_account_fixture()
       now = DateTime.utc_now()
 
       session =
@@ -628,6 +692,43 @@ defmodule Tuist.Runners.PromExPluginTest do
       Mimic.stub(K8sClient, :list_runner_pools, fn _ns -> {:error, :not_in_cluster} end)
 
       assert :ok = PromExPlugin.execute_pool_replicas_telemetry_event()
+    end
+  end
+
+  defp enqueue_waiting(fleet, jobs) do
+    now = DateTime.utc_now()
+
+    for {id, account_id, minutes} <- jobs do
+      :ok =
+        Jobs.enqueue(%{
+          workflow_job_id: id,
+          account_id: account_id,
+          fleet_name: fleet,
+          repository: "acme/cli",
+          workflow_run_id: id,
+          run_attempt: 1,
+          job_name: "build",
+          head_branch: "main",
+          head_sha: "deadbeef",
+          enqueued_at: DateTime.add(now, -minutes * 60, :second)
+        })
+    end
+  end
+
+  defp pro_account_fixture do
+    account = account_fixture()
+    Tuist.Runners.Concurrency.raise_to_plan_defaults(account, :pro)
+    pin_small_paid_limits(account.id)
+    account
+  end
+
+  # The paid plans' limits before 20261125120000, which these tests' resource
+  # figures assume: 32 vCPU / 64 GB on Linux and 16 vCPU / 48 GB on macOS.
+  defp pin_small_paid_limits(account_id) do
+    for {platform, vcpus, memory_gb} <- [{:linux, 32, 64}, {:macos, 16, 48}] do
+      ConcurrencyLimit
+      |> where([l], l.account_id == ^account_id and l.platform == ^platform)
+      |> Repo.update_all(set: [vcpus: vcpus, memory_gb: memory_gb])
     end
   end
 end

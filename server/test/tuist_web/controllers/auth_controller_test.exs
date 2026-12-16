@@ -4,12 +4,14 @@ defmodule TuistWeb.AuthControllerTest do
   use Mimic
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
   alias Tuist.Accounts
   alias Tuist.Accounts.Invitation
   alias Tuist.Accounts.Oauth2Identity
   alias Tuist.Accounts.User
+  alias Tuist.Environment
   alias Tuist.OAuth2.SSOClient
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -145,6 +147,26 @@ defmodule TuistWeb.AuthControllerTest do
       assert json_response(poll, :accepted) == %{}
     end
 
+    test "a link's tokens go only to a poll from the network that approved it", %{conn: conn} do
+      conn = log_in_user(conn, AccountsFixtures.user_fixture())
+      Accounts.create_device_code("CLI-CODE")
+      post(conn, "/auth/device_codes/CLI-CODE", %{"type" => "cli"})
+
+      # Whoever sent the link knows the code and polls from their own network.
+      refused = get(%{build_conn() | remote_ip: {203, 0, 113, 7}}, "/api/auth/device_code/CLI-CODE")
+      assert %{"message" => message} = json_response(refused, :bad_request)
+      assert message =~ "different network"
+
+      assert json_response(get(build_conn(), "/api/auth/device_code/CLI-CODE"), :ok)["access_token"]
+    end
+
+    test "the confirmation page says when link sign-in stops working", %{conn: conn} do
+      conn = conn |> log_in_user(AccountsFixtures.user_fixture()) |> get("/auth/device_codes/CLI-CODE?type=cli")
+
+      [notice] = conn |> html_response(200) |> Floki.parse_document!() |> Floki.find("#device-code-link-deprecated")
+      assert Floki.text(notice) =~ "stops working on February 22, 2027"
+    end
+
     test "the confirmation page posts the code back to approve it", %{conn: conn} do
       conn = conn |> log_in_user(AccountsFixtures.user_fixture()) |> get("/auth/device_codes/CLI-CODE?type=app")
 
@@ -162,7 +184,7 @@ defmodule TuistWeb.AuthControllerTest do
       assert conn |> post("/auth/device_codes/CLI-CODE", %{"type" => "cli"}) |> redirected_to() ==
                "/auth/device_codes/CLI-CODE/success?type=cli"
 
-      assert json_response(get(build_conn(), "/api/auth/device_code/CLI-CODE"), :ok)["token"] == user.token
+      assert json_response(get(build_conn(), "/api/auth/device_code/CLI-CODE"), :ok)["access_token"]
       assert %{"message" => _} = json_response(get(build_conn(), "/api/auth/device_code/CLI-CODE"), :bad_request)
     end
 
@@ -202,7 +224,8 @@ defmodule TuistWeb.AuthControllerTest do
   describe "standard device flow" do
     setup %{conn: conn} do
       user = AccountsFixtures.user_fixture(preload: [:account])
-      {:ok, device_code} = Accounts.create_device_authorization()
+      # Started from the address test requests come from, as a terminal beside the browser would be.
+      {:ok, device_code} = Accounts.create_device_authorization(%{ip: "127.0.0.1", user_agent: "tuist/4.0"})
       %{conn: log_in_user(conn, user), user: user, device_code: device_code}
     end
 
@@ -217,9 +240,127 @@ defmodule TuistWeb.AuthControllerTest do
       refute html =~ device_code.user_code
     end
 
-    test "typing the user code approves it once, however it is written", %{
+    test "a link with the code shows it to check, and approves nothing until confirmed", %{
+      conn: conn,
+      device_code: device_code
+    } do
+      formatted = Accounts.format_user_code(device_code.user_code)
+
+      assert {:ok, _view, html} = live(conn, "/auth/device?code=#{String.downcase(formatted)}")
+
+      document = Floki.parse_document!(html)
+      assert document |> Floki.find("#prefilled-user-code") |> Floki.text() |> String.trim() == formatted
+      assert [_] = Floki.find(document, ~s(input[type="hidden"][name="user_code"][value="#{formatted}"]))
+      assert [] = Floki.find(document, "#user-code")
+      refute Accounts.get_device_code(device_code.code).authenticated
+
+      assert conn |> post("/auth/device", %{"user_code" => formatted}) |> redirected_to() ==
+               "/auth/device/success?type=cli"
+    end
+
+    test "a link with the code shows where and when the sign-in started", %{conn: conn, device_code: device_code} do
+      {:ok, _view, html} = live(conn, "/auth/device?code=#{device_code.user_code}")
+
+      requester = html |> Floki.parse_document!() |> Floki.find("#device-code-requester") |> Floki.text()
+      assert requester =~ "127.0.0.1"
+      assert requester =~ "less than a minute ago"
+    end
+
+    test "a link someone else started from another network is never a one-click approval", %{conn: victim} do
+      # Someone starts a sign-in from their own machine and sends the link.
+      %{"device_code" => device_code, "user_code" => user_code, "verification_uri_complete" => link} =
+        %{build_conn() | remote_ip: {203, 0, 113, 7}}
+        |> post("/api/auth/device_codes")
+        |> json_response(200)
+
+      %URI{path: path, query: query} = URI.parse(link)
+      {:ok, _view, html} = live(victim, path <> "?" <> query)
+
+      document = Floki.parse_document!(html)
+      assert [] = Floki.find(document, "#prefilled-user-code")
+      assert [_] = Floki.find(document, "#user-code")
+      assert document |> Floki.find("#device-code-other-network") |> Floki.text() =~ "203.0.113.7"
+      assert [""] = document |> Floki.find(~s(input[name="user_code"])) |> Floki.attribute("value")
+      refute html =~ user_code
+      refute html =~ "The codes match"
+
+      # Submitting the page as rendered approves nothing.
+      assert victim |> post("/auth/device", %{"user_code" => ""}) |> redirected_to() == "/auth/device"
+      assert json_response(get(build_conn(), "/api/auth/device_code/#{device_code}"), :accepted) == %{}
+    end
+
+    test "a code recorded without a requester is never prefilled", %{conn: conn} do
+      {:ok, legacy} = Accounts.create_device_authorization()
+
+      {:ok, _view, html} = live(conn, "/auth/device?code=#{legacy.user_code}")
+
+      document = Floki.parse_document!(html)
+      assert [] = Floki.find(document, "#prefilled-user-code")
+      assert [_] = Floki.find(document, "#device-code-other-network")
+    end
+
+    test "approving and issuing the tokens log who started, approved and received the sign-in", %{
       conn: conn,
       user: user,
+      device_code: device_code
+    } do
+      for module <- [TuistWeb.AuthController, TuistWeb.API.AuthController] do
+        Logger.put_module_level(module, :info)
+        on_exit(fn -> Logger.delete_module_level(module) end)
+      end
+
+      log =
+        capture_log([level: :info], fn ->
+          assert %{conn | remote_ip: {198, 51, 100, 9}}
+                 |> post("/auth/device", %{"user_code" => device_code.user_code})
+                 |> redirected_to() == "/auth/device/success?type=cli"
+
+          get(%{build_conn() | remote_ip: {203, 0, 113, 7}}, "/api/auth/device_code/#{device_code.code}")
+        end)
+
+      assert log =~
+               "Device code approved: user_id=#{user.id} device_code_id=#{device_code.id} " <>
+                 ~s(requester_ip=127.0.0.1 requester_user_agent="tuist/4.0" approver_ip=198.51.100.9)
+
+      assert log =~
+               "Device code tokens issued: user_id=#{user.id} device_code_id=#{device_code.id} " <>
+                 "requester_ip=127.0.0.1 poller_ip=203.0.113.7"
+    end
+
+    test "a link with a code that isn't waiting for approval asks for the code instead", %{
+      conn: conn,
+      device_code: device_code
+    } do
+      formatted = Accounts.format_user_code(device_code.user_code)
+      {:ok, approved} = Accounts.create_device_authorization()
+      {:ok, _} = Accounts.approve_device_code_by_user_code(approved.user_code, AccountsFixtures.user_fixture())
+      device_code |> Ecto.Changeset.change(created_at: ~N[2020-01-01 00:00:00]) |> Repo.update!()
+
+      for code <- ["ABC", "BBBB-BBBB", formatted, Accounts.format_user_code(approved.user_code)] do
+        assert {:ok, _view, html} = live(conn, "/auth/device?code=#{code}")
+
+        document = Floki.parse_document!(html)
+        assert [] = Floki.find(document, "#prefilled-user-code")
+        assert [_] = Floki.find(document, "#user-code")
+      end
+    end
+
+    test "checking linked codes is limited, without spending the attempts approving needs", %{
+      conn: conn,
+      device_code: device_code
+    } do
+      # Each visit mounts twice (static and connected), and each mount checks the code.
+      for _ <- 1..15, do: live(conn, "/auth/device?code=BBBB-BBBB")
+
+      assert {:ok, _view, html} = live(conn, "/auth/device?code=#{device_code.user_code}")
+      assert [] = html |> Floki.parse_document!() |> Floki.find("#prefilled-user-code")
+
+      assert conn |> post("/auth/device", %{"user_code" => device_code.user_code}) |> redirected_to() ==
+               "/auth/device/success?type=cli"
+    end
+
+    test "typing the user code approves it once, however it is written", %{
+      conn: conn,
       device_code: device_code
     } do
       typed = device_code.user_code |> Accounts.format_user_code() |> String.downcase()
@@ -227,7 +368,7 @@ defmodule TuistWeb.AuthControllerTest do
       assert conn |> post("/auth/device", %{"user_code" => typed}) |> redirected_to() ==
                "/auth/device/success?type=cli"
 
-      assert json_response(get(build_conn(), "/api/auth/device_code/#{device_code.code}"), :ok)["token"] == user.token
+      assert json_response(get(build_conn(), "/api/auth/device_code/#{device_code.code}"), :ok)["access_token"]
       assert json_response(get(build_conn(), "/api/auth/device_code/#{device_code.code}"), :bad_request)
       assert conn |> post("/auth/device", %{"user_code" => typed}) |> redirected_to() == "/auth/device"
     end
@@ -247,6 +388,20 @@ defmodule TuistWeb.AuthControllerTest do
     test "the link-based flow cannot approve a code that has a user code", %{conn: conn, device_code: device_code} do
       assert html_response(get(conn, "/auth/device_codes/#{device_code.code}?type=cli"), 410)
       assert html_response(post(conn, "/auth/device_codes/#{device_code.code}", %{"type" => "cli"}), 410)
+      refute Accounts.get_device_code(device_code.code).authenticated
+    end
+
+    test "approving after the password changed signs the browser out instead of failing", %{
+      conn: conn,
+      device_code: device_code
+    } do
+      # A password reset that commits while this request runs refuses the stale user.
+      stub(Accounts, :approve_device_code_by_user_code, fn _, _, _ -> {:error, :credentials_revoked} end)
+
+      conn = post(conn, "/auth/device", %{"user_code" => device_code.user_code})
+
+      assert redirected_to(conn) == "/auth/device"
+      refute get_session(conn, :user_token)
       refute Accounts.get_device_code(device_code.code).authenticated
     end
 
@@ -375,6 +530,7 @@ defmodule TuistWeb.AuthControllerTest do
   describe "GET /users/auth/okta/callback" do
     test "links the Okta identity to an existing user and logs them in", %{conn: conn} do
       existing_user = AccountsFixtures.user_fixture(email: "existing-okta@authctl-example.com")
+      client_secret = UUIDv7.generate()
 
       organization =
         AccountsFixtures.organization_fixture(
@@ -385,10 +541,15 @@ defmodule TuistWeb.AuthControllerTest do
           sso_login_domain_verification_token: "verification-token",
           sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z],
           oauth2_client_id: UUIDv7.generate(),
-          oauth2_client_secret: UUIDv7.generate()
+          oauth2_client_secret: client_secret
         )
 
-      expect(SSOClient, :exchange_token, fn _token_url, "auth-code", _redirect_uri, _client_id, _client_secret ->
+      # Client-secret organizations keep authenticating with the stored secret.
+      expect(SSOClient, :exchange_token, fn _token_url,
+                                            "auth-code",
+                                            _redirect_uri,
+                                            _client_id,
+                                            {:client_secret_basic, ^client_secret} ->
         {:ok, %{"access_token" => "access-token", "token_type" => "Bearer", "scope" => "openid email profile"}}
       end)
 
@@ -412,6 +573,104 @@ defmodule TuistWeb.AuthControllerTest do
 
       assert oauth_identity.user.id == existing_user.id
       assert oauth_identity.provider_organization_id == "dev-123456"
+    end
+
+    test "exchanges the code with a client assertion for a private_key_jwt organization", %{conn: conn} do
+      private_key_pem = 2048 |> X509.PrivateKey.new_rsa() |> X509.PrivateKey.to_pem()
+      stub(Environment, :sso_client_assertion_private_keys, fn -> private_key_pem end)
+      existing_user = AccountsFixtures.user_fixture(email: "existing-okta-pkjwt@authctl-example.com")
+
+      organization =
+        AccountsFixtures.organization_fixture(
+          creator: existing_user,
+          sso_provider: :okta,
+          sso_organization_id: "dev-pkjwt",
+          sso_login_domain: "authctl-example.com",
+          sso_login_domain_verification_token: "verification-token",
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z],
+          oauth2_client_id: "pkjwt-client",
+          oauth2_client_secret: "pkjwt-old-secret"
+        )
+
+      {:ok, organization} =
+        Accounts.update_sso_configuration(organization.id, :okta, %{
+          oauth2_client_authentication_method: :private_key_jwt
+        })
+
+      expect(SSOClient, :exchange_token, fn "https://dev-pkjwt/oauth2/v1/token",
+                                            "auth-code",
+                                            _redirect_uri,
+                                            "pkjwt-client",
+                                            :private_key_jwt ->
+        {:ok, %{"access_token" => "access-token", "token_type" => "Bearer"}}
+      end)
+
+      expect(SSOClient, :fetch_userinfo, fn _user_info_url, "access-token" ->
+        {:ok, %{"sub" => "okta-pkjwt-user", "email" => existing_user.email, "name" => "Existing User"}}
+      end)
+
+      conn =
+        conn
+        |> init_test_session(%{
+          sso_organization_id: organization.id,
+          sso_state: "expected-state",
+          sso_route_provider: :okta
+        })
+        |> get("/users/auth/okta/callback?code=auth-code&state=expected-state")
+
+      assert redirected_to(conn) =~ "/#{existing_user.account.name}"
+      # The provider accepted Tuist's key, so the secret kept from before the switch is deleted.
+      {:ok, organization} = Accounts.get_organization_by_id(organization.id)
+      assert is_nil(organization.oauth2_encrypted_client_secret)
+    end
+
+    test "falls back to the kept client secret when the provider rejects Tuist's key", %{conn: conn} do
+      private_key_pem = 2048 |> X509.PrivateKey.new_rsa() |> X509.PrivateKey.to_pem()
+      stub(Environment, :sso_client_assertion_private_keys, fn -> private_key_pem end)
+      existing_user = AccountsFixtures.user_fixture(email: "existing-okta-fallback@authctl-example.com")
+
+      organization =
+        AccountsFixtures.organization_fixture(
+          creator: existing_user,
+          sso_provider: :okta,
+          sso_organization_id: "dev-fallback",
+          sso_login_domain: "authctl-example.com",
+          sso_login_domain_verification_token: "verification-token",
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z],
+          oauth2_client_id: "fallback-client",
+          oauth2_client_secret: "fallback-secret"
+        )
+
+      {:ok, organization} =
+        Accounts.update_sso_configuration(organization.id, :okta, %{
+          oauth2_client_authentication_method: :private_key_jwt
+        })
+
+      expect(SSOClient, :exchange_token, 2, fn
+        _token_url, "auth-code", _redirect_uri, "fallback-client", :private_key_jwt ->
+          {:error, {:token_exchange_failed, 401, ~s({"error":"invalid_client"})}}
+
+        _token_url, "auth-code", _redirect_uri, "fallback-client", {:client_secret_basic, "fallback-secret"} ->
+          {:ok, %{"access_token" => "access-token", "token_type" => "Bearer"}}
+      end)
+
+      expect(SSOClient, :fetch_userinfo, fn _user_info_url, "access-token" ->
+        {:ok, %{"sub" => "okta-fallback-user", "email" => existing_user.email, "name" => "Existing User"}}
+      end)
+
+      conn =
+        conn
+        |> init_test_session(%{
+          sso_organization_id: organization.id,
+          sso_state: "expected-state",
+          sso_route_provider: :okta
+        })
+        |> get("/users/auth/okta/callback?code=auth-code&state=expected-state")
+
+      assert redirected_to(conn) =~ "/#{existing_user.account.name}"
+      # The key never worked, so the secret stays.
+      {:ok, organization} = Accounts.get_organization_by_id(organization.id)
+      assert organization.oauth2_encrypted_client_secret == "fallback-secret"
     end
 
     test "raises unauthorized error when organization is not configured for SSO", %{conn: conn} do
@@ -541,6 +800,60 @@ defmodule TuistWeb.AuthControllerTest do
 
       assert oauth_identity.user.id == existing_user.id
       assert oauth_identity.provider_organization_id == "https://auth.authctl-example.com"
+    end
+
+    test "keeps SSO users signed in after the browser drops its session cookies, with or without MFA", %{conn: conn} do
+      user = AccountsFixtures.user_fixture(email: "persistent@authctl-example.com")
+
+      organization =
+        AccountsFixtures.organization_fixture(
+          creator: user,
+          sso_provider: :oauth2,
+          sso_organization_id: "https://auth.authctl-example.com",
+          sso_login_domain: "authctl-example.com",
+          sso_login_domain_verification_token: "verification-token",
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z],
+          oauth2_client_id: UUIDv7.generate(),
+          oauth2_client_secret: UUIDv7.generate(),
+          oauth2_authorize_url: "https://auth.authctl-example.com/oauth2/authorize",
+          oauth2_token_url: "https://auth.authctl-example.com/oauth2/token",
+          oauth2_user_info_url: "https://auth.authctl-example.com/oauth2/userinfo"
+        )
+
+      stub(SSOClient, :exchange_token, fn _token_url, "auth-code", _redirect_uri, _client_id, _client_secret ->
+        {:ok, %{"access_token" => "access-token", "token_type" => "Bearer", "scope" => "openid email profile"}}
+      end)
+
+      stub(SSOClient, :fetch_userinfo, fn _user_info_url, "access-token" ->
+        {:ok, %{"sub" => "persistent-sso-user", "email" => user.email, "name" => "Persistent User"}}
+      end)
+
+      callback = fn ->
+        conn
+        |> recycle()
+        |> init_test_session(%{
+          sso_organization_id: organization.id,
+          sso_state: "expected-state",
+          sso_route_provider: :oauth2
+        })
+        |> get("/users/auth/oauth2/callback?code=auth-code&state=expected-state")
+      end
+
+      signed_in = callback.()
+      assert signed_in.resp_cookies["_tuist_key_auth"].max_age > 0
+      assert signed_in |> restart_browser() |> get(redirected_to(signed_in)) |> html_response(200)
+
+      # The SSO user's choice to stay signed in must survive the MFA challenge.
+      session = Accounts.get_user_session(get_session(signed_in, :user_token))
+      {:ok, factor} = Accounts.UserMFA.begin_enrollment(user, session)
+      code = NimbleTOTP.verification_code(factor.secret, time: Tuist.Time.utc_now())
+      {:ok, %{recovery_codes: [recovery | _]}} = Accounts.UserMFA.confirm_enrollment(user, session, code)
+
+      pending = callback.()
+      assert redirected_to(pending) == ~p"/users/mfa"
+      verified = pending |> recycle() |> post(~p"/users/mfa", %{"mfa_code" => recovery})
+      assert verified.resp_cookies["_tuist_key_auth"].max_age > 0
+      assert verified |> restart_browser() |> get(redirected_to(verified)) |> html_response(200)
     end
 
     test "raises unauthorized error when the callback state does not match", %{conn: conn} do
@@ -1404,6 +1717,176 @@ defmodule TuistWeb.AuthControllerTest do
     end
   end
 
+  describe "a released SSO issuer" do
+    @tag :sso_boundary
+    test "does not sign another organization in as the users linked through it" do
+      released = "https://idp.authctl-previous.example"
+      victim = AccountsFixtures.user_fixture(email: "employee@authctl-previous.example")
+      previous = custom_provider_organization(creator: victim, sso_organization_id: released)
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(victim, %{
+          provider: :oauth2,
+          id_in_provider: "employee-42",
+          provider_organization_id: released,
+          organization_id: previous.id
+        })
+
+      stub_sso_userinfo("employee-42", victim.email)
+      assert get_session(sso_callback(build_conn(), previous), :user_token)
+
+      {:ok, _} =
+        Accounts.update_organization(previous, %{
+          sso_organization_id: "https://idp.authctl-next.example",
+          oauth2_authorize_url: "https://idp.authctl-next.example/authorize",
+          oauth2_token_url: "https://idp.authctl-next.example/token",
+          oauth2_user_info_url: "https://idp.authctl-next.example/userinfo"
+        })
+
+      attacker = AccountsFixtures.user_fixture(email: "mallory@authctl-attacker.example")
+      claimant = custom_provider_organization(creator: attacker, sso_organization_id: "https://authctl-attacker.example")
+
+      {:ok, claimant} =
+        Accounts.update_sso_configuration(claimant.id, :oauth2, %{
+          sso_organization_id: released,
+          oauth2_authorize_url: "https://authctl-attacker.example/authorize",
+          oauth2_token_url: "https://authctl-attacker.example/token",
+          oauth2_user_info_url: "https://authctl-attacker.example/userinfo"
+        })
+
+      assert claimant.sso_organization_id == released
+
+      # Membership lets a linked identity keep signing in, but it never let the
+      # claimant's provider link the account: that takes a trusted domain or the
+      # signed-in user's confirmation, so the member is asked to sign in first.
+      Accounts.add_user_to_organization(victim, claimant, role: :viewer)
+
+      stub_sso_userinfo("employee-42", victim.email)
+      conn = sso_callback(build_conn(), claimant)
+      refute get_session(conn, :user_token)
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "employee-42", released)
+    end
+
+    @tag :sso_boundary
+    test "does not sign another organization in through a link that finished after it claimed the issuer" do
+      released = "https://idp.authctl-straddle.example"
+      victim = AccountsFixtures.user_fixture(email: "employee@authctl-straddle.example")
+
+      previous =
+        custom_provider_organization(
+          creator: victim,
+          sso_organization_id: released,
+          sso_login_domain: "authctl-straddle.example",
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z]
+        )
+
+      attacker = AccountsFixtures.user_fixture(email: "mallory@authctl-raider.example")
+      claimant = custom_provider_organization(creator: attacker, sso_organization_id: "https://authctl-raider.example")
+      Accounts.add_user_to_organization(victim, claimant, role: :viewer)
+
+      expect(SSOClient, :exchange_token, fn _token_url, "auth-code", _redirect_uri, _client_id, _client_secret ->
+        {:ok, %{"access_token" => "access-token", "token_type" => "Bearer", "scope" => "openid email profile"}}
+      end)
+
+      # While the previous organization's provider answers, the organization
+      # moves to another issuer and the claimant takes the released one.
+      expect(SSOClient, :fetch_userinfo, fn _user_info_url, "access-token" ->
+        {:ok, _} =
+          Accounts.update_organization(previous, %{
+            sso_organization_id: "https://idp.authctl-straddle-next.example",
+            oauth2_authorize_url: "https://idp.authctl-straddle-next.example/authorize",
+            oauth2_token_url: "https://idp.authctl-straddle-next.example/token",
+            oauth2_user_info_url: "https://idp.authctl-straddle-next.example/userinfo"
+          })
+
+        {:ok, _} =
+          Accounts.update_sso_configuration(claimant.id, :oauth2, %{
+            sso_organization_id: released,
+            oauth2_authorize_url: "https://authctl-raider.example/authorize",
+            oauth2_token_url: "https://authctl-raider.example/token",
+            oauth2_user_info_url: "https://authctl-raider.example/userinfo"
+          })
+
+        {:ok, %{"sub" => "employee-7", "email" => victim.email, "name" => "Person"}}
+      end)
+
+      # The previous organization released the issuer before the link was
+      # written, so the sign-in that straddled the release is refused.
+      assert_error_sent 401, fn -> sso_callback(build_conn(), previous) end
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "employee-7", released)
+
+      stub_sso_userinfo("employee-7", victim.email)
+      conn = sso_callback(build_conn(), claimant)
+      refute get_session(conn, :user_token)
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "employee-7", released)
+    end
+
+    test "keeps the identities the claiming organization could link by email" do
+      released = "https://idp.authctl-shared.example"
+      creator = AccountsFixtures.user_fixture(email: "creator@authctl-claimant.example")
+
+      claimant =
+        custom_provider_organization(
+          creator: creator,
+          sso_organization_id: "https://authctl-claimant.example",
+          sso_login_domain: "authctl-claimant.example",
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z]
+        )
+
+      [on_domain, off_domain] =
+        for {email, sub} <- [{"on@authctl-claimant.example", "on-sub"}, {"off@authctl-elsewhere.example", "off-sub"}] do
+          user = AccountsFixtures.user_fixture(email: email)
+
+          # Linked through an organization that has since released the issuer.
+          AccountsFixtures.oauth2_identity_fixture(
+            user: user,
+            provider: :oauth2,
+            id_in_provider: sub,
+            provider_organization_id: released
+          )
+
+          user
+        end
+
+      {:ok, _} =
+        Accounts.update_sso_configuration(claimant.id, :oauth2, %{
+          sso_organization_id: released,
+          oauth2_authorize_url: "https://authctl-claimant.example/authorize",
+          oauth2_token_url: "https://authctl-claimant.example/token",
+          oauth2_user_info_url: "https://authctl-claimant.example/userinfo"
+        })
+
+      assert {:ok, %{user_id: on_domain_id}} = Accounts.get_oauth2_identity(:oauth2, "on-sub", released)
+      assert on_domain_id == on_domain.id
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "off-sub", released)
+      assert Accounts.get_user_by_id(off_domain.id)
+    end
+
+    test "keeps linked identities while the organization keeps its issuer" do
+      issuer = "https://idp.authctl-steady.example"
+      member = AccountsFixtures.user_fixture(email: "member@authctl-steady.example")
+      organization = custom_provider_organization(creator: member, sso_organization_id: issuer)
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(member, %{
+          provider: :oauth2,
+          id_in_provider: "steady-member",
+          provider_organization_id: issuer,
+          organization_id: organization.id
+        })
+
+      {:ok, organization} =
+        Accounts.update_organization(organization, %{sso_organization_id: issuer, sso_default_role: "viewer"})
+
+      {:ok, organization} =
+        Accounts.update_sso_configuration(organization.id, :oauth2, %{oauth2_client_id: "rotated-client"})
+
+      stub_sso_userinfo("steady-member", member.email)
+      conn = sso_callback(build_conn(), organization)
+      assert Accounts.get_user_by_session_token(get_session(conn, :user_token)).id == member.id
+    end
+  end
+
   describe "linking an existing account through a custom provider" do
     test "keeps linked members signing in after compatibility mode is retired", %{conn: conn} do
       member = AccountsFixtures.user_fixture(email: "linked@authctl-customer.example")
@@ -1420,7 +1903,8 @@ defmodule TuistWeb.AuthControllerTest do
       Accounts.link_oauth_identity_to_user(member, %{
         provider: :oauth2,
         id_in_provider: "linked-member",
-        provider_organization_id: organization.sso_organization_id
+        provider_organization_id: organization.sso_organization_id,
+        organization_id: organization.id
       })
 
       stub_sso_userinfo("linked-member", member.email)
@@ -1486,6 +1970,71 @@ defmodule TuistWeb.AuthControllerTest do
                Accounts.get_oauth2_identity(:oauth2, "provisioned-identity", "https://login.authctl-vendor.example")
 
       assert identity.user_id == provisioned.id
+    end
+
+    test "does not link an account the organization's SCIM created once its owner claimed it", %{conn: conn} do
+      admin = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+      organization = custom_provider_organization(creator: admin)
+      {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: "claimed@authctl-elsewhere.example"})
+      {:ok, _} = Tuist.SCIM.deactivate_user(organization, provisioned.id)
+
+      # The address's owner signs in with Google and runs an organization of their own.
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(provisioned, %{provider: :google, id_in_provider: "owner-google"})
+
+      AccountsFixtures.organization_fixture(creator: provisioned)
+      stub_sso_userinfo("claimed-identity", provisioned.email)
+
+      assert_raise UnauthorizedError, fn -> sso_callback(conn, organization) end
+
+      assert {:error, :not_found} =
+               Accounts.get_oauth2_identity(:oauth2, "claimed-identity", "https://login.authctl-vendor.example")
+    end
+
+    test "stops signing in through an identity linked before the address's owner claimed the account", %{
+      conn: conn
+    } do
+      it_lead = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+      organization = custom_provider_organization(creator: it_lead)
+      {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: "prelinked@authctl-elsewhere.example"})
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(provisioned, %{
+          provider: :oauth2,
+          id_in_provider: "prelinked-identity",
+          provider_organization_id: organization.sso_organization_id,
+          organization_id: organization.id
+        })
+
+      {:ok, _} = Tuist.SCIM.deactivate_user(organization, provisioned.id)
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(provisioned, %{provider: :google, id_in_provider: "prelinked-google"})
+
+      stub_sso_userinfo("prelinked-identity", provisioned.email)
+
+      assert_raise UnauthorizedError, fn -> sso_callback(conn, organization) end
+    end
+
+    test "keeps signing in a deprovisioned account its SCIM created and nobody claimed", %{conn: conn} do
+      it_lead = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+      organization = custom_provider_organization(creator: it_lead)
+      {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: "unclaimed@authctl-elsewhere.example"})
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(provisioned, %{
+          provider: :oauth2,
+          id_in_provider: "unclaimed-identity",
+          provider_organization_id: organization.sso_organization_id,
+          organization_id: organization.id
+        })
+
+      {:ok, _} = Tuist.SCIM.deactivate_user(organization, provisioned.id)
+      stub_sso_userinfo("unclaimed-identity", provisioned.email)
+
+      conn = sso_callback(conn, organization)
+
+      assert get_session(conn, :user_token)
     end
 
     test "does not link an account another organization's SCIM provisioning created", %{conn: conn} do
@@ -1623,7 +2172,7 @@ defmodule TuistWeb.AuthControllerTest do
           sso_organization_id: "https://other.authctl-example.com"
         )
 
-      stub(Tuist.Environment, :sso_require_login_domain_verification?, fn -> false end)
+      stub(Environment, :sso_require_login_domain_verification?, fn -> false end)
       %{organization: organization, other: other}
     end
 
@@ -1666,7 +2215,7 @@ defmodule TuistWeb.AuthControllerTest do
     test "never instance-trusts the operator email domain", %{conn: conn} do
       organization =
         custom_provider_organization(
-          sso_login_domain: Tuist.Environment.operator_email_domain(),
+          sso_login_domain: Environment.operator_email_domain(),
           sso_organization_id: "https://idp.authctl-tenant.example"
         )
 
@@ -1737,6 +2286,14 @@ defmodule TuistWeb.AuthControllerTest do
     end)
   end
 
+  # Mobile Safari discards cookies without an expiry whenever iOS ends the
+  # process. Replays only the cookies a browser keeps across restarts.
+  defp restart_browser(conn) do
+    conn.resp_cookies
+    |> Enum.filter(fn {_name, cookie} -> is_integer(cookie[:max_age]) and cookie.max_age > 0 end)
+    |> Enum.reduce(build_conn(), fn {name, cookie}, conn -> put_req_cookie(conn, name, cookie.value) end)
+  end
+
   defp github_auth(uid, email) do
     %Ueberauth.Auth{provider: :github, uid: uid, info: %Info{email: email}, extra: %{raw_info: %{user: %{}}}}
   end
@@ -1761,7 +2318,7 @@ defmodule TuistWeb.AuthControllerTest do
     end
 
     test "a Google callback returns to its own tab after another preview rewrites the session", %{conn: conn} do
-      stub(Tuist.Environment, :google_oauth_configured?, fn -> true end)
+      stub(Environment, :google_oauth_configured?, fn -> true end)
       user = AccountsFixtures.user_fixture(email: "tabs@authctl-example.com")
       AccountsFixtures.oauth2_identity_fixture(user: user, provider: :google, id_in_provider: "google-tabs")
       project = ProjectsFixtures.project_fixture(account: user.account)
@@ -1802,7 +2359,7 @@ defmodule TuistWeb.AuthControllerTest do
 
     @tag :session_compatibility
     test "a pre-upgrade Google callback retains its signed-session destination", %{conn: conn} do
-      stub(Tuist.Environment, :google_oauth_configured?, fn -> true end)
+      stub(Environment, :google_oauth_configured?, fn -> true end)
       user = AccountsFixtures.user_fixture()
       AccountsFixtures.oauth2_identity_fixture(user: user, provider: :google, id_in_provider: "legacy-in-flight")
       path = ~p"/#{user.account.name}/settings"
@@ -1941,7 +2498,7 @@ defmodule TuistWeb.AuthControllerTest do
     end
 
     test "links OAuth identity to existing user with same email and logs them in", %{conn: conn} do
-      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
+      stub(Environment, :skip_email_confirmation?, fn -> false end)
       # Given: A user already exists with a specific email
       existing_user = AccountsFixtures.user_fixture(email: "existing@authctl-example.com")
 
@@ -1978,7 +2535,7 @@ defmodule TuistWeb.AuthControllerTest do
     test "a provider sign-in claims an unconfirmed account and voids the password it was registered with", %{
       conn: conn
     } do
-      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
+      stub(Environment, :skip_email_confirmation?, fn -> false end)
       attacker_password = "attacker password!"
       {:ok, victim} = Accounts.create_user("victim@authctl-example.com", password: attacker_password, confirmed_at: nil)
 
@@ -2000,7 +2557,7 @@ defmodule TuistWeb.AuthControllerTest do
     end
 
     test "does not link an email-matched account while email confirmation is skipped", %{conn: conn} do
-      stub(Tuist.Environment, :skip_email_confirmation?, fn -> true end)
+      stub(Environment, :skip_email_confirmation?, fn -> true end)
       attacker_password = "attacker password!"
       # Without email confirmation the account is confirmed at registration.
       {:ok, attacker_account} = Accounts.create_user("victim@authctl-example.com", password: attacker_password)
@@ -2022,7 +2579,7 @@ defmodule TuistWeb.AuthControllerTest do
     test "links another provider while email confirmation is skipped once a provider proved the email", %{
       conn: conn
     } do
-      stub(Tuist.Environment, :skip_email_confirmation?, fn -> true end)
+      stub(Environment, :skip_email_confirmation?, fn -> true end)
 
       user =
         Accounts.find_or_create_user_from_oauth2(%{
@@ -2089,10 +2646,10 @@ defmodule TuistWeb.AuthControllerTest do
       # The account may predate mail being configured, when sign-ups were
       # confirmed automatically, so its password may belong to whoever
       # registered the owner's address first.
-      stub(Tuist.Environment, :tuist_hosted?, fn -> false end)
-      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
-      stub(Tuist.Environment, :operator_email_domain_configured?, fn -> true end)
-      stub(Tuist.Environment, :operator_email_domain, fn -> "authctl-example.com" end)
+      stub(Environment, :tuist_hosted?, fn -> false end)
+      stub(Environment, :skip_email_confirmation?, fn -> false end)
+      stub(Environment, :operator_email_domain_configured?, fn -> true end)
+      stub(Environment, :operator_email_domain, fn -> "authctl-example.com" end)
       password = "StrongP@ssword!2037"
       squatted = AccountsFixtures.user_fixture(email: "auto-confirmed@authctl-example.com", password: password)
       assert squatted.confirmed_at
@@ -2156,8 +2713,40 @@ defmodule TuistWeb.AuthControllerTest do
       assert get_session(conn, :pending_oauth_signup)
     end
 
+    test "carries the sign-up page's campaign across the provider round trip without the session", %{conn: conn} do
+      # Its own address, so other tests' campaign links do not spend its
+      # attribution budget.
+      conn =
+        get(
+          %{conn | remote_ip: {10, 78, 0, 1}},
+          ~p"/users/auth/google?utm_source=ChatGPT.com&utm_campaign=hub&utm_content=ad-7"
+        )
+
+      %{"state" => state} = conn |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+
+      auth = %Ueberauth.Auth{
+        provider: :google,
+        uid: "google-campaign-uid",
+        info: %Info{email: "campaign-oauth@authctl-example.com"},
+        extra: %{raw_info: %{user: %{"hd" => nil, "email_verified" => true}}}
+      }
+
+      conn =
+        build_conn()
+        |> init_test_session(%{})
+        |> Map.put(:params, %{"state" => state})
+        |> assign(:ueberauth_auth, auth)
+        |> TuistWeb.AuthController.callback(%{"state" => state})
+
+      assert redirected_to(conn) == "/users/choose-username"
+      refute Enum.any?(Map.keys(get_session(conn)), &String.contains?(&1, "attribution"))
+
+      assert %{source: "chatgpt.com", campaign: "hub", content: "ad-7"} =
+               Tuist.Marketing.Attribution.held(["oauth_signup", "google", "google-campaign-uid"])
+    end
+
     test "rejects the GitHub callback when GitHub auth is disabled", %{conn: conn} do
-      stub(Tuist.Environment, :github_auth_enabled?, fn -> false end)
+      stub(Environment, :github_auth_enabled?, fn -> false end)
 
       auth = %Ueberauth.Auth{
         provider: :github,
@@ -2174,7 +2763,7 @@ defmodule TuistWeb.AuthControllerTest do
     end
 
     test "rejects the Google callback when Google auth is disabled", %{conn: conn} do
-      stub(Tuist.Environment, :google_auth_enabled?, fn -> false end)
+      stub(Environment, :google_auth_enabled?, fn -> false end)
 
       auth = %Ueberauth.Auth{
         provider: :google,
@@ -2191,7 +2780,7 @@ defmodule TuistWeb.AuthControllerTest do
     end
 
     test "rejects the Apple callback when Apple auth is disabled", %{conn: conn} do
-      stub(Tuist.Environment, :apple_auth_enabled?, fn -> false end)
+      stub(Environment, :apple_auth_enabled?, fn -> false end)
 
       auth = %Ueberauth.Auth{
         provider: :apple,

@@ -3,7 +3,11 @@ defmodule TuistWeb.API.RunnersController do
   use TuistWeb, :controller
 
   alias OpenApiSpex.Schema
-  alias Tuist.FeatureFlags
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Authorization
+  alias Tuist.Environment
+  alias Tuist.Projects
+  alias Tuist.Projects.Project
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.JobLogs
   alias Tuist.Runners.JobMetrics
@@ -11,10 +15,13 @@ defmodule TuistWeb.API.RunnersController do
   alias Tuist.Runners.JobSteps
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.Secrets
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.PaginationMetadata
+  alias TuistWeb.Authentication
 
   plug(TuistWeb.Plugs.LoaderPlug)
 
@@ -25,20 +32,38 @@ defmodule TuistWeb.API.RunnersController do
 
   plug AuthorizationPlug,
        {:account, :runners, :update}
-       when action in [:create_profile, :update_profile, :delete_profile, :create_job, :cancel_job]
+       when action in [
+              :create_profile,
+              :update_profile,
+              :delete_profile,
+              :create_job,
+              :put_secret,
+              :delete_secret
+            ]
+
+  plug AuthorizationPlug,
+       {:account, :runners, :remote_build_write}
+       when action in [:create_remote_build, :create_remote_build_source]
+
+  plug :authorize_cancel when action in [:cancel_job]
 
   plug AuthorizationPlug,
        {:account, :runners}
        when action in [
               :index_jobs,
+              :show_remote_build,
               :show_job,
               :index_job_steps,
               :index_job_metrics,
               :index_job_logs,
               :index_workflows,
               :index_profiles,
+              :index_secrets,
               :catalog
             ]
+
+  plug :authorize_remote_build_read
+       when action in [:show_remote_build, :show_job, :index_job_steps, :index_job_metrics, :index_job_logs]
 
   tags ["Runners"]
 
@@ -167,7 +192,15 @@ defmodule TuistWeb.API.RunnersController do
       os_version: %Schema{
         type: :string,
         nullable: true,
-        description: "The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS."
+        description:
+          "The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26."
+      },
+      account_image_id: %Schema{
+        type: :string,
+        format: :uuid,
+        nullable: true,
+        description:
+          "The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image."
       },
       protected: %Schema{type: :boolean},
       runs_on_label: %Schema{
@@ -301,6 +334,7 @@ defmodule TuistWeb.API.RunnersController do
     :memory_gb,
     :xcode_version,
     :os_version,
+    :account_image_id,
     :cache_writer_all_branches,
     :cache_writer_default_branch,
     :cache_writer_branches
@@ -316,7 +350,14 @@ defmodule TuistWeb.API.RunnersController do
     os_version: %Schema{
       type: :string,
       description:
-        "An available Ubuntu release for Linux profiles, for example ubuntu-24.04. Defaults to the catalog default."
+        "An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default."
+    },
+    account_image_id: %Schema{
+      type: :string,
+      format: :uuid,
+      nullable: true,
+      description:
+        "A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold."
     },
     cache_writer_all_branches: %Schema{
       type: :boolean,
@@ -375,6 +416,21 @@ defmodule TuistWeb.API.RunnersController do
             default: %Schema{type: :boolean}
           },
           required: [:os_version, :label, :default]
+        }
+      },
+      macos_os_versions: %Schema{
+        type: :array,
+        description: "The macOS releases macOS profiles can run on, each with the Xcode versions built for it.",
+        items: %Schema{
+          title: "RunnerMacOSVersion",
+          type: :object,
+          properties: %{
+            os_version: %Schema{type: :string},
+            label: %Schema{type: :string},
+            default: %Schema{type: :boolean},
+            xcode_versions: %Schema{type: :array, items: %Schema{type: :string}}
+          },
+          required: [:os_version, :label, :default, :xcode_versions]
         }
       }
     },
@@ -464,7 +520,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def index_jobs(%{assigns: %{selected_account: account}} = conn, params) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       {page, page_size} = page_params(params)
       options = job_options(params) ++ [limit: page_size, offset: (page - 1) * page_size]
       total_count = Jobs.count_for_account(account.id, job_options(params))
@@ -501,7 +557,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def show_job(%{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn, _params) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       case Jobs.get_for_account(account.id, workflow_job_id) do
         {:ok, job} ->
           json(conn, Map.put(serialize_job(job), :out_of_memory, JobMetrics.out_of_memory_report(job.workflow_job_id)))
@@ -612,7 +668,7 @@ defmodule TuistWeb.API.RunnersController do
         :idempotency_key
       ])
 
-    with true <- FeatureFlags.runners_enabled?(account),
+    with true <- Environment.runners_available?(),
          {:ok, job, outcome} <- APIJobs.create_job(account, attrs),
          {:ok, runner_job} <- Jobs.get_for_account(account.id, job.workflow_job_id) do
       conn
@@ -639,6 +695,309 @@ defmodule TuistWeb.API.RunnersController do
     end
   end
 
+  operation(:create_remote_build,
+    summary: "Build or test a project on a runner.",
+    description: """
+    Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
+
+    The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+
+    With `action` `gradle`, what `tuist gradle --remote` submits, it runs the Gradle wrapper in `directory` with `arguments` instead, on the account's Linux profile the `[remote.linux]` table names, or the first by name that runs Tuist's image, which carries the Android SDK. The job attaches the repository's `tuist-gradle` CI cache volume read-only, installs a Temurin JDK (`[remote.linux] java`, 17 by default) unless the image has one, runs the `[remote.linux] prepare` script (`[sandbox.linux] boot` by default), and shares the one signed APK the build wrote as a Preview with the Tuist release that queued it.
+    """,
+    operation_id: "createRemoteBuild",
+    parameters: @account_parameters,
+    request_body:
+      {"Remote build", "application/json",
+       %Schema{
+         title: "CreateRemoteBuild",
+         type: :object,
+         properties: %{
+           project: %Schema{type: :string, description: "The project's handle in the account."},
+           action: %Schema{
+             type: :string,
+             enum: ["build", "test", "gradle"],
+             description: "An xcodebuild action, or `gradle` for a Gradle build."
+           },
+           scheme: %Schema{
+             type: :string,
+             description: "The scheme to build or test. Required unless `action` is `gradle`."
+           },
+           arguments: %Schema{
+             type: :array,
+             items: %Schema{type: :string},
+             minItems: 1,
+             maxItems: 100,
+             description:
+               "Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`."
+           },
+           directory: %Schema{
+             type: :string,
+             description:
+               "Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root."
+           },
+           commit_sha: %Schema{type: :string, description: "The full commit SHA to build."},
+           ref: %Schema{type: :string, description: "The ref the commit belongs to, such as refs/heads/main."},
+           configuration: %Schema{type: :string, description: "Defaults to Debug."},
+           destination: %Schema{
+             type: :string,
+             description:
+               "An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone."
+           },
+           workspace: %Schema{type: :string, description: "The .xcworkspace to build, relative to the repository root."},
+           project_path: %Schema{type: :string, description: "The .xcodeproj to build, relative to the repository root."},
+           only_testing: %Schema{
+             type: :array,
+             items: %Schema{type: :string},
+             maxItems: 100,
+             description: "Test identifiers passed to -only-testing. Tests only."
+           },
+           source_id: %Schema{
+             type: :string,
+             format: :uuid,
+             description:
+               "The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies."
+           },
+           source_bundle: %Schema{
+             type: :boolean,
+             description:
+               "True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository."
+           },
+           config: %Schema{
+             type: :string,
+             maxLength: 65_536,
+             description:
+               "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent."
+           },
+           preview: %Schema{
+             type: :boolean,
+             description: "Builds only. False skips sharing the app or APK as a Preview. Defaults to true."
+           },
+           idempotency_key: %Schema{type: :string, maxLength: 255}
+         },
+         required: [:project, :action, :commit_sha]
+       }},
+    responses: %{
+      created: {"Created runner job", "application/json", @runner_job_schema},
+      ok: {"The job created earlier with the same idempotency key", "application/json", @runner_job_schema},
+      bad_request: {"Missing or malformed fields", "application/json", Error},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Runners are not enabled, or no such project", "application/json", Error},
+      payment_required: {"The account's runner allowance is exhausted", "application/json", Error},
+      unprocessable_entity:
+        {"The project has no connected GitHub repository or the account no matching runner profile, or a field is invalid",
+         "application/json", Error},
+      service_unavailable: {"The repository's tuist.toml could not be read", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def create_remote_build(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
+    attrs =
+      Map.take(body, [
+        :action,
+        :scheme,
+        :commit_sha,
+        :ref,
+        :configuration,
+        :destination,
+        :workspace,
+        :project_path,
+        :only_testing,
+        :source_id,
+        :source_bundle,
+        :config,
+        :preview,
+        :idempotency_key,
+        :arguments,
+        :directory
+      ])
+
+    subject = Authentication.authenticated_subject(conn)
+
+    attrs =
+      Map.merge(attrs, %{
+        # The release whose CLI shares a Gradle build's APK.
+        cli_version: TuistWeb.Headers.get_cli_version_string(conn),
+        created_by_user_id:
+          case Authentication.attributed_user(conn) do
+            %{id: id} -> id
+            nil -> nil
+          end,
+        created_by_token_id:
+          case subject do
+            %AuthenticatedAccount{token_id: id} -> id
+            _subject -> nil
+          end
+      })
+
+    with true <- Environment.runners_available?(),
+         %Project{} = project <- Projects.get_project_by_account_and_project_handles(account.name, body.project),
+         :ok <- Authorization.authorize(:project_remote_build, subject, project),
+         {:ok, job, outcome} <- RemoteBuilds.create(project, attrs),
+         {:ok, runner_job} <- Jobs.get_for_account(account.id, job.workflow_job_id) do
+      conn
+      |> put_status(if(outcome == :created, do: :created, else: :ok))
+      |> json(serialize_job(runner_job))
+    else
+      false ->
+        runners_unavailable(conn)
+
+      nil ->
+        conn |> put_status(:not_found) |> json(%{message: "The account has no project #{body.project}."})
+
+      {:error, :forbidden} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "The authenticated subject can't build the project #{body.project} remotely."})
+
+      {:error, reason}
+      when reason in [
+             :repository_not_connected,
+             :no_macos_profile,
+             :no_linux_profile,
+             :invalid_repository_config,
+             :repository_config_unavailable,
+             :allowance_exhausted,
+             :unknown_profile
+           ] or (is_tuple(reason) and elem(reason, 0) == :invalid) ->
+        conn |> put_status(remote_build_error_status(reason)) |> json(%{message: RemoteBuilds.error_message(reason)})
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn |> put_status(:unprocessable_entity) |> json(%{message: changeset_message(changeset)})
+
+      {:error, :not_found} ->
+        conn |> put_status(:not_found) |> json(%{message: "Runner job not found."})
+    end
+  end
+
+  operation(:create_remote_build_source,
+    summary: "Reserve the upload of a remote build's source.",
+    description:
+      "Returns a `source_id` to pass to `createRemoteBuild` and two URLs that each take one `PUT` for ten minutes: `upload_url` the working-tree patch, a binary `git diff` against the build's commit, and `bundle_upload_url` a Git bundle of the commit.",
+    operation_id: "createRemoteBuildSource",
+    parameters: @account_parameters,
+    responses: %{
+      created:
+        {"Reserved upload", "application/json",
+         %Schema{
+           title: "RemoteBuildSource",
+           type: :object,
+           properties: %{
+             source_id: %Schema{type: :string, format: :uuid},
+             upload_url: %Schema{type: :string},
+             bundle_upload_url: %Schema{type: :string}
+           },
+           required: [:source_id, :upload_url, :bundle_upload_url]
+         }},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Runners are not enabled", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def create_remote_build_source(%{assigns: %{selected_account: account}} = conn, _params) do
+    if Environment.runners_available?() do
+      {:ok, source} = RemoteBuilds.create_source(account)
+      conn |> put_status(:created) |> json(source)
+    else
+      runners_unavailable(conn)
+    end
+  end
+
+  operation(:show_remote_build,
+    summary: "Get a remote build.",
+    description:
+      "The remote build's runner job, and the Preview its app was shared as once the job uploaded it (`preview_id` and `preview_url`, null until then and for tests or builds of other products).",
+    operation_id: "getRemoteBuild",
+    parameters:
+      @account_parameters ++
+        [workflow_job_id: [in: :path, type: :integer, required: true, description: "The remote build's job ID."]],
+    responses: %{
+      ok:
+        {"Remote build", "application/json",
+         %Schema{
+           title: "RemoteBuild",
+           type: :object,
+           properties: %{
+             job: @runner_job_schema,
+             project: %Schema{type: :string, description: "The project's full handle."},
+             action: %Schema{type: :string, enum: ["build", "test", "gradle"]},
+             scheme: %Schema{type: :string, description: "The scheme, or a Gradle build's arguments."},
+             preview_id: %Schema{type: :string, nullable: true},
+             preview_url: %Schema{type: :string, nullable: true},
+             job_url: %Schema{type: :string, description: "The job's dashboard page."}
+           },
+           required: [:job, :project, :action, :scheme, :job_url]
+         }},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"No such remote build", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def show_remote_build(
+        %{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn,
+        _params
+      ) do
+    with true <- Environment.runners_available?(),
+         %{} = remote_build <- RemoteBuilds.get(account.id, workflow_job_id),
+         {:ok, job} <- Jobs.get_for_account(account.id, workflow_job_id) do
+      json(conn, serialize_remote_build(account, Tuist.Repo.preload(remote_build, :project), job))
+    else
+      false -> runners_unavailable(conn)
+      _ -> conn |> put_status(:not_found) |> json(%{message: "Remote build not found."})
+    end
+  end
+
+  defp remote_build_error_status(:repository_config_unavailable), do: :service_unavailable
+  defp remote_build_error_status(:allowance_exhausted), do: :payment_required
+  defp remote_build_error_status(_reason), do: :unprocessable_entity
+
+  # Cancelling any API job takes runner administration; a remote build can also
+  # be cancelled by whoever may start one, such as an agent with
+  # account:remote_builds:write.
+  defp authorize_cancel(
+         %{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn,
+         _opts
+       ) do
+    subject = Authentication.authenticated_subject(conn)
+
+    if not is_nil(RemoteBuilds.get(account.id, workflow_job_id)) and
+         AuthorizationPlug.authorize(subject, :remote_build_write, account, :runners) do
+      conn
+    else
+      AuthorizationPlug.call(conn, {:account, :runners, :update})
+    end
+  end
+
+  # Others get the 404 a missing job gets.
+  defp authorize_remote_build_read(
+         %{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn,
+         _opts
+       ) do
+    if RemoteBuilds.job_readable?(Authentication.authenticated_subject(conn), account, workflow_job_id) do
+      conn
+    else
+      conn |> put_status(:not_found) |> json(%{message: "Runner job not found."}) |> halt()
+    end
+  end
+
+  defp serialize_remote_build(account, remote_build, job) do
+    project = remote_build.project
+    base = Environment.app_url()
+
+    %{
+      job: serialize_job(job),
+      project: "#{account.name}/#{project.name}",
+      action: remote_build.action,
+      scheme: remote_build.scheme,
+      preview_id: remote_build.preview_id,
+      preview_url:
+        remote_build.preview_id && "#{base}/#{account.name}/#{project.name}/previews/#{remote_build.preview_id}",
+      job_url: "#{base}/#{account.name}/runners/runs/#{job.workflow_run_id}/jobs/#{job.workflow_job_id}"
+    }
+  end
+
   operation(:cancel_job,
     summary: "Cancel a runner job created through the API.",
     description:
@@ -656,7 +1015,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def cancel_job(%{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn, _params) do
-    with true <- FeatureFlags.runners_enabled?(account),
+    with true <- Environment.runners_available?(),
          {:ok, _outcome} <- APIJobs.cancel_job(account.id, workflow_job_id),
          {:ok, runner_job} <- Jobs.get_for_account(account.id, workflow_job_id) do
       json(conn, serialize_job(runner_job))
@@ -755,7 +1114,13 @@ defmodule TuistWeb.API.RunnersController do
     with_runner_job(conn, account, workflow_job_id, fn job ->
       limit = params |> Map.get(:limit, 200) |> max(1) |> min(500)
       offset = params |> Map.get(:offset, 0) |> max(0)
-      json(conn, %{lines: JobLogs.list_for_job(job.workflow_job_id, limit: limit, offset: offset)})
+
+      lines =
+        job.workflow_job_id
+        |> JobLogs.list_for_job(limit: limit, offset: offset)
+        |> Enum.map(&whole_seconds/1)
+
+      json(conn, %{lines: lines})
     end)
   end
 
@@ -781,7 +1146,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def index_workflows(%{assigns: %{selected_account: account}} = conn, params) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       {page, page_size} = page_params(params)
       options = workflow_options(params) ++ [limit: page_size, offset: (page - 1) * page_size]
       total_count = Jobs.count_workflows_for_account(account.id, workflow_options(params))
@@ -815,7 +1180,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def index_profiles(%{assigns: %{selected_account: account}} = conn, _params) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       json(conn, %{profiles: account |> Profiles.list_for_account() |> Enum.map(&serialize_profile/1)})
     else
       runners_unavailable(conn)
@@ -836,8 +1201,8 @@ defmodule TuistWeb.API.RunnersController do
     }
   )
 
-  def catalog(%{assigns: %{selected_account: account}} = conn, _params) do
-    if FeatureFlags.runners_enabled?(account) do
+  def catalog(conn, _params) do
+    if Environment.runners_available?() do
       json(conn, Profiles.catalog())
     else
       runners_unavailable(conn)
@@ -880,7 +1245,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def create_profile(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
-    with true <- FeatureFlags.runners_enabled?(account),
+    with true <- Environment.runners_available?(),
          {:ok, profile} <- Profiles.create(account, Map.take(body, [:name, :platform | @profile_change_fields])) do
       conn |> put_status(:created) |> json(serialize_profile(profile))
     else
@@ -892,7 +1257,7 @@ defmodule TuistWeb.API.RunnersController do
   operation(:update_profile,
     summary: "Update a runner profile.",
     description:
-      "Changes the profile's machine shape, Xcode version, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.",
+      "Changes the profile's machine shape, Xcode version, account image, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.",
     operation_id: "updateRunnerProfile",
     parameters: @account_parameters ++ @profile_name_parameters,
     request_body: {"Profile changes", "application/json", %Schema{type: :object, properties: @profile_change_properties}},
@@ -943,7 +1308,7 @@ defmodule TuistWeb.API.RunnersController do
   end
 
   defp with_profile(conn, account, name, fun) do
-    with true <- FeatureFlags.runners_enabled?(account),
+    with true <- Environment.runners_available?(),
          %Profile{} = profile <- Profiles.get_by_name(account, name) do
       fun.(profile)
     else
@@ -999,7 +1364,8 @@ defmodule TuistWeb.API.RunnersController do
   end
 
   defp serialize_job(job) do
-    Map.take(job, [
+    job
+    |> Map.take([
       :workflow_job_id,
       :repository,
       :workflow_run_id,
@@ -1021,6 +1387,16 @@ defmodule TuistWeb.API.RunnersController do
       :log_archived_at,
       :updated_at
     ])
+    |> whole_seconds()
+  end
+
+  # Generated Swift clients decode `date-time` without fractional seconds.
+  defp whole_seconds(map) do
+    Map.new(map, fn
+      {key, %DateTime{} = value} -> {key, DateTime.truncate(value, :second)}
+      {key, %NaiveDateTime{} = value} -> {key, NaiveDateTime.truncate(value, :second)}
+      entry -> entry
+    end)
   end
 
   defp serialize_workflow(workflow),
@@ -1048,6 +1424,7 @@ defmodule TuistWeb.API.RunnersController do
       :memory_gb,
       :xcode_version,
       :os_version,
+      :account_image_id,
       :protected,
       :cache_writer_all_branches,
       :cache_writer_default_branch,
@@ -1059,7 +1436,7 @@ defmodule TuistWeb.API.RunnersController do
   end
 
   defp with_runner_job(conn, account, workflow_job_id, fun) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       case Jobs.get_for_account(account.id, workflow_job_id) do
         {:ok, job} -> fun.(job)
         {:error, :not_found} -> conn |> put_status(:not_found) |> json(%{message: "Runner job not found."})
@@ -1068,6 +1445,115 @@ defmodule TuistWeb.API.RunnersController do
       runners_unavailable(conn)
     end
   end
+
+  @secret_schema %Schema{
+    title: "RunnerSecret",
+    type: :object,
+    properties: %{
+      name: %Schema{type: :string},
+      updated_at: %Schema{type: :string, format: :"date-time"}
+    },
+    required: [:name, :updated_at]
+  }
+
+  @secret_name_parameters [
+    name: [in: :path, type: :string, required: true, description: "The secret's name, an environment variable name."]
+  ]
+
+  operation(:index_secrets,
+    summary: "List the account's build secrets.",
+    description:
+      "The names of the secrets the account's remote builds receive as environment variables. Values are never returned.",
+    operation_id: "listRunnerSecrets",
+    parameters: @account_parameters,
+    responses: %{
+      ok:
+        {"Build secrets", "application/json",
+         %Schema{
+           title: "RunnerSecrets",
+           type: :object,
+           properties: %{secrets: %Schema{type: :array, items: @secret_schema}},
+           required: [:secrets]
+         }},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Runners are not enabled", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def index_secrets(%{assigns: %{selected_account: account}} = conn, _params) do
+    if Environment.runners_available?() do
+      json(conn, %{secrets: account |> Secrets.list() |> Enum.map(&serialize_secret/1)})
+    else
+      runners_unavailable(conn)
+    end
+  end
+
+  operation(:put_secret,
+    summary: "Create or replace a build secret.",
+    description:
+      "Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.",
+    operation_id: "putRunnerSecret",
+    parameters: @account_parameters ++ @secret_name_parameters,
+    request_body:
+      {"Secret", "application/json",
+       %Schema{
+         title: "PutRunnerSecret",
+         type: :object,
+         properties: %{value: %Schema{type: :string, minLength: 1, maxLength: 32_768}},
+         required: [:value]
+       }},
+    responses: %{
+      ok: {"The stored secret", "application/json", @secret_schema},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Runners are not enabled", "application/json", Error},
+      unprocessable_entity: {"The name or value is invalid, or the account has 100 secrets", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def put_secret(
+        %{assigns: %{selected_account: account}, path_params: %{"name" => name}, body_params: %{value: value}} = conn,
+        _params
+      ) do
+    with true <- Environment.runners_available?(),
+         {:ok, secret} <- Secrets.put(account, name, value) do
+      json(conn, serialize_secret(secret))
+    else
+      false ->
+        runners_unavailable(conn)
+
+      {:error, :limit_reached} ->
+        conn |> put_status(:unprocessable_entity) |> json(%{message: "The account already has 100 build secrets."})
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn |> put_status(:unprocessable_entity) |> json(%{message: changeset_message(changeset)})
+    end
+  end
+
+  operation(:delete_secret,
+    summary: "Delete a build secret.",
+    operation_id: "deleteRunnerSecret",
+    parameters: @account_parameters ++ @secret_name_parameters,
+    responses: %{
+      no_content: "The secret was deleted",
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"No such secret, or runners are not enabled", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def delete_secret(%{assigns: %{selected_account: account}, path_params: %{"name" => name}} = conn, _params) do
+    with true <- Environment.runners_available?(),
+         :ok <- Secrets.delete(account, name) do
+      send_resp(conn, :no_content, "")
+    else
+      false -> runners_unavailable(conn)
+      {:error, :not_found} -> conn |> put_status(:not_found) |> json(%{message: "The account has no secret #{name}."})
+    end
+  end
+
+  defp serialize_secret(secret), do: %{name: secret.name, updated_at: secret.updated_at}
 
   defp runners_unavailable(conn),
     do: conn |> put_status(:not_found) |> json(%{message: "Runners are not enabled for this account."})

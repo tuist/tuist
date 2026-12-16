@@ -60,6 +60,6 @@ Only add one-line comments when they explain something non-obvious.
 
 User-facing copy lives in `app/src/main/res/values/strings.xml`; read it with
 `stringResource` or `Context.getString`. Write values in Android's quoted form
-(`"Sign in"`), the only form Glossia extracts; `<plurals>` and string arrays are not
-supported. The Glossia GitHub App owns `values-*/strings.xml`; never edit them.
+(`"Sign in"`), as required by the localization validator; `<plurals>` and string arrays are not
+supported by that validator. The l10n workflow owns `values-*/strings.xml`; never edit them.
 `L10N.md` configures it, and `validate-localizations.mjs` checks its output.

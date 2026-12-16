@@ -470,7 +470,7 @@ defmodule AtlasWeb.SupportLive do
                       phx-value-status={primary_action_status(thread.status)}
                     >
                       <:icon_left><.icon name={primary_action_icon(thread.status)} /></:icon_left>
-                      <.dropdown_item
+                      <.menu_item
                         :if={!thread.owner_id || thread.owner_id != @current_user.id}
                         id={"support-thread-assign-to-self-#{thread.id}"}
                         value={"assign-to-me-#{thread.id}"}
@@ -478,8 +478,8 @@ defmodule AtlasWeb.SupportLive do
                         on_click="assign_to_self"
                         phx-value-thread_id={thread.id}
                       >
-                        <:left_icon><.user /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.user /></:icon>
+                      </.menu_item>
                     </.button_dropdown>
                   </div>
                 </div>

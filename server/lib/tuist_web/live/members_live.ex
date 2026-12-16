@@ -67,6 +67,14 @@ defmodule TuistWeb.MembersLive do
     ~H"""
     <div id="members">
       <h2 data-part="title">{dgettext("dashboard_account", "Members")}</h2>
+      <.alert
+        :if={Phoenix.Flash.get(@flash, :error)}
+        id="members-error"
+        status="error"
+        type="secondary"
+        size="small"
+        title={Phoenix.Flash.get(@flash, :error)}
+      />
       <div data-part="members-section">
         <div data-part="row">
           <.form id="search-members-form" for={%{}} phx-change="search">
@@ -151,52 +159,40 @@ defmodule TuistWeb.MembersLive do
                         {modal_attrs}
                       ></button>
                     </:trigger>
-                    <.line_divider />
+                    <.content_divider />
                     <div data-part="change-role">
                       <label>{dgettext("dashboard_account", "Role")}</label>
                       <.dropdown
                         id={"role-dropdown-#{member.id}"}
                         label={role_label(get_selected_role(@managing_member, member.id, role))}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           value="user"
                           label={dgettext("dashboard_account", "User")}
                           phx-click="select-member-role"
                           phx-value-member_id={member.id}
                           phx-value-role="user"
-                          data-selected={
-                            get_selected_role(@managing_member, member.id, role) == "user"
-                          }
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          selected={get_selected_role(@managing_member, member.id, role) == "user"}
+                        />
+                        <.menu_item
                           value="admin"
                           label={dgettext("dashboard_account", "Admin")}
                           phx-click="select-member-role"
                           phx-value-member_id={member.id}
                           phx-value-role="admin"
-                          data-selected={
-                            get_selected_role(@managing_member, member.id, role) == "admin"
-                          }
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          selected={get_selected_role(@managing_member, member.id, role) == "admin"}
+                        />
+                        <.menu_item
                           value="viewer"
                           label={dgettext("dashboard_account", "Viewer")}
                           phx-click="select-member-role"
                           phx-value-member_id={member.id}
                           phx-value-role="viewer"
-                          data-selected={
-                            get_selected_role(@managing_member, member.id, role) == "viewer"
-                          }
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
+                          selected={get_selected_role(@managing_member, member.id, role) == "viewer"}
+                        />
                       </.dropdown>
                     </div>
-                    <.line_divider />
+                    <.content_divider />
                     <:footer>
                       <.modal_footer>
                         <:action>
@@ -277,7 +273,7 @@ defmodule TuistWeb.MembersLive do
                   >
                     <:icon><.dots_vertical /></:icon>
 
-                    <.dropdown_item
+                    <.menu_item
                       :if={member.id != @current_user.id}
                       label={dgettext("dashboard_account", "Manage role")}
                       value="manage_role"
@@ -285,10 +281,10 @@ defmodule TuistWeb.MembersLive do
                         JS.dispatch("phx:open-modal", detail: %{id: "manage-role-modal-#{member.id}"})
                       }
                     >
-                      <:left_icon><.user /></:left_icon>
-                    </.dropdown_item>
+                      <:icon><.user /></:icon>
+                    </.menu_item>
 
-                    <.dropdown_item
+                    <.menu_item
                       label={dgettext("dashboard_account", "Remove member")}
                       value="remove"
                       phx-click={
@@ -297,8 +293,8 @@ defmodule TuistWeb.MembersLive do
                         )
                       }
                     >
-                      <:left_icon><.trash /></:left_icon>
-                    </.dropdown_item>
+                      <:icon><.trash /></:icon>
+                    </.menu_item>
                   </.dropdown>
                 </:col>
 
@@ -341,16 +337,16 @@ defmodule TuistWeb.MembersLive do
                 <:col :let={invitation}>
                   <.dropdown id={"invite-actions-#{invitation.id}"} icon_only>
                     <:icon><.dots_vertical /></:icon>
-                    <.dropdown_item
+                    <.menu_item
                       id={"resend-invite-#{invitation.id}"}
                       label={dgettext("dashboard_account", "Resend invitation")}
                       value="resend"
                       on_click="resend_invite"
                       phx-value-id={invitation.id}
                     >
-                      <:left_icon><.mail /></:left_icon>
-                    </.dropdown_item>
-                    <.dropdown_item
+                      <:icon><.mail /></:icon>
+                    </.menu_item>
+                    <.menu_item
                       :if={!Accounts.invitation_expired?(invitation)}
                       id={"copy-invite-link-#{invitation.id}"}
                       label={dgettext("dashboard_account", "Copy invite link")}
@@ -358,16 +354,16 @@ defmodule TuistWeb.MembersLive do
                       phx-hook="Clipboard"
                       data-clipboard-value={url(~p"/auth/invitations/#{invitation.token}")}
                     >
-                      <:left_icon><.copy /></:left_icon>
-                    </.dropdown_item>
-                    <.dropdown_item
+                      <:icon><.copy /></:icon>
+                    </.menu_item>
+                    <.menu_item
                       label={dgettext("dashboard_account", "Revoke invite")}
                       value="revoke"
                       on_click="revoke_invite"
                       phx-value-id={invitation.id}
                     >
-                      <:left_icon><.trash /></:left_icon>
-                    </.dropdown_item>
+                      <:icon><.trash /></:icon>
+                    </.menu_item>
                   </.dropdown>
                 </:col>
                 <:empty_state>
@@ -431,7 +427,7 @@ defmodule TuistWeb.MembersLive do
         </:trigger>
 
         <div data-part="modal-content-wrapper">
-          <.line_divider />
+          <.content_divider />
           <div data-part="modal-body">
             <%= if @invitation_disclosure do %>
               <div data-part="modal-message">
@@ -480,21 +476,19 @@ defmodule TuistWeb.MembersLive do
               <div data-part="invite-role">
                 <label>{dgettext("dashboard_account", "Role")}</label>
                 <.dropdown id={"#{@id}-role"} label={role_label(@invite_role)}>
-                  <.dropdown_item
+                  <.menu_item
                     :for={role <- @role_names}
                     value={role}
                     label={role_label(role)}
                     phx-click="select-invite-role"
                     phx-value-role={role}
-                    data-selected={@invite_role == role}
-                  >
-                    <:right_icon><.check /></:right_icon>
-                  </.dropdown_item>
+                    selected={@invite_role == role}
+                  />
                 </.dropdown>
               </div>
             <% end %>
           </div>
-          <.line_divider />
+          <.content_divider />
         </div>
 
         <:footer>
@@ -544,8 +538,8 @@ defmodule TuistWeb.MembersLive do
     <%!--     /> --%>
     <% # NOTE: This doesn't work. The dropdown items disappear once one is selected, and for some reason the modal closes as well. %>
     <%!-- <.inline_dropdown id="invite-members-role" label={Macro.camelize(Atom.to_string(@invite_role))}> --%>
-    <%!--   <.dropdown_item label={dgettext("dashboard_account", "User")} on_click="select-invite-role" value="user" /> --%>
-    <%!--   <.dropdown_item label={dgettext("dashboard_account", "Admin")} on_click="select-invite-role" value="admin" /> --%>
+    <%!--   <.menu_item label={dgettext("dashboard_account", "User")} on_click="select-invite-role" phx-value-data="user" value="user" /> --%>
+    <%!--   <.menu_item label={dgettext("dashboard_account", "Admin")} on_click="select-invite-role" phx-value-data="admin" value="admin" /> --%>
     <%!-- </.inline_dropdown> --%>
     <%!-- </div> --%>
     <%!-- </div> --%>
@@ -653,16 +647,30 @@ defmodule TuistWeb.MembersLive do
          {^member_id_int, new_role} <- socket.assigns.managing_member,
          [member, _role] <- Enum.find(socket.assigns.members, fn [m, _role] -> m.id == member_id_int end),
          {:ok, _} <-
-           Accounts.update_user_role_in_organization(member, organization, String.to_existing_atom(new_role)) do
+           Accounts.update_user_role_in_organization(member, organization, String.to_existing_atom(new_role),
+             actor: socket.assigns.current_user,
+             source: :dashboard
+           ) do
       socket =
         socket
         |> assign_members()
+        |> clear_flash(:error)
         |> assign(managing_member: nil)
         |> push_event("close-modal", %{id: "manage-role-modal-#{member_id}"})
 
       {:noreply, socket}
     else
-      _ -> {:noreply, socket}
+      {:error, :last_admin} ->
+        socket =
+          socket
+          |> assign(managing_member: nil)
+          |> push_event("close-modal", %{id: "manage-role-modal-#{member_id}"})
+          |> put_flash(:error, last_admin_message())
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -750,16 +758,34 @@ defmodule TuistWeb.MembersLive do
            Authorization.authorize(:member_delete, socket.assigns.current_user, socket.assigns.selected_account),
          [member, _role] <-
            Enum.find(socket.assigns.members, fn [m, _role] -> m.id == String.to_integer(member_id) end),
-         :ok <- Accounts.remove_user_from_organization(member, socket.assigns.organization) do
+         :ok <-
+           Accounts.remove_user_from_organization(member, socket.assigns.organization,
+             actor: socket.assigns.current_user,
+             source: :dashboard
+           ) do
       socket =
         socket
         |> assign_members()
+        |> clear_flash(:error)
         |> push_event("close-modal", %{id: "remove-member-modal-#{member_id}"})
 
       {:noreply, socket}
     else
-      _ -> {:noreply, socket}
+      {:error, :last_admin} ->
+        socket =
+          socket
+          |> push_event("close-modal", %{id: "remove-member-modal-#{member_id}"})
+          |> put_flash(:error, last_admin_message())
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
     end
+  end
+
+  defp last_admin_message do
+    dgettext("dashboard_account", "The organization needs at least one admin. Make another member an admin first.")
   end
 
   defp assign_organization(socket) do

@@ -13,40 +13,39 @@
           }
           secondary_text={dgettext("dashboard_cache", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="hit_rate"
             label={dgettext("dashboard_cache", "Hit rate")}
             patch={cache_runs_dropdown_item_patch_sort("hit_rate", @uri)}
-            data-selected={@cache_runs_sort_by == "hit_rate"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@cache_runs_sort_by == "hit_rate"}
+          />
+          <.menu_item
             value="duration"
             label={dgettext("dashboard_cache", "Duration")}
             patch={cache_runs_dropdown_item_patch_sort("duration", @uri)}
-            data-selected={@cache_runs_sort_by == "duration"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@cache_runs_sort_by == "duration"}
+          />
+          <.menu_item
             value="ran_at"
             label={dgettext("dashboard_cache", "Ran at")}
             patch={cache_runs_dropdown_item_patch_sort("ran_at", @uri)}
-            data-selected={@cache_runs_sort_by == "ran_at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@cache_runs_sort_by == "ran_at"}
+          />
         </.dropdown>
         <.filter_dropdown
           id="filter-dropdown"
           label={dgettext("dashboard_cache", "Filter")}
+          all_used_label={dgettext("dashboard_cache", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_cache", "Clear filters")}
+        />
       </div>
 
       <div :if={not Enum.empty?(@cache_runs)} data-part="cache-runs-table">

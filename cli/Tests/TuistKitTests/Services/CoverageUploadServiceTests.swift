@@ -3,6 +3,7 @@ import FileSystemTesting
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistCore
 import TuistServer
@@ -11,6 +12,7 @@ import TuistXCResultService
 import XCResultParser
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CoverageUploadServiceTests {
     private let xcResultService = MockXCResultServicing()
     private let settingsService = MockGetCoverageSettingsServicing()
@@ -63,6 +65,22 @@ struct CoverageUploadServiceTests {
         #expect(prepared.coverage.platform == nil)
         #expect(prepared.testRunId == nil)
         verify(uploader).upload(file: .any, to: .any).called(0)
+    }
+
+    @Test(.withMockedDependencies()) func leavesOutTheFilesOutsideTheCoveragePaths() async throws {
+        stubParser(files: 3)
+        given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(5_000_000)
+
+        let prepared = try #require(await subject.prepare(
+            resultBundlePath: try AbsolutePath(validating: "/run.xcresult"),
+            manifest: manifest,
+            fullHandle: "tuist/tuist",
+            serverURL: serverURL,
+            paths: ["Sources/**", "!Sources/File1.swift"]
+        ))
+
+        #expect(prepared.coverage.files?.map(\.path) == ["Sources/File0.swift", "Sources/File2.swift"])
+        #expect(prepared.coverage.paths == ["Sources/**", "!Sources/File1.swift"])
     }
 
     @Test(.withMockedDependencies()) func recordsThePlatformTheTestsRanOn() async throws {
@@ -223,6 +241,32 @@ struct CoverageUploadServiceTests {
         #expect(given.coverage.storageKey == "tuist/tuist/runs/run-1/coverage.ndjson.deflate")
     }
 
+    @Test(.withMockedDependencies()) func uploadsCoverageThatCompressesUnderTheThresholdButInflatesPastIt() async throws {
+        // About 300 KB of NDJSON that DEFLATE shrinks well below 100 KB: inline, the server would
+        // inflate the run's body past the limit the threshold is meant to stay under.
+        stubParser(files: 2000)
+        given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(100_000)
+        given(createUploadService)
+            .createCoverageUpload(fullHandle: .any, serverURL: .any, testRunId: .any)
+            .willReturn((
+                storageKey: "tuist/tuist/runs/run-1/coverage.ndjson.deflate",
+                uploadURL: URL(string: "https://storage/put")!
+            ))
+        given(uploader).upload(file: .any, to: .any).willReturn()
+
+        let prepared = try #require(await subject.prepare(
+            resultBundlePath: try AbsolutePath(validating: "/run.xcresult"),
+            manifest: manifest,
+            fullHandle: "tuist/tuist",
+            serverURL: serverURL,
+            testRunId: "run-1"
+        ))
+
+        #expect(prepared.coverage.files == nil)
+        #expect(prepared.coverage.storageKey == "tuist/tuist/runs/run-1/coverage.ndjson.deflate")
+        verify(uploader).upload(file: .any, to: .any).called(1)
+    }
+
     @Test(.withMockedDependencies()) func fallsBackToTheDefaultThresholdAndNeverFailsTheRun() async throws {
         stubParser(files: 1)
         given(settingsService)
@@ -237,6 +281,78 @@ struct CoverageUploadServiceTests {
         ))
 
         #expect(prepared.coverage.files?.count == 1)
+    }
+
+    private let evidence = TestCoverageEvidence(
+        paths: ["Sources/A.swift", "Sources/B.swift"],
+        scopes: [
+            .init(kind: .test, module: "AppTests", suite: "ATests", name: "testA()", files: [0, 1], lines: [[1, 3], [7, 7]]),
+            .init(kind: .suite, module: "AppTests", suite: "ATests", name: "", files: [1]),
+        ],
+        status: .collected
+    )
+
+    @Test(.withMockedDependencies()) func uploadsEvidencePastTheThresholdAsNDJSONNamingFilesByPath() async throws {
+        given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(10)
+        given(createUploadService)
+            .createEvidenceUpload(fullHandle: .value("tuist/tuist"), serverURL: .any, testRunId: .value("run-1"))
+            .willReturn((storageKey: "evidence-key", uploadURL: URL(string: "https://storage/evidence")!))
+        final class Uploaded: @unchecked Sendable { var data = Data() }
+        let uploaded = Uploaded()
+        given(uploader).upload(file: .any, to: .value(URL(string: "https://storage/evidence")!)).willProduce { file, _ in
+            uploaded.data = try Data(contentsOf: URL(fileURLWithPath: file.pathString))
+        }
+
+        let key = await subject.uploadEvidence(
+            evidence, fullHandle: "tuist/tuist", serverURL: serverURL, testRunId: "run-1", budget: 50_000_000
+        )
+
+        #expect(key == "evidence-key")
+        let inflated = try (uploaded.data as NSData).decompressed(using: .zlib) as Data
+        #expect(String(decoding: inflated, as: UTF8.self) == """
+        {"files":["Sources/A.swift","Sources/B.swift"],"kind":"test","lines":[[1,3],[7,7]],"module":"AppTests","name":"testA()","suite":"ATests"}
+        {"files":["Sources/B.swift"],"kind":"suite","module":"AppTests","name":"","suite":"ATests"}
+
+        """)
+    }
+
+    @Test(.withMockedDependencies()) func uploadsEvidenceTheBodyLimitHasNoRoomForEvenUnderTheThreshold() async throws {
+        given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(5_000_000)
+        given(createUploadService)
+            .createEvidenceUpload(fullHandle: .any, serverURL: .any, testRunId: .any)
+            .willReturn((storageKey: "evidence-key", uploadURL: URL(string: "https://storage/evidence")!))
+        given(uploader).upload(file: .any, to: .any).willReturn()
+
+        let key = await subject.uploadEvidence(
+            evidence,
+            fullHandle: "tuist/tuist",
+            serverURL: serverURL,
+            testRunId: "run-1",
+            budget: 10
+        )
+
+        #expect(key == "evidence-key")
+    }
+
+    @Test(.withMockedDependencies()) func keepsEvidenceInlineWhenSmallOrTheServerTakesNoUploads() async throws {
+        given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(5_000_000)
+
+        let small = await subject.uploadEvidence(
+            evidence, fullHandle: "tuist/tuist", serverURL: serverURL, testRunId: "run-1", budget: 50_000_000
+        )
+        #expect(small == nil)
+        verify(createUploadService).createEvidenceUpload(fullHandle: .any, serverURL: .any, testRunId: .any).called(0)
+
+        settingsService.reset()
+        given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(10)
+        given(createUploadService)
+            .createEvidenceUpload(fullHandle: .any, serverURL: .any, testRunId: .any)
+            .willReturn(nil)
+        let olderServer = await subject.uploadEvidence(
+            evidence, fullHandle: "tuist/tuist", serverURL: serverURL, testRunId: "run-1", budget: 50_000_000
+        )
+        #expect(olderServer == nil)
+        verify(uploader).upload(file: .any, to: .any).called(0)
     }
 
     @Test func deflateRoundTrips() async throws {

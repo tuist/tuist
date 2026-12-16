@@ -50,6 +50,7 @@ defmodule Tuist.Runners.RunnerSessions do
 
   alias Tuist.Repo
   alias Tuist.Runners.Catalog
+  alias Tuist.Runners.JobReports
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
 
@@ -68,6 +69,18 @@ defmodule Tuist.Runners.RunnerSessions do
   runner held its slot from records that may be missing their close.
   """
   def max_session_lifetime_seconds, do: @max_session_lifetime_seconds
+
+  # How long a job-reported lane's Pod may outlive its finish report
+  # without the difference being billed: the rest of the log upload, the
+  # executor's exit and handing the caches back. The job can send the
+  # report whenever it likes, so the Pod's stop bounds the window instead.
+  @reported_teardown_seconds 60
+
+  @doc """
+  The teardown a job-reported lane's Pod gets after its job's billed end
+  (see `close_by_pod_name/2`).
+  """
+  def reported_teardown_seconds, do: @reported_teardown_seconds
 
   @doc """
   Open a billing session once dispatch has committed and the runner
@@ -106,6 +119,7 @@ defmodule Tuist.Runners.RunnerSessions do
       # Optional: a dispatch that could not resolve the node still bills
       # correctly, it just cannot be attributed to a machine afterwards.
       node_name: Map.get(attrs, :node_name),
+      image: Map.get(attrs, :image),
       runner_name: Map.get(attrs, :runner_name, ""),
       # Set at open time only by the Buildkite lane, where an acquisition
       # token is minted for one job UUID and the runner can take no other.
@@ -158,39 +172,46 @@ defmodule Tuist.Runners.RunnerSessions do
   failure (logged with a warning before returning).
   """
   def close_by_pod_name(pod_name, %DateTime{} = ended_at) when is_binary(pod_name) and pod_name != "" do
-    case latest_for_pod(pod_name) do
-      nil ->
-        {:ok, :no_open_session}
+    {:ok, result} =
+      Repo.transaction(fn ->
+        case latest_for_pod(pod_name) do
+          nil ->
+            {:ok, :no_open_session}
 
-      %RunnerSession{} = session ->
-        # Under-bill bias: if a previous close raced in with an
-        # earlier timestamp, keep it. A late re-delivery with a
-        # later `ended_at` should never extend the billed window.
-        effective_end =
-          case session.ended_at do
-            nil -> ended_at
-            %DateTime{} = existing -> earlier(existing, ended_at)
-          end
+          %RunnerSession{} = session ->
+            # Read the previous end under the row lock so simultaneous
+            # stopped reports cannot extend a window another just closed.
+            effective_end =
+              case session.ended_at do
+                nil -> ended_at
+                %DateTime{} = existing -> earlier(existing, ended_at)
+              end
 
-        session
-        |> Ecto.Changeset.cast(
-          %{ended_at: effective_end, updated_at: DateTime.truncate(DateTime.utc_now(), :second)},
-          [:ended_at, :updated_at]
-        )
-        |> Repo.update()
-        |> case do
-          {:ok, updated} ->
-            {:ok, updated}
+            attrs =
+              Map.merge(
+                %{ended_at: effective_end, updated_at: DateTime.truncate(DateTime.utc_now(), :second)},
+                reported_job_window(session, effective_end)
+              )
 
-          {:error, changeset} ->
-            Logger.warning("runners: failed to close billing session",
-              pod_name: pod_name,
-              changeset_errors: inspect(changeset.errors)
-            )
+            session
+            |> Ecto.Changeset.cast(attrs, [:ended_at, :updated_at, :job_started_at, :job_ended_at])
+            |> Repo.update()
+            |> case do
+              {:ok, updated} ->
+                {:ok, updated}
 
-            {:error, changeset}
+              {:error, changeset} ->
+                Logger.warning("runners: failed to close billing session",
+                  pod_name: pod_name,
+                  changeset_errors: inspect(changeset.errors)
+                )
+
+                {:error, changeset}
+            end
         end
-    end
+      end)
+
+    result
   end
 
   @doc """
@@ -205,6 +226,16 @@ defmodule Tuist.Runners.RunnerSessions do
   Session-only occupancy is capped at six hours, matching the billing
   safety bound. A live claim still keeps a genuinely long-running Pod
   counted after that point; only an orphaned open session is ignored.
+
+  A Pod counts for the pool that holds it, named by its
+  `<pool>-runner-<hex>` name, not for the session's `fleet_name`, which
+  names the pool the job was routed to. They differ when a line's own
+  runner takes a job routed to its candidate pool
+  (`Catalog.claimable_fleet_names/1`). Counting those Pods for the
+  candidate sized it to the line's work: on 2026-12-07 the bundle-27
+  macOS 27 candidate reported 4 to 7 occupied with 0 to 2 claimed and grew
+  to 8 runners, while the line's own pool sat Pending for rack seats.
+  Claims already carry the claiming Pod's pool.
   """
   def occupied_counts_per_fleet do
     query = """
@@ -215,7 +246,7 @@ defmodule Tuist.Runners.RunnerSessions do
 
       UNION
 
-      SELECT fleet_name, pod_name
+      SELECT COALESCE(substring(pod_name FROM '^(.+)-runner-[0-9a-f]+$'), fleet_name) AS fleet_name, pod_name
       FROM runner_sessions
       WHERE ended_at IS NULL
         AND pod_name <> ''
@@ -519,10 +550,17 @@ defmodule Tuist.Runners.RunnerSessions do
   def record_execution(runner_name, executed_workflow_job_id, account_id, job_window)
       when is_binary(runner_name) and runner_name != "" and is_integer(executed_workflow_job_id) and
              is_integer(account_id) do
-    case session_for_runner(runner_name, account_id) do
-      nil -> :unknown_runner
-      %RunnerSession{} = session -> bind_execution(session, executed_workflow_job_id, job_window)
-    end
+    {:ok, result} =
+      Repo.transaction(fn ->
+        session = runner_name |> session_query_for_runner(account_id) |> lock("FOR UPDATE") |> Repo.one()
+
+        case session do
+          nil -> :unknown_runner
+          %RunnerSession{} = session -> bind_execution(session, executed_workflow_job_id, job_window)
+        end
+      end)
+
+    result
   end
 
   def record_execution(_runner_name, _executed_workflow_job_id, _account_id, _job_window), do: :unknown_runner
@@ -538,7 +576,7 @@ defmodule Tuist.Runners.RunnerSessions do
   """
   def workflow_job_id_for_runner(runner_name, account_id)
       when is_binary(runner_name) and runner_name != "" and is_integer(account_id) do
-    case session_for_runner(runner_name, account_id) do
+    case runner_name |> session_query_for_runner(account_id) |> Repo.one() do
       nil -> :error
       %RunnerSession{} = session -> {:ok, session.executed_workflow_job_id || session.workflow_job_id}
     end
@@ -548,13 +586,11 @@ defmodule Tuist.Runners.RunnerSessions do
 
   # Prefer the open session; fall back to the most recent closed one so a
   # `completed` backstop can still bind after a fast job's pod is gone.
-  # Same policy as `latest_for_pod/1`, expressed once — see
-  # `prefer_open_then_latest/1`.
-  defp session_for_runner(runner_name, account_id) do
+  # The pod lookup uses separate queries to retain its partial open-session index.
+  defp session_query_for_runner(runner_name, account_id) do
     RunnerSession
     |> where([s], s.runner_name == ^runner_name and s.account_id == ^account_id)
     |> prefer_open_then_latest()
-    |> Repo.one()
   end
 
   # Only a complete, forward-ordered window is billable. A partial pair
@@ -570,6 +606,11 @@ defmodule Tuist.Runners.RunnerSessions do
 
   defp billable_job_window(_job_window), do: %{}
 
+  defp recordable_job_window(%RunnerSession{job_started_at: nil, job_ended_at: nil}, job_window),
+    do: billable_job_window(job_window)
+
+  defp recordable_job_window(_session, _job_window), do: %{}
+
   # "Prefer the row still open, else the most recent closed one." Both the
   # runner_name and pod_name lookups want exactly this ordering.
   defp prefer_open_then_latest(query) do
@@ -584,6 +625,23 @@ defmodule Tuist.Runners.RunnerSessions do
   # after it, neither of which is the customer's to pay for. Absent or
   # partial timestamps are left NULL and bill nothing rather than
   # falling back to the Pod's wall clock.
+  #
+  # A JIT runner runs exactly one job, so once a session names the job its
+  # runner ran, a report of another job is wrong and changes nothing, and
+  # once its job window is recorded, the first record stands. Before both
+  # guards a delivery naming the runner could rebind the session to any job
+  # and stretch the window it bills to whatever the payload claimed.
+  defp bind_execution(%RunnerSession{executed_workflow_job_id: bound_job_id} = session, executed_workflow_job_id, _window)
+       when is_integer(bound_job_id) and bound_job_id != executed_workflow_job_id do
+    Logger.warning("runners: refused to rebind a session to another job",
+      runner_name: session.runner_name,
+      workflow_job_id: executed_workflow_job_id,
+      recorded_workflow_job_id: bound_job_id
+    )
+
+    :mismatch
+  end
+
   defp bind_execution(%RunnerSession{workflow_job_id: claimed_job_id} = session, executed_workflow_job_id, job_window) do
     # A GitHub OIDC token the job minted named its job first. A later report of
     # another job means one of them is wrong; the claims stop applying either
@@ -606,7 +664,7 @@ defmodule Tuist.Runners.RunnerSessions do
           executed_workflow_job_id: executed_workflow_job_id,
           updated_at: DateTime.truncate(DateTime.utc_now(), :second)
         },
-        billable_job_window(job_window)
+        recordable_job_window(session, job_window)
       )
 
     session
@@ -627,26 +685,88 @@ defmodule Tuist.Runners.RunnerSessions do
   end
 
   defp latest_for_pod(pod_name) do
-    # Prefer the open row if one exists; otherwise return whichever
-    # closed row is most recent — the close path may need to clamp
-    # its `ended_at` down on a duplicate delivery.
-    open =
+    # Keep the first close on the partial pod_name index for open sessions.
+    # Lock both reads: a competing close can end the row while the first
+    # query waits, so the fallback must read its committed end under lock.
+    query =
       RunnerSession
-      |> where([s], s.pod_name == ^pod_name and is_nil(s.ended_at))
+      |> where([s], s.pod_name == ^pod_name)
       |> order_by([s], desc: s.started_at)
       |> limit(1)
-      |> Repo.one()
+      |> lock("FOR UPDATE")
 
-    open || most_recent_closed(pod_name)
+    Repo.one(where(query, [s], is_nil(s.ended_at))) ||
+      Repo.one(where(query, [s], not is_nil(s.ended_at)))
   end
 
-  defp most_recent_closed(pod_name) do
-    RunnerSession
-    |> where([s], s.pod_name == ^pod_name and not is_nil(s.ended_at))
-    |> order_by([s], desc: s.started_at)
-    |> limit(1)
-    |> Repo.one()
+  # A job-reported lane's finish report comes from inside the VM, so its
+  # arrival is the job's choice: a job can report in its first second and
+  # keep the VM busy. The Pod's stop is the end the job cannot choose, so
+  # once the Pod outlives the report by more than the teardown allowance,
+  # the billed end moves to the stop less that allowance. Lanes whose
+  # window comes from the CI provider (GitHub, Bitrise) keep theirs.
+  #
+  # Not sending the report at all must not do better than sending it
+  # early, so a reported-lane session that stops with no window gets one
+  # from the job's server-stamped start to the same bound. A stop that
+  # lands earlier than the recorded end (an earlier duplicate report)
+  # pulls the end back to it, so the window never outlasts the Pod.
+  defp reported_job_window(%RunnerSession{} = session, %DateTime{} = stopped_at) do
+    case reported_lane_start(session) do
+      nil -> %{}
+      %DateTime{} = job_started_at -> bounded_job_window(session, job_started_at, stopped_at)
+    end
   end
+
+  defp bounded_job_window(%RunnerSession{job_ended_at: nil, job_started_at: nil} = session, job_started_at, stopped_at) do
+    stop_bound = reported_stop_bound(session, stopped_at)
+    %{job_started_at: job_started_at, job_ended_at: later(job_started_at, stop_bound)}
+  end
+
+  defp bounded_job_window(%RunnerSession{job_ended_at: %DateTime{} = job_ended_at} = session, _start, stopped_at) do
+    stop_bound = reported_stop_bound(session, stopped_at)
+
+    cond do
+      DateTime.after?(stop_bound, job_ended_at) -> %{job_ended_at: stop_bound}
+      DateTime.after?(job_ended_at, stopped_at) -> %{job_ended_at: later(session.job_started_at, stopped_at)}
+      true -> %{}
+    end
+  end
+
+  defp bounded_job_window(_session, _start, _stopped_at), do: %{}
+
+  # The job's server-stamped start when the session ran a reported-lane
+  # job, nil otherwise (including a job that never started). The row holds
+  # the job's latest attempt, so it must name this session's Pod: a job
+  # requeued onto another Pod carries that Pod's start, not this one's.
+  defp reported_lane_start(%RunnerSession{} = session) do
+    case session.executed_workflow_job_id || session.workflow_job_id do
+      workflow_job_id when is_integer(workflow_job_id) ->
+        Repo.one(
+          from(j in WorkflowJob,
+            where:
+              j.workflow_job_id == ^workflow_job_id and j.provider in ^JobReports.reported_providers() and
+                j.pod_name == ^session.pod_name,
+            select: j.started_at
+          )
+        )
+
+      _ ->
+        nil
+    end
+  end
+
+  # The stop less the teardown allowance, but never past the six-hour
+  # bound every other close path clamps a session to.
+  defp reported_stop_bound(%RunnerSession{started_at: started_at}, stopped_at) do
+    earlier(
+      DateTime.add(stopped_at, -@reported_teardown_seconds, :second),
+      DateTime.add(started_at, @max_session_lifetime_seconds, :second)
+    )
+  end
+
+  defp later(nil, %DateTime{} = b), do: b
+  defp later(%DateTime{} = a, %DateTime{} = b), do: if(DateTime.after?(a, b), do: a, else: b)
 
   defp earlier(%DateTime{} = a, %DateTime{} = b) do
     if DateTime.before?(a, b), do: a, else: b
@@ -724,6 +844,21 @@ defmodule Tuist.Runners.RunnerSessions do
       nil -> :error
       session -> {:ok, session}
     end
+  end
+
+  @doc """
+  How many runners were minted for `workflow_job_id` that GitHub never gave
+  any job: sessions bound to it with neither an executed job nor a job
+  window. A runner GitHub hands a sibling's job instead records that job, so
+  it does not count.
+  """
+  def unassigned_count(workflow_job_id) when is_integer(workflow_job_id) do
+    RunnerSession
+    |> where(
+      [s],
+      s.workflow_job_id == ^workflow_job_id and is_nil(s.executed_workflow_job_id) and is_nil(s.job_started_at)
+    )
+    |> Repo.aggregate(:count)
   end
 
   @doc """

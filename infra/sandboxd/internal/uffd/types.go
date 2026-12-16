@@ -16,6 +16,7 @@ package uffd
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ErrProcessGone means the process whose memory this served has exited.
@@ -39,24 +40,65 @@ type Source interface {
 	Chunk(ctx context.Context, i int) ([]byte, error)
 }
 
+// Readaheader is a Source that can start reading chunks before they are
+// asked for, so the reads that follow hit memory.
+type Readaheader interface {
+	Readahead(chunks []int)
+}
+
 // Options tunes a Serve.
 type Options struct {
 	// FaultWorkers fetch the chunks the guest is waiting on; FillWorkers
-	// fetch the rest in the background. Zero FillWorkers leaves untouched
-	// chunks unfetched.
+	// fetch the rest in the background, taking a chunk the guest waits on
+	// first. Zero FillWorkers leaves untouched chunks unfetched.
 	FaultWorkers int
 	FillWorkers  int
-	// OnLoaded runs once every chunk is installed.
+	// FillAfter, when set, holds the fill until it closes, so the chunks
+	// the guest waits on meanwhile do not queue behind reads of the whole
+	// image on the same disk.
+	FillAfter <-chan struct{}
+	// Prefetch lists chunks to install from the start, in order, ahead of
+	// the fill and without waiting for FillAfter: the chunks the guest
+	// touched while its last resume restored (Server.WorkingSet), so they
+	// are read in one pass instead of one fault at a time. PrefetchWorkers
+	// install them, taking a chunk the guest waits on first.
+	Prefetch        []int
+	PrefetchWorkers int
+	// YieldToFaults holds each prefetch and fill read, for a few
+	// milliseconds at most, while the guest waits on a fault read, so the
+	// source's reads go to the guest first.
+	YieldToFaults bool
+	// Release unregisters the guest's memory from the userfaultfd once every
+	// chunk is installed, and Serve then returns: the process no longer
+	// depends on this server. A page the guest later frees (Firecracker's
+	// balloon drops it) reads back as zeros from the kernel, which is what
+	// the server would have answered.
+	Release bool
+	// OnLoaded runs once every chunk is installed, after the release.
 	OnLoaded func(Stats)
 }
 
 // Stats counts what a Serve installed and why.
 type Stats struct {
-	Chunks  int   `json:"chunks"`
-	Faulted int   `json:"faulted"`
-	Filled  int   `json:"filled"`
-	Zero    int   `json:"zero"`
-	Faults  int64 `json:"faults"`
+	Chunks     int   `json:"chunks"`
+	Faulted    int   `json:"faulted"`
+	Filled     int   `json:"filled"`
+	Prefetched int   `json:"prefetched"`
+	Zero       int   `json:"zero"`
+	Faults     int64 `json:"faults"`
 	// Bytes is the guest memory installed from non-zero chunks.
 	Bytes int64 `json:"bytes"`
+	// Released reports that the memory is no longer registered (Release).
+	Released bool `json:"released"`
+	// Over the chunks the guest faulted on: summed from each chunk's first
+	// fault to its install (FaultWait), the part spent waiting for a worker
+	// (FaultQueue) and reading the source (FaultRead), and the longest
+	// single wait. Guest threads waiting on one chunk count once.
+	FaultWait    time.Duration `json:"fault_wait"`
+	FaultQueue   time.Duration `json:"fault_queue"`
+	FaultRead    time.Duration `json:"fault_read"`
+	FaultWaitMax time.Duration `json:"fault_wait_max"`
+	// YieldWait sums the time prefetch and fill reads waited on the
+	// guest's faults (YieldToFaults).
+	YieldWait time.Duration `json:"yield_wait"`
 }

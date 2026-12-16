@@ -8,8 +8,9 @@ import (
 )
 
 // kataHostConfigAnnotation records that this boot verified the Kata host
-// configuration: the shared-memory ceiling, the virtiofsd file budget and the
-// sandbox cgroup placement.
+// configuration: the shared-memory ceiling, the virtiofsd file budget, the
+// sandbox cgroup placement, the needrestart override and the removal of the
+// memory.high service.
 const kataHostConfigAnnotation = "tuist.dev/kata-host-config"
 
 // Kata's virtio-fs backend puts guest RAM in /dev/shm. Its default half-RAM
@@ -31,6 +32,12 @@ if [ "$current_bytes" -lt "$target_bytes" ]; then
   mount -o "remount,size=${memory_kib}k" /dev/shm
 fi
 test "$(df -B1 --output=size /dev/shm | tail -n 1)" -ge "$target_bytes"
+
+# Guest RAM in 2 MiB pages: QEMU asks for them on its RAM (MADV_HUGEPAGE), and
+# the Kata QEMU wrapper aligns the mapping so the host can use them.
+huge() { findmnt -n -o OPTIONS --mountpoint /dev/shm | tr , '\n' | grep -qx huge=advise; }
+huge || mount -o remount,huge=advise /dev/shm
+huge
 `
 
 const kataSharedMemoryUnit = `[Unit]
@@ -48,16 +55,17 @@ WantedBy=multi-user.target
 `
 
 func kataHostConfigRevision(node *corev1.Node) string {
-	config := kataSharedMemoryScript + kataSharedMemoryUnit + kataVirtiofsSysctl + kataVirtiofsDropIn + kataSandboxCgroupDropIn
+	config := kataSharedMemoryScript + kataSharedMemoryUnit + kataVirtiofsSysctl + kataVirtiofsDropIn + kataSandboxCgroupDropIn + kataNeedrestartConf + kataMemoryHighResetScript
 	return fmt.Sprintf("%x:%s", sha256.Sum256([]byte(config)), node.Status.NodeInfo.BootID)
 }
 
 // Runs on existing Kata hosts. Restarting the shared-memory oneshot only
-// verifies/grows the mount, and the virtiofsd and sandbox cgroup settings apply
-// to pods started afterwards; it never restarts containerd, kubelet, or a VM.
+// verifies/grows the mount, the virtiofsd and sandbox cgroup settings apply to
+// pods started afterwards, and the needrestart override applies to the next
+// upgrade; it never restarts containerd, kubelet, or a VM.
 func renderKataHostConfigRepairScript(opts linuxCloudInitOptions) string {
 	sudo, _ := escalation(opts.BootstrapUser)
-	return "#!/usr/bin/env bash\nset -euo pipefail\n" + kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo)
+	return "#!/usr/bin/env bash\nset -euo pipefail\n" + kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo) + kataNeedrestartSetup(sudo) + kataMemoryHighRemoval(sudo)
 }
 
 func kataSharedMemorySetup(sudo string) string {

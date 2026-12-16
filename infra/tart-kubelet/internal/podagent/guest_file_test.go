@@ -63,6 +63,45 @@ var guestStatusReaders = []struct {
 			return ok
 		},
 	},
+	{
+		name:    "xcode-selection",
+		file:    xcodeSelectionFile,
+		content: "missing",
+		accepted: func(d string) bool {
+			_, ok := readXcodeSelection(d)
+			return ok
+		},
+	},
+}
+
+// The report becomes a metric label, so only the three outcomes the guest's
+// select-xcode.sh writes may pass; anything else a guest writes reads as no
+// report rather than a new series.
+func TestReadXcodeSelection(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want string
+		ok   bool
+	}{
+		{"selected", "selected", true},
+		{"missing\n", "missing", true},
+		{"failed", "failed", true},
+		{"", "", false},
+		{"selected-but-not-really", "", false},
+		{"MISSING", "", false},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, xcodeSelectionFile), []byte(tc.body), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		got, ok := readXcodeSelection(dir)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("readXcodeSelection(%q) = %q, %v; want %q, %v", tc.body, got, ok, tc.want, tc.ok)
+		}
+	}
+	if _, ok := readXcodeSelection(t.TempDir()); ok {
+		t.Error("a share without a report read as one")
+	}
 }
 
 // The happy path is the whole point of the hardening being narrow: a guest that

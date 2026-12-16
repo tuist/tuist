@@ -2214,6 +2214,50 @@ defmodule Tuist.TestsTest do
       assert updated_test.duration == 800
     end
 
+    test "records the ID each shard report was sent under, where its result bundle is stored" do
+      project = ProjectsFixtures.project_fixture()
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+      plan = ShardsFixtures.shard_plan_fixture(project_id: project.id, shard_count: 2)
+
+      report = fn attrs ->
+        Map.merge(
+          %{
+            project_id: project.id,
+            account_id: account.id,
+            duration: 500,
+            status: "success",
+            git_branch: "main",
+            git_commit_sha: "abc123",
+            ran_at: NaiveDateTime.utc_now(),
+            is_ci: true,
+            shard_plan_id: plan.id
+          },
+          attrs
+        )
+      end
+
+      first_upload = UUIDv7.generate()
+      failed_upload = UUIDv7.generate()
+      retried_upload = UUIDv7.generate()
+
+      {:ok, run} = Tests.create_test(report.(%{id: first_upload, shard_index: 0}))
+      {:ok, _} = Tests.create_test(report.(%{id: failed_upload, shard_index: 1, status: "processing"}))
+
+      # The xcresult worker reports under the merged run's ID and names the upload.
+      {:ok, _} =
+        Tests.create_test(report.(%{id: run.id, source_test_run_id: failed_upload, shard_index: 1, status: "failure"}))
+
+      {:ok, _} = Tests.create_test(report.(%{id: retried_upload, shard_index: 1, status: "failure"}))
+
+      assert run.id == first_upload
+
+      assert [
+               %{shard_index: 0, source_test_run_id: ^first_upload, status: "success"},
+               %{shard_index: 1, source_test_run_id: ^failed_upload, status: "failure"},
+               %{shard_index: 1, source_test_run_id: ^retried_upload, status: "failure"}
+             ] = Tests.shard_reports(run)
+    end
+
     test "keeps run errors reported by a shard other than the first" do
       project = ProjectsFixtures.project_fixture()
       account = AccountsFixtures.user_fixture(preload: [:account]).account
@@ -4509,7 +4553,51 @@ defmodule Tuist.TestsTest do
       assert listed_test_case_names(project.id, [%{field: :state, op: :!=, value: "muted"}]) == []
     end
 
-    test "plain Cargo outcomes preserve measured timing history, including real zero durations" do
+    test "lists only the latest version of each test case a state filter selects" do
+      # Given
+      project = ProjectsFixtures.project_fixture()
+      inserted_at = NaiveDateTime.utc_now()
+
+      versions =
+        for {name, durations} <- [{"mutedA", [100, 300]}, {"mutedB", [700, 200]}],
+            id = UUIDv7.generate(),
+            {duration, offset} <- Enum.with_index(durations) do
+          RunsFixtures.test_case_fixture(
+            id: id,
+            project_id: project.id,
+            name: name,
+            state: "muted",
+            last_duration: duration,
+            inserted_at: NaiveDateTime.add(inserted_at, offset, :microsecond)
+          )
+        end
+
+      plain = RunsFixtures.test_case_fixture(project_id: project.id, name: "plain")
+
+      # Separate inserts keep the versions in separate parts until a merge.
+      for test_case <- [plain | versions] do
+        IngestRepo.insert_all(TestCase, [TuistTestSupport.Utilities.insertable_attrs(test_case)])
+      end
+
+      attrs = %{
+        filters: [%{field: :state, op: :==, value: "muted"}],
+        order_by: [:name],
+        order_directions: [:asc]
+      }
+
+      # When
+      {rows, meta} = Tests.list_test_cases(project.id, attrs)
+      {first_page, first_page_meta} = Tests.list_test_cases(project.id, Map.merge(attrs, %{page: 1, page_size: 1}))
+
+      # Then
+      assert Enum.map(rows, &{&1.name, &1.last_duration}) == [{"mutedA", 300}, {"mutedB", 200}]
+      assert meta.total_count == 2
+      assert Enum.map(first_page, & &1.name) == ["mutedA"]
+      assert first_page_meta.total_count == 2
+      assert first_page_meta.has_next_page?
+    end
+
+    test "plain Cargo outcomes preserve measured timing history, including real zero durations and timed Cargo cases" do
       project = ProjectsFixtures.project_fixture()
 
       for {scheme, duration, status} <- [
@@ -4517,7 +4605,8 @@ defmodule Tuist.TestsTest do
             {"cargo test", 0, "failure"},
             {"cargo test · local", 0, "success"},
             {"test", 0, "success"},
-            {"cargo nextest run · cargo test", 20, "success"}
+            {"cargo nextest run · cargo test", 20, "success"},
+            {"cargo test · ci", 60, "success"}
           ] do
         {:ok, _} =
           RunsFixtures.test_fixture(
@@ -4537,17 +4626,17 @@ defmodule Tuist.TestsTest do
       end
 
       {[test_case], _meta} = Tests.list_test_cases(project.id, %{})
-      assert test_case.recent_durations == [20, 0, 100]
-      assert test_case.avg_duration == 40
+      assert test_case.recent_durations == [60, 20, 0, 100]
+      assert test_case.avg_duration == 45
 
       summary = Analytics.test_case_analytics_by_id(project.id, test_case.id)
-      assert summary.total_count == 5
+      assert summary.total_count == 6
       assert summary.failed_count == 1
-      assert summary.avg_duration == 40
-      assert summary.p50_duration == 20
+      assert summary.avg_duration == 45
+      assert summary.p50_duration == 40
 
       duration = Analytics.test_case_run_duration_analytics(project.id)
-      assert duration.total_average_duration == 40
+      assert duration.total_average_duration == 45
     end
 
     test "Cargo duration migration keeps unsigned reports out of authoritative case history" do
@@ -4558,6 +4647,7 @@ defmodule Tuist.TestsTest do
             {"nextest", 0, "token"},
             {"cargo test", 0, "token"},
             {"cargo test · local", 0, "token"},
+            {"cargo test", 80, "token"},
             {"nextest", 999_999, "network_trusted"}
           ] do
         {:ok, _} =
@@ -4577,7 +4667,7 @@ defmodule Tuist.TestsTest do
           )
       end
 
-      assert %{rows: [[2, 50.0]]} =
+      assert %{rows: [[3, 60.0]]} =
                IngestRepo.query!(
                  """
                  SELECT uniqExactMerge(run_count), avgMerge(avg_duration)
@@ -11981,6 +12071,75 @@ defmodule Tuist.TestsTest do
         ClickHouseRepo.all(from(t in Test, hints: ["FINAL"], where: t.id == ^stale_id))
 
       assert run.status == "failure"
+    end
+
+    test "fails shards stuck in processing so a late shard report cannot reopen the run" do
+      project = ProjectsFixtures.project_fixture()
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+      plan = ShardsFixtures.shard_plan_fixture(project_id: project.id, shard_count: 2)
+      seven_hours_ago = NaiveDateTime.add(NaiveDateTime.utc_now(), -7, :hour)
+      stale_id = UUIDv7.generate()
+
+      IngestRepo.insert_all(Test, [
+        %{
+          id: stale_id,
+          project_id: project.id,
+          account_id: account.id,
+          duration: 0,
+          status: "in_progress",
+          model_identifier: "",
+          macos_version: "",
+          xcode_version: "",
+          git_branch: "main",
+          git_commit_sha: "",
+          git_ref: "",
+          ran_at: seven_hours_ago,
+          is_ci: true,
+          is_flaky: false,
+          shard_plan_id: plan.id,
+          inserted_at: seven_hours_ago
+        }
+      ])
+
+      # Shard 0 uploaded its result bundle but its processing never finished.
+      IngestRepo.insert_all(
+        ShardRun,
+        for {index, status} <- [{0, "processing"}, {1, "success"}] do
+          %{
+            shard_plan_id: plan.id,
+            project_id: project.id,
+            test_run_id: stale_id,
+            shard_index: index,
+            status: status,
+            duration: 0,
+            ran_at: seven_hours_ago,
+            inserted_at: seven_hours_ago
+          }
+        end
+      )
+
+      :ok = Tests.expire_stale_in_progress_test_runs()
+
+      {:ok, retried} =
+        Tests.create_test(%{
+          id: UUIDv7.generate(),
+          project_id: project.id,
+          account_id: account.id,
+          duration: 800,
+          status: "success",
+          model_identifier: "Mac15,6",
+          macos_version: "14.0",
+          xcode_version: "15.0",
+          git_branch: "main",
+          git_commit_sha: "abc123",
+          ran_at: NaiveDateTime.utc_now(),
+          is_ci: true,
+          shard_plan_id: plan.id,
+          shard_index: 1
+        })
+
+      assert retried.id == stale_id
+      assert retried.status == "failure"
     end
 
     test "does not affect recent in_progress test runs" do

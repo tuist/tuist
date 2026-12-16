@@ -8,13 +8,26 @@ name: Sandboxd Image
 # The production cascade builds once and promotes it through
 # canary/production; staging builds through server-deployment.yml. Manual
 # dispatch publishes a branch's tag for validation on staging.
+#
+# Every image the build job pushes gets a GitHub build provenance attestation
+# from the attest job, signed as this workflow. Deploys verify it before they
+# roll a tag out ("Verify sandbox image provenance" in server-deployment.yml
+# and remote-execution-deployment.yml), so an image pushed under one of these
+# tags by anything else does not reach the nodes.
 
 on:
   pull_request:
     paths:
       - infra/sandboxd/**
+      - infra/runner-cache/sparse/**
+      - infra/runner-cache/go.mod
       - .github/workflows/sandboxd-image.yml
       - .github/scripts/sandboxd-image-version.sh
+      # The guest agent sandboxd drives (validation/agent-compat.sh).
+      - infra/sandbox-image/cmd/sbx-agent/**
+      - infra/sandbox-image/internal/agent/**
+      - infra/sandbox-image/internal/exec/**
+      - infra/sandbox-image/internal/protocol/**
   workflow_dispatch: {}
   workflow_call:
     inputs:
@@ -36,15 +49,17 @@ env:
   IMAGE_NAME: tuist/sandboxd
 
 jobs:
+  # PR validation only. The cascade publishes source that already passed it
+  # on its PR, so publication does not wait on it.
   test:
-    if: github.event.pull_request.draft == false || github.event_name != 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     runs-on: tuist-linux
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit_sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/sandboxd/go.mod
           cache-dependency-path: infra/sandboxd/go.sum
@@ -54,11 +69,16 @@ jobs:
       - name: Vet
         working-directory: infra/sandboxd
         run: go vet ./...
-      - uses: docker/setup-buildx-action@v3
-        if: github.event_name == 'pull_request'
+      # Paused and archived sandboxes keep the agent they booted with, so the
+      # daemon must still drive the last few agents. The script reads which
+      # commits changed the agent from history the shallow checkout lacks.
+      - name: Agent compatibility
+        run: |
+          git fetch --quiet --shallow-since=120.days origin "${{ inputs.commit_sha || github.sha }}"
+          bash infra/sandboxd/validation/agent-compat.sh 3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Validate build
-        if: github.event_name == 'pull_request'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: infra/sandboxd/Dockerfile
@@ -67,53 +87,120 @@ jobs:
           cache-from: type=gha,scope=sandboxd-image
           cache-to: type=gha,mode=max,scope=sandboxd-image
 
-  build:
+  # Resolves the immutable daemon tag before the build job, so the build
+  # job's lock can name it.
+  version:
     if: github.event_name != 'pull_request'
-    needs: test
-    permissions:
-      contents: read
-      packages: write
-    # Serialize publication so concurrent deployments cannot overwrite a tag.
-    concurrency:
-      group: sandboxd-publish
-      cancel-in-progress: false
+    runs-on: tuist-linux
+    timeout-minutes: 10
     outputs:
       image_tag: ${{ steps.version.outputs.image_tag }}
-    runs-on: tuist-linux
+      published: ${{ steps.published.outputs.published }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Resolve daemon version
         id: version
         run: |
           set -euo pipefail
           image_tag=$(bash .github/scripts/sandboxd-image-version.sh)
           echo "image_tag=$image_tag" >> "$GITHUB_OUTPUT"
-      - name: Reuse published daemon
-        id: existing
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Tells the build job whether it needs the tag's lock at all.
+      - name: Check published daemon
+        id: published
         env:
           IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
         run: |
           set -euo pipefail
+          published=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG")
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+
+  build:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    needs: version
+    # Serialize publication of one tag so concurrent deployments cannot
+    # overwrite it; the second run finds it published and reuses it. Keyed
+    # on the tag so a run whose tag is already published does not wait
+    # behind another tag's 17-31 minute build (2026-12-15: 15-38 minutes).
+    # A run whose images are all published already takes a lock of its own:
+    # runs needing a just-rebuilt tag waited 5-12 minutes in its line only to
+    # reuse it (2026-12-15). Published tags never change, so skipping the
+    # line cannot overwrite one; the build steps still check each image.
+    # Every waiting run keeps its place: with GitHub's default single pending
+    # slot a third run cancelled the second's publish, and that run then
+    # skipped canary (2026-12-11, run 48842754018).
+    concurrency:
+      group: sandboxd-publish-${{ needs.version.outputs.published == 'true' && format('reuse-{0}-{1}', github.run_id, github.run_attempt) || needs.version.outputs.image_tag }}
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      image_tag: ${{ needs.version.outputs.image_tag }}
+      digest: ${{ steps.publish.outputs.digest }}
+    runs-on: tuist-linux
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Reuse published daemon
+        id: existing
+        env:
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG")
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - id: publish
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         if: steps.existing.outputs.exists != 'true'
         with:
           context: .
           file: infra/sandboxd/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}
           cache-from: type=gha,scope=sandboxd-image
           cache-to: type=gha,mode=max,scope=sandboxd-image
+
+  # Signs what the build job pushed. A job of its own, so the OIDC token that
+  # signing needs is never available to the build's actions and scripts.
+  # When it fails, re-run it: the tag stays unattested, and deploys refuse it,
+  # until it succeeds.
+  attest:
+    needs: build
+    if: needs.build.outputs.digest != ''
+    # A signing failure must not skip the deploy that waits on this
+    # workflow: a reporting deploy proceeds, an enforcing one stops at its
+    # provenance check with the unsigned image named.
+    continue-on-error: true
+    permissions:
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.digest }}

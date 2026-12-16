@@ -2,13 +2,13 @@
 {
   "title": "Eklentiler",
   "titleTemplate": ":title · Ajan tabanlı kodlama · Özellikler · Kılavuzlar · Tuist",
-  "description": "Cursor için Tuist eklentisini veya satıcıdan bağımsız Agent Plugins paketini yükleyin."
+  "description": "Tuist'in Cursor eklentisini veya satıcıdan bağımsız Agent Plugins paketini yükleyin."
 }
 ---
 
 # Eklentiler
 
-Tuist, agent yeteneklerini ve barındırılan MCP sunucusunu eklenti olarak paketler; böylece ikisini birlikte kurabilirsiniz. Kodlama agentinize uygun paketi seçin.
+Tuist, aracı yeteneklerini ve barındırılan MCP sunucusunu eklenti olarak paketler; böylece ikisini birlikte kurabilirsiniz. Kodlama aracınıza uygun paketi seçin.
 
 ## Claude Code
 
@@ -23,29 +23,29 @@ Eklenti, Tuist yeteneklerini sağlar ve Claude Code'u barındırılan MCP sunucu
 
 ## Cursor
 
-[Cursor Marketplace](https://cursor.com/marketplace) üzerinden [Cursor için Tuist eklentisini](https://github.com/tuist/cursor-plugin) kurun:
+[Cursor Pazar Yeri](https://cursor.com/marketplace)nden [Cursor için Tuist eklentisini](https://github.com/tuist/cursor-plugin) yükleyin:
 
-1. Cursor kenar çubuğunda **Özelleştir** öğesini açın.
-2. **Tuist** araması yapın.
-3. **Kur** seçeneğini belirleyin, ardından eklentiyi mevcut proje için mi yoksa kullanıcı hesabınız için mi kuracağınızı seçin.
+1. Cursor kenar çubuğunda **Özelleştir** seçeneğini açın.
+2. **Tuist** arayın.
+3. **Yükle** seçeneğini belirleyin, ardından eklentiyi geçerli proje için mi yoksa kullanıcı hesabınız için mi yüklemek istediğinizi seçin.
 
 Aynı kurulum akışını açmak için Cursor'da `/add-plugin` yazabilirsiniz. Eklenti, Tuist yeteneklerini sağlar ve Cursor'u barındırılan MCP sunucusuna bağlar.
 
-Kuruluşunuz Cursor pazar yerlerini yönetiyorsa, önce **Ayarlar → Eklentiler → Takım Pazar Yerleri → Pazar Yerini İçe Aktar** yolundan `https://github.com/tuist/cursor-plugin` adresini içe aktarın.
+Kuruluşunuz Cursor pazar yerlerini yönetiyorsa, öncelikle **Ayarlar → Eklentiler → Takım Pazar Yerleri → Pazar Yerini İçe Aktar** yolundan `https://github.com/tuist/cursor-plugin` adresini içe aktarın.
 
-## Diğer kodlama agentleri
+## Diğer kodlama ajanları
 
-[Tuist Agent Plugin](https://github.com/tuist/agent-plugin), açık ve satıcıdan bağımsız [Agent Plugins](https://agent-plugins.org/) standardını takip eder. Uygun bir istemciyi, o istemcinin eklenti dizinlerini kurma veya referans verme talimatlarını izleyerek depoya yönlendirin:
+[Tuist Agent Plugin](https://github.com/tuist/agent-plugin), açık ve satıcıdan bağımsız [Agent Plugins](https://agent-plugins.org/) standardını takip eder. Uyumlu bir istemciyi, o istemcinin eklenti dizinlerini yükleme veya referans gösterme talimatlarını izleyerek depoya yönlendirin:
 
 ```bash
 git clone https://github.com/tuist/agent-plugin.git
 ```
 
-Tuist yeteneklerini kurar ve `https://tuist.dev/mcp` adresini uzak bir MCP sunucusu olarak kaydeder. Agent Plugins'i henüz desteklemeyen istemciler için <.localized_link href="/guides/features/agentic-coding/skills">yetkinlikleri</.localized_link> kurun veya <.localized_link href="/guides/features/agentic-coding/mcp">MCP sunucusunu</.localized_link> ayrı yapılandırın.
+Tuist yeteneklerini yükler ve `https://tuist.dev/mcp` adresini uzak bir MCP sunucusu olarak kaydeder. Henüz Agent Plugins'i desteklemeyen istemciler için <.localized_link href="/guides/features/agentic-coding/skills">yetenekleri</.localized_link> ayrı ayrı yükleyin veya <.localized_link href="/guides/features/agentic-coding/mcp">MCP sunucusunu</.localized_link> ayrı yapılandırın.
 
 ## Kimlik Doğrulama
 
-Çoğu yetenek Tuist komut satırı arayüzünü kullanır; bu nedenle, bir agentin proje verilerinize erişmesini istemeden önce arayüzü bir kez kimlik doğrulayın:
+Çoğu yetenek Tuist komut satırı arayüzünü kullanır; bu nedenle, bir ajandan proje verilerinize erişmesini istemeden önce arayüzü bir kez kimlik doğrulamasından geçirin:
 
 ```bash
 tuist auth login

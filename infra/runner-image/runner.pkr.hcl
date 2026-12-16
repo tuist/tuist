@@ -56,6 +56,7 @@ packer {
 #   /Users/runner/work/<owner>/<repo>           <- workspace, set via JIT work_folder
 #   /Users/runner/Library/LaunchAgents/         <- dev.tuist.runner.plist
 #   /opt/tuist/dispatch-poll.sh                 <- the dispatch poll loop (root-owned)
+#   /opt/tuist/select-xcode.sh                  <- selects the claim's Xcode, warms Xcodes while idle
 #   /opt/tuist/tcc-approvals.sh                 <- seeds/checks runner's standing TCC approvals
 #   /opt/tuist/metrics-poll.sh                  <- machine-metrics sampler (forked during a job)
 #   /opt/tuist/logd-watchdog.sh                 <- restarts a wedged logd (root LaunchDaemon)
@@ -171,10 +172,76 @@ variable "bitrise_cli_version" {
   default = "3.2.1"
 }
 
+variable "tuist_version" {
+  type        = string
+  description = "Tuist CLI preinstalled for runner. https://github.com/tuist/tuist/releases (bare-version tags only)."
+  # Installed to /opt/tuist/cli, outside runner's mise data directory. A
+  # repository that pins Tuist through mise still runs its own version. See
+  # AGENTS.md.
+  # renovate: datasource=github-releases depName=tuist/tuist
+  default = "4.218.2"
+}
+
 variable "bitrise_cli_sha256_darwin_arm64" {
   type        = string
   description = "SHA256 of the bitrise-Darwin-arm64 binary, from the release's checksums.txt."
   default     = "33bf12c80ece4bda6168b90481eb3cd021e385851013ef7d922c00d638a44ed5"
+}
+
+variable "go_version" {
+  type        = string
+  description = "Go on PATH for jobs, as on GitHub-hosted images. https://go.dev/dl/."
+  # Pinned rather than taken from Homebrew, so the Go a job gets moves only
+  # when a reviewed bump lands, not on every runner-image release.
+  # renovate: datasource=golang-version depName=go
+  default = "1.27.4"
+}
+
+variable "go_sha256_darwin_arm64" {
+  type        = string
+  description = "SHA256 of go<version>.darwin-arm64.tar.gz, from https://go.dev/dl/?mode=json."
+  default     = "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4"
+}
+
+variable "axe_version" {
+  type        = string
+  description = "AXe, the simulator input and accessibility CLI: a release's version, or a staging pre-release's whole tag. https://github.com/cameroncooke/AXe/releases."
+  # A staging pre-release of AXe's main (commit 32b2f2b), built and signed by
+  # AXe's own release workflow, because `--device-set`, which input on a cloud
+  # simulator's session needs, is in no release yet (2.2.0 predates it). Move
+  # back to the first release after 2.2.0. Measured on production 2026-12-07:
+  # taps, the home button, screenshots and the tree on a session's device.
+  # renovate: datasource=github-releases depName=cameroncooke/AXe
+  default = "staging-main-195-32b2f2b"
+}
+
+variable "axe_sha256" {
+  type        = string
+  description = "SHA256 of AXe-macOS-<tag>-universal.tar.gz, the release asset's digest on GitHub."
+  # Carried with `axe_version`, like `buildkite_agent_sha256_darwin_arm64`.
+  default = "407e4e21ad40a9d2ff5ebe9936b8d1d36d50e8433ba94e5d1c395fb5cfe81f04"
+}
+
+variable "jdk21_release" {
+  type        = string
+  description = "Temurin JDK 21 release tag, as on https://github.com/adoptium/temurin21-binaries/releases."
+  # Pinned like Go. Renovate proposes only update releases of 21; another
+  # Java major is a deliberate change (see renovate.json).
+  # renovate: datasource=github-releases depName=adoptium/temurin21-binaries
+  default = "jdk-21.0.13.1+2"
+}
+
+variable "jdk21_sha256_darwin_arm64" {
+  type        = string
+  description = "SHA256 of the release's aarch64 mac JDK tar.gz, from its .sha256.txt asset."
+  default     = "48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14"
+}
+
+locals {
+  # jdk-21.0.13.1+2 -> OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz
+  jdk21_archive = "OpenJDK21U-jdk_aarch64_mac_hotspot_${replace(trimprefix(var.jdk21_release, "jdk-"), "+", "_")}.tar.gz"
+  # 2.2.0 -> v2.2.0; a staging pre-release's tag stays as it is.
+  axe_tag = can(regex("^staging-", var.axe_version)) ? var.axe_version : "v${var.axe_version}"
 }
 
 # VM CPU/memory baked into the Tart image. Kept at 4 / 8 (same
@@ -207,9 +274,27 @@ variable "memory_gb" {
 # (macOS 27 hosts only). The build runs `tart` through `stacked-tart/`, which
 # turns the plugin's `tart clone` into `tart clone --stacked`. A stacked VM has
 # no `disk.img` for the plugin to edit, so the recovery partition is kept.
+variable "disk_size_gb" {
+  type        = number
+  default     = 200
+  description = "The job VM's disk in GB. Xcode bundles (bundle-* profiles) hold several Xcodes and take a bigger disk so a job keeps the 100 GiB the disk budget check requires; see runner-image-release.yml."
+}
+
+variable "prebooted_simulators_path" {
+  type        = string
+  default     = "/tmp/tuist-runner-prebooted-simulators.json"
+  description = "Host path the build downloads the image's pre-booted simulators to (/opt/tuist/prebooted-simulators.json, a JSON array of {runtime, name})."
+}
+
 variable "stacked" {
   type    = bool
   default = false
+}
+
+variable "profile" {
+  type        = string
+  default     = ""
+  description = "The profiles.json entry being built (`bundle-26`). A profile with a list in simulator-runtimes/ gets it as /opt/tuist/simulator-runtimes.txt, and its claims unregister the runtimes the job's Xcode did not install (select-xcode.sh trim-runtimes)."
 }
 
 source "tart-cli" "runner" {
@@ -233,8 +318,10 @@ source "tart-cli" "runner" {
   # The job VM's disk, grown from the base's 140 GB. A clone stores only
   # what its job writes, so the size costs host disk only when a job fills
   # it; the rack's disk plan (`rackFleet.machine` in
-  # values-managed-production.yaml) counts two guests at this size.
-  disk_size_gb = 200
+  # values-managed-production.yaml) counts two guests at this size. A
+  # bundle's three Xcodes use about 107 GB, so at 200 GB a job had 81 GiB
+  # (release 46162561067) and its profiles build at 240.
+  disk_size_gb = var.disk_size_gb
 }
 
 build {
@@ -247,7 +334,10 @@ build {
   # undoes its changes, and a build has passed this step with the container
   # still at the base's size, so each attempt is judged by the sizes
   # afterwards rather than by its exit status: the container claimed the
-  # disk once at most 5 GB (the 524 MB ISC partition) is left outside it.
+  # disk once at most 5 GB of it is in no partition. The space other
+  # partitions hold does not count: on Tahoe that is the 524 MB ISC
+  # partition, but the macOS 27 base keeps about 5.9 GB outside the
+  # container, which resizeContainer cannot claim (-69519).
   # A failed claim would leave the 60 GB `disk_size_gb` added outside it and
   # fail the disk budget check at the end of the build.
   provisioner "shell" {
@@ -257,7 +347,8 @@ build {
       "disk=$${store%s*}",
       "size() { diskutil info -plist \"$1\" | plutil -extract TotalSize raw -; }",
       "printf 'y\\n' | sudo diskutil repairDisk \"$disk\"",
-      "for attempt in 1 2 3 4 5; do sudo diskutil apfs resizeContainer \"$store\" 0 2>&1 || true; unclaimed=$(( $(size \"$disk\") - $(size \"$store\") )); echo \"resizeContainer attempt $attempt: $(size \"$store\") of $(size \"$disk\") bytes in the container\"; [ \"$unclaimed\" -gt 5000000000 ] || break; [ \"$attempt\" -lt 5 ] || { echo \"the APFS container still leaves $unclaimed bytes of $disk unclaimed\" >&2; exit 1; }; echo \"retrying in 15 s\" >&2; sleep 15; done"
+      "partitioned() { local i=0 sum=0 s; while s=$(diskutil list -plist \"$disk\" | plutil -extract \"AllDisksAndPartitions.0.Partitions.$i.Size\" raw - 2>/dev/null); do sum=$((sum + s)); i=$((i + 1)); done; echo \"$sum\"; }",
+      "for attempt in 1 2 3 4 5; do sudo diskutil apfs resizeContainer \"$store\" 0 2>&1 || true; unclaimed=$(( $(size \"$disk\") - $(partitioned) )); echo \"resizeContainer attempt $attempt: $(size \"$store\") of $(size \"$disk\") bytes in the container\"; [ \"$unclaimed\" -gt 5000000000 ] || break; [ \"$attempt\" -lt 5 ] || { echo \"$unclaimed bytes of $disk are still in no partition\" >&2; exit 1; }; echo \"retrying in 15 s\" >&2; sleep 15; done"
     ]
   }
 
@@ -289,7 +380,10 @@ build {
       "set -euo pipefail",
       "security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain > /tmp/tuist-system-roots.pem",
       "bash /tmp/tuist-pem-store.sh extract-blocked /tmp/tuist-system-roots.pem /tmp/tuist-blocked-cas",
-      "openssl verify -CAfile /tmp/tuist-issuer-roots.pem /tmp/tuist-negative-intermediate.pem",
+      # The negative control must chain to its issuer. From macOS 27.2.1 on,
+      # the guest's openssl already reports it revoked (error 23), which is the
+      # containment this step enforces; any other failure still stops the build.
+      "if ! out=$(openssl verify -CAfile /tmp/tuist-issuer-roots.pem /tmp/tuist-negative-intermediate.pem 2>&1); then echo \"$out\"; echo \"$out\" | grep -q 'verification failed: 23 (certificate revoked)' || exit 1; echo 'Negative control is already revoked on this macOS'; else echo \"$out\"; fi",
       "if security verify-cert -c /tmp/tuist-negative-intermediate.pem -p basic -R offline >/dev/null 2>&1; then echo 'Native negative-chain baseline: trusted before containment'; else echo 'Native negative-chain baseline: already rejected; no differential containment claim'; fi",
       "echo 'admin' | sudo -S true",
       # SIP protects this authorization rule on current macOS. Authenticate
@@ -303,7 +397,21 @@ build {
       "echo 'admin' | sudo -S install -m 0644 /tmp/tuist-cacerts.pem /etc/ssl/cert.pem",
       "rm /tmp/tuist-cacerts.pem",
       "/opt/homebrew/bin/brew update",
-      "HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 /opt/homebrew/bin/brew upgrade ca-certificates",
+      # TCC names the base agent's versioned Cellar path. Preserve it before
+      # brew upgrades the symlink and cleanup removes that version.
+      "/usr/bin/python3 -c 'import os; print(os.path.realpath(\"/opt/homebrew/bin/tart-guest-agent\"))' > /var/tmp/tuist-base-guest-agent-path",
+      # Upgrade every formula, not only ca-certificates: Layer 1 rebuilds only
+      # for a new Xcode, so its formulae go stale, and a job's `brew install`
+      # then has to upgrade the outdated dependencies its bottles link against
+      # first (about 3 s of a 9 s `brew install sysbench fio`). Runs before the
+      # filter below, so the filtered store is the upgraded ca-certificates.
+      "HOMEBREW_NO_ASK=1 /opt/homebrew/bin/brew upgrade --formula",
+      # Libraries GitHub's macOS 26 image preinstalls (`brew.common_packages`
+      # in actions/runner-images' toolset-26.json). Each formula a job's
+      # `brew install` pours costs it about 0.6 s, so a dependency it already
+      # finds installed is time saved; libpq brings icu4c and krb5 with it.
+      "HOMEBREW_NO_ASK=1 /opt/homebrew/bin/brew install --formula libpq libsodium openssl@3 openssl@4 zstd gmp",
+      "/opt/homebrew/bin/brew cleanup --prune=all",
       "bash /tmp/tuist-pem-store.sh filter /opt/homebrew/etc/ca-certificates/cert.pem /tmp/tuist-homebrew-roots.pem",
       "sudo install -m 0644 /tmp/tuist-homebrew-roots.pem /opt/homebrew/etc/ca-certificates/cert.pem",
       "bash /tmp/tuist-pem-store.sh check /etc/ssl/cert.pem /opt/homebrew/etc/ca-certificates/cert.pem",
@@ -337,6 +445,21 @@ build {
       "set -euo pipefail",
       "echo 'admin' | sudo -S rm -rf /Users/runner",
       "echo 'admin' | sudo -S sysadminctl -addUser runner -fullName 'GitHub Actions Runner' -password runner -admin",
+      # Layer 1 warmed the most-used simulators as admin (warm-simulators.sh). Hand
+      # the device set to runner, whose jobs boot them; a rename on the same
+      # volume, so it adds under 1 GB to the overlay. A base without warmed
+      # devices keeps today's behaviour: runner's set is created on first use.
+      "warmed_kb=$(sudo du -sk /Users/admin/Library/Developer/CoreSimulator/Devices 2>/dev/null | cut -f1 || true); if [ \"$${warmed_kb:-0}\" -gt 1048576 ]; then sudo mkdir -p /Users/runner/Library/Developer && sudo mv /Users/admin/Library/Developer/CoreSimulator /Users/runner/Library/Developer/CoreSimulator && sudo chown -R runner:staff /Users/runner/Library/Developer && echo \"Moved the warmed simulators to runner: $(sudo du -sh /Users/runner/Library/Developer/CoreSimulator | cut -f1)\"; fi",
+      # launchd_sim keeps its logs and persisted service overrides outside the
+      # device data. Hand over only stores belonging to runner's device set;
+      # otherwise launchctl succeeds in memory but loses changes on shutdown.
+      # Only devices Layer 1 booted have a store. On those, disable PosterBoard
+      # (launchctl disable user/foreground/com.apple.PosterBoard, written to the
+      # store's disabled.plist without a boot): its poster extensions fill the
+      # CPU after each boot, and without them a job's first install is about
+      # 7 s faster (20.1 to 13.3 s median). The wallpaper the warm boot
+      # rendered still shows, and UI tests, alerts and screenshots are unchanged.
+      "sudo /bin/bash -ec 'for device in /Users/runner/Library/Developer/CoreSimulator/Devices/*; do [ -d \"$device/data\" ] || continue; state=/private/var/tmp/com.apple.CoreSimulator.SimDevice.$${device##*/}; if [ -d \"$state\" ]; then plist=\"$state/disabled.plist\"; /usr/libexec/PlistBuddy -c \"Set :com.apple.PosterBoard true\" \"$plist\" 2>/dev/null || /usr/libexec/PlistBuddy -c \"Add :com.apple.PosterBoard bool true\" \"$plist\" >/dev/null; chown -R runner:staff \"$state\"; echo \"PosterBoard disabled on $${device##*/}\"; fi; done'",
       "echo 'admin' | sudo -S mkdir -p /opt/tuist /etc/tuist",
       "echo 'admin' | sudo -S chown root:wheel /opt/tuist"
     ]
@@ -399,13 +522,15 @@ build {
   # Automatically" pane, which is exactly what the dashboard VNC
   # would then show. macOS 11+ rejects silent .mobileconfig installs,
   # so seed the macOS 15+ SkipSetupItems preferences directly and also
-  # write the older seen flags that previous Setup Assistant releases
-  # still consult.
+  # mark the panes seen for runner. These VMs are not MDM-enrolled, so
+  # the managed preferences alone do not suppress every onboarding pane.
+  # Keep the per-user flags complete, including Accessibility, and stamp
+  # the current OS version so the cloned image does not repeat onboarding.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
       "echo 'admin' | sudo -S true",
-      "SETUP_ITEMS=(AppleID Appearance Biometric Diagnostics FileVault iCloudStorage Intelligence Location Privacy ScreenTime Siri SoftwareUpdate UnlockWithWatch UpdateCompleted Welcome)",
+      "SETUP_ITEMS=(Accessibility AppleID Appearance AppStore Biometric Diagnostics FileVault iCloudDiagnostics iCloudStorage Intelligence Location OSShowcase Privacy ScreenTime Siri SoftwareUpdate TermsOfAddress TOS UnlockWithWatch UpdateCompleted Welcome)",
       "sudo mkdir -p '/Library/Managed Preferences' '/Library/Managed Preferences/runner'",
       "write_skip_items() { local plist=\"$1\"; sudo rm -f \"$plist\"; sudo plutil -create xml1 \"$plist\"; sudo /usr/libexec/PlistBuddy -c 'Add :SkipSetupItems array' \"$plist\"; for item in \"$${SETUP_ITEMS[@]}\"; do sudo /usr/libexec/PlistBuddy -c \"Add :SkipSetupItems: string $item\" \"$plist\"; done; sudo chmod 644 \"$plist\"; }",
       "write_skip_items '/Library/Managed Preferences/com.apple.SetupAssistant.managed.plist'",
@@ -416,25 +541,47 @@ build {
       "sudo chmod 755 '/Library/Managed Preferences' '/Library/Managed Preferences/runner'",
       "PRODUCT_VERSION=$(sw_vers -productVersion)",
       "BUILD_VERSION=$(sw_vers -buildVersion)",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant DidSeeCloudSetup -bool true",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant DidSeeSiriSetup -bool true",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant DidSeePrivacy -bool true",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant LastSeenCloudProductVersion \"$PRODUCT_VERSION\"",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant LastSeenBuddyBuildVersion \"$BUILD_VERSION\"",
-      "sudo -u runner defaults write com.apple.SetupAssistant DidSeeCloudSetup -bool true",
-      "sudo -u runner defaults write com.apple.SetupAssistant DidSeeSiriSetup -bool true",
-      "sudo -u runner defaults write com.apple.SetupAssistant DidSeePrivacy -bool true",
-      "sudo -u runner defaults write com.apple.SetupAssistant LastSeenCloudProductVersion \"$PRODUCT_VERSION\"",
-      "sudo -u runner defaults write com.apple.SetupAssistant LastSeenBuddyBuildVersion \"$BUILD_VERSION\"",
+      "mark_seen() {",
+      "  for key in DidSeeAccessibility DidSeeActivationLock DidSeeAppStore DidSeeAppearanceSetup DidSeeApplePaySetup DidSeeCloudSetup DidSeeLockdownMode DidSeePrivacy DidSeeScreenTime DidSeeSiriSetup DidSeeSyncSetup DidSeeSyncSetup2 DidSeeTermsOfAddress DidSeeTouchIDSetup DidSeeiCloudLoginForStorageServices; do \"$@\" \"$key\" -bool true; done",
+      "  for key in DidSeeNewFeaturesProductVersion LastSeenAgeRangeSelectionProductVersion LastSeenCloudProductVersion LastSeenDiagnosticsProductVersion LastSeenIntelligenceProductVersion LastSeenSiriProductVersion LastSeenSyncProductVersion LastSeeniCloudStorageServicesProductVersion; do \"$@\" \"$key\" -string \"$PRODUCT_VERSION\"; done",
+      "  \"$@\" LastSeenBuddyBuildVersion -string \"$BUILD_VERSION\"",
+      "}",
+      "mark_seen sudo defaults write /Library/Preferences/com.apple.SetupAssistant",
+      "mark_seen sudo -u runner -H defaults write com.apple.SetupAssistant",
       "sudo -u runner defaults write com.apple.SoftwareUpdate AutomaticCheckEnabled -bool false",
       "sudo -u runner defaults write com.apple.SoftwareUpdate AutomaticDownload -bool false"
+    ]
+  }
+
+  # softwareupdated is a system daemon and reads the system domain, not
+  # runner's: with only the per-user keys above, a macOS 27 guest still
+  # checks within seconds of boot and downloads and prepares a pending
+  # minor update. On staging (2026-11-27, 27.2 26B123 offered 27.2.1) that
+  # grew Preboot from 9.5 to 19.0 GB and Recovery from 1.5 to 3.0 GB within
+  # five minutes, so the data volume's free space fell from 106.8 to
+  # 94.0 GiB on a VM that ran nothing. With these system-domain keys the
+  # same guest stayed at 106.5 GiB for 45 minutes: softwareupdated still
+  # scans and sees the update, but logs "auto download disabled" and never
+  # prepares it. On macOS 27 `softwareupdate --schedule` still reports
+  # checking as on afterwards, so it is printed, not asserted. Copies in
+  # `/Library/Managed Preferences` do not survive to runtime and did nothing.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "echo 'admin' | sudo -S true",
+      "for key in AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates CriticalUpdateInstall ConfigDataInstall; do sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate \"$key\" -bool false; done",
+      "sudo defaults write /Library/Preferences/com.apple.commerce AutoUpdate -bool false",
+      "sudo softwareupdate --schedule off || true",
+      "sudo softwareupdate --schedule || true"
     ]
   }
 
   # The base installs the Metal Toolchain as `admin`, and Xcode 26.1
   # only exposes a downloaded toolchain to the user that installed
   # it. Running the download as `runner` registers it for the user
-  # jobs run as.
+  # jobs run as. It runs for every installed Xcode (the
+  # `Xcode_<major.minor>.app` aliases are symlinks and skipped), so each
+  # Xcode of a bundle image has its toolchain, whichever one a job selects.
   #
   # The toolchain build is passed explicitly: without it `xcodebuild`
   # asks Apple for a toolchain under the Xcode's own build, and Apple
@@ -445,14 +592,17 @@ build {
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
-      "XCODE_BUILD=$(xcodebuild -version | awk '/^Build version/ {print $3}')",
       "INDEX=$(mktemp)",
       "curl -fsSL https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex -o \"$INDEX\"",
-      "METAL_BUILD=''",
-      "for i in $(seq 0 $(($(plutil -extract xcodeToOtherDownloadablesMappings raw -o - \"$INDEX\") - 1))); do if [ \"$(plutil -extract xcodeToOtherDownloadablesMappings.$i.assetType raw -o - \"$INDEX\")\" = metalToolchain ] && [ \"$(plutil -extract xcodeToOtherDownloadablesMappings.$i.xcodeBuildUpdate raw -o - \"$INDEX\")\" = \"$XCODE_BUILD\" ]; then METAL_BUILD=$(plutil -extract xcodeToOtherDownloadablesMappings.$i.assetBuildUpdate raw -o - \"$INDEX\"); fi; done",
-      "rm -f \"$INDEX\"",
-      "[ -n \"$METAL_BUILD\" ] || { echo \"Apple's downloadable index maps no Metal Toolchain to Xcode build $XCODE_BUILD\" >&2; exit 1; }",
-      "echo 'admin' | sudo -S -u runner -H /bin/zsh -lc \"xcodebuild -downloadComponent MetalToolchain -buildVersion $METAL_BUILD\""
+      "for APP in /Applications/Xcode_*.app; do",
+      "  [ -L \"$APP\" ] && continue",
+      "  XCODE_BUILD=$(DEVELOPER_DIR=\"$APP/Contents/Developer\" xcodebuild -version | awk '/^Build version/ {print $3}')",
+      "  METAL_BUILD=''",
+      "  for i in $(seq 0 $(($(plutil -extract xcodeToOtherDownloadablesMappings raw -o - \"$INDEX\") - 1))); do if [ \"$(plutil -extract xcodeToOtherDownloadablesMappings.$i.assetType raw -o - \"$INDEX\")\" = metalToolchain ] && [ \"$(plutil -extract xcodeToOtherDownloadablesMappings.$i.xcodeBuildUpdate raw -o - \"$INDEX\")\" = \"$XCODE_BUILD\" ]; then METAL_BUILD=$(plutil -extract xcodeToOtherDownloadablesMappings.$i.assetBuildUpdate raw -o - \"$INDEX\"); fi; done",
+      "  [ -n \"$METAL_BUILD\" ] || { echo \"Apple's downloadable index maps no Metal Toolchain to Xcode build $XCODE_BUILD ($APP)\" >&2; exit 1; }",
+      "  echo 'admin' | sudo -S -u runner -H /bin/zsh -lc \"DEVELOPER_DIR=$APP/Contents/Developer xcodebuild -downloadComponent MetalToolchain -buildVersion $METAL_BUILD\"",
+      "done",
+      "rm -f \"$INDEX\""
     ]
   }
 
@@ -542,6 +692,97 @@ build {
     ]
   }
 
+  # Go, as GitHub-hosted images ship it. Tools that build Go on the machine
+  # rely on it: the Bitrise CLI compiles steps that ship no prebuilt binary
+  # with the `go` on PATH, and without one downloads Go 1.22.12, whose
+  # binaries macOS 26 refuses to load ("missing LC_UUID load command"; Go
+  # emits LC_UUID by default from 1.24). Installed here rather than in the
+  # base image so a bump ships in one runner-image release instead of a
+  # rebuild of every base.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "cd /tmp",
+      "curl -sSL -o go.tar.gz https://go.dev/dl/go${var.go_version}.darwin-arm64.tar.gz",
+      "echo '${var.go_sha256_darwin_arm64}  go.tar.gz' | shasum -a 256 -c -",
+      "echo 'admin' | sudo -S tar -C /usr/local -xzf go.tar.gz",
+      "echo 'admin' | sudo -S ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/",
+      "rm go.tar.gz"
+    ]
+  }
+
+  # AXe drives a booted simulator headless: taps, swipes, typing, keys and
+  # its accessibility tree, through the private SimulatorKit frameworks
+  # Apple offers no public API for. The sandbox device tools
+  # (server/lib/tuist/sandboxes/devices.ex) call /opt/axe/axe; measured on
+  # Xcode 26.6 it drove two simulators at once with no Simulator.app window.
+  # Pinned rather than taken from its Homebrew tap, which serves only the
+  # newest release, so an AXe change reaches sandboxes only in a reviewed
+  # bump. The universal archive ships signed; the tap's is signed ad hoc at
+  # install. AXe is GPL-3.0-only: it runs unmodified as its own process, and
+  # none of its code may be linked into Tuist's.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "cd /tmp",
+      "curl -fsSL -o axe.tar.gz https://github.com/cameroncooke/AXe/releases/download/${local.axe_tag}/AXe-macOS-${local.axe_tag}-universal.tar.gz",
+      "echo '${var.axe_sha256}  axe.tar.gz' | shasum -a 256 -c -",
+      "echo 'admin' | sudo -S mkdir -p /opt/axe",
+      "echo 'admin' | sudo -S tar -C /opt/axe --no-same-owner -xzf axe.tar.gz",
+      # The archive's top directory is 0700, which root's extraction keeps and
+      # which would hide AXe from runner (measured on 2.2.0).
+      "echo 'admin' | sudo -S chmod -R go+rX,go-w /opt/axe",
+      "rm axe.tar.gz",
+      # The digest pins the build; a staging build's --version names the
+      # commit, not the tag. The server needs --device-set (devices.ex).
+      "/opt/axe/axe --version",
+      "/opt/axe/axe describe-ui --help 2>&1 | grep -- --device-set >/dev/null"
+    ]
+  }
+
+  # simstream serves a simulator's live view: H.264 of its framebuffer and
+  # touch, key and text input through dtuhidd, the HID path AXe uses, so the
+  # two work side by side. Built from infra/simstream by
+  # build-runner-image-binaries; the server's view scripts
+  # (server/lib/tuist/sandboxes/devices.ex) run /opt/simstream/simstream and
+  # answer `view_unavailable` on an image without it.
+  provisioner "file" {
+    source      = "${path.root}/build/simstream"
+    destination = "/tmp/simstream"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "echo 'admin' | sudo -S mkdir -p /opt/simstream",
+      "echo 'admin' | sudo -S install -m 0755 /tmp/simstream /opt/simstream/simstream",
+      "rm /tmp/simstream",
+      # A device that doesn't exist: simstream loads CoreSimulator from the
+      # selected Xcode, finds nothing and exits 1.
+      "set +e; out=\"$(/opt/simstream/simstream serve --udid 00000000-0000-0000-0000-000000000000 2>&1)\"; code=$?; set -e",
+      "[ \"$code\" -eq 1 ] && echo \"$out\" | grep -q 'not found'"
+    ]
+  }
+
+  # JDK 21, the current LTS and GitHub-hosted images' default Java, for
+  # Gradle, Android and other JVM tooling. Installed where macOS looks for
+  # JDKs, so /usr/bin/java and /usr/libexec/java_home find it, with
+  # JAVA_HOME and GitHub's JAVA_HOME_21_arm64 in runner's login shell.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "cd /tmp",
+      "curl -sSL -o jdk.tar.gz https://github.com/adoptium/temurin21-binaries/releases/download/${replace(var.jdk21_release, "+", "%2B")}/${local.jdk21_archive}",
+      "echo '${var.jdk21_sha256_darwin_arm64}  jdk.tar.gz' | shasum -a 256 -c -",
+      "mkdir -p /tmp/jdk && tar -C /tmp/jdk -xzf jdk.tar.gz",
+      "echo 'admin' | sudo -S mkdir -p /Library/Java/JavaVirtualMachines",
+      "echo 'admin' | sudo -S mv /tmp/jdk/${var.jdk21_release} /Library/Java/JavaVirtualMachines/temurin-21.jdk",
+      "echo 'admin' | sudo -S chown -R root:wheel /Library/Java/JavaVirtualMachines/temurin-21.jdk",
+      "rm -rf jdk.tar.gz /tmp/jdk",
+      "printf '\\nexport JAVA_HOME_21_arm64=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home\\nexport JAVA_HOME=\"$JAVA_HOME_21_arm64\"\\n' | sudo tee -a /Users/runner/.zprofile >/dev/null"
+    ]
+  }
+
   provisioner "file" {
     source      = "${path.root}/build/tuist-cache-volume"
     destination = "/tmp/tuist-cache-volume"
@@ -555,6 +796,11 @@ build {
   provisioner "file" {
     source      = "${path.root}/dispatch-poll.sh"
     destination = "/tmp/dispatch-poll.sh"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/select-xcode.sh"
+    destination = "/tmp/select-xcode.sh"
   }
 
   provisioner "file" {
@@ -603,6 +849,21 @@ build {
   }
 
   provisioner "file" {
+    source      = "${path.root}/build/tart-guest-agent"
+    destination = "/tmp/tart-guest-agent"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/guest-rpc-agent.plist"
+    destination = "/tmp/dev.tuist.guest-rpc-agent.plist"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/guest-rpc-exec.sh"
+    destination = "/tmp/guest-rpc-exec.sh"
+  }
+
+  provisioner "file" {
     source      = "${path.root}/runner-shell-agent-supervisor.sh"
     destination = "/tmp/runner-shell-agent-supervisor.sh"
   }
@@ -624,9 +885,17 @@ build {
     inline = [
       "echo 'admin' | sudo -S install -m 0755 /tmp/inject-env.sh /opt/tuist/inject-env.sh",
       "echo 'admin' | sudo -S install -m 0755 /tmp/dispatch-poll.sh /opt/tuist/dispatch-poll.sh",
+      "echo 'admin' | sudo -S install -m 0755 /tmp/select-xcode.sh /opt/tuist/select-xcode.sh",
       "echo 'admin' | sudo -S install -m 0755 /tmp/metrics-poll.sh /opt/tuist/metrics-poll.sh",
       "echo 'admin' | sudo -S install -m 0755 /tmp/logd-watchdog.sh /opt/tuist/logd-watchdog.sh",
       "echo 'admin' | sudo -S install -m 0755 /tmp/runner-shell-agent /opt/tuist/runner-shell-agent",
+      "echo 'admin' | sudo -S install -m 0755 /tmp/tart-guest-agent /opt/tuist/tart-guest-agent",
+      "echo 'admin' | sudo -S /usr/libexec/PlistBuddy -c 'Set :ProgramArguments:0 /opt/tuist/tart-guest-agent' /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist",
+      # Start RPC as runner at system boot, without waiting for desktop login.
+      # Clipboard/display integration still belongs to the GUI session. macOS 27
+      # guests accept RPC from the daemon but never finish a command, so they
+      # keep the base's GUI LaunchAgent RPC (see AGENTS.md).
+      "if [ \"$(sw_vers -productVersion | cut -d. -f1)\" -lt 27 ]; then echo 'admin' | sudo -S install -m 0755 /tmp/guest-rpc-exec.sh /opt/tuist/guest-rpc-exec.sh && echo 'admin' | sudo -S install -m 0644 -o root -g wheel /tmp/dev.tuist.guest-rpc-agent.plist /Library/LaunchDaemons/dev.tuist.guest-rpc-agent.plist && echo 'admin' | sudo -S /usr/libexec/PlistBuddy -c 'Set :ProgramArguments:1 --run-vdagent' /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist; fi",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-cache-volume /usr/local/bin/tuist-cache-volume",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-runner-cache /usr/local/bin/tuist-runner-cache",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-gitlab-runner /opt/tuist/tuist-gitlab-runner",
@@ -646,7 +915,27 @@ build {
       # agent-config.yml dispatch-poll writes.
       "echo 'admin' | sudo -S mkdir -p /opt/tuist/bitrise-hooks",
       "echo 'admin' | sudo -S install -m 0755 /tmp/bitrise-hooks/build-start /opt/tuist/bitrise-hooks/build-start",
-      "rm -rf /tmp/inject-env.sh /tmp/dispatch-poll.sh /tmp/metrics-poll.sh /tmp/logd-watchdog.sh /tmp/tuist-runner-cache /tmp/runner-shell-agent /tmp/runner-shell-agent-supervisor.sh /tmp/tuist-cas-proxy /tmp/dev.tuist.runner-shell-agent.plist /tmp/dev.tuist.logd-watchdog.plist /tmp/buildkite-hooks /tmp/bitrise-hooks"
+      "rm -rf /tmp/inject-env.sh /tmp/dispatch-poll.sh /tmp/metrics-poll.sh /tmp/logd-watchdog.sh /tmp/tuist-runner-cache /tmp/runner-shell-agent /tmp/tart-guest-agent /tmp/guest-rpc-exec.sh /tmp/runner-shell-agent-supervisor.sh /tmp/tuist-cas-proxy /tmp/dev.tuist.runner-shell-agent.plist /tmp/dev.tuist.guest-rpc-agent.plist /tmp/dev.tuist.logd-watchdog.plist /tmp/buildkite-hooks /tmp/bitrise-hooks"
+    ]
+  }
+
+  # The node shim (infra/linux-runner-image/cmd/tuist-node-shim) takes each
+  # bundled node's name, with the real one beside it as node.real. While the
+  # host's tart-kubelet answers on TUIST_ACTIONS_CACHE_URL, it points a
+  # JavaScript action's Actions cache at the host instead of GitHub's. A
+  # runner release without node externals fails the bake: it needs the shim.
+  provisioner "file" {
+    source      = "${path.root}/build/tuist-node-shim"
+    destination = "/tmp/tuist-node-shim"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "cd /Users/runner/actions-runner",
+      "ls -d externals/node*/bin/node >/dev/null",
+      "for node in externals/node*/bin/node; do echo 'admin' | sudo -S -u runner mv \"$node\" \"$node.real\" && echo 'admin' | sudo -S install -m 0755 -o runner -g staff /tmp/tuist-node-shim \"$node\"; done",
+      "rm -f /tmp/tuist-node-shim"
     ]
   }
 
@@ -729,7 +1018,8 @@ build {
     inline = [
       "set -euo pipefail",
       "sudo install -m 0755 -o root -g wheel /tmp/tcc-approvals.sh /opt/tuist/tcc-approvals.sh",
-      "rm -f /tmp/tcc-approvals.sh"
+      "sudo /opt/tuist/tcc-approvals.sh guest-agent \"$(cat /var/tmp/tuist-base-guest-agent-path)\"",
+      "rm -f /tmp/tcc-approvals.sh /var/tmp/tuist-base-guest-agent-path"
     ]
   }
 
@@ -753,6 +1043,136 @@ build {
     ]
   }
 
+  # Exercise RPC identity and privacy grants, not just a running process.
+  provisioner "shell-local" {
+    environment_vars = [
+      "TUIST_GUEST_VM=${var.output_image}",
+      "TUIST_GUEST_EXEC_TEST=${abspath(path.root)}/guest-rpc-exec_test.py"
+    ]
+    inline = [
+      <<-SCRIPT
+      python3 - <<'PY'
+      import os, pathlib, subprocess, time
+      subprocess.run(['tart', '--version'], check=True, timeout=10)
+      command = ['tart', 'exec', os.environ['TUIST_GUEST_VM']]
+      # The first desktop login can start RPC 40 to 111 s after kernel boot, well
+      # after SSH and tccd. Budget that startup only for this readiness call.
+      started = time.monotonic()
+      while True:
+          remaining = 180 - (time.monotonic() - started)
+          if remaining <= 0:
+              raise TimeoutError('Guest RPC did not become ready within 180 seconds')
+          try:
+              # tart itself gives up on a connection after 30 s. Reconnect
+              # while the guest starts instead of extending only Python's timeout.
+              result = subprocess.run(command + ['/usr/bin/id', '-un'], capture_output=True, text=True, check=True, timeout=min(5, remaining))
+          except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+              print(f'Guest RPC not ready: {error}; stderr={error.stderr!r}', flush=True)
+              time.sleep(min(0.5, max(0, 180 - (time.monotonic() - started))))
+              continue
+          assert result.stdout.strip() == 'runner', result.stdout
+          break
+      print(f'Guest RPC ready after {time.monotonic() - started:.2f}s', flush=True)
+      # RPC answers before runner's desktop login finishes, and the wrapper's
+      # launchctl asuser blocks until that session exists (release 47780680953:
+      # login came 48 s into the wrapper test, which then timed out). Wait for it.
+      started = time.monotonic()
+      while True:
+          try:
+              # This command can itself stall in the wrapper until login.
+              if subprocess.run(command + ['/usr/bin/pgrep', '-u', 'runner', '-x', 'Finder'], capture_output=True, timeout=10).returncode == 0:
+                  break
+          except subprocess.TimeoutExpired:
+              pass
+          if time.monotonic() - started > 180:
+              raise TimeoutError('runner desktop did not start within 180 seconds')
+          time.sleep(2)
+      print(f'Runner desktop ready after {time.monotonic() - started:.2f}s', flush=True)
+      if subprocess.run(command + ['/bin/test', '-x', '/opt/tuist/guest-rpc-exec.sh'], timeout=30).returncode == 0:
+          subprocess.run(command + ['/usr/bin/python3', '-c', pathlib.Path(os.environ['TUIST_GUEST_EXEC_TEST']).read_text()], check=True, timeout=60)
+      # On macOS 26 guests RPC starts at boot, so being ready no longer means
+      # runner's desktop is: one capture failed with "could not create image
+      # from display" 24 s after login (runner-image-release 47700282094).
+      # Retry while the desktop settles, then show what held it up.
+      capture = command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"']
+      started = time.monotonic()
+      while True:
+          try:
+              subprocess.run(capture, capture_output=True, text=True, check=True, timeout=30)
+              break
+          except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+              print(f'Screen capture failed: {error}; stderr={error.stderr!r}', flush=True)
+              if time.monotonic() - started >= 60:
+                  subprocess.run(command + ['/bin/sh', '-c', 'echo "console owner: $(stat -f %Su /dev/console)"; ps -axo pid,user,etime,comm | grep -E "WindowServer|loginwindow|Setup Assistant|Finder" | grep -v grep'], timeout=30)
+                  raise
+              time.sleep(3)
+      print(f'Screen capture succeeded after {time.monotonic() - started:.2f}s', flush=True)
+      PY
+      SCRIPT
+    ]
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/setup-assistant.sh"
+    destination = "/tmp/setup-assistant.sh"
+  }
+
+  # Complete runner's first-login flow while the skip list is effective.
+  # ManagedClient removes unmanaged skip preferences on the next boot.
+  # Then grant Screen Recording to the job agents, now that the capture test
+  # above has created replayd's container, so a job's screencapture neither
+  # fails nor leaves a prompt on the VNC desktop.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo bash /tmp/setup-assistant.sh",
+      "rm -f /tmp/setup-assistant.sh",
+      "sudo /opt/tuist/tcc-approvals.sh screen-capture"
+    ]
+  }
+
+  # Register the simulator runtimes as disk images instead of cryptexes.
+  # Layer 1 registers Xcode 27's runtimes as cryptexes personalized for the
+  # build VM, and every runner VM gets its own identity (`tart set
+  # --random-serial`), so cryptexd rejects that personalization on each boot.
+  # simdiskimaged then mounts the runtimes as disk images and, 20 to 60 s
+  # later, remounts them as cryptexes, and a simulator clone during the switch
+  # fails with "missing runtime bundle". Without images.plist simdiskimaged
+  # rediscovers the runtimes and registers them as disk images (mountAsDMG,
+  # as Xcode 26 runtimes are), which every later boot mounts once and keeps.
+  # Runs right after a reboot, before anything starts CoreSimulator. Where
+  # simdiskimaged does not re-register every runtime as a disk image (macOS 27
+  # guests, Xcode 27.3 beta), it keeps the disk images it got and warns with
+  # the runtimes left as cryptexes, so that profile does not hold the release.
+  # Only when none became a disk image does it restore the original
+  # images.plist. When some did but a runtime is still not available after the
+  # wait (45 s per runtime), the build fails and names it: restoring the
+  # cryptexes there shipped 0.88.3 and 0.88.4, whose jobs lost runtimes
+  # mid-test. Empty mountpoints a previous build left under
+  # Volumes are removed first. Saved cryptex personalization manifests are
+  # moved aside with images.plist: simdiskimaged registers a runtime that
+  # still has one as a cryptex again (bundle-27's watchOS 27.0). See AGENTS.md.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "PLIST=/Library/Developer/CoreSimulator/Images/images.plist",
+      "if ! sudo plutil -p $PLIST | grep personalizeAndMountAsCryptex >/dev/null; then echo 'no cryptex simulator runtimes to re-register'; exit 0; fi",
+      "if pgrep -x simdiskimaged >/dev/null; then echo 'simdiskimaged is already running; it would keep the cryptex registration' >&2; exit 1; fi",
+      "EXPECTED=$(sudo plutil -p $PLIST | grep -o 'com\\.apple\\.CoreSimulator\\.SimRuntime\\.[A-Za-z0-9.-]*' | sort -u | wc -l | tr -d ' ')",
+      "[ \"$EXPECTED\" -gt 0 ] || { echo 'images.plist names no simulator runtime' >&2; exit 1; }",
+      "sudo find /Library/Developer/CoreSimulator/Volumes -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true",
+      "sudo mv $PLIST /var/tmp/images.plist.cryptex",
+      "PERS=/Library/Developer/CoreSimulator/Cryptex/Personalization; sudo mkdir -p /var/tmp/sim-personalization; sudo find $PERS -maxdepth 1 -name '*.manifest' -exec mv {} /var/tmp/sim-personalization/ \\; 2>/dev/null || true",
+      "TRIES=$((EXPECTED * 45 / 2)); [ \"$TRIES\" -ge 150 ] || TRIES=150",
+      "DMG=0; READY=0; for i in $(seq 1 $TRIES); do READY=$(xcrun simctl list runtimes -j 2>/dev/null | /opt/homebrew/bin/jq '[.runtimes[] | select(.isAvailable)] | length' 2>/dev/null || echo 0); DMG=$(sudo plutil -p $PLIST 2>/dev/null | grep -c mountAsDMG || true); [ \"$DMG\" -ge \"$EXPECTED\" ] && [ \"$READY\" -ge \"$EXPECTED\" ] && break; sleep 2; done",
+      "if [ \"$READY\" -lt \"$EXPECTED\" ] && [ \"$DMG\" -gt 0 ]; then echo \"$DMG of $EXPECTED simulator runtimes re-registered as disk images, but only $READY available after $((TRIES * 2)) s. Not available:\" >&2; sudo plutil -p /var/tmp/images.plist.cryptex | grep -o 'com\\.apple\\.CoreSimulator\\.SimRuntime\\.[A-Za-z0-9.-]*' | sort -u > /var/tmp/sim-runtimes-expected; (xcrun simctl list runtimes -j 2>/dev/null | /opt/homebrew/bin/jq -r '.runtimes[] | select(.isAvailable) | .identifier' || true) | sort -u > /var/tmp/sim-runtimes-ready; comm -23 /var/tmp/sim-runtimes-expected /var/tmp/sim-runtimes-ready >&2 || true; echo 'Restoring the cryptex registration would ship runtimes that simdiskimaged remounts during jobs, so the build fails instead. See AGENTS.md.' >&2; exit 1; fi",
+      "if [ \"$DMG\" -eq 0 ]; then echo \"WARNING: no simulator runtime re-registered as a disk image, $READY of $EXPECTED available; keeping the cryptex registration\" >&2; sudo plutil -p $PLIST 2>/dev/null | grep -iE 'SimRuntime|mount' >&2 || true; sudo killall simdiskimaged 2>/dev/null || true; sudo mv /var/tmp/images.plist.cryptex $PLIST; sudo mkdir -p $PERS; sudo find /var/tmp/sim-personalization -name '*.manifest' -exec mv {} $PERS/ \\; 2>/dev/null || true; touch /var/tmp/tuist-sim-runtimes-cryptex; exit 0; fi",
+      "if [ \"$DMG\" -lt \"$EXPECTED\" ] || sudo plutil -p $PLIST | grep personalizeAndMountAsCryptex >/dev/null; then echo \"WARNING: $DMG of $EXPECTED simulator runtimes re-registered as disk images; keeping them and the rest as cryptexes\" >&2; sudo plutil -p $PLIST | grep -iE 'SimRuntime\\.|cryptex|mountAsDMG' >&2 || true; echo \"$DMG\" > /var/tmp/tuist-sim-runtimes-dmg; fi",
+      "sudo rm -rf /var/tmp/images.plist.cryptex /var/tmp/sim-personalization",
+      "xcrun simctl runtime list"
+    ]
+  }
+
   provisioner "shell" {
     expect_disconnect = true
     skip_clean        = true
@@ -769,7 +1189,83 @@ build {
       "[ \"$(sysctl -n kern.boottime)\" != \"$(cat /var/tmp/tuist-boottime-before-reboot)\" ] || { echo 'connected before the reboot; raise pause_before' >&2; exit 1; }",
       "rm -f /var/tmp/tuist-boottime-before-reboot",
       "sudo /opt/tuist/tcc-approvals.sh wait",
-      "sudo -u runner /opt/tuist/tcc-approvals.sh check"
+      "sudo -u runner /opt/tuist/tcc-approvals.sh check",
+      "sudo /opt/tuist/tcc-approvals.sh screen-capture-check",
+      "if [ -e /var/tmp/tuist-sim-runtimes-cryptex ]; then rm -f /var/tmp/tuist-sim-runtimes-cryptex; elif [ -e /var/tmp/tuist-sim-runtimes-dmg ]; then KEPT=$(cat /var/tmp/tuist-sim-runtimes-dmg); rm -f /var/tmp/tuist-sim-runtimes-dmg; NOW=$(sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep -c mountAsDMG || true); [ \"$NOW\" -ge \"$KEPT\" ] || { echo \"$NOW simulator runtimes are disk images after the reboot, $KEPT before\" >&2; exit 1; }; elif sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep personalizeAndMountAsCryptex >/dev/null; then echo 'a simulator runtime is registered as a cryptex again after the reboot' >&2; exit 1; fi"
+    ]
+  }
+
+  # Let runner's first-login Shortcuts index (BackgroundShortcutRunner, App
+  # Intents' ToolKit database) finish here, so a job VM does not rebuild it.
+  # Left to each VM, it keeps three to four vCPUs busy for about 90 s after
+  # boot, which cut an 8 vCPU guest's 1 GB GitHub download from ~510 to
+  # 400-450 MB/s when a job started on a fresh VM. Only macOS 27 guests do
+  # this: macOS 26 ones (bundle-26, bundle-27, bundle-pre in release 0.87.1)
+  # boot without the burst and keep a 10 MB index, so waiting there only
+  # costs build time, up to the full 10 minutes when the runner never starts.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "if [ \"$(sw_vers -productVersion | cut -d. -f1)\" -lt 27 ]; then echo \"Shortcuts index: skipped on macOS $(sw_vers -productVersion)\"; exit 0; fi",
+      "busy() { ps -A -o %cpu=,comm= | awk 'tolower($2) ~ /backgroundshortcutrunner/ {t += $1} END {exit !(t >= 10)}'; }",
+      "ran=0; idle=0; for i in $(seq 1 120); do if busy; then ran=1; idle=0; else idle=$((idle + 1)); fi; [ $ran = 1 ] && [ $idle -ge 6 ] && break; sleep 5; done",
+      "if [ $ran = 1 ]; then echo \"Shortcuts index settled after $((i * 5)) s\"; else echo 'WARNING: BackgroundShortcutRunner did not run within 10 minutes of login'; fi"
+    ]
+  }
+
+  # Re-home the warmed simulators. Layer 1 warmed them as admin, so their
+  # LaunchServices database and SpringBoard preferences name app containers
+  # under /Users/admin/Library/Developer/CoreSimulator, which the move above
+  # left dangling. A boot keeps the stale database: such a device booted in
+  # 58 s instead of 3 s, and every clone xcodebuild makes for parallel testing
+  # copies the dead paths. Since bundle-26 shipped warmed devices, about 1 job
+  # in 8 parallel-testing on one had its "Clone 2" test runner launch refused by
+  # SBMainWorkspace, which no job on the cold image saw (2026-12-16). Deleting
+  # the database and booting each device once as runner, in runner's desktop
+  # session, rebuilds both with runner's paths; sandboxes drop the database
+  # per clone for the same reason (Tuist.Sandboxes.Devices).
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "DEVICES=/Users/runner/Library/Developer/CoreSimulator/Devices",
+      "[ -d $DEVICES ] || { echo 'no runner device set; nothing to re-home'; exit 0; }",
+      "uid=$(id -u runner); sim() { sudo launchctl asuser $uid sudo -u runner -H xcrun simctl \"$@\"; }",
+      "simcpu() { ps -A -o %cpu=,comm= | awk '/CoreSimulator/ {s+=$1} END {printf \"%d\", s}'; }",
+      "stale() { sudo grep -rlas /Users/admin/Library/Developer/CoreSimulator \"$1/data/var/db/lsd\" \"$1/data/Library/Preferences/com.apple.springboard.plist\" 2>/dev/null || true; }",
+      "for device in $DEVICES/*; do [ -d \"$device/data\" ] || continue; [ \"$(sudo du -sk \"$device/data\" | cut -f1)\" -gt 512000 ] || continue; [ -n \"$(stale \"$device\")\" ] || continue; udid=$(basename \"$device\"); sudo rm -rf \"$device/data/var/db/lsd\"; t0=$(date +%s); sim bootstatus $udid -b >/dev/null; t1=$(date +%s); quiet=0; i=0; while [ $quiet -lt 3 ] && [ $i -lt 60 ]; do sleep 5; i=$((i + 1)); if [ \"$(simcpu)\" -lt 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi; done; sim shutdown $udid; left=$(stale \"$device\"); [ -z \"$left\" ] || { echo \"re-home: $udid still names admin's device set in: $left\" >&2; exit 1; }; echo \"re-home: $udid booted as runner in $((t1 - t0)) s, settled in $(($(date +%s) - t1)) s\"; done",
+      "sim shutdown all 2>/dev/null || true"
+    ]
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/setup-assistant_test.sh"
+    destination = "/tmp/setup-assistant_test.sh"
+  }
+
+  # Gate publication on the actual desktop after reboot, not just preferences.
+  # Retain the screen on the builder before Packer deletes a failed guest.
+  provisioner "shell-local" {
+    environment_vars = ["TUIST_GUEST_VM=${var.output_image}", "TUIST_DESKTOP_SCREENSHOT=${path.root}/build/desktop-after-reboot.png"]
+    inline = [
+      <<-SCRIPT
+      python3 - <<'PY'
+      import base64, os, pathlib, subprocess
+      command = ['tart', 'exec', os.environ['TUIST_GUEST_VM']]
+      screenshot = pathlib.Path(os.environ['TUIST_DESKTOP_SCREENSHOT'])
+      screenshot.unlink(missing_ok=True)
+      try:
+          subprocess.run(command + ['sudo', '-n', 'bash', '/tmp/setup-assistant_test.sh'], check=True, timeout=210)
+      finally:
+          try:
+              result = subprocess.run(command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && /usr/bin/base64 -i "$shot"'], capture_output=True, check=True, timeout=30)
+              screenshot.parent.mkdir(parents=True, exist_ok=True)
+              screenshot.write_bytes(base64.b64decode(result.stdout))
+              print(f'Desktop screenshot: {screenshot}', flush=True)
+          except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+              print(f'Desktop screenshot failed: {error}; stderr={error.stderr!r}', flush=True)
+          subprocess.run(command + ['sudo', '-n', 'rm', '-f', '/tmp/setup-assistant_test.sh'], check=True, timeout=10)
+      PY
+      SCRIPT
     ]
   }
 
@@ -798,6 +1294,94 @@ build {
     ]
   }
 
+  # The Tuist CLI, installed with mise (which verifies the release's
+  # checksum) into a scratch data directory and moved to
+  # /opt/tuist/cli/<version>. It stays out of runner's mise data directory
+  # because workflows mount cache volumes over ~/.local/share/mise, and
+  # tuist/cache-volume requires an absent or empty directory there (see the
+  # cleanup provisioner at the end). /opt/tuist/cli/bin/tuist (tuist-cli.sh)
+  # runs the version a repository pins through mise, installing it on first
+  # use, and this one otherwise. That directory is not on a CI job's PATH, so
+  # workflows still install the Tuist they pin; sandbox commands put it after
+  # PATH (server/lib/tuist/sandboxes/commands.ex).
+  provisioner "file" {
+    source      = "${path.root}/tuist-cli.sh"
+    destination = "/tmp/tuist-cli.sh"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo rm -rf /tmp/tuist-cli-mise",
+      "sudo -u runner -H /bin/zsh -lc 'MISE_DATA_DIR=/tmp/tuist-cli-mise MISE_CACHE_DIR=/tmp/tuist-cli-mise/cache mise install tuist@${var.tuist_version}'",
+      "echo 'admin' | sudo -S mkdir -p /opt/tuist/cli/bin",
+      "sudo rm -rf /opt/tuist/cli/${var.tuist_version}",
+      "sudo mv /tmp/tuist-cli-mise/installs/tuist/${var.tuist_version} /opt/tuist/cli/${var.tuist_version}",
+      "sudo rm -rf /tmp/tuist-cli-mise",
+      "sudo chown -R root:wheel /opt/tuist/cli/${var.tuist_version}",
+      "sudo ln -sfn ${var.tuist_version} /opt/tuist/cli/current",
+      "sudo install -m 0755 -o root -g wheel /tmp/tuist-cli.sh /opt/tuist/cli/bin/tuist",
+      "rm -f /tmp/tuist-cli.sh",
+      "[ \"$(sudo -u runner -H /bin/sh -c 'cd /tmp && PATH=$HOME/.local/share/mise/shims:$PATH:/opt/tuist/cli/bin tuist version' | tail -1)\" = '${var.tuist_version}' ] || { echo 'sanity check: the preinstalled Tuist does not run without a pin' >&2; exit 1; }"
+    ]
+  }
+
+  # Each Xcode's simulator runtimes, for a profile that lists them, checked
+  # against the runtimes the image registers now that re-registration and the
+  # final reboot are done. See "Simulator runtimes per Xcode" in AGENTS.md.
+  provisioner "file" {
+    source      = "${path.root}/simulator-runtimes"
+    destination = "/tmp"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "LIST=/tmp/simulator-runtimes/${var.profile}.txt",
+      "if [ -n '${var.profile}' ] && [ -f \"$LIST\" ]; then sudo install -m 0644 -o root -g wheel \"$LIST\" /opt/tuist/simulator-runtimes.txt; /opt/tuist/select-xcode.sh check-runtimes; echo \"Claims keep only the job Xcode's simulator runtimes:\"; grep -v '^#' /opt/tuist/simulator-runtimes.txt; fi",
+      "rm -rf /tmp/simulator-runtimes"
+    ]
+  }
+
+  # The guide for coding agents, generated from what the image now holds, and
+  # the instruction files in runner's home that point Claude Code, Codex, Amp
+  # and AGENTS.md readers at it. /Users/runner/work is a volume mounted at boot,
+  # so nothing can be left there for them.
+  provisioner "file" {
+    source      = "${path.root}/agent-guide.sh"
+    destination = "/tmp/agent-guide.sh"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo install -m 0755 -o root -g wheel /tmp/agent-guide.sh /opt/tuist/agent-guide.sh",
+      "rm -f /tmp/agent-guide.sh",
+      # The simulators Layer 1 warmed (moved into runner's home above), which the
+      # guide marks and the release publishes (download below).
+      "sudo -u runner -H /bin/zsh -lc '/opt/tuist/agent-guide.sh prebooted' > /tmp/prebooted-simulators.json",
+      "sudo install -m 0644 -o root -g wheel /tmp/prebooted-simulators.json /opt/tuist/prebooted-simulators.json",
+      "rm -f /tmp/prebooted-simulators.json",
+      "echo \"Pre-booted simulators: $(cat /opt/tuist/prebooted-simulators.json)\"",
+      "sudo -u runner -H /bin/zsh -lc '/opt/tuist/agent-guide.sh write /tmp/agent-guide.md'",
+      "sudo install -m 0644 -o root -g wheel /tmp/agent-guide.md /opt/tuist/agent-guide.md",
+      # runner wrote it, and /tmp is sticky, so admin cannot remove it unprivileged.
+      "sudo rm -f /tmp/agent-guide.md",
+      "sudo -u runner -H /opt/tuist/agent-guide.sh link /Users/runner",
+      "grep -q '^- Xcode ' /opt/tuist/agent-guide.md || { echo 'agent guide lists no Xcode' >&2; exit 1; }",
+      "grep -q 'Tuist ${var.tuist_version} is installed' /opt/tuist/agent-guide.md || { echo 'agent guide names the wrong Tuist' >&2; exit 1; }",
+      "cat /opt/tuist/agent-guide.md"
+    ]
+  }
+
+  # The pre-booted simulators, for runner-image-release.yml to record in the
+  # release's build-manifest.json, from which the docs list them.
+  provisioner "file" {
+    direction   = "download"
+    source      = "/opt/tuist/prebooted-simulators.json"
+    destination = var.prebooted_simulators_path
+  }
+
   # Sanity check: tools customers expect on a GitHub-parity macOS
   # runner have to be reachable from the agent's runtime
   # environment. The agent wraps its entrypoint in `zsh -lc`, so
@@ -815,12 +1399,15 @@ build {
   # `xcrun metal --version` proves the base's Metal Toolchain is
   # visible to `runner` and not only to the user that installed it.
   #
-  # Tuist itself isn't in the list — customer workflows install it
-  # via mise / brew so they own the version pin.
+  # Tuist isn't in the list: it is preinstalled for sandboxes outside a
+  # CI job's PATH (see the provisioner above), and workflows install the
+  # version they pin.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
       "sudo -u runner -H /bin/zsh -lc 'for tool in brew mise gh git-lfs jq yq swiftlint swiftformat xcbeautify fastlane pod carthage xcodes xcrun; do command -v \"$tool\" >/dev/null 2>&1 || { echo \"sanity check: $tool not reachable in runner login shell — base image regression\" >&2; exit 1; }; done'",
+      "[ \"$(sudo -u runner -H /bin/zsh -lc 'go env GOVERSION')\" = 'go${var.go_version}' ] || { echo 'sanity check: the go on runner PATH is not the pinned Go' >&2; exit 1; }",
+      "sudo -u runner -H /bin/zsh -lc 'for j in \"$JAVA_HOME/bin/java\" java; do $j -version 2>&1 | grep -q \"version .21\\\\.\" || exit 1; done' || { echo 'sanity check: JAVA_HOME or java on runner PATH is not JDK 21' >&2; exit 1; }",
       "sudo -u runner -H /bin/zsh -lc '/usr/bin/xcrun xcresulttool version'",
       "sudo -u runner -H /bin/zsh -lc '/usr/bin/xcrun metal --version'"
     ]
@@ -849,6 +1436,88 @@ build {
     ]
   }
 
+  # Git LFS filters, configured for every repository `runner` touches, as
+  # GitHub-hosted macOS images do. The base installs git-lfs but never runs
+  # `git lfs install`, so a step that clones or checks out without its own
+  # `git lfs install --local` left pointer files in the tree. Written twice:
+  # - to runner's ~/.gitconfig, which every git reads, including Apple's
+  #   (/usr/bin/git, which Xcode and SwiftPM run). Apple's keeps its system
+  #   file inside the selected Xcode bundle, which `select-xcode.sh` can
+  #   switch at claim time, so `--system` cannot reach it.
+  # - with `--system`, for the git on runner's PATH (Homebrew's), so it still
+  #   applies when a step replaces HOME or sets GIT_CONFIG_GLOBAL. `sudo`
+  #   resets PATH, so runner's is passed through; otherwise `git` would be
+  #   Apple's.
+  #
+  # The check asserts the behaviour, not the config: as `runner`, both the
+  # PATH git and Apple's must store a file matched by an LFS attribute as an
+  # LFS pointer, and the PATH git must also do so from its system file alone.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo -u runner -H /bin/zsh -lc 'git lfs install --skip-repo'",
+      "sudo -u runner -H /bin/zsh -lc 'sudo env PATH=\"$PATH\" git lfs install --system --skip-repo'",
+      "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(mktemp -d); trap \"rm -rf $tmp\" EXIT; for g in git /usr/bin/git; do rm -rf $tmp/r; $g init -q $tmp/r; echo \"*.bin filter=lfs diff=lfs merge=lfs -text\" > $tmp/r/.gitattributes; echo lfs-sanity > $tmp/r/a.bin; $g -C $tmp/r add .gitattributes a.bin; $g -C $tmp/r cat-file -p :a.bin | grep -q \"^version https://git-lfs.github.com/spec/v1\" || { echo \"sanity check: $g did not store an LFS pointer for runner; global Git LFS filters are missing\" >&2; exit 1; }; done'",
+      "sudo -u runner -H /bin/zsh -lc 'set -e; export GIT_CONFIG_GLOBAL=/dev/null; tmp=$(mktemp -d); trap \"rm -rf $tmp\" EXIT; git init -q $tmp/r; echo \"*.bin filter=lfs diff=lfs merge=lfs -text\" > $tmp/r/.gitattributes; echo lfs-sanity > $tmp/r/a.bin; git -C $tmp/r add .gitattributes a.bin; git -C $tmp/r cat-file -p :a.bin | grep -q \"^version https://git-lfs.github.com/spec/v1\" || { echo \"sanity check: git on runner PATH did not store an LFS pointer without ~/.gitconfig; system Git LFS filters are missing\" >&2; exit 1; }'"
+    ]
+  }
+
+  # Trust every repository regardless of its owner, as GitHub-hosted macOS
+  # images do (`git config --global --add safe.directory "*"`). Without it a
+  # checkout another user wrote, such as one made under `sudo`, is refused as
+  # "dubious ownership" by every git command `runner` runs in it. Written to
+  # runner's ~/.gitconfig so Apple's git reads it too (see the Git LFS
+  # provisioner above for why its system file is out of reach).
+  #
+  # The check asserts the behaviour: as `runner`, both the PATH git and
+  # Apple's must accept a repository owned by root. The repository goes under
+  # /private/tmp, not root's TMPDIR: that is a root-only /var/folders
+  # directory `runner` cannot enter, whatever the repository's own mode.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo -u runner -H /bin/zsh -lc 'git config --global --add safe.directory \"*\"'",
+      "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(sudo mktemp -d /private/tmp/safe-dir.XXXXXX); trap \"sudo rm -rf $tmp\" EXIT; sudo chmod 755 $tmp; sudo /usr/bin/git init -q $tmp/r; for g in git /usr/bin/git; do $g -C $tmp/r rev-parse --git-dir >/dev/null || { echo \"sanity check: $g refused a root-owned repository for runner; safe.directory is not set\" >&2; exit 1; }; done'"
+    ]
+  }
+
+  # GitHub's SSH host keys in the system known_hosts, as GitHub-hosted macOS
+  # images ship them. Without them an SSH fetch from github.com stops at the
+  # "continue connecting (yes/no)?" prompt, and the Buildkite agent runs steps
+  # under a PTY, so the prompt waits until the job times out. A customer job
+  # whose `url.git@github.com:.insteadOf https://github.com/` sent its SwiftPM
+  # and script fetches over SSH hung silently for 60 minutes (2026-12-02).
+  # With the keys the same fetch fails at once with `Permission denied
+  # (publickey)` when the job has no key. The keys come from GitHub's meta API
+  # over TLS, so a rebuild follows a rotation; /etc/ssh/ssh_known_hosts is read
+  # whatever HOME a step sets.
+  #
+  # The check asserts the behaviour: as `runner`, with no key, ssh in batch
+  # mode (which refuses an unknown host key instead of prompting) must get as
+  # far as GitHub refusing the key.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "keys=$(curl -fsSL --retry 3 https://api.github.com/meta | /opt/homebrew/bin/jq -r '.ssh_keys[] | \"github.com \" + .')",
+      "printf '%s\\n' \"$keys\" | grep -q '^github.com ssh-ed25519 ' || { echo 'GitHub meta API returned no ed25519 SSH host key' >&2; exit 1; }",
+      "printf '%s\\n' \"$keys\" | sudo tee -a /etc/ssh/ssh_known_hosts >/dev/null",
+      "sudo chmod 644 /etc/ssh/ssh_known_hosts",
+      "sudo -u runner -H /bin/zsh -lc 'out=$(ssh -o BatchMode=yes -o ConnectTimeout=20 -T git@github.com </dev/null 2>&1 || true); case \"$out\" in *\"Permission denied (publickey)\"*|*\"successfully authenticated\"*) ;; *) echo \"sanity check: ssh to github.com did not pass host key verification for runner: $out\" >&2; exit 1;; esac'"
+    ]
+  }
+
+  # Workflows mount tuist/cache-volume over ~/.local/share/mise, which requires
+  # the path to be absent or an empty directory. Build steps that run mise as
+  # runner (the Tuist wrapper's pin check, for one) leave its bookkeeping
+  # there, so remove the directory and assert it is gone.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo rm -rf /Users/runner/.local/share/mise",
+      "[ ! -e /Users/runner/.local/share/mise ] || { echo 'sanity check: runner mise data directory must be absent for cache volumes' >&2; exit 1; }"
+    ]
+  }
+
   # Disk budget. Every job VM is a fresh clone of this image, so the
   # space free here is the space a job starts with. Tuist commits to at
   # least 45 GiB of it, and the build fails below 100 GiB so every job
@@ -865,6 +1534,21 @@ build {
       "avail_gib=$((avail_kib / 1048576))",
       "echo \"disk budget: $${avail_gib} GiB available to a job, floor 100 GiB\"",
       "[ \"$${avail_gib}\" -ge 100 ] || { echo \"disk budget: only $${avail_gib} GiB available, below the 100 GiB floor; shrink the image or raise disk_size_gb\" >&2; exit 1; }"
+    ]
+  }
+
+  # RPC can fail while SSH still works. Capture the guest's state before
+  # Packer deletes it, without depending on the RPC channel being diagnosed.
+  error-cleanup-provisioner "shell" {
+    inline = [
+      "echo 'Guest RPC failure diagnostics'",
+      "sysctl -n kern.boottime",
+      "ps -axo pid,ppid,uid,comm | grep '[t]art-guest-agent' || true",
+      "sudo launchctl print gui/$(id -u runner)/org.cirruslabs.tart-guest-agent 2>&1 | grep -E 'state =|program =|pid =|runs =|last exit|Could not find' || true",
+      "sudo launchctl print system/dev.tuist.guest-rpc-agent 2>&1 | grep -E 'state =|program =|pid =|runs =|last exit|Could not find' || true",
+      "sudo plutil -p /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist || true",
+      "sudo codesign --verify --verbose /opt/tuist/tart-guest-agent 2>&1 || true",
+      "sudo tail -n 80 /tmp/tart-guest-agent.log /tmp/tart-guest-rpc-agent.log 2>&1 || true"
     ]
   }
 }

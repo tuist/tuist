@@ -25,7 +25,7 @@ defmodule Tuist.Runners.Bitrise do
   import Ecto.Query
 
   alias Tuist.Accounts
-  alias Tuist.FeatureFlags
+  alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.Bitrise.Build
@@ -37,6 +37,7 @@ defmodule Tuist.Runners.Bitrise do
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.JobReports
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.JobSteps
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RunnerSessions
@@ -167,6 +168,10 @@ defmodule Tuist.Runners.Bitrise do
   def get_build_for_account(account_id, workflow_job_id) when is_integer(workflow_job_id),
     do: Repo.get_by(Build, workflow_job_id: workflow_job_id, account_id: account_id)
 
+  def store_cache_volume_identity(%Build{} = build, identity) when is_map(identity) do
+    build |> Ecto.Changeset.change(cache_volume_identity: identity) |> Repo.update()
+  end
+
   @doc """
   One poll pass over a connection.
 
@@ -183,10 +188,10 @@ defmodule Tuist.Runners.Bitrise do
          {:ok, builds} <- Client.list_unfinished_builds(connection) do
       settle_finished(connection, account, MapSet.new(builds, & &1.build_slug))
 
-      with :ok <- check_enabled(account) do
-        waiting =
-          Enum.filter(builds, &(is_nil(&1.started_on_worker_at) and Map.has_key?(pools_by_stack, &1.stack_identifier)))
+      waiting =
+        Enum.filter(builds, &(is_nil(&1.started_on_worker_at) and Map.has_key?(pools_by_stack, &1.stack_identifier)))
 
+      with :ok <- check_enabled(account, waiting) do
         {:ok, enqueue_waiting(connection, account, pools_by_stack, waiting)}
       end
     end
@@ -206,11 +211,17 @@ defmodule Tuist.Runners.Bitrise do
     end
   end
 
-  defp check_enabled(account) do
-    cond do
-      not FeatureFlags.runners_enabled?(account) -> {:error, :runners_disabled}
-      Allowance.exhausted?(account) -> {:error, :allowance_exhausted}
-      true -> :ok
+  defp check_enabled(account, waiting) do
+    result =
+      cond do
+        not Environment.runners_available?() -> {:error, :runners_disabled}
+        Allowance.exhausted?(account) -> {:error, :allowance_exhausted}
+        true -> :ok
+      end
+
+    with {:error, reason} when waiting != [] <- result do
+      Dispatch.report_refused("bitrise", reason, length(waiting))
+      result
     end
   end
 
@@ -312,6 +323,7 @@ defmodule Tuist.Runners.Bitrise do
       account_id: account.id,
       fleet_name: target.pool_name,
       requested_dispatch_label: target.requested_dispatch_label,
+      runner_image: Map.get(target, :runner_image),
       platform: Atom.to_string(target.platform),
       vcpus: target.vcpus,
       memory_gb: target.memory_gb,
@@ -344,13 +356,18 @@ defmodule Tuist.Runners.Bitrise do
     |> Enum.each(fn build ->
       case Client.get_build(connection, build.app_slug, build.build_slug) do
         {:ok, %{status: status} = remote} when status != 0 ->
-          complete(build, account.id, remote)
+          complete(connection, build, account.id, remote)
 
         {:ok, _still_running} ->
           :ok
 
         {:error, :not_found} ->
-          complete(build, account.id, %{status: 3, abort_reason: nil, started_on_worker_at: nil, finished_at: nil})
+          complete(connection, build, account.id, %{
+            status: 3,
+            abort_reason: nil,
+            started_on_worker_at: nil,
+            finished_at: nil
+          })
 
         {:error, reason} ->
           Logger.warning("runners: bitrise build read failed",
@@ -362,11 +379,18 @@ defmodule Tuist.Runners.Bitrise do
     end)
   end
 
-  defp complete(%Build{workflow_job_id: workflow_job_id, runner_name: runner_name}, account_id, remote) do
+  defp complete(
+         connection,
+         %Build{workflow_job_id: workflow_job_id, runner_name: runner_name} = build,
+         account_id,
+         remote
+       ) do
     conclusion = conclusion_for(remote)
     window = %{started_at: remote.started_on_worker_at, ended_at: remote.finished_at}
 
     with :ok <- record_window(runner_name, workflow_job_id, account_id, window) do
+      record_steps(connection, build, account_id, remote)
+
       Jobs.with_workflow_job_ordering_lock(workflow_job_id, fn ->
         if runner_name, do: Claims.complete_by_runner_name(runner_name, account_id, workflow_job_id)
 
@@ -378,6 +402,63 @@ defmodule Tuist.Runners.Bitrise do
       end)
     end
   end
+
+  # Steps come from Bitrise's step summary, read once as the build settles.
+  # They are best effort: a failed read only leaves the job without steps,
+  # so it never holds back completion or billing. A build that never ran
+  # (no worker start) has no summary to read.
+  defp record_steps(_connection, _build, _account_id, %{started_on_worker_at: nil}), do: :ok
+
+  defp record_steps(connection, %Build{workflow_job_id: workflow_job_id} = build, account_id, _remote) do
+    case Client.get_build_steps(connection, build.app_slug, build.build_slug) do
+      {:ok, steps} ->
+        steps
+        |> Enum.with_index(1)
+        |> Enum.map(fn {step, number} ->
+          {status, conclusion} = step_outcome(step.status)
+
+          %{
+            workflow_job_id: workflow_job_id,
+            account_id: account_id,
+            number: number,
+            name: step.name,
+            status: status,
+            conclusion: conclusion,
+            started_at: step.started_at,
+            completed_at: step.finished_at
+          }
+        end)
+        |> JobSteps.record()
+
+      {:error, reason} ->
+        Logger.warning("runners: bitrise step summary read failed",
+          build_slug: build.build_slug,
+          reason: inspect(reason)
+        )
+
+        :ok
+    end
+  rescue
+    exception ->
+      Logger.warning("runners: bitrise step write failed",
+        build_slug: build.build_slug,
+        reason: Exception.message(exception)
+      )
+
+      :ok
+  end
+
+  @doc """
+  A Bitrise step status as the `{status, conclusion}` pair GitHub's steps
+  carry, so step analytics read one vocabulary.
+  """
+  def step_outcome("success"), do: {"completed", "success"}
+  def step_outcome("failed_skippable"), do: {"completed", "success"}
+  def step_outcome(status) when status in ["failed", "preparation_failed"], do: {"completed", "failure"}
+  def step_outcome("skipped" <> _), do: {"completed", "skipped"}
+  def step_outcome("aborted" <> _), do: {"completed", "cancelled"}
+  def step_outcome("started"), do: {"in_progress", ""}
+  def step_outcome(_status), do: {"queued", ""}
 
   # The window is recorded nowhere else, so a failed write leaves the build
   # unsettled for the next pass instead of completing it unbilled.
@@ -490,9 +571,21 @@ defmodule Tuist.Runners.Bitrise do
 
   def record_poll_result(%Connection{} = connection, {:error, reason}) do
     now = DateTime.truncate(DateTime.utc_now(), :second)
+    error = describe_error(reason)
+
+    # Polls repeat every few seconds, so only a new error is logged. A
+    # refused build otherwise sits on Bitrise with nothing in the logs
+    # saying why.
+    if error != connection.last_error do
+      Logger.warning("runners: bitrise poll refused or failed",
+        connection_id: connection.id,
+        account_id: connection.account_id,
+        reason: inspect(reason)
+      )
+    end
 
     connection
-    |> Ecto.Changeset.change(%{last_polled_at: now, last_error: describe_error(reason), last_error_at: now})
+    |> Ecto.Changeset.change(%{last_polled_at: now, last_error: error, last_error_at: now})
     |> Repo.update()
   end
 
@@ -500,6 +593,9 @@ defmodule Tuist.Runners.Bitrise do
   defp describe_error(:forbidden), do: "The API token cannot list this workspace's builds."
   defp describe_error(:not_found), do: "Bitrise does not recognize this workspace."
   defp describe_error(:runners_disabled), do: "Runners are not enabled for this account."
-  defp describe_error(:allowance_exhausted), do: "The account's runner allowance is exhausted."
+
+  defp describe_error(:allowance_exhausted),
+    do: "The account's free runner allowance is exhausted, so waiting builds stay queued on Bitrise."
+
   defp describe_error(reason), do: inspect(reason)
 end

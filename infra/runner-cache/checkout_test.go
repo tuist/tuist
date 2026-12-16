@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,8 +32,10 @@ type fakeCheckoutHost struct {
 	mu    sync.Mutex
 	calls []checkoutCall
 	fail  func(checkoutCall) bool
-	// lfs is what `git lfs ls-files --long` lists for any commit.
-	lfs []string
+	// lfs is what `git lfs ls-files --long` lists for any commit not in lfsAt,
+	// and what `git checkout` writes as pointer files.
+	lfs   []string
+	lfsAt map[string][]string
 	// parents is what `git cat-file commit` names as each commit's parents.
 	parents map[string][]string
 }
@@ -43,6 +46,7 @@ func (f *fakeCheckoutHost) run(_ context.Context, dir string, env []string, name
 	f.calls = append(f.calls, call)
 	fail := f.fail
 	lfs := append([]string(nil), f.lfs...)
+	lfsAt := f.lfsAt
 	parents := f.parents
 	f.mu.Unlock()
 	if fail != nil && fail(call) {
@@ -51,6 +55,8 @@ func (f *fakeCheckoutHost) run(_ context.Context, dir string, env []string, name
 	switch {
 	case name == "hdiutil" && args[0] == "create":
 		return nil, os.WriteFile(args[len(args)-1], []byte("image"), 0600)
+	case name == "diskutil" && len(args) > 2 && args[0] == "image" && args[1] == "create":
+		return nil, os.WriteFile(args[len(args)-1], []byte("disk"), 0600)
 	case name == "cp":
 		data, err := os.ReadFile(args[1])
 		if err != nil {
@@ -70,7 +76,20 @@ func (f *fakeCheckoutHost) run(_ context.Context, dir string, env []string, name
 		return []byte(object + "author t <t@t> 0 +0000\n\nparent " + checkoutTestOther + "\n"), nil
 	case name == "git" && args[0] == "rev-parse":
 		return []byte(checkoutTestCommit + "\n"), nil
+	case name == "git" && args[0] == "checkout":
+		if at, ok := lfsAt[args[len(args)-1]]; ok {
+			lfs = at
+		}
+		for _, oid := range lfs {
+			if err := os.WriteFile(filepath.Join(dir, "file-"+oid[:4]), []byte("version https://git-lfs.github.com/spec/v1\n"), 0644); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
 	case name == "git" && len(args) > 1 && args[0] == "lfs" && args[1] == "ls-files":
+		if at, ok := lfsAt[args[len(args)-1]]; ok {
+			lfs = at
+		}
 		var out []string
 		for _, oid := range lfs {
 			out = append(out, oid+" * file-"+oid[:4])
@@ -109,9 +128,14 @@ type fakeCheckoutTransfer struct {
 	// partials records which partial downloads were next to the download.
 	partials []string
 	conflict bool
+	// onDownload runs inside each download.
+	onDownload func()
 }
 
 func (f *fakeCheckoutTransfer) Download(_ context.Context, slot Slot, path string) error {
+	if f.onDownload != nil {
+		f.onDownload()
+	}
 	f.downloads = append(f.downloads, slot)
 	f.paths = append(f.paths, path)
 	parts, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.part"))
@@ -268,32 +292,52 @@ func TestCheckoutTipOnlyMovesToCompleteDefaultBranchCommits(t *testing.T) {
 		t.Fatalf("tip %s", meta.Tip)
 	}
 
-	// A default-branch commit whose LFS objects are not all here stays a ref only.
+	// A default-branch commit whose LFS objects are not all here stays a ref only
+	// while the tip has every object of its own.
 	host.reset()
-	host.lfs = []string{lfsOID("missing")}
+	host.lfsAt = map[string][]string{checkoutTestOther: {lfsOID("missing")}}
 	next := exportFrom(t, c, "next", checkoutTestOther, nil)
 	next.Commit = checkoutTestOther
 	c.Process(context.Background(), next)
 	if host.ran("git", "checkout") {
-		t.Fatal("moved the tip to a commit whose LFS objects are missing")
+		t.Fatal("moved a tip with every LFS object to a commit whose LFS objects are missing")
 	}
 
 	host.reset()
-	host.lfs = nil
+	host.lfsAt = nil
 	next = exportFrom(t, c, "complete", checkoutTestOther, nil)
 	next.Commit = checkoutTestOther
 	c.Process(context.Background(), next)
-	if !host.ran("git", "checkout", "-q", "--detach", "--force", checkoutTestOther) || !host.ran("cp", "-c", c.masterPath(checkoutTestScope, 1)) {
+	if !host.ran("git", "checkout", "-q", "--detach", "--force", checkoutTestOther) || !host.ran("cp", "-c", c.masterPath(checkoutTestScope, 1, "")) {
 		t.Fatal("a complete default-branch commit becomes the tip of a clone of the master")
 	}
 }
 
-func TestCheckoutColdBuildNeedsEveryLFSObjectOfItsCommit(t *testing.T) {
+// Jobs that never fetch LFS export no LFS objects. Their lineage still gets a
+// master, which leaves those files out of its tree for each job's checkout to
+// restore as that job asks, and moves along their default branch.
+func TestCheckoutMastersLeaveOutLFSFilesWhoseObjectsAreMissing(t *testing.T) {
 	c, host := newCheckouts(t)
-	host.lfs = []string{lfsOID("missing")}
-	c.Process(context.Background(), exportFrom(t, c, "job", checkoutTestCommit, nil))
-	if c.Master(checkoutTestScope, 1) != "" {
-		t.Fatal("a master with LFS pointers in its working tree would serve them as content")
+	present, missing := lfsOID("present"), lfsOID("missing")
+	host.lfs = []string{present, missing}
+	c.Process(context.Background(), exportFrom(t, c, "job", checkoutTestCommit, map[string]string{present: "present"}))
+	if c.Master(checkoutTestScope, 1) == "" || c.Refusing(checkoutTestScope) {
+		t.Fatal("a lineage whose jobs skip LFS never gets a master")
+	}
+	tree := filepath.Join(c.dir(checkoutTestScope, 1), "next.mnt")
+	if _, err := os.Stat(filepath.Join(tree, "file-"+missing[:4])); !os.IsNotExist(err) {
+		t.Fatal("a master serves an LFS pointer as the file's content")
+	}
+	if _, err := os.Stat(filepath.Join(tree, "file-"+present[:4])); err != nil {
+		t.Fatal("a master left out an LFS file whose object it has")
+	}
+
+	host.reset()
+	next := exportFrom(t, c, "next", checkoutTestOther, nil)
+	next.Commit = checkoutTestOther
+	c.Process(context.Background(), next)
+	if meta, _ := c.readMeta(checkoutTestScope, 1); meta.Tip != checkoutTestOther {
+		t.Fatalf("a master without every LFS object stayed at %s", meta.Tip)
 	}
 }
 
@@ -507,6 +551,8 @@ func TestCheckoutBranchJobsOnlyStartLineagesTheServerAllows(t *testing.T) {
 		change func(*CheckoutTask)
 		// parents are the exported commit's.
 		parents []string
+		// refused is set when the host ingested the export and then refused it.
+		refused bool
 	}{
 		// The server never allows forks or events that run untrusted code.
 		"not eligible": {change: func(task *CheckoutTask) {}},
@@ -519,17 +565,17 @@ func TestCheckoutBranchJobsOnlyStartLineagesTheServerAllows(t *testing.T) {
 			task.MayStartMaster, task.Commit, task.BaseGeneration = true, checkoutTestOther, 2
 			task.ImageDigest, task.ContentDigest = strings.Repeat("b", 40), strings.Repeat("c", 64)
 		}},
-		"export is not the job's commit": {change: func(task *CheckoutTask) {
+		"export is not the job's commit": {refused: true, change: func(task *CheckoutTask) {
 			task.MayStartMaster, task.Commit = true, checkoutTestOther
 		}},
-		"export merges another commit": {parents: merge, change: func(task *CheckoutTask) {
+		"export merges another commit": {parents: merge, refused: true, change: func(task *CheckoutTask) {
 			task.MayStartMaster, task.Commit = true, strings.Repeat("6", 40)
 		}},
 		// The fake commit message is a line naming checkoutTestOther as a parent.
-		"export's message names the job's commit": {parents: merge[:1], change: func(task *CheckoutTask) {
+		"export's message names the job's commit": {parents: merge[:1], refused: true, change: func(task *CheckoutTask) {
 			task.MayStartMaster, task.Commit = true, checkoutTestOther
 		}},
-		"export merges more than two commits": {parents: append(merge, strings.Repeat("4", 40)), change: func(task *CheckoutTask) {
+		"export merges more than two commits": {parents: append(merge, strings.Repeat("4", 40)), refused: true, change: func(task *CheckoutTask) {
 			task.MayStartMaster, task.Commit = true, checkoutTestOther
 		}},
 	}
@@ -539,12 +585,30 @@ func TestCheckoutBranchJobsOnlyStartLineagesTheServerAllows(t *testing.T) {
 			host.parents = map[string][]string{checkoutTestCommit: test.parents}
 			transfer := &fakeCheckoutTransfer{}
 			c.Transfer = transfer
+			var build error
+			c.Observe = func(o Observation) {
+				if o.Operation == "checkout_build" {
+					build = o.Err
+				}
+			}
 			task := exportFrom(t, c, "branch", checkoutTestCommit, nil)
 			task.DefaultBranchJob = false
 			test.change(&task)
 			c.Process(context.Background(), task)
 			if c.Master(checkoutTestScope, 1) != "" || len(transfer.published) != 0 {
 				t.Fatal("a branch job started a master")
+			}
+			if test.refused && (!errors.Is(build, errCheckoutNotJobCheckout) || Result(build) != "withheld") {
+				t.Fatalf("checkout_build reported %v", build)
+			}
+			if c.Refusing(checkoutTestScope) != test.refused {
+				t.Fatalf("refusing %v", c.Refusing(checkoutTestScope))
+			}
+			// The host denies the lineage for a while, not for good.
+			now := time.Now()
+			c.Now = func() time.Time { return now.Add(checkoutRefusedFor + time.Minute) }
+			if c.Refusing(checkoutTestScope) {
+				t.Fatal("a refused lineage was denied for good")
 			}
 		})
 	}
@@ -695,6 +759,46 @@ func TestCheckoutSeedClonesTheMasterAndRefusesOthers(t *testing.T) {
 	}
 }
 
+func TestCheckoutASIFLineageBuildsAnASIFMasterAndSeedsOnlyASIFBranches(t *testing.T) {
+	c, host := newCheckouts(t)
+	c.Disks = &ASIFCheckoutImages{APFSCheckoutImages{Run: host.run}}
+	task := exportFrom(t, c, "first", checkoutTestCommit, nil)
+	task.Format = FormatASIF
+	c.Process(context.Background(), task)
+	master := c.Master(checkoutTestScope, 1)
+	if filepath.Base(master) != "master.asif" || host.ran("hdiutil", "create") {
+		t.Fatalf("built %q for an ASIF lineage", master)
+	}
+	if !host.ran("diskutil", "image", "create", "blank", "--fs", "APFS", "--format", "ASIF", "--size", "60G", "--volumeName", CheckoutDiskVolumeName, filepath.Join(c.dir(checkoutTestScope, 1), "next.asif")) {
+		t.Fatalf("ran %v", host.commands())
+	}
+	slot := Slot{Identity: Identity{Scope: checkoutTestScope, Kind: KindCheckout, Generation: 1, Format: FormatASIF}}
+	dst := filepath.Join(t.TempDir(), "branch")
+	if err := c.Seed(context.Background(), slot, dst); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(dst); string(data) != "disk" {
+		t.Fatal("seed did not clone the ASIF master")
+	}
+	// A share branch of the same scope would be an ASIF image on a Tahoe share.
+	slot.Format = ""
+	if err := c.Seed(context.Background(), slot, dst+"2"); err == nil {
+		t.Fatal("seeded a share branch from an ASIF master")
+	}
+	if masters := c.masters(); len(masters) != 1 || masters[0].path != master {
+		t.Fatalf("eviction sees %+v", masters)
+	}
+}
+
+func TestCheckoutRefusesASIFLineagesWithoutDisks(t *testing.T) {
+	c, _ := newCheckouts(t)
+	task := exportFrom(t, c, "first", checkoutTestCommit, nil)
+	task.Format = FormatASIF
+	if c.Enqueue(task) {
+		t.Fatal("queued an ASIF build on a host that attaches no USB disks")
+	}
+}
+
 func TestCheckoutEvictionSkipsMastersInUse(t *testing.T) {
 	c, _ := newCheckouts(t)
 	c.Process(context.Background(), exportFrom(t, c, "first", checkoutTestCommit, nil))
@@ -716,6 +820,25 @@ func TestCheckoutEvictionSkipsMastersInUse(t *testing.T) {
 	}
 	if !c.Evict(func() bool { return false }) || c.Master(other.Scope, 1) != "" {
 		t.Fatal("pressure eviction removes least recently used masters")
+	}
+}
+
+// Pressure eviction takes a checkout the server no longer lists for this host
+// before a listed one, even one used less recently.
+func TestCheckoutEvictionTakesUnlistedMastersFirst(t *testing.T) {
+	c, _ := newCheckouts(t)
+	c.Process(context.Background(), exportFrom(t, c, "listed", checkoutTestCommit, nil))
+	other := exportFrom(t, c, "unlisted", checkoutTestCommit, nil)
+	other.Scope = strings.Repeat("b", 64)
+	c.Process(context.Background(), other)
+	old := time.Now().Add(-48 * time.Hour)
+	_ = os.Chtimes(c.Master(checkoutTestScope, 1), old, old)
+	c.Unlisted = func(scope string) bool { return scope == other.Scope }
+
+	removed := 0
+	c.Evict(func() bool { removed++; return removed > 1 })
+	if c.Master(other.Scope, 1) != "" || c.Master(checkoutTestScope, 1) == "" {
+		t.Fatal("pressure eviction took a listed checkout before an unlisted one")
 	}
 }
 
@@ -890,6 +1013,56 @@ func TestCheckoutSpareRestoreTakesOnlyItsOwnRoom(t *testing.T) {
 	c.Maintain()
 	if len(c.queue) != 0 {
 		t.Fatal("a spare restore refused for room waits for it")
+	}
+}
+
+// Checkout restores yield to the host's jobs: the server's HEADs wait while
+// Hold says a job runs, and every restore downloads inside Throttle.
+func TestCheckoutSpareRestoreWaitsForTheHostsJobs(t *testing.T) {
+	c, _ := newCheckouts(t)
+	transfer := &fakeCheckoutTransfer{}
+	c.Transfer = transfer
+	c.ready, c.queue = true, make(chan string, checkoutQueue)
+	held, throttled, throttling := true, 0, false
+	c.Hold = func(context.Context) bool { return held }
+	c.Throttle = func(fn func()) {
+		throttled++
+		throttling = true
+		fn()
+		throttling = false
+	}
+	transfer.onDownload = func() {
+		if !throttling {
+			t.Error("a restore downloaded outside Throttle")
+		}
+	}
+	task := checkoutTestTask()
+	task.BaseGeneration, task.ImageDigest, task.ContentDigest = 3, strings.Repeat("b", 40), strings.Repeat("c", 64)
+	task.Spare = true
+
+	c.Process(context.Background(), task)
+	if len(transfer.downloads) != 0 {
+		t.Fatal("a spare restore ran while the host ran a job")
+	}
+	c.Maintain()
+	if len(c.queue) != 1 {
+		t.Fatal("a held spare restore was dropped instead of retried")
+	}
+	held = false
+	scope := <-c.queue
+	next := c.pending[scope]
+	delete(c.pending, scope)
+	c.Process(context.Background(), next)
+	if len(transfer.downloads) != 1 || throttled != 1 {
+		t.Fatalf("downloads %d, throttled %d", len(transfer.downloads), throttled)
+	}
+
+	held = true
+	restore := task
+	restore.Spare, restore.Generation = false, 2
+	c.Process(context.Background(), restore)
+	if len(transfer.downloads) != 2 || throttled != 2 {
+		t.Fatalf("a job's restore was held: downloads %d, throttled %d", len(transfer.downloads), throttled)
 	}
 }
 

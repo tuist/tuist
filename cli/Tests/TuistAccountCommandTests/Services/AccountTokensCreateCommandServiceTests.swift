@@ -57,6 +57,36 @@ struct AccountTokensCreateCommandServiceTests {
         #expect(ui().contains("generated-token-value") == true)
     }
 
+    @Test(.withMockedEnvironment(), .withMockedNoora) func create_account_token_json() async throws {
+        // Given
+        given(createAccountTokenService)
+            .createAccountToken(
+                accountHandle: .value("tuist-org"),
+                scopes: .value([.project_colon_cache_colon_read]),
+                name: .value("ci-token"),
+                expiresAt: .any,
+                projectHandles: .value(nil),
+                serverURL: .any
+            )
+            .willReturn(.init(id: "token-id", token: "generated-token-value"))
+
+        // When
+        try await subject.run(
+            accountHandle: "tuist-org",
+            scopes: [.project_colon_cache_colon_read],
+            name: "ci-token",
+            expires: nil,
+            projects: nil,
+            path: nil,
+            json: true
+        )
+
+        // Then
+        let output = ui()
+        #expect(output.contains("token-id"))
+        #expect(output.contains("generated-token-value"))
+    }
+
     @Test(
         .withMockedEnvironment(),
         .withMockedNoora

@@ -61,7 +61,7 @@ struct OrganizationListServiceTests {
         // Then
         #expect(
             logOutput().contains(
-                "You currently have no Cloud organizations. Create one by running `tuist organization create`."
+                "You currently have no Tuist organizations. Create one by running `tuist organization create`."
             )
         )
     }

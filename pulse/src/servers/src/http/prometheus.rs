@@ -20,6 +20,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::time::Duration;
 
 use arrow::array::{Array, AsArray};
 use arrow::datatypes::{
@@ -624,8 +625,43 @@ pub async fn range_query(
     }
 }
 
-/// Executes a single range query and returns response
+/// Tuist: range queries longer than this run as consecutive pieces of at most
+/// this span (`ParsedPromQuery::split_by_time`), as Mimir's query frontend
+/// splits them. A PromQL scan opens every SST of its range at once, so an
+/// unsplit query over weeks needs memory for weeks of files.
+const RANGE_QUERY_SPLIT: Duration = Duration::from_secs(24 * 60 * 60);
+/// Pieces of one split range query running at once, which bounds its scans
+/// to this many days of files.
+const RANGE_QUERY_PIECES_IN_FLIGHT: usize = 2;
+
+/// Executes a range query, split by time when it is long, and returns response
 async fn do_range_query(
+    handler: &PrometheusHandlerRef,
+    prom_query: ParsedPromQuery,
+    query_ctx: QueryContextRef,
+) -> PrometheusJsonResponse {
+    let Some(pieces) = prom_query.split_by_time(RANGE_QUERY_SPLIT) else {
+        return do_range_query_piece(handler, prom_query, query_ctx).await;
+    };
+    let mut responses = futures::stream::iter(pieces)
+        .map(|piece| do_range_query_piece(handler, piece, query_ctx.clone()))
+        .buffered(RANGE_QUERY_PIECES_IN_FLIGHT);
+    let mut merged: Option<PrometheusJsonResponse> = None;
+    while let Some(response) = responses.next().await {
+        if response.error.is_some() {
+            return response;
+        }
+        match &mut merged {
+            Some(merged) => merged.append_range_piece(response),
+            None => merged = Some(response),
+        }
+    }
+    // A split query has at least two pieces.
+    merged.unwrap_or_default()
+}
+
+/// Executes one range query and returns response
+async fn do_range_query_piece(
     handler: &PrometheusHandlerRef,
     prom_query: ParsedPromQuery,
     query_ctx: QueryContextRef,
@@ -2606,7 +2642,7 @@ mod tests {
     use common_query::native_histogram::{
         CounterResetHint, NativeHistogram, build_histogram_array, native_histogram_value_type,
     };
-    use common_query::prelude::greptime_native_histogram;
+    use common_query::prelude::pulse_native_histogram;
     use datatypes::prelude::ConcreteDataType;
     use datatypes::schema::{ColumnSchema, Schema};
     use datatypes::vectors::{StringVector, StructVector};
@@ -2836,6 +2872,49 @@ mod tests {
             *handler.ordered_outputs.lock().unwrap(),
             vec![true, false, false]
         );
+    }
+
+    #[tokio::test]
+    async fn range_query_runs_long_ranges_by_day() {
+        let handler = Arc::new(TestPrometheusHandler {
+            catalog_manager: MemoryCatalogManager::new(),
+            deny_operation: false,
+            denied_table: None,
+            metric_names: Vec::new(),
+            label_metric_names: Vec::new(),
+            label_lookups: Mutex::new(Vec::new()),
+            queries: Mutex::new(Vec::new()),
+            ordered_outputs: Mutex::new(Vec::new()),
+        });
+        let state: PrometheusHandlerRef = handler.clone();
+        // One day runs whole. Longer ranges take pieces of 288 five-minute
+        // steps: a day and a step (290 steps) two, three days (865) four.
+        for (end, pieces) in [("86400", 1), ("86700", 2), ("259200", 4)] {
+            handler.ordered_outputs.lock().unwrap().clear();
+            let response = range_query(
+                State(state.clone()),
+                Query(RangeQuery {
+                    query: Some("vector(1)".to_string()),
+                    start: Some("0".to_string()),
+                    end: Some(end.to_string()),
+                    step: Some("300s".to_string()),
+                    ..Default::default()
+                }),
+                Extension(QueryContext::with(
+                    DEFAULT_CATALOG_NAME,
+                    DEFAULT_SCHEMA_NAME,
+                )),
+                Form(RangeQuery::default()),
+            )
+            .await;
+
+            assert!(response.error.is_none(), "end={end}: {:?}", response.error);
+            assert_eq!(
+                handler.ordered_outputs.lock().unwrap().len(),
+                pieces,
+                "end={end}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3547,7 +3626,7 @@ mod tests {
     async fn test_get_all_column_names_uses_tag_columns() {
         let schema = Arc::new(Schema::new(vec![
             ColumnSchema::new(
-                "greptime_timestamp",
+                "pulse_timestamp",
                 ConcreteDataType::timestamp_millisecond_datatype(),
                 false,
             )
@@ -3589,7 +3668,7 @@ mod tests {
 
         let physical_schema = Arc::new(Schema::new(vec![
             ColumnSchema::new(
-                "greptime_timestamp",
+                "pulse_timestamp",
                 ConcreteDataType::timestamp_millisecond_datatype(),
                 false,
             )
@@ -3768,7 +3847,7 @@ mod tests {
         ] {
             let schema = Arc::new(Schema::new(vec![
                 ColumnSchema::new(
-                    "greptime_timestamp",
+                    "pulse_timestamp",
                     ConcreteDataType::timestamp_millisecond_datatype(),
                     false,
                 )
@@ -3872,7 +3951,7 @@ mod tests {
         assert_eq!(
             (
                 PermissionTableTargets::Resolved(vec![PermissionTableTarget::new(
-                    "greptime", "public", "allowed",
+                    "pulse", "public", "allowed",
                 )]),
                 0,
             ),
@@ -3947,7 +4026,7 @@ mod tests {
 
         assert_eq!(queries.len(), 1);
         let expanded = queries[0].expr();
-        let ctx = Arc::new(QueryContext::with("greptime", "public"));
+        let ctx = Arc::new(QueryContext::with("pulse", "public"));
         let (PermissionTableTargets::Resolved(mut targets), unresolved_selectors) =
             static_promql_targets(expanded, &ctx).unwrap()
         else {
@@ -3958,8 +4037,8 @@ mod tests {
         assert_eq!(
             targets,
             vec![
-                PermissionTableTarget::new("greptime", "public", "cpu_user"),
-                PermissionTableTarget::new("greptime", "public", "denied"),
+                PermissionTableTarget::new("pulse", "public", "cpu_user"),
+                PermissionTableTarget::new("pulse", "public", "denied"),
             ]
         );
     }
@@ -3970,13 +4049,13 @@ mod tests {
             r#"denied + {__name__=~"no_match_.*",__schema__="private"}"#,
         )
         .unwrap();
-        let ctx = Arc::new(QueryContext::with("greptime", "public"));
+        let ctx = Arc::new(QueryContext::with("pulse", "public"));
 
         assert_eq!(
             static_promql_targets(&expr, &ctx).unwrap(),
             (
                 PermissionTableTargets::resolved(vec![PermissionTableTarget::new(
-                    "greptime", "public", "denied",
+                    "pulse", "public", "denied",
                 )]),
                 1,
             )
@@ -3987,7 +4066,7 @@ mod tests {
     fn test_static_promql_targets_count_unresolved_selectors() {
         let expr =
             promql_parser::parser::parse(r#"{__name__=~"no_such_metric"} or {job="api"}"#).unwrap();
-        let ctx = Arc::new(QueryContext::with("greptime", "public"));
+        let ctx = Arc::new(QueryContext::with("pulse", "public"));
 
         assert_eq!(
             static_promql_targets(&expr, &ctx).unwrap(),
@@ -4000,7 +4079,7 @@ mod tests {
         let schema = Arc::new(Schema::new(vec![
             ColumnSchema::new("host", ConcreteDataType::string_datatype(), false),
             ColumnSchema::new(
-                greptime_native_histogram(),
+                pulse_native_histogram(),
                 native_histogram_value_type().clone(),
                 true,
             ),
@@ -4050,14 +4129,14 @@ mod tests {
 
         assert_eq!(
             labels,
-            HashSet::from(["host".to_string(), greptime_native_histogram().to_string(),])
+            HashSet::from(["host".to_string(), pulse_native_histogram().to_string(),])
         );
     }
 
     fn prometheus_metric_table_info(table_id: u32, name: &str) -> TableInfo {
         let schema = Arc::new(Schema::new(vec![
             ColumnSchema::new(
-                "greptime_timestamp",
+                "pulse_timestamp",
                 ConcreteDataType::timestamp_millisecond_datatype(),
                 false,
             )
@@ -4068,7 +4147,7 @@ mod tests {
         let mut options = TableOptions::default();
         options.extra_options.insert(
             LOGICAL_TABLE_METADATA_KEY.to_string(),
-            "greptime_physical_table".to_string(),
+            "pulse_physical_table".to_string(),
         );
         options
             .extra_options

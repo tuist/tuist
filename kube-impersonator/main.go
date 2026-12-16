@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -143,7 +144,7 @@ func main() {
 
 	policyClient := &http.Client{Timeout: cfg.policyTimeout}
 	proxy := &httputil.ReverseProxy{
-		Director:  rewriteToApiserver(apiURL, tokens),
+		Rewrite:   rewriteToApiserver(apiURL, tokens),
 		Transport: apiTransport,
 		ErrorLog:  log.New(os.Stderr, "[proxy] ", log.LstdFlags),
 	}
@@ -182,8 +183,22 @@ func main() {
 	go func() { errs <- fmt.Errorf("health listener: %w", healthSrv.ListenAndServe()) }()
 
 	if orbCfg.listenAddr != "" {
+		verifier := newOrbVerifier(orbCfg, &http.Client{Timeout: 10 * time.Second})
+		sshCfg := orbSSHConfigFromEnv()
 		orbMux := http.NewServeMux()
-		orbMux.Handle("/", orbHandler(newOrbVerifier(orbCfg, &http.Client{Timeout: 10 * time.Second}), policyClient, cfg.policyURL, proxy))
+		orbMux.Handle("/", orbHandler(verifier, policyClient, cfg.policyURL, proxy))
+		// Approved SSH tunnels to macOS and OVH Linux hosts; see orb_ssh.go.
+		orbMux.Handle(orbSSHPrefix, &orbSSHHandler{
+			cfg:           sshCfg,
+			verifier:      verifier,
+			client:        policyClient,
+			serviceLabels: apiserverServiceLabels(apiURL, apiTransport, tokens),
+			node:          apiserverNode(apiURL, apiTransport, tokens),
+			dial: func(ctx context.Context, address string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+			},
+			now: time.Now,
+		})
 		orbSrv := &http.Server{
 			Addr:              orbCfg.listenAddr,
 			Handler:           orbMux,
@@ -191,8 +206,8 @@ func main() {
 			// In-cluster clients can hold keep-alive connections open.
 			IdleTimeout: 2 * time.Minute,
 		}
-		log.Printf("kube-impersonator: orb=%s issuer=%s audience=%s workspace=%s project=%s",
-			orbCfg.listenAddr, orbCfg.issuer, orbCfg.audience, orbCfg.workspaceID, orbCfg.projectID)
+		log.Printf("kube-impersonator: orb=%s issuer=%s audience=%s workspace=%s project=%s ssh-egress-namespace=%q ssh-linux-nodes=%t",
+			orbCfg.listenAddr, orbCfg.issuer, orbCfg.audience, orbCfg.workspaceID, orbCfg.projectID, sshCfg.egressNamespace, sshCfg.linuxNodes)
 		go func() { errs <- fmt.Errorf("orb listener: %w", orbSrv.ListenAndServe()) }()
 	}
 	log.Fatal(<-errs)
@@ -278,9 +293,20 @@ func callPolicy(ctx context.Context, c *http.Client, policyURL, host string, hea
 	return identity{user: user, groups: groups}, nil
 }
 
-func rewriteToApiserver(target *url.URL, tokens *tokenStore) func(*http.Request) {
-	return func(req *http.Request) {
+// rewriteToApiserver is a ReverseProxy Rewrite, not a Director: the
+// proxy deletes the headers a client's Connection header names after a
+// Director runs but before Rewrite does. As a Director, `Connection:
+// Impersonate-User, Impersonate-Group, Authorization` deleted the
+// identity and bearer set here.
+func rewriteToApiserver(target *url.URL, tokens *tokenStore) func(*httputil.ProxyRequest) {
+	return func(pr *httputil.ProxyRequest) {
+		req := pr.Out
 		id, _ := req.Context().Value(identityKey).(identity)
+
+		// Keep the forwarded chain the Director path sent, so the
+		// apiserver's audit sourceIPs still name the client.
+		req.Header["X-Forwarded-For"] = pr.In.Header["X-Forwarded-For"]
+		pr.SetXForwarded()
 
 		req.URL.Scheme = target.Scheme
 		req.URL.Host = target.Host

@@ -26,20 +26,21 @@
       "docker": { "text": "Docker" },
       "elixir": { "text": "Elixir" },
       "elixir-cache": { "text": "Elixir önbelleği" },
-      "entire": { "text": "Tümü" },
+      "entire": { "text": "Entire" },
       "github-actions": { "text": "GitHub Actions" },
       "gitlab-ci": { "text": "GitLab CI" },
       "gradle": { "text": "Gradle" },
       "grafana": { "text": "Grafana" },
+      "images": { "text": "Görüntüler" },
       "implicit-dependencies": { "text": "Örtük bağımlılıklar" },
       "iphone-app": { "text": "iPhone uygulaması" },
       "macos-app": { "text": "macOS uygulaması" },
       "new-project": { "text": "Yeni proje" },
-      "once": { "text": "Once" },
-      "once-cache": { "text": "Once önbelleği" },
-      "once-project": { "text": "Once projesi" },
-      "once-remote-execution": { "text": "Once uzaktan yürütme" },
-      "origin": { "text": "Kaynak" },
+      "once": { "text": "Struo" },
+      "once-cache": { "text": "Struo önbelleği" },
+      "once-project": { "text": "Struo projesi" },
+      "once-remote-execution": { "text": "Struo uzaktan yürütme" },
+      "origin": { "text": "Origin" },
       "profiles": { "text": "Profiller" },
       "project-description": { "text": "Proje açıklaması" },
       "release": { "text": "Sürüm" },
@@ -49,12 +50,12 @@
       "rust": { "text": "Rust" },
       "rust-cache": { "text": "Rust önbelleği" },
       "rust-project": { "text": "Rust projesi" },
-      "sandboxes": { "text": "Sandboxlar" },
+      "sandboxes": { "text": "Sanal alanlar" },
       "scim-provisioning": { "text": "SCIM sağlama" },
       "server-api": { "text": "Sunucu API'si" },
       "single-sign-on": { "text": "Tek Oturum Açma" },
       "supported-types": { "text": "Desteklenen türler" },
-      "webhooks": { "text": "Webhook'lar" },
+      "webhooks": { "text": "Web kancaları" },
       "xcodegen-project": { "text": "XcodeGen projesi" },
       "xcodeproj-integration": { "text": "Xcodeproj entegrasyonu" },
       "ufeatures-architecture": { "text": "uFeatures mimarisi" }
@@ -66,10 +67,10 @@
         "text": "Diller 🌍"
       },
       "description": {
-        "text": "Tuist'in daha fazla dili desteklemesine veya bu sayfadaki dil rehberliğinin iyileştirilmesine yardımcı olabilirsiniz."
+        "text": "Tuist'in daha fazla dili desteklemesine veya bu sayfadaki dil yönergelerini iyileştirmesine yardımcı olabilirsiniz."
       },
       "cta": {
-        "text": "Katkıda bulun"
+        "text": "Katkıda bulunun"
       }
     }
   },
@@ -116,7 +117,7 @@
   },
   "navbar": {
     "guides": {
-      "text": "Rehberler"
+      "text": "Kılavuzlar"
     },
     "cli": {
       "text": "CLI"
@@ -125,7 +126,7 @@
       "text": "Sunucu"
     },
     "tutorials": {
-      "text": "Öğreticiler"
+      "text": "Eğitimler"
     },
     "resources": {
       "text": "Kaynaklar",
@@ -149,7 +150,7 @@
         "cli": {
           "items": {
             "debugging": {
-              "text": "Hata ayıklama"
+              "text": "Hata Ayıklama"
             },
             "directories": {
               "text": "Dizinler"
@@ -177,6 +178,17 @@
         },
         "examples": {
           "text": "Örnekler"
+        },
+        "concepts": {
+          "text": "Kavramlar",
+          "items": {
+            "flaky-test": {
+              "text": "Kararsız testler"
+            },
+            "build-cache": {
+              "text": "Derleme önbelleği"
+            }
+          }
         },
         "libraries": {
           "text": "Kütüphaneler"
@@ -278,31 +290,28 @@
           }
         },
         "api-documentation": {
-          "text": "API belgeleri"
+          "text": "API belgelendirmesi"
         },
         "status": {
           "text": "Durum"
-        },
-        "metrics-dashboard": {
-          "text": "Metrik panosu"
         }
       }
     },
     "tutorials": {
-      "text": "Öğreticiler",
+      "text": "Eğitimler",
       "items": {
         "xcode": {
           "text": "Xcode",
           "items": {
             "create-a-generated-project": {
-              "text": "Oluşturulmuş bir proje oluştur"
+              "text": "Oluşturulmuş bir proje oluşturun"
             }
           }
         }
       }
     },
     "guides": {
-      "text": "Rehberler",
+      "text": "Kılavuzlar",
       "items": {
         "get-started": {
           "text": "Başlangıç",
@@ -314,7 +323,7 @@
               "text": "Xcode projesi"
             },
             "generated-xcode-project": {
-              "text": "Oluşturulmuş Xcode projesi"
+              "text": "Oluşturulan Xcode projesi"
             },
             "gradle-project": {
               "text": "Gradle projesi"
@@ -328,7 +337,7 @@
           }
         },
         "install-tuist": {
-          "text": "Tuist'i Kur"
+          "text": "Tuist'i Kurun"
         },
         "tuist": {
           "text": "Tuist",
@@ -342,7 +351,7 @@
           "text": "Hızlı başlangıç",
           "items": {
             "install-tuist": {
-              "text": "Tuist'i Kur"
+              "text": "Tuist'i Kurun"
             },
             "get-started": {
               "text": "Başlangıç"
@@ -361,7 +370,7 @@
           }
         },
         "develop": {
-          "text": "Geliştir",
+          "text": "Geliştirme",
           "items": {
             "generated-projects": {
               "text": "Oluşturulan projeler",
@@ -370,10 +379,10 @@
                   "text": "Benimseme",
                   "items": {
                     "new-project": {
-                      "text": "Yeni proje oluştur"
+                      "text": "Yeni bir proje oluştur"
                     },
                     "swift-package": {
-                      "text": "Swift Paketi ile dene"
+                      "text": "Swift Paketi ile deneyin"
                     },
                     "migrate": {
                       "text": "Geçiş yap",
@@ -428,7 +437,7 @@
                   "text": "İncele",
                   "items": {
                     "implicit-imports": {
-                      "text": "Örtük içe aktarmalar"
+                      "text": "Örtük importlar"
                     }
                   }
                 },
@@ -492,7 +501,7 @@
               "text": "Seçim",
               "items": {
                 "generated-xcode-project": {
-                  "text": "Oluşturulmuş Xcode projesi"
+                  "text": "Oluşturulan Xcode projesi"
                 }
               }
             },
@@ -500,7 +509,15 @@
               "text": "Parçalama",
               "items": {
                 "generated-xcode-project": {
-                  "text": "Oluşturulmuş Xcode projesi"
+                  "text": "Oluşturulan Xcode projesi"
+                }
+              }
+            },
+            "snapshots": {
+              "text": "Anlık görüntüler",
+              "items": {
+                "generated-xcode-project": {
+                  "text": "Oluşturulan Xcode projesi"
                 }
               }
             },
@@ -508,7 +525,7 @@
               "text": "İçgörüler",
               "items": {
                 "generated-xcode-project": {
-                  "text": "Oluşturulmuş Xcode projesi"
+                  "text": "Oluşturulan Xcode projesi"
                 }
               }
             },
@@ -519,7 +536,7 @@
                   "text": "Kararsızlık",
                   "items": {
                     "generated-xcode-project": {
-                      "text": "Oluşturulmuş Xcode projesi"
+                      "text": "Oluşturulan Xcode projesi"
                     }
                   }
                 }
@@ -564,7 +581,7 @@
               "text": "Sürekli entegrasyon"
             },
             "http-proxy": {
-              "text": "HTTP proxy"
+              "text": "HTTP vekil sunucusu"
             },
             "sso": {
               "text": "SSO"
@@ -573,7 +590,7 @@
               "text": "Slack"
             },
             "git-forges": {
-              "text": "Git forjları",
+              "text": "Git platformları",
               "items": {
                 "github": {
                   "text": "GitHub"

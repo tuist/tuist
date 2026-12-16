@@ -6,8 +6,10 @@ import TuistAlert
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCache
 
+@Suite(.coverageAttribution)
 struct CacheTokenStoreTests {
     private let authenticationURL = URL(string: "https://auth.tuist.dev")!
 

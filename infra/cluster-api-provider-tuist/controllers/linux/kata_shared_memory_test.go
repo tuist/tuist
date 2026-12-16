@@ -31,10 +31,20 @@ func TestKataSharedMemoryScript(t *testing.T) {
 			// actual service script, but never mount anything on the test host.
 			shim := `#!/bin/sh
 case "${0##*/}" in
-  findmnt) echo "$TEST_FS" ;;
+  findmnt)
+    case "$*" in
+      *OPTIONS*) cat "$TEST_DIR/options" 2>/dev/null || echo rw,size=64k ;;
+      *) echo "$TEST_FS" ;;
+    esac
+    ;;
   awk) echo 128 ;;
   df) echo Size; cat "$TEST_DIR/size" ;;
   mount)
+    if [ "$*" = '-o remount,huge=advise /dev/shm' ]; then
+      printf '%s\n' "$*" >> "$TEST_DIR/huge"
+      echo rw,size=128k,huge=advise > "$TEST_DIR/options"
+      exit 0
+    fi
     printf '%s\n' "$*" >> "$TEST_DIR/mounts"
     [ "$*" = '-o remount,size=128k /dev/shm' ] || exit 2
     [ "$TEST_FAILURE" != fail ] || exit 1
@@ -70,6 +80,11 @@ esac
 			}
 			if !tc.wantError && strings.Count(string(mounts), "\n") > 1 {
 				t.Fatal("second run must not remount a sufficient ceiling")
+			}
+			// Huge pages are turned on once, and never on a mount the script refused.
+			huge, _ := os.ReadFile(filepath.Join(dir, "huge"))
+			if want := map[bool]int{false: 1, true: 0}[tc.wantError]; strings.Count(string(huge), "\n") != want {
+				t.Fatalf("huge remounts=%q, want %d", huge, want)
 			}
 		})
 	}
@@ -149,6 +164,9 @@ func TestKataSharedMemoryRepairDoesNotRestartRuntime(t *testing.T) {
 		cmd.Stdin = strings.NewReader(script)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("invalid repair script: %v: %s", err, out)
+		}
+		if !strings.Contains(script, kataNeedrestartConfPath) || !strings.Contains(script, kataNeedrestartConf) {
+			t.Fatal("existing Kata hosts must get the needrestart override")
 		}
 		for _, banned := range []string{"apt-get", "restart containerd", "restart kubelet", "reboot", "umount"} {
 			if strings.Contains(script, banned) {

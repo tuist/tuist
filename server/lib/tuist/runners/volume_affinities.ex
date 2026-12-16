@@ -13,12 +13,23 @@ defmodule Tuist.Runners.VolumeAffinities do
   ## Residency
 
   The host reports it: hosts on both platforms advertise one
-  `tuist.dev/cache-volume-<scope prefix>` Node label per custom volume lineage
-  they hold a master of. A job attaches its custom volumes at runtime, so which
+  `tuist.dev/cache-volume-<scope prefix>` Node label per custom volume or
+  checkout lineage they hold a master of. A pool's Nodes are found by its
+  platform's fleet label (`fleet_label/1`). A job attaches its custom volumes at runtime, so which
   ones a queued job will attach is predicted from history: the custom volumes
   that jobs with the same account, repository, workflow name and job name
-  attached in the last week. A candidate counts as resident when the node holds
+  attached in the last week. A job whose workflow and job name no completed job
+  of the week had (a new workflow, a renamed job) is predicted to attach every
+  custom volume the repository's jobs attached; one that completed without
+  attaching any is predicted to attach none. A candidate counts as resident when the node holds
   any of them. Residency comes only from the host; history only predicts.
+
+  A label's value is the newest generation of the lineage the host holds. A
+  host that holds an older generation than the volume's saved HEAD mounts that
+  older copy and fetches the HEAD during the job, so when Nodes are compared,
+  those holding the HEAD come first (`holding/2`). A host that advertises
+  `true` (older agents) says nothing about its generation and counts as holding
+  the HEAD, as every holder did before hosts reported generations.
 
   A macOS Pod is placed before any job is assigned to it, so with one queued job
   and one new Pod there is nothing for dispatch to choose. The scaling signals
@@ -56,15 +67,16 @@ defmodule Tuist.Runners.VolumeAffinities do
   The prefetch listing places each repository's volumes on a few hosts
   (`VolumePlacement`), so the host that polls first is often not a holder. A
   poll that finds no work marks its Node idle for its pool (`note_idle/2`), and
-  one that is handed a job marks it busy. A non-holder then leaves a young job
-  to a holder with an idle runner, which takes it on its next poll, two seconds
-  later at most. With no idle holder the job goes out at once, so this never
-  makes a job wait for a busy host.
+  one that is handed a job marks it busy. A Node then leaves a young job to a
+  Node with an idle runner that holds more of the job's volumes, which takes it
+  on its next poll, two seconds later at most. With no such Node the job goes
+  out at once, so this never makes a job wait for a busy host.
   """
   alias Tuist.Environment
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Runners.CacheVolumes
+  alias Tuist.Runners.Catalog
   alias Tuist.Runners.RunnerSessions
 
   require Logger
@@ -72,11 +84,18 @@ defmodule Tuist.Runners.VolumeAffinities do
   @custom_volume_label_prefix "tuist.dev/cache-volume-"
   @custom_volume_label_scope_length 48
   @cache_capacity_label "tuist.dev/cache-volume-capacity-gib"
-  @fleet_label "tuist.dev/fleet"
+  # The Node label a platform's RunnerPools select their fleet by, as their Pods
+  # do: macOS hosts carry their CAPI fleet, Linux hosts their CAPI node pool.
+  @fleet_labels %{macos: "tuist.dev/fleet", linux: "node.cluster.x-k8s.io/pool"}
 
   # Which custom volumes a job attaches is only known from history, and a
-  # workflow's volumes change on the order of commits, not polls.
+  # workflow's volumes change on the order of commits, not polls. Reading a
+  # week of it joins every use to its job (0.3 s and 2 GB of buffer reads for
+  # the busiest repository, December 2026), so it is read every 15 minutes;
+  # each volume's saved HEAD, which steering compares with what nodes hold,
+  # is re-read every minute.
   @custom_volume_history to_timeout(week: 1)
+  @custom_volume_history_ttl to_timeout(minute: 15)
   @custom_volume_prediction_ttl to_timeout(minute: 1)
 
   # A node advertises on a 30s heartbeat and masters change on the order of a
@@ -123,11 +142,12 @@ defmodule Tuist.Runners.VolumeAffinities do
       no_cache_volumes()
   end
 
-  defp no_cache_volumes, do: %{custom: MapSet.new(), capacity_bytes: nil}
+  defp no_cache_volumes, do: %{custom: %{}, capacity_bytes: nil}
 
   @doc """
-  The custom volume lineages a Node's labels advertise as resident, as scope
-  prefixes, and its cache disk capacity (`nil` when it advertises none).
+  The custom volume lineages a Node's labels advertise as resident, as a map of
+  scope prefix to the newest generation it holds (`nil` when the label does not
+  say), and its cache disk capacity (`nil` when it advertises none).
   """
   def cache_volumes_from_node_labels(labels) when is_map(labels) do
     %{custom: custom_volumes_from_labels(labels), capacity_bytes: capacity_from_labels(labels)}
@@ -135,15 +155,34 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   def cache_volumes_from_node_labels(_labels), do: no_cache_volumes()
 
+  @doc """
+  Whether `node_name`'s labels advertise a master of the custom volume lineage
+  `scope`, read through the same short-lived cache as dispatch. A label can
+  lag an eviction by a heartbeat, so callers treat it as a prediction.
+  """
+  def holds_volume?(node_name, scope) when is_binary(scope) do
+    Map.has_key?(node_cache_volumes(node_name).custom, String.slice(scope, 0, @custom_volume_label_scope_length))
+  end
+
   # The custom volume lineages the host holds a master of, as the scope prefix it
-  # advertises.
+  # advertises, with the newest generation it holds.
   defp custom_volumes_from_labels(labels) do
-    for {key, "true"} <- labels,
+    for {key, value} <- labels,
         String.starts_with?(key, @custom_volume_label_prefix),
         prefix = String.replace_prefix(key, @custom_volume_label_prefix, ""),
         Regex.match?(~r/\A[0-9a-f]{48}\z/, prefix),
-        into: MapSet.new() do
-      prefix
+        {:ok, generation} <- [label_generation(value)],
+        into: %{} do
+      {prefix, generation}
+    end
+  end
+
+  defp label_generation("true"), do: {:ok, nil}
+
+  defp label_generation(value) do
+    case Integer.parse(value) do
+      {generation, ""} when generation > 0 -> {:ok, generation}
+      _ -> :error
     end
   end
 
@@ -169,9 +208,9 @@ defmodule Tuist.Runners.VolumeAffinities do
   the head for far longer than the tolerance. Bounding head age from now caps
   the head's worst-case delay at `:tolerance_seconds`.
 
-  With `:fleet_name`, a job younger than the tolerance whose volumes this Node
-  holds none of is first left out while another Node of the pool that holds them
-  has an idle runner (`note_idle/2`), which takes it on its next poll.
+  With `:fleet_name`, a job younger than the tolerance is first left out while
+  another Node of the pool that holds more of its volumes than this one has an
+  idle runner (`note_idle/2`), which takes it on its next poll.
 
   Returns `nil` for an empty list or when every job was left out, else
   `{candidate, outcome}`. The outcome is
@@ -236,21 +275,25 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   defp idle_key(fleet_name, node_name), do: [:runner_idle_node, fleet_name, node_name]
 
-  # Drops the jobs, younger than the tolerance, that this Node holds none of the
-  # volumes of while another Node of the pool that does has an idle runner: that
-  # runner takes them on its next poll, warm.
+  # Drops the jobs, younger than the tolerance, of which another Node of the pool
+  # with an idle runner holds more volumes than this Node: that runner takes them
+  # on its next poll, with fewer of them cold. A Node that ran a repository's jobs
+  # without being placed to hold it keeps only the volumes those jobs downloaded,
+  # so holding some of a job's volumes does not make it the best Node for it.
   defp leave_to_idle_holders(candidates, _node_name, _custom, nil, _tolerance_seconds), do: candidates
 
   defp leave_to_idle_holders(candidates, node_name, custom, fleet_name, tolerance_seconds) do
     {kept, _idle_holders} =
       Enum.flat_map_reduce(candidates, nil, fn candidate, idle_holders ->
-        if head_overdue?(candidate, tolerance_seconds) or custom_resident?(custom, candidate) or
-             predicted_label_scopes(candidate) == [] do
+        heads = predicted_heads(candidate)
+        held = holding(custom, heads)
+
+        if head_overdue?(candidate, tolerance_seconds) or elem(held, 0) == map_size(heads) do
           {[candidate], idle_holders}
         else
           idle_holders = idle_holders || idle_holders(fleet_name, node_name)
 
-          if Enum.any?(idle_holders, &custom_resident?(&1, candidate)),
+          if Enum.any?(idle_holders, &(holding(&1, heads) > held)),
             do: {[], idle_holders},
             else: {[candidate], idle_holders}
         end
@@ -259,16 +302,34 @@ defmodule Tuist.Runners.VolumeAffinities do
     kept
   end
 
+  # How many of a job's predicted volumes a Node holds at their saved HEAD, and
+  # how many it holds at all, as a tuple that orders Nodes: the HEAD count
+  # first, because an older copy only lacks what was saved since, which the
+  # job then recompiles or downloads.
+  defp holding(custom, heads) do
+    Enum.reduce(heads, {0, 0}, fn {prefix, head_generation}, {current, held} ->
+      case Map.fetch(custom, prefix) do
+        {:ok, generation} -> {current + if(at_head?(generation, head_generation), do: 1, else: 0), held + 1}
+        :error -> {current, held}
+      end
+    end)
+  end
+
+  defp at_head?(generation, head_generation) when is_integer(generation) and is_integer(head_generation),
+    do: generation >= head_generation
+
+  defp at_head?(_generation, _head_generation), do: true
+
   defp idle_holders(fleet_name, node_name) do
     for node <- fleet_nodes(fleet_name),
         node.name != node_name,
-        MapSet.size(node.custom) > 0,
+        map_size(node.custom) > 0,
         idle?(fleet_name, node.name),
         do: node.custom
   end
 
   defp select_from([head | _] = candidates, node_name, node, tolerance_seconds) do
-    if MapSet.size(node.custom) == 0 do
+    if map_size(node.custom) == 0 do
       {head, :no_residency}
     else
       case Enum.filter(candidates, &custom_resident?(node.custom, &1)) do
@@ -294,7 +355,7 @@ defmodule Tuist.Runners.VolumeAffinities do
   # A candidate is resident when the node holds a lineage of any custom volume a
   # recent job of the same workflow and job attached.
   defp custom_resident?(custom, candidate) do
-    candidate |> predicted_label_scopes() |> Enum.any?(&MapSet.member?(custom, &1))
+    candidate |> predicted_heads() |> Enum.any?(fn {prefix, _generation} -> Map.has_key?(custom, prefix) end)
   end
 
   @doc """
@@ -330,16 +391,17 @@ defmodule Tuist.Runners.VolumeAffinities do
     end
   end
 
-  # The holder of most of the job's volumes among those with room for all of
-  # them, the one with the most known room on a tie.
+  # The holder of most of the job's volumes at their saved HEAD, then of most of
+  # them at all, among those with room for all of them; the one with the most
+  # known room on a tie.
   defp place(candidate, nodes, preferred, rooms) do
-    scopes = MapSet.new(predicted_label_scopes(candidate))
+    heads = predicted_heads(candidate)
     bytes = predicted_bytes(candidate)
 
     holders =
       for node <- nodes,
-          held = node.custom |> MapSet.intersection(scopes) |> MapSet.size(),
-          held > 0,
+          held = holding(node.custom, heads),
+          elem(held, 1) > 0,
           fits?(rooms[node.name], bytes),
           do: {node.name, held}
 
@@ -357,10 +419,17 @@ defmodule Tuist.Runners.VolumeAffinities do
     )
   end
 
+  @doc """
+  The Node label whose value is a `platform` RunnerPool's `fleetSelector`.
+  """
+  def fleet_label(platform) when platform in [:macos, :linux], do: @fleet_labels[platform]
+
   defp fetch_fleet_nodes(fleet_name) do
-    with {:ok, %{"spec" => %{"fleetSelector" => fleet}}} when is_binary(fleet) <-
+    with platform when platform in [:macos, :linux] <- Catalog.fleet_platform(fleet_name),
+         {:ok, %{"spec" => %{"fleetSelector" => fleet}}} when is_binary(fleet) <-
            K8sClient.get_runner_pool(Environment.runners_namespace(), fleet_name),
-         {:ok, %{"items" => items}} when is_list(items) <- K8sClient.list_nodes("#{@fleet_label}=#{fleet}") do
+         {:ok, %{"items" => items}} when is_list(items) <-
+           K8sClient.list_nodes("#{fleet_label(platform)}=#{fleet}") do
       for item <- items, name = get_in(item, ["metadata", "name"]), is_binary(name) do
         item |> get_in(["metadata", "labels"]) |> cache_volumes_from_node_labels() |> Map.put(:name, name)
       end
@@ -409,22 +478,41 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   defp predicted_bytes(candidate), do: candidate |> predicted_volumes() |> Enum.map(& &1.reserved_bytes) |> Enum.sum()
 
-  defp predicted_label_scopes(candidate),
-    do: candidate |> predicted_volumes() |> Enum.map(&String.slice(&1.scope, 0, @custom_volume_label_scope_length))
+  # The job's predicted volumes as the scope prefix Nodes advertise, with the
+  # generation of each one's saved HEAD (`nil` when it has none).
+  defp predicted_heads(candidate),
+    do:
+      candidate
+      |> predicted_volumes()
+      |> Map.new(&{String.slice(&1.scope, 0, @custom_volume_label_scope_length), Map.get(&1, :generation)})
 
   defp predicted_volumes(%{account_id: account_id, repository: repository} = candidate)
        when is_integer(account_id) and is_binary(repository) do
-    volumes =
+    history =
       KeyValueStore.get_or_update(
-        [:runner_custom_volume_predictions, account_id, repository],
-        [ttl: @custom_volume_prediction_ttl],
+        [:runner_custom_volume_history, account_id, repository],
+        [ttl: @custom_volume_history_ttl],
         fn ->
           since = DateTime.add(DateTime.utc_now(), -@custom_volume_history, :millisecond)
-          CacheVolumes.recent_job_volumes(account_id, repository, since)
+          CacheVolumes.recent_job_volume_ids(account_id, repository, since)
         end
       )
 
-    Map.get(volumes, {Map.get(candidate, :workflow_name), Map.get(candidate, :job_name)}, [])
+    all_ids = history |> Map.values() |> List.flatten() |> Enum.uniq()
+
+    volumes =
+      KeyValueStore.get_or_update(
+        [:runner_custom_volume_states, account_id, repository],
+        [ttl: @custom_volume_prediction_ttl],
+        fn -> CacheVolumes.volume_predictions(all_ids) end
+      )
+
+    # A workflow or job seen for the first time (new, renamed, a new matrix
+    # entry) has no history of its own: predict what the repository's jobs
+    # attached, or none of its jobs would be steered to a holder.
+    history
+    |> Map.get({Map.get(candidate, :workflow_name), Map.get(candidate, :job_name)}, all_ids)
+    |> Enum.flat_map(&List.wrap(Map.get(volumes, &1)))
   end
 
   defp predicted_volumes(_candidate), do: []
@@ -443,8 +531,18 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   # The head is overdue once it has been queued longer than the tolerance,
   # measured from now. Past that point affinity must stop passing it over.
-  defp head_overdue?(%{enqueued_at: %DateTime{} = head_enqueued_at}, tolerance_seconds) do
-    DateTime.diff(DateTime.utc_now(), head_enqueued_at, :second) > tolerance_seconds
+  # Queued means since the later of `enqueued_at` and the row's insertion: a
+  # Buildkite step that waited on earlier steps carries its build's
+  # `scheduled_at`, so it would otherwise arrive already overdue and never be
+  # left to a holder.
+  defp head_overdue?(%{enqueued_at: %DateTime{} = head_enqueued_at} = head, tolerance_seconds) do
+    queued_at =
+      case head do
+        %{inserted_at: %DateTime{} = inserted_at} -> Enum.max([head_enqueued_at, inserted_at], DateTime)
+        _ -> head_enqueued_at
+      end
+
+    DateTime.diff(DateTime.utc_now(), queued_at, :second) > tolerance_seconds
   end
 
   # Defensive: a head with no enqueue time can't be aged, so never treat it as

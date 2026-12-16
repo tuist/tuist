@@ -31,8 +31,8 @@ func TestMasterNodeLabelsAdvertiseEachLineageWithAnInstalledMaster(t *testing.T)
 		t.Fatal(err)
 	}
 	want := MasterNodeLabelPrefix + installed[:48]
-	if len(labels) != 1 || labels[want] != "true" {
-		t.Fatalf("labels = %v, want only %s", labels, want)
+	if len(labels) != 1 || labels[want] != "2" {
+		t.Fatalf("labels = %v, want only %s=2, the newest generation installed", labels, want)
 	}
 	if len(want) > len("tuist.dev/")+63 {
 		t.Fatalf("%s is longer than a Kubernetes label name allows", want)
@@ -44,5 +44,34 @@ func TestMasterNodeLabelsAreEmptyWithoutMasters(t *testing.T) {
 
 	if err != nil || len(labels) != 0 {
 		t.Fatal(labels, err)
+	}
+}
+
+func TestCheckoutNodeLabelsAdvertiseEachLineageWithAMaster(t *testing.T) {
+	root := t.TempDir()
+	built, building := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for path, contents := range map[string]string{
+		filepath.Join(built, "1", "master.img"):          "master",
+		filepath.Join(building, "1", "next.img"):         "building",
+		filepath.Join("not-a-scope", "1", "master.img"):  "stray",
+		filepath.Join(checkoutIncomingDir, "master.img"): "export",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, path)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, path), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkouts := &Checkouts{Root: root, Images: &Ext4CheckoutImages{}}
+
+	labels := checkouts.NodeLabels()
+
+	want := MasterNodeLabelPrefix + built[:48]
+	if len(labels) != 1 || labels[want] != "true" {
+		t.Fatalf("labels = %v, want only %s=true", labels, want)
+	}
+	if got := (*Checkouts)(nil).NodeLabels(); len(got) != 0 {
+		t.Fatalf("labels without checkouts = %v, want none", got)
 	}
 }

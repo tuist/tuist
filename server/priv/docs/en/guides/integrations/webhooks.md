@@ -58,6 +58,12 @@ The exact payload schema for each event type is documented in the [Tuist API ref
 
 A `test_case.updated` payload, for example, also carries an `events` array listing the canonical transitions that caused the write (`marked_flaky`, `muted`, `unskipped`, …), plus `actor_id` and `alert_id` so receivers can distinguish manual edits from automation-driven changes.
 
+Test case snapshots include `account_handle`, `project_handle`, and a `url` to the test case in the dashboard.
+
+### Automation events {#automation-events}
+
+`automation.triggered` and `automation.recovered` are sent only by automations. Subscribing an endpoint to them doesn't send anything on its own: add a **Send webhook** action that targets the endpoint to an automation's trigger or recovery actions, under the project's **Settings → Automations**. The event then fires for each test case the automation triggers or recovers for, with the test case snapshot in `object` and the automation's `id`, `name`, and `monitor_type` in `automation`. The action only lists endpoints in the project's account that subscribe to the matching event. <.localized_link href="/guides/integrations/amp">Amp</.localized_link> uses these events to wake a thread when a test becomes flaky.
+
 Each request also carries these HTTP headers:
 
 | Header              | Description                                                                                   |
@@ -67,6 +73,7 @@ Each request also carries these HTTP headers:
 | `Tuist-Event-Id`    | Same UUID as `id` in the body — convenient if you log headers before parsing the payload.     |
 | `Tuist-Event-Type`  | Same string as `type` in the body.                                                            |
 | `Tuist-Signature`   | The HMAC-SHA256 signature, formatted as `t={timestamp},v1={hex_digest}` — see below.          |
+| `Idempotency-Key`   | Same UUID as `id`. Receivers that queue requests can use it to recognize a retry.             |
 
 ## Responding to a webhook {#responding}
 
@@ -136,6 +143,8 @@ Tuist retries any delivery that returns a non-`2xx` status, times out, or fails 
 | 5       | 2 hours             |
 | 6       | 8 hours             |
 | 7       | 24 hours            |
+
+When your endpoint answers `429 Too Many Requests` with a `Retry-After` header in seconds, Tuist waits that long (up to 10 minutes, or 1 minute without the header) before trying again, and the wait doesn't count as one of the seven attempts. After 30 such waits, `429` responses follow the schedule above.
 
 After the seventh attempt fails, the delivery is permanently marked as failed. Because every attempt is signed with the timestamp at which it was sent, your replay-protection window still applies on retries — you don't have to widen it.
 

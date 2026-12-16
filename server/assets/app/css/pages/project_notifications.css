@@ -220,6 +220,7 @@
 
         & .noora-dropdown-content {
           width: 100px;
+          min-width: 0;
         }
       }
     }

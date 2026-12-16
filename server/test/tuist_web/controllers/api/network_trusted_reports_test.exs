@@ -16,9 +16,11 @@ defmodule TuistWeb.API.NetworkTrustedReportsTest do
   alias TuistEx.Analytics.ExUnitFormatter
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.TestReports
   alias TuistWeb.Plugs.ReportPublishingPlug
 
   setup do
+    TestReports.stub_storage()
     user = AccountsFixtures.user_fixture(preload: [:account])
     stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn -> true end)
     %{user: user}
@@ -81,15 +83,17 @@ defmodule TuistWeb.API.NetworkTrustedReportsTest do
     assert Map.has_key?(payload, :otp_version)
     assert Map.has_key?(payload, :mix_env)
     assert Map.has_key?(payload, :custom_metadata)
-    # The earlier client's unsigned transport already removed origins, but retained runtime metadata.
-    payload = Map.delete(payload, :git_remote_url_origin)
+    # The earlier client's unsigned transport already removed origins and coverage fields, but retained runtime metadata.
+    payload = Map.drop(payload, [:git_remote_url_origin, :coverage_enabled])
 
     for version <- [nil, "99.future"] do
       body = if version, do: Map.put(payload, :contract_version, version), else: Map.delete(payload, :contract_version)
+      # A Mix report is answered once stored; its job writes the run.
       response = conn |> publish(project, "/tests", body) |> json_response(200)
-      assert_network_actor(response)
+      TestReports.write_all()
       {:ok, test} = Tests.get_test(response["id"], preload: [:test_case_runs])
       assert test.submission_auth == "network_trusted"
+      assert test.claimed_actor_id == "developer-123"
       assert [run] = test.test_case_runs
       assert run.status == "success"
       assert run.actor_account_id == 0
@@ -181,11 +185,21 @@ defmodule TuistWeb.API.NetworkTrustedReportsTest do
         ]
       }
 
-      response = conn |> publish(project, "/tests", body) |> json_response(200)
+      response =
+        if system == :mix do
+          # Answered once stored, without the run's children; its job writes the run.
+          response = conn |> publish(project, "/tests", body) |> json_response(200)
+          TestReports.write_all()
+          response
+        else
+          response = conn |> publish(project, "/tests", body) |> json_response(200)
+          assert_network_actor(response)
+          assert [child_response] = response["test_case_runs"]
+          assert child_response["actor"] == response["actor"]
+          response
+        end
+
       refute response["id"] == client_id
-      assert_network_actor(response)
-      assert [child_response] = response["test_case_runs"]
-      assert child_response["actor"] == response["actor"]
       {:ok, test} = Tests.get_test(response["id"], preload: [:test_case_runs])
       assert test.account_id == 0
       assert test.actor_account_id == 0
@@ -285,6 +299,18 @@ defmodule TuistWeb.API.NetworkTrustedReportsTest do
     assert conn
            |> publish(project, "/tests", %{test_modules: [%{test_cases: List.duplicate(%{repetitions: []}, 100_001)}]})
            |> json_response(413)
+  end
+
+  test "a self-hosted limit multiplier scales the item and structure limits", %{conn: conn, user: user} do
+    project = project(user, :xcode)
+    test_cases = %{test_modules: [%{test_cases: List.duplicate(%{repetitions: []}, 60_000)}]}
+    assert conn |> publish(project, "/tests", test_cases) |> json_response(413)
+
+    stub(Tuist.Environment, :network_trusted_insights_limit_multiplier, fn -> 2 end)
+
+    refute conn |> publish(project, "/builds", %{files: List.duplicate(%{}, 20_001)}) |> Map.get(:status) == 413
+    refute conn |> publish(project, "/tests", test_cases) |> Map.get(:status) == 413
+    assert conn |> publish(project, "/builds", %{files: List.duplicate(%{}, 40_001)}) |> json_response(413)
   end
 
   test "unknown nested keys, artifacts, and selective-execution claims are rejected without creating atoms", %{

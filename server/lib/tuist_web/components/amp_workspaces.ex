@@ -77,7 +77,7 @@ defmodule TuistWeb.Components.AmpWorkspaces do
   defp load(socket) do
     account = Repo.get!(Account, socket.assigns.account.id)
 
-    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+    if Authorization.authorize(:account_agent_integrations_update, socket.assigns.current_user, account) != :ok do
       raise UnauthorizedError
     end
 
@@ -146,7 +146,7 @@ defmodule TuistWeb.Components.AmpWorkspaces do
         <:trigger :let={attrs}>
           <button type="button" hidden aria-hidden="true" tabindex="-1" {attrs} />
         </:trigger>
-        <.line_divider />
+        <.content_divider />
         <form
           id={"amp-workspace-form-#{@form_version}"}
           phx-submit="connect"

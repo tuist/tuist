@@ -261,3 +261,180 @@ defmodule Tuist.MCP.Components.Tools.ListAutomationAlertRevisions do
   defp revision_cursor(_alert_id, nil), do: {:ok, nil}
   defp revision_cursor(alert_id, revision_id), do: Automations.get_alert_revision(alert_id, revision_id)
 end
+
+defmodule Tuist.MCP.Components.Tools.AutomationAlertWriteTools do
+  @moduledoc false
+
+  alias Tuist.MCP.Components.Tools.AutomationAlertTools
+  alias Tuist.MCP.Tool, as: MCPTool
+
+  @fields ~w(name enabled monitor_type trigger_config cadence trigger_actions recovery_enabled recovery_config recovery_actions)
+
+  def properties do
+    action = %{
+      "type" => "object",
+      "properties" => %{
+        "type" => %{
+          "type" => "string",
+          "enum" => ["change_state", "add_label", "remove_label", "send_slack", "send_webhook"]
+        },
+        "state" => %{"type" => "string", "enum" => ["enabled", "muted", "skipped"], "description" => "For change_state."},
+        "label" => %{"type" => "string", "description" => "For add_label and remove_label."},
+        "channel" => %{"type" => "string", "description" => "Slack channel ID, for send_slack."},
+        "channel_name" => %{"type" => "string"},
+        "message" => %{
+          "type" => "string",
+          "description" => "Message template with {{variable}} interpolation, for send_slack."
+        },
+        "webhook_endpoint_id" => %{
+          "type" => "string",
+          "description" =>
+            "For send_webhook: an endpoint of the project's account (create_webhook_endpoint, list_webhook_endpoints). Trigger actions send automation.triggered and recovery actions automation.recovered, so the endpoint must subscribe to that event."
+        },
+        "webhook_endpoint_name" => %{"type" => "string"}
+      },
+      "required" => ["type"]
+    }
+
+    %{
+      "account_handle" => %{"type" => "string", "description" => "The account handle."},
+      "project_handle" => %{"type" => "string", "description" => "The project handle."},
+      "name" => %{"type" => "string"},
+      "enabled" => %{"type" => "boolean"},
+      "monitor_type" => %{
+        "type" => "string",
+        "enum" => ["flakiness_rate", "flaky_run_count", "reliability_rate", "test_duration", "test_updated"],
+        "description" =>
+          "What the automation watches. Copy the shape of an existing automation from list_automation_alerts."
+      },
+      "trigger_config" => %{
+        "type" => "object",
+        "description" =>
+          ~s(Monitor parameters, e.g. {"threshold": 3, "window": "30d", "window_type": "last_days"} for flaky_run_count. Set apply_actions_to_existing_matches: true to also run the actions once for tests that already match.)
+      },
+      "cadence" => %{"type" => "string", "description" => "Evaluation cadence, e.g. \"5m\"."},
+      "trigger_actions" => %{"type" => "array", "items" => action},
+      "recovery_enabled" => %{"type" => "boolean"},
+      "recovery_config" => %{
+        "type" => "object",
+        "description" => ~s(Recovery parameters, e.g. {"window": "14d", "window_type": "last_days"}.)
+      },
+      "recovery_actions" => %{"type" => "array", "items" => action}
+    }
+  end
+
+  def attrs(arguments), do: Map.take(arguments, @fields)
+
+  def options(conn), do: [actor: conn.assigns[:current_user], source: "integration"]
+
+  def respond({:ok, alert}, module), do: MCPTool.json_response(AutomationAlertTools.serialize(alert), module)
+  def respond({:error, :revision}, _module), do: EMCP.Tool.error("Could not record automation history.")
+
+  def respond({:error, %Ecto.Changeset{} = changeset}, _module) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(fn {message, opts} ->
+      Regex.replace(~r"%{(\w+)}", message, fn _, key ->
+        opts |> Keyword.get(String.to_existing_atom(key), key) |> to_string()
+      end)
+    end)
+    |> Enum.map_join(", ", fn {field, errors} -> "#{field}: #{inspect(errors)}" end)
+    |> EMCP.Tool.error()
+  end
+
+  def respond({:error, message}, _module) when is_binary(message), do: EMCP.Tool.error(message)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateAutomationAlert do
+  @moduledoc """
+  Create an automation alert for a project.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "create_automation_alert",
+    title: "Create Automation Alert",
+    read_only_hint: false,
+    open_world_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" => Tuist.MCP.Components.Tools.AutomationAlertWriteTools.properties(),
+      "required" => ["account_handle", "project_handle", "name", "monitor_type", "trigger_config", "trigger_actions"],
+      "additionalProperties" => false
+    },
+    output_schema: Tuist.MCP.Components.Tools.AutomationAlertTools.alert_schema()
+
+  alias Tuist.Automations
+  alias Tuist.MCP.Components.Tools.AutomationAlertWriteTools
+  alias Tuist.MCP.Tool, as: MCPTool
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create an automation for a project's tests, such as marking flaky tests, muting them, or sending a webhook or Slack message when they match. " <>
+        "Actions such as change_state mute or skip real tests, so confirm them with the user. Requires project administrator permission."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, project} <- MCPTool.resolve_and_authorize_project(arguments, conn.assigns, :create, :automation_alert) do
+      arguments
+      |> AutomationAlertWriteTools.attrs()
+      |> Map.put("project_id", project.id)
+      |> Automations.create_alert(AutomationAlertWriteTools.options(conn))
+      |> AutomationAlertWriteTools.respond(__MODULE__)
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateAutomationAlert do
+  @moduledoc """
+  Update an automation alert.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "update_automation_alert",
+    title: "Update Automation Alert",
+    read_only_hint: false,
+    open_world_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" =>
+        Tuist.MCP.Components.Tools.AutomationAlertWriteTools.properties()
+        |> Map.drop(["account_handle", "project_handle"])
+        |> Map.put("alert_id", %{"type" => "string", "description" => "The alert ID, or a Tuist dashboard URL."}),
+      "required" => ["alert_id"],
+      "additionalProperties" => false
+    },
+    output_schema: Tuist.MCP.Components.Tools.AutomationAlertTools.alert_schema()
+
+  alias Tuist.Automations
+  alias Tuist.MCP.Components.Tools.AutomationAlertWriteTools
+  alias Tuist.MCP.Tool, as: MCPTool
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Update an automation. Omitted fields keep their values; trigger_actions and recovery_actions replace the whole list, so read the automation first with get_automation_alert. Requires project administrator permission."
+
+  @impl EMCP.Tool
+  def call(conn, %{"alert_id" => alert_id} = arguments) do
+    alert_id = MCPTool.resource_id(alert_id)
+
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, alert, _project} <-
+           MCPTool.load_and_authorize(
+             Automations.get_alert(alert_id),
+             conn.assigns,
+             :update,
+             :automation_alert,
+             "Automation alert not found: #{alert_id}"
+           ) do
+      alert
+      |> Automations.update_alert(AutomationAlertWriteTools.attrs(arguments), AutomationAlertWriteTools.options(conn))
+      |> AutomationAlertWriteTools.respond(__MODULE__)
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+end

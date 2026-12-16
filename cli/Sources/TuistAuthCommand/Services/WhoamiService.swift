@@ -1,37 +1,50 @@
 import Foundation
-import Logging
 import Path
 import TuistConfigLoader
 import TuistConstants
 import TuistEnvironment
-import TuistLogging
 import TuistServer
 
 public protocol WhoamiServicing {
     func run(
         directory: String?,
-        serverURL: String?
+        serverURL: String?,
+        json: Bool
     ) async throws
+}
+
+private struct WhoamiJSONOutput: Encodable {
+    let account: String
+    let serverURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case account
+        case serverURL = "server_url"
+    }
 }
 
 public struct WhoamiService: WhoamiServicing {
     private let serverSessionController: ServerSessionControlling
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let configLoader: ConfigLoading
+    private let write: (String) -> Void
 
     public init(
         serverSessionController: ServerSessionControlling = ServerSessionController(),
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
-        configLoader: ConfigLoading = ConfigLoader()
+        configLoader: ConfigLoading = ConfigLoader(),
+        write: @escaping (String) -> Void = { print($0) }
     ) {
         self.serverSessionController = serverSessionController
         self.serverEnvironmentService = serverEnvironmentService
         self.configLoader = configLoader
+        self.write = write
     }
 
     public func run(
         directory: String?,
-        serverURL: String?
+        serverURL: String?,
+        json: Bool = false
     ) async throws {
         let resolvedServerURL: URL
 
@@ -47,7 +60,20 @@ public struct WhoamiService: WhoamiServicing {
         }
 
         let whoami = try await serverSessionController.authenticatedHandle(serverURL: resolvedServerURL)
-        Logger.current.notice("\(whoami)")
+        // Print to stdout rather than log: on Linux the logger writes notices only to the session log, so
+        // scripts and agents read nothing and take an empty answer for being signed out.
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(
+                WhoamiJSONOutput(account: whoami, serverURL: resolvedServerURL.absoluteString)
+            )
+            if let encoded = String(data: data, encoding: .utf8) {
+                write(encoded)
+            }
+        } else {
+            write(whoami)
+        }
     }
 }
 

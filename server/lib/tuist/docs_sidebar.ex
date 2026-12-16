@@ -3,6 +3,7 @@ defmodule Tuist.Docs.Sidebar do
   Defines the navigation sidebar tree for the documentation pages.
   """
 
+  alias Tuist.Docs
   alias Tuist.Environment
 
   defmodule Item do
@@ -148,6 +149,7 @@ defmodule Tuist.Docs.Sidebar do
 
   defp localize_tree(tree, locale) do
     maps = Map.get(@translations, locale, %{by_label: %{}, by_path: %{}})
+    slugs = MapSet.new(Docs.compiled_slugs())
 
     Enum.map(tree, fn
       %Group{label: label, items: items} = group ->
@@ -155,26 +157,37 @@ defmodule Tuist.Docs.Sidebar do
           group
           | category: group.category || label,
             label: translate(label, nil, maps),
-            items: Enum.map(items, &localize_item(&1, locale, maps))
+            items: Enum.map(items, &localize_item(&1, locale, maps, slugs))
         }
     end)
   end
 
-  defp localize_item(%Item{slug: nil, label: label, text_path: text_path, items: items} = item, locale, maps) do
-    %{item | label: translate(label, text_path, maps), items: Enum.map(items, &localize_item(&1, locale, maps))}
+  defp localize_item(%Item{slug: nil, label: label, text_path: text_path, items: items} = item, locale, maps, slugs) do
+    %{item | label: translate(label, text_path, maps), items: Enum.map(items, &localize_item(&1, locale, maps, slugs))}
   end
 
-  defp localize_item(%Item{slug: "/en/" <> rest, label: label, text_path: text_path, items: items} = item, locale, maps) do
+  defp localize_item(
+         %Item{slug: "/en/" <> rest, label: label, text_path: text_path, items: items} = item,
+         locale,
+         maps,
+         slugs
+       ) do
+    slug = "/#{locale}/#{rest}"
+    legacy_slug = String.replace(slug, ~r{/struo(?=-project$|$)}, "/once")
+
+    # English pages moved first; keep existing translations until their slugs catch up.
+    slug = if not MapSet.member?(slugs, slug) and MapSet.member?(slugs, legacy_slug), do: legacy_slug, else: slug
+
     %{
       item
-      | slug: "/#{locale}/#{rest}",
+      | slug: slug,
         label: translate(label, text_path, maps),
-        items: Enum.map(items, &localize_item(&1, locale, maps))
+        items: Enum.map(items, &localize_item(&1, locale, maps, slugs))
     }
   end
 
-  defp localize_item(%Item{label: label, text_path: text_path, items: items} = item, locale, maps) do
-    %{item | label: translate(label, text_path, maps), items: Enum.map(items, &localize_item(&1, locale, maps))}
+  defp localize_item(%Item{label: label, text_path: text_path, items: items} = item, locale, maps, slugs) do
+    %{item | label: translate(label, text_path, maps), items: Enum.map(items, &localize_item(&1, locale, maps, slugs))}
   end
 
   defp translate(nil, _text_path, _maps), do: nil
@@ -241,8 +254,8 @@ defmodule Tuist.Docs.Sidebar do
                 icon: "brand_bazel"
               },
               %Item{
-                label: "Once project",
-                slug: "/en/guides/get-started/once-project",
+                label: "Struo project",
+                slug: "/en/guides/get-started/struo-project",
                 icon: "brand_once"
               }
             ]
@@ -263,7 +276,7 @@ defmodule Tuist.Docs.Sidebar do
               %Item{label: "Bazel cache", slug: "/en/guides/features/cache/bazel-cache", icon: "brand_bazel"},
               %Item{label: "Elixir cache", slug: "/en/guides/features/cache/elixir", icon: "brand_elixir"},
               %Item{label: "Rust cache", slug: "/en/guides/features/cache/rust", icon: "brand_rust"},
-              %Item{label: "Once cache", slug: "/en/guides/features/cache/once", icon: "brand_once"}
+              %Item{label: "Struo cache", slug: "/en/guides/features/cache/struo", icon: "brand_once"}
             ]
           },
           %Item{
@@ -281,7 +294,16 @@ defmodule Tuist.Docs.Sidebar do
               %Item{label: "Bazel", slug: "/en/guides/features/build-insights/bazel", icon: "brand_bazel"},
               %Item{label: "Elixir", slug: "/en/guides/features/build-insights/elixir", icon: "brand_elixir"},
               %Item{label: "Rust", slug: "/en/guides/features/build-insights/rust", icon: "brand_rust"},
-              %Item{label: "Once", slug: "/en/guides/features/build-insights/once", icon: "brand_once"}
+              %Item{label: "Struo", slug: "/en/guides/features/build-insights/struo", icon: "brand_once"}
+            ]
+          },
+          %Item{
+            label: "Remote",
+            text_path: "sidebars.guides.items.develop.items.remote-builds",
+            slug: "/en/guides/features/remote-builds",
+            items: [
+              %Item{label: "Xcode", slug: "/en/guides/features/remote-builds/xcode", icon: "brand_apple"},
+              %Item{label: "Gradle", slug: "/en/guides/features/remote-builds/gradle", icon: "brand_gradle"}
             ]
           }
         ]
@@ -295,10 +317,22 @@ defmodule Tuist.Docs.Sidebar do
             slug: "/en/guides/features/selective-testing",
             items: [
               %Item{
+                label: "Xcode",
+                slug: "/en/guides/features/selective-testing/xcode",
+                icon: "brand_apple"
+              },
+              %Item{
                 label: "Generated Xcode project",
                 slug: "/en/guides/features/selective-testing/generated-xcode-project",
                 icon: "brand_apple"
-              }
+              },
+              %Item{
+                label: "Elixir",
+                slug: "/en/guides/features/selective-testing/elixir",
+                icon: "brand_elixir"
+              },
+              %Item{label: "Gradle", slug: "/en/guides/features/selective-testing/gradle", icon: "brand_gradle"},
+              %Item{label: "Rust", slug: "/en/guides/features/selective-testing/rust", icon: "brand_rust"}
             ]
           },
           %Item{
@@ -311,7 +345,7 @@ defmodule Tuist.Docs.Sidebar do
               %Item{label: "Bazel", slug: "/en/guides/features/test-insights/bazel", icon: "brand_bazel"},
               %Item{label: "Elixir", slug: "/en/guides/features/test-insights/elixir", icon: "brand_elixir"},
               %Item{label: "Rust", slug: "/en/guides/features/test-insights/rust", icon: "brand_rust"},
-              %Item{label: "Once", slug: "/en/guides/features/test-insights/once", icon: "brand_once"}
+              %Item{label: "Struo", slug: "/en/guides/features/test-insights/struo", icon: "brand_once"}
             ]
           },
           %Item{
@@ -349,8 +383,8 @@ defmodule Tuist.Docs.Sidebar do
                 icon: "brand_rust"
               },
               %Item{
-                label: "Once",
-                slug: "/en/guides/features/test-insights/flaky-tests/once",
+                label: "Struo",
+                slug: "/en/guides/features/test-insights/flaky-tests/struo",
                 icon: "brand_once"
               }
             ]
@@ -374,7 +408,12 @@ defmodule Tuist.Docs.Sidebar do
                 slug: "/en/guides/features/test-code-coverage/elixir",
                 icon: "brand_elixir"
               },
-              %Item{label: "Rust", slug: "/en/guides/features/test-code-coverage/rust", icon: "brand_rust"}
+              %Item{label: "Rust", slug: "/en/guides/features/test-code-coverage/rust", icon: "brand_rust"},
+              %Item{
+                label: "Gradle",
+                slug: "/en/guides/features/test-code-coverage/gradle",
+                icon: "brand_gradle"
+              }
             ]
           },
           %Item{
@@ -390,7 +429,20 @@ defmodule Tuist.Docs.Sidebar do
               %Item{label: "Gradle", slug: "/en/guides/features/test-sharding/gradle", icon: "brand_gradle"},
               %Item{label: "Elixir", slug: "/en/guides/features/test-sharding/elixir", icon: "brand_elixir"},
               %Item{label: "Rust", slug: "/en/guides/features/test-sharding/rust", icon: "brand_rust"},
-              %Item{label: "Once", slug: "/en/guides/features/test-sharding/once", icon: "brand_once"}
+              %Item{label: "Struo", slug: "/en/guides/features/test-sharding/struo", icon: "brand_once"}
+            ]
+          },
+          %Item{
+            label: "Snapshots",
+            slug: "/en/guides/features/snapshots",
+            items: [
+              %Item{label: "Xcode", slug: "/en/guides/features/snapshots/xcode", icon: "brand_apple"},
+              %Item{
+                label: "Generated Xcode project",
+                slug: "/en/guides/features/snapshots/generated-xcode-project",
+                icon: "brand_apple"
+              },
+              %Item{label: "Gradle", slug: "/en/guides/features/snapshots/gradle", icon: "brand_gradle"}
             ]
           }
         ]
@@ -430,6 +482,7 @@ defmodule Tuist.Docs.Sidebar do
                 ]
               },
               %Item{label: "Profiles", slug: "/en/guides/features/runners/profiles"},
+              %Item{label: "Images", slug: "/en/guides/features/runners/images"},
               %Item{label: "Cache volumes", slug: "/en/guides/features/runners/cache-volumes"},
               %Item{
                 label: "Docker",
@@ -437,8 +490,8 @@ defmodule Tuist.Docs.Sidebar do
                 icon: "brand_docker"
               },
               %Item{
-                label: "Once remote execution",
-                slug: "/en/guides/features/runners/once",
+                label: "Struo remote execution",
+                slug: "/en/guides/features/runners/struo",
                 icon: "brand_once"
               }
             ]
@@ -447,8 +500,43 @@ defmodule Tuist.Docs.Sidebar do
             label: "Sandboxes",
             slug: "/en/guides/features/sandboxes",
             items: [
-              %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp"},
-              %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude"}
+              %Item{
+                label: "Agent platforms",
+                items: [
+                  %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp", icon: "brand_amp"},
+                  %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude", icon: "brand_claude"},
+                  %Item{label: "Devin", slug: "/en/guides/features/sandboxes/devin", icon: "brand_devin"},
+                  %Item{label: "Gemini", slug: "/en/guides/features/sandboxes/gemini", icon: "brand_gemini"},
+                  %Item{label: "Orca", slug: "/en/guides/features/sandboxes/orca", icon: "brand_orca"},
+                  %Item{label: "Rex", slug: "/en/guides/features/sandboxes/rex", icon: "brand_rex"}
+                ]
+              },
+              %Item{
+                label: "Agent frameworks",
+                items: [
+                  %Item{label: "Vercel AI SDK", slug: "/en/guides/features/sandboxes/ai-sdk", icon: "brand_vercel"},
+                  %Item{label: "Mastra", slug: "/en/guides/features/sandboxes/mastra", icon: "brand_mastra"},
+                  %Item{
+                    label: "OpenAI Agents SDK",
+                    slug: "/en/guides/features/sandboxes/openai-agents",
+                    icon: "brand_chatgpt"
+                  },
+                  %Item{
+                    label: "LangChain Deep Agents",
+                    slug: "/en/guides/features/sandboxes/deepagents",
+                    icon: "brand_langchain"
+                  },
+                  %Item{label: "smolagents", slug: "/en/guides/features/sandboxes/smolagents", icon: "brand_smolagents"},
+                  %Item{label: "Pi", slug: "/en/guides/features/sandboxes/pi", icon: "brand_pi"},
+                  %Item{label: "OpenCode", slug: "/en/guides/features/sandboxes/opencode", icon: "brand_opencode"}
+                ]
+              },
+              %Item{
+                label: "Testing",
+                items: [
+                  %Item{label: "e2e", slug: "/en/guides/features/sandboxes/e2e"}
+                ]
+              }
             ]
           }
         ]
@@ -467,7 +555,7 @@ defmodule Tuist.Docs.Sidebar do
                   %Item{label: "Xcode", slug: "/en/guides/features/previews/xcode", icon: "brand_apple"},
                   %Item{label: "Gradle", slug: "/en/guides/features/previews/gradle", icon: "brand_gradle"},
                   %Item{label: "Bazel", slug: "/en/guides/features/previews/bazel", icon: "brand_bazel"},
-                  %Item{label: "Once", slug: "/en/guides/features/previews/once", icon: "brand_once"}
+                  %Item{label: "Struo", slug: "/en/guides/features/previews/struo", icon: "brand_once"}
                 ]
               },
               %Item{label: "Supported types", slug: "/en/guides/features/previews/types", icon: "package"},
@@ -648,6 +736,7 @@ defmodule Tuist.Docs.Sidebar do
               }
             ]
           },
+          %Item{label: "Amp", slug: "/en/guides/integrations/amp"},
           %Item{label: "Grafana", slug: "/en/guides/integrations/grafana"},
           %Item{label: "Slack", slug: "/en/guides/integrations/slack"},
           %Item{label: "Webhooks", slug: "/en/guides/integrations/webhooks"},
@@ -699,11 +788,7 @@ defmodule Tuist.Docs.Sidebar do
           %Item{label: "Changelog", url: "/changelog"},
           %Item{label: "Releases", url: "https://github.com/tuist/tuist/releases"},
           %Item{label: "API documentation", url: "https://tuist.dev/api/docs"},
-          %Item{label: "Status", url: "https://status.tuist.io"},
-          %Item{
-            label: "Metrics dashboard",
-            url: "https://tuist.grafana.net/public-dashboards/1f85f1c3895e48febd02cc7350ade2d9"
-          }
+          %Item{label: "Status", url: "https://status.tuist.io"}
         ]
       },
       %Group{
@@ -743,6 +828,13 @@ defmodule Tuist.Docs.Sidebar do
       Enum.map(@example_tuples, fn {title, slug} -> %Item{label: title, slug: slug} end)
 
     [
+      %Group{
+        label: "Concepts",
+        items: [
+          %Item{label: "Flaky tests", slug: "/en/references/concepts/flaky-test"},
+          %Item{label: "Build cache", slug: "/en/references/concepts/build-cache"}
+        ]
+      },
       %Group{
         label: "Examples",
         items: [

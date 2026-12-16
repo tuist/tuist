@@ -104,14 +104,15 @@
                 {attrs}
               />
             </:trigger>
-            <.line_divider />
+            <.content_divider />
             <p data-part="alert-description">
               {threshold_description(
                 @create_form_metric,
                 @create_form_deviation,
                 @create_form_unit,
                 @create_form_baseline_branch,
-                @create_form_bundle_name
+                @create_form_bundle_name,
+                @create_form_tag
               )}
             </p>
             <.alert
@@ -144,18 +145,14 @@
                   id="create-threshold-metric-dropdown"
                   label={metric_label(@create_form_metric)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={metric <- [:install_size, :download_size]}
                     value={Atom.to_string(metric)}
                     label={metric_label(metric)}
                     phx-click="update_create_form_metric"
                     phx-value-metric={metric}
-                    data-selected={@create_form_metric == metric}
-                  >
-                    <:right_icon :if={@create_form_metric == metric}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
+                    selected={@create_form_metric == metric}
+                  />
                 </.dropdown>
               </div>
               <div data-part="schedule-row">
@@ -166,7 +163,7 @@
                   id="create-threshold-unit-dropdown"
                   label={unit_label(@create_form_unit)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={unit <- ["percentage", "megabytes"]}
                     value={unit}
                     label={unit_label(unit)}
@@ -219,8 +216,20 @@
                   phx-debounce="300"
                 />
               </div>
+              <div data-part="schedule-row">
+                <label data-part="schedule-label">
+                  {dgettext("dashboard_projects", "Tag")}
+                </label>
+                <.threshold_tag_dropdown
+                  id="create-threshold-tag-dropdown"
+                  selected={@create_form_tag}
+                  tags={@threshold_tags}
+                  search={@threshold_tag_search}
+                  on_select="update_create_form_tag"
+                />
+              </div>
             </div>
-            <.line_divider />
+            <.content_divider />
             <:footer>
               <.modal_footer>
                 <:action>
@@ -274,6 +283,10 @@
               label={dgettext("dashboard_projects", "All")}
             />
           </:col>
+          <:col :let={threshold} label={dgettext("dashboard_projects", "Tag")}>
+            <.text_cell :if={threshold.tag} label={threshold.tag} />
+            <.text_cell :if={is_nil(threshold.tag)} label={dgettext("dashboard_projects", "All")} />
+          </:col>
           <:col :let={threshold} label="">
             <.button_cell>
               <:button>
@@ -286,18 +299,25 @@
                   on_dismiss={JS.push("close_edit_threshold_modal", value: %{id: threshold.id})}
                 >
                   <:trigger :let={attrs}>
-                    <.button icon_only size="small" variant="secondary" {attrs}>
+                    <.button
+                      icon_only
+                      size="small"
+                      variant="secondary"
+                      phx-click="open_edit_threshold_modal"
+                      {attrs}
+                    >
                       <.icon name="pencil" />
                     </.button>
                   </:trigger>
-                  <.line_divider />
+                  <.content_divider />
                   <p data-part="alert-description">
                     {threshold_description(
                       form[:metric] || threshold.metric,
                       form[:deviation] || threshold_value(threshold),
                       form[:unit] || threshold_unit(threshold),
                       form[:baseline_branch] || threshold.baseline_branch,
-                      form[:bundle_name] || threshold.bundle_name
+                      form[:bundle_name] || threshold.bundle_name,
+                      form[:tag] || threshold.tag
                     )}
                   </p>
                   <.alert
@@ -330,19 +350,15 @@
                         id={"edit-threshold-metric-dropdown-#{threshold.id}"}
                         label={metric_label(form[:metric] || threshold.metric)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={metric <- [:install_size, :download_size]}
                           value={Atom.to_string(metric)}
                           label={metric_label(metric)}
                           phx-click="update_edit_form_metric"
                           phx-value-id={threshold.id}
                           phx-value-metric={metric}
-                          data-selected={(form[:metric] || threshold.metric) == metric}
-                        >
-                          <:right_icon :if={(form[:metric] || threshold.metric) == metric}>
-                            <.icon name="check" />
-                          </:right_icon>
-                        </.dropdown_item>
+                          selected={(form[:metric] || threshold.metric) == metric}
+                        />
                       </.dropdown>
                     </div>
                     <div data-part="schedule-row">
@@ -353,7 +369,7 @@
                         id={"edit-threshold-unit-dropdown-#{threshold.id}"}
                         label={unit_label(form[:unit] || threshold_unit(threshold))}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={unit <- ["percentage", "megabytes"]}
                           value={unit}
                           label={unit_label(unit)}
@@ -408,8 +424,21 @@
                         phx-debounce="300"
                       />
                     </div>
+                    <div data-part="schedule-row">
+                      <label data-part="schedule-label">
+                        {dgettext("dashboard_projects", "Tag")}
+                      </label>
+                      <.threshold_tag_dropdown
+                        id={"edit-threshold-tag-dropdown-#{threshold.id}"}
+                        selected={form[:tag] || threshold.tag || ""}
+                        tags={@threshold_tags}
+                        search={@threshold_tag_search}
+                        on_select="update_edit_form_tag"
+                        threshold_id={threshold.id}
+                      />
+                    </div>
                   </div>
-                  <.line_divider />
+                  <.content_divider />
                   <:footer>
                     <.modal_footer>
                       <:action>
@@ -543,7 +572,7 @@
               {attrs}
             />
           </:trigger>
-          <.line_divider />
+          <.content_divider />
           <div data-part="alert-form">
             <div data-part="schedule-row">
               <label data-part="schedule-label">
@@ -561,7 +590,7 @@
             </div>
             <.hint_text :if={@approver_error} label={@approver_error} variant="destructive" />
           </div>
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>

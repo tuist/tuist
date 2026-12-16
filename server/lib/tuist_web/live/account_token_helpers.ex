@@ -144,10 +144,12 @@ defmodule TuistWeb.AccountTokenHelpers do
   defp scope_label("cache", "write"), do: dgettext("dashboard_account", "Cache write")
   defp scope_label("members", "read"), do: dgettext("dashboard_account", "Members read")
   defp scope_label("members", "write"), do: dgettext("dashboard_account", "Members write")
+  defp scope_label("pulse", "write"), do: dgettext("dashboard_account", "Pulse write")
   defp scope_label("previews", "read"), do: dgettext("dashboard_account", "Previews read")
   defp scope_label("previews", "write"), do: dgettext("dashboard_account", "Previews write")
   defp scope_label("registry", "read"), do: dgettext("dashboard_account", "Registry read")
   defp scope_label("registry", "write"), do: dgettext("dashboard_account", "Registry write")
+  defp scope_label("remote_builds", "write"), do: dgettext("dashboard_account", "Remote builds write")
   defp scope_label("runs", "read"), do: dgettext("dashboard_account", "Runs read")
   defp scope_label("runs", "write"), do: dgettext("dashboard_account", "Runs write")
   defp scope_label("runners", "read"), do: dgettext("dashboard_account", "Runners read")
@@ -173,12 +175,20 @@ defmodule TuistWeb.AccountTokenHelpers do
     dgettext("dashboard_account", "Manage organization members and invitations.")
   end
 
+  defp scope_description("account", "pulse", "write") do
+    dgettext("dashboard_account", "Send errors to the account's Pulse with a Sentry SDK.")
+  end
+
   defp scope_description("account", "registry", "read") do
     dgettext("dashboard_account", "Read packages from the account registry.")
   end
 
   defp scope_description("account", "registry", "write") do
     dgettext("dashboard_account", "Publish packages to the account registry.")
+  end
+
+  defp scope_description("account", "remote_builds", "write") do
+    dgettext("dashboard_account", "Start, follow, and cancel remote builds of the account's projects.")
   end
 
   defp scope_description("account", "runners", "read") do

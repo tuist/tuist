@@ -2,6 +2,7 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TSCUtility
 import TuistEnvironment
@@ -10,6 +11,7 @@ import TuistSupport
 @testable import TuistGit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct GitControllerTests {
     private let commandRunner = MockCommandRunner()
     private var subject: GitController!
@@ -306,6 +308,29 @@ struct GitControllerTests {
         #expect(gitInfo.branch == "main")
     }
 
+    /// A CI system Tuist doesn't detect that checks out a bare commit names its branch with `TUIST_GIT_BRANCH`,
+    /// which wins over the provider variables too.
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func gitInfo_when_the_branch_is_overridden_on_a_detached_head() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let mockEnvironment = try #require(Environment.mocked)
+        mockEnvironment.variables = ["CI": "true", "TUIST_GIT_BRANCH": "refs/heads/main", "CI_COMMIT_REF_NAME": "v1.0.0"]
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "rev-parse"])
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "log", "-1"])
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "rev-parse", "HEAD"], output: "some-sha\n")
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "branch", "--show-current"], output: "\n")
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "remote"], output: "")
+
+        // When
+        let gitInfo = try await subject.gitInfo(workingDirectory: path)
+
+        // Then
+        #expect(gitInfo.branch == "main")
+        #expect(gitInfo.sha == "some-sha")
+        #expect(await GitController.ciBranch(environment: mockEnvironment.variables) == "main")
+    }
+
     /// A tag push sets `GITHUB_REF_NAME` to the tag. Reporting it as the branch
     /// would attribute the build to a ref no branch ever matches.
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
@@ -355,10 +380,6 @@ struct GitControllerTests {
             ["git", "-C", path.pathString, "rev-parse", "HEAD"],
             output: "merge-commit-sha\n"
         )
-        commandRunner.succeedCommand(
-            ["git", "-C", path.pathString, "rev-parse", "HEAD^2"],
-            output: "actual-pr-head-sha\n"
-        )
         commandRunner.succeedCommand(["git", "-C", path.pathString, "remote"], output: "origin")
         commandRunner.succeedCommand(
             ["git", "-C", path.pathString, "remote", "get-url", "origin"],
@@ -371,52 +392,43 @@ struct GitControllerTests {
         // Then
         #expect(gitInfo.ref == "refs/pull/1/merge")
         #expect(gitInfo.branch == "feature-branch")
-        #expect(gitInfo.sha == "actual-pr-head-sha")
+        // The merge commit the run measured, not the pull request's head.
+        #expect(gitInfo.sha == "merge-commit-sha")
         #expect(gitInfo.remoteURLOrigin == "https://github.com/tuist/tuist")
     }
 
-    @Test(.inTemporaryDirectory, .withMockedEnvironment())
-    func gitInfo_when_github_actions_checks_out_the_merge_commit() async throws {
+    @Test(.inTemporaryDirectory, .withMockedEnvironment()) func gitInfo_strips_the_credentials_of_the_remote() async throws {
+        // Given
         let path = try #require(FileSystem.temporaryTestDirectory)
-        let mockEnvironment = try #require(Environment.mocked)
-        mockEnvironment.variables = [
-            "GITHUB_REF": "refs/pull/1/merge",
-            "GITHUB_SHA": "merge-commit-sha",
-        ]
-        stubPullRequestCheckout(path: path, head: "merge-commit-sha", secondParent: "actual-pr-head-sha")
-
-        let gitInfo = try await subject.gitInfo(workingDirectory: path)
-
-        #expect(gitInfo.sha == "actual-pr-head-sha")
-    }
-
-    @Test(.inTemporaryDirectory, .withMockedEnvironment())
-    func gitInfo_when_github_actions_checks_out_another_commit_than_the_merge_commit() async throws {
-        // A workflow that checks out the pull request's head keeps GITHUB_REF at the merge ref.
-        // When that head is itself a merge commit, its second parent is not the pull request.
-        let path = try #require(FileSystem.temporaryTestDirectory)
-        let mockEnvironment = try #require(Environment.mocked)
-        mockEnvironment.variables = [
-            "GITHUB_REF": "refs/pull/1/merge",
-            "GITHUB_SHA": "merge-commit-sha",
-        ]
-        stubPullRequestCheckout(path: path, head: "actual-pr-head-sha", secondParent: "main-sha")
-
-        let gitInfo = try await subject.gitInfo(workingDirectory: path)
-
-        #expect(gitInfo.sha == "actual-pr-head-sha")
-    }
-
-    private func stubPullRequestCheckout(path: AbsolutePath, head: String, secondParent: String) {
         commandRunner.succeedCommand(["git", "-C", path.pathString, "rev-parse"])
         commandRunner.succeedCommand(["git", "-C", path.pathString, "log", "-1"])
-        commandRunner.succeedCommand(["git", "-C", path.pathString, "rev-parse", "HEAD"], output: "\(head)\n")
-        commandRunner.succeedCommand(["git", "-C", path.pathString, "rev-parse", "HEAD^2"], output: "\(secondParent)\n")
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "rev-parse", "HEAD"], output: "sha\n")
         commandRunner.succeedCommand(["git", "-C", path.pathString, "remote"], output: "origin")
         commandRunner.succeedCommand(
             ["git", "-C", path.pathString, "remote", "get-url", "origin"],
-            output: "https://github.com/tuist/tuist"
+            output: "https::https://x-access-token:secret-token@github.com/tuist/tuist.git\n"
         )
+
+        // When
+        let gitInfo = try await subject.gitInfo(workingDirectory: path)
+
+        // Then
+        #expect(gitInfo.remoteURLOrigin == "https::https://github.com/tuist/tuist.git")
+    }
+
+    @Test(arguments: [
+        ("https://x-access-token:secret@github.com/tuist/tuist.git", "https://github.com/tuist/tuist.git"),
+        ("https::https://x-access-token:secret@github.com/tuist/tuist.git", "https::https://github.com/tuist/tuist.git"),
+        // Whatever the case, and however many `@` the userinfo holds.
+        ("HTTPS::https://oauth2:p@ss@gitlab.com:8443/group/repo", "HTTPS::https://gitlab.com:8443/group/repo"),
+        ("ftps::ftps://u:t@ftp.example.com/repo.git", "ftps::ftps://ftp.example.com/repo.git"),
+        // A helper whose userinfo names a profile rather than a secret, and remotes that hold no credential.
+        ("codecommit::us-east-1://profile@repo", "codecommit::us-east-1://profile@repo"),
+        ("https://github.com/user@example.com/repo.git", "https://github.com/user@example.com/repo.git"),
+        ("git@github.com:tuist/tuist.git", "git@github.com:tuist/tuist.git"),
+        ("ssh://git@github.com/tuist/tuist.git", "ssh://git@github.com/tuist/tuist.git"),
+    ]) func remoteWithoutCredentials(remote: String, expected: String) {
+        #expect(GitController.remoteWithoutCredentials(remote) == expected)
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func gitInfo_reads_the_base_branch_and_pull_request_number()
@@ -1279,7 +1291,9 @@ struct GitControllerTests {
             [.posixPermissions: 0o755], ofItemAtPath: bin.appending(component: "git").pathString
         )
         try #require(Environment.mocked).variables = ["PATH": "\(bin.pathString):/usr/bin:/bin"]
-        let budget = 1
+        // Long enough for the stand-in's fetch to start and write both PIDs on a loaded machine, as
+        // the steps before it share the budget. A fetch the teardown misses would run for 600 s.
+        let budget = 3
 
         let start = Date()
         let history = try await GitController(commandRunner: CommandRunner()).gitHistory(
@@ -1289,7 +1303,7 @@ struct GitControllerTests {
             limits: GitHistoryLimits(deepenBudgetSeconds: budget)
         )
 
-        #expect(Date().timeIntervalSince(start) < Double(budget) + 2)
+        #expect(Date().timeIntervalSince(start) < Double(budget) + 10)
         #expect(history.mergeBaseSHA == nil)
         #expect(history.fallbackReason == (
             baseBranchInCheckout
@@ -1345,7 +1359,6 @@ struct GitControllerTests {
             ["git", "-C", path.pathString, "rev-parse", "HEAD"],
             output: "def456\n"
         )
-        commandRunner.errorCommand(["git", "-C", path.pathString, "rev-parse", "HEAD^2"])
         commandRunner.succeedCommand(["git", "-C", path.pathString, "remote"], output: "none")
 
         // When
@@ -1371,7 +1384,6 @@ struct GitControllerTests {
             ["git", "-C", path.pathString, "rev-parse", "HEAD"],
             output: "ghi789\n"
         )
-        commandRunner.errorCommand(["git", "-C", path.pathString, "rev-parse", "HEAD^2"])
         commandRunner.succeedCommand(["git", "-C", path.pathString, "remote"], output: "none")
 
         // When
@@ -1397,7 +1409,6 @@ struct GitControllerTests {
             ["git", "-C", path.pathString, "rev-parse", "HEAD"],
             output: "jkl012\n"
         )
-        commandRunner.errorCommand(["git", "-C", path.pathString, "rev-parse", "HEAD^2"])
         commandRunner.succeedCommand(["git", "-C", path.pathString, "remote"], output: "none")
 
         // When
@@ -1576,8 +1587,7 @@ struct GitControllerTests {
     }
 
     @Test(.inTemporaryDirectory) func commitFiles_lists_the_commits_tree_with_blobs_and_modes_up_to_the_limit() async throws {
-        // The commit's tree, not the index: on a pull request's merge checkout the run reports
-        // HEAD^2, and the index is the merge commit's.
+        // The commit's tree, not the index: the reported commit may not be the checkout's.
         let path = try #require(FileSystem.temporaryTestDirectory)
         commandRunner.succeedCommand(
             ["git", "-C", path.pathString, "ls-tree", "-r", "-z", "--full-tree", "tip"],

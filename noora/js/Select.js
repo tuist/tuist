@@ -2,7 +2,6 @@ import * as select from "@zag-js/select";
 import {
   getBooleanOption,
   getOption,
-  getPartSelector,
   normalizeProps,
   renderPart,
   spreadProps,
@@ -49,7 +48,7 @@ class Select extends Component {
 
   renderItems() {
     for (const item of this.el.querySelectorAll(
-      getPartSelector("positioner:content:item"),
+      "[data-part='positioner'] [data-part='item']",
     )) {
       const value = item.dataset.value;
       const label = item.dataset.label;

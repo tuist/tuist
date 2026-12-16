@@ -9,15 +9,17 @@
 
 To run Tuist commands in your [continuous integration](https://en.wikipedia.org/wiki/Continuous_integration) workflows, you'll need to install it in your CI environment. 
 
-Authentication is optional but required if you want to use server-side features like <.localized_link href="/guides/features/cache">cache</.localized_link>. 
+Authentication is optional but required if you want to use server-side features like <.localized_link href="/guides/features/cache">cache</.localized_link>. To shorten CI runs and lower their cost once Tuist is installed, see [Slow builds](https://tuist.dev/solutions/slow-builds) and [CI costs](https://tuist.dev/solutions/ci-costs).
 
-The following sections provide examples of how to do this on different CI platforms. Once connects through its own native Tuist provider; it does not need the Tuist CLI. See [Once](#once) for that workflow.
+The following sections provide examples of how to do this on different CI platforms. Struo connects through its own native Tuist provider; it does not need the Tuist CLI. See [Struo](#struo) for that workflow.
 
-## Once {#once}
+## Struo {#struo}
 
-Commit the provider and cache binding from <.localized_link href="/guides/get-started/once-project">Get started with Once</.localized_link>. Install Once in the job using [Once's installation instructions](https://buildonce.dev/docs/guide/getting-started), then authenticate before running cacheable work.
+<a id="once"></a>
 
-GitHub Actions, CircleCI, and Bitrise support Once's headless OpenID Connect login. Connect the repository to your Tuist project as described in <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link>. On GitHub Actions, grant identity-token permission:
+Commit the provider and cache binding from <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>. Install Struo in the job using [Struo's installation instructions](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-ci), then authenticate before running cacheable work.
+
+GitHub Actions and CircleCI support Struo's headless OpenID Connect login. Connect the repository to your Tuist project as described in <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link>. On GitHub Actions, grant identity-token permission:
 
 ```yaml
 permissions:
@@ -30,17 +32,17 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: jdx/mise-action@v2
-      # Pin Once in your repository's mise.toml.
-      - run: once auth login --provider tuist --no-browser
-      - run: once build MyTarget
-      - run: once test
+      # Pin Struo in your repository's mise.toml.
+      - run: struo auth login --provider tuist --no-browser
+      - run: struo build MyTarget
+      - run: struo test
 ```
 
-Choose an OS with the toolchains your targets require. Replace `MyTarget` with your target, and pin Once through your existing tool-installation workflow. The resulting session is reused for cache access, reporting, and artifact publication during the job.
+Choose an OS with the toolchains your targets require. Replace `MyTarget` with your target, and pin Struo through your existing tool-installation workflow. The resulting session is reused for cache access, reporting, and artifact publication during the job.
 
-On other providers, set `TUIST_TOKEN` to an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> authorized for the operations you need. Store it in the CI secret store, never in `once.toml` or the workflow source. No interactive login step is required when using that token.
+On other providers, set `TUIST_TOKEN` to an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> authorized for the operations you need. Store it in the CI secret store, never in `struo.toml` or the workflow source. No interactive login step is required when using that token.
 
-For multi-worker suites, follow <.localized_link href="/guides/features/test-sharding/once">Once test sharding</.localized_link>. To publish applications, add an explicit <.localized_link href="/guides/features/previews/once">Once preview publication</.localized_link> step. Ordinary builds do not implicitly publish previews.
+For multi-worker suites, follow <.localized_link href="/guides/features/test-sharding/struo">Struo test sharding</.localized_link>. To publish applications, add an explicit <.localized_link href="/guides/features/previews/struo">Struo preview publication</.localized_link> step. Ordinary builds do not implicitly publish previews.
 
 ## Examples {#examples}
 
@@ -240,10 +242,13 @@ jobs:
 
 ### Bitrise {#bitrise}
 
-On [Bitrise](https://bitrise.io) you can use <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link> for secure, secretless authentication:
+On [Bitrise](https://bitrise.io) you can use a <.localized_link href="/guides/server/authentication#bitrise">Bitrise trust policy</.localized_link> for secure, secretless authentication:
 
 ::: code-group
 ```yaml [OIDC (Mise)]
+app:
+  envs:
+    - TUIST_OIDC_ACCOUNT: <account-handle>
 workflows:
   build:
     steps:
@@ -292,7 +297,7 @@ workflows:
 > [!NOTE]
 > **Authentication**
 >
-> Before using OIDC authentication, you need to <.localized_link href="/guides/integrations/gitforge/github">connect your GitHub repository</.localized_link> to your Tuist project. Bitrise OIDC tokens include your connected GitHub repository, which Tuist uses to authorize access to your projects. From Tuist 4.218.0, the CLI exchanges the identity token on its first request, so no `tuist auth login` step is needed; on earlier versions, run `mise exec -- tuist auth login` before other Tuist commands. Alternatively, you can use an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> with the `TUIST_TOKEN` environment variable.
+> Before using OIDC authentication, create a <.localized_link href="/guides/server/authentication#bitrise">trust policy</.localized_link> that names your Bitrise workspace or app, and set `TUIST_OIDC_ACCOUNT` to your Tuist account handle. Tuist doesn't authorize Bitrise builds by the repository their token names, because a Bitrise app's settings choose it. From Tuist 4.218.0, the CLI exchanges the identity token on its first request, so no `tuist auth login` step is needed; on earlier versions, run `mise exec -- tuist auth login` before other Tuist commands. Alternatively, you can use an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> with the `TUIST_TOKEN` environment variable.
 
 
 ### Codemagic {#codemagic}

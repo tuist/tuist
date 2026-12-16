@@ -296,15 +296,15 @@ defmodule AtlasWeb.TasksLive do
                     phx-click="edit"
                     phx-value-id={task.id}
                   >
-                    <.dropdown_item
+                    <.menu_item
                       id={"task-complete-#{task.id}"}
                       value={task.id}
                       label={gettext("Mark as done")}
                       on_click="complete"
                       phx-value-id={task.id}
                     >
-                      <:left_icon><.circle_check /></:left_icon>
-                    </.dropdown_item>
+                      <:icon><.circle_check /></:icon>
+                    </.menu_item>
                   </.button_dropdown>
                 </:button>
               </.button_cell>

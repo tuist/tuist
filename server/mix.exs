@@ -20,7 +20,18 @@ defmodule Tuist.MixProject do
         project: "tuist/server",
         # The lumis and mdex_native NIFs exceed the 64 MiB snapshot limit. Their
         # builders still let the dependents (mdex) be cached.
-        cache: [portable: true, builders: cache_builders(), exclude: [:lumis, :mdex_native]]
+        cache: [portable: true, builders: cache_builders(), exclude: [:lumis, :mdex_native]],
+        # --cover runs on main and pull requests skip the tests their changes
+        # can't reach; server.yml's nightly run plans with
+        # --no-selective-testing and gives them their baseline (see
+        # docs/coverage-test-selection.md).
+        selective_testing: [strategy: :coverage],
+        # Coverage and selection only look at the server and its in-repository
+        # path dependencies (added for us), so changes to the repository's
+        # other projects neither appear in coverage nor make selection fall
+        # back. The root mise.toml pins the Erlang and Elixir the tests run on;
+        # laws/ is a separate Lean project the tests never load.
+        coverage: [paths: ["**", "../mise.toml", "!laws/**"]]
       ],
       deps: deps(),
       compilers: compilers(Mix.env()),
@@ -35,6 +46,7 @@ defmodule Tuist.MixProject do
   def application do
     [
       mod: {Tuist.Application, []},
+      included_applications: [:fun_with_flags, :fun_with_flags_ui],
       extra_applications: [:logger, :runtime_tools, :os_mon, :ssh, :inets]
     ]
   end
@@ -56,7 +68,7 @@ defmodule Tuist.MixProject do
       {:phoenix, "~> 1.7"},
       {:phoenix_ecto, "~> 4.4"},
       {:ecto_sql, "~> 3.12"},
-      {:db_connection, "~> 2.9", override: true},
+      {:db_connection, "~> 2.10.3", override: true},
       {:postgrex, ">= 0.0.0"},
       {:phoenix_html, "~> 4.0"},
       {:phoenix_live_reload, "~> 1.6.1", only: :dev},
@@ -74,53 +86,55 @@ defmodule Tuist.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.0", override: true},
       {:jason, "~> 1.2"},
+      {:toml, "~> 0.7"},
       {:libcluster, "~> 3.5"},
-      {:bandit, "~> 1.12.0", override: true},
+      {:bandit, "~> 1.15", override: true},
       # Keep the production WebSocket adapter while qualifying storage changes;
       # upgrading this otherwise re-resolved transitive dependency is separate.
       {:websock_adapter, "0.6.0", override: true},
       # The WebSocket upgrade crash that originally held this at 1.19.2
       # (ArgumentError ":upgrade not a binary") came from the header validation
       # 1.19.3 added to `Plug.Conn.inform/3`, which rejected atom header keys.
-      # 1.19.4 fixed it by normalising the key, so 1.19.5 upgrades cleanly. The
+      # 1.19.4 fixed it by normalising the key, so later releases upgrade cleanly. The
       # pin stays because plug is otherwise an unconstrained transitive dep and
       # every `mix deps.get` re-resolves it to the latest, churning the lock and
-      # forcing full recompiles.
-      {:plug, "1.19.5", override: true},
+      # forcing full recompiles. 1.20.5 caps JSON decoding at about 2MB of dense
+      # JSON by default, so the endpoint's parser sets `:max_parse_heap_size`
+      # for the 50MB bodies it accepts.
+      {:plug, "1.20.5", override: true},
       {:credo, "== 1.7.19", only: [:dev, :test], runtime: false},
       {:sentry, "~> 11.0.4"},
       {:tower, "0.8.0"},
       {:tower_opentelemetry, "~> 0.2.0"},
-      {:hackney, "~> 4.5", override: true},
+      {:hackney, "~> 4.12", override: true},
       {:httpoison, "~> 3.0", override: true},
       {:castore, "~> 1.0.22"},
       {:certifi, "~> 2.18", override: true},
       {:uniq, "~> 0.6"},
-      {:ex_aws, "~> 2.6"},
-      {:ex_aws_s3,
-       git: "https://github.com/tuist/ex_aws_s3/", ref: "7f3278bef49cc3fa6b4138a4077804d328a41c9c", override: true},
+      {:ex_aws, "~> 2.8"},
+      {:ex_aws_s3, "~> 2.6"},
       {:ex_cldr, "~> 2.37"},
       {:ex_cldr_numbers, "~> 2.38"},
       {:decimal, "~> 3.1", override: true},
       {:mimic, "~> 2.0", only: :test},
       {:ymlr, "~> 5.0"},
       {:open_api_spex, "~> 3.22"},
-      {:oban, "~> 2.21.0"},
-      {:oban_web, "~> 2.12"},
+      {:oban, "~> 2.24"},
+      {:oban_web, "~> 2.13"},
       {:bcrypt_elixir, "~> 3.0"},
       {:stripity_stripe, "~> 3.1"},
       {:ueberauth, "~> 0.10.8"},
       {:ueberauth_github, "~> 0.8"},
       {:ueberauth_google, "~> 0.12"},
-      {:ueberauth_apple, "~> 0.6.2"},
+      {:ueberauth_apple, "~> 0.8.0"},
       {:req, "~> 0.6.2"},
       {:condukt, path: "../condukt", override: true},
       # Earlier ReqLLM releases use newer Finch APIs without declaring the dependency.
-      {:req_llm, "~> 1.26.0", override: true},
+      {:req_llm, "~> 1.29.0", override: true},
       {:telemetry_test, "~> 0.1.2"},
       {:saxy, "~> 1.6"},
       {:sweet_xml, "~> 0.7.4"},
-      {:flop, "~> 0.26.0"},
+      {:flop, "~> 0.26.7"},
       {:timex, "~> 3.7.13"},
       {:prom_ex, git: "https://github.com/pepicrft/prom_ex", branch: "finch"},
       # PromEx's standalone metrics server still runs on Cowboy even though
@@ -152,6 +166,7 @@ defmodule Tuist.MixProject do
       # responses. Revert to a Hex version once the fix is released.
       {:emcp, github: "addstar34/emcp", ref: "c687e279cf4f550f69934549a1303312ed3a23b5", override: true},
       {:ex_json_schema, "~> 0.11.5"},
+      {:jsv, "~> 0.27"},
       {:ua_parser, "~> 1.8"},
       {:money, "~> 1.15"},
       {:image, "~> 0.60"},
@@ -189,6 +204,7 @@ defmodule Tuist.MixProject do
       {:boruta, git: "https://github.com/malach-it/boruta_auth", ref: "f72db0b1a85b3ed1bc4e2b1f5ea77421fa92c7d4"},
       {:minio_server, github: "LostKobrakai/minio_server", only: :dev},
       {:tuist_common, path: "../tuist_common"},
+      {:mldsa, path: "../mldsa"},
       {:tuist_ex, path: "../tuist_ex", runtime: false},
       {:slipstream, "~> 1.2.0"},
       {:lazy_html, ">= 0.1.0", only: :test},
@@ -211,8 +227,10 @@ defmodule Tuist.MixProject do
       # gRPC listener for events.tuist.dev. Serves the `once.events.v1`
       # protocol on its own port so the interactive HTTP endpoint is
       # untouched; grpc-elixir carries its own cowboy2 HTTP/2 server, so
-      # there is no need to teach Bandit gRPC.
-      {:grpc, "~> 0.9"},
+      # there is no need to teach Bandit gRPC. Since 1.0 the server lives in
+      # grpc_server; grpc keeps the client the generated stubs `use`.
+      {:grpc_server, "~> 1.1"},
+      {:grpc, "~> 1.1"},
       {:protobuf, "~> 0.14"},
       {:protobuf_generate, "~> 0.1", only: [:dev]},
       {:opentelemetry_phoenix, "~> 2.0"},
@@ -249,17 +267,17 @@ defmodule Tuist.MixProject do
       "ecto.setup": [
         "ecto.create",
         "ecto.migrate",
-        "run priv/repo/timezone.exs",
+        "run --no-start priv/repo/timezone.exs",
         "run priv/repo/seeds.exs"
       ],
       "ecto.reset": [
         "ecto.drop",
         "ecto.create",
-        "run priv/repo/timezone.exs",
+        "run --no-start priv/repo/timezone.exs",
         "ecto.migrate"
       ],
       compile: &compile/1,
-      test: ["ecto.create --quiet", "run priv/repo/timezone.exs", "ecto.migrate --quiet", "tuist.test"],
+      test: ["ecto.create --quiet", "run --no-start priv/repo/timezone.exs", "ecto.migrate --quiet", "tuist.test"],
       "assets.setup": [
         "cmd --cd ../noora aube install",
         "esbuild.install --if-missing"
@@ -269,13 +287,15 @@ defmodule Tuist.MixProject do
         "esbuild app",
         "esbuild marketing",
         "esbuild docs",
-        "esbuild apidocs"
+        "esbuild apidocs",
+        "esbuild zero_to_bazel"
       ],
       "assets.deploy": [
         "esbuild marketing --minify",
         "esbuild docs --minify",
         "esbuild app --minify",
         "esbuild apidocs --minify",
+        "esbuild zero_to_bazel --minify",
         "phx.digest"
       ]
     ]
@@ -395,6 +415,10 @@ defmodule Tuist.MixProject do
   end
 
   defp releases do
-    [tuist: []]
+    # FunWithFlags is an included application (Tuist.Application starts its
+    # supervisor after PubSub), but fun_with_flags_ui lists it as a regular
+    # dependency, which `mix release` rejects. Loading both without starting
+    # them keeps the boot order that `included_applications` sets up.
+    [tuist: [applications: [fun_with_flags: :load, fun_with_flags_ui: :load]]]
   end
 end

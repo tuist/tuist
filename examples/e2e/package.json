@@ -1,0 +1,13 @@
+{
+  "name": "tuist-e2e-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "e2e run",
+    "mcp": "e2e mcp"
+  },
+  "devDependencies": {
+    "@e2e-dev/mobile": "0.13.1",
+    "e2e": "0.26.1"
+  }
+}

@@ -13,7 +13,6 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -45,10 +44,15 @@ func main() {
 	var otlpTracesEndpoint string
 	var deploymentEnvironment string
 	var privateReplication bool
-	var servingAuthority bool
+	var egressAwarePrimary bool
+	var managedCredentials bool
+	var egressTreeNodePools string
+	var schedulerName string
 	var connectivityDiagnosticsInstances string
 	var connectivityDiagnosticsExpiresAt string
 	var connectivityDiagnosticsPrepare bool
+	var peerDialPolicy string
+	var serverCAConfigMap string
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -59,11 +63,18 @@ func main() {
 	flag.StringVar(&publicTLSDNSNames, "public-tls-dns-names", "", "Comma-separated names for the shared wildcard Certificate the controller maintains (e.g. *.kura.tuist.dev); leave empty to manage that Certificate elsewhere")
 	flag.StringVar(&otlpTracesEndpoint, "otlp-traces-endpoint", "", "Default OTLP traces endpoint injected into managed Kura pods when they do not set one explicitly")
 	flag.StringVar(&deploymentEnvironment, "deployment-environment", "production", "Deployment environment injected into managed Kura pods for OpenTelemetry and Sentry")
-	flag.BoolVar(&servingAuthority, "serving-authority", false, "Enable opt-in positively fenced serving grants; never enables timeout promotion")
+	flag.BoolVar(&managedCredentials, "managed-credentials", false, "Give each Kura pod a tenant-bound control-plane credential instead of kura-shared-secrets (needs a server that verifies them)")
 	flag.BoolVar(&privateReplication, "private-replication", false, "Derive OVH peer topology from converged private host routes")
+	flag.BoolVar(&egressAwarePrimary, "egress-aware-primary", false, "After a primary handoff rollout, move the primary to the pod whose box has the most egress headroom (reads the egress-tree agent's tuist.dev/kura-egress-load Node annotation)")
+	flag.StringVar(&egressTreeNodePools, "egress-tree-node-pools", "", "Comma-separated node pools the egress-tree agent shapes; their Kura pods drop the Cilium egress-bandwidth annotation")
+	flag.StringVar(&schedulerName, "scheduler-name", "", "Scheduler that new and re-imaged Kura pods ask for; empty keeps the default scheduler")
 	flag.StringVar(&connectivityDiagnosticsInstances, "connectivity-diagnostics-instances", "", "Comma-separated exact KuraInstance names enabling built-in connectivity telemetry in watch-namespace")
 	flag.StringVar(&connectivityDiagnosticsExpiresAt, "connectivity-diagnostics-expires-at", "", "Absolute RFC3339 expiry, at most 24 hours ahead; missing or invalid disables diagnostics")
 	flag.BoolVar(&connectivityDiagnosticsPrepare, "connectivity-diagnostics-prepare", false, "Prepare restart-free diagnostics on new StatefulSets and normal runtime image changes; requires the compatible controller rollback floor")
+
+	flag.StringVar(&peerDialPolicy, "peer-dial-policy", "", "KURA_PEER_DIAL_POLICY (audit or enforce) managed pods adopt on new StatefulSets and normal runtime image changes; empty leaves it off")
+
+	flag.StringVar(&serverCAConfigMap, "server-ca-configmap", "", "ConfigMap in watch-namespace with the server's internal CA (ca.crt), mounted by instances whose control-plane URL is https in the cluster")
 
 	flag.StringVar(&stableZone, "stable-dns-zone-id", "", "Delegated cache.tuist.dev Route53 hosted zone; empty disables stable DNS")
 	flag.StringVar(&stableOwner, "stable-dns-owner", "", "Unique cluster identity for shared box health checks")
@@ -74,6 +85,10 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	if !controllers.ValidPeerDialPolicy(peerDialPolicy) {
+		setupLog.Info("peer dial policy disabled: --peer-dial-policy must be empty, audit or enforce", "value", peerDialPolicy)
+		peerDialPolicy = ""
+	}
 	probeInstances := splitNames(connectivityDiagnosticsInstances)
 	probeExpiry, expiryErr := time.Parse(time.RFC3339, connectivityDiagnosticsExpiresAt)
 	if len(probeInstances) != 0 {
@@ -91,12 +106,6 @@ func main() {
 		LeaderElection:                enableLeaderElection,
 		LeaderElectionID:              "kura-controller.kura.tuist.dev",
 		LeaderElectionReleaseOnCancel: true,
-	}
-	if servingAuthority {
-		leaseDuration, renewDeadline, retryPeriod := 5*time.Second, 3*time.Second, time.Second
-		managerOptions.LeaseDuration = &leaseDuration
-		managerOptions.RenewDeadline = &renewDeadline
-		managerOptions.RetryPeriod = &retryPeriod
 	}
 	if watchNamespace != "" {
 		managerOptions.Cache = cache.Options{
@@ -138,12 +147,18 @@ func main() {
 		OTLPTracesEndpoint:               otlpTracesEndpoint,
 		Environment:                      deploymentEnvironment,
 		PrivateReplication:               privateReplication,
+		EgressAwarePrimary:               egressAwarePrimary,
+		ManagedCredentials:               managedCredentials,
+		EgressTreeNodePools:              splitNames(egressTreeNodePools),
+		SchedulerName:                    schedulerName,
 		MetricsClient:                    metricsClient,
 		NodeLocalRuntimeStatusClient:     nodeLocalStatusClient,
 		PublicConnectionRetirer:          nodeLocalStatusClient,
 		ConnectivityDiagnosticsInstances: probeInstances,
 		ConnectivityDiagnosticsExpiresAt: probeExpiry,
 		ConnectivityDiagnosticsPrepare:   connectivityDiagnosticsPrepare,
+		PeerDialPolicy:                   peerDialPolicy,
+		ServerCAConfigMap:                serverCAConfigMap,
 	}
 	if stableZone != "" {
 		if watchNamespace == "" {
@@ -164,15 +179,6 @@ func main() {
 			setupLog.Error(err, "add health collector")
 			os.Exit(1)
 		}
-	}
-	authorityClient, err := client.New(restConfig, client.Options{Scheme: scheme})
-	if err != nil {
-		setupLog.Error(err, "create authority API client")
-		os.Exit(1)
-	}
-	if err := (&controllers.ServingAuthorityReconciler{Client: authorityClient, Enabled: servingAuthority}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "setup serving authority")
-		os.Exit(1)
 	}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup KuraInstanceReconciler")

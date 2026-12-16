@@ -25,7 +25,7 @@
       <.dropdown id="webhook-endpoint-actions" icon_only>
         <:icon><.dots_vertical /></:icon>
 
-        <.dropdown_item
+        <.menu_item
           label={dgettext("dashboard_account", "Rotate secret")}
           value="rotate"
           on_click="rotate_endpoint_signing_secret"
@@ -36,9 +36,9 @@
             )
           }
         >
-          <:left_icon><.reload /></:left_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          <:icon><.reload /></:icon>
+        </.menu_item>
+        <.menu_item
           label={dgettext("dashboard_account", "Delete endpoint")}
           value="delete"
           on_click="delete_endpoint"
@@ -49,8 +49,8 @@
             )
           }
         >
-          <:left_icon><.trash /></:left_icon>
-        </.dropdown_item>
+          <:icon><.trash /></:icon>
+        </.menu_item>
       </.dropdown>
     </div>
   </div>
@@ -112,15 +112,6 @@
         max={Date.utc_today()}
       >
         <:actions>
-          <.button
-            label={dgettext("dashboard_account", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel",
-                detail: %{id: "webhook-deliveries-date-range-picker"}
-              )
-            }
-          />
           <.button
             label={dgettext("dashboard_account", "Apply")}
             phx-click={
@@ -249,12 +240,17 @@
         <.filter_dropdown
           id="webhook-deliveries-filter-dropdown"
           label={dgettext("dashboard_account", "Filter")}
+          all_used_label={dgettext("dashboard_account", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_account", "Clear filters")}
+        />
       </div>
       <.table
         id="webhook-deliveries-table"
@@ -317,7 +313,7 @@
     </:trigger>
 
     <div data-part="modal-content-wrapper">
-      <.line_divider />
+      <.content_divider />
       <div data-part="modal-body">
         <.webhook_endpoint_form
           id_prefix="webhook-edit"
@@ -333,7 +329,7 @@
           on_toggle_event_group="toggle_edit_form_event_group"
         />
       </div>
-      <.line_divider />
+      <.content_divider />
     </div>
 
     <:footer>
@@ -367,7 +363,7 @@
     </:trigger>
 
     <div :if={@disclosure} data-part="modal-content-wrapper">
-      <.line_divider />
+      <.content_divider />
       <div data-part="modal-body">
         <div data-part="modal-message">
           <span data-part="title">{dgettext("dashboard_account", "Signing secret rotated")}</span>
@@ -394,7 +390,7 @@
           </.button>
         </div>
       </div>
-      <.line_divider />
+      <.content_divider />
     </div>
 
     <:footer>

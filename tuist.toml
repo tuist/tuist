@@ -1,0 +1,26 @@
+# Only read on Linux, where the CLI can't evaluate Tuist.swift: for remote builds
+# (`tuist xcodebuild --remote`) and the sandbox setup below.
+project = "tuist/tuist"
+[sandbox.macos]
+    prebuild = "sandbox/macos-prebuild"
+    boot = "sandbox/macos-boot"
+
+# Remote builds of this repository (tuist xcodebuild --remote).
+[remote.macos]
+    prepare = "sandbox/remote-build-prepare"
+
+# The App workflow's resolved packages: the volume tuist/install keeps for its
+# app-build job, so `tuist install` restores them instead of fetching.
+[[remote.macos.caches]]
+    key = "app-macos-workspace-app-build"
+    paths = [".build"]
+
+# Remote Gradle builds (tuist gradle --remote), such as android/: the JDK the
+# Android CI workflow builds with.
+[remote.linux]
+    java = "21"
+
+# What this repository's Amp Orbs boot from, built by Tuist instead of Amp's
+# .agents/setup.
+[sandbox.linux]
+    prebuild = "sandbox/linux-prebuild"

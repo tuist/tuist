@@ -2,7 +2,7 @@
 {
   "title": "Docker",
   "titleTemplate": ":title · Runners · 功能 · 指南 · Tuist",
-  "description": "在 Tuist Runners 上使用 Docker：构建和运行容器、容器作业、服务容器以及私有注册表。"
+  "description": "在 Tuist Runners 上使用 Docker：构建和运行容器、容器作业、服务容器以及私有镜像仓库。"
 }
 ---
 # Docker {#docker}
@@ -75,13 +75,13 @@ jobs:
       - run: docker pull ghcr.io/my-org/android-ci:latest
 ```
 
-对于作业级别的 `container`，请通过 `credentials` 键传递相同的凭据，如上述示例所示。
+对于作业级别的 `container`，请改为通过 `credentials` 键传递相同的凭据，如上文示例所示。
 
 ## 镜像拉取 {#image-pulls}
 
 Docker Hub 的拉取请求通过 Tuist 运营的透传缓存提供服务，因此作业不会消耗 Docker Hub 的匿名速率限制。来自其他注册表的镜像则直接拉取。
 
-每个作业启动时镜像存储均为空，因此工作流使用的镜像会在每个作业中单独拉取，而不会在作业间复用。如果作业需要拉取大型自定义镜像，请尽量保持镜像小巧，或者在工作流中使用带缓存的 Buildx 构建器来构建它：
+每个作业启动时镜像存储均为空，因此工作流使用的镜像会在每个作业中拉取一次，而不会在作业间复用。如果作业需要拉取大型自定义镜像，请尽量保持镜像小巧，或者在工作流中使用带缓存的 Buildx 构建器来构建它：
 
 ```yaml
       - uses: docker/setup-buildx-action@v3

@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
-	"github.com/tuist/tuist/infra/sandboxd/internal/archive"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/archive"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/lazydisk"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
@@ -29,23 +31,39 @@ import (
 // restore through the mounts failed on this node, the restore fills the
 // disks before it starts the VM, which is the old wait for the whole tail.
 const (
-	lazyDiskSuffix      = ".fill"
+	lazyDiskSuffix = ".fill"
+	// Per disk. Eight streams on each disk of two restores on one node
+	// OOM-killed the daemon in production (2026-11-18) while their fills
+	// still went through the page cache.
 	lazyDiskFillWorkers = 4
-	// lazyDiskSettle bounds how long a pause waits for the disks of a
-	// restore still filling, which it must hold whole before it can save
-	// the sandbox.
-	lazyDiskSettle = 10 * time.Minute
+	// lazyDiskPauseWait bounds how long a pause waits, with the guest still
+	// running, for the disks of a restore still filling, which it must hold
+	// whole before it can save the sandbox. With the guest sync (up to 60 s)
+	// and the snapshot it stays inside the server's 120 s pause call.
+	lazyDiskPauseWait = 30 * time.Second
 )
+
+// ErrDisksLoading refuses a pause while a restore's disks still arrive from
+// its archive; the guest keeps running and a later pause succeeds.
+var ErrDisksLoading = errors.New("sandbox disks are still loading from its archive")
 
 var lazyDiskNames = []string{firecracker.RootfsPath, firecracker.WorkspacePath}
 
 // lazyDisks are a restored sandbox's disks while they still arrive.
 type lazyDisks struct {
 	disks []*lazyDisk
+	// The fill waits for startFill, so a warm restore fetches its memory,
+	// which every vCPU waits on, before the disks, which the guest reads
+	// little of while it boots. The guest's own reads fetch their chunks
+	// meanwhile.
+	start     chan struct{}
+	startOnce sync.Once
 	// loaded is closed once both disks are complete, filled once the fill
 	// ended, after which err holds why it failed, if it did.
 	loaded, filled chan struct{}
 	err            error
+	// rootfsListed is the rootfs working set the archive named.
+	rootfsListed []int
 }
 
 type lazyDisk struct {
@@ -56,18 +74,22 @@ type lazyDisk struct {
 	mount  *lazydisk.Mount
 }
 
-// openLazyDisks prepares the disks of a restore from their indexes in the
-// jail root, each mounted over its path when mount is set, and starts
-// filling them.
-func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, workspaceGB, uid int, mount bool) (ld *lazyDisks, err error) {
-	ld = &lazyDisks{loaded: make(chan struct{}), filled: make(chan struct{})}
+// openLazyDisks prepares the disks of a restore from their indexes in root,
+// a jail's or a disk snapshot copy's, each mounted over its path when mount
+// is set. Their fill starts with startFill.
+func (m *Manager) openLazyDisks(root string, src *protocol.ArchiveSource, workspaceGB, uid int, mount bool) (ld *lazyDisks, err error) {
+	ld = &lazyDisks{start: make(chan struct{}), loaded: make(chan struct{}), filled: make(chan struct{})}
 	defer func() {
 		if err != nil {
 			ld.close()
 		}
 	}()
+	seal, err := archiveSeal(src.Seal)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range lazyDiskNames {
-		indexPath := filepath.Join(sb.root, archive.DiskIndexName(name))
+		indexPath := filepath.Join(root, archive.DiskIndexName(name))
 		data, err := os.ReadFile(indexPath)
 		if err != nil {
 			return nil, err
@@ -82,13 +104,13 @@ func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, worksp
 		if name == firecracker.RootfsPath && index.Size > maxRootfsBytes {
 			return nil, fmt.Errorf("%w: rootfs image is %d bytes", archive.ErrInvalid, index.Size)
 		}
-		remote, err := archive.NewRemoteMemory(m.http, src.URL, index)
+		remote, err := archive.NewRemoteMemorySealed(m.http, src.URL, index, seal)
 		if err != nil {
 			return nil, err
 		}
 		disk := &lazyDisk{name: name, remote: remote}
 		ld.disks = append(ld.disks, disk)
-		path := filepath.Join(sb.root, name)
+		path := filepath.Join(root, name)
 		if disk.file, err = os.OpenFile(path+lazyDiskSuffix, os.O_CREATE|os.O_EXCL|os.O_RDWR|syscall.O_NOFOLLOW, 0o600); err != nil {
 			return nil, err
 		}
@@ -120,8 +142,12 @@ func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, worksp
 	return ld, nil
 }
 
+// startFill lets the fill begin; later calls do nothing.
+func (ld *lazyDisks) startFill() { ld.startOnce.Do(func() { close(ld.start) }) }
+
 func (ld *lazyDisks) fill() {
 	defer close(ld.filled)
+	<-ld.start
 	errs := make(chan error, len(ld.disks))
 	for _, disk := range ld.disks {
 		go func() { errs <- disk.image.Fill(lazyDiskFillWorkers) }()
@@ -183,6 +209,8 @@ func (ld *lazyDisks) release() {
 // close detaches the mounts and stops fetching, without waiting for the
 // mounts' users.
 func (ld *lazyDisks) close() {
+	// A fill that never started ends at once on the closed images.
+	ld.startFill()
 	for _, disk := range ld.disks {
 		if disk.mount != nil {
 			_ = disk.mount.Detach()
@@ -197,6 +225,98 @@ func (ld *lazyDisks) close() {
 	}
 }
 
+// rootfsWorkingSetFile holds, in the jail, the rootfs chunks the guest
+// faulted on while its last restore from an archive attached, in the
+// format of workingSetFile, for the next archive to carry. Configure
+// waited on rootfs chunks for 84% of its time at the median after such a
+// restore (production, 2026-12-13): about 4 chunks, and up to 68 at p90.
+const rootfsWorkingSetFile = "/rootfs.archive.ws"
+
+// maxRootfsWorkingSet bounds that list: 256 MiB of 2 MiB chunks. The
+// prefetch shares the archive store with a restore's memory faults, which
+// every vCPU waits on, so it stays small and uses rootfsPrefetchWorkers.
+const (
+	maxRootfsWorkingSet   = 128
+	rootfsPrefetchWorkers = 2
+)
+
+func (ld *lazyDisks) disk(name string) *lazyDisk {
+	for _, disk := range ld.disks {
+		if disk.name == name {
+			return disk
+		}
+	}
+	return nil
+}
+
+// prefetchRootfs fetches the rootfs chunks an archive named ahead of the
+// fill, which waits for the memory.
+func (ld *lazyDisks) prefetchRootfs(chunks []int) {
+	chunks = chunks[:min(len(chunks), maxRootfsWorkingSet)]
+	ld.rootfsListed = chunks
+	if disk := ld.disk(firecracker.RootfsPath); disk != nil && len(chunks) > 0 {
+		go disk.image.Prefetch(chunks, rootfsPrefetchWorkers)
+	}
+}
+
+// rootfsWorkingSet is what this restore leaves for the next archive: the
+// rootfs chunks the guest faulted on, in order, then the listed ones the
+// prefetch fetched first, so each archive's list keeps what the previous
+// one named.
+func (ld *lazyDisks) rootfsWorkingSet() []int {
+	disk := ld.disk(firecracker.RootfsPath)
+	if disk == nil {
+		return nil
+	}
+	set := disk.image.Faults()
+	seen := make(map[int]bool, len(set))
+	for _, i := range set {
+		seen[i] = true
+	}
+	for _, i := range ld.rootfsListed {
+		if !seen[i] {
+			seen[i] = true
+			set = append(set, i)
+		}
+	}
+	return set[:min(len(set), maxRootfsWorkingSet)]
+}
+
+// faults counts, per disk, the chunks fetched for the guest's reads and
+// writes and how long those waited.
+func (ld *lazyDisks) faults() []diskFaults {
+	var out []diskFaults
+	for _, disk := range ld.disks {
+		_, faulted, _ := disk.image.Stats()
+		out = append(out, diskFaults{disk.name, faulted, disk.image.FaultWait()})
+	}
+	return out
+}
+
+type diskFaults struct {
+	name   string
+	chunks int64
+	waited time.Duration
+}
+
+// faultsSince logs what the guest faulted on each disk since before, as
+// <prefix>_<disk>_faults and <prefix>_<disk>_wait.
+func (ld *lazyDisks) faultsSince(prefix string, before []diskFaults) []any {
+	var out []any
+	for i, now := range ld.faults() {
+		key := prefix + "_" + strings.TrimSuffix(strings.TrimPrefix(now.name, "/"), ".ext4")
+		out = append(out, key+"_faults", now.chunks-before[i].chunks, key+"_wait", now.waited-before[i].waited)
+	}
+	return out
+}
+
+func (ld *lazyDisks) rootfsPrefetched() int64 {
+	if disk := ld.disk(firecracker.RootfsPath); disk != nil {
+		return disk.image.Prefetched()
+	}
+	return 0
+}
+
 func (ld *lazyDisks) stats() []any {
 	var out []any
 	for _, disk := range ld.disks {
@@ -206,19 +326,20 @@ func (ld *lazyDisks) stats() []any {
 	return out
 }
 
-// fillDisks fills a restore's disks before its VM starts, for a node that
-// cannot or should not mount them.
-func (m *Manager) fillDisks(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workspaceGB, uid int, log *slog.Logger) error {
+// fillDisks fills the disks of a restore before its VM starts, for a node
+// that cannot or should not mount them, or of a disk snapshot copy in root.
+func (m *Manager) fillDisks(ctx context.Context, root string, src *protocol.ArchiveSource, workspaceGB, uid int, log *slog.Logger) error {
 	start := time.Now()
-	ld, err := m.openLazyDisks(sb, src, workspaceGB, uid, false)
+	ld, err := m.openLazyDisks(root, src, workspaceGB, uid, false)
 	if err != nil {
 		return err
 	}
 	defer ld.close()
+	ld.startFill()
 	if err := ld.wait(ctx); err != nil {
 		return fmt.Errorf("restoring the disks from the archive: %w", err)
 	}
-	if err := ld.install(sb.root); err != nil {
+	if err := ld.install(root); err != nil {
 		return err
 	}
 	log.Info("archived disks downloaded", "download", time.Since(start))
@@ -278,8 +399,34 @@ func (m *Manager) serveLazyDisks(sb *Sandbox, ld *lazyDisks, inst vm.Instance, l
 	m.restorePartLoaded(sb, false)
 }
 
-// settleLazyDisks completes the disks of a restore still filling once its
-// VM is gone, for a pause, which must save them whole.
+// awaitLazyDisks waits, for a pause, until a restore's disks are complete,
+// up to lazyDiskPauseWait. It runs before the pause stops the guest and
+// outside opMu, so a fill that takes longer refuses the pause and leaves the
+// guest running rather than stopping it on disks it may never get whole, and
+// a delete meanwhile is not held up.
+func (m *Manager) awaitLazyDisks(ctx context.Context, id string, sb *Sandbox) error {
+	sb.mu.Lock()
+	ld := sb.lazy
+	sb.mu.Unlock()
+	if ld == nil {
+		return nil
+	}
+	// The pause needs the disks whole now, and its snapshot reads the
+	// memory still missing anyway.
+	ld.startFill()
+	ctx, cancel := context.WithTimeout(ctx, lazyDiskPauseWait)
+	defer cancel()
+	select {
+	case <-ld.filled:
+		// A failed fill stops the VM through serveLazyDisks.
+		return ld.err
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %s", ErrDisksLoading, id)
+	}
+}
+
+// settleLazyDisks installs the disks of a restore, which awaitLazyDisks saw
+// complete, once its VM is gone, for a pause, which must save them whole.
 func (m *Manager) settleLazyDisks(ctx context.Context, sb *Sandbox) error {
 	sb.mu.Lock()
 	ld := sb.lazy
@@ -287,8 +434,6 @@ func (m *Manager) settleLazyDisks(ctx context.Context, sb *Sandbox) error {
 	if ld == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, lazyDiskSettle)
-	defer cancel()
 	err := ld.wait(ctx)
 	if err == nil {
 		err = ld.install(sb.root)

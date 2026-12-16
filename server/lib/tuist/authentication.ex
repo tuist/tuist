@@ -9,10 +9,11 @@ defmodule Tuist.Authentication do
   alias Tuist.Cache
   alias Tuist.Projects
 
+  # Callers without a request path never accept a token bound to one resource.
   def authenticated_subject(token) do
     case authenticated_subject_snapshot(token) do
       nil -> nil
-      snapshot -> snapshot.subject
+      %{subject: subject} -> if resource_allowed?(subject, nil), do: subject
     end
   end
 
@@ -30,15 +31,27 @@ defmodule Tuist.Authentication do
         snapshot(subject, Map.get(claims, "exp"))
 
       _ ->
-        user = Accounts.get_user_by_token(token)
-
-        if is_nil(user) do
-          account_or_project_token(token)
-        else
-          snapshot(reject_if_inactive_user(user), nil)
-        end
+        account_or_project_token(token)
     end
   end
+
+  @doc """
+  Whether `subject` may authenticate a request to `request_path`. A token bound
+  to one resource, such as the MCP endpoint for one exchanged from a Workload
+  Authorization Grant, authenticates only requests to that resource, and never
+  when the path is unknown.
+  """
+  def resource_allowed?(%AuthenticatedAccount{resource: resource}, request_path) when is_binary(resource) do
+    case URI.parse(resource).path do
+      path when is_binary(path) and is_binary(request_path) ->
+        request_path == path or String.starts_with?(request_path, path <> "/")
+
+      _ ->
+        false
+    end
+  end
+
+  def resource_allowed?(_subject, _request_path), do: true
 
   defp snapshot(nil, _expiry), do: nil
   defp snapshot(subject, %DateTime{} = expiry), do: snapshot(subject, DateTime.to_unix(expiry))
@@ -124,6 +137,7 @@ defmodule Tuist.Authentication do
   def refresh(old_token, opts) do
     # `:sso_claims` replaces the old token's (see `Tuist.Accounts.refresh_sso_claims/2`).
     {sso_claims, opts} = Keyword.pop(opts, :sso_claims)
+    {origin, opts} = Keyword.pop(opts, :origin)
 
     with {:ok, resource, old_claims} <- Tuist.Guardian.resource_from_token(old_token, %{}, opts),
          {:ok, {:resource, resource}} when resource != nil <-
@@ -136,6 +150,11 @@ defmodule Tuist.Authentication do
            # compares against (see `Tuist.Accounts.credentials_revoked?/2`).
            |> Map.put_new("auth_time", old_claims["iat"])
            |> replace_sso_claims(sso_claims)
+           # Where this refresh came from, never the old token's: a session
+           # outlives a laptop's trip, and a stale origin would keep placing
+           # its cache traffic where it used to be.
+           |> Map.delete("cache_origin")
+           |> Map.merge(origin_claims(origin))
            |> Map.put("preferred_username", preferred_username),
          {:ok, new_token, new_claims} <- __MODULE__.encode_and_sign(subject, new_claims, opts) do
       Tuist.Guardian.on_revoke(old_claims, old_token)
@@ -148,6 +167,18 @@ defmodule Tuist.Authentication do
         {:error, "The token user doesn't exist"}
     end
   end
+
+  @doc """
+  The `cache_origin` claim for a token issued to a request from `origin`
+  (`TuistWeb.RemoteIp.origin/1`). Kura reads it off any credential it has
+  confirmed to attribute cache traffic to where the client is, which is what
+  placement reads. Clients that send the credential they signed in with
+  rather than an exchanged cache token, such as the module cache's REAPI
+  client, are attributed only through this. Coarse placement context, never
+  authorization evidence.
+  """
+  def origin_claims(nil), do: %{}
+  def origin_claims(origin), do: %{"cache_origin" => origin}
 
   defp replace_sso_claims(claims, nil), do: claims
 

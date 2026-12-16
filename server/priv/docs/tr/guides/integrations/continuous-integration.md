@@ -7,17 +7,19 @@
 ---
 # Sürekli Entegrasyon (CI) {#continuous-integration-ci}
 
-Tuist komutlarını [sürekli entegrasyon](https://en.wikipedia.org/wiki/Continuous_integration) iş akışlarınızda çalıştırmak için CI ortamınıza kurmanız gerekir. 
+Tuist komutlarını [sürekli entegrasyon](https://en.wikipedia.org/wiki/Continuous_integration) iş akışlarınızda çalıştırmak için, CI ortamınıza kurmanız gerekir. 
 
-Kimlik doğrulama isteğe bağlıdır ancak <.localized_link href="/guides/features/cache">önbellek</.localized_link> gibi sunucu tarafı özellikleri kullanmak istiyorsanız gereklidir. 
+Kimlik doğrulama isteğe bağlıdır ancak <.localized_link href="/guides/features/cache">önbellek</.localized_link> gibi sunucu tarafı özellikleri kullanmak istiyorsanız gereklidir. Tuist kurulduktan sonra CI çalıştırma sürelerini kısaltmak ve maliyetlerini düşürmek için [Yavaş derlemeler](https://tuist.dev/solutions/slow-builds) ve [CI maliyetleri](https://tuist.dev/solutions/ci-costs) bölümlerine bakın.
 
-Aşağıdaki bölümler, bunu farklı CI platformlarında nasıl yapacağınıza dair örnekler sunar. Once, kendi yerel Tuist sağlayıcısı üzerinden bağlanır; Tuist CLI'ye ihtiyaç duymaz. Bu iş akışı için bkz. [Once](#once).
+Aşağıdaki bölümler, bunu farklı CI platformlarında nasıl yapacağınıza dair örnekler sunar. Struo, kendi yerel Tuist sağlayıcısı üzerinden bağlanır; Tuist CLI'ye ihtiyaç duymaz. Bu iş akışı için [Struo](#struo) bölümüne bakın.
 
-## Once {#once}
+## Struo {#struo}
 
-Sağlayıcıyı ve önbellek bağlamasını <.localized_link href="/guides/get-started/once-project">Once ile Başlangıç</.localized_link> kılavuzundan commit edin. [Once'in kurulum talimatları](https://buildonce.dev/docs/guide/getting-started)nı kullanarak Once'i job'a kurun, ardından önbelleklenebilir işleri çalıştırmadan önce kimlik doğrulaması yapın.
+<a id="once"></a>
 
-GitHub Actions, CircleCI ve Bitrise, Once'in etkileşimsiz OpenID Connect girişini destekler. Depoyu Tuist projenize <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC kimlik doğrulaması</.localized_link> bölümünde açıklandığı gibi bağlayın. GitHub Actions'ta identity-token iznini verin:
+Sağlayıcıyı ve önbellek bağlamasını <.localized_link href="/guides/get-started/struo-project">Struo ile başlayın</.localized_link> kılavuzundan commit edin. Struo'yu iş içinde [Struo'nun kurulum talimatları](https://struo.run/docs/guide/getting-started)nı kullanarak kurun, ardından önbelleğe alınabilir işleri çalıştırmadan önce kimlik doğrulaması yapın.
+
+GitHub Actions, CircleCI ve Bitrise, Struo'nun etkileşimsiz OpenID Connect girişini destekler. Depoyu Tuist projenize <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC kimlik doğrulaması</.localized_link> bölümünde açıklandığı şekilde bağlayın. GitHub Actions'ta identity-token iznini verin:
 
 ```yaml
 permissions:
@@ -30,17 +32,17 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: jdx/mise-action@v2
-      # Pin Once in your repository's mise.toml.
-      - run: once auth login --provider tuist --no-browser
-      - run: once build MyTarget
-      - run: once test
+      # Pin Struo in your repository's mise.toml.
+      - run: struo auth login --provider tuist --no-browser
+      - run: struo build MyTarget
+      - run: struo test
 ```
 
-Hedeflerinizin gerektirdiği araç zincirlerine sahip bir işletim sistemi seçin. `MyTarget` yerine hedefinizi yazın ve mevcut araç kurulum iş akışınız aracılığıyla Once sürümünü sabitleyin. Elde edilen oturum, job sırasında önbellek erişimi, raporlama ve yapıt yayınlama için yeniden kullanılır.
+Hedeflerinizin gerektirdiği araç zincirlerine sahip bir işletim sistemi seçin. `MyTarget` yerine hedefinizi yazın ve Struo'yu mevcut araç kurulum iş akışınız üzerinden sabitleyin. Elde edilen oturum, iş sırasında önbellek erişimi, raporlama ve yapıt yayınlama için yeniden kullanılır.
 
-Diğer sağlayıcılarda, ihtiyacınız olan işlemler için yetkilendirilmiş bir <.localized_link href="/guides/server/authentication#account-tokens">hesap token'ı</.localized_link> kullanmak üzere `TUIST_TOKEN` değerini ayarlayın. Bunu CI gizli depo alanında saklayın; asla `once.toml` veya iş akışı kaynağında tutmayın. Bu token'ı kullanırken etkileşimli bir giriş adımına gerek yoktur.
+Diğer sağlayıcılarda, ihtiyacınız olan işlemler için yetkilendirilmiş bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> kullanmak üzere `TUIST_TOKEN` değerini ayarlayın. Bunu CI gizli depo alanında saklayın; asla `struo.toml` veya iş akışı kaynağında tutmayın. Bu jetonu kullanırken etkileşimli bir giriş adımına gerek yoktur.
 
-Çoklu çalışanlı kümeler için <.localized_link href="/guides/features/test-sharding/once">Once test parçalama</.localized_link> kılavuzunu takip edin. Uygulamaları yayınlamak için açık bir <.localized_link href="/guides/features/previews/once">Once önizleme yayınlama</.localized_link> adımı ekleyin. Normal derlemeler önizlemeleri örtük olarak yayınlamaz.
+Çoklu çalışan grupları için <.localized_link href="/guides/features/test-sharding/struo">Struo test parçalama</.localized_link> kılavuzunu takip edin. Uygulamaları yayınlamak için açık bir <.localized_link href="/guides/features/previews/struo">Struo önizleme yayınlama</.localized_link> adımı ekleyin. Normal derlemeler önizlemeleri örtük olarak yayınlamaz.
 
 ## Örnekler {#examples}
 
@@ -69,7 +71,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
-      - run: tuist auth login
       - run: tuist setup cache
 ```
 ```yaml [OIDC (Homebrew)]
@@ -92,7 +93,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install --formula tuist@x.y.z
-      - run: tuist auth login
       - run: tuist setup cache
 ```
 ```yaml [Account token (Mise)]
@@ -143,16 +143,16 @@ jobs:
 > [!NOTE]
 > **OIDC kurulumu**
 >
-> OIDC kimlik doğrulamasını kullanmadan önce GitHub deponuzu Tuist projenize <.localized_link href="/guides/integrations/gitforge/github">bağlamanız</.localized_link> gerekir. OIDC'nin çalışması için `permissions: id-token: write` gereklidir. Alternatif olarak, `TUIST_TOKEN` gizli anahtarıyla birlikte bir <.localized_link href="/guides/server/authentication#account-tokens">hesap token'ı</.localized_link> kullanabilirsiniz.
+> OIDC kimlik doğrulamasını kullanmadan önce, GitHub deponuzu Tuist projenize <.localized_link href="/guides/integrations/gitforge/github">bağlamanız</.localized_link> gerekir. OIDC'nin çalışması için `permissions: id-token: write` gereklidir. Tuist 4.218.0'dan itibaren CLI, ilk isteğinde kimlik jetonunu değiştirir, bu nedenle iş akışında `tuist auth login` adımına gerek yoktur; önceki sürümlerde diğer Tuist komutlarından önce `tuist auth login` çalıştırın. Alternatif olarak, `TUIST_TOKEN` gizli anahtarıyla bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> kullanabilirsiniz.
 
 
 > [!TIP]
-> Tuist sürümünü ortamlar arasında sabitlemek için Tuist projelerinizde `mise use --pin` kullanımını öneririz. Bu komut, Tuist sürümünü `mise.toml` dosyanıza sabitler.
+> Tuist projelerinizde `mise use --pin` kullanarak Tuist sürümünü ortamlar arasında sabitlemenizi öneririz. Bu komut, Tuist sürümünü `mise.toml` dosyanıza sabitler.
 
 
 ### Xcode Cloud {#xcode-cloud}
 
-Kaynak doğruluk olarak Xcode projelerini kullanan [Xcode Cloud](https://developer.apple.com/xcode-cloud/) ortamında, Tuist'i kurmak ve ihtiyacınız olan komutları çalıştırmak için bir [post-clone](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts#Create-a-custom-build-script) betiği eklemeniz gerekir, örneğin `tuist generate`:
+Gerçek kaynak olarak Xcode projelerini kullanan [Xcode Cloud](https://developer.apple.com/xcode-cloud/)'da, Tuist'i kurmak ve ihtiyaç duyduğunuz komutları çalıştırmak için bir [post-clone](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts#Create-a-custom-build-script) betiği eklemeniz gerekir, örneğin `tuist generate`:
 
 ::: code-group
 
@@ -181,7 +181,7 @@ tuist generate
 > [!NOTE]
 > **Kimlik Doğrulama**
 >
-> Xcode Cloud iş akışı ayarlarınızda `TUIST_TOKEN` ortam değişkenini ayarlayarak bir <.localized_link href="/guides/server/authentication#account-tokens">hesap token'ı</.localized_link> kullanın.
+> Xcode Cloud iş akışı ayarlarınızda `TUIST_TOKEN` ortam değişkenini ayarlayarak bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> kullanın.
 
 
 ### CircleCI {#circleci}
@@ -205,9 +205,6 @@ jobs:
       - run:
           name: Install Tuist
           command: mise install
-      - run:
-          name: Authenticate
-          command: mise exec -- tuist auth login
       - run:
           name: Build
           command: mise exec -- tuist setup cache
@@ -240,7 +237,7 @@ jobs:
 > [!NOTE]
 > **Kimlik Doğrulama**
 >
-> OIDC kimlik doğrulamasını kullanmadan önce GitHub deponuzu Tuist projenize <.localized_link href="/guides/integrations/gitforge/github">bağlamanız</.localized_link> gerekir. CircleCI OIDC token'ları, bağlı GitHub deponuzu içerir; Tuist bunu projelerinize erişimi yetkilendirmek için kullanır. Alternatif olarak, `TUIST_TOKEN` ortam değişkeniyle birlikte bir <.localized_link href="/guides/server/authentication#account-tokens">hesap token'ı</.localized_link> kullanabilirsiniz.
+> OIDC kimlik doğrulamasını kullanmadan önce, GitHub deponuzu Tuist projenize <.localized_link href="/guides/integrations/gitforge/github">bağlamanız</.localized_link> gerekir. CircleCI OIDC jetonları, bağlı GitHub deponuzu içerir; Tuist bunu projelerinize erişimi yetkilendirmek için kullanır. Tuist 4.218.0'dan itibaren CLI, ilk isteğinde kimlik jetonunu değiştirir, bu nedenle `tuist auth login` adımına gerek yoktur; önceki sürümlerde diğer Tuist komutlarından önce `mise exec -- tuist auth login` çalıştırın. Alternatif olarak, `TUIST_TOKEN` ortam değişkeniyle bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> kullanabilirsiniz.
 
 
 ### Bitrise {#bitrise}
@@ -266,10 +263,6 @@ workflows:
       - get-identity-token@0:
           inputs:
           - audience: tuist
-      - script@1:
-          title: Authenticate
-          inputs:
-            - content: mise exec -- tuist auth login
       - script@1:
           title: Build
           inputs:
@@ -301,12 +294,12 @@ workflows:
 > [!NOTE]
 > **Kimlik Doğrulama**
 >
-> OIDC kimlik doğrulamasını kullanmadan önce GitHub deponuzu Tuist projenize <.localized_link href="/guides/integrations/gitforge/github">bağlamanız</.localized_link> gerekir. Bitrise OIDC token'ları, bağlı GitHub deponuzu içerir; Tuist bunu projelerinize erişimi yetkilendirmek için kullanır. Alternatif olarak, `TUIST_TOKEN` ortam değişkeniyle birlikte bir <.localized_link href="/guides/server/authentication#account-tokens">hesap token'ı</.localized_link> kullanabilirsiniz.
+> OIDC kimlik doğrulamasını kullanmadan önce, GitHub deponuzu Tuist projenize <.localized_link href="/guides/integrations/gitforge/github">bağlamanız</.localized_link> gerekir. Bitrise OIDC jetonları, bağlı GitHub deponuzu içerir; Tuist bunu projelerinize erişimi yetkilendirmek için kullanır. Tuist 4.218.0'dan itibaren CLI, ilk isteğinde kimlik jetonunu değiştirir, bu nedenle `tuist auth login` adımına gerek yoktur; önceki sürümlerde diğer Tuist komutlarından önce `mise exec -- tuist auth login` çalıştırın. Alternatif olarak, `TUIST_TOKEN` ortam değişkeniyle bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> kullanabilirsiniz.
 
 
 ### Codemagic {#codemagic}
 
-[Codemagic](https://codemagic.io) içinde, Tuist'i kurmak için iş akışınıza ek bir adım ekleyebilirsiniz:
+[Codemagic](https://codemagic.io)'de, Tuist'i kurmak için iş akışınıza ek bir adım ekleyebilirsiniz:
 
 ::: code-group
 ```yaml [Mise]
@@ -348,11 +341,11 @@ workflows:
 > [!NOTE]
 > **Kimlik Doğrulama**
 >
-> Bir <.localized_link href="/guides/server/authentication#account-tokens">hesap token'ı</.localized_link> oluşturun ve bunu `TUIST_TOKEN` adlı gizli bir ortam değişkeni olarak ekleyin.
+> Bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> oluşturun ve bunu `TUIST_TOKEN` adlı gizli bir ortam değişkeni olarak ekleyin.
 
 ### Appcircle {#appcircle}
 
-[Appcircle](https://appcircle.io) içinde, yerleşik [Tuist Install](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-install) ve [Tuist Commands](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-commands) iş akışı adımlarını kullanabilir veya Tuist'i kendiniz kurmak için **Git Clone** adımından sonra bir **Custom Script** adımı ekleyebilirsiniz:
+[Appcircle](https://appcircle.io)'de, yerleşik [Tuist Install](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-install) ve [Tuist Commands](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-commands) iş akışı adımlarını kullanabilir veya Tuist'i kendiniz kurmak için **Git Clone** adımından sonra bir **Custom Script** adımı ekleyebilirsiniz:
 
 ::: code-group
 ```bash [Mise]
@@ -373,16 +366,29 @@ tuist setup cache
 > [!NOTE]
 > **İş akışı adımları**
 >
-> Tuist Install adımı, Tuist'i Homebrew ile kurar ve `tuist generate` komutunu çalıştırır. Sürümü sabitlemek için **Tuist Version** girişini ayarlayın, ardından `tuist test` veya `tuist build` gibi komutları çalıştırmak için bir Tuist Commands adımı ekleyin.
+> Tuist Install adımı, Tuist'i Homebrew ile kurar ve `tuist generate` komutunu çalıştırır. Sürümü sabitlemek için **Tuist Version** girdisini ayarlayın, ardından `tuist test` veya `tuist build` gibi komutları çalıştırmak üzere bir Tuist Commands adımı ekleyin.
 
 > [!NOTE]
 > **Kimlik Doğrulama**
 >
-> Bir <.localized_link href="/guides/server/authentication#account-tokens">hesap token'ı</.localized_link> oluşturun, bunu bir [ortam değişkeni grubuna](https://docs.appcircle.io/build/build-environment-variables) `TUIST_TOKEN` adlı bir değişken olarak ekleyin ve derleme yapılandırmanızda bu grubu seçin. Değişkeni kilit simgesiyle gizli olarak işaretleyin.
+> Bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> oluşturun, bunu bir [ortam değişkeni grubuna](https://docs.appcircle.io/build/build-environment-variables) `TUIST_TOKEN` adlı bir değişken olarak ekleyin ve derleme yapılandırmanızda bu grubu seçin. Değişkeni kilit simgesiyle gizli olarak işaretleyin.
+
+## xcodebuild çıktı biçimlendirme {#xcodebuild-output-formatting}
+
+`tuist build`, `tuist test`, `tuist xcodebuild build` ve `tuist xcodebuild test`, `xcodebuild` çıktısını [xcbeautify](https://github.com/cpisciotta/xcbeautify) biçimlendiricisiyle biçimlendirir; bu nedenle bu komutları kendiniz xcbeautify üzerinden yönlendirmenize gerek yoktur. GitHub Actions'ta, `GITHUB_ACTIONS` ortam değişkeni aracılığıyla algılanır ve Tuist, xcbeautify'ın GitHub Actions oluşturucusunu kullanır; bu oluşturucu, derleyici uyarılarını, hataları ve test başarısızlıklarını çalıştırma özetinde ve çekme isteğinde açıklama olarak gösterir. Diğer tüm yerlerde terminal oluşturucusunu kullanır; çıktı başka bir yere yönlendirilmedikçe veya `NO_COLOR` ayarlanmadıkça renklidir.
+
+Net bir hata olmadan bir derleme başarısız olduğunda olduğu gibi, `xcodebuild` biçimlendirilmemiş çıktısını yazdırmak için `--verbose` parametresini geçirin.
+
+Bir iş `xcodebuild` komutunu Tuist üzerinden değil de doğrudan çağırıyorsa, bunu kendiniz xcbeautify üzerinden yönlendirin ve başarısız bir derlemenin adımı yine de başarısız kılması için `pipefail` ayarını yapın:
+
+```bash
+set -o pipefail
+xcodebuild test -scheme App | xcbeautify --renderer github-actions
+```
 
 ## Çalıştırma raporu {#run-report}
 
-Tuist bir çalıştırmayı yüklediğinde, buna ait gösterge paneli URL'leri günlüklere yazdırılır. Günlükleri ayrıştırmadan bu URL'lere ulaşmak için — örneğin bir iş başarısız olduğunda test raporu bağlantısını Slack'e göndermek veya bir çalıştırmayı kendi araçlarınıza aktarmak amacıyla — `tuist test`, `tuist xcodebuild test` veya `tuist xcodebuild build` komutlarına `--run-report-path` parametresini geçirin (veya `TUIST_RUN_REPORT_PATH` ortam değişkenini ayarlayın). Tuist, çalıştırma yüklendikten sonra belirtilen yola bir JSON raporu yazar:
+Tuist bir çalıştırmayı yüklediğinde, buna ait panodaki URL'ler günlüklere yazdırılır. Günlükleri kazımadan bunlara erişmek için — örneğin bir iş başarısız olduğunda test raporu bağlantısını Slack'e göndermek veya bir çalıştırmayı kendi araçlarınıza aktarmak amacıyla — `tuist test`, `tuist xcodebuild test` veya `tuist xcodebuild build` komutlarına `--run-report-path` parametresini geçirin (veya `TUIST_RUN_REPORT_PATH` ayarlayın). Tuist, çalıştırma yüklendikten sonra JSON raporunu belirtilen yola yazar:
 
 ```json
 {
@@ -411,20 +417,20 @@ Tuist bir çalıştırmayı yüklediğinde, buna ait gösterge paneli URL'leri g
 
 | Alan | Tür | Açıklama |
 | - | - | - |
-| `runId` | string | Çalıştırmanın benzersiz tanımlayıcısı. |
-| `status` | string | `"success"` veya `"failure"`. |
-| `runURL` | string | Çalıştırma için gösterge paneli URL'si. Her zaman mevcuttur. |
-| `testRunURL` | string? | Test çalıştırması için gösterge paneli URL'si; komut testleri çalıştırdığında mevcuttur. |
-| `buildRunURL` | string? | Derleme çalıştırması için gösterge paneli URL'si; komut derleme yaptığında mevcuttur. |
-| `testRuns` | array | Şema başına test sonuçları: `scheme`, `succeeded`, `totalTests`, `skippedTests`, `ranTests`, `failedTestNames`, `ranTestModules` ve `skippedTestModules`. Test sayıları test senaryolarını ifade eder; `skippedTests` ise sonuç paketinin atlanmış olarak bildirdiği senaryo sayısını verir. `skippedTestModules`, <.localized_link href="/guides/features/selective-testing">seçici test</.localized_link> tarafından atlanan test modüllerinin sayısını verir ve seçici test uygulanmadığında veya çalıştırma bir test parçası olduğunda bu alan dahil edilmez. |
-| `buildRuns` | array | Şema başına derleme sonuçları: `scheme`, `succeeded`, `durationInSeconds`. |
+| `runId` | dize | Çalıştırmanın benzersiz tanımlayıcısı. |
+| `status` | dize | `"success"` veya `"failure"`. |
+| `runURL` | dize | Çalıştırma için panodaki URL. Her zaman mevcuttur. |
+| `testRunURL` | dize? | Test çalıştırması için panodaki URL; komut testleri çalıştırdığında mevcuttur. |
+| `buildRunURL` | dize? | Derleme çalıştırması için panodaki URL; komut derleme yaptığında mevcuttur. |
+| `testRuns` | dizi | Şema başına test sonuçları: `scheme`, `succeeded`, `totalTests`, `skippedTests`, `ranTests`, `failedTestNames`, `ranTestModules` ve `skippedTestModules`. Test sayıları test durumlarını ifade eder ve `skippedTests` sonuç paketinin atlanmış olarak bildirdiği testlerin sayısını verir. `skippedTestModules`, <.localized_link href="/guides/features/selective-testing">seçici test</.localized_link> tarafından atlanan test modüllerinin sayısını verir ve seçici test uygulanmadığında veya çalıştırma bir test parçası olduğunda atlanır. |
+| `buildRuns` | dizi | Şema başına derleme sonuçları: `scheme`, `succeeded`, `durationInSeconds`. |
 
-`testRunURL` ve `buildRunURL` bağımsızdır: hem derleme hem de test yapan bir komut her iki URL'yi de yazar; oysa günlükler bunu yapamaz — çalıştırma başına yalnızca bir URL yazdırırlar.
+`testRunURL` ve `buildRunURL` bağımsızdır: hem derleme hem de test yapan bir komut her ikisini de yazar; oysa günlükler bunu yapamaz — çalıştırma başına yalnızca bir URL yazdırırlar.
 
 > [!NOTE]
 > **Raporun ne zaman yazıldığı**
 >
-> Rapor yalnızca sunucuya yüklenen çalıştırmalar için yazılır; bu işlem kimlik doğrulama gerektirir ve CI ortamlarında otomatik olarak gerçekleşir. Yol, her çalıştırmanın başında temizlenir; böylece rapor üretmeyen bir çalıştırma, önceki bir çalıştırmadan kalan eski bir rapor yerine hiçbir şey bırakmaz.
+> Rapor yalnızca sunucuya yüklenen çalıştırmalar için yazılır; bu işlem kimlik doğrulama gerektirir ve CI üzerinde otomatik olarak gerçekleşir. Yol, her çalıştırmanın başında temizlenir; bu nedenle rapor üretmeyen bir çalıştırma, önceki bir çalıştırmadan kalan eski bir rapor yerine hiçbir şey bırakmaz.
 
 GitLab CI'da yaygın bir kullanım, bir URL'yi sonraki işlere bir [`dotenv` raporu](https://docs.gitlab.com/ci/yaml/artifacts_reports/#artifactsreportsdotenv) aracılığıyla açmaktır:
 

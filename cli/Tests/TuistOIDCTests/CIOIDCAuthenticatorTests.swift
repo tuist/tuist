@@ -1,11 +1,13 @@
 import Foundation
 import Mockable
+import TestCoverageAttribution
 import Testing
 import TuistEnvironment
 import TuistEnvironmentTesting
 
 @testable import TuistOIDC
 
+@Suite(.coverageAttribution)
 struct CIOIDCAuthenticatorTests {
     private let oidcTokenFetcher: MockOIDCTokenFetching
     private let subject: CIOIDCAuthenticator
@@ -275,6 +277,10 @@ struct CIOIDCAuthenticatorTests {
             (["AMP_ORB": "1"], true),
             (["AMP_ORB": "0"], false),
             (["TUIST_OIDC_TOKEN": "identity"], true),
+            (["DEVIN_OUTPOST_SESSION_ID": "devin-abc", "DEVIN_REMOTE_STATE_DIR": "/root/.devin/session"], true),
+            (["DEVIN_OUTPOST_SESSION_ID": "devin-abc", "DEVIN_DIR": "/opt/.devin"], true),
+            (["DEVIN_OUTPOST_SESSION_ID": "devin-abc"], false),
+            (["DEVIN_REMOTE_STATE_DIR": "/root/.devin/session"], false),
         ] as [([String: String], Bool)]
     )
     func hasWorkloadIdentity_matches_the_environments_fetchOIDCToken_can_mint_in(
@@ -303,5 +309,28 @@ struct CIOIDCAuthenticatorTests {
 
         // Then
         #expect(token == "amp-orb-token")
+    }
+
+    @Test(.withMockedEnvironment())
+    func fetchOIDCToken_exchanges_a_devin_outpost_sessions_token_for_the_tuist_audience() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.variables = [
+            "DEVIN_OUTPOST_SESSION_ID": "devin-abc",
+            "DEVIN_REMOTE_STATE_DIR": "/root/.devin/worker/sessions/devin-abc",
+        ]
+        given(oidcTokenFetcher)
+            .fetchDevinSessionToken(
+                stateDirectory: .value("/root/.devin/worker/sessions/devin-abc"),
+                exchangeURL: .value("https://app.devin.ai/api/oidc/token"),
+                audience: .value("tuist")
+            )
+            .willReturn("devin-token-for-tuist")
+
+        // When
+        let token = try await subject.fetchOIDCToken()
+
+        // Then
+        #expect(token == "devin-token-for-tuist")
     }
 }

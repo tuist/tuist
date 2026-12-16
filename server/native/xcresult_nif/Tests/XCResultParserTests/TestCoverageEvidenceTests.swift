@@ -20,12 +20,11 @@ struct TestCoverageEvidenceTests {
     )
     private let manifest = XcodeCoverageManifest(rootDirectories: ["/tmp/app", "/private/tmp/app/"], partial: false, files: [])
 
-    @Test func keepsTheFilesOfTheRepositoryUnderOneSpelling() {
+    @Test func keepsTheFilesOfTheRepositoryUnderOneSpellingAndDropsTargetScopes() {
         #expect(evidence.inRepository(manifest: manifest) == TestCoverageEvidence(
             paths: ["Sources/Math.swift", "Tests/MathTests.swift"],
             scopes: [
                 .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0, 1]),
-                .init(kind: .target, module: "AppTests", suite: "", name: "", files: [0, 1]),
             ],
             overlappedTests: [.init(module: "AppTests", suite: "SwiftTests", name: "overlaps()")]
         ))
@@ -83,5 +82,20 @@ struct TestCoverageEvidenceTests {
         let evidence = try JSONDecoder().decode(TestCoverageEvidence.self, from: Data(json.utf8))
 
         #expect(evidence == TestCoverageEvidence(paths: ["Sources/Math.swift"], scopes: [], status: .collected))
+    }
+
+    @Test func readsABundleWithTheTargetScopesOlderClientsWroteAndKeepsItsOtherScopes() throws {
+        let json = #"""
+        {"paths": ["/tmp/app/Sources/Math.swift", "/tmp/app/Sources/Boot.swift"], "scopes": [
+          {"kind": "target", "module": "AppTests", "suite": "", "name": "", "files": [0, 1]},
+          {"kind": "test", "module": "AppTests", "suite": "MathTests", "name": "testAdd()", "files": [0]}
+        ]}
+        """#
+        let evidence = try JSONDecoder().decode(TestCoverageEvidence.self, from: Data(json.utf8))
+
+        #expect(evidence.inRepository(manifest: manifest) == TestCoverageEvidence(
+            paths: ["Sources/Math.swift", "Sources/Boot.swift"],
+            scopes: [.init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0])]
+        ))
     }
 }

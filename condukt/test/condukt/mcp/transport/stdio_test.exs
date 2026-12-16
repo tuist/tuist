@@ -44,6 +44,33 @@ defmodule Condukt.MCP.Transport.StdioTest do
     Client.stop(client)
   end
 
+  test "discovers stateless tools directly in auto or pinned mode, and falls back to legacy on rejection", %{
+    elixir: elixir
+  } do
+    for {mode, protocol, expected_version} <- [
+          {"stateless", :auto, "2026-07-28"},
+          {"pinned", "2026-07-28", "2026-07-28"},
+          {"legacy", :auto, "2025-03-26"},
+          {"pinned-legacy", "2025-03-26", "2025-03-26"}
+        ] do
+      server = %{
+        server_for(elixir)
+        | protocol: protocol,
+          transport: {:stdio, command: elixir, args: [@echo_script, mode]}
+      }
+
+      assert {:ok, client} = Client.start_link(server)
+      assert {:ok, "echo: asymmetric-37"} = Client.call_tool(client, "echo", %{"value" => "asymmetric-37"})
+      assert Client.server_info(client)["protocolVersion"] == expected_version
+      Client.stop(client)
+    end
+  end
+
+  test "does not restart an executable that exits during negotiation", %{elixir: elixir} do
+    server = %{server_for(elixir) | transport: {:stdio, command: elixir, args: [@echo_script, "exit"]}}
+    assert {:error, {:stdio_closed_during_negotiation, :try_explicit_protocol_pin}} = Client.start_link(server)
+  end
+
   test "fails fast when the executable does not exist" do
     server = %Server{
       name: "missing",

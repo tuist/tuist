@@ -15,6 +15,7 @@ import TuistLoader
 import TuistLogging
 import TuistPlugin
 import TuistProcess
+import TuistRootDirectoryLocator
 import TuistServer
 import TuistSupport
 import TuistXcodeBuildProducts
@@ -86,6 +87,15 @@ import XcodeGraph
         /// Link debug information while the producer's objects and CAS are still available. XCFramework slices
         /// carry the resulting dSYMs alongside source identities used to relocate breakpoints in the consumer.
         private static let debugInformationFormat = XcodeBuildArgument.xcarg("DEBUG_INFORMATION_FORMAT", "dwarf-with-dsym")
+        /// A configuration may turn debug symbols off, commonly for dependencies. A static archive has no dSYM, so it
+        /// would carry nothing to record and admission would skip it; the cached product keeps them regardless.
+        private static let debugSymbols = XcodeBuildArgument.xcarg("GCC_GENERATE_DEBUGGING_SYMBOLS", "YES")
+        /// Device and Catalyst slices are built with ACTION=build but can be embedded in an archive without
+        /// relinking. Clear only the toolchain runpaths added by PackageInfoMapper.
+        private static let omitToolchainRunpaths = XcodeBuildArgument.xcarg(
+            "\(SwiftBackDeploymentLibrariesProvider.runpathsSettingPrefix)_build",
+            ""
+        )
 
         private let configLoader: ConfigLoading
         private let manifestLoader: ManifestLoading
@@ -105,6 +115,7 @@ import XcodeGraph
         private let buildOutputReclaimer: CacheWarmBuildOutputReclaimer
         private let commandRunner: CommandRunning
         private let coverageBuildSourcesService: CoverageBuildSourcesService
+        private let rootDirectoryLocator: RootDirectoryLocating
 
         public init() {
             let contentHasher = ContentHasher()
@@ -140,7 +151,8 @@ import XcodeGraph
             scratchDirectoryPreparer: CacheWarmScratchDirectoryPreparing = CacheWarmScratchDirectoryPreparer(),
             foreignBuildOutputValidator: CacheWarmForeignBuildOutputValidating = CacheWarmForeignBuildOutputValidator(),
             commandRunner: CommandRunning = CommandRunner(),
-            coverageBuildSourcesService: CoverageBuildSourcesService = CoverageBuildSourcesService()
+            coverageBuildSourcesService: CoverageBuildSourcesService = CoverageBuildSourcesService(),
+            rootDirectoryLocator: RootDirectoryLocating = RootDirectoryLocator()
         ) {
             self.configLoader = configLoader
             manifestLoader = ManifestLoader.current
@@ -159,6 +171,7 @@ import XcodeGraph
             self.foreignBuildOutputValidator = foreignBuildOutputValidator
             self.commandRunner = commandRunner
             self.coverageBuildSourcesService = coverageBuildSourcesService
+            self.rootDirectoryLocator = rootDirectoryLocator
             buildOutputReclaimer = CacheWarmBuildOutputReclaimer(fileSystem: fileSystem)
         }
 
@@ -275,6 +288,7 @@ import XcodeGraph
             let plan = try await CacheWarmPlan.make(
                 targets: cacheableTargets,
                 fingerprints: hashedGraph.fingerprints,
+                architectures: hashedGraph.architectures,
                 sdkSelection: destination.sdkSelection,
                 generateOnly: generateOnly,
                 useSDKs: !Environment.current.isLegacyModuleCacheEnabled,
@@ -315,6 +329,7 @@ import XcodeGraph
                     configuration: configuration,
                     hashesByTargetToBeCached: batch.targets,
                     fingerprints: batch.fingerprints,
+                    architectures: hashedGraph.architectures,
                     cacheStorage: noUpload ? try await cacheStorageFactory.cacheLocalStorage() : cacheStorage,
                     noUpload: noUpload,
                     isReleaseConfiguration: isReleaseConfiguration,
@@ -351,6 +366,53 @@ import XcodeGraph
             let roots = UploadResultBundleService.rootSpellings(of: root, coveredFilePaths: [])
                 .filter { $0 != InstrumentedBinaryCacheWarm.sourceRootPlaceholder }
             return InstrumentedBinaryCacheWarm.buildSettings(sourceRoots: InstrumentedBinaryCacheWarm.sourceRoots(roots))
+        }
+
+        /// The alias cached binaries record for the repository root in their debug information. Xcode 27's
+        /// compilation-cache prefix mapping (`XcodeCachePrefixMappingWorkspaceMapper`) records the same one, so both
+        /// builds read the same in every checkout, and the consumer's debugger maps it to its own root.
+        static let debugPrefixMapAlias = "/^root"
+
+        /// The root spellings to record as `/^root`, or none when the compilation cache already prefix-maps the
+        /// root: its scanner rewrites every input path, and an absolute flag would put the checkout back in the key.
+        private func debugPrefixMapRoots(graph: Graph) async throws -> [String] {
+            guard !graph.projects.values.contains(where: {
+                $0.settings.base["TUIST_PREFIX_MAPPING_ROOT_DIR"] != nil
+            }) else { return [] }
+            let root = try await rootDirectoryLocator.locate(from: graph.workspace.path)
+                ?? graph.workspace.xcWorkspacePath.parentDirectory
+            return InstrumentedBinaryCacheWarm.sourceRoots([root.pathString])
+        }
+
+        /// Debug-information-only prefix maps (`-debug-prefix-map`, `-fdebug-prefix-map`), which leave coverage
+        /// mappings and code untouched. Command-line settings replace each other, so a coverage warm's flag settings
+        /// gain a reference instead of being overridden.
+        ///
+        /// Static archives' objects would otherwise reference the warm's temporary `.pcm` files for Clang types
+        /// (`-gmodules`, and Swift's breadcrumbs for imported Clang modules), which no consumer has: their types are
+        /// embedded instead, as for any redistributed static archive.
+        static func debugPrefixMapSettings(roots: [String], merging settings: [String]) -> [String] {
+            guard !roots.isEmpty else { return settings }
+            let swiftFlags = ["-no-clang-module-breadcrumbs"] + roots.map {
+                "-debug-prefix-map \(SettingValue.quoted("\($0)=\(debugPrefixMapAlias)"))"
+            }
+            let cFlags = roots.map { SettingValue.quoted("-fdebug-prefix-map=\($0)=\(debugPrefixMapAlias)") }
+            var settings = settings + [
+                "CLANG_ENABLE_MODULE_DEBUGGING=NO",
+                "TUIST_BINARY_CACHE_DEBUG_PREFIX_MAP_SWIFT_FLAGS=\(swiftFlags.joined(separator: " "))",
+                "TUIST_BINARY_CACHE_DEBUG_PREFIX_MAP_CFLAGS=\(cFlags.joined(separator: " "))",
+            ]
+            for (setting, flags) in [
+                ("OTHER_SWIFT_FLAGS", "SWIFT_FLAGS"), ("OTHER_CFLAGS", "CFLAGS"), ("OTHER_CPLUSPLUSFLAGS", "CFLAGS"),
+            ] {
+                let reference = " $(TUIST_BINARY_CACHE_DEBUG_PREFIX_MAP_\(flags))"
+                if let index = settings.firstIndex(where: { $0.hasPrefix("\(setting)=") }) {
+                    settings[index] += reference
+                } else {
+                    settings.append("\(setting)=$(inherited)\(reference)")
+                }
+            }
+            return settings
         }
 
         private func republishIfNeeded(
@@ -390,6 +452,7 @@ import XcodeGraph
             configuration: String,
             hashesByTargetToBeCached: [(GraphTarget, String)],
             fingerprints: [String: [String: String]],
+            architectures: [String: [String: [String]]],
             cacheStorage: CacheStoring,
             noUpload _: Bool,
             isReleaseConfiguration: Bool,
@@ -408,6 +471,7 @@ import XcodeGraph
                             configuration: configuration,
                             hashesByTargetToBeCached: hashesByTargetToBeCached,
                             fingerprints: fingerprints,
+                            architectures: architectures,
                             cacheStorage: cacheStorage,
                             isReleaseConfiguration: isReleaseConfiguration,
                             instrumentationSettings: instrumentationSettings,
@@ -427,6 +491,7 @@ import XcodeGraph
                         configuration: configuration,
                         hashesByTargetToBeCached: hashesByTargetToBeCached,
                         fingerprints: fingerprints,
+                        architectures: architectures,
                         cacheStorage: cacheStorage,
                         isReleaseConfiguration: isReleaseConfiguration,
                         instrumentationSettings: instrumentationSettings,
@@ -466,6 +531,7 @@ import XcodeGraph
             configuration: String,
             hashesByTargetToBeCached: [(GraphTarget, String)],
             fingerprints: [String: [String: String]],
+            architectures: [String: [String: [String]]],
             cacheStorage: CacheStoring,
             isReleaseConfiguration: Bool,
             instrumentationSettings: [String],
@@ -490,6 +556,13 @@ import XcodeGraph
                 .filter { $0.name.contains("Macros-Cache") }
                 .filter { !($0.buildAction?.targets ?? []).isEmpty }
                 .map { (scheme: $0, cacheOutputType: CacheOutputType.xcframework) }
+
+            let debugPrefixMapRoots = try await debugPrefixMapRoots(graph: graph)
+            let instrumentationSettings = Self.debugPrefixMapSettings(
+                roots: debugPrefixMapRoots,
+                merging: instrumentationSettings
+            )
+            let debugPrefixMappings = debugPrefixMapRoots.map { [Self.debugPrefixMapAlias: $0] }
 
             var artifactsToStore: [CacheGraphTargetBuiltArtifact] = []
             let derivedDataPath = scratchDirectory.appending(component: "derived-data")
@@ -584,7 +657,8 @@ import XcodeGraph
                 cacheableTargets: hashesByTargetToBeCached,
                 binaryArtifactDirectories: binaryArtifactDirectories,
                 scratchDirectory: scratchDirectory,
-                debuggingMetadata: debuggingMetadata
+                debuggingMetadata: debuggingMetadata,
+                debugPrefixMappings: debugPrefixMappings
             ))
 
             artifactsToStore.append(contentsOf: try await collectForeignBuildArtifacts(
@@ -599,6 +673,7 @@ import XcodeGraph
                 successfullyStoredTargets = try await store(
                     artifactsToStore,
                     fingerprints: fingerprints,
+                    architectures: architectures,
                     cacheStorage: cacheStorage,
                     scratchDirectory: scratchDirectory,
                     requiresSDKSlices: variant != nil
@@ -765,10 +840,6 @@ import XcodeGraph
                 arguments: arguments
             )
 
-            // NOTE: This logic doesn't account for multi-platform bundle targets.
-            // If there's a bundle target for multiple platforms the bundle that we'll end persisting is the one for the last
-            // platform
-            // that we build.
             let bundleProductsDirectory = derivedDataPath
                 .appending(
                     try RelativePath(
@@ -779,6 +850,15 @@ import XcodeGraph
             for bundle in cacheableTargets.filter({ $0.0.target.product == .bundle }) {
                 let bundlePath = bundleProductsDirectory.appending(component: bundle.0.target.productNameWithExtension)
                 guard try await fileSystem.exists(bundlePath) else { continue }
+                // A bundle that builds for several platforms is built by each platform's scheme, and stored once per
+                // platform so one platform's build doesn't replace another's.
+                let hash: String
+                if let platformHashes = bundle.0.target.cachedBundlePlatformHashes(targetHash: bundle.1) {
+                    guard let platformHash = platformHashes[platform] else { continue }
+                    hash = platformHash
+                } else {
+                    hash = bundle.1
+                }
                 // Bundles are built for the simulator SDK, so their Info.plist carries
                 // CFBundleSupportedPlatforms = [iPhoneSimulator]. Left in place, a device archive that
                 // embeds the cached bundle is rejected by App Store Connect with error 90542. Removing
@@ -787,7 +867,7 @@ import XcodeGraph
                 bundlesToStore.append(CacheGraphTargetBuiltArtifact(
                     type: .bundle,
                     graphTarget: bundle.0,
-                    hash: bundle.1,
+                    hash: hash,
                     path: bundlePath,
                     metadata: .init()
                 ))
@@ -800,7 +880,8 @@ import XcodeGraph
             cacheableTargets: [(GraphTarget, String)],
             binaryArtifactDirectories: [Platform: Set<AbsolutePath>],
             scratchDirectory: AbsolutePath,
-            debuggingMetadata: [GraphTarget: CachedModuleDebuggingMetadata]
+            debuggingMetadata: [GraphTarget: CachedModuleDebuggingMetadata],
+            debugPrefixMappings: [[String: String]]
         ) async throws -> [CacheGraphTargetBuiltArtifact] {
             let cacheableTargets = cacheableTargets.filter {
                 $0.0.target.isXCFrameworkCacheableProduct && !$0.0.target.isAggregate
@@ -868,7 +949,8 @@ import XcodeGraph
                 if let metadata = debuggingMetadata[cacheableTarget.0],
                    try await !writeDebuggingMetadata(
                        metadata, target: cacheableTarget.0, artifact: xcframeworkPath,
-                       productsDirectories: Set(platformBinaryArtifacts)
+                       productsDirectories: Set(platformBinaryArtifacts),
+                       debugPrefixMappings: debugPrefixMappings
                    )
                 { return nil }
 
@@ -923,7 +1005,8 @@ import XcodeGraph
             _ metadata: CachedModuleDebuggingMetadata,
             target: GraphTarget,
             artifact: AbsolutePath,
-            productsDirectories: Set<AbsolutePath>
+            productsDirectories: Set<AbsolutePath>,
+            debugPrefixMappings: [[String: String]] = []
         ) async throws -> Bool {
             try Task.checkCancellation()
             let current = try await CachedModuleDebuggingMetadata.capture(
@@ -946,7 +1029,7 @@ import XcodeGraph
                 guard !info.libraries.isEmpty else {
                     throw DebuggingMetadataError.unavailableSymbols("The XCFramework contains no library slices")
                 }
-                var prefixMappings: [[String: String]] = []
+                var prefixMappings = debugPrefixMappings
                 for directory in productsDirectories.sorted() {
                     let prefixMap = directory.appending(
                         components: "tuist-prefix-maps", "\(target.project.xcodeProjPath.basenameWithoutExt).build",
@@ -1111,6 +1194,7 @@ import XcodeGraph
                         .destination("generic/platform=\(platform.caseValue) Simulator"),
                         .xcarg("SKIP_INSTALL", "NO"),
                         Self.debugInformationFormat,
+                        Self.debugSymbols,
                         .xcarg("STRIP_INSTALLED_PRODUCT", "YES"),
                         .xcarg("SWIFT_SERIALIZE_DEBUGGING_OPTIONS", "NO"),
                         .xcarg("ONLY_ACTIVE_ARCH", "NO"),
@@ -1165,6 +1249,7 @@ import XcodeGraph
             var deviceArguments: [XcodeBuildArgument] = [
                 .xcarg("SKIP_INSTALL", "NO"),
                 Self.debugInformationFormat,
+                Self.debugSymbols,
                 .xcarg("STRIP_INSTALLED_PRODUCT", "YES"),
                 .xcarg("SWIFT_SERIALIZE_DEBUGGING_OPTIONS", "NO"),
                 .xcarg("ONLY_ACTIVE_ARCH", "NO"),
@@ -1182,6 +1267,11 @@ import XcodeGraph
                 .xcarg("GCC_INSTRUMENT_PROGRAM_FLOW_ARCS", "NO"),
                 .xcarg("CLANG_ENABLE_CODE_COVERAGE", "NO"),
             ] : [])
+            // A toolchain path on the build machine never resolves on a device, so only Mac slices, which local
+            // tests may load, keep it outside Release.
+            if isReleaseConfiguration || platform != .macOS {
+                deviceArguments.append(Self.omitToolchainRunpaths)
+            }
             if platform == .macOS {
                 deviceArguments.append(contentsOf: [
                     .xcarg("ONLY_ACTIVE_ARCH", "NO"),
@@ -1250,6 +1340,7 @@ import XcodeGraph
                     .destination("generic/platform=macOS,variant=Mac Catalyst"),
                     .xcarg("SKIP_INSTALL", "NO"),
                     Self.debugInformationFormat,
+                    Self.debugSymbols,
                     .xcarg("STRIP_INSTALLED_PRODUCT", "YES"),
                     .xcarg("SWIFT_SERIALIZE_DEBUGGING_OPTIONS", "NO"),
                     .xcarg("ONLY_ACTIVE_ARCH", "NO"),
@@ -1264,6 +1355,7 @@ import XcodeGraph
                 ] + (isReleaseConfiguration ? [
                     .xcarg("GCC_INSTRUMENT_PROGRAM_FLOW_ARCS", "NO"),
                     .xcarg("CLANG_ENABLE_CODE_COVERAGE", "NO"),
+                    Self.omitToolchainRunpaths,
                 ] : []),
                 passthroughArguments: instrumentationSettings
             )
@@ -1361,6 +1453,7 @@ import XcodeGraph
         private func store(
             _ artifacts: [CacheGraphTargetBuiltArtifact],
             fingerprints: [String: [String: String]],
+            architectures: [String: [String: [String]]],
             cacheStorage: CacheStoring,
             scratchDirectory: AbsolutePath,
             requiresSDKSlices: Bool
@@ -1374,7 +1467,9 @@ import XcodeGraph
                             hash: next.hash,
                             metadata: .init(
                                 binaryCacheFingerprints: fingerprints[next.hash] ?? [:],
-                                requiresSDKSlices: requiresSDKSlices
+                                requiresSDKSlices: requiresSDKSlices,
+                                binaryCacheArchitectures: (architectures[next.hash] ?? [:])
+                                    .filter { fingerprints[next.hash]?[$0.key] != nil }
                             )
                         )] = [next.path]
                     }.concurrentMap { storableTarget, paths in
@@ -1459,19 +1554,33 @@ import XcodeGraph
                 }
             }
 
-            let requestedItems = Set(selectedHashesByCacheableTarget.map { CacheStorableItem(
-                name: $0.key.target.name,
-                hash: $0.value.hash,
-                metadata: .init(
-                    binaryCacheFingerprints: sdkSelection.fingerprints($0.value.binaryCacheFingerprints),
-                    requiresSDKSlices: sdkSelection != .all && !$0.value.binaryCacheFingerprints.isEmpty
-                )
-            ) })
-            let cacheItems = try await cacheStorage.fetch(requestedItems, cacheCategory: .binaries)
+            let requestedItems = Set(selectedHashesByCacheableTarget.flatMap { target, hash -> [CacheStorableItem] in
+                if let platformHashes = target.target.cachedBundlePlatformHashes(targetHash: hash.hash) {
+                    return platformHashes.values.map { CacheStorableItem(name: target.target.name, hash: $0) }
+                }
+                return [CacheStorableItem(
+                    name: target.target.name,
+                    hash: hash.hash,
+                    metadata: .init(
+                        binaryCacheFingerprints: sdkSelection.fingerprints(hash.binaryCacheFingerprints),
+                        requiresSDKSlices: sdkSelection != .all && !hash.binaryCacheFingerprints.isEmpty,
+                        binaryCacheArchitectures: hash.binaryCacheArchitectures
+                    )
+                )]
+            })
+            // Only what to build is decided here, so remote hits are not downloaded.
+            let cacheItems = try await cacheStorage.lookup(requestedItems, cacheCategory: .binaries, preserving: [])
 
             await RunMetadataStorage.current.update(
                 binaryCacheItems: selectedHashesByCacheableTarget.reduce(into: [:]) { result, element in
-                    let cacheItem = cacheItems.keys.first(where: { $0.hash == element.value.hash }) ?? CacheItem(
+                    var hit = cacheItems.keys.first(where: { $0.hash == element.value.hash })
+                    if let platformHashes = element.key.target.cachedBundlePlatformHashes(targetHash: element.value.hash) {
+                        let hits = cacheItems.keys.filter { Set(platformHashes.values).contains($0.hash) }
+                        hit = hits.count == platformHashes.count ? hits.first.map {
+                            CacheItem(name: $0.name, hash: element.value.hash, source: $0.source, cacheCategory: .binaries)
+                        } : nil
+                    }
+                    let cacheItem = hit ?? CacheItem(
                         name: element.key.target.name,
                         hash: element.value.hash,
                         source: .miss,
@@ -1488,7 +1597,7 @@ import XcodeGraph
             )
 
             let localPaths = Dictionary(
-                cacheItems.filter { $0.key.source == .local }.map { ($0.key.hash, $0.value) },
+                cacheItems.compactMap { item, path in item.source == .local ? path.map { (item.hash, $0) } : nil },
                 uniquingKeysWith: { first, _ in first }
             )
             let localHits = Dictionary(
@@ -1501,12 +1610,18 @@ import XcodeGraph
             )
 
             return CacheableTargets(
-                targetsToBuild: cacheableTargets.compactMap {
-                    existingTargetHashes.contains($0.hash) ? nil : ($0.target, $0.hash)
+                targetsToBuild: cacheableTargets.compactMap { cacheable in
+                    let storedHashes = cacheable.target.target.cachedBundlePlatformHashes(targetHash: cacheable.hash)
+                        .map { Array($0.values) } ?? [cacheable.hash]
+                    return storedHashes.allSatisfy(existingTargetHashes.contains) ? nil : (cacheable.target, cacheable.hash)
                 },
                 hashes: reusableHashes,
                 fingerprints: Dictionary(
                     selectedHashesByCacheableTarget.values.map { ($0.hash, $0.binaryCacheFingerprints) },
+                    uniquingKeysWith: { first, _ in first }
+                ),
+                architectures: Dictionary(
+                    selectedHashesByCacheableTarget.values.map { ($0.hash, $0.binaryCacheArchitectures) },
                     uniquingKeysWith: { first, _ in first }
                 ),
                 localHits: localHits
@@ -1528,6 +1643,9 @@ import XcodeGraph
 
         let fingerprints: [String: [String: String]]
 
+        /// Per hash, the architectures of each SDK whose consumers build fewer than the SDK's standard set.
+        let architectures: [String: [String: [String]]]
+
         /// Targets the local cache served, with the path it returned for each.
         let localHits: [CacheStorableItem: AbsolutePath]
 
@@ -1535,9 +1653,11 @@ import XcodeGraph
             targetsToBuild: [(GraphTarget, String)],
             hashes: [GraphTarget: TargetContentHash],
             fingerprints: [String: [String: String]] = [:],
+            architectures: [String: [String: [String]]] = [:],
             localHits: [CacheStorableItem: AbsolutePath] = [:]
         ) {
             self.fingerprints = fingerprints
+            self.architectures = architectures
             self.localHits = localHits
             self.targetsToBuild = targetsToBuild
             targetHashes = Dictionary(

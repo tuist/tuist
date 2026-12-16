@@ -1,13 +1,13 @@
 ---
 {
-  "title": "Xcodeプレビュー",
+  "title": "Xcode プレビュー",
   "titleTemplate": ":title · Previews · Tuist",
-  "description": "既存のXcodeプロジェクトおよびTuistで生成されたプロジェクトからアプリケーションのプレビューを共有します。"
+  "description": "既存の Xcode プロジェクトや Tuist で生成したプロジェクトからアプリのプレビューを共有します。"
 }
 ---
 # Xcode プレビュー
 
-アプリケーションをビルドし、`tuist share` を使用して Tuist プロジェクトに公開します。まずは <.localized_link href="/guides/get-started/existing-xcode-project">既存の Xcode プロジェクト</.localized_link> または <.localized_link href="/guides/get-started/generated-xcode-project">生成されたプロジェクト</.localized_link> のガイドに従ってプロジェクトを接続してください。
+アプリケーションをビルドし、`tuist share` を使用して Tuist プロジェクトに公開します。まず、<.localized_link href="/guides/get-started/existing-xcode-project">既存の Xcode プロジェクト</.localized_link> または <.localized_link href="/guides/get-started/generated-xcode-project">生成されたプロジェクト</.localized_link> のガイドに従ってプロジェクトを接続してください。
 
 ## ビルドと共有
 
@@ -28,11 +28,11 @@ tuist xcodebuild build -scheme App -project App.xcodeproj \
 tuist share App --configuration Debug --platforms iOS
 ```
 
-スキーム、プロジェクト、ワークスペースの名前を自分のものに置き換えてください。Release ビルドを共有するには、ビルド時に `-configuration Release` を使用し、共有時に `--configuration Release` を使用します。
+スキーム、プロジェクト、ワークスペースの名前を各自のものに置き換えてください。Release ビルドを共有するには、ビルド時に `-configuration Release` を使用し、共有時に `--configuration Release` を使用します。
 
-## 実機
+## 実機デバイス
 
-受信者のデバイスにインストールできるプロビジョニングプロファイルで、デバイス向けビルドに署名する責任はあなたにあります。シミュレータ SDK ではなく、デバイス宛先を指定してビルドしてください：
+受信者のデバイスにインストールできるプロビジョニングプロファイルでデバイス用ビルドに署名する責任はあなたにあります。シミュレータ SDK ではなく、デバイス宛先を指定してビルドしてください：
 
 ```bash
 tuist xcodebuild build -scheme App -project App.xcodeproj \
@@ -40,13 +40,13 @@ tuist xcodebuild build -scheme App -project App.xcodeproj \
 tuist share App --configuration Debug --platforms iOS
 ```
 
-すでにエクスポート済みの IPA も共有できます：
+すでにエクスポート済みの IPA を共有することもできます：
 
 ```bash
 tuist share App.ipa
 ```
 
-受信者はモバイルデバイスで IPA プレビューリンクを開き、アプリケーションをインストールできます。認証とプロジェクトのプレビュー表示設定は引き続き適用されます。
+受信者はモバイルデバイスで IPA プレビューリンクを開いてアプリケーションをインストールできます。認証とプロジェクトのプレビュー表示設定は引き続き適用されます。
 
 ## CI とビルド番号
 
@@ -56,8 +56,8 @@ tuist share App.ipa
 tuist share App --track beta --release-notes "Fix sign-in"
 ```
 
-公開済みビルドの実行、アクセス、トラック、README バッジについては <.localized_link href="/guides/features/previews#run-a-preview">プレビューを実行</.localized_link> を参照してください。
+公開されたビルドの実行、アクセス、トラック、および README バッジについては、<.localized_link href="/guides/features/previews#run-a-preview">プレビューを実行する</.localized_link> を参照してください。
 
 <!-- @snippet: ./_tuist-share -->
 
-受信者は、ビルドシステムの統合とは独立して <.localized_link href="/guides/features/previews/run/macos">Tuist macOS アプリ</.localized_link> または <.localized_link href="/guides/features/previews/run/ios">iPhone アプリ</.localized_link> を使用できます。iPhone ガイドでは、Tuist SDK を使用した <.localized_link href="/guides/features/previews/run/ios#in-app-update-notifications">アプリ内更新通知</.localized_link> についても説明しています。
+受信者は、ビルドシステム統合とは独立して、<.localized_link href="/guides/features/previews/run/macos">Tuist macOS アプリ</.localized_link> または <.localized_link href="/guides/features/previews/run/ios">iPhone アプリ</.localized_link> を使用できます。iPhone ガイドでは、Tuist SDK を使用した <.localized_link href="/guides/features/previews/run/ios#in-app-update-notifications">アプリ内更新通知</.localized_link> についても説明しています。

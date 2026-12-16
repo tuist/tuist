@@ -10,13 +10,10 @@ enum ConfigManifestMapperError: FatalError, Equatable {
     /// Thrown when the server URL is invalid.
     case invalidServerURL(String)
 
-    /// Thrown when selective testing selects tests by coverage that isn't uploaded.
-    case coverageStrategyRequiresCoverageUpload
-
     /// Error type.
     var type: ErrorType {
         switch self {
-        case .invalidServerURL, .coverageStrategyRequiresCoverageUpload: return .abort
+        case .invalidServerURL: return .abort
         }
     }
 
@@ -25,8 +22,6 @@ enum ConfigManifestMapperError: FatalError, Equatable {
         switch self {
         case let .invalidServerURL(url):
             return "The server URL '\(url)' is not a valid URL"
-        case .coverageStrategyRequiresCoverageUpload:
-            return "The coverage selective testing strategy selects tests by the coverage test runs upload. Set 'coverage: .coverage(upload: true)' in 'testInsights' or remove the strategy."
         }
     }
 }
@@ -49,7 +44,10 @@ extension TuistConfig.Tuist {
             upload: manifest.xcodeCache.upload,
             storeSizeLimit: manifest.xcodeCache.storeSizeLimit?.bytes
         )
-        let testInsights = try TuistConfig.Tuist.TestInsights.from(manifest: manifest.testInsights)
+        let testInsights = try TuistConfig.Tuist.TestInsights.from(
+            manifest: manifest.testInsights,
+            rootDirectory: rootDirectory
+        )
         let urlString = manifest.url
 
         guard let url = URL(string: urlString.dropSuffix("/")) else {
@@ -120,14 +118,44 @@ extension TuistConfig.Tuist {
 }
 
 extension TuistConfig.Tuist.TestInsights {
-    static func from(manifest: ProjectDescription.Config.TestInsights) throws -> Self {
-        let strategy: SelectiveTesting.Strategy? = manifest.selectiveTesting?.strategy == .coverage() ? .coverage : nil
-        if strategy == .coverage, !manifest.coverage.upload {
-            throw ConfigManifestMapperError.coverageStrategyRequiresCoverageUpload
+    static func from(manifest: ProjectDescription.Config.TestInsights, rootDirectory: AbsolutePath) throws -> Self {
+        // `coverage` is the only strategy there is. It doesn't need this project's runs to upload coverage: they
+        // select from the evidence other runs uploaded.
+        let manifestStrategy = manifest.selectiveTesting?.strategy
+        let strategy: SelectiveTesting.Strategy? = manifestStrategy == nil ? nil : .coverage
+        let trackedFiles = (manifestStrategy?.trackedFiles ?? []).compactMap { pattern -> String? in
+            let pattern = pattern.trimmingCharacters(in: .whitespaces)
+            let excluded = pattern.hasPrefix("!")
+            let glob = String(pattern.dropFirst(excluded ? 1 : 0)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !glob.isEmpty else { return nil }
+            return (excluded ? "!" : "") + rootDirectory.pathString + "/" + glob
         }
+        // Coverage paths may reach outside the root with `..`, so they're resolved here; a pattern that
+        // climbs above `/` keeps its `..` and matches nothing.
+        let paths = manifest.coverage.paths.compactMap { pattern -> String? in
+            let pattern = pattern.trimmingCharacters(in: .whitespaces)
+            let excluded = pattern.hasPrefix("!")
+            let glob = String(pattern.dropFirst(excluded ? 1 : 0)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !glob.isEmpty else { return nil }
+            var segments: [Substring] = []
+            for segment in (rootDirectory.pathString + "/" + glob).split(separator: "/") {
+                switch segment {
+                case ".": continue
+                case ".." where !segments.isEmpty && segments.last != "..": segments.removeLast()
+                default: segments.append(segment)
+                }
+            }
+            return (excluded ? "!" : "") + "/" + segments.joined(separator: "/")
+        }
+        // Unset, coverage is scoped to tests for a project with the coverage strategy, even on runs that turn
+        // selection off.
+        let scope: Coverage.Scope = manifest.coverage.scope.map { $0 == .test ? .test : .run }
+            ?? (strategy == .coverage ? .test : .run)
         return Self(
-            coverage: .init(upload: manifest.coverage.upload),
-            selectiveTesting: manifest.selectiveTesting.map { _ in SelectiveTesting(strategy: strategy) }
+            coverage: .init(upload: manifest.coverage.upload, paths: paths, scope: scope),
+            selectiveTesting: manifest.selectiveTesting.map { _ in
+                SelectiveTesting(strategy: strategy, trackedFiles: trackedFiles, local: manifestStrategy?.local ?? false)
+            }
         )
     }
 }

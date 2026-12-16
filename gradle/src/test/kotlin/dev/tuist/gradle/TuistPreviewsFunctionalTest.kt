@@ -196,7 +196,7 @@ class TuistPreviewsFunctionalTest {
     }
 
     private fun runner(vararg args: String) = GradleRunner.create()
-        .withProjectDir(directory).withPluginClasspath().withGradleVersion("8.12.1")
+        .withProjectDir(directory).withPluginClasspath().withTestedGradleVersion("8.12.1")
         .withEnvironment(System.getenv().filterKeys { !it.startsWith("TUIST_") } + ("TUIST_TOKEN" to "fixture-token"))
         .withArguments(*args, "--stacktrace", "--max-workers=2", "--no-watch-fs")
 }

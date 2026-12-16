@@ -102,7 +102,7 @@ defmodule TuistWeb.FlakyTestsLiveTest do
       # Then
       assert has_element?(
                lv,
-               ~s([data-part="last-flaky-run-link"][href="/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run_id}"])
+               ~s([data-part="last-flaky-run-link"][href^="/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run_id}?from="])
              )
     end
 

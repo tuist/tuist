@@ -8,12 +8,17 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Repo
+  alias Tuist.Runners.Bitrise
+  alias Tuist.Runners.Bitrise.Client, as: BitriseClient
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.CacheVolumes.Volume
   alias Tuist.Runners.GitLab
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.GitLab.Client, as: GitLabClient
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.RunnerSession
+  alias Tuist.Runners.WorkflowRuns
   alias Tuist.VCS
 
   @default_branch_ttl to_timeout(minute: 5)
@@ -39,7 +44,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          scope_id: scope,
          repository_id: nil,
          trusted: trusted,
-         writer_branch: buildkite_stored_writer_branch(identity["writer_branch"])
+         writer_branch: stored_writer_branch(identity["writer_branch"]),
+         read_only_reason: buildkite_stored_read_only_reason(identity["read_only_reason"])
        }}
     else
       _ -> {:error, :unavailable}
@@ -54,6 +60,37 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
 
       %GitLab.Job{account_id: ^account_id} = assigned ->
         live_gitlab_identity(assigned)
+
+      _ ->
+        {:error, :unavailable}
+    end
+  end
+
+  # A Bitrise build's identity comes from Bitrise's build API, read with the
+  # connection's API token the first time the build attaches a volume, and is
+  # stored on the build's mapping so its other volumes don't call Bitrise.
+  # Nothing comes from the build's environment.
+  def resolve(%{provider: "bitrise", account_id: account_id} = job) do
+    with %Bitrise.Build{account_id: ^account_id, connection_id: connection_id} = build <-
+           Bitrise.get_build(job.workflow_job_id),
+         %Bitrise.Connection{id: ^connection_id, enabled: true} = connection <- Bitrise.get_connection(account_id) do
+      case build.cache_volume_identity do
+        %{} = stored -> stored_bitrise_identity(stored)
+        nil -> capture_bitrise(build, connection)
+      end
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  # A remote build (`Tuist.Runners.RemoteBuilds`) reads its repository's
+  # GitHub-scoped volumes, the ones CI saves, the way a pull request does: it
+  # builds an uploaded working tree nobody reviewed, so it never saves. Any
+  # other API job runs a caller's script and gets no volumes.
+  def resolve(%{provider: "api", account_id: account_id} = job) do
+    case RemoteBuilds.get(account_id, job.workflow_job_id) do
+      %RemoteBuild{repository_id: repository_id} when is_integer(repository_id) ->
+        read_only(repository_id, true)
 
       _ ->
         {:error, :unavailable}
@@ -246,8 +283,16 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     end
   end
 
-  # The job's workflow run as GitHub's API reports it, with its full repository.
+  # The job's workflow run as the App's `workflow_run` webhook reported it, else
+  # as GitHub's API reports it, with its full repository.
   def github_run(job) do
+    case WorkflowRuns.get(job.account_id, job.workflow_run_id, job.run_attempt) do
+      %{} = run -> {:ok, run}
+      nil -> api_github_run(job)
+    end
+  end
+
+  defp api_github_run(job) do
     with {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
          {:ok, run} <-
            GitHubClient.get_workflow_run(%{
@@ -339,6 +384,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          repository when is_binary(repository) and repository != "" <- env["BUILDKITE_REPO"] do
       # Use only the server-fetched protected fields, never the plugin's environment.
       repository_hash = :sha256 |> :crypto.hash(repository) |> Base.encode16(case: :lower)
+      writer_branch = buildkite_writer_branch(env, repository)
 
       {:ok,
        %{
@@ -347,7 +393,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          scope_id: pipeline <> ":" <> repository_hash,
          repository_id: nil,
          trusted: buildkite_writer?(env),
-         writer_branch: buildkite_writer_branch(env, repository)
+         writer_branch: writer_branch,
+         read_only_reason: if(is_nil(writer_branch), do: buildkite_read_only_reason(env))
        }}
     else
       _ -> {:error, :unavailable}
@@ -389,8 +436,101 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
 
   defp buildkite_same_repository_build?(_env, _repository), do: false
 
-  defp buildkite_stored_writer_branch(branch) when is_binary(branch) and branch != "", do: branch
-  defp buildkite_stored_writer_branch(_), do: nil
+  # Why a build has no writer branch, as one of a fixed set of codes, so the job
+  # log can say why it won't save. Never the environment's own value.
+  defp buildkite_read_only_reason(env) do
+    cond do
+      env["BUILDKITE_TAG"] not in [nil, ""] -> "tag"
+      env["BUILDKITE_SOURCE"] not in ["webhook", "schedule"] -> buildkite_source_reason(env["BUILDKITE_SOURCE"])
+      env["BUILDKITE_BRANCH"] in [nil, ""] -> "no_branch"
+      true -> "fork_pull_request"
+    end
+  end
+
+  defp buildkite_source_reason("trigger_job"), do: "trigger_job_build"
+  defp buildkite_source_reason("api"), do: "api_build"
+  defp buildkite_source_reason("ui"), do: "ui_build"
+  defp buildkite_source_reason(_source), do: "unknown_build_source"
+
+  @buildkite_read_only_reasons ~w(tag trigger_job_build api_build ui_build unknown_build_source no_branch fork_pull_request)
+
+  defp buildkite_stored_read_only_reason(reason) when reason in @buildkite_read_only_reasons, do: reason
+  defp buildkite_stored_read_only_reason(_), do: nil
+
+  defp stored_writer_branch(branch) when is_binary(branch) and branch != "", do: branch
+  defp stored_writer_branch(_), do: nil
+
+  defp capture_bitrise(build, connection) do
+    with {:ok, remote} <- BitriseClient.get_build(connection, build.app_slug, build.build_slug),
+         {:ok, identity} <- bitrise_identity(build, remote) do
+      Bitrise.store_cache_volume_identity(build, Map.new(identity, fn {key, value} -> {Atom.to_string(key), value} end))
+      {:ok, identity}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
+  The cache-volume identity of a running Bitrise build, from the build as
+  Bitrise's API returns it (`Bitrise.Client.get_build/3`). Scoped by the
+  build's app. Only branch builds have a writer branch: tag and pull request
+  builds read. Bitrise reports no default branch, so no build is `trusted`;
+  a runner profile that saves only from the default branch saves Bitrise
+  builds only for the branches it lists.
+  """
+  def bitrise_identity(%Bitrise.Build{} = build, remote) when is_map(remote) do
+    with true <- remote[:build_slug] == build.build_slug and remote[:app_slug] == build.app_slug,
+         true <- remote[:stack_identifier] == build.stack_identifier,
+         0 <- remote[:status],
+         %DateTime{} <- remote[:started_on_worker_at] do
+      reason = bitrise_read_only_reason(remote)
+
+      {:ok,
+       %{
+         provider: "bitrise",
+         provider_instance: "bitrise.io",
+         scope_id: build.app_slug,
+         repository_id: nil,
+         trusted: false,
+         writer_branch: if(is_nil(reason), do: remote[:branch]),
+         read_only_reason: reason
+       }}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def bitrise_identity(_, _), do: {:error, :unavailable}
+
+  # Anything but an absent tag and pull request reads, so an unexpected value
+  # never grants saving.
+  defp bitrise_read_only_reason(remote) do
+    cond do
+      remote[:tag] not in [nil, ""] -> "tag"
+      remote[:pull_request_id] not in [nil, 0] -> "pull_request"
+      not is_binary(remote[:branch]) or remote[:branch] == "" -> "no_branch"
+      true -> nil
+    end
+  end
+
+  defp stored_bitrise_identity(
+         %{"provider" => "bitrise", "provider_instance" => "bitrise.io", "scope_id" => scope} = identity
+       )
+       when is_binary(scope) and scope != "" do
+    {:ok,
+     %{
+       provider: "bitrise",
+       provider_instance: "bitrise.io",
+       scope_id: scope,
+       repository_id: nil,
+       trusted: false,
+       writer_branch: stored_writer_branch(identity["writer_branch"]),
+       read_only_reason:
+         if(identity["read_only_reason"] in ~w(tag pull_request no_branch), do: identity["read_only_reason"])
+     }}
+  end
+
+  defp stored_bitrise_identity(_identity), do: {:error, :unavailable}
 
   def gitlab_identity(assigned, payload, remote) when is_map(payload) and is_map(remote) do
     project_id = get_in(payload, ["job_info", "project_id"])

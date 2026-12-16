@@ -8,11 +8,16 @@ defmodule Condukt.MCP.Transport do
   # protocol state and delegates wire I/O to the transport process by:
   #
   #   * calling `send_message/2` to push a JSON-RPC envelope outward
+  #   * StreamableHttp.send_message/3 also accepts derived parameter headers;
+  #     stateless request metadata selects its sessionless mode before sending
+  #   * `cancel_request/2`, where supported, closes only that request (HTTP)
+  #     or sends notifications/cancelled (stdio); cancellation never retries
   #
   # The transport delivers inbound traffic to the client by sending the
   # client process the messages:
   #
   #   * `{:mcp_message, decoded_envelope}` for each parsed JSON object
+  #   * `{:mcp_request_error, id, reason}` for a request-local HTTP failure
   #   * `{:mcp_transport_down, reason}` when the underlying connection
   #     terminates
   #

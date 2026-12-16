@@ -25,9 +25,13 @@ Follow this path when you want to keep your `.xcodeproj` or `.xcworkspace` exact
 
 ## Connect the project
 
+For an agent-driven setup, follow <.localized_link href="/guides/get-started#account-and-project">MCP account and project creation</.localized_link> with `build_system: "xcode"`. Set the returned `account/project` as `fullHandle` in the repository's `Tuist.swift`, preserving its existing options and using `project: .xcode()` for an existing Xcode project. Set `url` there when using a different Tuist server. Supply an authorized `TUIST_TOKEN` or supported workload identity for native build authentication; MCP authentication does not sign in the CLI. This path needs macOS and the Tuist CLI, but not browser login when build credentials are available.
+
+For interactive setup instead:
+
 Run `tuist init` at the repository root. Choose **Integrate `<YourApp>`** when Tuist detects your workspace, then authenticate in the browser and pick the account that should own the project. Tuist writes a `Tuist.swift` at the root that pins the project handle so your teammates and CI share the same connection. Commit it.
 
-If you're driving this from a coding agent or a script, run `tuist auth login` first (the browser flow waits for you to press Enter), then use the non-interactive form:
+When choosing CLI provisioning instead of MCP, authenticate the CLI first, then use the non-interactive form:
 
 ```bash
 tuist init --build-system xcode --name <project-handle> --account <account>

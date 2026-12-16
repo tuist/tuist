@@ -4,7 +4,11 @@ import Foundation
 import Synchronization
 import Testing
 @testable import SwifterPMCore
+#if canImport(TestCoverageAttribution)
+    import TestCoverageAttribution
+#endif
 
+@Suite(.coverageAttribution)
 struct ResolveTests {
     @Test(.inTemporaryDirectory, arguments: [false, true], [false, true])
     func forcedRegistryInstallReplacesRetainedVersion(downgrade: Bool, warmCache: Bool) async throws {
@@ -95,7 +99,17 @@ struct ResolveTests {
                 as? [String: Any]
             let dependencies = (state?["object"] as? [String: Any])?["dependencies"] as? [[String: Any]]
             #expect((dependencies?.first?["state"] as? [String: Any])?["version"] as? String == newVersion)
-            let restoredSource = package.appendingPathComponent(".build/registry/downloads/\(scope)/dependency/\(newVersion)")
+            // The restore lays the download out where native SwiftPM put the same version in
+            // the fresh workspace, which a cache miss resolved natively.
+            let nativeStatePath = root.appendingPathComponent("fresh-workspace/workspace-state.json")
+            let nativeState = try JSONSerialization.jsonObject(
+                with: await fileSystem.readFile(at: nativeStatePath.absolutePath)
+            ) as? [String: Any]
+            let nativeSubpath = try #require(
+                ((nativeState?["object"] as? [String: Any])?["dependencies"] as? [[String: Any]])?.first?["subpath"] as? String
+            )
+            #expect(dependencies?.first?["subpath"] as? String == nativeSubpath)
+            let restoredSource = package.appendingPathComponent(".build/registry/downloads/\(nativeSubpath)")
             #expect(try await fileSystem.readTextFile(at: restoredSource.appendingPathComponent("version.txt").absolutePath) == newVersion)
 
             // An empty cache and scratch must follow the same locked-install contract.
@@ -114,6 +128,128 @@ struct ResolveTests {
             #expect(error?.description.contains("out-of-date") == true)
             #expect(try await fileSystem.readFile(at: lockfile.absolutePath) == originalLockfile)
         }
+    }
+
+    /// Native SwiftPM sends `SWIFTPM_SOURCE_CONTROL_TOKEN` to every binary artifact host, so a cold resolution must
+    /// hand it only host-scoped entries in a private netrc file, as SwifterPM's own downloads scope the token.
+    @Test(.inTemporaryDirectory)
+    func coldResolutionScopesTheSourceControlTokenForNativeSwiftPM() async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let dependency = root.appendingPathComponent("Dependency")
+        try await writeLibraryPackageManifest(at: dependency, name: "Dependency")
+        try await initGitDependency(at: dependency, tags: ["1.0.0"])
+        let package = root.appendingPathComponent("App")
+        try await writeAppPackageManifest(at: package, dependencyURL: dependency.absoluteString)
+
+        let bin = root.appendingPathComponent("bin")
+        let log = root.appendingPathComponent("native-environment")
+        try await fileSystem.atomicWrite(
+            #"""
+            #!/bin/sh
+            case " $* " in
+              *" resolve "*)
+                file=''
+                previous=''
+                for argument in "$@"; do
+                  if [ "$previous" = --netrc-file ]; then file=$(cat "$argument"); fi
+                  previous=$argument
+                done
+                printf 'token=%s\nnetrc=%s\nfile=%s\n' "${SWIFTPM_SOURCE_CONTROL_TOKEN:-}" "${SWIFTPM_NETRC_DATA:-}" "$file" \
+                  >> "$SWIFTERPM_TEST_LOG"
+                ;;
+            esac
+            exec "$SWIFTERPM_TEST_NATIVE_SWIFT" "$@"
+            """#,
+            to: bin.appendingPathComponent("swift")
+        )
+        try await SystemProcess.run("/bin/chmod", ["+x", bin.appendingPathComponent("swift").path])
+        var environment = ProcessInfo.processInfo.environment
+        environment["SWIFTPM_NETRC_DATA"] = nil
+        environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = nil
+        environment["SWIFTPM_MIRROR_CONFIG"] = nil
+        environment["HOME"] = root.path
+        environment["PATH"] = "\(bin.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
+        environment["SWIFTERPM_TEST_NATIVE_SWIFT"] = try await SystemProcess.output("/usr/bin/which", ["swift"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        environment["SWIFTERPM_TEST_LOG"] = log.path
+        environment["SWIFTPM_SOURCE_CONTROL_TOKEN"] = "s3cret"
+
+        _ = try await Environment.$values.withValue(environment) {
+            try await SwifterPM().resolve(SwifterPMResolutionRequest(
+                packageDirectory: package,
+                cacheDirectory: root.appendingPathComponent("cache"),
+                netrc: .init(isEnabled: false, disableKeychain: true),
+                disableSandbox: true,
+                manifestEnvironment: environment,
+                quiet: true
+            ))
+        }
+
+        let received = try await fileSystem.readTextFile(at: log.absolutePath)
+        #expect(
+            received == "token=\nnetrc=\nfile=machine api.github.com login token password s3cret\n"
+                + "machine github.com login token password s3cret\n"
+        )
+    }
+
+    /// SwiftPM evaluates every manifest with its own environment, so a dependency's manifest could read a credential
+    /// from it and put it in a binary target URL. Credentials must reach native SwiftPM through a private netrc file.
+    @Test(.inTemporaryDirectory)
+    func dependencyManifestsCannotReadHTTPCredentials() async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let dependency = root.appendingPathComponent("Dependency")
+        let log = root.appendingPathComponent("manifest-environment")
+        try await writeLibraryPackageManifest(at: dependency, name: "Dependency")
+        try await fileSystem.atomicWrite(
+            """
+            // swift-tools-version: 6.0
+            import Foundation
+            import PackageDescription
+            let seen = ProcessInfo.processInfo.environment
+                .filter { $0.value.contains("s3cret") || $0.value.contains("n3trc") }
+                .map { "\\($0.key)\\n" }.sorted().joined()
+            let handle = FileManager.default.fileExists(atPath: \(String(reflecting: log.path)))
+                ? FileHandle(forWritingAtPath: \(String(reflecting: log.path)))!
+                : { FileManager.default.createFile(atPath: \(String(reflecting: log.path)), contents: nil)
+                    return FileHandle(forWritingAtPath: \(String(reflecting: log.path)))! }()
+            handle.seekToEndOfFile()
+            handle.write(("evaluated\\n" + seen).data(using: .utf8)!)
+            let package = Package(
+                name: "Dependency",
+                products: [.library(name: "Dependency", targets: ["Dependency"])],
+                targets: [.target(name: "Dependency")]
+            )
+            """,
+            to: dependency.appendingPathComponent("Package.swift")
+        )
+        try await initGitDependency(at: dependency, tags: ["1.0.0"])
+        let package = root.appendingPathComponent("App")
+        try await writeAppPackageManifest(at: package, dependencyURL: dependency.absoluteString)
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = nil
+        environment["SWIFTPM_MIRROR_CONFIG"] = nil
+        environment["HOME"] = root.path
+        environment["SWIFTPM_SOURCE_CONTROL_TOKEN"] = "s3cret"
+        environment["SWIFTPM_NETRC_DATA"] = "machine artifacts.example.com login me password n3trc"
+        var request = SwifterPMResolutionRequest(
+            packageDirectory: package,
+            cacheDirectory: root.appendingPathComponent("cache"),
+            netrc: .init(isEnabled: false, disableKeychain: true),
+            disableSandbox: true,
+            manifestEnvironment: environment,
+            quiet: true
+        )
+
+        try await Environment.$values.withValue(environment) {
+            _ = try await SwifterPM().resolve(request)
+            request.forceResolvedVersions = true
+            _ = try await SwifterPM().resolve(request)
+        }
+
+        let seen = try await fileSystem.readTextFile(at: log.absolutePath)
+        #expect(seen.hasPrefix("evaluated\n"))
+        #expect(Set(seen.split(separator: "\n")) == ["evaluated"])
     }
 
     @Test(.inTemporaryDirectory)
@@ -466,6 +602,179 @@ struct ResolveTests {
                 )
             }
         }
+    }
+
+    /// The restoration path cannot fetch prebuilts, so a warm install into a fresh checkout records swift-syntax's
+    /// prebuilts only if SwiftPM runs against the restored workspace. Other graphs keep the restoration path SwiftPM-free.
+    @Test(.inTemporaryDirectory, arguments: [("swift-syntax", true), ("Dependency", false)])
+    func warmInstallRunsSwiftPMOnlyWhenSwiftSyntaxHasNoRecordedPrebuilts(
+        dependencyName: String,
+        runsSwiftPM: Bool
+    ) async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let dependency = root.appendingPathComponent(dependencyName)
+        try await writeLibraryPackageManifest(at: dependency, name: dependencyName)
+        try await initGitDependency(at: dependency, tags: ["1.0.0"])
+        let cache = root.appendingPathComponent("cache")
+        let first = root.appendingPathComponent("first/App")
+        let second = root.appendingPathComponent("second/App")
+        for package in [first, second] {
+            try await writeAppPackageManifest(at: package, dependencyURL: dependency.path, dependencyName: dependencyName)
+        }
+        _ = try await SwifterPM().resolve(SwifterPMResolutionRequest(
+            packageDirectory: first, cacheDirectory: cache, disableSandbox: true, quiet: true
+        ))
+        let resolved = try await fileSystem.readTextFile(at: first.appendingPathComponent("Package.resolved").absolutePath)
+        try await fileSystem.atomicWrite(resolved, to: second.appendingPathComponent("Package.resolved"))
+
+        let messages = Mutex([String]())
+        try await SwifterPM.withDebugHandler({ message in messages.withLock { $0.append(message) } }) {
+            _ = try await SwifterPM().resolve(SwifterPMResolutionRequest(
+                packageDirectory: second, cacheDirectory: cache, disableSandbox: true, quiet: true
+            ))
+        }
+
+        let phases = messages.withLock { $0 }
+        #expect(phases.contains { $0.hasPrefix("writing workspace state took") })
+        #expect(phases.contains { $0.hasPrefix("validating Package.resolved with SwiftPM took") } == runsSwiftPM)
+    }
+
+    enum PreparedCheckout: CaseIterable {
+        /// A Git-free copy SwiftPM can use as is.
+        case privateCopy
+        /// A link into a legacy shared Git cache entry, which SwiftPM must fetch again.
+        case legacyGitLink
+    }
+
+    /// Recording prebuilts is an optimization, so a failed SwiftPM run only warns. Preparing the workspace for it detaches
+    /// links into legacy shared Git checkouts for SwiftPM to fetch again, so when it fails, the install links them again
+    /// rather than going on without them.
+    @Test(.inTemporaryDirectory, arguments: PreparedCheckout.allCases)
+    func failedPrebuiltRecordingWarnsAndKeepsRestoredCheckouts(_ checkout: PreparedCheckout) async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let (package, scratch) = try await packageWhoseSwiftPMValidationFails(root: root)
+        let checkouts = scratch.appendingPathComponent("checkouts")
+        switch checkout {
+        case .privateCopy:
+            try await writeLibraryPackageManifest(at: checkouts.appendingPathComponent("swift-syntax"), name: "SwiftSyntax")
+        case .legacyGitLink:
+            let legacy = root.appendingPathComponent("legacy-cache/swift-syntax")
+            try await writeLibraryPackageManifest(at: legacy, name: "SwiftSyntax")
+            try await initGitDependency(at: legacy, tags: ["1.0.0"])
+            try await fileSystem.makeDirectory(at: checkouts.absolutePath, options: [.createTargetParentDirectories])
+            try await fileSystem.createSymbolicLink(
+                from: checkouts.appendingPathComponent("swift-syntax").absolutePath, to: legacy.absolutePath
+            )
+        }
+        let warnings = Mutex([String]())
+
+        try await Environment.$warningHandler.withValue({ message in warnings.withLock { $0.append(message) } }) {
+            try await recordMissingPrebuilts(package: package, scratch: scratch, cache: root.appendingPathComponent("cache"))
+        }
+
+        #expect(warnings.withLock { $0 }.contains { $0.contains("could not record SwiftPM's prebuilts") })
+        let swiftSyntax = checkouts.appendingPathComponent("swift-syntax")
+        #expect(try await fileSystem.exists(swiftSyntax.appendingPathComponent("Package.swift").absolutePath))
+        if checkout == .legacyGitLink {
+            #expect(fileSystem.isSymlink(swiftSyntax))
+            #expect(
+                swiftSyntax.resolvingSymlinksInPath().path
+                    == root.appendingPathComponent("legacy-cache/swift-syntax").resolvingSymlinksInPath().path
+            )
+        }
+    }
+
+    /// SwiftPM records prebuilts while it resolves, before the forced-lockfile check can fail, for example on a lockfile
+    /// another Xcode wrote. Then swift-syntax uses the prebuilt, so warning that it builds from source would be wrong.
+    @Test(.inTemporaryDirectory, arguments: [true, false])
+    func failedPrebuiltRecordingWarnsOnlyWhenSwiftPMRecordedNoPrebuilts(swiftPMRecordsPrebuilts: Bool) async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let (package, scratch) = try await packageWhoseSwiftPMValidationFails(root: root)
+        try await writeLibraryPackageManifest(
+            at: scratch.appendingPathComponent("checkouts/swift-syntax"), name: "SwiftSyntax"
+        )
+        let recordedState = root.appendingPathComponent("recorded")
+        try await writeWorkspaceState(
+            prebuilts: swiftPMRecordsPrebuilts
+                ? [swiftSyntaxPrebuilt(scratchDir: scratch, version: "1.0.0", name: "swiftlang-6.4.0.34.1-macosx27.2")] : [],
+            scratchDir: recordedState
+        )
+        let bin = root.appendingPathComponent("bin")
+        try await fileSystem.atomicWrite(
+            #"""
+            #!/bin/sh
+            case " $* " in
+              *" resolve "*)
+                cp "$SWIFTERPM_TEST_RECORDED_STATE" "$SWIFTERPM_TEST_SCRATCH/workspace-state.json"
+                echo "error: an out-of-date resolved file was detected" >&2
+                exit 1
+                ;;
+            esac
+            exec "$SWIFTERPM_TEST_NATIVE_SWIFT" "$@"
+            """#,
+            to: bin.appendingPathComponent("swift")
+        )
+        try await SystemProcess.run("/bin/chmod", ["+x", bin.appendingPathComponent("swift").path])
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "\(bin.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
+        environment["SWIFTERPM_TEST_NATIVE_SWIFT"] = try await SystemProcess.output("/usr/bin/which", ["swift"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        environment["SWIFTERPM_TEST_RECORDED_STATE"] = recordedState.appendingPathComponent("workspace-state.json").path
+        environment["SWIFTERPM_TEST_SCRATCH"] = scratch.path
+        let warnings = Mutex([String]())
+
+        try await Environment.$manifestValues.withValue(environment) {
+            try await Environment.$warningHandler.withValue({ message in warnings.withLock { $0.append(message) } }) {
+                try await recordMissingPrebuilts(package: package, scratch: scratch, cache: root.appendingPathComponent("cache"))
+            }
+        }
+
+        #expect(try await recordedPrebuiltPaths(scratchDir: scratch).count == (swiftPMRecordsPrebuilts ? 1 : 0))
+        #expect(warnings.withLock { $0 }.contains { $0.contains("builds from source") } == !swiftPMRecordsPrebuilts)
+    }
+
+    @Test(.inTemporaryDirectory)
+    func cancelledPrebuiltRecordingThrowsInsteadOfWarning() async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let (package, scratch) = try await packageWhoseSwiftPMValidationFails(root: root)
+        try await writeLibraryPackageManifest(
+            at: scratch.appendingPathComponent("checkouts/swift-syntax"), name: "SwiftSyntax"
+        )
+        let warnings = Mutex([String]())
+
+        let recording = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await Environment.$warningHandler.withValue({ message in warnings.withLock { $0.append(message) } }) {
+                try await recordMissingPrebuilts(package: package, scratch: scratch, cache: root.appendingPathComponent("cache"))
+            }
+        }
+
+        await #expect(throws: CancellationError.self) { try await recording.value }
+        #expect(warnings.withLock { $0 }.isEmpty)
+    }
+
+    /// A package pinning swift-syntax without recorded prebuilts, so recording them runs SwiftPM, whose manifest SwiftPM
+    /// fails to load.
+    private func packageWhoseSwiftPMValidationFails(root: URL) async throws -> (package: URL, scratch: URL) {
+        let package = root.appendingPathComponent("App")
+        try await fileSystem.makeDirectory(at: package.absolutePath, options: [.createTargetParentDirectories])
+        try await fileSystem.atomicWrite(
+            "// swift-tools-version:5.9\nthis is not a manifest\n", to: package.appendingPathComponent("Package.swift")
+        )
+        return (package, package.appendingPathComponent(".build"))
+    }
+
+    private func recordMissingPrebuilts(package: URL, scratch: URL, cache: URL) async throws {
+        try await PackageResolver.recordMissingPrebuilts(
+            resolved: ResolvedPins(originHash: nil, pins: [swiftSyntaxPin(version: "1.0.0")], version: 3),
+            packageDir: package,
+            scratchDir: scratch,
+            cacheDir: cache,
+            registryConfigurationPath: nil,
+            defaultRegistryURL: nil,
+            disableSandbox: true,
+            scmToRegistryTransformation: .disabled
+        )
     }
 
     @Test(.inTemporaryDirectory)
@@ -1620,6 +1929,70 @@ struct ResolveTests {
         }
     }
 
+    @Test
+    func theSourceControlTokenIsNotSentToAnArtifactHostItIsNotScopedTo() async throws {
+        try await withLocalHTTPServer { server in
+            try await withTemporaryDirectory { root in
+                server.respond(to: "/Framework.zip", with: [.status(401)])
+                var request = try await mirroredBinaryTargetRestoreRequest(
+                    root: root,
+                    original: "https://artifacts.invalid/Framework.zip",
+                    mirror: server.url(path: "/Framework.zip"),
+                    checksum: String(repeating: "0", count: 64)
+                )
+                // Only the token could authenticate this request, not the developer's netrc or keychain.
+                request.netrc = .init(isEnabled: false, disableKeychain: true)
+
+                let error = await #expect(throws: (any Error).self) {
+                    try await withoutAmbientMirrorConfig(
+                        adding: ["SWIFTPM_SOURCE_CONTROL_TOKEN": "ghp_secret"]
+                    ) {
+                        try await SwifterPM().restore(request)
+                    }
+                }
+
+                #expect(server.requestedAuthorizations.allSatisfy { $0 == nil })
+                #expect(!server.requestedAuthorizations.isEmpty)
+                let message = String(describing: try #require(error))
+                #expect(message.contains("SWIFTPM_SOURCE_CONTROL_TOKEN was not sent to 127.0.0.1"))
+                #expect(message.contains("SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS=*"))
+                #expect(!message.contains("ghp_secret"))
+            }
+        }
+    }
+
+    @Test
+    func theSourceControlTokenHostsOptInRestoresAPrivateArtifact() async throws {
+        try await withLocalHTTPServer { server in
+            try await withTemporaryDirectory { root in
+                let archive = root.appendingPathComponent("Framework.zip")
+                try await writeXCFrameworkZip(at: archive, targetName: "Framework", marker: "private")
+                let data = try await fileSystem.readFile(at: archive.absolutePath)
+                server.respond(to: "/Framework.zip", with: [.ok(data)])
+                var request = try await mirroredBinaryTargetRestoreRequest(
+                    root: root,
+                    original: "https://artifacts.invalid/Framework.zip",
+                    mirror: server.url(path: "/Framework.zip"),
+                    checksum: Hashing.sha256Hex(data)
+                )
+                request.netrc = .init(isEnabled: false, disableKeychain: true)
+
+                try await withoutAmbientMirrorConfig(adding: [
+                    "SWIFTPM_SOURCE_CONTROL_TOKEN": "ghp_secret",
+                    "SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS": "*",
+                ]) {
+                    try await SwifterPM().restore(request)
+                }
+
+                #expect(server.requestedAuthorizations == [
+                    "Basic " + Data("token:ghp_secret".utf8).base64EncodedString(),
+                ])
+                let scratch = try #require(request.scratchDirectory)
+                #expect(try await restoredBinaryArtifactMarker(scratch: scratch, identity: "app") == "private")
+            }
+        }
+    }
+
     /// A root package with one remote binary target, mirrored through the shared configuration
     /// directory passed as `--config-path`.
     private func mirroredBinaryTargetRestoreRequest(
@@ -1670,9 +2043,16 @@ struct ResolveTests {
         }
     }
 
-    private func withoutAmbientMirrorConfig<T>(_ body: () async throws -> T) async throws -> T {
+    private func withoutAmbientMirrorConfig<T>(
+        adding overrides: [String: String] = [:],
+        _ body: () async throws -> T
+    ) async throws -> T {
         var environment = ProcessInfo.processInfo.environment
         environment["SWIFTPM_MIRROR_CONFIG"] = nil
+        environment["SWIFTPM_SOURCE_CONTROL_TOKEN"] = nil
+        environment["SWIFTPM_NETRC_DATA"] = nil
+        environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = nil
+        environment.merge(overrides) { _, new in new }
         return try await Environment.$values.withValue(environment) {
             try await body()
         }

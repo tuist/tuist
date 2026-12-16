@@ -8,7 +8,9 @@ defmodule TuistWeb.CoverageDetailLiveTest do
   import Phoenix.LiveViewTest
 
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.GapReasons
   alias Tuist.Tests.Coverage.History
+  alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -103,6 +105,64 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     refute has_element?(lv, "#coverage-commit-status-b")
   end
 
+  test "shows an incomplete commit's tests as a bar whose undetermined part leads to its Gaps tab", %{
+    conn: conn,
+    base: base,
+    project: project
+  } do
+    Commits.signal_complete(project, "b")
+
+    # A complete commit has no gaps to explain.
+    {:ok, lv, _html} = live(conn, base <> "/commits/b")
+    refute has_element?(lv, "#coverage-detail .noora-tab-menu-horizontal-item", "Gaps")
+    refute has_element?(lv, "#widget-coverage", "≥")
+
+    {:ok, _lv, html} = live(conn, base <> "/commits/b?tab=gaps")
+    refute html =~ ~s(id="coverage-gaps")
+
+    # 40 skipped tests, 30 of them carried from a, the rest unknown since the
+    # files they ran changed.
+    Tuist.Repo.update_all(
+      from(c in CoverageCommit, where: c.project_id == ^project.id and c.git_commit_sha == "b"),
+      set: [
+        reported_kind: "partial",
+        reported_covered_lines: 4,
+        reported_executable_lines: 6,
+        skipped_tests_count: 40,
+        carried_tests_count: 30,
+        carried_from: ["a"],
+        gap_reasons: GapReasons.encode([:executed_file_changed, :not_linked])
+      ]
+    )
+
+    {:ok, lv, _html} = live(conn, base <> "/commits/b")
+    assert has_element?(lv, "#widget-coverage", "≥ 66.7%")
+    assert has_element?(lv, "#coverage-detail .noora-tab-menu-horizontal-item", "Gaps")
+
+    chart = lv |> element("#coverage-tests-breakdown-chart") |> render()
+    assert chart =~ "Carried forward"
+    assert chart =~ "Not determined"
+    assert chart =~ "tab=gaps"
+
+    notes = lv |> element("[data-part='tests-notes-section']") |> render()
+    assert notes =~ "The coverage of 30 skipped tests was carried forward from:"
+    assert notes =~ "The coverage of 10 skipped tests couldn&#39;t be determined."
+    assert has_element?(lv, "[data-part='tests-notes-section'] a[href^='/'][href*='/commits/a?']", "a")
+    refute notes =~ "no count above"
+
+    lv |> element("[data-part='tests-notes-section'] a", "See why") |> render_click()
+    assert_patch(lv, base <> "/commits/b?tab=gaps")
+
+    # Each group says what it means and how to fix it, in the page's order.
+    assert has_element?(lv, "#coverage-gaps-summary", "Coverage is at least 66.7%")
+    assert has_element?(lv, "#coverage-gaps-summary", "The coverage of 10 skipped tests couldn't be determined")
+    groups = lv |> element("#coverage-gaps") |> render()
+    assert groups =~ "Skipped tests with no recorded coverage"
+    assert groups =~ "Skipped tests whose recorded coverage is out of date"
+    refute groups =~ "not_linked"
+    assert :binary.match(groups, "no recorded coverage") < :binary.match(groups, "out of date")
+  end
+
   test "lists a branch's measured commits by default, and every commit under any status", %{conn: conn, base: base} do
     {:ok, lv, _html} = live(conn, base <> "/branches/main?tab=commits")
     assert has_element?(lv, "#coverage-commits-status-dropdown-label-portal", "Measured")
@@ -139,6 +199,10 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     assert lv |> element("#coverage-detail [data-part='status']") |> render() =~ "Incomplete"
     assert lv |> element("#coverage-status") |> render() =~ "binary cache"
 
+    # The Gaps tab names the tab that lists them by the project's own word for targets.
+    {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=gaps")
+    assert has_element?(lv, "#coverage-gap-uninstrumented", "The Targets tab lists them as Not measured.")
+
     # The search applies to them as to the measured ones.
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=targets&targets-search=net")
     assert has_element?(lv, "#coverage-targets-table #target-Net")
@@ -166,13 +230,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     refute has_element?(lv, "[data-part='empty-targets']")
   end
 
-  test "lists a run from a dirty checkout as discarded, and says why the commit is incomplete", %{
+  test "counts a run from a dirty checkout like any run, labelled Uncommitted in the Test Runs tab", %{
     conn: conn,
     base: base,
     organization: organization,
     project: project
   } do
-    # Lands after the commit's clean run, and still folds it.
     dirty =
       CoverageFixtures.run_with_coverage(project, organization.account, [file("Sources/C.swift", [1, 1])], %{
         git_commit_sha: "b",
@@ -183,13 +246,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     Commits.signal_complete(project, "b")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b")
-    status = lv |> element("#coverage-detail [data-part='badges']") |> render()
-    assert status =~ "Incomplete"
-    assert status =~ "uncommitted changes"
-    assert has_element?(lv, "#widget-coverage", "66.7%")
+    refute lv |> element("#coverage-detail [data-part='badges']") |> render() =~ "Incomplete"
+    assert has_element?(lv, "#widget-coverage", "75.0%")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
-    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}", "Discarded")
+    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}", "Full")
+    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}-uncommitted", "Uncommitted")
   end
 
   test "reloads for the commit's own runs only, and keeps the page when its coverage is gone", %{
@@ -205,7 +267,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     send(lv.pid, {:test_created, %Test{git_commit_sha: "b"}})
     assert :sys.get_state(lv.pid).socket.assigns.reload_scheduled
 
-    Tuist.Repo.delete_all(from(c in Tuist.Tests.CoverageCommit, where: c.project_id == ^project.id))
+    Tuist.Repo.delete_all(from(c in CoverageCommit, where: c.project_id == ^project.id))
     send(lv.pid, :reload)
 
     assert has_element?(lv, "#widget-coverage", "66.7%")
@@ -220,7 +282,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     assert has_element?(lv, "#coverage-files-table", "B.swift")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
-    assert has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']")
+    # A run opens with this tab as `from`, for its back button to return here.
+    run_href =
+      String.replace_suffix(base, "/coverage", "/test-runs/#{run.id}?") <>
+        URI.encode_query(from: base <> "/commits/b?tab=runs")
+
+    assert has_element?(lv, "#coverage-runs-table a[href='#{run_href}']")
     # One page still shows its buttons, disabled, as every list paged by cursor does.
     assert has_element?(lv, "[data-part='runs-table'] .tuist-pagination button[disabled]", "Next")
   end
@@ -318,7 +385,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
         })
       end
 
-    href = fn run -> "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']" end
+    href = fn run -> "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']" end
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
     rows = lv |> element("#coverage-runs-table") |> render()
@@ -354,6 +421,54 @@ defmodule TuistWeb.CoverageDetailLiveTest do
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs&runs-search=missing")
     assert has_element?(lv, "#coverage-runs-table", "No run matches these filters")
+  end
+
+  test "lists the runs selective testing skipped whole as Partial, on the commit and on its branch, and not those with coverage off",
+       %{
+         conn: conn,
+         base: base,
+         organization: organization,
+         project: project,
+         run: run
+       } do
+    # Selective testing hit every target, so the run measured nothing and has no coverage row.
+    unmeasured = fn attrs ->
+      CoverageFixtures.run_with_coverage(
+        project,
+        organization.account,
+        [],
+        Map.merge(%{git_commit_sha: "b", xcode_coverage: nil, recompute: false}, attrs)
+      )
+    end
+
+    skipped = unmeasured.(%{scheme: "Acceptance", coverage_enabled: true})
+    # Another pipeline's job, not set up to collect coverage, is not the coverage's.
+    off = unmeasured.(%{scheme: "Deploy", coverage_enabled: false})
+    href = fn run -> "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']" end
+
+    {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
+    assert has_element?(lv, "#coverage-run-kind-#{skipped.id}", "Partial")
+    assert has_element?(lv, "#coverage-run-kind-#{run.id}", "Full")
+    # The run's own coverage, not the commit's: it measured nothing.
+    assert has_element?(lv, "#coverage-runs-table thead", "Run coverage")
+    assert lv |> element("#coverage-runs-table tr", "Acceptance") |> render() =~ "0.0%"
+    refute has_element?(lv, href.(off))
+
+    {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs&filter_run_kind_op=%3D%3D&filter_run_kind_val=partial")
+    assert has_element?(lv, href.(skipped))
+    refute has_element?(lv, href.(run))
+
+    # The Scheme filter offers a skipped run's scheme.
+    {:ok, lv, _html} =
+      live(conn, base <> "/commits/b?tab=runs&filter_run_scheme_op=%3D%3D&filter_run_scheme_val=Acceptance")
+
+    assert has_element?(lv, href.(skipped))
+    refute has_element?(lv, href.(run))
+
+    {:ok, lv, _html} = live(conn, base <> "/branches/main?tab=runs")
+    assert has_element?(lv, "#coverage-run-kind-#{skipped.id}", "Partial")
+    assert has_element?(lv, href.(run))
+    refute has_element?(lv, href.(off))
   end
 
   test "names Mix runs and their Command filter options after the command", %{
@@ -474,7 +589,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
       assert has_element?(lv, "[data-part='back-button'][href='#{base}']", "Code Coverage")
 
       {:ok, lv, _html} = live(conn, base <> "/branches/main?tab=runs")
-      assert has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']")
+      assert has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']")
     end
 
     test "opens its files on their own page, over the branch and the period shown", %{
@@ -542,7 +657,88 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     assert_raise NotFoundError, fn -> live(conn, base <> "/branches/nothing") end
   end
 
-  test "has no pull request page", %{conn: conn, base: base} do
-    assert conn |> get(base <> "/pull-requests/7") |> Map.fetch!(:status) == 404
+  describe "a pull request" do
+    setup %{organization: organization, project: project} do
+      yesterday = DateTime.add(DateTime.utc_now(), -1, :day)
+
+      CoverageFixtures.seed_history(organization.account, [
+        CoverageFixtures.commit("p1", ["b"], 2, yesterday),
+        CoverageFixtures.commit("p2", ["p1"], 3, yesterday)
+      ])
+
+      pull_request_run = fn sha, number, files, minutes_ago ->
+        CoverageFixtures.run_with_coverage(project, organization.account, files, %{
+          git_commit_sha: sha,
+          git_branch: "feature",
+          git_ref: "refs/pull/#{number}/merge",
+          is_pull_request: true,
+          pull_request_number: number,
+          base_branch: "main",
+          ran_at: NaiveDateTime.add(NaiveDateTime.utc_now(), -60 * minutes_ago)
+        })
+      end
+
+      %{pull_request_run: pull_request_run}
+    end
+
+    test "opens on its commits while its head commit is in progress, and on its overview once complete", %{
+      conn: conn,
+      base: base,
+      project: project,
+      run: run,
+      pull_request_run: pull_request_run
+    } do
+      pull_request_run.("p1", 7, [file("Sources/A.swift", [1, 0, 0, 0])], 10)
+      Commits.signal_complete(project, "p1")
+      p2_run = pull_request_run.("p2", 7, [file("Sources/A.swift", [1, 1, 1, 0])], 5)
+
+      {:ok, lv, _html} = live(conn, base <> "/pulls/7")
+      assert has_element?(lv, "h1[aria-label='Pull request #7']", "#7")
+      assert has_element?(lv, "[data-part='kind'][data-kind='pull_request']")
+      refute has_element?(lv, "[data-part='analytics']")
+
+      # Its commits are the pull request's own, not the base branch's.
+      from = URI.encode_www_form("#{base}/pulls/7")
+      assert has_element?(lv, "#coverage-commits-table a[href$='/tests/coverage/commits/p2?from=#{from}']")
+      assert has_element?(lv, "#coverage-commits-table a[href$='/tests/coverage/commits/p1?from=#{from}']")
+      refute has_element?(lv, "#coverage-commits-table a[href*='/tests/coverage/commits/b?']")
+      # Read from its ref, in the repository's order.
+      refute has_element?(lv, "#coverage-commits-time-order")
+
+      # The commit leads back to the pull request.
+      {:ok, commit_lv, _html} = live(conn, base <> "/commits/p2?from=#{from}")
+      assert has_element?(commit_lv, "[data-part='back-button'][href='#{base}/pulls/7']", "Pull request #7")
+
+      Commits.signal_complete(project, "p2")
+      {:ok, lv, _html} = live(conn, base <> "/pulls/7")
+      refute has_element?(lv, "#coverage-commits-table")
+      assert has_element?(lv, "#widget-coverage", "75.0%")
+      chart = lv |> element("#coverage-chart") |> render()
+      assert chart =~ "/tests/coverage/commits/p2?from=#{from}"
+
+      # An explicit tab is kept, and its runs are the pull request's only.
+      {:ok, lv, _html} = live(conn, base <> "/pulls/7?tab=runs")
+      assert has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{p2_run.id}?from=']")
+      refute has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']")
+    end
+
+    test "falls back to the commits whose runs named it when its ref owns none", %{
+      conn: conn,
+      base: base,
+      pull_request_run: pull_request_run
+    } do
+      # A commit outside the recorded history advances no ref.
+      pull_request_run.("unknown", 8, [file("Sources/A.swift", [1, 1])], 5)
+
+      {:ok, lv, _html} = live(conn, base <> "/pulls/8")
+      assert has_element?(lv, "h1[aria-label='Pull request #8']")
+      assert has_element?(lv, "#coverage-commits-table a[href*='/tests/coverage/commits/unknown?']")
+      assert has_element?(lv, "#coverage-commits-time-order")
+    end
+
+    test "is not found without coverage or with a number that isn't one", %{conn: conn, base: base} do
+      assert_raise NotFoundError, fn -> live(conn, base <> "/pulls/7") end
+      assert_raise NotFoundError, fn -> live(conn, base <> "/pulls/seven") end
+    end
   end
 end

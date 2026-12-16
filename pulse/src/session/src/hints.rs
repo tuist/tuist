@@ -12,37 +12,42 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// For the given format: `x-greptime-hints: auto_create_table=true, ttl=7d`
-pub const HINTS_KEY: &str = "x-greptime-hints";
-/// Deprecated, use `HINTS_KEY` instead. Notes if "x-greptime-hints" is set, keys with this prefix will be ignored.
-pub const HINTS_KEY_PREFIX: &str = "x-greptime-hint-";
+// Modified by Tuist; see pulse/FORK.md.
+
+// For the given format: `x-pulse-hints: auto_create_table=true, ttl=7d`
+pub const HINTS_KEY: &str = "x-pulse-hints";
+/// Deprecated, use `HINTS_KEY` instead. Notes if "x-pulse-hints" is set, keys with this prefix will be ignored.
+pub const HINTS_KEY_PREFIX: &str = "x-pulse-hint-";
 pub const REMOTE_QUERY_ID_EXTENSION_KEY: &str = "remote_query_id";
 pub const INITIAL_REMOTE_DYN_FILTER_REGISTRATIONS_EXTENSION_KEY: &str =
     "initial_remote_dyn_filter_registrations";
 pub const SUPPORT_FLIGHT_METRICS_BEFORE_BATCH_EXTENSION_KEY: &str =
     "query.support_flight_metrics_before_batch";
 pub const LIVE_ANALYZE_METRICS_EXTENSION_KEY: &str = "query.live_analyze_metrics";
+/// An explicit ADMIN flush may request a bounded, serialized retained-window repair.
+pub const FLOW_RECOMPUTE_RETAINED_EXTENSION_KEY: &str = "flow.recompute_retained";
 
 /// Skip WAL for this insert only; never persisted as a table option.
 pub const INSERT_SKIP_WAL_HINT: &str = "insert_skip_wal";
 
 pub const READ_PREFERENCE_HINT: &str = "read_preference";
-pub const RESERVED_EXTENSION_KEYS: [&str; 4] = [
+pub const RESERVED_EXTENSION_KEYS: [&str; 5] = [
     REMOTE_QUERY_ID_EXTENSION_KEY,
     INITIAL_REMOTE_DYN_FILTER_REGISTRATIONS_EXTENSION_KEY,
     SUPPORT_FLIGHT_METRICS_BEFORE_BATCH_EXTENSION_KEY,
     LIVE_ANALYZE_METRICS_EXTENSION_KEY,
+    FLOW_RECOMPUTE_RETAINED_EXTENSION_KEY,
 ];
 
 /// Deprecated, use `HINTS_KEY` instead.
 pub const HINT_KEYS: [&str; 7] = [
-    "x-greptime-hint-auto_create_table",
-    "x-greptime-hint-ttl",
-    "x-greptime-hint-append_mode",
-    "x-greptime-hint-merge_mode",
-    "x-greptime-hint-physical_table",
-    "x-greptime-hint-skip_wal",
-    "x-greptime-hint-read_preference",
+    "x-pulse-hint-auto_create_table",
+    "x-pulse-hint-ttl",
+    "x-pulse-hint-append_mode",
+    "x-pulse-hint-merge_mode",
+    "x-pulse-hint-physical_table",
+    "x-pulse-hint-skip_wal",
+    "x-pulse-hint-read_preference",
 ];
 
 pub fn is_reserved_extension_key(key: &str) -> bool {

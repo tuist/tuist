@@ -188,7 +188,7 @@ func TestCacheVolumeFieldsSurviveCRDAdmission(t *testing.T) {
 	versions := doc["spec"].(map[string]any)["versions"].([]any)
 	schema := versions[0].(map[string]any)["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)
 	properties := schema["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)
-	for _, name := range []string{"cacheVolumeRoot", "cacheVolumeURL", "image", "fleetSelector"} {
+	for _, name := range []string{"cacheVolumeRoot", "cacheVolumeURL", "image", "agentImage", "fleetSelector"} {
 		field, ok := properties[name].(map[string]any)
 		if !ok || field["type"] != "string" {
 			t.Fatalf("missing string spec property %s", name)

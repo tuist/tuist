@@ -78,6 +78,12 @@ spec:
       # does.
       - name: statefulRaidLevel
         value: 1
+      # Encryption at rest for Secrets: off -> identity-first ->
+      # secretbox-first, one completed control-plane roll per step, and the
+      # same way back. Never remove this entry; see "Encryption at rest" in
+      # infra/k8s/clusters/README.md.
+      - name: etcdEncryptionAtRest
+        value: secretbox-first
       # Insert InternalIP so the apiserver can reach kubelets on nodes with no
       # ExternalIP and an unresolvable Hostname (the Scaleway Elastic Metal kura
       # node + the macOS-PN fleet) for `kubectl logs`/`exec`. Flipping this
@@ -88,6 +94,15 @@ spec:
       # canary and staging. New control-plane kubelets bootstrap through the
       # load-balanced endpoint until their local endpoint is available.
       - name: disableControlPlaneKubeletLocalMode
+        value: true
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md),
+      # only from main. Rolls the control plane when set or changed. The CI
+      # deployer RBAC is already applied here (ci-deployers-apply.yml).
+      - name: githubActionsOIDCAudience
+        value: tuist-k8s-production
+      - name: githubActionsOIDCEnvironments
+        value: [server-k8s-production]
+      - name: githubActionsOIDCRequireMain
         value: true
     workers:
       machineDeployments:
@@ -150,13 +165,19 @@ spec:
         # helm rolls the release back on "Progress deadline exceeded". The
         # fifth node is that headroom. Add a node when new workloads pinned
         # here take it, rather than lowering the server's request.
-        # Greptime's distributed backend, replicated WAL and metadata store
+        # Pulse's distributed backend, replicated WAL and metadata store
         # need additional capacity while Pulse remains online. Keep server
         # surge and single-node-failure headroom when sizing this pool; retire
         # migration capacity only after checking the final workload placement.
+        # Each server replica needs its own node (required anti-affinity), so
+        # keep this count above the server's maxReplicas plus a rollout's
+        # surge pods and one lost node.
+        # 15 nodes since 2026-12-14, for a server of up to 10 replicas
+        # requesting 1.5 CPU each: at 11 nodes, only 7 had 1.5 CPU free
+        # beside their other pods' requests.
         - class: hcloud-worker
           name: md-0
-          replicas: 8
+          replicas: 15
           failureDomain: fsn1
           rollout:
             strategy:

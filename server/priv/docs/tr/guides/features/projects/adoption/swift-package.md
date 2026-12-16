@@ -2,7 +2,7 @@
 {
   "title": "Tuist'i Swift Package ile Kullanma",
   "titleTemplate": ":title · Benimseme · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist'in Swift Package ile nasıl kullanılacağını öğrenin."
+  "description": "Tuist'i bir Swift Package ile nasıl kullanacağınızı öğrenin."
 }
 ---
 # Swift Package ile Tuist Kullanımı <Badge type="warning" text="beta" /> {#using-tuist-with-a-swift-package-badge-typewarning-textbeta-}
@@ -40,4 +40,4 @@ Arka planda `tuist install`, paketin bağımlılıklarını çözmek ve çekmek 
 tuist generate
 ```
 
-İşte bu kadar! Açabilir ve üzerinde çalışmaya başlayabileceğiniz yerel bir Xcode projeniz var.
+İşte bu kadar! Açıp üzerinde çalışmaya başlayabileceğiniz yerel bir Xcode projeniz var.

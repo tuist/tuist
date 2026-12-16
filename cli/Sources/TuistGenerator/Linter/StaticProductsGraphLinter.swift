@@ -252,7 +252,7 @@ struct StaticProductsGraphLinter: StaticProductsGraphLinting {
             // ExtensionKit extensions can safely link the same static products as apps
             // as they are an independent product
             return false
-        case (.app, .app), (.app, .commandLineTool), (.app, .xpc):
+        case (.app, .app), (.app, .commandLineTool), (.app, .xpc), (.app, .loginItem):
             // macOS application target can embed other helper applications, those helper applications
             // can safely link the same static products as they are independent products
             return false

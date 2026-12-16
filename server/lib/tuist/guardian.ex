@@ -46,7 +46,8 @@ defmodule Tuist.Guardian do
       {:ok, account} ->
         user = load_user_from_claims(claims)
 
-        if user && Accounts.credentials_revoked?(user, claims) do
+        if Accounts.account_credentials_revoked?(account, claims) or
+             (user && Accounts.credentials_revoked?(user, claims)) do
           {:error, :credentials_revoked}
         else
           {:ok,
@@ -56,7 +57,9 @@ defmodule Tuist.Guardian do
              all_projects: Map.get(claims, "all_projects", false),
              project_ids: extract_project_ids(claims),
              issued_by: user,
-             agent_registration_id: claims["agent_registration_id"]
+             agent_registration_id: claims["agent_registration_id"],
+             resource: claims["resource"],
+             connection: connection(claims)
            }}
         end
 
@@ -74,6 +77,12 @@ defmodule Tuist.Guardian do
         {:ok, nil}
     end
   end
+
+  defp connection(%{"amp_workspace_connection_id" => id}) when is_integer(id), do: {:amp_workspace_connection, id}
+  defp connection(%{"agent_environment_id" => id}) when is_integer(id), do: {:agent_environment, id}
+  defp connection(%{"oidc_trust_policy_id" => id}) when is_integer(id), do: {:oidc_trust_policy, id}
+  defp connection(%{"agent_registration_id" => id}) when is_binary(id), do: {:agent_registration, id}
+  defp connection(_claims), do: nil
 
   defp load_user_from_claims(%{"user_id" => user_id}) when not is_nil(user_id) do
     Accounts.get_user_by_id(user_id)

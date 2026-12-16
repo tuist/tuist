@@ -14,7 +14,7 @@ defmodule TuistWeb.CacheLive do
 
   @impl true
   def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
+    if Authorization.authorize(:account_cache_settings_update, current_user, selected_account) != :ok do
       raise TuistWeb.Errors.UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")
     end
@@ -288,7 +288,7 @@ defmodule TuistWeb.CacheLive do
               </:trigger>
 
               <div data-part="modal-content-wrapper">
-                <.line_divider />
+                <.content_divider />
 
                 <%= if @new_self_hosted_client_secret do %>
                   <div data-part="modal-body">
@@ -357,7 +357,7 @@ defmodule TuistWeb.CacheLive do
                   </div>
                 <% end %>
 
-                <.line_divider />
+                <.content_divider />
               </div>
 
               <:footer>
@@ -426,7 +426,7 @@ defmodule TuistWeb.CacheLive do
                 <:header_icon>
                   <.trash />
                 </:header_icon>
-                <.line_divider />
+                <.content_divider />
                 <p data-part="revoke-credential-message">
                   {dgettext(
                     "dashboard_account",

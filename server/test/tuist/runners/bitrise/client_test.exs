@@ -89,4 +89,70 @@ defmodule Tuist.Runners.Bitrise.ClientTest do
     assert build.started_on_worker_at == nil
     assert build.triggered_at == ~U[2026-10-29 14:26:28.000000Z]
   end
+
+  test "reads a build's tag and pull request, which Bitrise sends as null and 0 when absent" do
+    builds = %{
+      "branch-build" => %{"slug" => "branch-build", "branch" => "main", "tag" => nil, "pull_request_id" => 0},
+      "tag-build" => %{"slug" => "tag-build", "branch" => "", "tag" => "1.0.0", "pull_request_id" => 0},
+      "pr-build" => %{"slug" => "pr-build", "branch" => "feature", "tag" => nil, "pull_request_id" => 12},
+      "bare-build" => %{"slug" => "bare-build"}
+    }
+
+    stub(Req, :request, fn opts ->
+      "https://api.bitrise.io/v0.1/apps/app-ios/builds/" <> slug = opts[:url]
+      {:ok, %{status: 200, body: %{"data" => Map.fetch!(builds, slug)}}}
+    end)
+
+    connection = %Connection{api_token: "bitwat_token"}
+
+    assert {:ok, %{branch: "main", tag: "", pull_request_id: 0, app_slug: "app-ios"}} =
+             Client.get_build(connection, "app-ios", "branch-build")
+
+    assert {:ok, %{tag: "1.0.0", pull_request_id: 0}} = Client.get_build(connection, "app-ios", "tag-build")
+    assert {:ok, %{tag: "", pull_request_id: 12}} = Client.get_build(connection, "app-ios", "pr-build")
+    assert {:ok, %{branch: "", tag: "", pull_request_id: 0}} = Client.get_build(connection, "app-ios", "bare-build")
+  end
+
+  test "reads a build's steps across its workflows, in order, from the step summary" do
+    expect(Req, :request, fn opts ->
+      assert opts[:url] == "https://api.bitrise.io/v0.1/apps/app-ios/builds/build-1/log/summary"
+
+      {:ok,
+       %{
+         status: 200,
+         body: %{
+           "execution" => %{
+             "workflows" => [
+               %{
+                 "workflow_id" => "_setup",
+                 "steps" => [
+                   %{
+                     "title" => "Git Clone Repository",
+                     "step_id" => "git-clone",
+                     "status" => "success",
+                     "started_at" => "2026-12-15T10:00:05.123Z",
+                     "finished_at" => "2026-12-15T10:00:17Z"
+                   }
+                 ]
+               },
+               %{
+                 "workflow_id" => "test",
+                 "steps" => [
+                   %{"title" => "", "step_id" => "xcode-test", "status" => "skipped_with_run_if"}
+                 ]
+               }
+             ]
+           }
+         }
+       }}
+    end)
+
+    connection = %Connection{workspace_slug: "6f7fab30975d4c3a", api_token: "bitwat_token"}
+
+    assert {:ok, [clone, test]} = Client.get_build_steps(connection, "app-ios", "build-1")
+    assert clone.name == "Git Clone Repository"
+    assert clone.started_at == ~U[2026-12-15 10:00:05.123000Z]
+    assert clone.finished_at == ~U[2026-12-15 10:00:17.000000Z]
+    assert %{name: "xcode-test", status: "skipped_with_run_if", started_at: nil} = test
+  end
 end

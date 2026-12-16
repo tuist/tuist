@@ -1,0 +1,43 @@
+defmodule TuistWeb.API.ImagesRegistryTokenController do
+  @moduledoc """
+  Token endpoint (`REGISTRY_AUTH_TOKEN_REALM`) of the private account image
+  registry. Only runner nodes call it, with the fleet pull password; see
+  `Tuist.Images.Registry`.
+  """
+  use TuistWeb, :controller
+
+  alias Tuist.Images.Registry
+
+  def show(conn, _params) do
+    password =
+      case Plug.BasicAuth.parse_basic_auth(conn) do
+        {_user, password} -> password
+        :error -> nil
+      end
+
+    # `scope` may repeat, and each value may hold several space-separated scopes.
+    scopes =
+      conn.query_string
+      |> URI.query_decoder()
+      |> Enum.flat_map(fn
+        {"scope", value} -> String.split(value, " ", trim: true)
+        _ -> []
+      end)
+
+    case Registry.pull_token(password, scopes) do
+      {:ok, token, ttl} ->
+        json(conn, %{
+          token: token,
+          access_token: token,
+          expires_in: ttl,
+          issued_at: DateTime.to_iso8601(DateTime.utc_now(:second))
+        })
+
+      :error ->
+        conn
+        |> put_resp_header("www-authenticate", ~s(Basic realm="tuist"))
+        |> put_status(:unauthorized)
+        |> json(%{errors: [%{code: "UNAUTHORIZED", message: "authentication required"}]})
+    end
+  end
+end

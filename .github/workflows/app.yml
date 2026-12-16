@@ -12,6 +12,11 @@ on:
       - ".swiftpm/**"
       - "Package.swift"
       - "Package.resolved"
+      # The app compiles the CLI's modules (TuistServer among them), so the
+      # simulator build on main keeps their compilation cache warm for remote
+      # builds of TuistApp, which only read it. app-changes keeps the device
+      # build to the app's own paths.
+      - "cli/Sources/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -29,9 +34,13 @@ permissions:
 
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_APP_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
   TUIST_ENABLE_CACHING: ${{ github.event.pull_request.head.repo.fork != true }}
   MISE_GITHUB_ATTESTATIONS: 0
+  # Without it mise draws a random dev instance each run, and the TUIST_* values
+  # derived from it change the manifest fingerprint, so `tuist install` never
+  # reused the dependency manifests and lockfile validation its volume keeps.
+  TUIST_DEV_INSTANCE: "1"
   # Skip mise's SLSA provenance verification for github-backend tools only.
   # The verification resolves the release through
   # api.github.com/repos/<owner>/<repo>/releases/tags/<tag>, which mise.lock
@@ -60,16 +69,26 @@ jobs:
     if: github.event_name == 'pull_request'
     outputs:
       is-team-member: ${{ steps.check.outputs.is-member }}
+    env:
+      HAS_TOKEN: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY != '' }}
     steps:
+      # Team membership needs organization Members: read, which GITHUB_TOKEN
+      # never has. Fork pull requests get no secrets and skip this.
+      - id: members-token
+        if: env.HAS_TOKEN == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          permission-members: read
       - name: Check if author is team member
         id: check
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
-          github-token: ${{ secrets.TUIST_APP_GITHUB_TOKEN || github.token }}
+          github-token: ${{ steps.members-token.outputs.token || github.token }}
           script: |
-            // If TUIST_GITHUB_TOKEN is not available (e.g., from a fork), treat as non-member
-            const token = '${{ secrets.TUIST_APP_GITHUB_TOKEN }}';
-            if (!token || token === '') {
+            // Without the Tuist CI App (e.g., from a fork), treat as non-member
+            if (process.env.HAS_TOKEN !== 'true') {
               console.log(`Running from fork - treating ${context.payload.pull_request.user.login} as non-member`);
               core.setOutput('is-member', 'false');
               return;
@@ -96,7 +115,7 @@ jobs:
             }
   app-build:
     name: Build
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 30
     needs: [check-team-membership]
     permissions:
@@ -109,7 +128,7 @@ jobs:
       !contains(needs.*.result, 'failure') &&
       (github.event.pull_request.draft == false || github.event_name != 'pull_request')
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - name: Skip Xcode Macro Fingerprint Validation
@@ -143,24 +162,52 @@ jobs:
           (github.event_name == 'pull_request' && needs.check-team-membership.outputs.is-team-member == 'true')
         run: mise x -- tuist share TuistApp
 
+  app-changes:
+    name: App Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      # Whether the push touched the app's own paths rather than only
+      # cli/Sources. Anything it can't tell (an unknown base, a comparison
+      # GitHub truncates at 300 files) counts as changed.
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          changed=true
+          if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER" --jq '.files[].filename') &&
+             [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] &&
+             ! printf '%s\n' "$files" | grep -Eq '^(app/|Tuist/|\.swiftpm/|\.github/workflows/app\.yml$|\.xcode-version$|Package\.(swift|resolved)$)'; then
+            changed=false
+          fi
+          echo "changed=$changed" >>"$GITHUB_OUTPUT"
+
   app-device-build:
     name: Device Build
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 30
-    needs: [check-team-membership]
+    needs: [app-changes]
+    # Only main's runs enter the main-only apple-signing environment and get its
+    # token; pull requests and branch dispatches build without signing secrets.
+    environment: ${{ github.ref == 'refs/heads/main' && 'apple-signing' || '' }}
     permissions:
       contents: read
       id-token: write
     if: |
       always() &&
-      github.repository == 'tuist/tuist' &&
       !cancelled() &&
-      !contains(needs.*.result, 'failure') &&
+      github.repository == 'tuist/tuist' &&
+      (github.event_name != 'push' || needs.app-changes.outputs.changed != 'false') &&
       (github.event.pull_request.draft == false || github.event_name != 'pull_request')
-    env:
-      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - name: Skip Xcode Macro Fingerprint Validation
@@ -170,6 +217,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+          cache: "false"
       - name: Authenticate with Tuist
         if: github.event.pull_request.head.repo.fork != true
         run: tuist auth login
@@ -185,23 +233,19 @@ jobs:
           sed -i '' -e "s/CFBundleVersion.*/CFBundleVersion\": \"${{ github.run_number }}\",/g" "app/Project.swift"
       - name: Generate TuistApp
         run: mise x -- tuist generate TuistApp --configuration Release
+      # Signing reads the distribution certificate from the tuist-apple-signing
+      # vault through the apple-signing environment's token. Only main's code may
+      # run next to it: pull requests, including team members' branches, and
+      # dispatches from branches build without signing.
       - name: Bundle iOS app
-        if: |
-          github.event_name == 'push' ||
-          github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'pull_request' && needs.check-team-membership.outputs.is-team-member == 'true')
+        if: github.ref == 'refs/heads/main'
         env:
           EXPORT_METHOD: release-testing
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN }}
         run: mise run app:bundle-ios
       - name: Inspect TuistApp
-        if: |
-          github.event_name == 'push' ||
-          github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'pull_request' && needs.check-team-membership.outputs.is-team-member == 'true')
+        if: github.ref == 'refs/heads/main'
         run: mise x -- tuist inspect bundle build/Tuist.ipa
       - name: Share TuistApp
-        if: |
-          github.event_name == 'push' ||
-          github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'pull_request' && needs.check-team-membership.outputs.is-team-member == 'true')
+        if: github.ref == 'refs/heads/main'
         run: mise x -- tuist share build/Tuist.ipa

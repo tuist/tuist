@@ -27,8 +27,18 @@ assignment upstream if persistence fails.
   response.
 - Poll-worker uniqueness expires after two minutes so a server restart does
   not block a connection until the global Oban rescue interval elapses.
-- Clear execution payloads on completion and after twelve hours. Retain only
-  identity metadata for dashboard links and history. UI queries omit payloads.
+- Never hold a database connection or row lock during coordinator HTTP calls.
+  Before failing an unstarted assignment, atomically complete it locally and
+  retain a stripped payload with `tuist_settlement_pending`; poll terminal
+  rows carrying that marker until acknowledgment or retention cleanup.
+  Keep pending-settlement-aware polling when rolling back so reports are not
+  abandoned after local completion. Keepalive errors must recheck waiting
+  state before completing a job that could have started during the HTTP wait.
+- Strip execution payloads to the job ID, job token, job info, runner info and
+  git ref/SHA/protection once dispatch commits (`strip_dispatched_payload/1`);
+  anything a later reader needs must survive that. Clear them on completion and
+  after twelve hours. Retain only identity metadata for dashboard links and
+  history. UI queries omit payloads.
 - Parse GitLab's per-line UTC timestamp, hexadecimal stream ID and continuation
   flag before section markers. Keep ANSI colors for the shared log renderer,
   but remove erase-line controls used around section boundaries.
@@ -38,6 +48,10 @@ assignment upstream if persistence fails.
   eligibility. Push, schedule and web branch pipelines also carry their ref as
   the writer branch for the runner profile's policy; merge request pipelines do only when the connection's optional `api_token` reads the merge request (`Client.get_merge_request/4`, `PRIVATE-TOKEN`) and its source project is the project; they write under its source branch. Job token API responses, never CI variables, supply authority.
   Branch listing returns arrays; preserve the existing response size/SSRF bounds.
+- The same `api_token` also serves sandbox prebuilds of the account's GitLab
+  projects (`Tuist.Sandboxes.Repositories`: `get_project/3`, `get_file/5`,
+  `get_branch/4`, and git clones on prebuild builders), which need its
+  `read_repository` scope as well. Never cache the connection or its token.
 - GitLab's `cache:` keyword is backed by `Cache` through
   `RunnerJobCacheController` (`/runners/jobs/cache/*`): a presigned download
   URL, and a multipart upload whose parts are presigned one at a time, so

@@ -27,23 +27,15 @@ jobs:
       run:
         working-directory: atlas/workers/inbox
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: jdx/mise-action@v4
+      # The wrapper checks mise against its pinned SHA-256. This job restores
+      # no cache (mise's or aube's): atlas.yml's inbox-worker job saves the
+      # same keys, and a restored entry would run next to this job's secrets.
+      - uses: ./.github/actions/mise
         with:
           install_args: "node aube"
-          # Pin to the latest published mise release. Without this, the
-          # action resolves "latest" to a version tagged in mise's repo
-          # before its release asset exists, and the download 404s.
-          version: "2026.9.5"
-
-      - name: Restore Aube cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.local/share/aube
-            ~/.cache/aube
-          key: aube-${{ hashFiles('atlas/workers/inbox/aube-lock.yaml') }}
+          cache: "false"
 
       - run: aube install
 
@@ -51,7 +43,9 @@ jobs:
       # vault so the only GitHub secret this workflow needs is the OP
       # service-account token. Values are captured into masked step
       # outputs so wrangler-action can consume them without echoing.
-      - uses: 1password/install-cli-action@v4
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - id: cf
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.ATLAS_OP_SERVICE_ACCOUNT_TOKEN }}
@@ -67,7 +61,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Deploy to Cloudflare
-        uses: cloudflare/wrangler-action@v4
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ steps.cf.outputs.api_token }}
           accountId: ${{ steps.cf.outputs.account_id }}

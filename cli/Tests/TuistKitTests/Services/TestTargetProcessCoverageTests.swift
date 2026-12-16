@@ -2,9 +2,12 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TestTargetProcessCoverageTests {
     @Test func readsTheFunctionsThatRanOffASparseTextProfile() {
         let text = """
@@ -28,8 +31,8 @@ struct TestTargetProcessCoverageTests {
         """
 
         #expect(TestTargetProcessCoverage.functionReferences(profileText: text) == [
-            CoverageObserverOutput.nameReference("$s4Core3addyS2i_SitF"),
-            CoverageObserverOutput.nameReference("Core.m:helper"),
+            ProfileData.nameReference("$s4Core3addyS2i_SitF"),
+            ProfileData.nameReference("Core.m:helper"),
         ])
     }
 
@@ -89,6 +92,28 @@ struct TestTargetProcessCoverageTests {
         ) == 41217)
         #expect(TestTargetProcessCoverage
             .processIdentifier(ofProfile: directory.appending(component: "Coverage.profdata")) == nil)
+    }
+
+    @Test func givesAProcessToTheBundleItsOwnCodeRanIn_elseItsLaunch_elseTheBundleRecordedForItsPid() {
+        let ownFunctions: [(String, Set<UInt64>)] = [("AppTests", [1]), ("SnapshotTests", [])]
+        let launch = CoverageObserverOutput.Launch.Scope(module: "AppUITests", suite: "Suite", name: "test")
+        let recorded: [Int32: Set<String>] = [20: ["SnapshotTests"], 30: ["AppTests", "SnapshotTests"]]
+        func owner(_ pid: Int32?, executed: Set<UInt64>) -> TestTargetProcessCoverage.Ownership {
+            TestTargetProcessCoverage.owner(
+                ofProcess: pid,
+                executed: executed,
+                ownFunctions: ownFunctions,
+                scopeByProcess: [40: launch],
+                recordedModules: { recorded[$0] ?? [] }
+            )
+        }
+
+        #expect(owner(20, executed: [1, 2]) == .owned(.target("AppTests")))
+        #expect(owner(40, executed: [2]) == .owned(.launch(launch)))
+        #expect(owner(20, executed: [2]) == .owned(.target("SnapshotTests")))
+        #expect(owner(30, executed: [2]) == .unmatched)
+        #expect(owner(50, executed: [2]) == .unmatched)
+        #expect(owner(nil, executed: [2]) == .unmatched)
     }
 
     @Test(.inTemporaryDirectory) func readsOnlyTheRunsOwnRawProfiles() async throws {

@@ -51,16 +51,23 @@ defmodule Atlas.MCP.Tools.SendAccountEmail do
 
   @impl EMCP.Tool
   def description do
-    "Send a single transactional email, such as a billing, pricing, or contract notice, to one primary recipient. To reach several contacts at one organization, send one email to the primary contact and list the others in cc_emails rather than sending separate copies. Unlike send_email_broadcast this carries no unsubscribe footer and ignores subscriber status, so a recipient who left a marketing audience still receives it. Only call it when the user explicitly asks to send, because it queues delivery immediately."
+    "Send a single transactional email, such as a billing, pricing, or contract notice, to one primary recipient. To reach several contacts at one organization, send one email to the primary contact and list the others in cc_emails rather than sending separate copies. Unlike send_email_broadcast this carries no unsubscribe footer and ignores subscriber status, so a recipient who left a marketing audience still receives it. Only call it when the user explicitly asks to send. Every send needs that person's approval of the exact message: the first call files a request and returns a link, the person approves it in Atlas, and the same call with identical arguments then queues delivery once. Never approve it yourself."
   end
 
   def execute(conn, args) do
     with {:ok, recipient_email, account} <- resolve_recipient(args),
-         attrs =
+         message =
            args
            |> Map.take(~w(recipient_name cc_emails subject body_markdown from_name from_email reply_to_email))
-           |> Map.merge(%{"recipient_email" => recipient_email, "account" => account}),
-         {:ok, result} <- GTM.queue_direct_email(attrs, Tool.current_user(conn)) do
+           |> Map.put("recipient_email", recipient_email),
+         :ok <-
+           Tool.authorize_send(
+             conn,
+             "send-account-email",
+             Map.put(message, "account_key", account && account.account_key),
+             "Sending email"
+           ),
+         {:ok, result} <- GTM.queue_direct_email(Map.put(message, "account", account), Tool.current_user(conn)) do
       {:ok, %{delivery: GTMEmail.delivery(result.delivery), duplicate: result.duplicate}}
     else
       {:error, {:invalid, field, message}} ->

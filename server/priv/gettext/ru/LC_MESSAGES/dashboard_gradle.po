@@ -92,12 +92,12 @@ msgstr "Артефакт"
 #: lib/tuist_web/live/gradle_build_live.html.heex:664
 #, elixir-autogen, elixir-format
 msgid "Artifact Transforms"
-msgstr "Трансформации артефактов"
+msgstr "Преобразования артефактов"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:672
 #, elixir-autogen, elixir-format
 msgid "Artifact transforms recorded for this build."
-msgstr "Артефактные преобразования, зафиксированные для этой сборки."
+msgstr "Артефактные преобразования, записанные для этой сборки."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:329
 #: lib/tuist_web/live/gradle_cache_live.html.heex:399
@@ -118,7 +118,7 @@ msgstr "Среднее время сборки"
 #: lib/tuist_web/live/gradle_build_live.html.heex:1046
 #, elixir-autogen, elixir-format
 msgid "Average download throughput in megabits per second."
-msgstr "Средняя пропускная способность загрузки в мегабитах в секунду."
+msgstr "Средняя скорость скачивания в мегабитах в секунду."
 
 #: lib/tuist_web/live/gradle_overview_live.html.heex:153
 #, elixir-autogen, elixir-format
@@ -128,17 +128,17 @@ msgstr "Среднее время тестирования"
 #: lib/tuist_web/live/gradle_overview_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "Average time it takes to complete a Gradle build during the selected period."
-msgstr "Среднее время выполнения сборки Gradle за выбранный период."
+msgstr "Среднее время, необходимое для завершения сборки Gradle за выбранный период."
 
 #: lib/tuist_web/live/gradle_overview_live.html.heex:155
 #, elixir-autogen, elixir-format
 msgid "Average time it takes to run tests during the selected period."
-msgstr "Среднее время выполнения тестов за выбранный период."
+msgstr "Среднее время, необходимое для запуска тестов за выбранный период."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:1064
 #, elixir-autogen, elixir-format
 msgid "Average upload throughput in megabits per second."
-msgstr "Средняя пропускная способность выгрузки в мегабитах в секунду."
+msgstr "Средняя скорость загрузки в мегабитах в секунду."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:165
 #: lib/tuist_web/live/mix_builds_live.html.heex:156
@@ -255,7 +255,7 @@ msgstr "CI"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:632
 #, elixir-autogen, elixir-format
 msgid "Cache Hit Rate"
-msgstr "Процент попаданий в кэш"
+msgstr "Попадания в кэш"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:847
 #, elixir-autogen, elixir-format
@@ -283,13 +283,13 @@ msgstr "Загрузки кэша показывают общий размер �
 #: lib/tuist_web/live/gradle_tasks_live.ex:362
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate"
-msgstr "Процент попаданий в кэш"
+msgstr "Коэффициент попаданий в кэш"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:157
 #: lib/tuist_web/live/gradle_overview_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate represents the percentage of cacheable tasks that were resolved from cache rather than being executed."
-msgstr "Процент попаданий в кэш показывает долю задач, которые были выполнены с использованием кэша, а не запущены заново."
+msgstr "Коэффициент попаданий в кэш показывает долю задач, которые были выполнены с использованием кэша вместо повторного запуска."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:1212
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:107
@@ -327,7 +327,7 @@ msgstr "Кэшируемые задачи, которые не были найд
 #: lib/tuist_web/live/gradle_build_live.html.heex:855
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks that were retrieved from cache (local + remote)."
-msgstr "Кэшируемые задачи, полученные из кэша (локального + удаленного)."
+msgstr "Кэшируемые задачи, полученные из кэша (локального + удалённого)."
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:919
 #, elixir-autogen, elixir-format
@@ -410,7 +410,7 @@ msgstr "Настроенная единица"
 #: lib/tuist_web/live/mix_overview_live.html.heex:425
 #, elixir-autogen, elixir-format
 msgid "Custom"
-msgstr "Пользовательская"
+msgstr "Пользовательский"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:1044
 #, elixir-autogen, elixir-format
@@ -443,14 +443,14 @@ msgstr "Скорость загрузки"
 #: lib/tuist_web/live/mix_builds_live.html.heex:708
 #, elixir-autogen, elixir-format
 msgid "Duration"
-msgstr "Продолжительность"
+msgstr "Длительность"
 
 #: lib/tuist_web/live/gradle_build_runs_live.ex:265
 #: lib/tuist_web/live/gradle_cache_live.ex:243
 #: lib/tuist_web/live/gradle_cache_live.html.heex:314
 #, elixir-autogen, elixir-format
 msgid "Environment"
-msgstr "Окружение"
+msgstr "Среда"
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:6
 #: lib/tuist_web/live/gradle_cache_live.html.heex:42
@@ -462,7 +462,7 @@ msgstr "Окружение"
 #: lib/tuist_web/live/mix_overview_live.html.heex:374
 #, elixir-autogen, elixir-format
 msgid "Environment:"
-msgstr "Окружение:"
+msgstr "Среда:"
 
 #: lib/tuist_web/live/gradle_build_live.ex:727
 #, elixir-autogen, elixir-format
@@ -478,7 +478,7 @@ msgstr "Выполнено"
 #: lib/tuist_web/live/mix_builds_live.html.heex:696
 #, elixir-autogen, elixir-format
 msgid "Failed"
-msgstr "Неудачно"
+msgstr "Не удалось"
 
 #: lib/tuist_web/live/gradle_builds_live.ex:165
 #: lib/tuist_web/live/gradle_builds_live.html.heex:144
@@ -537,14 +537,14 @@ msgstr "Версия Gradle"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:658
 #, elixir-autogen, elixir-format
 msgid "Hit Rate"
-msgstr "Процент попаданий в кэш"
+msgstr "Процент попаданий"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:872
 #: lib/tuist_web/live/gradle_tasks_live.ex:516
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:316
 #, elixir-autogen, elixir-format
 msgid "Hit rate"
-msgstr "Процент попаданий в кэш"
+msgstr "Процент попаданий"
 
 #: lib/tuist_web/live/gradle_build_live.ex:815
 #, elixir-autogen, elixir-format
@@ -671,7 +671,7 @@ msgstr "Н/Д"
 #: lib/tuist_web/live/gradle_build_live.html.heex:825
 #, elixir-autogen, elixir-format
 msgid "No artifact transforms"
-msgstr "Нет преобразований артефактов"
+msgstr "Без преобразований артефактов"
 
 #: lib/tuist_web/live/gradle_overview_live.html.heex:713
 #: lib/tuist_web/live/mix_overview_live.html.heex:644
@@ -682,7 +682,7 @@ msgstr "Сборок пока нет"
 #: lib/tuist_web/live/gradle_build_live.html.heex:1218
 #, elixir-autogen, elixir-format
 msgid "No cacheable tasks"
-msgstr "Нет задач, подходящих для кэширования"
+msgstr "Нет задач, поддающихся кэшированию"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:645
 #, elixir-autogen, elixir-format
@@ -730,13 +730,13 @@ msgstr "Нет удалённой записи"
 #: lib/tuist_web/live/gradle_build_live.ex:802
 #, elixir-autogen, elixir-format
 msgid "No remote entry, then stored"
-msgstr "Нет удалённой записи, затем сохранено"
+msgstr "Сначала нет удалённой записи, затем сохранено"
 
 #: lib/tuist_web/helpers/gradle_task.ex:20
 #: lib/tuist_web/live/gradle_build_live.ex:730
 #, elixir-autogen, elixir-format
 msgid "No source"
-msgstr "Нет исходного кода"
+msgstr "Нет источника"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:357
 #, elixir-autogen, elixir-format
@@ -746,7 +746,7 @@ msgstr "Нет задач"
 #: lib/tuist_web/live/gradle_build_live.html.heex:404
 #, elixir-autogen, elixir-format
 msgid "Not requested"
-msgstr "Не запрашивалось"
+msgstr "Не запрошено"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:477
 #, elixir-autogen, elixir-format
@@ -837,7 +837,7 @@ msgstr "Запущено"
 #: lib/tuist_web/live/mix_builds_live.html.heex:598
 #, elixir-autogen, elixir-format
 msgid "Recent Builds"
-msgstr "Недавние сборки"
+msgstr "Последние сборки"
 
 #: lib/tuist_web/live/gradle_build_live.ex:770
 #: lib/tuist_web/live/gradle_build_live.html.heex:999
@@ -875,7 +875,7 @@ msgstr "Корневая сборка"
 #: lib/tuist_web/live/mix_overview_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "Runs: no data yet"
-msgstr "Запуски: данных пока нет"
+msgstr "Запусков: данных пока нет"
 
 #: lib/tuist_web/live/gradle_build_runs_live.html.heex:19
 #, elixir-autogen, elixir-format
@@ -986,7 +986,7 @@ msgstr "Попадания задач в кэш"
 #: lib/tuist_web/live/gradle_build_live.html.heex:864
 #, elixir-autogen, elixir-format
 msgid "Task misses"
-msgstr "Промахи задач в кэш"
+msgstr "Промахи задач в кэше"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:219
 #: lib/tuist_web/live/gradle_tasks_live.ex:45
@@ -1017,7 +1017,7 @@ msgstr "Достигнут лимит в 10 000 записей, данные в�
 #: lib/tuist_web/live/mix_builds_live.html.heex:168
 #, elixir-autogen, elixir-format
 msgid "The average build duration with individual percentile intervals."
-msgstr "Средняя длительность сборки с разбивкой по процентилям."
+msgstr "Средняя длительность сборки с отдельными интервалами процентилей."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:146
 #: lib/tuist_web/live/mix_builds_live.html.heex:137
@@ -1034,7 +1034,7 @@ msgstr "Процент успешно завершённых сборок."
 #: lib/tuist_web/live/gradle_build_live.html.heex:874
 #, elixir-autogen, elixir-format
 msgid "The percentage of cacheable tasks that were cache hits (local + remote)."
-msgstr "Процент кэшируемых задач, выполненных с попаданием в кэш (локальный + удалённый)."
+msgstr "Процент кэшируемых задач, выполненных с попаданием в кэш (локальный и удалённый)."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:111
 #, elixir-autogen, elixir-format
@@ -1059,7 +1059,7 @@ msgstr "Время, затраченное Gradle на конфигурацию 
 #: lib/tuist_web/live/gradle_build_live.html.heex:409
 #, elixir-autogen, elixir-format
 msgid "Time spent loading a reused configuration cache entry."
-msgstr "Время, затраченное на загрузку повторно использованной записи из кэша конфигурации."
+msgstr "Время загрузки повторно использованной записи кэша конфигурации."
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:109
 #: lib/tuist_web/live/mix_builds_live.html.heex:98
@@ -1161,7 +1161,7 @@ msgstr "Причина промаха"
 #: lib/tuist_web/live/gradle_cache_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "You can set up the Gradle cache for your project by running:"
-msgstr "Вы можете настроить кэш Gradle для вашего проекта, выполнив команду:"
+msgstr "Вы можете настроить кэш Gradle для своего проекта, выполнив команду:"
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:371
 #: lib/tuist_web/live/gradle_cache_live.html.heex:438
@@ -1175,12 +1175,12 @@ msgstr "p50"
 #: lib/tuist_web/live/mix_builds_live.html.heex:155
 #, elixir-autogen, elixir-format
 msgid "p50 build duration"
-msgstr "p50 длительности сборки"
+msgstr "Длительность сборки (p50)"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:144
 #, elixir-autogen, elixir-format
 msgid "p50 cache hit rate"
-msgstr "p50 процента попаданий в кэш"
+msgstr "Частота попаданий в кэш (p50)"
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:357
 #: lib/tuist_web/live/gradle_cache_live.html.heex:425
@@ -1194,12 +1194,12 @@ msgstr "p90"
 #: lib/tuist_web/live/mix_builds_live.html.heex:154
 #, elixir-autogen, elixir-format
 msgid "p90 build duration"
-msgstr "p90 длительности сборки"
+msgstr "Длительность сборки (p90)"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:143
 #, elixir-autogen, elixir-format
 msgid "p90 cache hit rate"
-msgstr "p90 процента попаданий в кэш"
+msgstr "Частота попаданий в кэш (p90)"
 
 #: lib/tuist_web/live/gradle_builds_live.html.heex:343
 #: lib/tuist_web/live/gradle_cache_live.html.heex:412
@@ -1213,12 +1213,12 @@ msgstr "p99"
 #: lib/tuist_web/live/mix_builds_live.html.heex:153
 #, elixir-autogen, elixir-format
 msgid "p99 build duration"
-msgstr "p99 длительность сборки"
+msgstr "p99 длительности сборки"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:142
 #, elixir-autogen, elixir-format
 msgid "p99 cache hit rate"
-msgstr "p99 процент попаданий в кэш"
+msgstr "p99 процента попаданий в кэш"
 
 #: lib/tuist_web/helpers/mix_analytics.ex:38
 #: lib/tuist_web/live/gradle_builds_live.ex:192
@@ -1295,7 +1295,7 @@ msgstr "Запуски"
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Incremental"
-msgstr "Инкрементальный"
+msgstr "Инкрементально"
 
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:276
 #, elixir-autogen, elixir-format
@@ -1310,7 +1310,7 @@ msgstr "Нет совпадающих путей"
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Refresh the page to try again."
-msgstr "Обновите страницу, чтобы повторить попытку."
+msgstr "Обновите страницу и попробуйте снова."
 
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:232
 #, elixir-autogen, elixir-format
@@ -1325,7 +1325,7 @@ msgstr "Показаны 10 000 сущностей с наибольшим вр�
 #: lib/tuist_web/live/gradle_tasks_live.ex:356
 #, elixir-autogen, elixir-format
 msgid "Tasks that ran instead of reusing outputs."
-msgstr "Задачи, которые выполнялись вместо повторного использования результатов."
+msgstr "Задачи, которые были выполнены вместо повторного использования результатов."
 
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:279
 #, elixir-autogen, elixir-format
@@ -1335,7 +1335,7 @@ msgstr "Попробуйте другой диапазон дат или изм�
 #: lib/tuist_web/live/gradle_tasks_live.ex:346
 #, elixir-autogen, elixir-format
 msgid "Distinct tasks observed in matching builds. Each chart point counts distinct tasks in that interval."
-msgstr "Уникальные задачи, обнаруженные в соответствующих сборках. Каждая точка на графике отражает количество уникальных задач за этот интервал."
+msgstr "Уникальные задачи, обнаруженные в соответствующих сборках. Каждая точка на графике учитывает уникальные задачи за этот интервал."
 
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:198
 #, elixir-autogen, elixir-format
@@ -1346,28 +1346,28 @@ msgstr "Нет данных за этот период"
 #: lib/tuist_web/live/gradle_tasks_live.ex:523
 #, elixir-autogen, elixir-format
 msgid "Not cacheable"
-msgstr "Не кешируется"
+msgstr "Не кэшируется"
 
 #: lib/tuist_web/live/gradle_task_execution_live.ex:57
 #: lib/tuist_web/live/gradle_tasks_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "Unknown cacheability"
-msgstr "Кешируемость неизвестна"
+msgstr "Кэшируемость неизвестна"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:517
 #, elixir-autogen, elixir-format
 msgid "p50 duration"
-msgstr "p50 длительность"
+msgstr "Длительность p50"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:518
 #, elixir-autogen, elixir-format
 msgid "p90 duration"
-msgstr "p90 длительность"
+msgstr "длительность p90"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:519
 #, elixir-autogen, elixir-format
 msgid "p99 duration"
-msgstr "p99 длительность"
+msgstr "длительность p99"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:515
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:308
@@ -1378,27 +1378,27 @@ msgstr "Промахи"
 #: lib/tuist_web/live/gradle_tasks_live.ex:392
 #, elixir-autogen, elixir-format
 msgid "Task duration percentile across executions in the selected period."
-msgstr "Перцентиль длительности задачи по всем выполнениям за выбранный период."
+msgstr "Перцентиль длительности задачи по всем запускам за выбранный период."
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "p50 task duration"
-msgstr "p50 длительность задачи"
+msgstr "длительность задачи p50"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:378
 #, elixir-autogen, elixir-format
 msgid "p90 task duration"
-msgstr "p90 длительность задачи"
+msgstr "длительность задачи p90"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:380
 #, elixir-autogen, elixir-format
 msgid "p99 task duration"
-msgstr "p99 длительность задачи"
+msgstr "длительность задачи p99"
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:391
 #, elixir-autogen, elixir-format
 msgid "Average task duration across executions in the selected period."
-msgstr "Средняя длительность задачи по всем выполнениям за выбранный период."
+msgstr "Средняя длительность задачи по всем запускам за выбранный период."
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:377
 #, elixir-autogen, elixir-format
@@ -1433,17 +1433,17 @@ msgstr "%{change} п.п."
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate does not apply to this task."
-msgstr "Процент попаданий в кэш не применим к этой задаче."
+msgstr "Процент попаданий в кэш неприменим к этой задаче."
 
 #: lib/tuist_web/live/gradle_tasks_live.ex:364
 #, elixir-autogen, elixir-format
 msgid "Remote cache hits divided by hits and confirmed misses. Local cache hits and up-to-date tasks are excluded."
-msgstr "Попадания в удалённый кэш, делённые на сумму попаданий и подтверждённых промахов. Попадания в локальный кэш и актуальные задачи исключены."
+msgstr "Отношение попаданий в удалённый кэш к сумме попаданий и подтверждённых промахов. Попадания в локальный кэш и актуальные задачи исключены."
 
 #: lib/tuist_web/live/gradle_tasks_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "These builds did not report enough cache information to calculate a hit rate."
-msgstr "Эти сборки не предоставили достаточно информации о кэше для расчёта процента попаданий."
+msgstr "В этих сборках недостаточно данных о кэше для расчёта процента попаданий."
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:101
 #, elixir-autogen, elixir-format
@@ -1464,7 +1464,7 @@ msgstr "Кэш"
 #: lib/tuist_web/live/gradle_task_execution_live.ex:56
 #, elixir-autogen, elixir-format
 msgid "Cacheable"
-msgstr "Кэшируемый"
+msgstr "Кэшируемо"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:39
 #, elixir-autogen, elixir-format
@@ -1474,7 +1474,7 @@ msgstr "Детали выполнения"
 #: lib/tuist_web/live/gradle_task_execution_live.ex:48
 #, elixir-autogen, elixir-format
 msgid "Hit"
-msgstr "Попадание в кэш"
+msgstr "Попадание"
 
 #: lib/tuist_web/live/gradle_task_execution_live.ex:49
 #, elixir-autogen, elixir-format
@@ -1532,12 +1532,12 @@ msgstr "Не указано"
 #: lib/tuist_web/components/build_health.ex:34
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved. Only builds with a reported estimate are included."
-msgstr "Оценочное время выполнения задач, сэкономленное благодаря попаданиям в кэш. Параллельные задачи могут перекрываться, поэтому это не экономия общего времени сборки. Включены только сборки с указанной оценкой."
+msgstr "Оценочное время выполнения задач, сэкономленное за счёт попаданий в кэш. Параллельные задачи могут выполняться одновременно, поэтому это не экономия общего времени сборки. Включены только сборки с указанной оценкой."
 
 #: lib/tuist_web/components/build_health.ex:133
 #, elixir-autogen, elixir-format
 msgid "No task time estimates reported for this period."
-msgstr "За этот период нет данных об оценке времени выполнения задач."
+msgstr "За этот период нет оценок времени выполнения задач."
 
 #: lib/tuist_web/components/build_health.ex:31
 #: lib/tuist_web/components/build_health.ex:112
@@ -1549,7 +1549,7 @@ msgstr "Суммарное сэкономленное время задач"
 #: lib/tuist_web/live/gradle_build_live.html.heex:192
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved."
-msgstr "Оценочное время выполнения задач, сэкономленное благодаря попаданиям в кэш. Параллельные задачи могут перекрываться, поэтому это не экономия общего времени сборки."
+msgstr "Оценочное время выполнения задач, сэкономленное за счёт попаданий в кэш. Параллельные задачи могут выполняться одновременно, поэтому это не экономия общего времени сборки."
 
 #: lib/tuist_web/components/build_health.ex:66
 #, elixir-autogen, elixir-format
@@ -1559,7 +1559,7 @@ msgstr "Сравнение недоступно"
 #: lib/tuist_web/live/gradle_build_runs_live.ex:241
 #, elixir-autogen, elixir-format
 msgid "Reported name"
-msgstr "Указанное название"
+msgstr "Указанное имя"
 
 #: lib/tuist_web/live/gradle_build_live.html.heex:213
 #, elixir-autogen, elixir-format

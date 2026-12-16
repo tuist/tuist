@@ -15,10 +15,13 @@ defmodule Atlas.TestSupport.StripeClient do
   def put_add_invoice_items(response), do: ProcessRegistry.put({__MODULE__, :add_invoice_items}, response)
   def put_update_invoice(response), do: ProcessRegistry.put({__MODULE__, :update_invoice}, response)
   def put_get_invoice(response), do: ProcessRegistry.put({__MODULE__, :get_invoice}, response)
+
+  def put_pay_invoice_out_of_band(response), do: ProcessRegistry.put({__MODULE__, :pay_invoice_out_of_band}, response)
   def put_get_customer(response), do: ProcessRegistry.put({__MODULE__, :get_customer}, response)
   def put_update_customer(response), do: ProcessRegistry.put({__MODULE__, :update_customer}, response)
   def put_search_customers(response), do: ProcessRegistry.put({__MODULE__, :search_customers}, response)
   def put_create_customer(response), do: ProcessRegistry.put({__MODULE__, :create_customer}, response)
+  def put_search_invoices(response), do: ProcessRegistry.put({__MODULE__, :search_invoices}, response)
 
   def put_list_invoices_page(fixture_key, response) when is_binary(fixture_key) do
     ProcessRegistry.put({__MODULE__, :list_invoices_page, fixture_key}, response)
@@ -86,6 +89,10 @@ defmodule Atlas.TestSupport.StripeClient do
     resolve(:get_invoice, {invoice_id, opts})
   end
 
+  def pay_invoice_out_of_band(invoice_id, opts \\ []) do
+    resolve(:pay_invoice_out_of_band, {invoice_id, opts})
+  end
+
   def get_customer(customer_id, opts \\ []) do
     resolve(:get_customer, {customer_id, opts})
   end
@@ -100,5 +107,9 @@ defmodule Atlas.TestSupport.StripeClient do
 
   def create_customer(attrs, opts \\ []) do
     resolve(:create_customer, {attrs, opts})
+  end
+
+  def search_invoices(query, opts \\ []) do
+    resolve(:search_invoices, {query, opts})
   end
 end

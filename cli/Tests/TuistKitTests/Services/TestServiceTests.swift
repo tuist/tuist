@@ -3,6 +3,7 @@ import FileSystemTesting
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import struct TSCUtility.Version
 import TuistAlert
@@ -67,6 +68,7 @@ final class TestServiceTests: TuistUnitTestCase {
     private var uploadBuildRunService: MockUploadBuildRunServicing!
     private var resolveTestImpactBaselineService: MockResolveTestImpactBaselineServicing!
     private var createTestImpactRunService: MockCreateTestImpactRunServicing!
+    private var gitHistoryService: MockGitHistoryServicing!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -97,6 +99,19 @@ final class TestServiceTests: TuistUnitTestCase {
         uploadBuildRunService = .init()
         resolveTestImpactBaselineService = .init()
         createTestImpactRunService = .init()
+        gitHistoryService = .init()
+        given(gitHistoryService)
+            .sync(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .willReturn(nil)
+        given(gitHistoryService)
+            .uploadFiles(.any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .willReturn()
+        // A server without commit files: selection diffs from the baseline as the tests stub it.
+        given(gitHistoryService)
+            .storeCommitFiles(
+                sha: .any, parentSHAs: .any, repositoryURL: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any
+            )
+            .willReturn(.unsupported)
         given(xcActivityLogController)
             .mostRecentActivityLogFile(projectDerivedDataDirectory: .any, filter: .any)
             .willReturn(nil)
@@ -220,6 +235,7 @@ final class TestServiceTests: TuistUnitTestCase {
             uploadResultBundleService: uploadResultBundleService,
             derivedDataLocator: derivedDataLocator,
             createTestService: createTestService,
+            gitHistoryService: gitHistoryService,
             serverEnvironmentService: serverEnvironmentService,
             ciController: ciController,
             testQuarantineService: testQuarantineService,
@@ -296,6 +312,7 @@ final class TestServiceTests: TuistUnitTestCase {
         createTestService = nil
         resolveTestImpactBaselineService = nil
         createTestImpactRunService = nil
+        gitHistoryService = nil
         gitController = nil
         ciController = nil
         testQuarantineService = nil
@@ -1300,7 +1317,7 @@ final class TestServiceTests: TuistUnitTestCase {
             .willReturn(.test(
                 project: .testGeneratedProject(),
                 fullHandle: "tuist/tuist",
-                testInsights: .init(selectiveTesting: .init(strategy: .coverage))
+                testInsights: .init(coverage: .init(upload: true), selectiveTesting: .init(strategy: .coverage, local: true))
             ))
 
         // When
@@ -1318,6 +1335,63 @@ final class TestServiceTests: TuistUnitTestCase {
         verify(simulatorController)
             .findAvailableDevice(udid: .value("device-id"))
             .called(1)
+    }
+
+    func test_run_tests_selects_by_coverage_on_ci_without_uploading_coverage_and_not_locally_by_default() async throws {
+        for (isCI, selects) in [(true, true), (false, false)] {
+            try await withMockedEnvironment {
+                if isCI { Environment.mocked?.variables["CI"] = "1" }
+                // Given
+                givenGenerator()
+                given(buildGraphInspector)
+                    .workspaceSchemes(graphTraverser: .any)
+                    .willReturn([Scheme.test(name: "ProjectSchemeOne")])
+                let testImpactSelector = LockedValue<TestImpactSelector?>(nil)
+                given(generator)
+                    .generateWithGraph(path: .any, options: .any)
+                    .willProduce { path, _ in
+                        testImpactSelector.mutate { $0 = TestImpactSelector.current }
+                        return (
+                            path,
+                            .test(workspace: .test(schemes: [.test(name: "ProjectSchemeOne")])),
+                            MapperEnvironment()
+                        )
+                    }
+                given(configLoader)
+                    .loadConfig(path: .any)
+                    .willReturn(.test(
+                        project: .testGeneratedProject(),
+                        fullHandle: "tuist/tuist",
+                        testInsights: .init(coverage: .init(upload: false), selectiveTesting: .init(strategy: .coverage))
+                    ))
+
+                // When
+                try await testRun(schemeName: "ProjectSchemeOne", path: try temporaryPath())
+
+                // Then
+                let invocation = await testImpactSelector.value?.invocation
+                XCTAssertEqual(invocation != nil, selects, "CI: \(isCI)")
+                if selects { XCTAssertEqual(invocation?.coverage, false) }
+            }
+        }
+    }
+
+    func test_selectsHere_selects_on_ci_and_locally_only_when_opted_in() throws {
+        let optedOut = Tuist.test(testInsights: .init(selectiveTesting: .init(strategy: .coverage)))
+        let optedIn = Tuist.test(testInsights: .init(selectiveTesting: .init(strategy: .coverage, local: true)))
+
+        XCTAssertTrue(TestService.selectsHere(config: optedOut, isCI: true, environment: [:]))
+        XCTAssertTrue(TestService.selectsHere(
+            config: optedOut, isCI: true, environment: ["TUIST_TEST_SELECTIVE_TESTING_LOCAL": "0"]
+        ))
+        XCTAssertFalse(TestService.selectsHere(config: optedOut, isCI: false, environment: [:]))
+        XCTAssertTrue(TestService.selectsHere(config: optedIn, isCI: false, environment: [:]))
+        XCTAssertTrue(TestService.selectsHere(
+            config: optedOut, isCI: false, environment: ["TUIST_TEST_SELECTIVE_TESTING_LOCAL": "1"]
+        ))
+        XCTAssertFalse(TestService.selectsHere(
+            config: optedIn, isCI: false, environment: ["TUIST_TEST_SELECTIVE_TESTING_LOCAL": "0"]
+        ))
     }
 
     func test_run_tests_individual_scheme_with_no_test_actions() async throws {
@@ -1441,6 +1515,77 @@ final class TestServiceTests: TuistUnitTestCase {
 
     func test_build_skips_report_when_scheme_has_no_test_plans() async throws {
         try await assertSkippedTestReport(emptyScheme: .noTestPlans, action: .build)
+    }
+
+    // swiftlint:disable:next function_body_length
+    func test_run_testWithoutBuilding_reports_the_impact_run_the_build_left_in_derived_data() async throws {
+        // An unsharded build/test split shares only `-derivedDataPath`: the build-only run leaves its
+        // run metadata next to the `.xctestrun`, unless another build replaced the products since.
+        for staleMetadata in [false, true] {
+            runMetadataStorage = RunMetadataStorage()
+            createTestService.reset()
+            let path = try temporaryPath().appending(component: "stale-\(staleMetadata)")
+            let derivedDataPath = path.appending(component: "DerivedData")
+            let buildProductsPath = derivedDataPath.appending(components: "Build", "Products")
+            try await fileSystem.makeDirectory(at: buildProductsPath)
+            let xctestrunPath = buildProductsPath.appending(component: "App_iphonesimulator.xctestrun")
+            let metadataPath = buildProductsPath.appending(component: RunMetadata.fileName)
+            try Data().write(to: xctestrunPath.url)
+            try await fileSystem.writeAsJSON(
+                RunMetadata(
+                    graph: nil,
+                    binaryCacheItems: [:],
+                    selectiveTestingCacheItems: [:],
+                    targetContentHashSubhashes: [:],
+                    buildRunId: nil,
+                    testImpactRunId: "IMPACT-RUN-ID"
+                ),
+                at: metadataPath
+            )
+            let buildDate = Date(timeIntervalSince1970: 1_000_000)
+            try FileManager.default.setAttributes([.modificationDate: buildDate], ofItemAtPath: metadataPath.pathString)
+            try FileManager.default.setAttributes(
+                [.modificationDate: staleMetadata ? buildDate.addingTimeInterval(60) : buildDate],
+                ofItemAtPath: xctestrunPath.pathString
+            )
+            givenSkippedTestsGraph(emptyScheme: .removed, path: path)
+            given(configLoader)
+                .loadConfig(path: .any)
+                .willReturn(.test(project: .testGeneratedProject(), fullHandle: "tuist/tuist"))
+            given(xcodebuildController)
+                .version()
+                .willReturn(nil)
+            var uploadedImpactRunIds: [String?] = []
+            given(createTestService)
+                .createTest(
+                    fullHandle: .any, serverURL: .any, id: .any, testSummary: .any,
+                    buildRunId: .any, gitBranch: .any, gitCommitSHA: .any, gitRef: .any,
+                    gitRemoteURLOrigin: .any, isCI: .any, modelIdentifier: .any,
+                    macOSVersion: .any, xcodeVersion: .any, ciRunId: .any,
+                    ciProjectHandle: .any, ciHost: .any, ciProvider: .any,
+                    shardPlanId: .any, shardIndex: .any, onlyTestIdentifiers: .any, skipTestIdentifiers: .any,
+                    stressNewTests: .any, gitHistory: .any, coverage: .any, coverageEnabled: .any,
+                    testImpactRunId: .any
+                )
+                .willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, impactRunId in
+                    uploadedImpactRunIds.append(impactRunId)
+                    return .init(
+                        duration: 0, id: "test-id", project_id: 1, test_case_runs: [],
+                        _type: .test, url: "https://tuist.dev/tuist/tuist/tests/test-runs/test-id"
+                    )
+                }
+
+            try await testRun(
+                schemeName: "ProjectSchemeOne",
+                path: path,
+                action: .testWithoutBuilding,
+                passthroughXcodeBuildArguments: ["-derivedDataPath", derivedDataPath.pathString],
+                skipQuarantine: true,
+                mode: .remote
+            )
+
+            XCTAssertEqual(uploadedImpactRunIds, [staleMetadata ? nil : "IMPACT-RUN-ID"])
+        }
     }
 
     func test_build_skips_report_when_workspace_scheme_is_removed() async throws {
@@ -5279,7 +5424,9 @@ final class TestServiceTests: TuistUnitTestCase {
                 .willReturn(.test(
                     project: .testGeneratedProject(),
                     fullHandle: fullHandle,
-                    testInsights: testImpactRunID == nil ? .init() : .init(selectiveTesting: .init(strategy: .coverage))
+                    testInsights: testImpactRunID == nil
+                        ? .init()
+                        : .init(coverage: .init(upload: true), selectiveTesting: .init(strategy: .coverage, local: true))
                 ))
             gitController.reset()
             given(gitController)
@@ -5298,6 +5445,7 @@ final class TestServiceTests: TuistUnitTestCase {
                 given(gitController)
                     .checkedOutCommit(workingDirectory: .any)
                     .willReturn(GitCheckedOutCommit(sha: "current-commit", parentSHAs: ["parent"]))
+                given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
                 given(resolveTestImpactBaselineService)
                     .resolveTestImpactBaseline(
                         fullHandle: .any, serverURL: .any, commitSHA: .any, parentSHAs: .any, ancestorSHAs: .any,
@@ -8334,7 +8482,7 @@ final class TestServiceTests: TuistUnitTestCase {
     }
 }
 
-@Suite
+@Suite(.coverageAttribution)
 struct TestServiceShardingTests {
     @Test(.inTemporaryDirectory, .withMockedDependencies(), arguments: [false, true])
     func without_building_restores_context_without_replaying_binary_cache_lookups(sharded: Bool) async throws {
@@ -8867,10 +9015,24 @@ struct TestServiceShardingTests {
             .called(storesHash ? 1 : 0)
     }
 
-    @Test(.inTemporaryDirectory, .withMockedDependencies())
-    func without_building_stores_no_selective_testing_hash_for_a_target_coverage_ran_part_of() async throws {
-        // Coverage-based test selection skipped one of the target's tests through the skip file, so
-        // the target passed without all its tests running.
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedDependencies(),
+        arguments: [
+            // Coverage skipped one of AppTests' tests through the skip file and the other passed.
+            (skippedTests: [SkippedTest(module: "AppTests", suite: "CartTests", name: "testRemove")], shardPasses: true),
+            // Coverage skipped NetworkTests whole, so the shard ran AppTests alone.
+            (skippedTests: [SkippedTest(module: "NetworkTests", suite: nil, name: nil)], shardPasses: true),
+            // A failed shard stores nothing for a module coverage skipped whole.
+            (skippedTests: [SkippedTest(module: "NetworkTests", suite: nil, name: nil)], shardPasses: false),
+        ]
+    )
+    func without_building_stores_selective_testing_hashes_for_tests_coverage_skipped(
+        skippedTests: [SkippedTest],
+        shardPasses: Bool
+    ) async throws {
+        // Tests coverage-based selection skipped are verified at the target's hash, so a target is
+        // stored once every one of its tests passed or was skipped by coverage.
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
         let fixture = TestServiceShardingFixture(
             rootDirectory: temporaryDirectory,
@@ -8918,18 +9080,36 @@ struct TestServiceShardingTests {
                     testIdentifiers: ["AppTests"],
                     skipTestIdentifiers: [],
                     modules: ["AppTests"],
-                    selectiveTestingGraph: SelectiveTestingGraph(testTargetHashes: ["AppTests": "app-hash"]),
-                    skippedTests: [SkippedTest(module: "AppTests", suite: "CartTests", name: "testRemove")]
+                    selectiveTestingGraph: SelectiveTestingGraph(
+                        testTargetHashes: ["AppTests": "app-hash", "NetworkTests": "network-hash"]
+                    ),
+                    skippedTests: skippedTests
                 )
             )
-
-        try await AlertController.$current.withValue(AlertController()) {
-            try await fixture.run(path: temporaryDirectory, shardIndex: 0)
+        if !shardPasses {
+            fixture.xcodebuildController.reset()
+            given(fixture.xcodebuildController)
+                .run(arguments: .any)
+                .willThrow(TestError("xcodebuild failed"))
         }
 
+        await AlertController.$current.withValue(AlertController()) {
+            _ = try? await fixture.run(path: temporaryDirectory, shardIndex: 0)
+        }
+
+        let skippedWhole = skippedTests.contains { $0.suite == nil }
+        let expected: [CacheStorableItem: [AbsolutePath]] = switch (skippedWhole, shardPasses) {
+        case (false, _): [CacheStorableItem(name: "AppTests", hash: "app-hash"): []]
+        case (true, true): [
+                CacheStorableItem(name: "AppTests", hash: "app-hash"): [],
+                CacheStorableItem(name: "NetworkTests", hash: "network-hash"): [],
+            ]
+        // AppTests passed in the result bundle, but nothing vouches for NetworkTests.
+        case (true, false): [CacheStorableItem(name: "AppTests", hash: "app-hash"): []]
+        }
         verify(fixture.cacheStorage)
-            .store(.any, cacheCategory: .value(.selectiveTests))
-            .called(0)
+            .store(.value(expected), cacheCategory: .value(.selectiveTests))
+            .called(1)
     }
 
     @Test(.inTemporaryDirectory, .withMockedDependencies())
@@ -9100,7 +9280,7 @@ private struct TestServiceShardingFixture {
     }
 }
 
-@Suite
+@Suite(.coverageAttribution)
 struct TestServiceSchemePlanningTests {
     @Test(.inTemporaryDirectory, .withMockedDependencies())
     func run_with_passthrough_destination_validates_explicit_platform() async throws {
@@ -9694,6 +9874,7 @@ private struct SchemePlanningScenario {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TestServiceBinaryCacheCoverageTests {
     /// `tuist test` reads the variant resolved from `TUIST_COVERAGE_ENABLED` and `Tuist.swift`, never from the run's
     /// `-enableCodeCoverage`, which only decides whether the run collects coverage.
@@ -9739,6 +9920,7 @@ struct TestServiceBinaryCacheCoverageTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TestServiceCacheDestinationTests {
     @Test(
         .inTemporaryDirectory,
@@ -10057,7 +10239,7 @@ extension [String] {
     }
 }
 
-@Suite
+@Suite(.coverageAttribution)
 struct TestServiceStressNewTestsTests {
     @Test(.inTemporaryDirectory, .withMockedDependencies(), arguments: [StressNewTestsMode.report, .enforce])
     func run_withholds_the_hash_of_a_target_with_a_flaky_new_test(mode: StressNewTestsMode) async throws {
@@ -10459,7 +10641,21 @@ extension StressNewTestsResult {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TestServiceCoverageEnabledTests {
+    /// A run coverage-based selection left nothing to run measured nothing on purpose: its empty
+    /// partial block lets the server fold the commit with the skipped tests carried. Without
+    /// coverage, or without a selection, it sends none.
+    @Test func reportsEmptyPartialCoverageOnlyForASelectionThatRanNothing() {
+        #expect(
+            TestService.skippedRunCoverage(coverageEnabled: true, testImpactRunId: "run")
+                == TestRunCoverage(tool: "xccov", partial: true, files: [])
+        )
+        #expect(TestService.skippedRunCoverage(coverageEnabled: true, testImpactRunId: nil) == nil)
+        #expect(TestService.skippedRunCoverage(coverageEnabled: false, testImpactRunId: "run") == nil)
+        #expect(TestService.skippedRunCoverage(coverageEnabled: nil, testImpactRunId: "run") == nil)
+    }
+
     @Test(.withMockedEnvironment())
     func isFalseWhenTuistDoesNotUploadCoverage() {
         #expect(
@@ -10565,6 +10761,7 @@ private final class LockedValue<Value>: @unchecked Sendable {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TestServiceTargetQueryTests {
     private enum Failure: Error {
         case unexpectedTestExecution
@@ -10889,5 +11086,48 @@ private struct HashSkippedTestImpactGenerator: Generating {
     ) async throws -> (AbsolutePath, Graph, MapperEnvironment) {
         _ = await TestImpactSelector.current?.decide(modules: [], skippedModules: skippedModules, platform: nil) { _ in [] }
         return try await generator.generateWithGraph(path: path, options: options)
+    }
+}
+
+struct TestServiceDirtyCheckoutDetailTests {
+    @Test func namesUpToFiveDirtyFilesAndCountsTheRest() {
+        #expect(TestService.dirtyDetail([]) == nil)
+        #expect(TestService.dirtyDetail(["b.swift", "a.swift"]) == "a.swift, b.swift")
+        #expect(
+            TestService.dirtyDetail(["g", "f", "e", "d", "c", "b", "a"].map { "\($0).swift" })
+                == "a.swift, b.swift, c.swift, d.swift, e.swift and 2 more"
+        )
+        #expect(TestService.dirtyDetail((1 ... 5).map { "\($0).swift" })?.contains("more") == false)
+    }
+
+    @Test func reportsEveryFallbackAsAWarningNamingItsCause() throws {
+        let warnings = AlertController.$current.withValue(AlertController()) {
+            TestService.logTestImpactOutcome(.fallback(
+                runID: "run",
+                reason: .trackedFileChanged,
+                matchedPath: "App/Config.xcconfig",
+                dirtyPaths: ["App/Config.xcconfig", "README.md"]
+            ))
+            TestService.logTestImpactOutcome(.fallback(
+                runID: "run",
+                reason: .dirtyCheckout,
+                matchedPath: nil,
+                dirtyPaths: ["g", "f", "e", "d", "c", "b", "a"].map { "\($0).swift" }
+            ))
+            TestService.logTestImpactOutcome(.fallback(runID: "run", reason: .noBaseline, matchedPath: nil))
+            TestService.logTestImpactOutcome(.selected(
+                TestImpactSelection(runID: "run", requested: 2, selected: 1, skipped: 1, skippedTests: []),
+                skippedModules: []
+            ))
+            TestService.logTestImpactOutcome(nil)
+            return AlertController.current.warnings().map { $0.message.plain() }
+        }
+
+        try #require(warnings.count == 3)
+        #expect(warnings[0].contains("tracked_file_changed (App/Config.xcconfig)"))
+        #expect(warnings[0].contains("App/Config.xcconfig, README.md"))
+        #expect(warnings[1].contains("dirty_checkout"))
+        #expect(warnings[1].contains("a.swift, b.swift, c.swift, d.swift, e.swift and 2 more"))
+        #expect(warnings[2].contains("no_baseline"))
     }
 }

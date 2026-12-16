@@ -5,8 +5,10 @@ defmodule TuistWeb.DashboardNavigation do
 
   alias Tuist.Accounts
   alias Tuist.Authorization
+  alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Projects.Project
+  alias Tuist.Tests.Coverage
   alias TuistWeb.API.BuildEntityResources
   alias TuistWeb.Helpers.BuildEntityLabels
 
@@ -19,7 +21,7 @@ defmodule TuistWeb.DashboardNavigation do
       [
         item(dgettext("dashboard", "Projects"), root <> "/projects", "folders"),
         group(
-          FeatureFlags.runners_enabled?(account),
+          Environment.runners_available?(),
           "sidebar-runners",
           dgettext("dashboard", "Runners"),
           root <> "/runners",
@@ -42,7 +44,21 @@ defmodule TuistWeb.DashboardNavigation do
           dgettext("dashboard_sandboxes", "Sandboxes"),
           root <> "/sandboxes",
           "box_model_2",
-          [item(dgettext("dashboard_sandboxes", "Instances"), root <> "/sandboxes/instances", "stack_2")]
+          [
+            item(dgettext("dashboard_sandboxes", "Instances"), root <> "/sandboxes/instances", "stack_2"),
+            item(
+              dgettext("dashboard_sandboxes", "Prebuilds"),
+              root <> "/sandboxes/prebuilds",
+              "hammer",
+              Authorization.authorize(:sandboxes_update, user, account) == :ok
+            )
+          ]
+        ),
+        item(
+          dgettext("dashboard", "Images"),
+          root <> "/images",
+          "package",
+          admin? and FeatureFlags.account_images_enabled?(account)
         ),
         item(
           dgettext("dashboard", "Members"),
@@ -50,16 +66,11 @@ defmodule TuistWeb.DashboardNavigation do
           "users",
           Accounts.organization?(account) and Authorization.authorize(:organization_read, user, account) == :ok
         ),
-        group(Tuist.Pulse.authorized?(user, account), "sidebar-pulse", "Pulse", nil, "chart_arcs", [
-          item(dgettext("dashboard", "Metrics"), root <> "/~/pulse/metrics", "chart_arcs"),
-          item(dgettext("dashboard", "Logs"), root <> "/~/pulse/logs", "file_text"),
-          item(dgettext("dashboard", "Traces"), root <> "/~/pulse/traces", "list_tree"),
-          item(
-            dgettext("dashboard", "Errors"),
-            root <> "/~/pulse/errors",
-            "alert_circle",
-            Tuist.Pulse.errors_available?()
-          )
+        group(Tuist.Pulse.authorized?(user, account), "sidebar-pulse", "Pulse", root <> "/pulse", "chart_arcs", [
+          item(dgettext("dashboard", "Metrics"), root <> "/pulse/metrics", "chart_arcs"),
+          item(dgettext("dashboard", "Logs"), root <> "/pulse/logs", "file_text"),
+          item(dgettext("dashboard", "Traces"), root <> "/pulse/traces", "list_tree"),
+          item(dgettext("dashboard", "Errors"), root <> "/pulse/errors", "alert_circle")
         ]),
         item(dgettext("dashboard", "Webhooks"), root <> "/webhooks", "webhook", admin?),
         item(dgettext("dashboard", "Cache"), root <> "/cache", "database", admin?),
@@ -110,8 +121,8 @@ defmodule TuistWeb.DashboardNavigation do
         if(Accounts.organization?(account), do: settings <> "/ai/routing", else: settings <> "/ai"),
         dgettext("dashboard", "Manage AI subscriptions and routing"),
         if(Accounts.organization?(account),
-          do: admin? and FeatureFlags.organization_ai_enabled?(account),
-          else: account.user_id == user.id and FeatureFlags.ai_enabled?(user)
+          do: admin? and FeatureFlags.organization_luft_enabled?(account),
+          else: account.user_id == user.id and FeatureFlags.luft_enabled?(user)
         )
       )
     ]
@@ -157,7 +168,7 @@ defmodule TuistWeb.DashboardNavigation do
         dgettext("dashboard", "Code Coverage"),
         root <> "/tests/coverage",
         project.name,
-        project.build_system in [:xcode, :mix] and FeatureFlags.coverage_enabled?(account, project)
+        Coverage.supported?(project)
       ),
       page(
         dgettext("dashboard", "Test Selection"),
@@ -172,7 +183,13 @@ defmodule TuistWeb.DashboardNavigation do
         Project.gradle_project?(project) and not Enum.any?(resources, &(&1.key == :gradle_tasks))
       ),
       page(dgettext("dashboard", "Bazel Cache"), root <> "/bazel-cache", project.name, Project.bazel_project?(project)),
-      page(dgettext("dashboard", "Once Cache"), root <> "/once-cache", project.name, once?),
+      page(dgettext("dashboard", "Struo Cache"), root <> "/once-cache", project.name, once?),
+      page(
+        dgettext("dashboard", "Remote execution"),
+        root <> "/remote-execution",
+        project.name,
+        Project.bazel_project?(project) or once?
+      ),
       page(dgettext("dashboard", "Cargo Cache"), root <> "/cargo-cache", project.name, Project.cargo_project?(project)),
       page(dgettext("dashboard", "Mix Cache"), root <> "/mix-cache", project.name, Project.mix_project?(project)),
       page(dgettext("dashboard", "Xcode Cache"), root <> "/xcode-cache", project.name, Project.xcode_project?(project)),
@@ -265,6 +282,7 @@ defmodule TuistWeb.DashboardNavigation do
           "/module-cache/modules" -> "apps"
           "/previews" -> "devices"
           "/bundles" -> "package"
+          "/remote-execution" -> "cloud_computing"
           "/settings" <> _ -> "settings"
           "/" <> cache when cache in ~w(bazel-cache once-cache cargo-cache mix-cache xcode-cache gradle-cache) -> "server"
           _ -> "subtask"

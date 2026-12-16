@@ -14,9 +14,9 @@ defmodule Condukt.MCP.ToolTest do
     def init(tools), do: {:ok, tools}
 
     @impl true
-    def handle_call(:tools, _from, tools), do: {:reply, tools, tools}
+    def handle_call(:tool_catalog, _from, tools), do: {:reply, {0, tools}, tools}
 
-    def handle_call({:call_tool, name, args, _timeout}, _from, tools) do
+    def handle_call({:call_tool, name, args, _timeout, _generation}, _from, tools) do
       {:reply, {:ok, %{name: name, args: args}}, tools}
     end
   end

@@ -12,7 +12,9 @@ defmodule TuistWeb.OverviewLiveTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
 
-  @render_async_timeout 1_000
+  # The overview loads several ClickHouse analytics asynchronously; give them
+  # CI headroom rather than a one-second performance budget.
+  @render_async_timeout 5_000
 
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture(handle: "user123#{System.unique_integer([:positive])}")
@@ -138,6 +140,23 @@ defmodule TuistWeb.OverviewLiveTest do
       assert html =~ "gradle-overview"
       assert has_element?(lv, ".gradle-overview")
       assert has_element?(lv, "[data-part=widgets]")
+    end
+
+    test "renders completed test runs when non-terminal test runs exist", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      for status <- ["in_progress", "processing", "failed_processing", "success", "failure"] do
+        {:ok, _test} =
+          RunsFixtures.test_fixture(project_id: project.id, build_system: "gradle", status: status, duration: 3000)
+      end
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "#chart-single-test-run-duration")
+      assert has_element?(lv, "[data-part='test-runs-chart']", "Passed runs")
     end
   end
 

@@ -12,6 +12,7 @@ import TuistLoader
 import TuistLogging
 import TuistRootDirectoryLocator
 import TuistServer
+import TuistSnapshotsCommand
 import TuistSupport
 import TuistUniqueIDGenerator
 import TuistXCActivityLog
@@ -20,7 +21,7 @@ import TuistXCResultService
 import XcodeGraph
 import XCResultParser
 
-struct XcodeBuildTestCommandService {
+struct XcodeBuildTestCommandService { // swiftlint:disable:this type_body_length
     private let fileSystem: FileSysteming
     private let xcodeBuildController: XcodeBuildControlling
     private let configLoader: ConfigLoading
@@ -41,6 +42,8 @@ struct XcodeBuildTestCommandService {
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let uploadBuildRunService: UploadBuildRunServicing?
     private let stressNewTestsService: StressNewTestsServicing
+    private let snapshotsTestRunner: SnapshotsTestRunner
+    private let testImpact: XcodeBuildTestImpact
 
     init(
         fileSystem: FileSysteming = FileSystem(),
@@ -62,8 +65,11 @@ struct XcodeBuildTestCommandService {
         shardService: ShardServicing = ShardService(),
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
         uploadBuildRunService: UploadBuildRunServicing? = UploadBuildRunService(),
-        stressNewTestsService: StressNewTestsServicing = StressNewTestsService()
+        stressNewTestsService: StressNewTestsServicing = StressNewTestsService(),
+        snapshotsTestRunner: SnapshotsTestRunner = SnapshotsTestRunner(),
+        testImpact: XcodeBuildTestImpact = XcodeBuildTestImpact()
     ) {
+        self.testImpact = testImpact
         self.fileSystem = fileSystem
         self.xcodeBuildController = xcodeBuildController
         self.configLoader = configLoader
@@ -84,17 +90,20 @@ struct XcodeBuildTestCommandService {
         self.serverEnvironmentService = serverEnvironmentService
         self.uploadBuildRunService = uploadBuildRunService
         self.stressNewTestsService = stressNewTestsService
+        self.snapshotsTestRunner = snapshotsTestRunner
     }
 
-    func run(
+    // swiftlint:disable:next function_body_length
+    private func runTests(
         passthroughXcodebuildArguments: [String],
-        skipQuarantine: Bool = false,
-        shardIndex: Int? = nil,
-        shardReference: String? = nil,
-        shardPlanId: String? = nil,
-        shardArchivePath: AbsolutePath? = nil,
-        mode: TestProcessingMode? = nil,
-        stressNewTests: StressNewTestsMode? = nil
+        skipQuarantine: Bool,
+        shardIndex: Int?,
+        shardReference: String?,
+        shardPlanId: String?,
+        shardArchivePath: AbsolutePath?,
+        mode: TestProcessingMode?,
+        stressNewTests: StressNewTestsMode?,
+        selectiveTesting: Bool
     ) async throws {
         // Read before Tuist appends the shard's own identifiers, and before the quarantine skips: a
         // shard also narrows what runs, but it is a selection Tuist made and is already recorded on
@@ -114,6 +123,9 @@ struct XcodeBuildTestCommandService {
 
         var resolvedShardPlanId: String?
         var shardTestProductsPath: AbsolutePath?
+        // What coverage-based test selection skips: the shard's share of the build's selection, the
+        // selection a `build-for-testing` persisted with the products, or this run's own.
+        var testImpactSkipList: TestImpactSkipList?
         if let shardIndex, let fullHandle = config.fullHandle {
             let serverURL = try serverEnvironmentService.url(configServerURL: config.url)
 
@@ -155,16 +167,34 @@ struct XcodeBuildTestCommandService {
             // other shards, so it runs whatever was not explicitly assigned (newly added or un-enumerated
             // suites) rather than dropping it.
             passthroughXcodebuildArguments += shard.skipTestIdentifiers.flatMap { ["-skip-testing", $0] }
+            testImpactSkipList = TestImpactSkipList(shard.skippedTests)
         }
 
-        if passthroughXcodebuildArguments.contains("test-without-building"),
-           let testProductsPathString = passedValue(for: "-testProductsPath", arguments: passthroughXcodebuildArguments),
-           let testProductsPath = try? AbsolutePath(
-               validating: testProductsPathString,
-               relativeTo: try await Environment.current.currentWorkingDirectory()
-           )
+        let testedModules: [String]?
+        (testImpactSkipList, testedModules) = try await resolveTestImpactSkipList(
+            arguments: passthroughXcodebuildArguments,
+            projectPath: path,
+            config: config,
+            selectiveTesting: selectiveTesting,
+            sharded: shardIndex != nil,
+            shardSkipList: testImpactSkipList
+        )
+        // xcodebuild fails a run whose every test bundle is skipped, so it doesn't run at all.
+        if let testImpactSkipList, let testedModules, !testedModules.isEmpty,
+           Set(testedModules).isSubset(of: testImpactSkipList.modules)
         {
-            await RunMetadataStorage.current.restoreCoverageBuildSources(from: testProductsPath)
+            Logger.current.notice("Coverage-based test selection skipped every test, finishing early.")
+            await uploadSkippedRun(
+                scheme: passedValue(for: "-scheme", arguments: passthroughXcodebuildArguments),
+                config: config,
+                mode: mode,
+                shardPlanId: resolvedShardPlanId,
+                shardIndex: shardIndex,
+                onlyTestIdentifiers: callerOnlyTestIdentifiers,
+                skipTestIdentifiers: callerSkipTestIdentifiers
+            )
+            await cleanUpShardArtifacts(testProductsPath: shardTestProductsPath)
+            return
         }
 
         let xcodeBuildArguments = try await xcodeBuildArgumentParser.parse(passthroughXcodebuildArguments)
@@ -177,10 +207,12 @@ struct XcodeBuildTestCommandService {
 
         let resultBundlePath: AbsolutePath? = resolvedResultBundlePath
         let (mutedTests, skippedTests) = try await loadQuarantinedTests(config: config, skipQuarantine: skipQuarantine)
+        await RunMetadataStorage.current.update(skippedQuarantinedTestIdentifiers: Set(skippedTests.map(\.description)))
         let allQuarantinedTests = mutedTests + skippedTests
-        var xcodeBuildArgumentsWithSkip = passthroughXcodebuildArguments + skippedTests.flatMap { skipped in
-            ["-skip-testing", skipped.description]
-        }
+        // Modules coverage selected nothing in are skipped whole; single tests go to the skip file
+        // TestCoverageAttribution reads in the test process.
+        var xcodeBuildArgumentsWithSkip = passthroughXcodebuildArguments +
+            (skippedTests.map(\.description) + (testImpactSkipList?.modules ?? [])).flatMap { ["-skip-testing", $0] }
         if UploadResultBundleService.uploadsCoverage(config: config) {
             xcodeBuildArgumentsWithSkip = AtomicCoverageCounters.adding(to: xcodeBuildArgumentsWithSkip)
         }
@@ -201,12 +233,14 @@ struct XcodeBuildTestCommandService {
         }
 
         do {
-            try await runCollectingCoverage(
-                arguments: xcodeBuildArgumentsWithSkip,
-                resultBundlePath: resultBundlePath,
-                derivedDataPath: derivedDataPath,
-                config: config
-            )
+            try await withTestImpactSkipFile(testImpactSkipList) {
+                try await runCollectingCoverage(
+                    arguments: xcodeBuildArgumentsWithSkip,
+                    resultBundlePath: resultBundlePath,
+                    derivedDataPath: derivedDataPath,
+                    config: config
+                )
+            }
         } catch {
             if let derivedDataPath {
                 await processBuildRun(
@@ -409,6 +443,143 @@ struct XcodeBuildTestCommandService {
                 resultBundlePath: resultBundlePath
             )
         }
+    }
+}
+
+/// Coverage-based test selection: what a run skips, decided here or read from the build that made
+/// its products.
+extension XcodeBuildTestCommandService {
+    /// A shard skips its share of the build's selection, `test-without-building` the selection a
+    /// `build-for-testing` persisted with the products, and any other run decides its own. Also returns
+    /// the test modules the run tests without the selection: the products' when it tests built
+    /// products, else the scheme's, nil when they can't be read.
+    private func resolveTestImpactSkipList(
+        arguments: [String],
+        projectPath: AbsolutePath,
+        config: Tuist,
+        selectiveTesting: Bool,
+        sharded: Bool,
+        shardSkipList: TestImpactSkipList?
+    ) async throws -> (skipList: TestImpactSkipList?, testedModules: [String]?) {
+        if arguments.contains("test-without-building") {
+            // The build that produced the products recorded its coverage sources and, when coverage
+            // selected, the impact run and its skip list.
+            let currentDirectory = try await Environment.current.currentWorkingDirectory()
+            if let testProductsPathString = passedValue(for: "-testProductsPath", arguments: arguments),
+               let testProductsPath = try? AbsolutePath(validating: testProductsPathString, relativeTo: currentDirectory)
+            {
+                await RunMetadataStorage.current.restoreCoverageBuildSources(from: testProductsPath)
+                await RunMetadataStorage.current.restoreMetadata(from: testProductsPath)
+            } else if let xctestrunString = passedValue(for: "-xctestrun", arguments: arguments),
+                      let xctestrun = try? AbsolutePath(validating: xctestrunString, relativeTo: currentDirectory),
+                      await isRunMetadataCurrent(for: xctestrun)
+            {
+                await RunMetadataStorage.current.restoreMetadata(from: xctestrun.parentDirectory)
+            }
+            let skipList = if let shardSkipList { shardSkipList } else {
+                await RunMetadataStorage.current.testImpactSkip.map { TestImpactSkipList(identifiers: $0) }
+            }
+            return (skipList, skipList == nil ? nil : await testedProductModules(arguments: arguments))
+        }
+        guard !sharded,
+              let decision = await testImpact.decide(
+                  arguments: arguments,
+                  projectPath: projectPath,
+                  config: config,
+                  selectiveTesting: selectiveTesting
+              )
+        else {
+            return (shardSkipList, shardSkipList == nil ? nil : await testedProductModules(arguments: arguments))
+        }
+        let outcome = decision.outcome
+        await RunMetadataStorage.current.update(testImpactRunId: outcome.runID)
+        await RunMetadataStorage.current.update(testImpactSkip: outcome.skipList?.identifiers)
+        TestService.logTestImpactOutcome(outcome, recordsEvidence: TestCoverageEvidenceService.records(config: config))
+        return (outcome.skipList, decision.testTargets)
+    }
+
+    /// The test modules of the `-testProductsPath` or `-xctestrun` products the run tests, after its
+    /// `-only-testing` and `-skip-testing`, nil when there's no `.xctestrun` to read.
+    private func testedProductModules(arguments: [String]) async -> [String]? {
+        guard let currentDirectory = try? await Environment.current.currentWorkingDirectory() else { return nil }
+        var xctestrunPath: AbsolutePath?
+        if let path = passedValue(for: "-xctestrun", arguments: arguments) {
+            xctestrunPath = try? AbsolutePath(validating: path, relativeTo: currentDirectory)
+        } else if let path = passedValue(for: "-testProductsPath", arguments: arguments),
+                  let testProductsPath = try? AbsolutePath(validating: path, relativeTo: currentDirectory)
+        {
+            xctestrunPath = try? await fileSystem.glob(directory: testProductsPath, include: ["**/*.xctestrun"])
+                .collect().first
+        }
+        guard let xctestrunPath,
+              let xcTestRun: XCTestRun = try? await fileSystem.readPlistFile(at: xctestrunPath)
+        else { return nil }
+        return XcodeBuildTestImpact.requestedModules(
+            xcTestRun.testModules,
+            onlyTesting: Self.testIdentifiers(for: "-only-testing", in: arguments),
+            skipTesting: Self.testIdentifiers(for: "-skip-testing", in: arguments)
+        )
+    }
+
+    /// Publishes the completed empty run of an invocation selection skipped entirely, as `tuist test`
+    /// does, so the server folds its commit with every skipped test carried.
+    private func uploadSkippedRun(
+        scheme: String?,
+        config: Tuist,
+        mode: TestProcessingMode,
+        shardPlanId: String?,
+        shardIndex: Int?,
+        onlyTestIdentifiers: [String],
+        skipTestIdentifiers: [String]
+    ) async {
+        guard config.fullHandle != nil, mode != .off else { return }
+        if let scheme {
+            await RunMetadataStorage.current.add(testRunReport: RunReportTestRun(
+                scheme: scheme, totalTests: 0, skippedTests: 0, failedTestNames: [], ranTestModules: 0, skippedTestModules: nil
+            ))
+        }
+        do {
+            _ = try await uploadResultBundleService.uploadTestSummary(
+                testSummary: TestSummary(testPlanName: scheme, status: .passed, duration: 0, testModules: []),
+                resultBundlePath: nil,
+                projectDerivedDataDirectory: nil,
+                config: config,
+                shardPlanId: shardPlanId,
+                shardIndex: shardIndex,
+                onlyTestIdentifiers: onlyTestIdentifiers,
+                skipTestIdentifiers: skipTestIdentifiers,
+                stressNewTests: nil
+            )
+        } catch {
+            AlertController.current.warning(.alert("Failed to upload test results: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Runs `body` with the skip file of the single tests the selection skipped, which
+    /// TestCoverageAttribution reads in the test process.
+    private func withTestImpactSkipFile(
+        _ skipList: TestImpactSkipList?,
+        _ body: () async throws -> Void
+    ) async throws {
+        let environment = try await skipList?.environment(
+            directory: fileSystem.makeTemporaryDirectory(prefix: "test-impact"),
+            fileSystem: fileSystem
+        ) ?? [:]
+        try await XcodeBuildEnvironment.$additionalVariables.withValue(
+            XcodeBuildEnvironment.additionalVariables.merging(environment) { _, new in new },
+            operation: body
+        )
+    }
+
+    /// Whether the run metadata a `build-for-testing` wrote next to `xctestrun` describes it: a build
+    /// made without Tuist since then replaced the `.xctestrun` and left the metadata behind.
+    private func isRunMetadataCurrent(for xctestrun: AbsolutePath) async -> Bool {
+        guard let metadata = try? await fileSystem.fileMetadata(
+            at: xctestrun.parentDirectory.appending(component: RunMetadata.fileName)
+        ),
+            let xctestrunMetadata = try? await fileSystem.fileMetadata(at: xctestrun)
+        else { return false }
+        return xctestrunMetadata.lastModificationDate <= metadata.lastModificationDate
     }
 }
 
@@ -672,7 +843,9 @@ extension XcodeBuildTestCommandService {
         let runStartedAt = Date()
         var runError: Error?
         do {
-            try await XcodeBuildEnvironment.$additionalVariables.withValue(session?.environment ?? [:]) {
+            try await XcodeBuildEnvironment.$additionalVariables.withValue(
+                XcodeBuildEnvironment.additionalVariables.merging(session?.environment ?? [:]) { _, new in new }
+            ) {
                 try await xcodeBuildController.run(arguments: arguments)
             }
         } catch {
@@ -696,6 +869,55 @@ extension XcodeBuildTestCommandService {
 }
 
 extension XcodeBuildTestCommandService {
+    func run(
+        passthroughXcodebuildArguments: [String],
+        skipQuarantine: Bool = false,
+        shardIndex: Int? = nil,
+        shardReference: String? = nil,
+        shardPlanId: String? = nil,
+        shardArchivePath: AbsolutePath? = nil,
+        mode: TestProcessingMode? = nil,
+        stressNewTests: StressNewTestsMode? = nil,
+        // nil decides automatically (see `SnapshotsTestRunner.run`); callers that don't pass it stay off.
+        snapshots: Bool? = false,
+        snapshotSet: String? = nil,
+        selectiveTesting: Bool = true
+    ) async throws {
+        let runTests = {
+            try await self.runTests(
+                passthroughXcodebuildArguments: passthroughXcodebuildArguments,
+                skipQuarantine: skipQuarantine,
+                shardIndex: shardIndex,
+                shardReference: shardReference,
+                shardPlanId: shardPlanId,
+                shardArchivePath: shardArchivePath,
+                mode: mode,
+                stressNewTests: stressNewTests,
+                selectiveTesting: selectiveTesting
+            )
+        }
+        guard snapshots != false else { return try await runTests() }
+        // Images a run filtered out by the caller, a shard or Tuist are skipped, not removed.
+        let callerFiltered = !Self.testIdentifiers(for: "-only-testing", in: passthroughXcodebuildArguments).isEmpty
+            || !Self.testIdentifiers(for: "-skip-testing", in: passthroughXcodebuildArguments).isEmpty
+        try await snapshotsTestRunner.run(
+            enabled: snapshots,
+            set: snapshotSet ?? passedValue(for: "-scheme", arguments: passthroughXcodebuildArguments) ?? "default",
+            path: try await path(passthroughXcodebuildArguments: passthroughXcodebuildArguments),
+            skippedTests: {
+                let tuistSkippedTests = await RunMetadataStorage.current.skippedTests
+                return tuistSkippedTests || callerFiltered || shardIndex != nil
+            },
+            tests: { environment in
+                try await XcodeBuildEnvironment.$additionalVariables.withValue(
+                    XcodeBuildEnvironment.additionalVariables.merging(environment) { _, new in new }
+                ) {
+                    try await runTests()
+                }
+            }
+        )
+    }
+
     private func path(
         passthroughXcodebuildArguments: [String]
     ) async throws -> AbsolutePath {

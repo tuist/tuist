@@ -20,6 +20,7 @@ defmodule Tuist.Tests.RunSelection do
     field :avoided_tests, Ch, type: "UInt32", default: 0
     field :estimated_tests, Ch, type: "UInt32", default: 0
     field :avoided_by, Ch, type: "Map(LowCardinality(String), UInt32)", default: %{}
+    field :avoided_duration_by, Ch, type: "Map(LowCardinality(String), UInt64)", default: %{}
     field :inserted_at, Ch, type: "DateTime64(6)"
   end
 end

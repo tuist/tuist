@@ -3,6 +3,7 @@ defmodule TuistWeb.DocsLive do
   use TuistWeb, :live_view
   use Noora
 
+  import SweetXml, only: [sigil_x: 2]
   import TuistWeb.Docs.MarkdownComponents, warn: false
 
   alias Phoenix.LiveView.AsyncResult
@@ -11,13 +12,19 @@ defmodule TuistWeb.DocsLive do
   alias Tuist.Docs.Redirects
   alias Tuist.Docs.ReleaseStatus
   alias Tuist.Docs.Sidebar
+  alias Tuist.KeyValueStore
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Marketing.SocialCards
   alias TuistWeb.Marketing.StructuredMarkup
 
   @noora_icons_path Path.expand("../../../../noora/lib/noora/icons", __DIR__)
-  @copy_check_icon @noora_icons_path |> Path.join("copy-check.svg") |> File.read!() |> String.trim()
+  @copy_check_icon @noora_icons_path |> Path.join("check.svg") |> File.read!() |> String.trim()
+
+  # Tuist's YouTube channel (https://www.youtube.com/@tuistdev). Its public feed
+  # lists the 15 latest uploads and needs no API key.
+  @youtube_feed_url "https://www.youtube.com/feeds/videos.xml?channel_id=UCOrZLtsfPk6WOk5HwmWCQyw"
+  @latest_videos_cache_key [:docs, :latest_videos]
 
   @overview_headings [
     %{id: "learn-more", text: "Explore Tuist's capabilities", level: 2},
@@ -62,12 +69,21 @@ defmodule TuistWeb.DocsLive do
   end
 
   defp handle_overview(socket) do
-    videos = fetch_latest_videos()
+    # Render whatever the cache holds and fetch on a miss only once connected,
+    # so neither render waits on YouTube.
+    cached_videos = KeyValueStore.get(@latest_videos_cache_key)
+    videos = cached_videos || []
     locale = socket.assigns.locale
+
+    socket =
+      if is_nil(cached_videos) and connected?(socket),
+        do: start_async(socket, :latest_videos, &fetch_latest_videos/0),
+        else: socket
+
     root_path = Paths.root_path(locale)
 
     description =
-      "Build, test, and run Xcode, Gradle, Bazel, Elixir, Rust, and Once projects with Tuist's shared build infrastructure."
+      "Set up CI runners, agent sandboxes, caching, and test insights in Tuist. Find guides for Xcode, Gradle, Bazel, Cargo (Rust), Mix (Elixir), and Struo."
 
     {:noreply,
      socket
@@ -205,7 +221,7 @@ defmodule TuistWeb.DocsLive do
     <div :if={@systems != []} data-part="supported-for">
       <span data-part="supported-label">{dgettext("docs", "Supported for:")}</span>
       <span :for={system <- @systems} data-part="supported-icon" title={system}>
-        <.icon name={"brand_#{system}"} />
+        <.icon name={if system == "struo", do: "brand_once", else: "brand_#{system}"} />
       </span>
     </div>
     """
@@ -213,9 +229,10 @@ defmodule TuistWeb.DocsLive do
 
   def render(%{view: :overview} = assigns) do
     headings =
-      Enum.map(@overview_headings, fn heading ->
+      for heading <- @overview_headings,
+          heading.id != "see-tuist-in-action" or assigns.videos != [] do
         %{heading | text: Gettext.dgettext(TuistWeb.Gettext, "docs", heading.text)}
-      end)
+      end
 
     assigns =
       assigns
@@ -239,7 +256,7 @@ defmodule TuistWeb.DocsLive do
           <p>
             {dgettext(
               "docs",
-              "Code is being produced faster and at greater volume than ever. Tuist plugs into the build systems you already use, on Xcode, Gradle, Bazel, Elixir, Rust, and Once projects, providing the infrastructure that lets software integration and delivery keep pace."
+              "Code is being produced faster and at greater volume than ever. Tuist plugs into the build systems you already use, on Xcode, Gradle, Bazel, Elixir, Rust, and Struo projects, providing the infrastructure that lets software integration and delivery keep pace."
             )}
           </p>
         </section>
@@ -370,10 +387,10 @@ defmodule TuistWeb.DocsLive do
                 <p>
                   {dgettext(
                     "docs",
-                    "Share Xcode, Gradle, Bazel, Rust, and Once build artifacts and audited Elixir dependency bundles across machines and CI. Rust caching is experimental."
+                    "Share Xcode, Gradle, Bazel, Rust, and Struo build artifacts and audited Elixir dependency bundles across machines and CI. Rust caching is experimental."
                   )}
                 </p>
-                <.supported_for systems={~w(apple gradle bazel elixir rust once)} />
+                <.supported_for systems={~w(apple gradle bazel elixir rust struo)} />
               </div>
             </.link>
             <.link
@@ -391,7 +408,7 @@ defmodule TuistWeb.DocsLive do
                     "Understand build performance across local and continuous integration environments before slowdowns affect your team."
                   )}
                 </p>
-                <.supported_for systems={~w(apple gradle bazel elixir rust once)} />
+                <.supported_for systems={~w(apple gradle bazel elixir rust struo)} />
               </div>
             </.link>
           </div>
@@ -440,7 +457,7 @@ defmodule TuistWeb.DocsLive do
                     "Automatically detect flaky tests that fail without code changes and save time spent investigating false failures."
                   )}
                 </p>
-                <.supported_for systems={~w(apple gradle bazel elixir rust once)} />
+                <.supported_for systems={~w(apple gradle bazel elixir rust struo)} />
               </div>
             </.link>
             <.link
@@ -458,7 +475,7 @@ defmodule TuistWeb.DocsLive do
                     "Track test performance, catch slow tests early, and investigate continuous integration failures through reported results and test history."
                   )}
                 </p>
-                <.supported_for systems={~w(apple gradle bazel elixir rust once)} />
+                <.supported_for systems={~w(apple gradle bazel elixir rust struo)} />
               </div>
             </.link>
           </div>
@@ -486,7 +503,7 @@ defmodule TuistWeb.DocsLive do
                     "Share your app with a link so others can run it on their device or simulator without TestFlight setup."
                   )}
                 </p>
-                <.supported_for systems={~w(apple android once)} />
+                <.supported_for systems={~w(apple android struo)} />
               </div>
             </.link>
           </div>
@@ -517,14 +534,28 @@ defmodule TuistWeb.DocsLive do
                     "Run continuous integration workflows on managed macOS and Linux runners, with cache infrastructure colocated next to compute for the best results and shared with your developer machines."
                   )}
                 </p>
-                <.supported_for systems={~w(apple gradle bazel elixir rust once)} />
+                <.supported_for systems={~w(apple gradle bazel elixir rust struo)} />
+              </div>
+            </.link>
+            <.link patch={docs_path("/#{@locale}/guides/features/sandboxes")} data-part="feature-card">
+              <div data-part="image">
+                <span data-part="icon"><.box_model_2 /></span>
+                <span data-part="title">{dgettext("docs", "Sandboxes")}</span>
+              </div>
+              <div data-part="body">
+                <p>
+                  {dgettext(
+                    "docs",
+                    "Run coding agents in Linux or macOS sandboxes that keep your files, tools, and build products when paused."
+                  )}
+                </p>
               </div>
             </.link>
           </div>
         </section>
 
         <%!-- See Tuist in action --%>
-        <section data-part="section-intro">
+        <section :if={@videos != []} data-part="section-intro">
           <h2 id="see-tuist-in-action">{dgettext("docs", "See Tuist in action")}</h2>
           <p>
             {dgettext(
@@ -534,10 +565,10 @@ defmodule TuistWeb.DocsLive do
           </p>
         </section>
 
-        <section data-part="video-cards">
+        <section :if={@videos != []} data-part="video-cards">
           <a
             :for={video <- @videos}
-            href={"https://videos.tuist.dev/w/#{video.uuid}"}
+            href={video.url}
             target="_blank"
             rel="noopener noreferrer"
             data-part="video-card"
@@ -577,14 +608,14 @@ defmodule TuistWeb.DocsLive do
             <p>{dgettext("docs", "Contribute or report issues to our open source repository.")}</p>
           </a>
           <a
-            href="https://slack.tuist.dev"
+            href="https://discord.gg/VDX5Tq8x99"
             target="_blank"
             rel="noopener noreferrer"
             data-part="community-card"
           >
             <div data-part="community-card-header">
-              <.brand_slack />
-              <span>Slack</span>
+              <.brand_discord />
+              <span>Discord</span>
             </div>
             <p>{dgettext("docs", "Chat with the Tuist community in real-time.")}</p>
           </a>
@@ -606,14 +637,14 @@ defmodule TuistWeb.DocsLive do
             </p>
           </a>
           <a
-            href="https://videos.tuist.dev"
+            href="https://www.youtube.com/@tuistdev"
             target="_blank"
             rel="noopener noreferrer"
             data-part="community-card"
           >
             <div data-part="community-card-header">
               <.player_play />
-              <span>{dgettext("docs", "Videos")}</span>
+              <span>YouTube</span>
             </div>
             <p>{dgettext("docs", "Learn from videos from the Tuist team and the community.")}</p>
           </a>
@@ -724,6 +755,15 @@ defmodule TuistWeb.DocsLive do
     {:noreply, socket}
   end
 
+  def handle_async(:latest_videos, {:ok, videos}, %{assigns: %{view: :overview}} = socket) do
+    {:noreply,
+     socket
+     |> assign(:videos, videos)
+     |> assign(:markdown, overview_markdown(socket.assigns.locale, videos))}
+  end
+
+  def handle_async(:latest_videos, _result, socket), do: {:noreply, socket}
+
   defp overview_markdown(locale, videos) do
     cache_path = docs_path("/#{locale}/guides/features/cache")
     build_insights_path = docs_path("/#{locale}/guides/features/build-insights")
@@ -750,7 +790,7 @@ defmodule TuistWeb.DocsLive do
           ""
         ] ++
           Enum.map(videos, fn video ->
-            "- [#{video.name}](https://videos.tuist.dev/w/#{video.uuid})"
+            "- [#{video.name}](#{video.url})"
           end) ++ [""]
       end
 
@@ -760,7 +800,7 @@ defmodule TuistWeb.DocsLive do
         "",
         dgettext(
           "docs",
-          "Code is being produced faster and at greater volume than ever. Tuist plugs into the build systems you already use, on Xcode, Gradle, Bazel, Elixir, Rust, and Once projects, providing the infrastructure that lets software integration and delivery keep pace."
+          "Code is being produced faster and at greater volume than ever. Tuist plugs into the build systems you already use, on Xcode, Gradle, Bazel, Elixir, Rust, and Struo projects, providing the infrastructure that lets software integration and delivery keep pace."
         ),
         "",
         markdown_link(dgettext("docs", "Install Tuist"), install_path),
@@ -783,7 +823,7 @@ defmodule TuistWeb.DocsLive do
         "- #{markdown_link(dgettext("docs", "Cache"), cache_path)}: " <>
           dgettext(
             "docs",
-            "Share Xcode, Gradle, Bazel, Rust, and Once build artifacts and audited Elixir dependency bundles across machines and CI. Rust caching is experimental."
+            "Share Xcode, Gradle, Bazel, Rust, and Struo build artifacts and audited Elixir dependency bundles across machines and CI. Rust caching is experimental."
           ),
         "- #{markdown_link(dgettext("docs", "Insights"), build_insights_path)}: " <>
           dgettext(
@@ -839,6 +879,11 @@ defmodule TuistWeb.DocsLive do
             "docs",
             "Run continuous integration workflows on managed macOS and Linux runners, with cache infrastructure colocated next to compute for the best results and shared with your developer machines."
           ),
+        "- #{markdown_link(dgettext("docs", "Sandboxes"), docs_path("/#{locale}/guides/features/sandboxes"))}: " <>
+          dgettext(
+            "docs",
+            "Run coding agents in Linux or macOS sandboxes that keep your files, tools, and build products when paused."
+          ),
         ""
       ] ++
         video_lines ++
@@ -852,10 +897,11 @@ defmodule TuistWeb.DocsLive do
           "",
           "- [GitHub](https://github.com/tuist/tuist): " <>
             dgettext("docs", "Contribute or report issues to our open source repository."),
-          "- [Slack](https://slack.tuist.dev): " <> dgettext("docs", "Chat with the Tuist community in real-time."),
+          "- [Discord](https://discord.gg/VDX5Tq8x99): " <>
+            dgettext("docs", "Chat with the Tuist community in real-time."),
           "- [Discourse](https://community.tuist.dev): " <>
             dgettext("docs", "Share your ideas, report issues, and discuss with other community members."),
-          "- [#{dgettext("docs", "Videos")}](https://videos.tuist.dev): " <>
+          "- [YouTube](https://www.youtube.com/@tuistdev): " <>
             dgettext("docs", "Learn from videos from the Tuist team and the community."),
           "- [Bluesky](https://bsky.app/profile/tuist.dev): " <>
             dgettext("docs", "Follow us on Bluesky to stay up to date with our work."),
@@ -870,29 +916,54 @@ defmodule TuistWeb.DocsLive do
 
   defp markdown_link(label, href), do: "[#{label}](#{href})"
 
+  # Each node keeps the list for 10 minutes, including an empty list after a
+  # failed fetch, so YouTube is asked at most once per node in that window.
   defp fetch_latest_videos do
-    case Req.get("https://videos.tuist.dev/api/v1/videos",
-           params: [count: 3, sort: "-publishedAt"]
-         ) do
-      {:ok, %{status: 200, body: %{"data" => videos}}} ->
-        Enum.map(videos, fn video ->
-          %{
-            name: video["name"],
-            uuid: video["uuid"],
-            thumbnail_url: "https://videos.tuist.dev#{video["thumbnailPath"]}"
-          }
-        end)
+    KeyValueStore.get_or_update(
+      @latest_videos_cache_key,
+      [ttl: to_timeout(minute: 10)],
+      &request_latest_videos/0
+    )
+  end
 
-      _ ->
-        []
+  defp request_latest_videos do
+    case Req.get(@youtube_feed_url,
+           retry: false,
+           connect_options: [timeout: 1_000],
+           receive_timeout: 2_000
+         ) do
+      {:ok, %{status: 200, body: feed}} when is_binary(feed) -> parse_latest_videos(feed)
+      _ -> []
     end
   end
 
-  defp render_doc_body(%{body_template: template, code_blocks: code_blocks}, assigns) when not is_nil(template) do
-    merged_assigns = Map.put(assigns, :_doc_code_blocks, code_blocks || [])
+  defp parse_latest_videos(feed) do
+    feed
+    |> SweetXml.parse(dtd: :none, quiet: true)
+    |> SweetXml.xpath(~x"//entry"l,
+      id: ~x"./yt:videoId/text()"s,
+      name: ~x"./title/text()"s,
+      url: ~x"./link/@href"s
+    )
+    # The feed also lists Shorts, which make poor cards for a docs page.
+    |> Enum.reject(&String.contains?(&1.url, "/shorts/"))
+    |> Enum.take(3)
+    |> Enum.map(fn video ->
+      %{
+        name: video.name,
+        url: video.url,
+        # i.ytimg.com is the only YouTube image host the CSP allows.
+        thumbnail_url: "https://i.ytimg.com/vi/#{video.id}/hq720.jpg"
+      }
+    end)
+  catch
+    # SweetXml exits on malformed XML.
+    :exit, _ -> []
+  end
 
+  defp render_doc_body(%{body_template: template}, assigns) when not is_nil(template) do
     {rendered, _} =
-      Code.eval_quoted(template, [assigns: merged_assigns], Macro.Env.prune_compile_info(__ENV__))
+      Code.eval_quoted(template, [assigns: assigns], Macro.Env.prune_compile_info(__ENV__))
 
     rendered
   end

@@ -33,6 +33,9 @@ public struct AnalyticsUploadCommand: AsyncParsableCommand, ProjectPathProviding
     @Option(name: .long, help: .hidden)
     var projectPath: String?
 
+    @Flag(name: .long, help: .hidden)
+    var prepareEvent: Bool = false
+
     public var path: String? { projectPath }
 
     public func run() async throws {
@@ -41,7 +44,8 @@ public struct AnalyticsUploadCommand: AsyncParsableCommand, ProjectPathProviding
             fullHandle: fullHandle,
             serverURL: serverURL,
             sessionDirectory: sessionDirectory,
-            projectPath: projectPath
+            projectPath: projectPath,
+            prepareEvent: prepareEvent
         )
     }
 }

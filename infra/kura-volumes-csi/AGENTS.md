@@ -89,9 +89,26 @@ and opens AES-256-GCM with AAD = volume id || 0x00 || decimal key version; the
 plaintext is the 32-byte LUKS passphrase. The controller docs in
 `TuistWeb.Internal.KuraVolumeKeysController` are the wire contract.
 
+`KEY_TRANSPORT` switches to the hybrid v3 transport, for a share of nodes with
+`KEY_TRANSPORT_PERCENT`. Both come only through `envFrom` from the optional
+`kura-volumes-csi-key-transport` ConfigMap in `kura-volumes`, which no chart
+renders, so a deploy never resets them; never add them to the chart's `env`,
+which would beat `envFrom`. The plugin reads them at start. In v3 the request
+adds a fresh ML-KEM-768 `mlkem_public_key`, the audience hashes `public_key ||
+mlkem_public_key`, the response adds `mlkem_ciphertext`, and the key becomes
+`HKDF-SHA256(mlkem_shared || X25519(eph) || X25519(static), salt = the v2 salt
+|| mlkem_public_key || mlkem_ciphertext, info =
+"kura-volume-key-transport/v3", 32)`. Unset or `v2` is the protocol above.
+`v3-fallback` repeats a fetch over v2 when the server answers 401, as one that
+predates v3 does, so a server rollback does not stop stages; `v3` never falls
+back and refuses a v3 answer without `mlkem_ciphertext`. A value the plugin
+does not know keeps v2. `security/key-management.md` has the rollout and
+revert order.
+
 Without a pinned key, or without its pod identity, the plugin still unstages
 and deletes but every fetch fails. 5xx, throttled TokenRequests and network
-errors are retried and surface as `Unavailable`; 401/403 and refused
+errors are retried and surface as `Unavailable`; 401/403 (after the
+`v3-fallback` retry over v2) and refused
 TokenRequests become `PermissionDenied`, 404 `NotFound`. A response that does
 not open, lacks a positive `key_version` or differs from the requested version
 is an `Internal` error.
@@ -201,12 +218,23 @@ checker and pool preparation refuses to mutate a VG without it.
 
 On thin nodes the plugin serves `kura_volumes_thin_pool_*` gauges (data and
 metadata used/size bytes, `read_only`, `out_of_data_space`, `healthy`,
-`last_observation_timestamp_seconds`) on `METRICS_ADDRESS` (`:9809` in the
+`last_observation_timestamp_seconds`, and the admission figures
+`usable_bytes`, `committed_bytes`, `unattributed_mapped_bytes` and
+`available_commitment_bytes`) on `METRICS_ADDRESS` (`:9809` in the
 chart). They are recorded from the advertiser's pool observations, never by a
 scrape running LVM, and carry only `node`, `vg` and `pool`. A failed
 observation removes the usage series. Alerts are in
 `infra/helm/k8s-monitoring/kura-thin-pool-alert-rules.json`. Do not treat VM
 qualification with host-installed tooling as proof that the packaged image has
 those tools. Never run offline metadata checks against a live metadata device.
+
+`tuist.dev/kura-disk` advertises `usable_bytes` only. The scheduler subtracts
+pod requests from it, while CreateVolume refuses against `committed_bytes`,
+which also counts volumes no pod requests and unattributed mappings; the
+server's capacity admission counts the former per node. Do not subtract either
+from the advertised value: kubelet re-admits resident pods against it after a
+restart, and a pod whose template reserves a larger sibling's volume can
+request more than its own volume commits, so a lowered value can reject a
+serving pod. Compare `committed_bytes` with the node's pod requests instead.
 
 - Borrowed child volumes (`internal/driver/borrowed.go`) are experimental and build only with `-tags kuraborrowed`; `borrowed_disabled.go` is the shipping behaviour and refuses them. Keep new borrowed code behind the tag and keep shared record types in `borrowed_shared.go`.

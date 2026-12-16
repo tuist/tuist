@@ -361,6 +361,42 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
       refute_received {:deleted, ^recent_run_artifact_prefix}
     end
 
+    test "failed run prefix deletion is retried without advancing either cursor" do
+      project = project_fixture()
+      account = project.account
+      subscription_fixture(account_id: account.id, plan: :air)
+
+      runs =
+        for days <- [10, 9] do
+          command_event_fixture(project_id: project.id, ran_at: DateTime.add(DateTime.utc_now(), -days, :day))
+        end
+
+      prefixes = Enum.map(runs, &"#{CommandEvents.get_command_event_artifact_base_path_key(&1.id, project)}/")
+      [first_prefix, failed_prefix] = prefixes
+      job = insert_job(DeleteExpiredRunSessionsWorker, %{"account_id" => account.id, "batch_size" => 2})
+
+      stub(Storage, :delete_all_objects, fn
+        ^first_prefix, _ -> :ok
+        ^failed_prefix, _ -> {:error, :unavailable}
+      end)
+
+      assert {:error, :unavailable} = DeleteExpiredRunSessionsWorker.perform(job)
+      assert Repo.reload!(job).args == job.args
+      refute Repo.get_by(ArtifactRetentionCursor, account_id: account.id, artifact_type: :run_session)
+
+      stub(Storage, :delete_all_objects, fn prefix, _ ->
+        send(self(), {:retried_prefix, prefix})
+        :ok
+      end)
+
+      assert {:snooze, 0} = DeleteExpiredRunSessionsWorker.perform(job)
+      assert_received {:retried_prefix, ^first_prefix}
+      assert_received {:retried_prefix, ^failed_prefix}
+
+      assert Repo.get_by!(ArtifactRetentionCursor, account_id: account.id, artifact_type: :run_session).after_id ==
+               List.last(runs).id
+    end
+
     test "the run session worker paginates by command event run time" do
       project = project_fixture()
       account = project.account

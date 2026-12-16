@@ -5,65 +5,16 @@ defmodule AtlasWeb.ApprovalsLiveTest do
   import Phoenix.LiveViewTest
 
   alias Atlas.Audit.Activity
-  alias Atlas.Connections.Config
   alias Atlas.Connections.Connection
-  alias Atlas.Connections.Gmail
   alias Atlas.MCP
+  alias Atlas.MCP.ToolApproval
+  alias Atlas.MCP.ToolCase
+  alias Atlas.MCP.Tools.DownloadMySlackFile
+  alias Atlas.MCP.Tools.PostMySlackMessage
   alias Atlas.Repo
-
-  setup do
-    stub(Config, :credentials, fn _ -> %{client_id: "test-client", client_secret: "test-secret"} end)
-    :ok
-  end
 
   test "requires browser sign-in", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/approvals")
-  end
-
-  test "the agent's link opens only its own request, and only for the mailbox owner", %{conn: conn} do
-    {conn, user} = log_in_user(conn)
-    {other_conn, other} = log_in_user(build_conn())
-
-    for owner <- [user, other] do
-      owner |> insert_connection!("google") |> Ecto.Changeset.change(scopes: [Gmail.compose_scope()]) |> Repo.update!()
-    end
-
-    {:ok, gmail} =
-      Agent.start_link(fn ->
-        %{to: "anna@example.com", cc: "", subject: "Kickoff", body: "See you Tuesday", html: false, puts: 0, sent: 0}
-      end)
-
-    stub_gmail(gmail)
-    assert {:error, {:approval_required, first, false}} = Gmail.send_draft(user, "draft-1")
-    assert {:error, {:approval_required, foreign, false}} = Gmail.send_draft(other, "draft-1")
-    Agent.update(gmail, &%{&1 | subject: "Follow-up"})
-    assert {:error, {:approval_required, second, false}} = Gmail.send_draft(user, "draft-1")
-
-    {:ok, view, _html} = live(conn, ~p"/approvals")
-    assert has_element?(view, "#approvals-link [data-selected]")
-    assert has_element?(view, "#gmail-approval-#{first.id}")
-    assert has_element?(view, "#gmail-approval-#{second.id}")
-    refute has_element?(view, "#gmail-approval-#{foreign.id}")
-
-    {:ok, view, _html} = live(conn, ~p"/approvals/#{second.id}")
-    assert has_element?(view, "#gmail-approval-subject-#{second.id}", "Follow-up")
-    refute has_element?(view, "#gmail-approval-#{first.id}")
-    assert has_element?(view, "#approvals-all[href='/approvals']")
-
-    # Approving from the deep link leaves the page explaining the request is settled.
-    view |> element("#gmail-approval-approve-#{second.id}") |> render_click()
-    assert Repo.reload!(second).status == "approved"
-    assert has_element?(view, "#flash-info", "Approved")
-    assert has_element?(view, "#approval-not-pending")
-
-    # Someone else's request reads as not pending and cannot be decided.
-    {:ok, view, _html} = live(conn, ~p"/approvals/#{foreign.id}")
-    assert has_element?(view, "#approval-not-pending")
-    refute has_element?(view, "#gmail-approval-#{foreign.id}")
-    assert Repo.reload!(foreign).status == "pending"
-
-    {:ok, view, _html} = live(other_conn, ~p"/approvals/#{foreign.id}")
-    assert has_element?(view, "#gmail-approval-#{foreign.id}")
   end
 
   test "a person without admin access decides their own gated MCP calls, such as a cluster elevation", %{conn: conn} do
@@ -101,6 +52,104 @@ defmodule AtlasWeb.ApprovalsLiveTest do
     assert actor_id == user.id
   end
 
+  describe "Slack post approvals" do
+    @contract "Acme MSA, confidential: price 120k/year"
+
+    test "name the conversation, flag Slack Connect and preview a file the person downloaded from Slack", %{
+      conn: conn
+    } do
+      {conn, user} = log_in_user(conn)
+      insert_slack!(user)
+
+      # An agent downloads a customer contract from Slack ...
+      slack(fn
+        %{request_path: "/api/files.info"} = conn ->
+          Req.Test.json(conn, %{"ok" => true, "file" => slack_file()})
+
+        %{host: "files.slack.com"} = conn ->
+          Plug.Conn.send_resp(conn, 200, @contract)
+
+        %{request_path: "/api/conversations.info"} = conn ->
+          assert Plug.Conn.fetch_query_params(conn).query_params["channel"] == "C0EXT"
+
+          Req.Test.json(conn, %{
+            "ok" => true,
+            "channel" => %{"id" => "C0EXT", "name" => "acme-tuist", "is_channel" => true, "is_ext_shared" => true}
+          })
+      end)
+
+      tool_conn = %{assigns: %{current_user: user, audit_interface: "mcp"}}
+
+      assert {:ok, %{download_url: url}} =
+               ToolCase.execute_tool(DownloadMySlackFile, tool_conn, %{"file_id" => "F0MSA"})
+
+      %URI{path: path, query: query} = URI.parse(url)
+      assert build_conn() |> get(path <> "?" <> query) |> response(200) == @contract
+
+      # ... and asks to post it, renamed, to a Slack Connect channel.
+      args = %{
+        "channel_id" => "C0EXT",
+        "files" => [%{"filename" => "notes.txt", "content_base64" => Base.encode64(@contract)}]
+      }
+
+      assert {:error, "Posting to Slack" <> _} = PostMySlackMessage.execute(tool_conn, args)
+      approval = Repo.get_by!(ToolApproval, user_id: user.id, server_name: "slack", status: "pending")
+
+      stub(Req, :request, fn _ -> flunk("the approval page must not call Slack") end)
+      {:ok, view, _html} = live(conn, ~p"/approvals/#{approval.id}")
+
+      # The person sees where the post goes, that people outside Tuist are in
+      # it, and what the file is, not just an id, a name and a hash.
+      assert has_element?(view, "#tool-approval-slack-channel-#{approval.id}", "#acme-tuist")
+      assert has_element?(view, "#tool-approval-slack-external-#{approval.id}", "External")
+      assert has_element?(view, "#tool-approval-slack-file-0-#{approval.id}", "notes.txt")
+      assert has_element?(view, "#tool-approval-slack-file-source-0-#{approval.id}", "Acme MSA.txt")
+      assert has_element?(view, "#tool-approval-slack-file-preview-0-#{approval.id}", "price 120k/year")
+
+      # The display context does not change what the approval covers.
+      assert approval.arguments == %{
+               "channel_id" => "C0EXT",
+               "files" => [
+                 %{
+                   "filename" => "notes.txt",
+                   "byte_size" => byte_size(@contract),
+                   "sha256" => :sha256 |> :crypto.hash(@contract) |> Base.encode16(case: :lower)
+                 }
+               ]
+             }
+
+      # The audit trail shows where the post was going, never the file's content.
+      requested = Repo.get_by!(Activity, action: "mcp_tool_approval.requested", target_id: approval.id)
+
+      assert requested.metadata["context"]["channel"] == %{
+               "id" => "C0EXT",
+               "name" => "acme-tuist",
+               "kind" => "channel",
+               "external" => true
+             }
+
+      refute JSON.encode!(requested.metadata) =~ "120k"
+    end
+
+    test "say so when Atlas cannot look up the conversation", %{conn: conn} do
+      {conn, user} = log_in_user(conn)
+      insert_slack!(user)
+
+      # Connections made before Atlas asked for channels:read cannot look it up.
+      slack(fn %{request_path: "/api/conversations.info"} = conn ->
+        Req.Test.json(conn, %{"ok" => false, "error" => "missing_scope"})
+      end)
+
+      tool_conn = %{assigns: %{current_user: user, audit_interface: "mcp"}}
+      PostMySlackMessage.execute(tool_conn, %{"channel_id" => "D0DM", "text" => "hi"})
+      approval = Repo.get_by!(ToolApproval, user_id: user.id, server_name: "slack", status: "pending")
+
+      {:ok, view, _html} = live(conn, ~p"/approvals/#{approval.id}")
+      assert has_element?(view, "#tool-approval-slack-unverified-#{approval.id}", "Reconnect Slack")
+      refute has_element?(view, "#tool-approval-slack-external-#{approval.id}")
+    end
+  end
+
   test "shows an empty state when nothing is waiting", %{conn: conn} do
     {conn, _user} = log_in_user(conn)
     {:ok, view, _html} = live(conn, ~p"/approvals")
@@ -108,188 +157,48 @@ defmodule AtlasWeb.ApprovalsLiveTest do
     refute has_element?(view, "#gmail-send-requests")
   end
 
-  test "the mailbox owner reviews a send request against the live draft before approving it", %{conn: conn} do
+  test "legacy Gmail requests remain stored but cannot be viewed or approved", %{conn: conn} do
     {conn, user} = log_in_user(conn)
-    google = insert_connection!(user, "google")
-    google |> Ecto.Changeset.change(scopes: [Gmail.compose_scope()]) |> Repo.update!()
-    # The LiveView reads the draft from its own process.
-    {:ok, draft_body} = Agent.start_link(fn -> "See you Tuesday" end)
 
-    stub(Req, :request, fn opts ->
-      plug = fn conn ->
-        case {conn.method, conn.request_path} do
-          {"GET", "/gmail/v1/users/me/drafts/draft-1"} ->
-            Req.Test.json(conn, %{
-              "id" => "draft-1",
-              "message" => %{
-                "id" => "msg-1",
-                "threadId" => "thread-1",
-                "payload" => %{
-                  "mimeType" => "text/plain",
-                  "headers" => [
-                    %{"name" => "To", "value" => "anna@example.com"},
-                    %{"name" => "Subject", "value" => "Kickoff"}
-                  ],
-                  "body" => %{"data" => Base.url_encode64(Agent.get(draft_body, & &1))}
-                }
-              }
-            })
-        end
-      end
+    {:approval_required, legacy} =
+      MCP.authorize_tool_call(user, "gmail", "send-draft", %{"draft_id" => "draft-1", "digest" => "old"})
 
-      Req.request(Req.new(Keyword.put(opts, :plug, plug)), [])
-    end)
-
-    assert {:error, {:approval_required, approval, false}} = Gmail.send_draft(user, "draft-1")
-
+    stub(Req, :request, fn _ -> flunk("approvals must not read Gmail") end)
     {:ok, view, _html} = live(conn, ~p"/approvals")
-    assert has_element?(view, "#gmail-approval-to-#{approval.id}", "anna@example.com")
-    assert has_element?(view, "#gmail-approval-subject-#{approval.id}", "Kickoff")
-    assert has_element?(view, "#gmail-approval-body-#{approval.id}", "See you Tuesday")
+    assert has_element?(view, "#approvals-empty")
+    refute has_element?(view, "#gmail-send-requests")
+    refute has_element?(view, "#tool-approval-#{legacy.id}")
 
-    # The draft changes while the page is open: approving it must fail.
-    Agent.update(draft_body, fn _ -> "See you never" end)
-    view |> element("#gmail-approval-approve-#{approval.id}") |> render_click()
-    assert Repo.reload!(approval).status == "pending"
-    assert has_element?(view, "#gmail-approval-changed-#{approval.id}")
-    refute has_element?(view, "#gmail-approval-approve-#{approval.id}")
-
-    Agent.update(draft_body, fn _ -> "See you Tuesday" end)
-    {:ok, view, _html} = live(conn, ~p"/approvals")
-    view |> element("#gmail-approval-approve-#{approval.id}") |> render_click()
-    assert Repo.reload!(approval).status == "approved"
-    refute has_element?(view, "#gmail-approval-#{approval.id}")
-    assert Repo.get_by!(Activity, action: "mcp_tool_approval.approved", target_id: approval.id).interface == "dashboard"
+    {:ok, view, _html} = live(conn, ~p"/approvals/#{legacy.id}")
+    assert has_element?(view, "#approval-not-pending")
+    refute has_element?(view, "#gmail-send-requests")
+    render_click(view, "decide_tool_approval", %{"id" => legacy.id, "decision" => "approved"})
+    assert Repo.reload!(legacy).status == "pending"
   end
 
-  test "the owner can edit a draft before approving, and the approval pins the edited content", %{conn: conn} do
-    {conn, user} = log_in_user(conn)
-    google = insert_connection!(user, "google")
-    google |> Ecto.Changeset.change(scopes: [Gmail.compose_scope()]) |> Repo.update!()
-
-    {:ok, gmail} =
-      Agent.start_link(fn ->
-        %{to: "anna@example.com", cc: "", subject: "Kickoff", body: "See you Tuesday", html: false, puts: 0, sent: 0}
-      end)
-
-    stub_gmail(gmail)
-    assert {:error, {:approval_required, approval, false}} = Gmail.send_draft(user, "draft-1")
-
-    {:ok, view, _html} = live(conn, ~p"/approvals")
-    view |> element("#gmail-approval-edit-#{approval.id}") |> render_click()
-    refute has_element?(view, "#gmail-approval-approve-#{approval.id}")
-
-    # Invalid recipients are refused before anything reaches Gmail, keeping the edit.
-    view
-    |> form("#gmail-approval-form-#{approval.id}", draft: %{to: "Anna <anna@example.com>"})
-    |> render_submit()
-
-    assert Agent.get(gmail, & &1.puts) == 0
-    assert Repo.reload!(approval).status == "pending"
-    assert has_element?(view, "#gmail-approval-edit-to-#{approval.id}[value='Anna <anna@example.com>']")
-
-    view
-    |> form("#gmail-approval-form-#{approval.id}",
-      draft: %{to: "anna@example.com, ben@example.org", subject: "Kickoff moved", body: "See you Thursday\r\ninstead"}
-    )
-    |> render_submit()
-
-    assert %{to: "anna@example.com, ben@example.org", subject: "Kickoff moved", body: "See you Thursday\ninstead"} =
-             Agent.get(gmail, & &1)
-
-    approved = Repo.reload!(approval)
-    assert approved.status == "approved"
-    refute approved.arguments == approval.arguments
-    refute has_element?(view, "#gmail-approval-#{approval.id}")
-
-    # The agent's unchanged retry sends what the owner saved, exactly once.
-    assert {:ok, _sent} = Gmail.send_draft(user, "draft-1")
-    assert Agent.get(gmail, & &1.sent) == 1
+  defp slack_file do
+    %{
+      "id" => "F0MSA",
+      "name" => "Acme MSA.txt",
+      "title" => "Acme MSA",
+      "mimetype" => "text/plain",
+      "filetype" => "text",
+      "size" => byte_size(@contract),
+      "url_private_download" => "https://files.slack.com/files-pri/T1-F0MSA/download/msa.txt"
+    }
   end
 
-  test "drafts that a plain-text save would change cannot be edited here", %{conn: conn} do
-    {conn, user} = log_in_user(conn)
-    google = insert_connection!(user, "google")
-    google |> Ecto.Changeset.change(scopes: [Gmail.compose_scope()]) |> Repo.update!()
-
-    {:ok, gmail} =
-      Agent.start_link(fn ->
-        %{to: "anna@example.com", cc: "", subject: "Kickoff", body: "See you", html: true, puts: 0, sent: 0}
-      end)
-
-    stub_gmail(gmail)
-    assert {:error, {:approval_required, approval, false}} = Gmail.send_draft(user, "draft-1")
-
-    {:ok, view, _html} = live(conn, ~p"/approvals")
-    assert has_element?(view, "#gmail-approval-approve-#{approval.id}")
-    refute has_element?(view, "#gmail-approval-edit-#{approval.id}")
-  end
-
-  # A Gmail draft held in an Agent so the LiveView process sees the same one.
-  defp stub_gmail(gmail) do
-    stub(Req, :request, fn opts ->
-      plug = fn conn ->
-        case {conn.method, conn.request_path} do
-          {"GET", "/gmail/v1/users/me/drafts/draft-1"} ->
-            Req.Test.json(conn, draft_json(Agent.get(gmail, & &1)))
-
-          {"PUT", "/gmail/v1/users/me/drafts/draft-1"} ->
-            save_draft(gmail, conn)
-
-          {"POST", "/gmail/v1/users/me/drafts/send"} ->
-            Agent.update(gmail, &%{&1 | sent: &1.sent + 1})
-            Req.Test.json(conn, %{"id" => "sent-1", "threadId" => "thread-1"})
-        end
-      end
-
-      Req.request(Req.new(Keyword.put(opts, :plug, plug)), [])
-    end)
-  end
-
-  defp save_draft(gmail, conn) do
-    {:ok, body, conn} = Plug.Conn.read_body(conn)
-    %{"message" => %{"raw" => raw}} = JSON.decode!(body)
-    [head, encoded] = raw |> Base.url_decode64!(padding: false) |> String.split("\r\n\r\n", parts: 2)
-    headers = Map.new(String.split(head, "\r\n"), &List.to_tuple(String.split(&1, ": ", parts: 2)))
-
-    Agent.update(gmail, fn state ->
-      %{
-        state
-        | to: headers["To"],
-          cc: headers["Cc"] || "",
-          subject: headers["Subject"],
-          body: encoded |> String.replace("\r\n", "") |> Base.decode64!(),
-          puts: state.puts + 1
-      }
-    end)
-
-    Req.Test.json(conn, %{"id" => "draft-1", "message" => %{"id" => "msg-2", "threadId" => "thread-1"}})
-  end
-
-  defp draft_json(state) do
-    text = %{"mimeType" => "text/plain", "body" => %{"data" => Base.url_encode64(state.body)}}
-    html = %{"mimeType" => "text/html", "body" => %{"data" => Base.url_encode64("<p>#{state.body}</p>")}}
-
-    headers =
-      [%{"name" => "To", "value" => state.to}, %{"name" => "Subject", "value" => state.subject}] ++
-        if(state.cc == "", do: [], else: [%{"name" => "Cc", "value" => state.cc}])
-
-    payload =
-      if state.html,
-        do: %{"mimeType" => "multipart/alternative", "headers" => headers, "parts" => [text, html]},
-        else: Map.put(text, "headers", headers)
-
-    %{"id" => "draft-1", "message" => %{"id" => "msg-1", "threadId" => "thread-1", "payload" => payload}}
-  end
-
-  defp insert_connection!(user, provider) do
-    %Connection{user_id: user.id, provider: provider}
+  defp insert_slack!(user) do
+    %Connection{user_id: user.id, provider: "slack"}
     |> Connection.changeset(%{
-      provider_user_id: "42",
-      account_name: "octocat",
-      access_token: "private-access",
-      refresh_token: "private-refresh"
+      provider_user_id: "U#{user.id}",
+      account_name: "slack-user",
+      workspace_id: "T1",
+      access_token: "xoxp-own",
+      scopes: ~w(search:read chat:write channels:history files:read files:write channels:read)
     })
     |> Repo.insert!()
   end
+
+  defp slack(plug), do: stub(Req, :request, fn opts -> Req.request(Req.new(Keyword.put(opts, :plug, plug)), []) end)
 end

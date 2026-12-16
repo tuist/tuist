@@ -41,7 +41,7 @@ defmodule TuistWeb.UserSessionController do
         turnstile_verified_create(conn, params, info)
 
       {:deny, _limit} ->
-        log_authentication_outcome("rate_limited")
+        log_authentication_outcome("rate_limited", extract_email(params))
 
         conn
         |> put_flash(:error, dgettext("dashboard", "You've exceeded the rate limit. Try again later."))
@@ -60,7 +60,7 @@ defmodule TuistWeb.UserSessionController do
         do_create(conn, params, info)
 
       {:error, _reason} ->
-        log_authentication_outcome("turnstile_failed")
+        log_authentication_outcome("turnstile_failed", extract_email(params))
 
         conn
         |> put_flash(:email, extract_email(params))
@@ -98,14 +98,14 @@ defmodule TuistWeb.UserSessionController do
 
     case Accounts.get_user_by_email_and_password(email, password) do
       {:ok, user} ->
-        log_authentication_outcome("success")
+        log_authentication_outcome("success", email)
 
         conn
         |> put_flash(:info, info)
         |> Authentication.log_in_user(user, user_params)
 
       {:error, :invalid_email_or_password} ->
-        log_authentication_outcome("invalid_credentials")
+        log_authentication_outcome("invalid_credentials", email)
 
         # In order to prevent user enumeration attacks, don't disclose whether the email is registered.
         conn
@@ -115,7 +115,7 @@ defmodule TuistWeb.UserSessionController do
         |> halt()
 
       {:error, :not_confirmed} ->
-        log_authentication_outcome("unconfirmed")
+        log_authentication_outcome("unconfirmed", email)
 
         # Valid credentials but an unconfirmed email. The password already proved
         # ownership, so carry the email to the resend page for a one-click resend
@@ -131,8 +131,16 @@ defmodule TuistWeb.UserSessionController do
   # so the response status cannot tell them apart. Reviewing authentication
   # needs an explicit outcome to count, which is what this emits. The acting
   # address is already on the record from the observability context.
-  defp log_authentication_outcome(outcome) do
-    Logger.info("authentication attempt", auth_outcome: outcome)
+  #
+  # `auth_principal` is a keyed pseudonym of the email tried. Single attempts
+  # against several usernames from one address (how ARTEX found a dormant bot
+  # account at Bitrise) show up as many principals per `client_address`; Pulse
+  # counts them, so no replica has to hold shared state.
+  defp log_authentication_outcome(outcome, email) do
+    Logger.info("authentication attempt",
+      auth_outcome: outcome,
+      auth_principal: Tuist.ThreatIndicators.principal(email)
+    )
   end
 
   def new(conn, params) do

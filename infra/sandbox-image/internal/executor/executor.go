@@ -6,12 +6,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"syscall"
 	"time"
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	worker "github.com/tuist/tuist/infra/sandbox-image/internal/reapi"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -31,6 +35,10 @@ type request struct {
 }
 
 const actionMemoryLimit = 256 << 20
+
+// actionUID is the template's `builder` account, which runs REAPI commands.
+// It is not `user` (UID 1000), which has passwordless sudo.
+const actionUID = 2000
 
 // ConfigureRuntime prepares an agent that will run one action and then be
 // destroyed with its VM: collecting garbage would only add pauses, so the Go
@@ -68,10 +76,40 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
 	defer cancel()
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+token, "x-tuist-account-handle", r.Account))
-	w := worker.Worker{CAS: worker.NewCAS(conn, r.Instance), Root: actionRoot, Image: r.Image, MemoryGB: r.MemoryGB, Credential: &syscall.Credential{Uid: 1000, Gid: 1000}, Start: startWithoutNewPrivileges}
+	w := worker.Worker{CAS: worker.NewCAS(conn, r.Instance), Root: actionRoot, Image: r.Image, MemoryGB: r.MemoryGB, Credential: &syscall.Credential{Uid: actionUID, Gid: actionUID}, Start: startWithoutNewPrivileges,
+		Meter: &worker.CgroupMeter{Root: "/sys/fs/cgroup", Name: "action", VCPUs: runtime.NumCPU(), Disk: worker.DiskStat(filepath.Dir(actionRoot))}}
+	// A missing input is read once more on a new connection to the endpoint,
+	// which reaches the cache's current primary (see worker.CAS.Reconnect).
+	var fresh *grpc.ClientConn
+	defer func() {
+		if fresh != nil {
+			fresh.Close()
+		}
+	}()
+	w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+		conn, err := worker.Dial(r.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		fresh = conn
+		return conn, nil
+	}
 	w.CAS.Seed(r.Inputs)
 	w.CAS.Host = hostBlobs{dial: dialHost}
-	response, cacheable := w.Execute(ctx, &re.Digest{Hash: r.Hash, SizeBytes: r.Size})
+	if info, err := os.Stat(inputsDir); err == nil && info.IsDir() {
+		w.Inputs = inputsDir
+	}
+	if info, err := os.Stat(inputDirsDir); err == nil && info.IsDir() {
+		w.Dirs = inputDirsDir
+	}
+	digest := &re.Digest{Hash: r.Hash, SizeBytes: r.Size}
+	response, cacheable := w.Execute(ctx, digest)
+	// A client may read the action cache as soon as Execute answers, so the
+	// entry is stored before answering. The gateway publishes only a result
+	// stored here failed for, after answering.
+	if cacheable && w.CAS.PublishResult(ctx, digest, response.Result) == nil {
+		cacheable = false
+	}
 	if md := response.GetResult().GetExecutionMetadata(); md != nil {
 		if timings, err := casReadTimings(w.CAS, r.Endpoint, s.reused); err == nil {
 			md.AuxiliaryMetadata = append(md.AuxiliaryMetadata, timings)
@@ -81,7 +119,6 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	if err != nil {
 		return "", err
 	}
-	// The gateway publishes cacheable results after answering the client.
 	out, err := json.Marshal(result{Response: base64.StdEncoding.EncodeToString(b), Cacheable: cacheable})
 	if err != nil {
 		return "", err

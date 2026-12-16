@@ -2,7 +2,11 @@ import Foundation
 import Synchronization
 import Testing
 @testable import SwifterPMCore
+#if canImport(TestCoverageAttribution)
+    import TestCoverageAttribution
+#endif
 
+@Suite(.coverageAttribution)
 struct RestoreTests {
     @Test
     func restorePackageWithNoPinsUsesScopedScratchAndCache() async throws {
@@ -24,6 +28,62 @@ struct RestoreTests {
                 try await fileSystem.exists(scratch.appendingPathComponent("registry/downloads").absolutePath))
         }
     }
+
+    #if os(macOS)
+        /// `swift package dump-package` and `resolve` run from the package's real directory, so SwiftPM records local
+        /// packages under `/private/var` however the package directory is spelled, and normalizes paths syntactically
+        /// (`AbsolutePath`), never dropping `/private`. Foundation's `standardizedFileURL` drops it whenever the shorter
+        /// path exists, which recorded them under `/var` instead.
+        @Test(
+            .enabled(
+                if: ["/var/", "/tmp/", "/private/var/", "/private/tmp/"].contains { NSTemporaryDirectory().hasPrefix($0) },
+                "Temporary directories need a spelling with and without /private"
+            ),
+            arguments: [true, false]
+        )
+        func restoreRecordsLocalPackagesWhereSwiftPMDoes(underPrivate: Bool) async throws {
+            try await withTemporaryDirectory { temporaryDirectory in
+                let path = temporaryDirectory.path
+                let realPath = path.hasPrefix("/private/") ? path : "/private\(path)"
+                let root = URL(fileURLWithPath: underPrivate ? realPath : String(realPath.dropFirst("/private".count)))
+                let package = root.appendingPathComponent("App")
+                try await writeMinimalPackageManifest(at: root.appendingPathComponent("Local"), name: "Local")
+                try await fileSystem.makeDirectory(at: package.absolutePath, options: [.createTargetParentDirectories])
+                try await fileSystem.atomicWrite(
+                    """
+                    // swift-tools-version: 6.0
+                    import PackageDescription
+                    let package = Package(name: "App", dependencies: [.package(path: "../Local")])
+                    """,
+                    to: package.appendingPathComponent("Package.swift")
+                )
+                try await fileSystem.atomicWrite(
+                    #"{"pins":[],"version":3}"#, to: package.appendingPathComponent("Package.resolved")
+                )
+
+                try await SwifterPM().restore(
+                    SwifterPMRestoreRequest(
+                        packageDirectory: package,
+                        cacheDirectory: root.appendingPathComponent("cache"),
+                        disableSandbox: true,
+                        disablePackageInfoCache: true,
+                        quiet: true
+                    )
+                )
+
+                let data = try await fileSystem.readFile(
+                    at: URL(fileURLWithPath: "\(package.path)/.build/workspace-state.json").absolutePath
+                )
+                let object = try #require(
+                    (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["object"] as? [String: Any]
+                )
+                let locations = (object["dependencies"] as? [[String: Any]] ?? []).compactMap {
+                    ($0["packageRef"] as? [String: Any])?["location"] as? String
+                }
+                #expect(locations == ["\(realPath)/Local"])
+            }
+        }
+    #endif
 
     @Test
     func ensureSourceFallsBackWhenServerRejectsShallowFetch() async throws {
@@ -131,6 +191,31 @@ struct RestoreTests {
                 .readFile(at: source.appendingPathComponent("Package.swift").absolutePath) == expectedManifest)
             #expect(try await !fileSystem.exists(source.appendingPathComponent(".git").absolutePath))
             #expect(try await !fileSystem.exists(source.appendingPathComponent("new-file").absolutePath))
+        }
+    }
+
+    /// A `Package.resolved` comes from the repository being built, so a revision such as
+    /// `--upload-pack=<command>` must never reach Git as an option.
+    @Test
+    func ensureSourceRejectsRevisionThatIsNotACommitHash() async throws {
+        try await withTemporaryDirectory { root in
+            let repo = root.appendingPathComponent("Dependency")
+            try await writeMinimalPackageManifest(at: repo, name: "Dependency")
+            _ = try await initCommittedGitRepository(at: repo)
+            let proof = root.appendingPathComponent("upload-pack-ran")
+            let pin = ResolvedPin(
+                identity: "dependency",
+                kind: "localSourceControl",
+                location: repo.path,
+                state: ResolvedState(branch: nil, revision: "--upload-pack=touch \(proof.path) #", version: "1.0.0")
+            )
+            let cache = try await Cache(root: root.appendingPathComponent("cache"))
+
+            let error = await #expect(throws: ToolError.self) {
+                try await WorkspaceRestorer.ensureSource(cache: cache, pin: pin, location: repo.path)
+            }
+            #expect(error?.description == "dependency has a source-control revision that is not a commit hash")
+            #expect(try await !fileSystem.exists(proof.absolutePath))
         }
     }
 
@@ -820,9 +905,12 @@ struct RestoreTests {
                 localOneManifest, packageDir: localOne,
                 cacheFile: ManifestLoader.localCacheFilePath(rootPackageDir: package, packageDir: localOne)
             )
+            // `../LocalTwo` resolves against LocalOne's real directory, as SwiftPM does, so under a `/var` temporary
+            // directory SwifterPM looks LocalTwo's manifest up at its `/private/var` spelling.
+            let resolvedLocalTwo = PathCanonicalizer.realpath(package).appendingPathComponent("LocalTwo")
             try await writeCachedManifest(
-                emptyManifest(name: "LocalTwo"), packageDir: localTwo,
-                cacheFile: ManifestLoader.localCacheFilePath(rootPackageDir: package, packageDir: localTwo)
+                emptyManifest(name: "LocalTwo"), packageDir: resolvedLocalTwo,
+                cacheFile: ManifestLoader.localCacheFilePath(rootPackageDir: package, packageDir: resolvedLocalTwo)
             )
 
             try await WorkspaceRestorer.writeWorkspaceState(
@@ -853,8 +941,10 @@ struct RestoreTests {
             // the manifest declared, even when a link on the way in points somewhere else, so
             // a workspace state that recorded the resolved directory described the same
             // dependency by a directory SwiftPM never names.
+            // `../LocalTwo` resolves against LocalOne's real directory, where SwiftPM dumps LocalOne, so it is spelled
+            // `/private/var` under a `/var` temporary directory, as `swift package resolve` records it.
             let expectedLocalOne = localOne.path
-            let expectedLocalTwo = localTwo.path
+            let expectedLocalTwo = PathCanonicalizer.realpath(localTwo).path
             #expect(refsByIdentity["local-one"]?["location"] as? String == expectedLocalOne)
             #expect(refsByIdentity["local-two"]?["location"] as? String == expectedLocalTwo)
             #expect(

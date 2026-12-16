@@ -22,9 +22,9 @@ This policy applies to all employees, contractors, and temporary workers who hav
 
 Upon termination of employment, Tuist GmbH shall:
 
-1. **Revoke Access**: All access to company systems, networks, applications, and data shall be revoked immediately upon the termination of an employee’s contract. This includes the deactivation of all user accounts, password access, and physical keys.
+1. **Revoke Access**: All access to company systems, networks, applications, and data shall be revoked immediately upon the termination of an employee’s contract. This includes the deactivation of all user accounts and credentials.
    
-2. **Return of Company Assets**: All company-owned equipment, including but not limited to laptops, mobile devices, access cards, and documents, shall be returned to the company in a timely manner.
+2. **Return of Company Assets**: All company-owned equipment, including but not limited to laptops, mobile devices, and documents, shall be returned to the company in a timely manner.
 
 3. **Data Security**: Any sensitive data in the possession of the terminated employee, whether stored physically or digitally, must be returned, deleted, or encrypted in accordance with company data protection procedures.
 
@@ -33,8 +33,8 @@ Upon termination of employment, Tuist GmbH shall:
 ## Procedures
 
 1. **Revocation of Access**:
-   - IT department shall revoke system access, including email accounts, cloud storage, internal databases, and third-party software services.
-   - All physical access credentials (e.g., office keys, ID badges) shall be returned to HR or the security team.
+   - The CTO shall revoke system access. Suspending the person's Google Workspace account ends single sign-on to every system behind it, including Tailscale and Pomerium. The CTO also removes the person from GitHub, 1Password, Slack, and any system not behind Google Workspace SSO, and records each step in the offboarding issue.
+   - Tuist has no office, so there are no keys or badges to return. If the person was registered for access to the NTT Berlin data centres, the CTO removes them from NTT's access list.
 
 2. **Exit Interviews**:
    - An exit interview should be conducted to remind the employee of their ongoing obligations regarding confidentiality and intellectual property protection.
@@ -52,7 +52,7 @@ Any failure to comply with this policy may result in the following actions:
 
 ## Exceptions
 
-Requests for exceptions to this policy must be submitted in writing to the HR Manager and the IT Manager for review and approval.
+Requests for exceptions to this policy must be submitted in writing to the CEO and the CTO for review and approval.
 
 ## Version History
 

@@ -27,6 +27,14 @@ defmodule TuistWeb.Helpers.TestLabels do
   def suite_label(%Project{build_system: :gradle}), do: dgettext("dashboard_tests", "Class")
   def suite_label(_), do: dgettext("dashboard_tests", "Suite")
 
+  # Placeholders of the module and suite filters' value fields.
+  def module_placeholder(%Project{build_system: :bazel}), do: dgettext("dashboard_tests", "Enter test target")
+  def module_placeholder(%Project{build_system: :once}), do: dgettext("dashboard_tests", "Enter target")
+  def module_placeholder(_), do: dgettext("dashboard_tests", "Enter module")
+
+  def suite_placeholder(%Project{build_system: :gradle}), do: dgettext("dashboard_tests", "Enter class")
+  def suite_placeholder(_), do: dgettext("dashboard_tests", "Enter suite")
+
   def test_suite_label(%Project{build_system: :gradle}), do: dgettext("dashboard_tests", "Test Class")
   def test_suite_label(_), do: dgettext("dashboard_tests", "Test Suite")
 
@@ -45,13 +53,16 @@ defmodule TuistWeb.Helpers.TestLabels do
   def scheme_label(_), do: dgettext("dashboard_tests", "Scheme")
 
   # What a covered file's coverage is grouped by: the target that compiled it,
-  # for Mix the OTP application and for Cargo the package whose source it is.
+  # for Mix the OTP application and for Cargo the package whose source it is,
+  # and for Gradle the project (module) whose classes it compiled to.
   def coverage_target_label(%Project{build_system: :mix}), do: dgettext("dashboard_tests", "Application")
   def coverage_target_label(%Project{build_system: :cargo}), do: dgettext("dashboard_tests", "Package")
+  def coverage_target_label(%Project{build_system: :gradle}), do: dgettext("dashboard_tests", "Module")
   def coverage_target_label(_), do: dgettext("dashboard_tests", "Target")
 
   def coverage_targets_label(%Project{build_system: :mix}), do: dgettext("dashboard_tests", "Applications")
   def coverage_targets_label(%Project{build_system: :cargo}), do: dgettext("dashboard_tests", "Packages")
+  def coverage_targets_label(%Project{build_system: :gradle}), do: dgettext("dashboard_tests", "Modules")
   def coverage_targets_label(_), do: dgettext("dashboard_tests", "Targets")
 
   def test_run_label(%Project{build_system: :bazel}, scheme) when scheme not in [nil, ""], do: "bazel test #{scheme}"

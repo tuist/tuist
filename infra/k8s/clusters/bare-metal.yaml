@@ -238,6 +238,11 @@ spec:
           # have historically shipped install-script regressions —
           # 3.13.0's was what kicked off this PR's debugging saga).
           KATA_VERSION=3.30.0
+          # SHA-256 of that release's kata-static amd64 archive, checked
+          # before it is unpacked into / as root. Kata publishes no
+          # checksum file; take the asset's "digest" from the GitHub
+          # release API and bump it together with KATA_VERSION.
+          KATA_SHA256=e65aa5e5bd9f4d59bcd12a8c44a00966406e7329511dd3f756026b6eedc8ad26
           # Kata 3.30 ships as zstd-compressed tarball; install zstd
           # so GNU tar can decompress via `--zstd`. Hetzner's base
           # Ubuntu image doesn't include zstd.
@@ -247,6 +252,7 @@ spec:
           # /opt/kata/{bin,libexec,share}/...
           curl -fsSL -o /tmp/kata.tar.zst \
             "https://github.com/kata-containers/kata-containers/releases/download/${KATA_VERSION}/kata-static-${KATA_VERSION}-amd64.tar.zst"
+          echo "${KATA_SHA256}  /tmp/kata.tar.zst" | sha256sum -c -
           tar --zstd -xf /tmp/kata.tar.zst -C /
           rm /tmp/kata.tar.zst
           # ---- containerd config: generate then append kata-qemu ----
@@ -384,6 +390,12 @@ spec:
               mount -o "remount,size=${memory_kib}k" /dev/shm
             fi
             test "$(df -B1 --output=size /dev/shm | tail -n 1)" -ge "$target_bytes"
+
+            # Guest RAM in 2 MiB pages: QEMU asks for them on its RAM (MADV_HUGEPAGE), and
+            # the Kata QEMU wrapper aligns the mapping so the host can use them.
+            huge() { findmnt -n -o OPTIONS --mountpoint /dev/shm | tr , '\n' | grep -qx huge=advise; }
+            huge || mount -o remount,huge=advise /dev/shm
+            huge
           owner: root:root
           path: /usr/local/sbin/tuist-kata-shared-memory
           permissions: "0755"
@@ -405,11 +417,15 @@ spec:
           permissions: "0644"
         # Keep these in sync with controllers/linux/kata_virtiofs.go.
         # virtiofsd's default file budget caps how many inodes a guest
-        # can keep cached; past it, guest opens fail with EMFILE.
+        # can keep cached; past it, guest opens fail with EMFILE. The
+        # default dirty ratios replace an earlier host-wide byte cap that
+        # throttled runner cache publication.
         # `sysctl --system` below applies the first file before
         # containerd starts.
         - content: |
             fs.nr_open = 4194304
+            vm.dirty_background_ratio = 10
+            vm.dirty_ratio = 20
           owner: root:root
           path: /etc/sysctl.d/90-tuist-kata-virtiofs.conf
           permissions: "0644"

@@ -12,6 +12,7 @@ defmodule TuistWeb.Coverage.Components do
 
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
+  alias TuistWeb.Helpers.TestLabels
   alias TuistWeb.Utilities.Query
 
   attr :branch, :string, required: true
@@ -41,15 +42,13 @@ defmodule TuistWeb.Coverage.Components do
             data-part="search-input"
           />
         </:search>
-        <.dropdown_item
+        <.menu_item
           :for={branch <- @branches}
           value={branch}
           label={branch}
           patch={"?#{@uri.query |> Query.put("branch", branch) |> Query.drop("after") |> Query.drop("before")}"}
-          data-selected={@branch == branch}
-        >
-          <:right_icon :if={@branch == branch}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@branch == branch}
+        />
       </.dropdown>
       <.coverage_period_picker
         id="coverage-date-range-picker"
@@ -184,15 +183,23 @@ defmodule TuistWeb.Coverage.Components do
   end
 
   attr :title, :string, required: true
+  attr :description, :string, default: nil
   attr :get_started_href, :string, default: nil
   attr :image, :string, default: "line_chart", values: ~w(line_chart table)
   attr :rest, :global
+  slot :actions
 
   def coverage_empty(assigns) do
     assigns = assign(assigns, :artwork, empty_artwork(assigns.image))
 
     ~H"""
-    <.empty_card_section title={@title} get_started_href={@get_started_href} {@rest}>
+    <.empty_card_section
+      title={@title}
+      description={@description}
+      get_started_href={@get_started_href}
+      {@rest}
+    >
+      <:actions>{render_slot(@actions)}</:actions>
       <:image>
         <img src={@artwork.light} data-theme="light" loading="lazy" decoding="async" />
         <img src={@artwork.dark} data-theme="dark" loading="lazy" decoding="async" />
@@ -247,48 +254,48 @@ defmodule TuistWeb.Coverage.Components do
   attr :dirty, :boolean, default: false
 
   @doc """
-  Whether a run measured every test (Full) or selective testing left some out
-  (Partial), or, for a run from a dirty checkout, that its coverage was
-  discarded;
-  nil for no run.
+  Whether a run measured every test (Full) or selective testing left some or
+  all of them out (Partial), nil for no run, and, for a run whose checkout
+  had uncommitted changes, an Uncommitted label beside it.
   """
   def run_kind_cell(assigns) do
     ~H"""
-    <.tooltip_badge_cell
-      :if={@dirty}
-      id={@id}
-      label={dgettext("dashboard_tests", "Discarded")}
-      color="warning"
-      description={
-        dgettext(
-          "dashboard_tests",
-          "The run came from a checkout with uncommitted changes, so it measured code that isn't the commit's and its coverage was discarded."
-        )
-      }
-    />
-    <.tooltip_badge_cell
-      :if={not @dirty and not is_nil(@partial)}
-      id={@id}
-      label={
-        if @partial,
-          do: dgettext("dashboard_tests", "Partial"),
-          else: dgettext("dashboard_tests", "Full")
-      }
-      color="neutral"
-      description={
-        if @partial,
-          do:
-            dgettext(
-              "dashboard_tests",
-              "Selective testing, or a filter, left some of the run's tests out, so it measured part of the scheme."
-            ),
-          else:
-            dgettext(
-              "dashboard_tests",
-              "Every test of the run's scheme ran, so it measured the scheme in full."
-            )
-      }
-    />
+    <div :if={not is_nil(@partial)} data-part="coverage-run-kind">
+      <.tooltip_badge_cell
+        id={@id}
+        label={
+          if @partial,
+            do: dgettext("dashboard_tests", "Partial"),
+            else: dgettext("dashboard_tests", "Full")
+        }
+        color="neutral"
+        description={
+          if @partial,
+            do:
+              dgettext(
+                "dashboard_tests",
+                "Selective testing, or a filter, left some or all of the run's tests out, so it measured part of the scheme or none of it. Its coverage is only what it ran; the commit's figure carries what it skipped from earlier runs."
+              ),
+            else:
+              dgettext(
+                "dashboard_tests",
+                "Every test of the run's scheme ran, so it measured the scheme in full."
+              )
+        }
+      />
+      <.tooltip_badge_cell
+        :if={@dirty}
+        id={"#{@id}-uncommitted"}
+        label={dgettext("dashboard_tests", "Uncommitted")}
+        color="information"
+        description={
+          dgettext(
+            "dashboard_tests",
+            "The run's checkout had uncommitted changes. Its coverage counts like any other run's, for the files' contents it ran."
+          )
+        }
+      />
+    </div>
     <.text_cell :if={is_nil(@partial)} label="—" />
     """
   end
@@ -309,7 +316,7 @@ defmodule TuistWeb.Coverage.Components do
       <.tooltip id={@id} size="large" title={@label} description={@description}>
         <:trigger :let={attrs}>
           <span {attrs} tabindex="0">
-            <.badge label={@label} color={@color} style="light-fill" size="large" />
+            <.badge label={@label} color={@color} style="light-fill" size="medium" />
           </span>
         </:trigger>
       </.tooltip>
@@ -319,8 +326,8 @@ defmodule TuistWeb.Coverage.Components do
 
   @doc """
   Where a coverage page's back button leads when it was opened from another
-  coverage page (the `from` parameter the links out of a branch or a commit
-  carry): that page, named for what it is. Nil when
+  coverage page (the `from` parameter the links out of a branch, a pull
+  request or a commit carry): that page, named for what it is. Nil when
   `from` is missing or points anywhere but the project's coverage pages.
   """
   def back_to(nil, _account_name, _project_name), do: nil
@@ -339,6 +346,8 @@ defmodule TuistWeb.Coverage.Components do
     do: dgettext("dashboard_tests", "Branch %{name}", name: Enum.map_join(branch, "/", &URI.decode/1))
 
   defp back_label(["commits", sha]), do: dgettext("dashboard_tests", "Commit %{name}", name: short_sha(sha))
+  defp back_label(["pulls", number]), do: dgettext("dashboard_tests", "Pull request #%{number}", number: number)
+  defp back_label(["commits"]), do: dgettext("dashboard_tests", "Recent Commits")
   defp back_label(_path), do: dgettext("dashboard_tests", "Code Coverage")
 
   @doc false
@@ -377,6 +386,12 @@ defmodule TuistWeb.Coverage.Components do
           "Some coverage only came from runs on a checkout with uncommitted changes, which don't count, so the actual coverage may be higher."
         )
 
+      :run_data_unavailable in reasons ->
+        dgettext(
+          "dashboard_tests",
+          "Some of the runs' data couldn't be read in time, so their coverage may be missing and the actual coverage may be higher."
+        )
+
       :uninstrumented_code in reasons ->
         dgettext(
           "dashboard_tests",
@@ -405,6 +420,184 @@ defmodule TuistWeb.Coverage.Components do
         "dashboard_tests",
         "Some tests were skipped, and their coverage couldn't be fully determined, so the actual coverage may be higher."
       )
+
+  @doc """
+  What a group of gap reasons (`Tuist.Tests.Coverage.Commits.gap_groups/1`)
+  is called on a commit's Gaps tab, what it means, and what fixes it.
+  """
+  def gap_group_title(:uninstrumented), do: dgettext("dashboard_tests", "Code reused from the binary cache")
+  def gap_group_title(:caller_selected), do: dgettext("dashboard_tests", "Only some tests were asked for")
+  def gap_group_title(:no_evidence), do: dgettext("dashboard_tests", "Skipped tests with no recorded coverage")
+  def gap_group_title(:evidence_without_lines), do: dgettext("dashboard_tests", "Recorded coverage without line numbers")
+  def gap_group_title(:evidence_expired), do: dgettext("dashboard_tests", "Recorded coverage expired")
+  def gap_group_title(:changed), do: dgettext("dashboard_tests", "Skipped tests whose recorded coverage is out of date")
+  def gap_group_title(:unidentified_tests), do: dgettext("dashboard_tests", "Some skipped tests couldn't be identified")
+  def gap_group_title(:unbuilt_files), do: dgettext("dashboard_tests", "Files no run compiled")
+  def gap_group_title(:no_history), do: dgettext("dashboard_tests", "No earlier full run to compare with")
+  def gap_group_title(:test_failed), do: dgettext("dashboard_tests", "Skipped tests that failed last time")
+  def gap_group_title(:run_data), do: dgettext("dashboard_tests", "Run data arrived late")
+  def gap_group_title(:dirty), do: dgettext("dashboard_tests", "Runs with uncommitted changes")
+  def gap_group_title(:partial_schemes), do: dgettext("dashboard_tests", "Every run skipped tests")
+
+  @doc false
+  def gap_group_description(:uninstrumented, project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Some code came from the binary cache as binaries without coverage data, so Tuist can't tell which of their lines the tests ran. The %{tab} tab lists them as Not measured.",
+        tab: TestLabels.coverage_targets_label(project)
+      )
+
+  def gap_group_description(:caller_selected, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Every run of a scheme ran only the tests passed to it, for example with -only-testing, so the coverage of the other tests is unknown."
+      )
+
+  def gap_group_description(:no_evidence, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Tuist carries a skipped test's coverage forward from what an earlier run recorded for it. No run recorded coverage for these tests, which happens when tests run in parallel in one process or the test target doesn't link TestCoverageAttribution."
+      )
+
+  def gap_group_description(:evidence_without_lines, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "For some skipped tests, the last full run recorded which files they ran but not which lines, so their coverage can't be reused."
+      )
+
+  def gap_group_description(:evidence_expired, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Tuist keeps per-test coverage for a limited time, and the run that recorded it for some skipped tests has expired."
+      )
+
+  def gap_group_description(:changed, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Tuist carries a skipped test's coverage forward from what an earlier run recorded for it. For these tests, a file they ran has changed since that run, so the recording no longer applies."
+      )
+
+  def gap_group_description(:unidentified_tests, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Tuist couldn't tell which tests selective testing skipped: a tracked file changed, a skipped target's test files changed, or a skipped target never ran in the last full run. Their coverage is unknown, and the Tests bar on the Overview doesn't count them."
+      )
+
+  def gap_group_description(:unbuilt_files, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "No run at this commit compiled some files. Tuist reuses an earlier run's coverage for such a file only when the file is unchanged and every test that covered it was carried forward, which wasn't the case for these."
+      )
+
+  def gap_group_description(:no_history, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Tuist found no earlier full run, or no list of the files at one of the commits, so it can't tell which coverage still applies."
+      )
+
+  def gap_group_description(:test_failed, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Some skipped tests failed in the run their coverage would come from, so it isn't reused."
+      )
+
+  def gap_group_description(:run_data, _project),
+    do: dgettext("dashboard_tests", "Some of the runs' data couldn't be read yet when this figure was computed.")
+
+  def gap_group_description(:dirty, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Some coverage came only from runs with uncommitted changes, which didn't count when this figure was computed."
+      )
+
+  def gap_group_description(:partial_schemes, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Every run of a scheme skipped some tests without saying which, so their coverage is unknown."
+      )
+
+  @doc false
+  def gap_group_fix(:uninstrumented), do: dgettext("dashboard_tests", "Run the tests once without the binary cache.")
+
+  def gap_group_fix(:caller_selected),
+    do: dgettext("dashboard_tests", "Run the whole scheme at least once on this commit.")
+
+  def gap_group_fix(:no_evidence),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Link TestCoverageAttribution to the test targets, then run all tests on the default branch."
+      )
+
+  def gap_group_fix(:evidence_without_lines),
+    do: dgettext("dashboard_tests", "Run all tests with an up-to-date Tuist CLI.")
+
+  def gap_group_fix(:evidence_expired), do: dgettext("dashboard_tests", "Run all tests on the default branch more often.")
+
+  def gap_group_fix(:changed),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Running all tests on the default branch more often, for example after each merge, keeps the recordings current."
+      )
+
+  def gap_group_fix(:unidentified_tests),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Run all tests on the default branch, so the next commits have a full run to compare with."
+      )
+
+  def gap_group_fix(:unbuilt_files),
+    do:
+      dgettext("dashboard_tests", "Running all tests on the default branch more often keeps more files carried forward.")
+
+  def gap_group_fix(:no_history),
+    do: dgettext("dashboard_tests", "Run all tests on the default branch from a clean checkout.")
+
+  def gap_group_fix(:test_failed), do: dgettext("dashboard_tests", "Fix those tests and run them again.")
+
+  def gap_group_fix(:run_data),
+    do: dgettext("dashboard_tests", "Nothing: Tuist computes the figure again once the data arrives.")
+
+  def gap_group_fix(:dirty), do: dgettext("dashboard_tests", "Run the tests again: those runs count now.")
+
+  def gap_group_fix(:partial_schemes),
+    do: dgettext("dashboard_tests", "Run the whole scheme at least once on this commit.")
+
+  @doc """
+  What a commit's Gaps tab opens with: the figure is a floor (the title),
+  and how many skipped tests' coverage couldn't be determined, when that is
+  known (the description).
+  """
+  def gaps_summary_title(summary),
+    do: dgettext("dashboard_tests", "Coverage is at least %{coverage}%", coverage: displayed_coverage(summary))
+
+  @doc false
+  def gaps_summary_description(%{skipped_tests_count: skipped, carried_tests_count: carried}) when skipped > carried do
+    dngettext(
+      "dashboard_tests",
+      "The coverage of %{number} skipped test couldn't be determined, so the real figure may be higher.",
+      "The coverage of %{number} skipped tests couldn't be determined, so the real figure may be higher.",
+      skipped - carried,
+      number: TuistWeb.CldrHelpers.format_count(skipped - carried)
+    )
+  end
+
+  def gaps_summary_description(_summary),
+    do: dgettext("dashboard_tests", "Some of the coverage couldn't be determined, so the real figure may be higher.")
 
   @doc """
   A commit's status (`Tuist.Tests.Coverage.Commits.status/1`), in a list or
@@ -713,11 +906,6 @@ defmodule TuistWeb.Coverage.Components do
     >
       <:actions>
         <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={JS.dispatch("phx:date-picker-cancel", detail: %{id: @id})}
-        />
-        <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={JS.dispatch("phx:date-picker-apply", detail: %{id: @id})}
         />
@@ -738,9 +926,11 @@ defmodule TuistWeb.Coverage.Components do
 
   attr :point_href, :any, default: nil, doc: "The page a chart point opens, from the point; nil when points open nothing."
   attr :covered_lines_note, :string, default: nil, doc: "A sentence the covered lines' description ends with."
+  attr :empty_description, :string, default: nil, doc: "A sentence under the empty state's title."
 
   slot :actions
   slot :details, doc: "Figures shown under the chart."
+  slot :empty_actions, doc: "Links under the empty state's title."
 
   @doc """
   A branch's coverage over the period: its latest measured commit's figure,
@@ -834,9 +1024,12 @@ defmodule TuistWeb.Coverage.Components do
               branch: @branch
             )
           }
+          description={@empty_description}
           get_started_href="https://tuist.dev/en/docs/guides/features/test-code-coverage"
           data-part="empty-analytics"
-        />
+        >
+          <:actions>{render_slot(@empty_actions)}</:actions>
+        </.coverage_empty>
       </div>
     </.card>
     """
@@ -875,16 +1068,18 @@ defmodule TuistWeb.Coverage.Components do
           # leaves room on its right for half of it, as much as the y axis's
           # labels take on the left.
           grid: %{left: "0.4%", right: "24px", height: "88%", top: "5%"},
+          # One category per point, in order: commits can share a timestamp
+          # (a rebase or cherry-pick commits several in one second), and
+          # points keyed by their time would share a category, which the
+          # axis tooltip then lists all of. Points address it by index.
           xAxis: %{
             boundaryGap: false,
             type: "category",
+            data: Enum.map(@points, &point_time/1),
             axisLabel: %{
               color: "var:noora-surface-label-secondary",
               formatter: "fn:toLocaleDate",
-              customValues: [
-                @points |> List.first() |> point_time(),
-                @points |> List.last() |> point_time()
-              ],
+              customValues: [0, length(@points) - 1],
               padding: [10, 0, 0, 0]
             }
           },
@@ -903,7 +1098,7 @@ defmodule TuistWeb.Coverage.Components do
       series={[
         %{
           color: @color,
-          data: Enum.map(@points, &chart_point(&1, @metric, @point_href)),
+          data: @points |> Enum.with_index() |> Enum.map(&chart_point(&1, @metric, @point_href)),
           name: @series_name,
           type: "line",
           smooth: 0.1,
@@ -917,9 +1112,9 @@ defmodule TuistWeb.Coverage.Components do
     """
   end
 
-  defp chart_point(point, metric, nil), do: [point_time(point), metric_value(point, metric)]
+  defp chart_point({point, index}, metric, nil), do: [index, metric_value(point, metric)]
 
-  defp chart_point(point, metric, href), do: %{value: [point_time(point), metric_value(point, metric)], url: href.(point)}
+  defp chart_point({point, index}, metric, href), do: %{value: [index, metric_value(point, metric)], url: href.(point)}
 
   defp date_format(:commit), do: "minute"
   defp date_format(grouping) when grouping in [:day, :week, :month], do: Atom.to_string(grouping)

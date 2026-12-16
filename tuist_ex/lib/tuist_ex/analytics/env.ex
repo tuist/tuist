@@ -104,10 +104,11 @@ defmodule TuistEx.Analytics.Env do
     end
   end
 
-  # The variables CI providers name the branch in, in the CLI's order. A pull
-  # request on GitHub Actions is a detached checkout of its merge commit, where
-  # git can only answer "HEAD".
-  @branch_variables ~w(GIT_BRANCH GITHUB_HEAD_REF CI_COMMIT_REF_NAME BITRISE_GIT_BRANCH
+  # The variables CI providers name the branch in, in the CLI's order, after
+  # `TUIST_GIT_BRANCH`, which the user sets on CI systems Tuist doesn't detect.
+  # A pull request on GitHub Actions, or any checkout of a bare commit, is
+  # detached, where git can only answer "HEAD", which is no branch.
+  @branch_variables ~w(TUIST_GIT_BRANCH GIT_BRANCH GITHUB_HEAD_REF CI_COMMIT_REF_NAME BITRISE_GIT_BRANCH
                        CIRCLE_BRANCH BUILDKITE_BRANCH CM_BRANCH AC_GIT_BRANCH CI_BRANCH
                        teamcity.build.branch BUILD_SOURCEBRANCHNAME)
 
@@ -127,27 +128,12 @@ defmodule TuistEx.Analytics.Env do
       do: nilify_empty(environment.("GITHUB_REF_NAME") || "")
   end
 
-  # On a pull request's merge ref (`refs/pull/N/merge`), HEAD is a merge commit
-  # that exists only in the checkout, so the pull request's head, its second
-  # parent, is reported instead, as the command line tool does. A shallow
-  # checkout without that parent reports HEAD. On GitHub Actions, `GITHUB_SHA`
-  # is that merge commit: a workflow that checked out another commit, such as
-  # the pull request's head, reports HEAD, since that commit's second parent,
-  # if it has one, is not the pull request.
+  # The checkout's HEAD, which is what a run measures. On a pull request's merge
+  # ref (`refs/pull/N/merge`) that is the merge commit CI checked out, which the
+  # server keeps on the pull request's ref, off the branch. `GIT_COMMIT` still
+  # wins.
   def git_commit_sha(environment \\ &System.get_env/1, git \\ &git/2) do
-    environment.("GIT_COMMIT") || head_or_pull_request_head(environment, git)
-  end
-
-  defp head_or_pull_request_head(environment, git) do
-    head = git.("rev-parse", ["HEAD"])
-    merge_commit = nilify_empty(environment.("GITHUB_SHA") || "")
-
-    if String.starts_with?(git_ref(environment) || "", "refs/pull/") and
-         merge_commit in [nil, head] do
-      git.("rev-parse", ["HEAD^2"]) || head
-    else
-      head
-    end
+    environment.("GIT_COMMIT") || git.("rev-parse", ["HEAD"])
   end
 
   def git_ref(environment \\ &System.get_env/1),
@@ -203,19 +189,31 @@ defmodule TuistEx.Analytics.Env do
 
   # A remote can carry a token (`https://user:token@host/repo.git`), which
   # identifies nothing about the repository and must not leave the machine.
+  # Git also takes `<transport>::<address>` (`https::https://user:token@host/repo`),
+  # which `URI.parse/1` reads as a scheme with no authority, so the address of
+  # an http(s) or ftp(s) one is stripped on its own, as the server and the
+  # Gradle plugin do. Other helpers' userinfo names no secret
+  # (`codecommit::us-east-1://profile@repo`) and stays.
   @doc false
   def without_credentials(remote) when is_binary(remote) do
+    case Regex.run(~r/^([a-z][a-z0-9+.-]*::)((?:https?|ftps?):\/\/.+)$/is, remote) do
+      [_, helper, address] -> helper <> without_url_credentials(address)
+      nil -> without_url_credentials(remote)
+    end
+  end
+
+  def without_credentials(remote), do: remote
+
+  defp without_url_credentials(remote) do
     case URI.parse(remote) do
       %URI{scheme: scheme, userinfo: userinfo, host: host} = uri
-      when scheme in ["http", "https"] and is_binary(userinfo) and is_binary(host) ->
+      when scheme in ["http", "https", "ftp", "ftps"] and is_binary(userinfo) and is_binary(host) ->
         URI.to_string(%{uri | userinfo: nil, authority: nil})
 
       _ ->
         remote
     end
   end
-
-  def without_credentials(remote), do: remote
 
   defp joined_handle(environment, owner_variable, name_variable) do
     owner = environment.(owner_variable)

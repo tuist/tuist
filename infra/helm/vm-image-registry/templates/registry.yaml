@@ -1,0 +1,163 @@
+{{- $roles := list "read" }}
+{{- if .Values.write.enabled }}{{- $roles = append $roles "write" }}{{- end }}
+{{- range $role := $roles }}
+{{- $ctx := dict "root" $ "role" $role }}
+{{- $name := printf "%s-%s" (include "vmreg.name" $) $role }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vmreg.labels" $ctx | nindent 4 }}
+data:
+  config.yml: |
+    {{- include "vmreg.config" $ctx | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vmreg.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ if eq $role "read" }}{{ $.Values.read.replicas }}{{ else }}1{{ end }}
+  selector:
+    matchLabels:
+      {{- include "vmreg.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "vmreg.selectorLabels" $ctx | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "vmreg.config" $ctx | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with $.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: registry
+          image: {{ printf "%s@%s" $.Values.image.repository $.Values.image.digest | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["serve", "/etc/distribution/config.yml"]
+          {{- if eq $role "write" }}
+          # Keep Go's heap under the pod limit so upload buffers are
+          # collected before the kernel kills the pod.
+          env:
+            - name: GOMEMLIMIT
+              valueFrom:
+                resourceFieldRef: {resource: limits.memory, divisor: "1"}
+          {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ required "bucket.existingSecret is required" $.Values.bucket.existingSecret | quote }}
+          ports:
+            - { name: http, containerPort: 5000, protocol: TCP }
+            - { name: debug, containerPort: 5001, protocol: TCP }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet: { path: /v2/, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /debug/health, port: debug }
+            periodSeconds: 30
+            failureThreshold: 4
+          resources:
+            {{- toYaml (eq $role "write" | ternary $.Values.write.resources $.Values.resources) | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/distribution, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vmreg.labels" $ctx | nindent 4 }}
+  {{- $tailnet := and (eq $role "read") $.Values.read.tailnet.enabled }}
+  {{- if $tailnet }}
+  # A Tailscale Service (svc:<hostname>) on the shared ingress ProxyGroup, so
+  # the ACL grants exactly this registry, not every device of the cluster tag.
+  annotations:
+    tailscale.com/proxy-group: {{ required "read.tailnet.proxyGroup is required" $.Values.read.tailnet.proxyGroup | quote }}
+    tailscale.com/hostname: {{ required "read.tailnet.hostname is required" $.Values.read.tailnet.hostname | quote }}
+    tailscale.com/tags: {{ required "read.tailnet.tags is required" $.Values.read.tailnet.tags | quote }}
+  {{- end }}
+spec:
+  {{- if $tailnet }}
+  type: LoadBalancer
+  loadBalancerClass: tailscale
+  allocateLoadBalancerNodePorts: false
+  {{- else }}
+  type: ClusterIP
+  {{- end }}
+  selector:
+    {{- include "vmreg.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 5000, targetPort: http, protocol: TCP }
+---
+# The registry has no authentication: this policy is its boundary.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vmreg.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "vmreg.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: 5000 }
+      from:
+        {{- if eq $role "read" }}
+        {{- if $.Values.read.tailnet.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.tailscaleNamespace }}
+        {{- end }}
+        {{- with $.Values.read.clients }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- else }}
+        - podSelector:
+            matchLabels:
+              {{ $.Values.write.writerLabel }}: "true"
+        {{- end }}
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]
+      ports:
+        - { protocol: TCP, port: 443 }
+{{- end }}

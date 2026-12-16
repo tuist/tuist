@@ -16,3 +16,8 @@ opsRoute:
 orbAccess:
   enabled: true
   hostname: kube-orb-prod.tuist.dev
+
+# Write-tier admission fence (templates/write-tier-boundary-policy.yaml): off
+# here until staging's Warn period shows nothing legitimate is caught.
+writeTierBoundary:
+  enabled: false

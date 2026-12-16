@@ -15,13 +15,13 @@ extension XcodeGraph.BuildableFolderException {
         var excluded: [AbsolutePath] = []
         for pattern in manifest.excluded {
             let expandedPaths = try await fileSystem.manifestGlob(directory: buildableFolder, include: [pattern]).collect()
-            excluded.append(contentsOf: expandedPaths)
+            excluded.append(contentsOf: expandedPaths.sorted())
         }
 
         var included: [AbsolutePath] = []
         for pattern in manifest.included {
             let expandedPaths = try await fileSystem.manifestGlob(directory: buildableFolder, include: [pattern]).collect()
-            included.append(contentsOf: expandedPaths)
+            included.append(contentsOf: expandedPaths.sorted())
         }
 
         let compilerFlags = Dictionary(uniqueKeysWithValues: try manifest.compilerFlags.map {

@@ -2,6 +2,29 @@
 
 One ephemeral GitHub Actions runner per Pod/job. Pod isolation and lifecycle are owned by [runners-controller](../runners-controller/AGENTS.md).
 
+The Dockerfile's `sidecar` target, released as `<version>-sidecar`, is the
+Tuist-owned image the `poller`, `metrics` and `shell` sidecars run
+(`runnersController.sidecarImage`). They hold the dispatch token, so they
+must not depend on the job's image, which a custom image may replace. Keep
+it to what those containers execute, and keep `runner` the last stage so
+it stays the default target. Ubuntu's `awk` (mawk) is deliberate: the
+metrics sampler is written and tested for it.
+
+The `agent` target, released as `<version>-agent`, carries the runner
+agent (`tuist-*` binaries, `run-job.sh`, the Actions runner) under
+`/opt/tuist-agent` for pools whose job image Tuist did not build
+(RunnerPool `spec.agentImage`). `run-job.sh` and `tuist-cache-volume`
+read `TUIST_AGENT_ROOT` for its paths and fall back to this image's
+`/usr/local/bin` and `/home/runner` layout when it is unset. It covers
+GitHub, GitLab and API jobs; Buildkite and Bitrise still need this image.
+The job image must be glibc-based (not Alpine) and carry libssl3 for the
+runner's HTTPS (stock `ubuntu` has it, `debian:*-slim` does not). Without
+ICU, which stock Ubuntu and Debian lack, `run-job.sh` starts the runner
+with .NET invariant globalization, and an image that runs as root (most
+do) runs its jobs as root, as GitHub's container jobs do. An image without
+a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
+`SSL_CERT_FILE`.
+
 ## What's in the image
 
 - `/home/runner/actions-runner/` — GitHub Actions runner binary
@@ -17,16 +40,44 @@ One ephemeral GitHub Actions runner per Pod/job. Pod isolation and lifecycle are
   see `infra/runners-controller/AGENTS.md`.)
 - `/usr/local/bin/run-job.sh` — the `runner` container's
   entrypoint in the split shape. Reads the JIT the poller staged
-  (`TUIST_RUNNER_JIT_PATH`) and `exec`s
+  (`TUIST_RUNNER_JIT_PATH`) and runs
   `./run.sh --jitconfig <jit> --disableupdate`, or exits 0 if no
   JIT was staged (410 drain / poller abort). Holds no SA token.
+  Every provider's executor (GitHub, API, GitLab, Buildkite, Bitrise)
+  runs as a child in its own process group, never `exec`ed: `run-job.sh`
+  forwards the first SIGTERM to it as its cancel signal (SIGQUIT for
+  buildkite-agent, which only finishes the job on SIGTERM; later signals are
+  dropped; the idle watchdogs signal PID 1 rather than the executor), waits
+  for it, gives every other process left in the container (any group or
+  session, through `sudo` for root-owned ones; `runner-shell-agent` and its
+  shells included) 3s after a SIGTERM and then SIGKILL, runs the post-job
+  cache teardown (`post_job`), then exits with the executor's code. Outside
+  PID 1 (tests) the sweep covers only the executor's process group. Keep new
+  providers on that path (`start_executor`/`wait_executor`). The trap is
+  installed first thing: bash is PID 1 and ignores signals it has no handler
+  for, and a signal that arrives during setup is held for the executor.
+  GitHub's `run.sh` runs with `RUNNER_MANUALLY_TRAP_SIG=1`, so it turns that
+  SIGTERM into the Listener's SIGINT cancel and waits for it. Every provider
+  runs the Docker teardown; only GitHub runs `--checkout-export`, since only
+  GitHub jobs get checkout grants. On pod deletion, the executor's
+  cancel and `post_job` share the pod's termination grace period (default
+  30s), so `post_job` only reliably runs after a job ends by itself. A
+  teardown that never runs leaves nothing behind on the node: the agent
+  withholds and deletes a Docker branch with no report, and discards a
+  truncated checkout export.
   The job-start hook publishes the staged `TUIST_CACHE_ENDPOINT`
   through `GITHUB_ENV`: Docker job steps receive GitHub's explicit
   job environment, not the runner process's inherited environment.
   Keep environment-file expansion at hook execution time, since
   GitHub creates that file after `run-job.sh` starts.
+  The hook asks the node's cache agent (`tuist-cache-volume --grant`) for
+  the cache-signing grant: GitHub may run any queued job its labels match on
+  the runner, not the one dispatch claimed, so only the server's executed
+  binding decides it (none for a fork). The poller sends `execution_grant`
+  so dispatch stages none; a staged grant is used only when the agent cannot
+  answer.
 - `/usr/local/bin/vitals.sh` — periodic resource-vitals emitter.
-  `run-job.sh` backgrounds it just before exec'ing the runner (the
+  `run-job.sh` backgrounds it just before starting the runner (the
   dispatch-poll rollout-bridge path does too), so it samples for the
   job's lifetime and its last line lands in the Pod logs -> Loki even
   after the microVM is reaped. Tag `RUNNER_VITALS`; fields cover
@@ -57,15 +108,20 @@ One ephemeral GitHub Actions runner per Pod/job. Pod isolation and lifecycle are
   (which `vitals.sh` records in `/tmp/tuist-runner-memory-low`) fell
   under 5% of the VM with a `::warning`; both suggest using less memory
   or a larger runner, naming the JVM heap only when the victim was
-  `java`. It always exits 0: a
+  `java`. `/proc/vmstat` also counts kills of a container at the
+  memory limit the job set (`docker run --memory`, Compose `mem_limit`),
+  which the kernel logs as `Memory cgroup out of memory`; the sidecar
+  counts those (`oom.limit.kills`, `oom.victim.limit`), so the hook
+  blames the container's limit, not the runner, when no other kill
+  happened. It always exits 0: a
   failing job-completed hook fails the job. Covered by
   `memory-report_test.sh`.
 - The same `tuist-cache-volume` sidecar modes raise every process in
   dockerd's cgroup tree (`0::/docker/...`: job and service containers,
   BuildKit steps) to `oom_score_adj` 1000, sweeping every second. The
-  kernel log cannot name a victim's container (Docker's cgroups here
-  have no memory controller, and its PIDs are from a namespace the
-  sidecar cannot see), so the sweep remembers each container process's
+  kernel log cannot name a victim's container (a VM-wide OOM names no
+  container cgroup, and its PIDs are from a namespace the sidecar
+  cannot see), so the sweep remembers each container process's
   name and memory, and the victim is the same-named process that a
   sweep before the kill saw and one after it does not. Never match by
   memory size alone: a runaway process grows by gigabytes per second.
@@ -162,8 +218,13 @@ One ephemeral GitHub Actions runner per Pod/job. Pod isolation and lifecycle are
   a variable pointing at an NDK that is not installed fails deep
   inside CMake instead of failing fast.
   Resolved in the `android-sdk` builder stage (sdkmanager needs a
-  JVM) so no JDK lands in the final image — workflow steps get
-  theirs from mise.
+  JVM); the final image's JDK comes from apt instead (below).
+- JDK 21 (`openjdk-21-jdk-headless`, `JAVA_HOME` and
+  `JAVA_HOME_21_X64`) and, on 24.04, `/etc/pip.conf` with
+  `break-system-packages = true`, both as GitHub's hosted Ubuntu image
+  ships them. Only the default JDK major: other majors come from mise or
+  `actions/setup-java` in the job. The Java trust store is built from the
+  filtered system bundle and checked by `java-store.sh` at build.
 
 No `inject-env.sh`, no launchd plist, no VM-halt trap — kubelet
 projects env + SA token natively, container exit IS the
@@ -185,7 +246,7 @@ queued jobs. The controller's `podtemplate.Build` splits the Pod:
 - **`runner` main container** — no token. kubelet starts it only
   after the poller init container exits, so by then the JIT (if
   any) is already staged. Runs `run-job.sh`, which reads the JIT
-  and `exec`s the runner. A leaked JIT post-claim grants nothing
+  and runs the runner. A leaked JIT post-claim grants nothing
   the runner isn't already running under.
 
 A Buildkite job goes through the same split. The poller stages a
@@ -235,18 +296,34 @@ Dockerfile). Renovate keeps it bumped to the latest
 `actions/runner` release; the value flows into `helm` via the
 release-pipeline digest rewrite, same shape as the macOS image.
 
+Every release asset the image fetches directly is checked against a
+SHA-256 pinned in the Dockerfile before it is unpacked or run
+(actions/runner, kubectl, helm, gh, the Android command-line tools, the
+Docker apt key, and the Buildkite and Bitrise agents); apt packages and
+the SDK packages sdkmanager installs are checked by apt's signatures and
+sdkmanager's repository manifest. Renovate does not update those pins, so
+its version bumps are not automerged: update each `*_SHA256*` ARG next
+to the bumped version from the release's published checksums before
+merging. A missing update fails the build at `sha256sum -c`. Base and
+builder images and the `# syntax=` frontend are pinned by digest.
+Land a change to these checks as `fix(linux-runner-image)`: a `chore`
+commit cuts no release, so the fleet keeps running the previous image.
+
 ## CI
 
 The release pipeline mirrors the macOS runner image release
 (`runner-image-release.yml`) but runs on a standard cloud Linux runner (no
 Tart / GUI session needed). Steady-state: `feat(linux-runner-image)` /
 `fix(linux-runner-image)` conventional commits on `main` trigger
-`.github/workflows/linux-runner-image-release.yml`, which builds and pushes
+`.github/workflows/linux-runner-image-release.yml` (`docs`, `refactor`,
+`perf`, `style`, `test` and `revert` release too; `chore` and `ci` never
+do, so never use them for a change the fleet needs), which builds and pushes
 `ghcr.io/tuist/tuist-linux-runner:<semver>` + `:latest`, tags
 `linux-runner-image@<semver>`, stages the image on canary and production hosts
-(`linux-runner-image-stage.sh`, up to an hour, like macOS's announce job) and
-then dispatches Server Production Deployment. It is not part of the deploy
-cascade. Deploy resolves the latest tag to a digest for
+(`linux-runner-image-stage.sh`, up to an hour, like macOS's announce job),
+reports the release to production's server, which rolls the default Ubuntu
+shapes out in account waves, and then dispatches Server Production Deployment.
+It is not part of the deploy cascade. Deploy resolves the latest tag to a digest for
 `runnersFleetLinux.shapeRunnerImage` and checks staging before pool promotion.
 Canary waits for the candidate and fails closed so acceptance cannot qualify an
 old image. Other environments check once and hold unprepared pools, with the
@@ -374,6 +451,21 @@ container jobs can use `/__e/tuist-cache-volume`. The job-start hook passes the
 endpoint and pod identity through GITHUB_ENV. Runner and DinD share only their
 own pod UID subtree. See [behavior and rollout](../runners-controller/cache-volumes.md).
 
+The Linux client asks `/acquire` for `mount: guest`. When the pod's cache
+directory holds `volume.img`, it sends the broker a `{"volume": <scope>}`
+request with its namespace and `<scope>/volume`: the broker loop-mounts the
+image once per pod (`LOOP_CONFIGURE` with autoclear, growing it with resize2fs
+when the host enlarged it) at a private `/mnt/tuist-volumes/<scope>`, binds it
+at `volume/`, and the client binds `<scope>/volume/<name>` subdirectories as
+before (`volume_linux.go`). The job's file metadata then stays on guest ext4
+instead of virtio-fs. `post_job` runs `--volume-teardown` for every provider
+when volumes are routed, after the Docker teardown: the broker unmounts every
+mount of those devices in the runner's namespace (never its own directory),
+then per volume walks ctimes against the mount time (`changed`), syncfs, reads
+`errors_count`, FITRIM, measures, copies `.tuist-paths` beside the image,
+unmounts and writes `volume.json`, `clean` only when the ext4 instance is gone.
+Without a report the host withholds the volume.
+
 Buildkite uses the plugin in [ci/cache-volume](../../ci/cache-volume/AGENTS.md).
 Persist pod-local volume routing to the staged environment before starting the
 agent, then re-export it in the global environment hook after sanitization.
@@ -381,6 +473,9 @@ Pass an explicit job-local `--plugins-path` when starting Buildkite: the
 standalone binary has no packaged configuration supplying that directory, and
 plugin preparation fails before pre-command hooks without it.
 GitLab forwards the same three routing variables through RunnerSettings.
+Bitrise gets them in the job env file the build start hook reads
+(`~/.bitrise/tuist-runner-job.env`), from which the `ci/cache-volume/bitrise`
+step takes them, since the agent's passthrough to builds is not documented.
 Neither path receives node-agent or object-storage credentials or decides publication.
 
 Cache paths are real bind mounts, including in ordinary Docker job containers.
@@ -467,7 +562,7 @@ PID/mount namespaces. Roll out controller and runner image together on idle pods
   empty with the host's format arguments and mounted again, the switch answers
   `reset` and the teardown reports it, so that job replaces the saved data root;
   any other failure remounts the ephemeral root. It switches at most once per pod. The hook records `/home/runner/.tuist-docker.json`.
-- After the runner exits, `run-job.sh` runs `--docker-teardown`. With a mounted
+- After any provider's executor exits, `run-job.sh` runs `--docker-teardown`. With a mounted
   volume the supervisor removes every container, ordinary volume and non-default network,
   keeps each image under an internal `tuist-docker-cache:<id>` reference and
   removes its registry tags and digests, so every later reference resolves and
@@ -527,6 +622,8 @@ Jobs created through the Tuist runners API are staged as `<jit>.api-job.json`
 (`job-runner/`, stdlib only, built for both images). It fetches only the job's
 commit, scopes the clone token to the repository origin through git's
 URL-matched config (never the remote URL, argv or the script's environment),
+or, when the job has a `source_url` (a remote build's uploaded Git bundle of
+that one commit), fetches the bundle instead of cloning and never logs its URL,
 masks secret values, streams logs with Buildkite-style timestamp markers and
 stops the process group on cancel or timeout. Job outcomes exit 0. Validate with
 `GOWORK=off go test -race ./...` from `job-runner/` and `api-dispatch_test.sh`.

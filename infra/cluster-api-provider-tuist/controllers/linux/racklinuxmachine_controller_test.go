@@ -53,6 +53,11 @@ type fakeRunner struct {
 }
 
 func (f *fakeRunner) run(_ context.Context, _, host string, _ []byte, script string, _ time.Duration, hk *bootstrap.HostKeyState) (string, error) {
+	if f.reply == nil && strings.Contains(script, "grub-editenv") {
+		// A test host has no installer partition, so this changes nothing on
+		// it and is not counted among its runs.
+		return "tuist-grub: skip: no installer partition\n", nil
+	}
 	f.runs = append(f.runs, scriptRun{host: host, script: script, pinned: hk.Observed()})
 	if f.reply != nil {
 		return f.reply(host, script), nil
@@ -276,7 +281,7 @@ func TestRackLinuxMachineJoinsAFreshHostWithAOneOffBootstrapToken(t *testing.T) 
 	}
 }
 
-// The converge keeps the port AMT shares, the host's boot MAC, up: BER1's
+// The converge keeps the port AMT shares, the host's boot MAC, up: alder's
 // MS-01s, whose hosts set spec.amt.activate.
 func TestRackLinuxMachineKeepsTheManagementPortUp(t *testing.T) {
 	host := claimedEdgeHost("dev-1")
@@ -371,17 +376,58 @@ func TestRackLinuxMachineReportsAKubeadmJoinedHost(t *testing.T) {
 	}
 }
 
-func TestRackLinuxMachineHoldsWhenTheControlPlaneIsOnAnotherMinor(t *testing.T) {
-	objs := append(rackClusterObjects(true), claimedEdgeHost("dev-1"), edgeMachine())
-	h := newRackMachineHarness(t, "v1.35.0", objs...)
+func TestRackLinuxMachineKeepsAKubeletOnTheOperatorsMinorWhenTheControlPlaneIsAhead(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "ber1-edge"},
+		Spec:       corev1.NodeSpec{ProviderID: "rack-linux://ber1/" + edgeUUID},
+		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.34.6"}},
+	}
+	objs := append(rackClusterObjects(true), claimedEdgeHost("dev-1"), edgeMachine(), node)
+	h := newRackMachineHarness(t, "v1.36.6", objs...)
+
+	m := h.reconcile(t)
+
+	if len(h.applier.applies) != 1 {
+		t.Fatalf("applied %d times; a kubelet on the operator's minor must keep converging", len(h.applier.applies))
+	}
+	if k := h.applier.applies[0].req.Config.Kubelet; k.Channel != "v1.34" || k.Version != "1.34.6" {
+		t.Fatalf("kubelet %+v; it must stay at its own version, not move to the control plane's", k)
+	}
+	if c := conditions.Get(m, HostConvergedCondition); c != nil && c.Reason == "ConvergeHeld" {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
+func TestRackLinuxMachineHoldsAKubeletOnAThirdMinor(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "ber1-edge"},
+		Spec:       corev1.NodeSpec{ProviderID: "rack-linux://ber1/" + edgeUUID},
+		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.35.2"}},
+	}
+	objs := append(rackClusterObjects(true), claimedEdgeHost("dev-1"), edgeMachine(), node)
+	h := newRackMachineHarness(t, "v1.36.6", objs...)
 
 	m := h.reconcile(t)
 
 	if len(h.applier.applies) != 0 {
-		t.Fatal("converged a kubelet onto a minor the operator does not render for")
+		t.Fatal("converged a kubelet on a minor neither the operator nor the control plane runs")
 	}
 	if c := conditions.Get(m, HostConvergedCondition); c == nil || c.Reason != "ConvergeHeld" {
 		t.Fatalf("condition %+v", c)
+	}
+}
+
+func TestRackLinuxMachineJoinsAFreshHostAtTheControlPlanesMinor(t *testing.T) {
+	objs := append(rackClusterObjects(true), claimedEdgeHost("dev-1"), edgeMachine())
+	h := newRackMachineHarness(t, "v1.36.6", objs...)
+
+	h.reconcile(t)
+
+	if len(h.applier.applies) != 1 {
+		t.Fatalf("applied %d times; a host with no Node must join at the control plane's minor", len(h.applier.applies))
+	}
+	if k := h.applier.applies[0].req.Config.Kubelet; k.Channel != "v1.36" || k.Version != "1.36.6" {
+		t.Fatalf("kubelet %+v", k)
 	}
 }
 
@@ -673,5 +719,130 @@ func TestRackLinuxMachineTrustsAHostItsOwnStickInstalledOnFirstUse(t *testing.T)
 
 	if len(h.applier.applies) != 1 || h.applier.applies[0].pinned != "" {
 		t.Fatalf("applies %+v; the stick's install is trusted on first use", h.applier.applies)
+	}
+}
+
+// A site's first edge goes out over the WAN its install's netplan put on its
+// first uplink. The converge's uplink files shadow netplan's, so they carry
+// it too until another edge of the site serves, or the join cuts the edge off.
+// An edge installed through another never takes it, even while that one is off
+// the tailnet: the edge serving the WAN still holds it, and the address and its
+// route on this one's uplink would cut this one off.
+func TestRackLinuxMachineKeepsTheFirstEdgesWANOnItsFirstUplink(t *testing.T) {
+	for name, tc := range map[string]struct{ wanInInstall, otherServes, carries bool }{
+		"first edge":                            {wanInInstall: true, carries: true},
+		"first edge, once another serves":       {wanInInstall: true, otherServes: true},
+		"edge installed through another, alone": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host := claimedEdgeHost("dev-1")
+			host.Spec.Edge = ber1EdgeBSpec()
+			host.Spec.Edge.WAN = &infrav1.RackLinuxHostEdgeWAN{VLAN: 4001, Address: "149.6.170.31/31", Gateway: "149.6.170.30"}
+			host.Status.WANInInstall = tc.wanInInstall
+			objs := append(rackClusterObjects(true), host, edgeMachine())
+			if tc.otherServes {
+				other := claimedEdgeHost("dev-2")
+				other.Name, other.Spec.Hostname = "other-edge", "ber1-edge-a"
+				objs = append(objs, other)
+			}
+			h := newRackMachineHarness(t, "v1.34.8", objs...)
+
+			h.reconcile(t)
+
+			if len(h.applier.applies) != 1 {
+				t.Fatalf("applied %d times", len(h.applier.applies))
+			}
+			var first, second string
+			for _, f := range h.applier.applies[0].req.Config.Files {
+				switch f.Path {
+				case "/etc/systemd/network/05-tuist-edge-uplink-1.network":
+					first = f.Content
+				case "/etc/systemd/network/05-tuist-edge-uplink-2.network":
+					second = f.Content
+				}
+			}
+			wan := "VLAN=vrrp0-1\nAddress=149.6.170.31/32\n\n[Route]\nGateway=149.6.170.30\nGatewayOnLink=yes\nMetric=50\n"
+			if got := strings.HasSuffix(first, wan); got != tc.carries {
+				t.Errorf("uplink 1 carries the WAN: %v, want %v:\n%s", got, tc.carries, first)
+			}
+			if !tc.carries && strings.Contains(first, "Address=") {
+				t.Errorf("uplink 1 carries an address:\n%s", first)
+			}
+			if strings.Contains(second, "Address=") {
+				t.Errorf("uplink 2 carries the WAN:\n%s", second)
+			}
+		})
+	}
+}
+
+// A site's edges take a new configuration in turn, since applying one restarts
+// networkd and the kubelet: an edge holds its new configuration while the
+// site's other edge has not applied its own, applied it under a minute ago,
+// failed to, or its Node is not Ready. An edge at another site never holds it.
+func TestRackLinuxMachineRollsANewConfigurationThroughASitesEdgesInTurn(t *testing.T) {
+	long, recent := metav1.NewTime(time.Now().Add(-5*time.Minute)), metav1.NewTime(time.Now().Add(-10*time.Second))
+	for name, tc := range map[string]struct {
+		applied   string
+		at        metav1.Time
+		agentErr  string
+		notReady  bool
+		otherSite bool
+		holds     bool
+	}{
+		"other edge settled":           {applied: "other", at: long},
+		"other edge still applying":    {applied: "older", at: long, holds: true},
+		"other edge applied just now":  {applied: "other", at: recent, holds: true},
+		"other edge failed to apply":   {applied: "other", at: long, agentErr: "networkd failed", holds: true},
+		"other edge's Node not Ready":  {applied: "other", at: long, notReady: true, holds: true},
+		"edge at another site pending": {applied: "older", at: long, otherSite: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			node := &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: "ber1-edge"},
+				Spec:       corev1.NodeSpec{ProviderID: "rack-linux://ber1/" + edgeUUID},
+				Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
+			}
+			other := claimedEdgeHost("dev-2")
+			other.Name, other.Spec.Hostname = "other-edge", "ber1-edge-b"
+			if tc.otherSite {
+				other.Spec.Location.Site = "larch"
+			}
+			otherMachine := &infrav1.RackLinuxMachine{
+				ObjectMeta: metav1.ObjectMeta{Name: "other-edge", Namespace: rackTestNamespace},
+				Spec:       infrav1.RackLinuxMachineSpec{Host: "other-edge"},
+			}
+			ready := corev1.ConditionTrue
+			if tc.notReady {
+				ready = corev1.ConditionFalse
+			}
+			otherNode := &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: "ber1-edge-b"},
+				Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}},
+			}
+			h := newRackMachineHarness(t, "v1.34.8", append(rackClusterObjects(true), claimedEdgeHost("dev-1"), edgeMachine(), node, other, otherMachine, otherNode)...)
+			first := h.reconcile(t)
+			if first.Status.NodeConfig == nil {
+				t.Fatal("the edge's first configuration was held")
+			}
+
+			otherMachine.Status.NodeConfig = &infrav1.RackNodeConfig{Hash: "other"}
+			otherMachine.Status.Agent = &infrav1.RackNodeAgentStatus{AppliedHash: tc.applied, AppliedAt: &tc.at, Error: tc.agentErr}
+			if err := h.c.Status().Update(context.Background(), otherMachine); err != nil {
+				t.Fatal(err)
+			}
+			h.r.ControlPlaneVersion = func(context.Context) (string, error) { return "v1.34.9", nil }
+			second := h.reconcile(t)
+
+			held := second.Status.NodeConfig.Hash == first.Status.NodeConfig.Hash
+			if held != tc.holds {
+				t.Fatalf("held the new configuration: %v, want %v", held, tc.holds)
+			}
+			if held && len(h.applier.applies) != 1 {
+				t.Fatal("converged a held configuration")
+			}
+			if c := conditions.Get(second, HostConvergedCondition); held && (c == nil || c.Reason != "WaitingForSiteEdge") {
+				t.Fatalf("HostConverged %+v, want WaitingForSiteEdge", c)
+			}
+		})
 	}
 }

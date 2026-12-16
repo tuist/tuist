@@ -48,6 +48,16 @@ if config_env() == :prod do
     config :sentry,
       dsn: sentry_dsn,
       environment_name: System.get_env("SENTRY_ENV") || "production"
+
+    # A copy of every envelope for Pulse (TuistCommon.SentryHTTPClient), set
+    # by the chart's sentryPulse.services.registry.
+    if pulse_dsn = env.("TUIST_SENTRY_PULSE_DSN") do
+      # https with the Pulse CA once the chart's pulseTLS.registry is on.
+      {pulse_dsn, transport_opts} =
+        TuistCommon.PulseTLS.endpoint(pulse_dsn, TuistCommon.PulseTLS.cacerts(System.get_env()))
+
+      config :tuist_common, sentry_pulse_dsn: pulse_dsn, sentry_pulse_transport_opts: transport_opts
+    end
   end
 
   s3_endpoint = System.get_env("S3_ENDPOINT")

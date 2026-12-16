@@ -42,9 +42,15 @@ metadata:
     app.kubernetes.io/component: postgresql
 spec:
   instances: {{ .Values.postgresql.cnpg.instances }}
-  imageName: {{ .Values.postgresql.cnpg.image.repository }}:{{ .Values.postgresql.cnpg.image.tag }}
+  imageName: {{ include "tuist.cnpgImage" . }}
   primaryUpdateStrategy: unsupervised
   primaryUpdateMethod: {{ .Values.postgresql.cnpg.primaryUpdateMethod | default "switchover" }}
+  smartShutdownTimeout: {{ .Values.postgresql.cnpg.smartShutdownTimeout }}
+  {{- with .Values.postgresql.cnpg.resourcesUpdateStrategy }}
+  # `inPlace` (CloudNativePG 1.31+) resizes running pods for a CPU or memory
+  # change instead of rolling them with a switchover.
+  resourcesUpdateStrategy: {{ . }}
+  {{- end }}
 
   # Synchronous replication: the primary holds a COMMIT's ack until a
   # standby has the WAL durably (`ANY 1` quorum), so an acknowledged
@@ -89,19 +95,6 @@ spec:
       encoding: UTF8
       localeCType: C
       localeCollate: C
-      {{- if .Values.postgresql.cnpg.queryStats.enabled }}
-      # Fresh clusters get pg_stat_statements (for the query-latency
-      # metrics) at bootstrap, so no manual step is needed for new envs.
-      # postInitSQL runs against `postgres` as superuser, which is where
-      # the instance-global view must live. It fires only at initdb, so
-      # the already-bootstrapped envs still need the one-time
-      # infra/cnpg/pg-stat-statements.sql run; the extension persists
-      # thereafter (it survives a physical restore). Full declarative
-      # reconciliation on existing clusters would need CNPG >= 1.26's
-      # Database.spec.extensions.
-      postInitSQL:
-        - CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
-      {{- end }}
 
   # CNPG generates `{{ $clusterName }}-app` for the `tuist_app` owner /
   # migration role. Runtime workloads use narrower managed roles below;
@@ -113,6 +106,16 @@ spec:
     {{- with .Values.postgresql.cnpg.storage.storageClass }}
     storageClass: {{ . | quote }}
     {{- end }}
+
+  {{- with .Values.postgresql.cnpg.walStorage }}
+  {{- if .size }}
+  walStorage:
+    size: {{ .size | quote }}
+    {{- with .storageClass }}
+    storageClass: {{ . | quote }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
 
   resources:
     requests:
@@ -158,17 +161,11 @@ spec:
       - name: {{ .Values.postgresql.cnpg.roles.web.name | quote }}
         ensure: present
         login: true
-        # `inherit: false` so membership in tuist_ops_ro (below) lets the web
-        # role `SET ROLE tuist_ops_ro` for the internal Atlas query runner
-        # WITHOUT passively inheriting pg_read_all_data — keeping the web role's
-        # own footprint at its direct grants. NOINHERIT is safe here: the web
-        # role's application privileges are granted directly, not via any role
-        # membership. CNPG reconciles this membership, so no manual GRANT is
-        # needed (replaces the GRANT line that used to live in
-        # infra/cnpg/tuist-ops-ro-grants.sql).
+        # No `inRoles`: the internal Atlas SQL runner logs in as tuist_ops_ro on
+        # a connection of its own, so the web role holds no membership that
+        # would let a statement on its pool switch to another role. CNPG
+        # revokes the membership earlier releases granted.
         inherit: false
-        inRoles:
-          - {{ .Values.postgresql.cnpg.roles.opsRo.name | quote }}
         comment: "Tuist web runtime role"
         passwordSecret:
           name: {{ $webRoleSecretName }}
@@ -178,18 +175,20 @@ spec:
         comment: "Oban-queue processor role"
         passwordSecret:
           name: {{ $processorRoleSecretName }}
+      # No `inRoles`: pg_read_all_data would also read the credentials
+      # (oauth_tokens.value is a bearer token the API accepts). Tuist.Release
+      # grants this role SELECT on every column but credentials on each
+      # migrate, which runs before Helm applies this Cluster.
       - name: {{ .Values.postgresql.cnpg.roles.opsRo.name | quote }}
         ensure: present
         login: true
-        inRoles:
-          - pg_read_all_data
         comment: "Read-only Ops UI inspection role"
         passwordSecret:
           name: {{ $opsRoSecretName }}
       # Grafana dashboard role. No `inRoles` on purpose: unlike opsRo this
       # credential is stored in Grafana Cloud, so it must not inherit
       # pg_read_all_data (which would hand a third party every current and
-      # future table, including users.encrypted_password and projects.token).
+      # future table, including users.encrypted_password and accounts.s3_secret_access_key).
       # CNPG creates the bare role; the column-level SELECTs it needs come from
       # infra/cnpg/tuist-grafana-ro-grants.sql.
       - name: {{ .Values.postgresql.cnpg.roles.grafanaRo.name | quote }}

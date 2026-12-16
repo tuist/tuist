@@ -46,13 +46,13 @@
 
         @Flag(
             name: .shortAndLong,
-            help: "Don't open the project after generating it.",
+            help: "Open the project in Xcode after generating it. Defaults to true outside CI; pass --no-open to skip opening it.",
             envKey: .generateOpen
         )
         var open: Bool = !Environment.current.isCI
 
         @Flag(
-            help: "Ignore binary cache and use sources only.",
+            help: "Use the binary cache when generating the project. Pass --no-binary-cache to use sources only (deprecated: use `--cache-profile none` instead).",
             envKey: .generateBinaryCache
         )
         var binaryCache: Bool = true

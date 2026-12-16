@@ -124,6 +124,273 @@
             disabled={not is_nil(@github_api_url_error)}
           />
         </form>
+        <.alert
+          :if={@github_credentials_flash}
+          id="github-credentials-flash"
+          status={elem(@github_credentials_flash, 0)}
+          type="secondary"
+          size="small"
+          title={elem(@github_credentials_flash, 1)}
+        />
+        <div
+          :if={GitHubAppInstallation.per_installation_credentials?(@github_app_installation)}
+          data-part="github-enterprise-form"
+        >
+          <div data-part="credential-description">
+            <h3>{dgettext("dashboard_integrations", "Private key")}</h3>
+            <p>
+              {dgettext(
+                "dashboard_integrations",
+                "Used to authenticate Tuist with your GitHub App."
+              )}
+            </p>
+          </div>
+          <.modal
+            id="github-private-key-modal"
+            title={dgettext("dashboard_integrations", "Replace private key")}
+            description={
+              dgettext(
+                "dashboard_integrations",
+                "Generate a new private key in your GitHub App's settings. Keep the old key active until Tuist accepts the replacement."
+              )
+            }
+            on_dismiss="close-github-private-key-modal"
+          >
+            <:trigger :let={attrs}>
+              <.button
+                label={dgettext("dashboard_integrations", "Replace private key…")}
+                variant="secondary"
+                phx-click={JS.dispatch("click", to: "#github-private-key-reset")}
+                {attrs}
+              />
+            </:trigger>
+            <.content_divider />
+            <form
+              id="github-private-key-form"
+              phx-submit="rotate-github-private-key"
+              data-part="credential-modal-form"
+            >
+              <button id="github-private-key-reset" type="reset" hidden></button>
+              <.text_area
+                id="github-private-key"
+                name="private_key"
+                label={dgettext("dashboard_integrations", "New private key")}
+                placeholder="-----BEGIN RSA PRIVATE KEY-----"
+                value=""
+                rows={6}
+                max_length={16_384}
+                show_character_count={false}
+                autocomplete="off"
+                error={@github_private_key_error}
+                required
+              />
+            </form>
+            <.content_divider />
+            <:footer>
+              <.modal_footer>
+                <:action>
+                  <.button
+                    label={dgettext("dashboard_integrations", "Cancel")}
+                    variant="secondary"
+                    phx-click="close-github-private-key-modal"
+                  />
+                </:action>
+                <:action>
+                  <.button
+                    type="submit"
+                    form="github-private-key-form"
+                    label={dgettext("dashboard_integrations", "Replace private key")}
+                    variant="primary"
+                  />
+                </:action>
+              </.modal_footer>
+            </:footer>
+          </.modal>
+        </div>
+        <div
+          :if={GitHubAppInstallation.per_installation_credentials?(@github_app_installation)}
+          data-part="github-enterprise-form"
+        >
+          <% previous_secret_active? =
+            length(GitHubAppInstallation.accepted_webhook_secrets(@github_app_installation)) > 1 %>
+          <div data-part="credential-description">
+            <h3>{dgettext("dashboard_integrations", "Webhook secret")}</h3>
+            <p :if={
+              not @github_app_installation.webhook_secret_rotation_pending and
+                not previous_secret_active?
+            }>
+              {dgettext(
+                "dashboard_integrations",
+                "Used to verify that webhook deliveries come from GitHub."
+              )}
+            </p>
+          </div>
+          <.alert
+            :if={@github_app_installation.webhook_secret_rotation_pending}
+            id="github-webhook-rotation-pending"
+            status="warning"
+            type="secondary"
+            size="large"
+            title={dgettext("dashboard_integrations", "Couldn't confirm the secret update")}
+            description={
+              dgettext(
+                "dashboard_integrations",
+                "The replacement is saved, but GitHub hasn't confirmed it. Retry to finish updating GitHub."
+              )
+            }
+          >
+            <p :if={not previous_secret_active?}>
+              {dgettext(
+                "dashboard_integrations",
+                "The old secret is no longer accepted. Deliveries may fail until the update succeeds."
+              )}
+            </p>
+            <:action>
+              <form id="github-webhook-retry-form" phx-submit="rotate-github-webhook-secret">
+                <.button
+                  type="submit"
+                  label={dgettext("dashboard_integrations", "Retry update")}
+                  variant="primary"
+                  size="medium"
+                />
+              </form>
+            </:action>
+          </.alert>
+          <.modal
+            :if={not @github_app_installation.webhook_secret_rotation_pending}
+            id="github-webhook-secret-modal"
+            title={dgettext("dashboard_integrations", "Rotate webhook secret?")}
+            description={
+              dgettext(
+                "dashboard_integrations",
+                "Tuist will generate a replacement and apply it to your GitHub App. No reinstall is needed."
+              )
+            }
+            on_dismiss="close-github-webhook-secret-modal"
+          >
+            <:trigger :let={attrs}>
+              <.button
+                label={dgettext("dashboard_integrations", "Rotate webhook secret…")}
+                variant="secondary"
+                phx-click={JS.dispatch("click", to: "#github-webhook-secret-reset")}
+                {attrs}
+              />
+            </:trigger>
+            <.content_divider />
+            <form
+              id="github-webhook-secret-form"
+              phx-submit="rotate-github-webhook-secret"
+              data-part="credential-modal-form"
+            >
+              <button id="github-webhook-secret-reset" type="reset" hidden></button>
+              <p>
+                {dgettext(
+                  "dashboard_integrations",
+                  "By default, the old secret remains valid for one hour so deliveries already in progress can finish."
+                )}
+              </p>
+              <label data-part="revoke-option">
+                <input type="checkbox" name="revoke_previous" value="true" />
+                <span>
+                  <strong>{dgettext("dashboard_integrations", "Revoke the old secret immediately")}</strong>
+                  <span>{dgettext(
+                    "dashboard_integrations",
+                    "Use this if the secret may be compromised. Webhook deliveries may be interrupted until GitHub applies the replacement."
+                  )}</span>
+                </span>
+              </label>
+            </form>
+            <.content_divider />
+            <:footer>
+              <.modal_footer>
+                <:action>
+                  <.button
+                    label={dgettext("dashboard_integrations", "Cancel")}
+                    variant="secondary"
+                    phx-click="close-github-webhook-secret-modal"
+                  />
+                </:action>
+                <:action>
+                  <.button
+                    type="submit"
+                    form="github-webhook-secret-form"
+                    label={dgettext("dashboard_integrations", "Rotate secret")}
+                    variant="primary"
+                  />
+                </:action>
+              </.modal_footer>
+            </:footer>
+          </.modal>
+          <div
+            :if={previous_secret_active?}
+            id="github-webhook-previous-secret"
+            data-part="webhook-overlap"
+          >
+            <div data-part="details">
+              <span data-part="label">{dgettext("dashboard_integrations", "Previous secret")}</span>
+              <span data-part="value">
+                {dgettext(
+                  "dashboard_integrations",
+                  "Accepted until %{expiry} UTC",
+                  expiry:
+                    Calendar.strftime(
+                      @github_app_installation.previous_webhook_secret_expires_at,
+                      "%Y-%m-%d %H:%M"
+                    )
+                )}
+              </span>
+            </div>
+            <.button
+              id="github-webhook-revoke-link"
+              type="button"
+              label={dgettext("dashboard_integrations", "Revoke…")}
+              variant="secondary"
+              size="small"
+              phx-click={
+                JS.dispatch("phx:open-modal", detail: %{id: "github-webhook-revoke-modal"})
+              }
+            />
+          </div>
+          <.modal
+            :if={previous_secret_active?}
+            id="github-webhook-revoke-modal"
+            title={dgettext("dashboard_integrations", "Revoke the previous secret?")}
+            description={
+              dgettext(
+                "dashboard_integrations",
+                "Tuist will stop accepting deliveries signed with the previous secret immediately. This cannot be undone and may interrupt webhook delivery."
+              )
+            }
+            on_dismiss="close-github-webhook-revoke-modal"
+          >
+            <:trigger :let={attrs}>
+              <button
+                type="button"
+                hidden
+                {attrs}
+              >{dgettext("dashboard_integrations", "Revoke previous secret…")}</button>
+            </:trigger>
+            <:footer>
+              <.modal_footer>
+                <:action>
+                  <.button
+                    label={dgettext("dashboard_integrations", "Cancel")}
+                    variant="secondary"
+                    phx-click="close-github-webhook-revoke-modal"
+                  />
+                </:action>
+                <:action>
+                  <.button
+                    phx-click="rotate-github-webhook-secret"
+                    phx-value-mode="retire"
+                    label={dgettext("dashboard_integrations", "Revoke previous secret")}
+                    variant="destructive"
+                  />
+                </:action>
+              </.modal_footer>
+            </:footer>
+          </.modal>
+        </div>
       </div>
       <.alert
         :if={
@@ -179,6 +446,28 @@
         >
           <:icon_right><.external_link /></:icon_right>
         </.button>
+      </div>
+    </div>
+    <section
+      :if={
+        not is_nil(@github_app_installation) or
+          Enum.any?(@vcs_connections, &(&1.provider == :github))
+      }
+      data-part="github-connections"
+      aria-labelledby="github-connections-title"
+    >
+      <div data-part="header">
+        <div data-part="description">
+          <h3 id="github-connections-title">
+            {dgettext("dashboard_integrations", "Project connections")}
+          </h3>
+          <p>
+            {dgettext(
+              "dashboard_integrations",
+              "Choose which GitHub repositories are connected to your Tuist projects."
+            )}
+          </p>
+        </div>
         <.modal
           :if={not is_nil(@github_app_installation)}
           id="add-connection-modal"
@@ -196,14 +485,14 @@
           <:trigger :let={attrs}>
             <.button
               label={dgettext("dashboard_integrations", "Add new project connection")}
-              variant="primary"
+              variant="secondary"
               {attrs}
             />
           </:trigger>
           <:header_icon>
             <.folder />
           </:header_icon>
-          <.line_divider />
+          <.content_divider />
           <.alert
             :if={Phoenix.Flash.get(@flash, :error)}
             id="add-connection-error"
@@ -224,7 +513,7 @@
               <:icon>
                 <.brand_tuist />
               </:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={project <- get_available_projects(assigns)}
                 value={Integer.to_string(project.id)}
                 label={project.name}
@@ -252,7 +541,7 @@
               <:icon>
                 <.brand_github />
               </:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={repo <- get_available_repositories(assigns)}
                 value={repo.full_name}
                 label={repo.full_name}
@@ -261,7 +550,7 @@
               />
             </.dropdown>
           </div>
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>
@@ -293,7 +582,7 @@
       >
         <:repository_icon><.brand_github /></:repository_icon>
       </.project_connection>
-    </div>
+    </section>
   </.card_section>
   <.card_section
     :if={@origin_configured? or @origin_installations != []}
@@ -369,7 +658,7 @@
             />
           </:trigger>
           <:header_icon><.folder /></:header_icon>
-          <.line_divider />
+          <.content_divider />
           <.origin_repository_status result={@origin_details} />
           <.alert
             :if={@origin_error}
@@ -407,7 +696,7 @@
               label={origin_namespace_label(assigns, @selected_origin_installation_id)}
             >
               <:icon><.git_branch /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={installation <- @origin_installations}
                 value={installation.id}
                 label={origin_namespace_label(assigns, installation.id)}
@@ -424,7 +713,7 @@
               }
             >
               <:icon><.brand_tuist /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={project <- get_available_projects(assigns)}
                 value={Integer.to_string(project.id)}
                 label={project.name}
@@ -445,7 +734,7 @@
               }
             >
               <:icon><.git_branch /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={repository <- get_available_origin_repositories(assigns)}
                 value={repository.full_name}
                 label={repository.full_name}
@@ -454,7 +743,7 @@
               />
             </.dropdown>
           </div>
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>
@@ -528,7 +817,7 @@
               {attrs}
             />
           </:trigger>
-          <.line_divider />
+          <.content_divider />
           <div data-part="connect-gitlab">
             <.alert
               :if={@gitlab_error}
@@ -566,7 +855,7 @@
               label_tooltip={
                 dgettext(
                   "dashboard_integrations",
-                  "Lets merge request pipelines save cache volumes. Needs the read_api scope."
+                  "Lets merge request pipelines save cache volumes (read_api scope), and sandbox prebuilds read and clone your projects (read_api and read_repository scopes)."
                 )
               }
               placeholder="glpat-…"
@@ -643,7 +932,7 @@
           label_tooltip={
             dgettext(
               "dashboard_integrations",
-              "Lets merge request pipelines save cache volumes. Needs the read_api scope."
+              "Lets merge request pipelines save cache volumes (read_api scope), and sandbox prebuilds read and clone your projects (read_api and read_repository scopes)."
             )
           }
           value=""
@@ -751,7 +1040,7 @@
                 {attrs}
               />
             </:trigger>
-            <.line_divider />
+            <.content_divider />
             <div data-part="connect-buildkite">
               <.alert
                 :if={@buildkite_form_error}
@@ -785,7 +1074,7 @@
                 show_required
               />
             </div>
-            <.line_divider />
+            <.content_divider />
             <:footer>
               <.modal_footer>
                 <:action>
@@ -861,7 +1150,7 @@
             />
           </:trigger>
           <:header_icon><.folder /></:header_icon>
-          <.line_divider />
+          <.content_divider />
           <div :if={@entire_repositories.loading} role="status">
             {dgettext("dashboard_integrations", "Loading Entire repositories…")}
           </div>
@@ -883,7 +1172,7 @@
               }
             >
               <:icon><.brand_tuist /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={project <- entire_available_projects(assigns)}
                 value={to_string(project.id)}
                 label={project.name}
@@ -907,7 +1196,7 @@
               }
             >
               <:icon><.folder /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={repository <- entire_available_repositories(assigns)}
                 value={entire_repository_key(repository)}
                 label={repository.name}
@@ -916,7 +1205,7 @@
               />
             </.dropdown>
           </div>
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>
@@ -963,14 +1252,14 @@
             id={"entire-connection-actions-#{connection.id}"}
             label={dgettext("dashboard_integrations", "Manage")}
           >
-            <.dropdown_item
+            <.menu_item
               label={dgettext("dashboard_integrations", "Remove connection")}
               value="remove"
               phx-click="delete-entire-connection"
               phx-value-connection_id={connection.id}
             >
-              <:left_icon><.trash /></:left_icon>
-            </.dropdown_item>
+              <:icon><.trash /></:icon>
+            </.menu_item>
           </.inline_dropdown>
         </div>
       </.card_section>
@@ -1023,7 +1312,7 @@
               {attrs}
             />
           </:trigger>
-          <.line_divider />
+          <.content_divider />
           <div data-part="connect-bitrise">
             <.alert
               :if={@bitrise_error}
@@ -1217,6 +1506,18 @@
   <.live_component
     module={TuistWeb.Components.ClaudeIntegration}
     id="claude-integration"
+    account={@selected_account}
+    current_user={@current_user}
+  />
+  <.live_component
+    module={TuistWeb.Components.GeminiIntegration}
+    id="gemini-integration"
+    account={@selected_account}
+    current_user={@current_user}
+  />
+  <.live_component
+    module={TuistWeb.Components.DevinIntegration}
+    id="devin-integration"
     account={@selected_account}
     current_user={@current_user}
   />

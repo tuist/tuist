@@ -21,7 +21,7 @@ defmodule TuistWeb.GitHubAppSetupController do
     with {:ok, installation_id} <- extract_installation_id(params),
          {:ok, %{account_id: account_id, client_url: client_url}} <- extract_state(params),
          {:ok, account} <- Accounts.get_account_by_id(account_id),
-         :ok <- Authorization.authorize(:account_update, Authentication.current_user(conn), account) do
+         :ok <- Authorization.authorize(:account_integrations_update, Authentication.current_user(conn), account) do
       if client_url == VCS.default_client_url() do
         start_authorization(conn, installation_id, account.id)
       else
@@ -42,16 +42,16 @@ defmodule TuistWeb.GitHubAppSetupController do
     with %{state: ^state, installation_id: installation_id, user_id: user_id, issued_at: issued_at} = pending <-
            get_session(conn, :github_installation_authorization),
          true <- user.id == user_id and (System.system_time(:second) - issued_at) in -60..600,
-         :ok <- InstallationAuthorization.verify(code, installation_id, authorization_callback_url()) do
+         {:ok, github_account} <- InstallationAuthorization.verify(code, installation_id, authorization_callback_url()) do
       conn = delete_session(conn, :github_installation_authorization)
 
       case pending[:account_id] do
         nil ->
-          IntegrationInstallationController.select(conn, :github, installation_id)
+          IntegrationInstallationController.select(conn, :github, installation_id, github_account)
 
         account_id ->
           with {:ok, account} <- Accounts.get_account_by_id(account_id),
-               :ok <- Authorization.authorize(:account_update, user, account) do
+               :ok <- Authorization.authorize(:account_integrations_update, user, account) do
             complete_setup(conn, account, VCS.default_client_url(), installation_id)
           else
             _ -> invalid_request!()

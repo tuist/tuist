@@ -3,6 +3,7 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   use Mimic
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import TuistTestSupport.Fixtures.AccountsFixtures
 
   alias Tuist.Kubernetes.Client, as: K8sClient
@@ -528,7 +529,16 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   end
 
   describe "sync_vnc_relay_state/1" do
-    test "marks a requested session ready from matching pod relay annotations" do
+    setup do
+      stub(System, :get_env, fn
+        "TUIST_MACOS_EGRESS_NAMESPACE", _default -> "tailscale-operator"
+        name, default -> Mimic.call_original(System, :get_env, [name, default])
+      end)
+
+      :ok
+    end
+
+    test "marks a requested session ready at its node's egress Service" do
       account = account_fixture()
       user = user_fixture()
       {:ok, session} = InteractiveSessions.request_vnc(job(account, %{pod_name: "pod-ready"}), account, user)
@@ -540,18 +550,81 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
              "annotations" => %{
                InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(session.id),
                InteractiveSessions.vnc_state_annotation() => "ready",
-               InteractiveSessions.vnc_relay_host_annotation() => "100.88.125.7",
-               InteractiveSessions.vnc_relay_port_annotation() => "49152"
+               InteractiveSessions.vnc_relay_host_annotation() => "macmini-1.tailscale-operator.svc.cluster.local",
+               InteractiveSessions.vnc_relay_port_annotation() => "5901"
              }
-           }
+           },
+           "spec" => %{"nodeName" => "macmini-1"}
          }}
       end)
 
       assert {:ok, ready} = InteractiveSessions.sync_vnc_relay_state(session)
       assert ready.state == :ready
+      assert ready.relay_host == "macmini-1.tailscale-operator.svc.cluster.local"
+      assert ready.relay_port == 5901
+      assert ready.relay_ready_at
+    end
+
+    test "never dials the address or a port outside the relay range a host annotates" do
+      account = account_fixture()
+      user = user_fixture()
+      {:ok, session} = InteractiveSessions.request_vnc(job(account, %{pod_name: "pod-hostile"}), account, user)
+
+      pod = fn host, port ->
+        {:ok,
+         %{
+           "metadata" => %{
+             "annotations" => %{
+               InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(session.id),
+               InteractiveSessions.vnc_state_annotation() => "ready",
+               InteractiveSessions.vnc_relay_host_annotation() => host,
+               InteractiveSessions.vnc_relay_port_annotation() => port
+             }
+           },
+           "spec" => %{"nodeName" => "macmini-1"}
+         }}
+      end
+
+      # Postgres on the server pod's own network: the port is refused.
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-hostile" -> pod.("10.0.0.12", "5432") end)
+      assert {:ok, unchanged} = InteractiveSessions.sync_vnc_relay_state(session)
+      assert unchanged.state == :requested
+      assert unchanged.relay_host == nil
+
+      # An in-range port keeps the node's Service, whatever host is annotated.
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-hostile" -> pod.("127.0.0.1", "5900") end)
+      assert {:ok, ready} = InteractiveSessions.sync_vnc_relay_state(session)
+      assert ready.relay_host == "macmini-1.tailscale-operator.svc.cluster.local"
+      assert ready.relay_port == 5900
+    end
+
+    test "the kill switch dials the address the host annotates again" do
+      stub(Tuist.FeatureFlags, :macos_relay_derived_address_enabled?, fn -> false end)
+      account = account_fixture()
+      user = user_fixture()
+      {:ok, session} = InteractiveSessions.request_vnc(job(account, %{pod_name: "pod-legacy"}), account, user)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-legacy" ->
+        {:ok,
+         %{
+           "metadata" => %{
+             "annotations" => %{
+               InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(session.id),
+               InteractiveSessions.vnc_state_annotation() => "ready",
+               InteractiveSessions.vnc_relay_host_annotation() => "100.88.125.7",
+               InteractiveSessions.vnc_relay_port_annotation() => "49152"
+             }
+           },
+           "spec" => %{"nodeName" => "macmini-1"}
+         }}
+      end)
+
+      {result, log} = with_log(fn -> InteractiveSessions.sync_vnc_relay_state(session) end)
+
+      assert {:ok, ready} = result
       assert ready.relay_host == "100.88.125.7"
       assert ready.relay_port == 49_152
-      assert ready.relay_ready_at
+      assert log =~ "dialing the reported one"
     end
 
     test "ignores stale relay annotations for a different session" do

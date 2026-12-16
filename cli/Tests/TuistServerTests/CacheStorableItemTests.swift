@@ -1,8 +1,10 @@
 import Foundation
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct CacheStorableItemTests {
     @Test
     func cacheStorableItemsIsProperlyDeduplicatedInASet() {

@@ -1,6 +1,14 @@
 package dev.tuist.gradle
 
 import com.google.gson.JsonParser
+import dev.tuist.gradle.services.CacheFreeTierExhaustedException
+import dev.tuist.gradle.services.GetCacheEndpointsService
+import dev.tuist.gradle.services.GetCacheTokenService
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.Response
+import okio.BufferedSink
 import org.gradle.caching.BuildCacheEntryReader
 import org.gradle.caching.BuildCacheEntryWriter
 import org.gradle.caching.BuildCacheException
@@ -20,6 +28,7 @@ import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipException
 
 /**
@@ -138,12 +147,22 @@ class DefaultConfigurationProvider(
     serverUrl: String,
     projectDir: java.io.File,
     private val httpClients: TuistHttpClients = TuistHttpClients(),
-    tokenProviderFactory: ((URI) -> TokenProvider)? = null
+    tokenProviderFactory: ((URI) -> TokenProvider)? = null,
+    private val getCacheTokenService: GetCacheTokenService = GetCacheTokenService(httpClients),
+    private val getCacheEndpointsService: GetCacheEndpointsService = GetCacheEndpointsService(httpClients)
 ) : ConfigurationProvider {
 
     private val server = ServerConfigurationProvider(project, serverUrl, projectDir, httpClients, tokenProviderFactory)
 
     private val cacheEndpointCache: CachedValueStore<String> = CachedValueStore()
+
+    private val cacheTokenCache: CachedValueStore<String?> = CachedValueStore()
+
+    @Volatile
+    private var sentCacheToken = false
+
+    @Volatile
+    private var cacheTokenRejected = false
 
     override fun getConfiguration(forceRefresh: Boolean): CacheConfiguration {
         val token = server.tokenProvider.getOptionalToken(forceRefresh)
@@ -167,7 +186,69 @@ class DefaultConfigurationProvider(
             resolveCacheEndpoint(serverConfiguration.accountHandle)
         }
 
-        return serverConfiguration.copy(url = cacheEndpoint)
+        // The credential outlives the build and reaches every account its owner belongs to, so it
+        // only goes to a cache Tuist operates, to a cache the build names itself in
+        // TUIST_CACHE_ENDPOINT, or to any cache of a self-hosted server, whose operator issued the
+        // credential. A node the server merely lists, such as an account's self-hosted one, gets
+        // only cache tokens: it could otherwise make the fallbacks below happen by answering 401.
+        val mayReceiveCredential = NetworkTrustDiscovery.isTuistHosted(cacheEndpoint) ||
+            !server.tokenProvider.envProvider("TUIST_CACHE_ENDPOINT").isNullOrBlank() ||
+            NetworkTrustDiscovery.isSelfHosted(server.resolvedServerUrl)
+
+        val cacheToken = when {
+            cacheTokenRejected -> null
+            // A forced refresh follows a 401. A node that cannot verify cache tokens and asks the
+            // server instead (the legacy cache service, for example) refuses every one, because the
+            // server does not accept a cache token as a credential, so the build goes on with the
+            // credential that node does accept.
+            forceRefresh && sentCacheToken -> {
+                if (!mayReceiveCredential) {
+                    throw BuildCacheException(
+                        "Tuist: The cache at $cacheEndpoint refused the cache token. Tuist does not send your " +
+                            "credential to a cache it does not operate; update the cache node so it verifies cache " +
+                            "tokens, or name it in TUIST_CACHE_ENDPOINT if you trust it with your credential."
+                    )
+                }
+                cacheTokenRejected = true
+                logger.info("Tuist: The cache refused the exchanged cache token; using the original credential.")
+                null
+            }
+            else -> cacheTokenCache.getValue(forceRefresh) { exchangeCacheToken(serverConfiguration) }
+        }
+        if (cacheToken == null && !mayReceiveCredential) {
+            throw BuildCacheException(
+                "Tuist: Could not get a cache token for the cache at $cacheEndpoint, and Tuist does not send " +
+                    "your credential to a cache it does not operate. Name it in TUIST_CACHE_ENDPOINT if you " +
+                    "trust it with your credential."
+            )
+        }
+        sentCacheToken = cacheToken != null
+
+        return serverConfiguration.copy(url = cacheEndpoint, token = cacheToken ?: serverConfiguration.token)
+    }
+
+    /**
+     * Exchanges the credential for a cache token, like the CLI's cache clients do. A cache node
+     * verifies it without asking the server, and reads from it where it was issued, which
+     * placement uses to choose the account's regions. Falls back to the credential for a minute
+     * when the server cannot mint one, such as an older self-hosted server.
+     */
+    private fun exchangeCacheToken(configuration: CacheConfiguration): Pair<String?, Long?> {
+        val now = System.currentTimeMillis()
+        return try {
+            val cacheToken = getCacheTokenService.getCacheToken(
+                serverURL = server.resolvedServerUrl,
+                fullHandle = "${configuration.accountHandle}/${configuration.projectHandle}",
+                tokenProvider = server.tokenProvider
+            )
+            Pair(cacheToken.token, now + maxOf(cacheToken.expiresIn - CACHE_TOKEN_EXPIRY_MARGIN_S, 0) * 1_000)
+        } catch (e: CacheFreeTierExhaustedException) {
+            // Not a fallback case: the credential may still carry cache grants a node would honor.
+            throw BuildCacheException(e.message ?: "The account's plan does not include the remote cache.", e)
+        } catch (e: Exception) {
+            logger.debug("Tuist: Using the original credential for cache requests: ${e.message}")
+            Pair(null, now + CACHE_TOKEN_UNAVAILABLE_MS)
+        }
     }
 
     private fun resolveCacheEndpoint(accountHandle: String): Pair<String, Long?> {
@@ -175,7 +256,9 @@ class DefaultConfigurationProvider(
             serverURL = server.resolvedServerUrl,
             accountHandle = accountHandle,
             tokenProvider = server.tokenProvider,
-            httpClients = httpClients
+            envProvider = server.tokenProvider.envProvider,
+            httpClients = httpClients,
+            getCacheEndpointsService = getCacheEndpointsService
         )
         val expiresAtMs = System.currentTimeMillis() + CACHE_ENDPOINT_TTL_MS
         return Pair(endpoint, expiresAtMs)
@@ -183,6 +266,9 @@ class DefaultConfigurationProvider(
 
     companion object {
         private const val CACHE_ENDPOINT_TTL_MS = 60 * 60 * 1000L // 1 hour
+        private const val CACHE_TOKEN_EXPIRY_MARGIN_S = 60L
+        private const val CACHE_TOKEN_UNAVAILABLE_MS = 60 * 1000L
+        private val logger = LoggerFactory.getLogger(DefaultConfigurationProvider::class.java)
     }
 }
 
@@ -206,6 +292,13 @@ class TuistBuildCacheService(
      * makes Gradle disable the remote cache for the rest of the build, loads included.
      */
     private val pushRefused = AtomicBoolean(false)
+
+    /**
+     * Entries of this size or larger are not sent: the smallest entry the server refused with
+     * 413 in this build. The limit is the server's alone, so the plugin learns it rather than
+     * knowing it.
+     */
+    private val tooLargeBytes = AtomicLong(Long.MAX_VALUE)
 
     override fun load(key: BuildCacheKey, reader: BuildCacheEntryReader): Boolean {
         return httpClient.execute { config ->
@@ -267,15 +360,25 @@ class TuistBuildCacheService(
     override fun store(key: BuildCacheKey, writer: BuildCacheEntryWriter) {
         if (!isPushEnabled || pushRefused.get()) return
 
-        val checksumRefusal = storeOnce(key.hashCode, writer) ?: return
+        val size = runCatching { writer.size }.getOrNull()
+        if (size != null && size >= tooLargeBytes.get()) {
+            logger.warn(
+                "Tuist: Not storing {} in the remote cache: the entry is {} bytes, and the cache refused one that large in this build.",
+                key.hashCode,
+                size
+            )
+            return
+        }
+
+        val checksumRefusal = storeOnce(key.hashCode, writer, size) ?: return
         logger.warn("Tuist: Retrying store because the server refused the cache entry body: {}", checksumRefusal.message)
-        storeOnce(key.hashCode, writer)?.let { throw it }
+        storeOnce(key.hashCode, writer, size)?.let { throw it }
     }
 
     /**
      * Returns the failure instead of throwing it when the server refuses the body's checksum (422).
      */
-    private fun storeOnce(cacheKey: String, writer: BuildCacheEntryWriter): BuildCacheException? {
+    private fun storeOnce(cacheKey: String, writer: BuildCacheEntryWriter, size: Long?): BuildCacheException? {
         val checksum = lazy { sha256Hex(writer) }
 
         return httpClient.execute { config ->
@@ -288,60 +391,60 @@ class TuistBuildCacheService(
             }
 
             // Entries are content-addressed, so the same PUT can be sent again.
-            val (connection, responseCode) = httpClient.retrying("Remote cache store of $cacheKey", replaySafe = true) {
-                val connection = try {
-                    httpClient.openConnection(url, config).also {
-                        it.requestMethod = "PUT"
-                        it.doOutput = true
-                        it.setRequestProperty("Content-Type", "application/octet-stream")
-                        it.setRequestProperty(CHECKSUM_HEADER, expectedChecksum)
+            val response = httpClient.retrying("Remote cache store of $cacheKey", replaySafe = true) {
+                val request = Request.Builder()
+                    .url(url.toString())
+                    .header(CHECKSUM_HEADER, expectedChecksum)
+                    .apply { if (config.token.isNotEmpty()) header("Authorization", "Bearer ${config.token}") }
+                    .put(EntryRequestBody(writer, size))
+                    .build()
+                val response = try {
+                    httpClient.cacheClient(config).newCall(request).execute()
+                } catch (e: Throwable) {
+                    throw cacheFailure("store", cacheKey, url, "Failed to send cache entry (size=$size)", cause = e)
+                }
+
+                if (response.code in TuistRetry.RETRYABLE_STATUSES) {
+                    val failure = TuistRetry.statusFailure(response.code, response.header("Retry-After")) {
+                        unexpectedStatus("store", cacheKey, url, response.code, errorBodySnippet(response))
                     }
-                } catch (e: Throwable) {
-                    throw cacheFailure("store", cacheKey, url, "Failed to open connection", cause = e)
+                    response.close()
+                    throw failure
                 }
-
-                try {
-                    connection.outputStream.use { output -> writer.writeTo(output) }
-                } catch (e: Throwable) {
-                    throw cacheFailure(
-                        "store", cacheKey, url,
-                        "Failed to write cache entry body (size=${runCatching { writer.size }.getOrNull()})",
-                        cause = e
-                    )
-                }
-
-                val responseCode = try {
-                    connection.responseCode
-                } catch (e: Throwable) {
-                    throw cacheFailure("store", cacheKey, url, "Failed to read HTTP response status", cause = e)
-                }
-
-                if (responseCode in TuistRetry.RETRYABLE_STATUSES) {
-                    throw TuistRetry.statusFailure(connection, responseCode) {
-                        unexpectedStatus("store", cacheKey, url, connection, responseCode)
-                    }
-                }
-                connection to responseCode
+                response
             }
 
-            when (responseCode) {
-                HttpURLConnection.HTTP_OK, HttpURLConnection.HTTP_CREATED, HttpURLConnection.HTTP_NO_CONTENT -> null
-                HttpURLConnection.HTTP_UNAUTHORIZED -> throw TokenExpiredException()
-                HttpURLConnection.HTTP_FORBIDDEN -> {
-                    if (pushRefused.compareAndSet(false, true)) {
-                        logger.warn(
-                            "Tuist: The remote cache refused to store {} (HTTP 403{}). The credentials in use " +
-                                "can read this project's cache but not write to it, so build outputs will not be " +
-                                "pushed for the rest of this build. Set push = false to stop trying.",
-                            cacheKey,
-                            readErrorBodySnippet(connection)?.let { ": $it" } ?: ""
-                        )
+            response.use {
+                when (response.code) {
+                    HttpURLConnection.HTTP_OK, HttpURLConnection.HTTP_CREATED, HttpURLConnection.HTTP_NO_CONTENT -> null
+                    HttpURLConnection.HTTP_UNAUTHORIZED -> throw TokenExpiredException()
+                    HttpURLConnection.HTTP_FORBIDDEN -> {
+                        if (pushRefused.compareAndSet(false, true)) {
+                            logger.warn(
+                                "Tuist: The remote cache refused to store {} (HTTP 403{}). The credentials in use " +
+                                    "can read this project's cache but not write to it, so build outputs will not be " +
+                                    "pushed for the rest of this build. Set push = false to stop trying.",
+                                cacheKey,
+                                errorBodySnippet(response)?.let { ": $it" } ?: ""
+                            )
+                        }
+                        null
                     }
-                    null
-                }
-                else -> {
-                    val failure = unexpectedStatus("store", cacheKey, url, connection, responseCode)
-                    if (responseCode == HTTP_UNPROCESSABLE_ENTITY) failure else throw failure
+                    HTTP_PAYLOAD_TOO_LARGE -> {
+                        if (size != null) tooLargeBytes.accumulateAndGet(size, ::minOf)
+                        logger.warn(
+                            "Tuist: The remote cache refused to store {} because the entry is too large ({} bytes{}). " +
+                                "The task will run instead of loading from the remote cache.",
+                            cacheKey,
+                            size ?: "unknown",
+                            errorBodySnippet(response)?.let { ": $it" } ?: ""
+                        )
+                        null
+                    }
+                    else -> {
+                        val failure = unexpectedStatus("store", cacheKey, url, response.code, errorBodySnippet(response))
+                        if (response.code == HTTP_UNPROCESSABLE_ENTITY) failure else throw failure
+                    }
                 }
             }
         }
@@ -353,11 +456,19 @@ class TuistBuildCacheService(
         url: URI,
         connection: HttpURLConnection,
         responseCode: Int
+    ): BuildCacheException = unexpectedStatus(operation, cacheKey, url, responseCode, readErrorBodySnippet(connection))
+
+    private fun unexpectedStatus(
+        operation: String,
+        cacheKey: String,
+        url: URI,
+        responseCode: Int,
+        body: String?
     ): BuildCacheException = cacheFailure(
         operation, cacheKey, url,
         "Server returned unexpected HTTP status",
         status = responseCode,
-        body = readErrorBodySnippet(connection)
+        body = body
     )
 
     override fun close() {
@@ -380,6 +491,7 @@ class TuistBuildCacheService(
     companion object {
         internal const val CHECKSUM_HEADER = "tuist-checksum-sha256"
         private const val HTTP_UNPROCESSABLE_ENTITY = 422
+        private const val HTTP_PAYLOAD_TOO_LARGE = 413
         private const val ERROR_BODY_MAX_BYTES = 1024
         private val checksumPattern = Regex("[0-9a-fA-F]{64}")
         private val logger = LoggerFactory.getLogger(TuistBuildCacheService::class.java)
@@ -419,6 +531,16 @@ class TuistBuildCacheService(
                 append(", path=").append(url.rawPath).append(']')
             }
             return if (cause != null) BuildCacheException(message, cause) else BuildCacheException(message)
+        }
+
+        private fun errorBodySnippet(response: Response): String? = try {
+            val bytes = response.body?.source()?.let { source ->
+                source.request(ERROR_BODY_MAX_BYTES.toLong())
+                source.buffer.readByteArray(minOf(source.buffer.size, ERROR_BODY_MAX_BYTES.toLong()))
+            }
+            bytes?.let { String(it).trim().ifEmpty { null } }
+        } catch (_: Throwable) {
+            null
         }
 
         internal fun readErrorBodySnippet(connection: HttpURLConnection): String? {
@@ -471,9 +593,9 @@ class TuistBuildCacheService(
         private fun causalChain(error: Throwable): Sequence<Throwable> =
             generateSequence(error) { current -> current.cause }
 
-        // Hashing in its own pass keeps a single in-memory copy of the entry: HttpURLConnection
-        // already buffers the request body. Gradle's writer copies from a packed file, so it can
-        // be written more than once.
+        // The checksum header goes before the body, so the entry is hashed in its own pass rather
+        // than held in memory. Gradle's writer copies from a packed file, so it can be written
+        // more than once.
         private fun sha256Hex(writer: BuildCacheEntryWriter): String {
             val digest = MessageDigest.getInstance("SHA-256")
             DigestOutputStream(OutputStream.nullOutputStream(), digest).use { writer.writeTo(it) }
@@ -482,6 +604,19 @@ class TuistBuildCacheService(
 
         private fun parseChecksum(value: String?): String? =
             value?.trim()?.takeIf(checksumPattern::matches)?.lowercase()
+    }
+}
+
+/** Streams a cache entry as a request body, so it is never held in memory. */
+private class EntryRequestBody(private val writer: BuildCacheEntryWriter, private val size: Long?) : RequestBody() {
+    override fun contentType() = OCTET_STREAM
+
+    override fun contentLength(): Long = size ?: -1
+
+    override fun writeTo(sink: BufferedSink) = writer.writeTo(sink.outputStream())
+
+    companion object {
+        private val OCTET_STREAM = "application/octet-stream".toMediaType()
     }
 }
 

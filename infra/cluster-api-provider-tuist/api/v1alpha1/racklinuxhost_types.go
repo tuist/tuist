@@ -85,6 +85,18 @@ type RackLinuxHostSpec struct {
 	// +optional
 	AMT RackLinuxHostAMT `json:"amt,omitempty"`
 
+	// BMC is the host's baseboard management controller, as on the ASUS
+	// RS501A. While the host has no activated AMT, the operator drives it
+	// over Redfish, through an edge: it reads the power state hourly, to keep
+	// PowerReachable current, and power-cycles the host into its network boot
+	// for a reinstall. It logs in as admin with a password derived from the
+	// rack power cards' root key, adopting a BMC that still has a factory
+	// one, or the one a person left in the Secret <name>-bmc as
+	// adopt-password. It pins the certificate the BMC first presents there, as
+	// tls-sha256.
+	// +optional
+	BMC *RackLinuxHostBMC `json:"bmc,omitempty"`
+
 	// Edge is how an edge reaches the internet on its first boot, before its
 	// rack-edge pod runs: through the other edge, over the site's VRRP VLAN.
 	// The chart renders it from the site definition
@@ -109,8 +121,9 @@ type RackLinuxHostClusterNetwork struct {
 	// PublicAddress is the site's WAN address. It becomes the Node's
 	// InternalIP, and the host holds it on a dummy interface so the kubelet
 	// and Cilium can bind it. The site's edges forward the cluster's tunnel
-	// (8472/udp), Cilium health (4240/tcp) and kubelet (10250/tcp) ports on
-	// it to Address, from the cluster's nodes only. One host per address.
+	// (8472/udp), WireGuard (51871/udp), Cilium health (4240/tcp) and kubelet
+	// (10250/tcp) ports on it to Address, from the cluster's nodes only. One
+	// host per address.
 	// +kubebuilder:validation:Pattern=`^([0-9]{1,3}\.){3}[0-9]{1,3}$`
 	PublicAddress string `json:"publicAddress"`
 
@@ -190,6 +203,21 @@ type RackLinuxHostNode struct {
 	Taints []corev1.Taint `json:"taints,omitempty"`
 }
 
+// RackLinuxHostBMC is a host's baseboard management controller.
+type RackLinuxHostBMC struct {
+	// Address is the BMC's IPv4 address on the site's management segment.
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,3}\.){3}[0-9]{1,3}$`
+	Address string `json:"address"`
+
+	// MAC is the BMC's MAC address, what its derived passwords are derived
+	// for. The operator sends the BMC no password until the edge's neighbour
+	// table shows this MAC at Address, on the link the edge routes it over,
+	// so without it the BMC is not driven.
+	// +kubebuilder:validation:Pattern=`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$`
+	// +optional
+	MAC string `json:"mac,omitempty"`
+}
+
 // RackLinuxHostAMT is what the operator does with a host's Intel AMT.
 type RackLinuxHostAMT struct {
 	// Activate has the operator activate AMT in admin control mode, with the
@@ -256,6 +284,14 @@ type RackLinuxHostStatus struct {
 	// +optional
 	Install *RackLinuxHostInstallStatus `json:"install,omitempty"`
 
+	// WANInInstall is whether the host's latest install put its site's WAN in
+	// its netplan, as the first edge of the site with no other edge to go out
+	// through. It outlives Install. Only such an edge keeps the WAN on its first
+	// uplink: an edge installed through another never had it there, and taking
+	// it while the other is briefly off the tailnet cuts this one off.
+	// +optional
+	WANInInstall bool `json:"wanInInstall,omitempty"`
+
 	// Boot is what the site's boot server reports about the published install.
 	// The boot server writes it, and nothing else.
 	// +optional
@@ -269,6 +305,10 @@ type RackLinuxHostStatus struct {
 	// AMT is the host's Intel AMT as rpc reports it on the host.
 	// +optional
 	AMT *RackLinuxHostAMTStatus `json:"amt,omitempty"`
+
+	// BMC is what the operator last read from the host's BMC.
+	// +optional
+	BMC *RackLinuxHostBMCStatus `json:"bmc,omitempty"`
 
 	// +optional
 	Conditions clusterv1.Conditions `json:"conditions,omitempty"`
@@ -512,7 +552,100 @@ type RackLinuxHostAMTStatus struct {
 	LastPowerRead *RackLinuxHostAMTPowerAction `json:"lastPowerRead,omitempty"`
 }
 
-// RackLinuxHostAMTPowerAction is one power change asked of a host's AMT.
+// RackLinuxHostBMCStatus is what the operator last read from a host's BMC.
+type RackLinuxHostBMCStatus struct {
+	// PowerState is the host's power state as the BMC last reported it: On
+	// or Off.
+	// +optional
+	PowerState string `json:"powerState,omitempty"`
+
+	// LastPowerRead is the operator's last read of the host's power state
+	// from the BMC, through an edge, as action read. It is read hourly, and
+	// a minute after a read that failed.
+	// +optional
+	LastPowerRead *RackLinuxHostAMTPowerAction `json:"lastPowerRead,omitempty"`
+
+	// LastPowerAction is the operator's last power change through the BMC,
+	// as action pxe for a reinstall's power cycle into the network boot,
+	// with the edge it went through.
+	// +optional
+	LastPowerAction *RackLinuxHostAMTPowerAction `json:"lastPowerAction,omitempty"`
+
+	// BIOS is the operator's last comparison of the host's BIOS settings,
+	// as of its last POST, with the rack's baseline. It is read with the
+	// power state, in the same BMC session.
+	// +optional
+	BIOS *RackLinuxHostBIOSCheck `json:"bios,omitempty"`
+
+	// Boot is the operator's last read of how the host will boot, in the
+	// same BMC session as the power state.
+	// +optional
+	Boot *RackLinuxHostBootRead `json:"boot,omitempty"`
+}
+
+// RackLinuxHostBootRead is one read of a host's boot override and boot
+// options from its BMC. It only reads: nothing is written to the BMC.
+type RackLinuxHostBootRead struct {
+	// At is when the operator read them.
+	At metav1.Time `json:"at"`
+
+	// Override is the boot override in effect, as "<enabled> <target>
+	// <mode>", for example "Once Pxe UEFI". Empty for none.
+	// +optional
+	Override string `json:"override,omitempty"`
+
+	// PendingOverride is the override written to the BMC's settings
+	// object, which it hands the firmware at the next POST. Empty for none.
+	// +optional
+	PendingOverride string `json:"pendingOverride,omitempty"`
+
+	// Order is the firmware's boot order, by boot option reference.
+	// +optional
+	Order []string `json:"order,omitempty"`
+
+	// Options lists the firmware's boot options as "<reference>: <name>
+	// (<UEFI device path>)", with " [disabled]" on a disabled one. A
+	// network entry names its port's MAC in the device path.
+	// +optional
+	Options []string `json:"options,omitempty"`
+
+	// Error is why they could not be read.
+	// +optional
+	Error string `json:"error,omitempty"`
+}
+
+// RackLinuxHostBIOSCheck is one read of a host's BIOS settings against the
+// rack's baseline. It only reads: nothing is written to the BIOS.
+type RackLinuxHostBIOSCheck struct {
+	// At is when the operator read the settings.
+	At metav1.Time `json:"at"`
+
+	// Drift lists each setting that differs from the baseline, as
+	// "<setting>: have <value>", for example "IPv4 PXE Support: Enabled:
+	// have Disabled". It is empty when the BIOS matches the baseline.
+	// +optional
+	Drift []string `json:"drift,omitempty"`
+
+	// Settings lists every BIOS setting as of the last POST, as "<menu> /
+	// <name> [<attribute>]: <value>", named from the BIOS's attribute
+	// registry, for example "Advanced/Network Stack Configuration / IPv4
+	// PXE Support [NWSK001]: Enabled". An attribute the registry does not
+	// name is "[<attribute>]: <value>".
+	// +optional
+	Settings []string `json:"settings,omitempty"`
+
+	// SettingsError is why the registry could not be read, which leaves
+	// Settings unnamed.
+	// +optional
+	SettingsError string `json:"settingsError,omitempty"`
+
+	// Error is why the settings could not be read.
+	// +optional
+	Error string `json:"error,omitempty"`
+}
+
+// RackLinuxHostAMTPowerAction is one power change asked of a host's AMT, or
+// a read of its power state from AMT or the BMC.
 type RackLinuxHostAMTPowerAction struct {
 	// Action is on, off, a tuist.dev/reboot value (cycle, reset or pxe), or
 	// read for a read of the power state.
@@ -521,7 +654,7 @@ type RackLinuxHostAMTPowerAction struct {
 	// At is when the operator asked.
 	At metav1.Time `json:"at"`
 
-	// Via is the host whose SSH session reached AMT.
+	// Via is the host whose SSH session reached AMT or the BMC.
 	// +optional
 	Via string `json:"via,omitempty"`
 

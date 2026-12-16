@@ -81,9 +81,9 @@ esac
 
 # Same mapping as prepare-fleet-ssh-key.sh.
 case "$ENV" in
-  staging)    VAULT_NAME="tuist-k8s-staging"    ;  KUBECONFIG_ITEM="kubeconfig: tuist-staging"    ;  NAMESPACE="tuist-staging" ;;
-  canary)     VAULT_NAME="tuist-k8s-canary"     ;  KUBECONFIG_ITEM="kubeconfig: tuist-canary"     ;  NAMESPACE="tuist-canary" ;;
-  production) VAULT_NAME="tuist-k8s-production" ;  KUBECONFIG_ITEM="kubeconfig: tuist-production" ;  NAMESPACE="tuist" ;;
+  staging)    VAULT_NAME="tuist-k8s-staging-admin"    ;  KUBECONFIG_ITEM="kubeconfig: tuist-staging"    ;  NAMESPACE="tuist-staging" ;;
+  canary)     VAULT_NAME="tuist-k8s-canary-admin"     ;  KUBECONFIG_ITEM="kubeconfig: tuist-canary"     ;  NAMESPACE="tuist-canary" ;;
+  production) VAULT_NAME="tuist-k8s-production-admin" ;  KUBECONFIG_ITEM="kubeconfig: tuist-production" ;  NAMESPACE="tuist" ;;
 esac
 
 SECRET_NAME="${FLEET}-ssh"

@@ -1,8 +1,8 @@
 ---
 {
   "title": "Android",
-  "titleTemplate": ":title · 套件洞察 · 功能 · 指南 · Tuist",
-  "description": "使用 Tuist 套件洞察分析 Android 應用程式套件 (.aab) 與可安裝檔案 (.apk)。"
+  "titleTemplate": ":title · Bundle 洞察 · 功能 · 指南 · Tuist",
+  "description": "使用 Tuist Bundle Insights 分析 Android 應用程式套件 (.aab) 與可安裝檔案 (.apk)。"
 }
 ---
 # Android {#bundle-insights-android}

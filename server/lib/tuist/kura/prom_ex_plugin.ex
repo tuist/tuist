@@ -115,6 +115,15 @@ defmodule Tuist.Kura.PromExPlugin do
             tags: [:region, :reason]
           ),
           counter(
+            @metric_prefix ++ [:claim_clamped_at_ceiling, :count],
+            event_name: Telemetry.event_name_claim_clamped_at_ceiling(),
+            description:
+              "Claim sizing passes that found an account's ring short while its claim sat at the plan ceiling. " <>
+                "Counted every pass, so a clamped account reads as a steady rate. " <>
+                "customer is false for Tuist's own tenants.",
+            tags: [:plan, :region, :customer]
+          ),
+          counter(
             @metric_prefix ++ [:provision_refused, :count],
             event_name: Telemetry.event_name_provision_refused(),
             description:
@@ -191,6 +200,21 @@ defmodule Tuist.Kura.PromExPlugin do
                 "An edge that stops reporting locations otherwise looks exactly like a quiet " <>
                 "fleet, with placement silently falling back to the default region.",
             tags: [:signal, :attributed, :reason]
+          )
+        ]
+      ),
+      Event.build(
+        :tuist_kura_analytics_webhook_event_metrics,
+        [
+          counter(
+            [:tuist, :kura, :analytics_webhooks, :verified, :count],
+            # Emitted by TuistWeb.Plugs.WebhookPlug for every labelled secret;
+            # only the Kura analytics webhooks label theirs.
+            event_name: [:tuist, :webhooks, :signature_verified],
+            description:
+              "Kura analytics webhooks verified, by whether a tenant key or a fleet key signed them. " <>
+                "Fleet signatures must stop before TUIST_KURA_ANALYTICS_TENANT_KEYS_ONLY is set.",
+            tags: [:webhook, :key]
           )
         ]
       )

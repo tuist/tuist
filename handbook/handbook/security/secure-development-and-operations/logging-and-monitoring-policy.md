@@ -158,11 +158,11 @@ To demonstrate compliance, Tuist GmbH shall maintain:
 
 ## Exceptions
 
-Systems that cannot meet the requirements of this policy shall have the limitation documented, a compensating control identified, and an exception approved by the IT Manager. Exceptions shall be reviewed at least annually.
+Systems that cannot meet the requirements of this policy shall have the limitation documented, a compensating control identified, and an exception approved by the CTO. Exceptions shall be reviewed at least annually.
 
 ## Violations and enforcement
 
-Any known violations of this policy should be reported to the IT Manager. Violations can result in immediate withdrawal or suspension of system and network privileges and disciplinary action in accordance with company procedures up to and including termination of employment.
+Any known violations of this policy should be reported to the CTO. Violations can result in immediate withdrawal or suspension of system and network privileges and disciplinary action in accordance with company procedures up to and including termination of employment.
 
 ## Review
 
