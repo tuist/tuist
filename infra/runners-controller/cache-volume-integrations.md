@@ -248,5 +248,7 @@ half again the week's peak concurrency, at least two hosts) and dispatch affinit
 (`VolumeAffinities`), but Bitrise hands an agent any build of its pool, so
 affinity only helps when the builds of a burst attach the same volumes. Measure
 the host hit rate of a burst of concurrent builds against the fleet's host count
-before promising a setup time. A burst of five on 2026-12-16, before
-`7108ff0822` deployed, was warm on 2 of 5 builds.
+before promising a setup time. Bursts of five on 2026-12-16 were warm on 2 of
+5 builds before `7108ff0822` deployed and 3 of 5 after it, once the burst had
+set the repository's peak concurrency. A burst right after the first save,
+when only the saving host held a copy, was warm on 1 of 5.
