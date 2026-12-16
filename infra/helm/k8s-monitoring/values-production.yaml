@@ -5,9 +5,11 @@
 #     -n observability --create-namespace \
 #     -f infra/helm/k8s-monitoring/values-production.yaml
 
-# Pulse serves TLS here (infra/helm/pulse tls.mode serve, 130f8e0630). Step 1:
-# load its CA while the writers stay on http; see README.md, "Pulse TLS".
+# Pulse serves TLS here (infra/helm/pulse tls.mode serve, 130f8e0630), and
+# every writer verifies it against pulse-tls-ca. See README.md, "Pulse TLS",
+# for the no-deploy revert (scheme-override: http).
 pulseClient:
+  scheme: https
   tlsCA: true
 
 k8s-monitoring:
