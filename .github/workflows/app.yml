@@ -37,6 +37,10 @@ env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
   TUIST_ENABLE_CACHING: ${{ github.event.pull_request.head.repo.fork != true }}
   MISE_GITHUB_ATTESTATIONS: 0
+  # Without it mise draws a random dev instance each run, and the TUIST_* values
+  # derived from it change the manifest fingerprint, so `tuist install` never
+  # reused the dependency manifests and lockfile validation its volume keeps.
+  TUIST_DEV_INSTANCE: "1"
   # Skip mise's SLSA provenance verification for github-backend tools only.
   # The verification resolves the release through
   # api.github.com/repos/<owner>/<repo>/releases/tags/<tag>, which mise.lock
