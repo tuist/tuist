@@ -37,7 +37,7 @@ on:
         type: boolean
         default: false
       sip:
-        description: "Build a macOS 27 profile on its SIP-on Xcode base (`macos-golden-gate-xcode:<xcode>-sip-on`) for shared simulator VMs, and push it as `:macos-<dashes>-<git-sha>-sip-on`. No release uses these tags."
+        description: "Turn SIP on in the finished image (infra/runner-image/enable-sip.pkr.hcl) for shared simulator VMs, and push it as `:macos-<dashes>-<git-sha>-sip-on`. The layers still build with SIP off. No release uses these tags."
         type: boolean
         default: false
 
@@ -90,7 +90,7 @@ jobs:
           BASE_IMAGE="$(../../.github/scripts/runner-image-base.sh "$XCODE" base-xcode-versions.json)"
           if [ "$SIP" = "true" ]; then
             case "$XCODE" in *-macos-27) ;; *) echo "sip needs a macOS 27 profile, not ${XCODE}" >&2; exit 1 ;; esac
-            BASE_IMAGE="${BASE_IMAGE}-sip-on"
+            [ "$STACKED" != "true" ] || { echo "sip does not build stacked images" >&2; exit 1; }
           fi
           PROFILE="macos-${XCODE//./-}"
           echo "Xcode:      ${XCODE}"
@@ -111,7 +111,6 @@ jobs:
             -var "output_image=tuist-runner" \
             -var "profile=${XCODE}" \
             -var "stacked=${STACKED}" \
-            -var "sip_enabled=${SIP}" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             ${RUNNER_VERSION_OVERRIDE:+-var runner_version=$RUNNER_VERSION_OVERRIDE} \
             runner.pkr.hcl
@@ -149,6 +148,30 @@ jobs:
             tart delete nvram-restore
             echo "restored nvram.bin ($(du -h "$BUNDLE/nvram.bin" | cut -f1))"
           fi
+
+      # After the nvram.bin restore: the recovery boot needs it. The check boots
+      # a throwaway clone, since dispatch-poll.sh halts a runner VM without a
+      # dispatch token and the pushed image should not carry that boot.
+      - name: Enable SIP
+        if: inputs.sip
+        working-directory: infra/runner-image
+        run: |
+          set -euo pipefail
+          packer init enable-sip.pkr.hcl
+          packer build -var "vm_name=tuist-runner" enable-sip.pkr.hcl
+          tart delete sip-check 2>/dev/null || true
+          tart clone tuist-runner sip-check
+          tart run --no-graphics sip-check > /tmp/sip-check.log 2>&1 &
+          status=""
+          for _ in $(seq 1 60); do
+            status="$(tart exec sip-check /usr/bin/csrutil status 2>/dev/null || true)"
+            [ -n "$status" ] && break
+            sleep 5
+          done
+          tart stop sip-check 2>/dev/null || true
+          tart delete sip-check 2>/dev/null || true
+          echo "csrutil: ${status:-no answer within 300 s}"
+          echo "$status" | grep -q 'status: enabled' || { echo "::error::SIP is not enabled in the image"; cat /tmp/sip-check.log; exit 1; }
 
       - name: Resolve image tag
         id: image-tag
@@ -191,4 +214,6 @@ jobs:
 
       - name: Cleanup
         if: always()
-        run: tart delete tuist-runner 2>/dev/null || true
+        run: |
+          tart delete sip-check 2>/dev/null || true
+          tart delete tuist-runner 2>/dev/null || true
