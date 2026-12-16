@@ -1000,8 +1000,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `Archives.run/0`, which also queues the oldest idle Orb on each node above
   `Environment.sandbox_archive_disk_high_water_percent/0` (default 85% of
   the reserved disk budget, snapshot copies included) or whose host's /data
-  (`disk.host_available_bytes`) has less than 23% free, between placement's
-  25% and the disk guard's 20%, rechecking pressure before uploading. Cached jails (`TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES`,
+  (`disk.host_available_bytes`) has less than 30% free, enough for a default Orb's
+  ceiling above placement's 25% line (at 23% hosts refused every new
+  sandbox and archived nothing, 2026-12-15), rechecking pressure before uploading. Cached jails (`TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES`,
   off when unset or 0): `run/0` also queues, on the `sandbox_archives` queue
   at priority 3, the background upload (`archive` with `background: true`,
   paced by the node) of the least recently paused Linux Orb paused that

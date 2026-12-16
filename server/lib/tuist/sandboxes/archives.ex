@@ -6,7 +6,7 @@ defmodule Tuist.Sandboxes.Archives do
   full disk ceiling there. Once it has been paused for longer than
   `Tuist.Environment.sandbox_archive_after_hours/0`, or its node's reserved
   disk exceeds `Tuist.Environment.sandbox_archive_disk_high_water_percent/0`
-  or its host's /data has less than 23% free, or no node has disk left for
+  or its host's /data has less than 30% free, or no node has disk left for
   a new sandbox (`make_node_room/1`), least recently paused first, its node
   uploads the
   kernel, rootfs and workspace, with the memory image and VM state ahead of
@@ -172,12 +172,17 @@ defmodule Tuist.Sandboxes.Archives do
   # runs, so a reservation that ended by then leaves them where they are.
   @ci_archive_delay_seconds 120
   # Share of a host's /data (`disk.host_available_bytes`) below which the
-  # sweep archives the host's paused sandboxes. Placement stops at 25% free
-  # (`Capacity`) and the disk guard takes the host at 20%; running sandboxes
-  # kept growing in between, and on 2026-12-14 five hosts reached 20.6-22.4%
-  # free with neither archiving. 23% sits about 25 GiB above the guard: an
-  # archive (17 GiB at p50) plus a running Orb's growth.
-  @host_free_percent 23
+  # sweep archives the host's paused sandboxes. Placement wants a new
+  # sandbox's whole ceiling above 25% free (`Capacity.filesystem_room?/2`),
+  # and the disk guard takes the host at 20%. On 2026-12-14 five hosts
+  # reached 20.6-22.4% free with neither archiving, so the sweep started at
+  # 23%. That still left a band where a host took no new sandbox and archived
+  # nothing: a default Orb's ceiling (about 40 GiB, 4.5% of an 889 GB /data)
+  # fits only above about 30%. On 2026-12-15, 10 to 13 of the 18 runner hosts
+  # sat under 30% from 11:00 to 17:00 UTC, every archive restore was refused
+  # for `filesystem` and waited for an on-demand archive upload, and the
+  # restore p90 went from 38 s to 88 s (wait p90 from 1 s to 67 s).
+  @host_free_percent 30
   # A report can still bring an errored row back (a create the stuck reaper
   # errored that then finishes), so only one errored this long is cleared.
   @errored_settled_minutes 30
