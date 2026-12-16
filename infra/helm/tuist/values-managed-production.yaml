@@ -342,6 +342,9 @@ server:
     mode: "use"
     # Callers use TLS. Revert without a deploy:
     # `mise run k8s:internal-tls-cap production serve`.
+    # Linux runner Pods poll dispatch over TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap production serve`.
+    runnerDispatch: true
 
   extraEnv:
     # Selects the runtime deployment target (Tuist.Environment.env()). The
