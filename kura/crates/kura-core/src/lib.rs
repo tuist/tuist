@@ -13,6 +13,7 @@
 // the kura crate, where they were crate-private. The kura crate is their only caller.
 #![allow(clippy::result_unit_err, clippy::should_implement_trait)]
 
+pub(crate) mod action_cache_cascade;
 pub mod action_cache_refs;
 pub mod action_cache_removals;
 pub mod analytics_outbox;

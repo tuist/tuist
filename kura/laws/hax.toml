@@ -15,4 +15,6 @@ include = [
   "kura_laws::file_range::bounds",
   "kura_laws::file_range::chunk",
   "kura_laws::backfill::lower_bound",
+  "kura_laws::action_cache_cascade::needs_read",
+  "kura_laws::action_cache_cascade::step",
 ]

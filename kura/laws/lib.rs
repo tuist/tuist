@@ -30,3 +30,7 @@ mod backfill_cursor;
 #[allow(dead_code)]
 #[path = "../src/accelerated_file_serving/file_range.rs"]
 mod file_range;
+
+#[allow(dead_code)]
+#[path = "../crates/kura-core/src/action_cache_cascade.rs"]
+mod action_cache_cascade;

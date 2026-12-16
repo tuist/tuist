@@ -18,3 +18,4 @@ lake build MemoryPressure.Extraction
 lake env lean -DwarningAsError=true ../../../MemoryPressureLaws.lean
 lake env lean -DwarningAsError=true ../../../SpliceProgressLaws.lean
 lake env lean -DwarningAsError=true ../../../OperationalLaws.lean
+lake env lean -DwarningAsError=true ../../../CascadeLaws.lean

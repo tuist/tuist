@@ -25,6 +25,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    action_cache_cascade::{self, EntryRead, Memo, RowStep},
     action_cache_refs::referenced_blob_keys,
     action_cache_removals::{
         ACTION_CACHE_REMOVAL_LOG_MAX, ActionCacheRemoval, ActionCacheRemovalLog,
@@ -1397,6 +1398,11 @@ struct CascadeProgress {
     // commit, and clone it into blocking writes for cancellation safety.
     pressure_write_guards: BTreeMap<usize, Arc<OwnedMutexGuard<()>>>,
     seen: HashSet<String>,
+    /// Entries another region wrote that the cascade left for on-demand
+    /// backfill since the last commit. Without it a kept entry is re-read
+    /// once per referenced blob in the segment, quadratic in its fanout
+    /// (`laws/CascadeLaws.lean` proves the bound and the unchanged outcome).
+    kept: HashSet<String>,
     seen_recipes: HashSet<String>,
     pending_entries: Vec<String>,
     pending_namespaces: HashSet<String>,
@@ -1420,8 +1426,14 @@ struct EvictionCandidate {
 }
 
 impl CascadeProgress {
-    fn contains(&self, entry_id: &str) -> bool {
-        self.seen.contains(entry_id)
+    fn memo(&self, entry_id: &str) -> Memo {
+        if self.seen.contains(entry_id) {
+            Memo::Cascaded
+        } else if self.kept.contains(entry_id) {
+            Memo::Kept
+        } else {
+            Memo::Unseen
+        }
     }
 
     fn record(&mut self, namespace_id: &str, entry_id: String) {
@@ -6028,6 +6040,8 @@ impl Store {
         .map_err(|error| format!("segment eviction commit task failed: {error}"))?
         .map_err(|error| format!("failed to evict segment metadata: {error}"))?;
         cascade.commits += 1;
+        // A kept entry was judged from a read the commit has now outdated.
+        cascade.kept.clear();
 
         // Again after the commit, which is what closes the window where a
         // concurrent read repopulated the cache from rows that were still
@@ -6118,21 +6132,39 @@ impl Store {
                 }
                 batch.delete_cf(self.cf(ROCKSDB_CF_KEY_VALUE), &ref_key);
 
-                if cascade.contains(&entry_id) {
+                if !action_cache_cascade::needs_read(cascade.memo(&entry_id)) {
                     continue;
                 }
                 let (entry_manifest, entry_bytes) =
                     self.eviction_candidate(&entry_id, true).await?;
-                let Some(entry_manifest) = entry_manifest else {
+                let read = match &entry_manifest {
                     // Entry already removed; the reverse row was stale.
-                    continue;
+                    None => EntryRead::Missing,
+                    Some(manifest)
+                        if manifest.producer != ArtifactProducer::Reapi
+                            || action_cache_manifest_hash(&manifest.key).is_none() =>
+                    {
+                        EntryRead::NotActionCache
+                    }
+                    // Another region wrote this entry and may still hold the
+                    // blob: its clients keep it alive there, never here, and
+                    // its warmer sees it present and never re-uploads. The
+                    // read-time gate pulls the blob back from that region or
+                    // deletes the entry.
+                    Some(manifest) if self.backfills_on_demand(manifest) => EntryRead::OtherRegion,
+                    Some(_) if entry_bytes.is_none() => EntryRead::LocalWithoutBytes,
+                    Some(_) => EntryRead::Local,
                 };
-                if entry_manifest.producer != ArtifactProducer::Reapi
-                    || action_cache_manifest_hash(&entry_manifest.key).is_none()
-                {
-                    continue;
+                match action_cache_cascade::step(read) {
+                    RowStep::RowOnly => continue,
+                    RowStep::Keep => {
+                        cascade.kept.insert(entry_id);
+                        continue;
+                    }
+                    RowStep::Decode => {}
                 }
-                let Some(entry_bytes) = entry_bytes else {
+                let (Some(entry_manifest), Some(entry_bytes)) = (entry_manifest, entry_bytes)
+                else {
                     continue;
                 };
                 let still_references = self
@@ -6142,14 +6174,6 @@ impl Store {
                 if !still_references {
                     // Stale pair from a re-publish that moved the entry off this
                     // blob; deleting the pair above is enough, leave the live entry.
-                    continue;
-                }
-                if self.backfills_on_demand(&entry_manifest) {
-                    // Another region wrote this entry and may still hold the
-                    // blob: its clients keep it alive there, never here, and
-                    // its warmer sees it present and never re-uploads. Leave
-                    // the entry for the read-time gate, which pulls the blob
-                    // back from that region or deletes the entry.
                     continue;
                 }
                 self.stage_action_cache_entry_delete(batch, &entry_manifest, &entry_bytes);
