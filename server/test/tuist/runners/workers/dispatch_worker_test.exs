@@ -24,11 +24,11 @@ defmodule Tuist.Runners.Workers.DispatchWorkerTest do
   end
 
   describe "new/2" do
-    test "suppresses duplicate deliveries for two hours" do
-      unique = DispatchWorker.new(args()).changes.unique
+    test "inserts every delivery without a uniqueness check" do
+      assert {:ok, %Oban.Job{id: first, conflict?: false}} = args() |> DispatchWorker.new() |> Oban.insert()
+      assert {:ok, %Oban.Job{id: second, conflict?: false}} = args() |> DispatchWorker.new() |> Oban.insert()
 
-      assert unique.period == 2 * 60 * 60
-      assert unique.keys == [:delivery_guid]
+      assert first != second
     end
   end
 

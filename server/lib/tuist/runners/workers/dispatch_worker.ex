@@ -27,17 +27,21 @@ defmodule Tuist.Runners.Workers.DispatchWorker do
 
   ## Idempotency
 
-  GitHub may redeliver the same webhook on its own retry budget.
-  The `unique` directive collapses repeated inserts that arrive
-  within two hours by their `X-GitHub-Delivery` identifier, so a
-  duplicate is a no-op INSERT (and a `pick_queued` race in
-  ClickHouse merges duplicate rows on `workflow_job_id` anyway).
+  GitHub may redeliver the same webhook on its own retry budget,
+  and each delivery becomes its own job. A redelivery runs the
+  pipeline again, which is safe: ClickHouse merges duplicate rows on
+  `workflow_job_id`.
+
+  The worker has no Oban `unique` option on purpose. Oban checks
+  uniqueness with an `args @>` query on `oban_jobs` before every
+  insert, and Postgres can plan that query as a full table scan. On
+  this hot path, one insert per webhook, those scans outlasted the
+  query timeout and exhausted the connection pool.
   """
 
   use Oban.Worker,
     queue: :webhooks,
-    max_attempts: 6,
-    unique: [period: 2 * 60 * 60, keys: [:delivery_guid]]
+    max_attempts: 6
 
   alias Tuist.Runners.Dispatch
 

@@ -21,15 +21,16 @@ defmodule Tuist.Runners.Workers.ExecutionLookupWorker do
 
   The API lags too: a job GitHub started several seconds ago may not name its
   runner yet. A miss snoozes and asks again every two seconds for as long as
-  the agent waits, and the uniqueness period spans that window so the agent's
-  repeated requests join the lookup in flight. Until the binding lands, a job
+  the agent waits. Each of the agent's repeated requests enqueues its own
+  lookup: the worker has no Oban `unique` option, because that check costs a
+  query on `oban_jobs` on a request path, and binding is idempotent, so extra
+  lookups only cost GitHub API calls. Until the binding lands, a job
   displaced by the runner shuffle stays attached to the claim it was minted
   under and cannot be handed over or re-queued.
   """
   use Oban.Worker,
     queue: :webhooks,
-    max_attempts: 1,
-    unique: [period: 20, keys: [:session_id]]
+    max_attempts: 1
 
   import Ecto.Query
 
