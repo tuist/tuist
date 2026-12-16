@@ -54,7 +54,9 @@ jobs:
     if: ${{ needs.check.outputs.deployed == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load secrets from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.CACHE_OP_SERVICE_ACCOUNT_TOKEN }}
@@ -70,6 +72,9 @@ jobs:
         run: |
           SHORT_SHA="${SHA:0:7}"
           COMMIT_URL="${REPO_URL}/commit/${SHA}"
+          # Squash merges make a contributor's PR title the commit message; escape it
+          # so Slack shows it as text instead of parsing mentions or labelled links.
+          COMMIT_MESSAGE=$(jq -rn --arg m "$COMMIT_MESSAGE" '$m | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")')
           TEXT=$(printf ':white_check_mark: New deploy for <%s|tuist%s>: %s\n\nhttps://tuist.dev' "$COMMIT_URL" "$SHORT_SHA" "$COMMIT_MESSAGE")
           jq -n --arg text "$TEXT" '{text: $text}' > "$RUNNER_TEMP/slack-payload.json"
       - uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1

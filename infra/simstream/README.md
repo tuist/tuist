@@ -1,0 +1,67 @@
+# simstream
+
+A live view of one booted iOS simulator, run inside a simulator Mac. It captures the
+framebuffer through SimulatorKit's screen callbacks (IOSurface, no copy), encodes it with
+the VM's hardware H.264 encoder, and serves it over a WebSocket on `127.0.0.1`. The same
+socket takes touch, key and button input, which goes to `dtuhidd`, the CoreDevice HID
+service Xcode 27 uses. AXe sends through `dtuhidd` too, so the two don't shadow each
+other's input the way legacy Indigo HID clients (such as serve-sim) do.
+
+Status: prototype. Findings and the MVP plan:
+https://ampcode.com/artifacts/live-cloud-simulator-streaming-2a24548a-e0ba-4b4c-8bcc-8d6e614a4f8a
+
+## Run
+
+```sh
+swift build -c release
+.build/release/simstream serve --udid <udid> [--device-set <path>] [--port 3300] \
+  [--token <t>] [--scale 1.0] [--bitrate 5] [--fps 60] [--idle-exit <seconds>]
+.build/release/simstream tap --udid <udid> <x> <y>   # x, y from 0 to 1
+```
+
+`serve` prints `{"port","token","width","height"}` on stdout once it listens. The token
+can come from `SIMSTREAM_TOKEN` instead of `--token`, which keeps it out of `ps`.
+`--idle-exit` ends the daemon once no viewer has been connected for that long. `SIMSTREAM_TRACE=1` logs, per
+touch, when the framebuffer changed and when the encoder emitted that frame.
+
+## Protocol
+
+Clients authenticate with `Authorization: Bearer <token>`, or, from a browser, the
+WebSocket subprotocol `token.<token>`.
+
+Server to client, binary `[type][payload]`: `1` avcC record (sent before the first frame
+and whenever the parameter sets change), `2` key frame, `3` delta frame. Frames are AVCC
+(4-byte big-endian NAL lengths), which WebCodecs and `AVSampleBufferDisplayLayer` take
+directly. A viewer more than three frames behind skips frames until the next key frame.
+
+Client to server, JSON text:
+
+- `{"t":"touch","x":0.5,"y":0.6,"p":0}`: `p` is 0 start, 1 move, 2 end; `x2`/`y2` add a second finger.
+- `{"t":"key","u":4,"d":true}`: HID keyboard usage (page 0x07), down or up.
+- `{"t":"button","b":"home"|"lock","d":true}`
+- `{"t":"text","s":"Hi!"}`: typed as US keyboard strokes. A character no key types (such
+  as "é" or an emoji) fails the whole message, and nothing is typed; send it as paste.
+- `{"t":"paste","s":"café"}`: set with `simctl pbcopy`, then Cmd+V. iOS asks the user to
+  allow a paste from outside the app.
+
+Coordinates outside 0 to 1 are clamped to the screen's edge. Inputs run one at a time in
+arrival order. A message with `"id":n` gets `{"ack":n,"ok":true}` once `dtuhidd` has taken
+it, or `{"ack":n,"ok":false,"error":"..."}`. A malformed message is logged and dropped.
+
+The daemon rebuilds its encoder when the framebuffer changes size, reconnects to `dtuhidd`
+when the connection drops, and exits with status 3 when the simulator stops being booted,
+so whoever started it starts a new one for the next boot.
+
+`swift test` covers the protocol parsing, the key map and the avcC record
+(`Sources/SimstreamCore`, no simulator needed).
+
+`tools/lat.mjs` measures tap to first changed frame against a page that flips black and
+white on `touchstart`.
+
+## Private APIs
+
+simstream reaches CoreSimulator and SimulatorKit through the Objective-C runtime (never
+linked, since Xcode 27 moved SimulatorKit), and `dtuhidd` through the private
+`xpc_endpoint_create_mach_port_4sim` and `xpc_connection_enable_sim2host_4sim` symbols.
+Check it against every new Xcode before it reaches the runner image. The approach follows
+serve-sim (Apache-2.0) and IDBKit's DTUHID transport (MIT); neither is linked or copied.

@@ -23,6 +23,7 @@ defmodule Tuist.OnceEvents.Projector do
   alias Once.Events.V1.TestSuiteStarted
   alias Tuist.BuildEntities
   alias Tuist.OnceEvents
+  alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.OnceEvents.TestReportIngestor
 
   # Column limits of `once_target_instances` and `once_target_executions`.
@@ -230,16 +231,31 @@ defmodule Tuist.OnceEvents.Projector do
   """
   def project_all(events, project_id, run_id, account_id) do
     events
-    |> Enum.chunk_by(&cache_event?/1)
+    |> Enum.chunk_by(&event_group/1)
     |> Enum.each(fn [first | _] = chunk ->
-      if cache_event?(first),
-        do: project_cache_events(chunk, project_id, run_id),
-        else: Enum.each(chunk, &project(&1, project_id, run_id, account_id))
+      case event_group(first) do
+        :cache -> project_cache_events(chunk, project_id, run_id)
+        :inventory -> DependencyInventory.ingest(project_id, run_id, chunk)
+        :other -> Enum.each(chunk, &project(&1, project_id, run_id, account_id))
+      end
     end)
   end
 
   defp cache_event?(%RunEvent{payload: {kind, _}}), do: kind in [:cache_upload, :cache_download, :cache_store_reused]
   defp cache_event?(_event), do: false
+
+  def inventory_event?(%RunEvent{payload: {kind, _}}),
+    do: kind in [:dependency_inventory_chunk, :dependency_inventory_completed]
+
+  def inventory_event?(_event), do: false
+
+  defp event_group(event) do
+    cond do
+      cache_event?(event) -> :cache
+      inventory_event?(event) -> :inventory
+      true -> :other
+    end
+  end
 
   defp project_cache_events(events, project_id, run_id) do
     with %{} = run <- OnceEvents.get_run(project_id, run_id) do

@@ -882,10 +882,14 @@ otel_endpoint = Tuist.Environment.get([:otel, :exporter, :otlp, :endpoint])
 # burst for one project would otherwise hold :default's slots while it waits.
 # Disk snapshot archive uploads each hold a slot for up to half an hour, so
 # they take turns on their own queue instead of filling :default.
+# Devin session starts wait for a machine and boot it, so a burst of them
+# stays off :default.
 base_queues = [
   remote_execution_maintenance: 1,
   runner_gitlab: 10,
+  devin: 10,
   default: 10,
+  dependency_scans: 1,
   alert_evaluations: 1,
   alert_evaluation_batches: 1,
   automation_notifications: 5,
@@ -901,13 +905,30 @@ base_queues = [
   coverage_deltas: 2,
   # Copies coverage rows into a new layout once per release that changes it.
   coverage_backfills: 1,
-  # Coverage totals waiting for every ClickHouse replica, and the pins of the
-  # totals published before them. New queues, so servers still on the release
-  # before them never claim a job they have no worker for.
+  # Coverage totals waiting for every ClickHouse replica, and the copy of the
+  # totals published before the `coverage_reports` ledger. New queues, so
+  # servers still on the release before them never claim a job they have no
+  # worker for.
   coverage_totals: 10,
-  coverage_pins_backfill: 1,
+  coverage_reports_backfill: 1,
+  # Fills the ledger's run fields and retires ClickHouse's `coverage_runs`
+  # once its totals are all in the ledger. New queue, as above.
+  coverage_ledger_runs: 1,
+  # Copies where each commit's coverage deltas were written from ClickHouse
+  # into `coverage_commits`, once. New queue, as above.
+  coverage_delta_markers: 1,
+  # Copies impact runs and diffs a server upgraded straight past their move
+  # to PostgreSQL still holds only in ClickHouse. New queue, as above.
+  test_impact_copies: 1,
+  # Writes the test runs whose reports were answered before being written
+  # (`Tuist.Tests.Workers.IngestTestReportWorker`). Its own queue, so a burst
+  # of large runs doesn't hold `default`'s slots, and servers still on the
+  # release before it never claim a job they have no worker for.
+  test_reports: 5,
   sandbox_archives: 2,
-  sandbox_snapshot_copies: 1
+  sandbox_snapshot_copies: 1,
+  # Zero to Bazel runs: each holds an executor for up to an hour and a half.
+  bazel_migrations: 2
 ]
 
 process_build_queue = {:process_build, Tuist.Environment.process_build_queue_concurrency()}

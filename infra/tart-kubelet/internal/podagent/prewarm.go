@@ -8,6 +8,8 @@ import (
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/macosandbox"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -86,6 +88,14 @@ type Prewarmer struct {
 	// jobsDeferredSince is when staging started waiting for this host's
 	// jobs, zero while it is not waiting.
 	jobsDeferredSince time.Time
+
+	// budgetMu guards budgetKept, the images the last staging pass's golden
+	// budget kept (BudgetNodeLabels).
+	budgetMu   sync.Mutex
+	budgetKept []string
+
+	// staging is set while a staging pull runs (StagingNodeLabels).
+	staging atomic.Bool
 }
 
 // defaultPrewarmSyncRetry matches the requeue a Pod gets while the image

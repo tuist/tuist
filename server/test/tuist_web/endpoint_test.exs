@@ -26,6 +26,46 @@ defmodule TuistWeb.EndpointTest do
     assert "/api/accounts/:account_handle/workspace-capabilities" in paths
   end
 
+  describe "body parsers" do
+    defp post_json(path, body, headers) do
+      headers
+      |> Enum.reduce(Plug.Test.conn(:post, path, body), fn {key, value}, conn ->
+        put_req_header(conn, key, value)
+      end)
+      |> put_req_header("content-type", "application/json")
+      |> TuistWeb.Endpoint.call([])
+    end
+
+    # A path no route matches, so the request ends right after the parsers.
+    defp parsed_params(body, headers) do
+      conn = post_json("/api/no-such-route", body, headers)
+      assert conn.status == 404
+      conn.body_params
+    end
+
+    test "inflate an anonymous compressed body to at most 1MB" do
+      # A few kilobytes of gzip used to inflate to the parsers' 50MB before any
+      # authentication. Whitespace keeps this body cheap to decode, so only the
+      # inflation limit refuses it.
+      small = JSON.encode!(%{"email" => "jane@example.com"})
+      padded = :zlib.gzip(small <> String.duplicate(" ", 1_000_000))
+      assert byte_size(padded) < 5_000
+
+      assert_raise Plug.Parsers.RequestTooLargeError, fn ->
+        post_json("/api/auth", padded, [{"content-encoding", "gzip"}])
+      end
+
+      assert parsed_params(:zlib.gzip(small), [{"content-encoding", "gzip"}]) == %{"email" => "jane@example.com"}
+    end
+
+    test "decode dense JSON bodies past the 2MB that Plug's default heap limit allows" do
+      body = JSON.encode!(%{"files" => Enum.map(1..400_000, &[&1, [&1]])})
+      assert byte_size(body) > 4_000_000
+
+      assert length(parsed_params(body, [])["files"]) == 400_000
+    end
+  end
+
   test "keeps credential headers and actor claims out of Sentry events" do
     conn =
       :post

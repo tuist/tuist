@@ -94,6 +94,11 @@ func TestKubeletRunnerImageGCPrecedesDiskGuard(t *testing.T) {
 						t.Fatalf("%s = %v (set=%v), want runner-only %v", field, got, set, want)
 					}
 				}
+				// Placement keeps runner hosts below 77%, so only age removes
+				// superseded runner and template images there.
+				if got, want := parsed["imageMaximumGCAge"], map[bool]string{false: "24h", true: "6h"}[kata]; got != want {
+					t.Fatalf("imageMaximumGCAge = %v, want %v", got, want)
+				}
 			})
 		}
 	}

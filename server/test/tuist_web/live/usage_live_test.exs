@@ -802,6 +802,7 @@ defmodule TuistWeb.UsageLiveTest do
           node_name: "",
           template: "",
           platform: platform,
+          repository: "",
           inserted_at: at
         }
       end

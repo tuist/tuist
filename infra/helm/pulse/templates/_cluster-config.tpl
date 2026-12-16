@@ -45,6 +45,17 @@ addr = "0.0.0.0:4000"
 timeout = "30s"
 [meta_client]
 metasrv_addrs = {{ $metasrv }}
+[query]
+# Region queries fail with ResourceExhausted past this instead of the kernel
+# killing the datanode; it also bounds mito's series merges.
+memory_pool_size = {{ .Values.cluster.datanode.memory.queryPool | quote }}
+# Sorts and aggregations past the pool spill to disk. The default spills to
+# /tmp, a 64Mi emptyDir whose overflow gets the pod evicted, with a 100GB
+# quota; spill to the data volume under a quota instead.
+experimental_spill_mode = "custom"
+experimental_spill_path = "/data/pulse/spill"
+experimental_spill_max_temp_directory_size = {{ .Values.cluster.datanode.spillLimit | quote }}
+experimental_spill_compression = "lz4_frame"
 [wal]
 provider = "kafka"
 broker_endpoints = {{ $kafka }}
@@ -65,6 +76,20 @@ auto_flush_interval = "1m"
 global_write_buffer_size = {{ .Values.cluster.datanode.writeBufferSize | quote }}
 global_write_buffer_reject_size = {{ .Values.cluster.datanode.writeBufferRejectSize | quote }}
 write_cache_size = {{ .Values.cluster.datanode.writeCacheSize | quote }}
+{{- with .Values.cluster.datanode.memory }}
+scan_memory_limit = {{ .scanLimit | quote }}
+experimental_compaction_memory_limit = {{ .compactionLimit | quote }}
+page_cache_size = {{ .pageCache | quote }}
+sst_meta_cache_size = {{ .sstMetaCache | quote }}
+vector_cache_size = {{ .resultCache | quote }}
+selector_result_cache_size = {{ .resultCache | quote }}
+range_result_cache_size = {{ .resultCache | quote }}
+prefilter_result_cache_size = {{ .prefilterCache | quote }}
+[region_engine.mito.index]
+metadata_cache_size = {{ .indexMetadataCache | quote }}
+content_cache_size = {{ .indexContentCache | quote }}
+result_cache_size = {{ .indexResultCache | quote }}
+{{- end }}
 {{- if has .Values.environment .Values.cluster.gc.environments }}
 [region_engine.mito.gc]
 enable = true
@@ -82,6 +107,7 @@ max_in_flight_write_bytes = "64MB"
 [http]
 addr = "0.0.0.0:4000"
 timeout = "30s"
+max_connections = 512
 {{- if ne (include "pulse.tlsMode" .) "off" }}
 [http.tls]
 {{ include "pulse.tlsOption" . }}
@@ -150,6 +176,21 @@ log.retention.ms=-1
 # default 1 GiB segment keeps all its pruned records until the segment fills,
 # and 16 topics of that outgrow the volume, so roll at 128 MiB instead.
 log.segment.bytes=134217728
+{{- end }}
+
+{{/* The SSL listener (cluster.kafka.tls serve and use), appended to
+server.properties at start unless PULSE_KAFKA_TLS_CAP is off; the later keys
+win. Inter-broker and controller traffic stay on PLAINTEXT 9092 and 9093.
+Kafka reads the PEM key unencrypted only as PKCS#8, which the Certificate
+asks cert-manager for, and loads the file once: see README.md for renewals. */}}
+{{- define "pulse.kafkaSslProperties" -}}
+listeners=PLAINTEXT://:9092,CONTROLLER://:9093,SSL://:9094
+listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,SSL:SSL
+ssl.keystore.type=PEM
+ssl.keystore.location=/tmp/kafka-tls/keystore.pem
+ssl.client.auth=none
+ssl.enabled.protocols=TLSv1.3
+ssl.protocol=TLSv1.3
 {{- end }}
 
 {{- define "pulse.kafkaLog4j" -}}

@@ -4,12 +4,14 @@ package uffd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -35,10 +37,21 @@ const (
 
 	handshakeTimeout = 30 * time.Second
 	fetchAttempts    = 3
+
+	// prefetchWindow is how many Prefetch chunks are read ahead at once.
+	prefetchWindow = 512
+	// maxWorkingSetBytes bounds a WorkingSet: a resume faults on about
+	// 150 MiB at the median and 600 MiB at p90 (2026-12-10).
+	maxWorkingSetBytes = 1 << 30
 )
 
 // fetchBackoff is a variable so tests do not wait it out.
 var fetchBackoff = time.Second
+
+// yieldMax bounds how long one background read waits for the guest's fault
+// reads (Options.YieldToFaults), so the prefetch and the fill still progress
+// while the guest faults without pause. A variable so tests can hold it.
+var yieldMax = 5 * time.Millisecond
 
 // Server is the page fault handler for one Firecracker process.
 type Server struct {
@@ -64,6 +77,14 @@ type Server struct {
 
 	chunks, installed, faulted, filled atomic.Int64
 	zero, faults, bytes                atomic.Int64
+	prefetched, prefetchNext           atomic.Int64
+	// faultedAt holds, by chunk, when the guest first faulted on it before
+	// it was installed (Unix ns), whoever was fetching it.
+	faultedAt                                      []atomic.Int64
+	faultWait, faultQueue, faultRead, faultWaitMax atomic.Int64
+	// faultsPending counts the chunks queued for the guest's faults and not
+	// installed yet; yieldWait, the time background reads waited on them.
+	faultsPending, yieldWait atomic.Int64
 }
 
 // Listen opens the socket Firecracker connects to, readable by its owner
@@ -94,6 +115,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	s.src, s.opts = src, opts
 	chunks := int((src.Size() + src.ChunkSize() - 1) / src.ChunkSize())
 	s.state = make([]atomic.Uint32, chunks)
+	s.faultedAt = make([]atomic.Int64, chunks)
 	s.removed = make([]atomic.Uint64, (src.Size()/pageSize+63)/64)
 	s.chunks.Store(int64(chunks))
 	s.faultQ = make(chan int, chunks)
@@ -117,7 +139,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			for {
 				select {
 				case i := <-s.faultQ:
-					if err := s.fetch(ctx, i, &s.faulted); err != nil {
+					if err := s.serveFault(ctx, i); err != nil {
 						cancel(err)
 						return
 					}
@@ -127,20 +149,73 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			}
 		})
 	}
+	if len(opts.Prefetch) > 0 {
+		ra, _ := src.(Readaheader)
+		if ra != nil {
+			ra.Readahead(opts.Prefetch[:min(prefetchWindow, len(opts.Prefetch))])
+		}
+		for range opts.PrefetchWorkers {
+			wg.Go(func() {
+				for ctx.Err() == nil {
+					select {
+					case i := <-s.faultQ:
+						if err := s.serveFault(ctx, i); err != nil {
+							cancel(err)
+							return
+						}
+						continue
+					default:
+					}
+					if err := s.yield(ctx); err != nil {
+						cancel(err)
+						return
+					}
+					n := int(s.prefetchNext.Add(1) - 1)
+					if n >= len(opts.Prefetch) {
+						return
+					}
+					// Keep the next window read ahead of the one being
+					// installed: two windows of page cache at most.
+					if ra != nil && n%prefetchWindow == 0 && n+prefetchWindow < len(opts.Prefetch) {
+						ra.Readahead(opts.Prefetch[n+prefetchWindow : min(n+2*prefetchWindow, len(opts.Prefetch))])
+					}
+					i := opts.Prefetch[n]
+					if i < 0 || i >= chunks || !s.state[i].CompareAndSwap(chunkMissing, chunkClaimed) {
+						continue
+					}
+					if err := s.fetch(ctx, i, &s.prefetched); err != nil {
+						cancel(err)
+						return
+					}
+				}
+			})
+		}
+	}
 	for range opts.FillWorkers {
 		wg.Go(func() {
+			if opts.FillAfter != nil {
+				select {
+				case <-opts.FillAfter:
+				case <-ctx.Done():
+					return
+				}
+			}
 			for ctx.Err() == nil {
 				// A chunk the guest waits on goes ahead of the fill: a
 				// restored guest touches most of its memory while it boots,
 				// so the fill workers serve its faults too.
 				select {
 				case i := <-s.faultQ:
-					if err := s.fetch(ctx, i, &s.faulted); err != nil {
+					if err := s.serveFault(ctx, i); err != nil {
 						cancel(err)
 						return
 					}
 					continue
 				default:
+				}
+				if err := s.yield(ctx); err != nil {
+					cancel(err)
+					return
 				}
 				i := int(s.next.Add(1) - 1)
 				if i >= chunks {
@@ -168,12 +243,86 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	return err
 }
 
+// Touched reports, by chunk, whether the guest faulted on it before it was
+// installed. Chunks a prefetch or the fill installed first are not
+// touched, since the guest never faulted on them.
+func (s *Server) Touched(i int) bool {
+	return i >= 0 && i < len(s.faultedAt) && s.faultedAt[i].Load() != 0
+}
+
+// TouchedCount is how many chunks the guest faulted on before they were
+// installed.
+func (s *Server) TouchedCount() int {
+	n := 0
+	for i := range s.faultedAt {
+		if s.faultedAt[i].Load() != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// WorkingSet answers the Prefetch for the guest's next resume, called once
+// its restore answered: the chunks the guest faulted on so far, in the
+// order it first touched them. Chunks an earlier prefetch installed before
+// the guest reached them are not carried over: carrying them grew the set
+// by about 650 chunks a resume in production (2026-12-11), and each resume
+// then read several times the chunks it faulted on.
+func (s *Server) WorkingSet() []int {
+	if s.faultedAt == nil {
+		return nil
+	}
+	type touch struct {
+		chunk int
+		at    int64
+	}
+	var faulted []touch
+	for i := range s.faultedAt {
+		if at := s.faultedAt[i].Load(); at != 0 {
+			faulted = append(faulted, touch{i, at})
+		}
+	}
+	slices.SortFunc(faulted, func(a, b touch) int { return cmp.Compare(a.at, b.at) })
+	set := make([]int, 0, min(len(faulted), int(maxWorkingSetBytes/s.src.ChunkSize())))
+	for _, t := range faulted[:cap(set)] {
+		set = append(set, t.chunk)
+	}
+	return set
+}
+
+// TouchedSince lists the chunks the guest first faulted on at or after t,
+// before they were installed, in the order it touched them.
+func (s *Server) TouchedSince(t time.Time) []int {
+	type touch struct {
+		chunk int
+		at    int64
+	}
+	var touched []touch
+	for i := range s.faultedAt {
+		if at := s.faultedAt[i].Load(); at != 0 && at >= t.UnixNano() {
+			touched = append(touched, touch{i, at})
+		}
+	}
+	slices.SortFunc(touched, func(a, b touch) int { return cmp.Compare(a.at, b.at) })
+	set := make([]int, len(touched))
+	for n, t := range touched {
+		set[n] = t.chunk
+	}
+	return set
+}
+
 // Stats is a snapshot of what Serve installed so far.
 func (s *Server) Stats() Stats {
 	return Stats{
 		Chunks: int(s.chunks.Load()), Faulted: int(s.faulted.Load()), Filled: int(s.filled.Load()),
-		Zero: int(s.zero.Load()), Faults: s.faults.Load(), Bytes: s.bytes.Load(),
-		Released: s.released.Load(),
+		Prefetched: int(s.prefetched.Load()),
+		Zero:       int(s.zero.Load()), Faults: s.faults.Load(), Bytes: s.bytes.Load(),
+		Released:     s.released.Load(),
+		FaultWait:    time.Duration(s.faultWait.Load()),
+		FaultQueue:   time.Duration(s.faultQueue.Load()),
+		FaultRead:    time.Duration(s.faultRead.Load()),
+		FaultWaitMax: time.Duration(s.faultWaitMax.Load()),
+		YieldWait:    time.Duration(s.yieldWait.Load()),
 	}
 }
 
@@ -277,7 +426,11 @@ func (s *Server) events(ctx context.Context) error {
 				continue
 			}
 			i := int(offset / uint64(s.src.ChunkSize()))
+			if s.state[i].Load() != chunkInstalled {
+				s.faultedAt[i].CompareAndSwap(0, time.Now().UnixNano())
+			}
 			if s.state[i].CompareAndSwap(chunkMissing, chunkClaimed) {
+				s.faultsPending.Add(1)
 				s.faultQ <- i
 			} else if s.state[i].Load() == chunkInstalled {
 				if err := s.zeroPage(addr); err != nil {
@@ -313,9 +466,46 @@ func (s *Server) offsetOf(addr uint64) (uint64, bool) {
 	return 0, false
 }
 
+// serveFault fetches chunk i, which the guest waits on.
+func (s *Server) serveFault(ctx context.Context, i int) error {
+	defer s.faultsPending.Add(-1)
+	return s.fetch(ctx, i, &s.faulted)
+}
+
+// yield holds a prefetch or fill read, with Options.YieldToFaults, while a
+// chunk the guest faulted on is still queued or being read, serving queued
+// faults meanwhile, for at most yieldMax. Every read on the image's disk
+// slowed the ones the guest waits on (production, 2026-12-14 and 12-16), and
+// the disk's own queue does not order them: the node's NVMe runs without an
+// I/O scheduler, so the kernel's idle priority class would not apply.
+func (s *Server) yield(ctx context.Context) error {
+	if !s.opts.YieldToFaults || s.faultsPending.Load() == 0 {
+		return nil
+	}
+	started := time.Now()
+	defer func() { s.yieldWait.Add(int64(time.Since(started))) }()
+	deadline := time.NewTimer(yieldMax)
+	defer deadline.Stop()
+	for s.faultsPending.Load() > 0 {
+		select {
+		case i := <-s.faultQ:
+			if err := s.serveFault(ctx, i); err != nil {
+				return err
+			}
+		case <-time.After(200 * time.Microsecond):
+		case <-deadline.C:
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	return nil
+}
+
 func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error {
 	var data []byte
 	var err error
+	readStart := time.Now()
 	for attempt := 1; ; attempt++ {
 		data, err = s.src.Chunk(ctx, i)
 		if err == nil || ctx.Err() != nil || attempt == fetchAttempts {
@@ -332,10 +522,30 @@ func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error 
 		}
 		return fmt.Errorf("fetching memory chunk %d: %w", i, err)
 	}
+	readEnd := time.Now()
 	if err := s.install(i, data); err != nil {
 		return err
 	}
 	s.state[i].Store(chunkInstalled)
+	if at := s.faultedAt[i].Load(); at != 0 {
+		// A prefetch or fill may have started reading before the guest
+		// touched the chunk; it then waited only on the rest of the read.
+		faulted := time.Unix(0, at)
+		wait := time.Since(faulted)
+		read := readStart
+		if faulted.After(read) {
+			read = faulted
+		}
+		s.faultWait.Add(int64(wait))
+		s.faultQueue.Add(int64(read.Sub(faulted)))
+		s.faultRead.Add(int64(max(readEnd.Sub(read), 0)))
+		for {
+			longest := s.faultWaitMax.Load()
+			if int64(wait) <= longest || s.faultWaitMax.CompareAndSwap(longest, int64(wait)) {
+				break
+			}
+		}
+	}
 	counter.Add(1)
 	if data == nil {
 		s.zero.Add(1)

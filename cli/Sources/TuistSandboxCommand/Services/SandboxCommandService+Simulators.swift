@@ -1,29 +1,48 @@
 import Foundation
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 import Noora
 import Path
 import TuistEnvironment
+import TuistHTTP
 import TuistServer
 
-/// `tuist simulator`: cloud simulators on the account's Macs, driven by their ID through the simulator API, which
-/// shares its contract with the MCP simulator tools (`server/lib/tuist/sandboxes/simulators.ex`).
+/// `tuist simulator`: cloud simulators on the account's Macs and Android emulators on its Linux sandboxes, driven by
+/// their ID through the simulator API, which shares its contract with the MCP simulator tools
+/// (`server/lib/tuist/sandboxes/simulators.ex`).
 extension SandboxCommandService {
     func listSimulators(options: SandboxOptions.Values) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let simulators = try await simulatorsService.listSimulators(accountHandle: accountHandle, serverURL: serverURL)
         try output(simulators, options: options) { simulators in
-            guard !simulators.isEmpty else { return "No simulators. Create one with `tuist simulator create --device <name>`." }
+            guard !simulators.isEmpty else { return "No simulators. Create one with `tuist simulator create`." }
             return simulators.map(Self.simulatorLine).joined(separator: "\n")
         }
     }
 
-    /// Boots a simulator and, with `previewID`, installs and launches that Preview on it.
-    func createSimulator(options: SandboxOptions.Values, device: String, previewID: String? = nil) async throws {
-        let (accountHandle, serverURL) = try await resolve(options)
-        let simulator = try await step("Booting a \(device) simulator...", done: "Simulator booted", options: options) {
-            try await simulatorsService.createSimulator(accountHandle: accountHandle, serverURL: serverURL, device: device)
+    /// Boots a simulator of `platform` (`ios` or `android`) and, with `previewID`, installs and launches that Preview on it.
+    func createSimulator(
+        options: SandboxOptions.Values,
+        platform: String,
+        device: String?,
+        previewID: String? = nil,
+        open: Bool = false
+    ) async throws {
+        let (accountHandle, serverURL, previewID) = try await resolve(options, preview: previewID)
+        let booting = platform == "android" ? "an Android emulator" : device ?? "a simulator"
+        let simulator = try await step("Booting \(booting)...", done: "Simulator booted", options: options) {
+            try await simulatorsService.createSimulator(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                platform: platform,
+                device: device
+            )
         }
         guard let previewID else {
-            return try output(simulator, options: options) { "\(Self.simulatorLine($0))\n\(Self.exportHint($0))" }
+            try output(simulator, options: options) { "\(Self.simulatorLine($0))\n\(Self.exportHint($0))" }
+            if open, !options.json { try await openSimulator(options: options, simulatorID: simulator.id) }
+            return
         }
         let installed = try await step("Installing the Preview...", done: "App launched", options: options) {
             try await simulatorsService.installSimulatorApp(
@@ -38,9 +57,10 @@ extension SandboxCommandService {
         try output(SimulatorWithApp(simulator: simulator, appID: installed.app_id), options: options) {
             "\(Self.simulatorLine($0.simulator))\nLaunched \($0.appID).\n\(Self.exportHint($0.simulator))"
         }
+        if open, !options.json { try await openSimulator(options: options, simulatorID: simulator.id) }
     }
 
-    /// Installs a Preview, or a local .app (or a zip holding one), on the simulator.
+    /// Installs a Preview, or a local .app (or a zip holding one) or Android APK, on the simulator.
     func installSimulatorApp(
         options: SandboxOptions.Values,
         simulatorID: String,
@@ -48,7 +68,7 @@ extension SandboxCommandService {
         localPath: String?,
         launch: Bool
     ) async throws {
-        let (accountHandle, serverURL) = try await resolve(options)
+        let (accountHandle, serverURL, previewID) = try await resolve(options, preview: previewID)
         let installed = try await step(
             launch ? "Installing and launching the app..." : "Installing the app...",
             done: launch ? "App launched" : "App installed",
@@ -71,7 +91,7 @@ extension SandboxCommandService {
         try output(installed, options: options) { "\($0.launched ? "Launched" : "Installed") \($0.app_id)." }
     }
 
-    /// A zip goes up as it is; an .app is packed into a gzipped tar first, as `tuist sandbox cp` packs directories.
+    /// A zip or APK goes up as it is; an .app is packed into a gzipped tar first, as `tuist sandbox cp` packs directories.
     private func uploadApp(
         _ path: AbsolutePath,
         accountHandle: String,
@@ -82,7 +102,7 @@ extension SandboxCommandService {
         guard FileManager.default.fileExists(atPath: path.pathString, isDirectory: &isDirectory) else {
             throw SandboxCommandError.stepFailed("Installing the app", "\(path.pathString) does not exist.")
         }
-        if !isDirectory.boolValue, path.extension == "zip" {
+        if !isDirectory.boolValue, ["zip", "apk"].contains(path.extension) {
             return try await simulatorsService.uploadSimulatorApp(
                 accountHandle: accountHandle,
                 serverURL: serverURL,
@@ -93,7 +113,7 @@ extension SandboxCommandService {
         guard isDirectory.boolValue, path.extension == "app" else {
             throw SandboxCommandError.stepFailed(
                 "Installing the app",
-                "Pass a simulator .app, or a .zip holding one. An .ipa is a device build and does not run on a simulator."
+                "Pass a simulator .app, a .zip holding one, or an Android .apk. An .ipa is a device build and does not run on a simulator."
             )
         }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-simulator-\(UUID().uuidString)")
@@ -165,6 +185,34 @@ extension SandboxCommandService {
         try output(saved, options: options) { "Saved the screenshot (\($0.width)×\($0.height), \($0.mimeType)) to \($0.path)." }
     }
 
+    /// Shows the simulator in a window until it closes, or with `--json` prints the view for another program.
+    func openSimulator(options: SandboxOptions.Values, simulatorID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let service = simulatorsService
+        let open = { @Sendable in
+            try await service.openSimulatorView(accountHandle: accountHandle, serverURL: serverURL, simulatorID: simulatorID)
+        }
+        if options.json {
+            return try output(try await open(), options: options) { $0.websocket_url }
+        }
+        #if os(macOS)
+            // The device type picks the window's frame; a failed lookup only costs the frame.
+            let simulators = try? await simulatorsService.listSimulators(accountHandle: accountHandle, serverURL: serverURL)
+            let deviceType = simulators?.first(where: { $0.id == simulatorID })?.device_type
+            Noora.current.passthrough("Showing simulator \(simulatorID). Closing the window leaves it running.\n")
+            try await SimulatorWindow.show(
+                title: "\(deviceType ?? "Simulator") \(simulatorID.prefix(8))",
+                deviceType: deviceType
+            ) {
+                let view = try await open()
+                guard let url = URL(string: view.websocket_url) else { throw URLError(.badURL) }
+                return .init(url: url, accessToken: view.access_token, streamToken: view.stream_token)
+            }
+        #else
+            throw SandboxCommandError.simulatorWindowUnsupported
+        #endif
+    }
+
     func launchSimulatorApp(options: SandboxOptions.Values, simulatorID: String, appID: String) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         try await simulatorsService.launchSimulatorApp(
@@ -185,6 +233,143 @@ extension SandboxCommandService {
             url: url
         )
         try output(SimulatorURLOpened(id: simulatorID, url: url), options: options) { "Opened \($0.url)." }
+    }
+
+    /// Prints the app's log lines as they are, or the whole response with `--json`.
+    func simulatorLogs(options: SandboxOptions.Values, simulatorID: String, appID: String, sinceSeconds: Int?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let logs = try await simulatorsService.getSimulatorLogs(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            appID: appID,
+            sinceSeconds: sinceSeconds
+        )
+        try output(logs, options: options) { logs in
+            let note = logs.truncated ? "(Older lines were cut; pass a shorter --since.)\n" : ""
+            return logs.logs.isEmpty ? "\(appID) logged nothing in the last \(logs.since_seconds) seconds." : note + logs.logs
+        }
+    }
+
+    func simulatorCrashes(options: SandboxOptions.Values, simulatorID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let crashes = try await simulatorsService.listSimulatorCrashes(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        try output(crashes, options: options) { crashes in
+            guard !crashes.crashes.isEmpty else {
+                return "No crash reports. A report appears about 15 seconds after the crash."
+            }
+            return crashes.crashes.map { crash in
+                [crash.name, crash.bundle_id ?? crash.app_name, crash.timestamp].compactMap { $0 }.joined(separator: "  ")
+            }.joined(separator: "\n")
+        }
+    }
+
+    /// Prints the .ips report itself, which is JSON, or the whole response with `--json`.
+    func simulatorCrash(options: SandboxOptions.Values, simulatorID: String, name: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let crash = try await simulatorsService.getSimulatorCrash(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            name: name
+        )
+        try output(crash, options: options) { $0.report }
+    }
+
+    func startSimulatorRecording(options: SandboxOptions.Values, simulatorID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let recording = try await simulatorsService.startSimulatorRecording(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        try output(recording, options: options) {
+            "Recording. Stop it with `tuist simulator record stop --out <file>.mp4`; it stops by itself after \($0.max_seconds) seconds."
+        }
+    }
+
+    /// Starts a recording, waits for Ctrl+C (or SIGTERM) or `duration` seconds, at most the server's limit, then
+    /// stops it and saves it to `localPath`. The signal ends the wait instead of the process, so the file is saved.
+    func recordSimulator(options: SandboxOptions.Values, simulatorID: String, localPath: String, duration: Int?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let recording = try await simulatorsService.startSimulatorRecording(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        let seconds = min(duration ?? recording.max_seconds, recording.max_seconds)
+        if !options.json {
+            let until = duration == nil ? "Press Ctrl+C to stop (at most \(seconds) seconds)." : "Stopping in \(seconds) seconds."
+            Self.note("Recording. \(until)")
+        }
+        let (interrupted, continuation) = AsyncStream<Void>.makeStream()
+        let sources = [SIGINT, SIGTERM].map { signalNumber in
+            signal(signalNumber, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
+            source.setEventHandler { continuation.yield() }
+            source.setCancelHandler { signal(signalNumber, SIG_DFL) }
+            source.resume()
+            return source
+        }
+        defer { sources.forEach { $0.cancel() } }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000) }
+            group.addTask { _ = await interrupted.first { _ in true } }
+            await group.next()
+            group.cancelAll()
+        }
+        continuation.finish()
+        try await stopSimulatorRecording(options: options, simulatorID: simulatorID, localPath: localPath)
+    }
+
+    /// Stops the recording and downloads the MP4 to `localPath`, or only prints its URL without one.
+    func stopSimulatorRecording(options: SandboxOptions.Values, simulatorID: String, localPath: String?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let local: AbsolutePath?
+        if let localPath { local = try await Environment.current.pathRelativeToWorkingDirectory(localPath) } else { local = nil }
+        let recorded = try await step("Stopping the recording...", done: "Recording saved", options: options) {
+            let recorded = try await simulatorsService.stopSimulatorRecording(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulatorID
+            )
+            if let local, let url = URL(string: recorded.url) {
+                // `FileClient` is Apple-only; this transfer also runs in the Linux CLI.
+                let (file, response) = try await RetryingURLTransfer(urlSession: .tuistLargeTransfer)
+                    .download(URLRequest(url: url))
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+                guard (200 ..< 300).contains(statusCode) else {
+                    try? FileManager.default.removeItem(at: file)
+                    throw SandboxCommandError.stepFailed("Saving the recording", "The download failed with status \(statusCode).")
+                }
+                try? FileManager.default.removeItem(atPath: local.pathString)
+                try FileManager.default.moveItem(at: file, to: URL(fileURLWithPath: local.pathString))
+            }
+            return recorded
+        }
+        let saved = SimulatorRecordingSaved(path: local?.pathString, url: recorded.url, sizeBytes: recorded.size_bytes)
+        try output(saved, options: options) { saved in
+            if let path = saved.path { return "Saved the recording (\(saved.sizeBytes) bytes) to \(path)." }
+            return "Download the recording within an hour: \(saved.url)"
+        }
+    }
+
+    /// `--preview` takes a Preview's ID or, as `tuist run` does, its link
+    /// (`https://tuist.dev/<account>/<project>/previews/<id>`), whose server and account then apply;
+    /// `--account` still names the account.
+    private func resolve(_ options: SandboxOptions.Values, preview: String?) async throws -> (String, URL, String?) {
+        guard let preview, let link = URL(string: preview), let scheme = link.scheme, let host = link.host else {
+            let (accountHandle, serverURL) = try await resolve(options)
+            return (accountHandle, serverURL, preview)
+        }
+        guard link.pathComponents.count == 5, link.pathComponents[3] == "previews",
+              let serverURL = URL(string: "\(scheme)://\(host)\(link.port.map { ":\($0)" } ?? "")")
+        else { throw SandboxCommandError.invalidPreviewURL(preview) }
+        return (options.account ?? link.pathComponents[1], serverURL, link.lastPathComponent)
     }
 
     private static func exportHint(_ simulator: ServerSimulator) -> String {
@@ -236,6 +421,17 @@ private struct SimulatorWithApp: Codable {
     enum CodingKeys: String, CodingKey {
         case simulator
         case appID = "app_id"
+    }
+}
+
+private struct SimulatorRecordingSaved: Codable {
+    let path: String?
+    let url: String
+    let sizeBytes: Int
+
+    enum CodingKeys: String, CodingKey {
+        case path, url
+        case sizeBytes = "size_bytes"
     }
 }
 

@@ -360,6 +360,18 @@ defmodule Tuist.Environment do
     tuist_hosted?() and turnstile_enabled?()
   end
 
+  @doc """
+  The comma-separated account IDs in `TUIST_LEGACY_BITRISE_ACCOUNT_IDS` that
+  may still use the retiring Bitrise repository mapping (`Tuist.OIDC`).
+  Entries that aren't account IDs are ignored, so a typo grants nobody.
+  """
+  def legacy_bitrise_account_ids(value \\ System.get_env("TUIST_LEGACY_BITRISE_ACCOUNT_IDS")) do
+    for entry <- String.split(value || "", ","),
+        {id, ""} <- [Integer.parse(String.trim(entry))],
+        id > 0,
+        do: id
+  end
+
   def turnstile_site_key(secrets \\ secrets()) do
     System.get_env("TUIST_TURNSTILE_SITE_KEY") || get([:turnstile, :site_key], secrets)
   end
@@ -415,9 +427,10 @@ defmodule Tuist.Environment do
   }
 
   @doc """
-  How long coverage rows are kept in ClickHouse, in days: `files` for the
-  per-file detail (`coverage_files`, 31 by default) and `runs` for the run
-  totals the trend reads (`coverage_runs`, 365 by default). A commit's totals
+  How long coverage rows are kept, in days: `files` for the per-file detail
+  in ClickHouse (`coverage_files`, 31 by default) and `runs` for the run
+  totals in the PostgreSQL ledger (`coverage_reports`, 365 by default,
+  pruned daily). A commit's totals
   and per-file figures (`coverage_commits`, `coverage_file_deltas`) outlive
   the detail. The tables' time-to-live is set from these when
   they are created, or when `mix tuist.coverage.retention` (in a release,
@@ -1557,6 +1570,24 @@ defmodule Tuist.Environment do
     github_app_client_id(secrets) != nil and github_app_client_secret(secrets) != nil
   end
 
+  def github_app_webhook_rotation do
+    {System.get_env("TUIST_GITHUB_APP_WEBHOOK_ADDITIONAL_SECRET"),
+     System.get_env("TUIST_GITHUB_APP_WEBHOOK_ADDITIONAL_SECRET_EXPIRES_AT")}
+  end
+
+  def github_app_webhook_secrets(now \\ DateTime.utc_now()) do
+    additional =
+      with {secret, expiry} when is_binary(secret) and is_binary(expiry) <- __MODULE__.github_app_webhook_rotation(),
+           {:ok, expires_at, _} <- DateTime.from_iso8601(expiry),
+           :gt <- DateTime.compare(expires_at, now) do
+        [secret]
+      else
+        _ -> []
+      end
+
+    Enum.filter([__MODULE__.github_app_webhook_secret() | additional], &(is_binary(&1) and &1 != ""))
+  end
+
   # The GitHub App used for VCS integration shares its client id/secret with
   # GitHub sign-in, so configuring VCS otherwise forces GitHub onto the login
   # page. This lever lets a self-hosted operator keep the App while turning the
@@ -1907,6 +1938,18 @@ defmodule Tuist.Environment do
       end
 
     Enum.reject([cache_api_key(secrets) | kura_keys], &(&1 in [nil, ""]))
+  end
+
+  @doc """
+  Whether the Kura analytics webhooks refuse the fleet keys of
+  `cache_webhook_secrets/1` and accept only a signature with the tenant key of
+  the account a body names (`Tuist.Kura.AnalyticsSigning`).
+  """
+  def kura_analytics_tenant_keys_only?(secrets \\ secrets()) do
+    case get([:kura_analytics, :tenant_keys_only], secrets) do
+      value when is_binary(value) -> (value |> String.trim() |> String.downcase()) in ["1", "true", "yes", "on"]
+      value -> value == true
+    end
   end
 
   def delegate_process_build? do
@@ -2614,6 +2657,21 @@ defmodule Tuist.Environment do
       kura_control_plane_client_secret(secrets) != nil
   end
 
+  @doc """
+  Whether the Kura endpoints still accept the deployment-wide control-plane
+  credential from a caller. Every managed pod held it, and it speaks for every
+  account, so it is turned off (`TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED=false`)
+  once the kura-controller hands each pod its tenant-bound credential
+  (`Tuist.Kura.ManagedCredentials`). On until then, so pods still on the
+  deployment credential keep working.
+  """
+  def kura_fleet_credential_accepted? do
+    case System.get_env("TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED") do
+      value when value in [nil, ""] -> true
+      value -> truthy?(value)
+    end
+  end
+
   def kura_introspection_client_id(secrets \\ secrets()), do: kura_control_plane_client_id(secrets)
 
   def kura_introspection_client_secret(secrets \\ secrets()), do: kura_control_plane_client_secret(secrets)
@@ -2724,8 +2782,19 @@ defmodule Tuist.Environment do
   unset, is covered as early access: it is not reported to Stripe and does
   not spend the free runner minutes.
   """
-  def sandboxes_billing_starts_at do
-    case DateTime.from_iso8601(System.get_env("TUIST_SANDBOXES_BILLING_STARTS_AT", "")) do
+  def sandboxes_billing_starts_at, do: datetime_env("TUIST_SANDBOXES_BILLING_STARTS_AT")
+
+  @doc """
+  When the hosts of cloud simulators and emulators
+  (`Tuist.Sandboxes.Simulators`) start being billed, as an ISO 8601
+  datetime: set it when they are generally available. Until then, and while
+  it is unset, their usage is early access, as all sandbox usage is before
+  `sandboxes_billing_starts_at/0`.
+  """
+  def simulators_billing_starts_at, do: datetime_env("TUIST_SIMULATORS_BILLING_STARTS_AT")
+
+  defp datetime_env(name) do
+    case DateTime.from_iso8601(System.get_env(name, "")) do
       {:ok, starts_at, _offset} -> starts_at
       _ -> nil
     end
@@ -2761,7 +2830,8 @@ defmodule Tuist.Environment do
   @doc """
   Percentage of a node's reserved sandbox disk budget above which the
   archive sweep also archives recently paused Orbs. Defaults to 85; `0`
-  disables pressure archiving. Requires the archive tier to be enabled.
+  disables this trigger, not the one on the host's /data free space
+  (`Tuist.Sandboxes.Archives`). Requires the archive tier to be enabled.
   """
   def sandbox_archive_disk_high_water_percent do
     case Integer.parse(System.get_env("TUIST_SANDBOX_ARCHIVE_DISK_HIGH_WATER_PERCENT", "85")) do
@@ -2805,8 +2875,72 @@ defmodule Tuist.Environment do
     end
   end
 
+  @doc """
+  Tuist's Sign in with ChatGPT client (`TUIST_CHATGPT_CLIENT_ID`, and
+  `TUIST_CHATGPT_CLIENT_SECRET` for a confidential client). Zero to Bazel
+  offers ChatGPT only while a client ID is set; OpenAI issues it after
+  reviewing our application, so it is unset until then.
+  """
+  def chatgpt_client_id(secrets \\ secrets()), do: blank_to_nil(get([:chatgpt, :client_id], secrets))
+  def chatgpt_client_secret(secrets \\ secrets()), do: blank_to_nil(get([:chatgpt, :client_secret], secrets))
+
+  @doc "Scopes requested from OpenAI; ChatGPT plan usage needs its own scope beside the identity ones."
+  def chatgpt_scope(secrets \\ secrets()) do
+    get([:chatgpt, :scope], secrets,
+      default_value: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+    )
+  end
+
+  @doc """
+  Zero to Bazel's own GitHub App (`TUIST_ZERO_TO_BAZEL_GITHUB_APP_ID`,
+  `_SLUG` and `_PRIVATE_KEY`), which users install on the one repository
+  they migrate. It holds the code access the main Tuist app doesn't have:
+  contents, pull requests and workflows.
+  """
+  def zero_to_bazel_github_app_id(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :id], secrets))
+
+  def zero_to_bazel_github_app_slug(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :slug], secrets))
+
+  def zero_to_bazel_github_app_private_key(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :private_key], secrets))
+
+  defp blank_to_nil(value) when is_binary(value), do: if(String.trim(value) == "", do: nil, else: value)
+  defp blank_to_nil(value), do: value
+
   def anthropic_api_url do
     anthropic_api_url_override() || "https://api.anthropic.com"
+  end
+
+  @doc "Devin's API (`TUIST_DEVIN_API_URL` points the Devin integration at a stub)."
+  def devin_api_url do
+    case System.get_env("TUIST_DEVIN_API_URL") do
+      value when is_binary(value) and value != "" -> String.trim_trailing(value, "/")
+      _ -> "https://api.devin.ai"
+    end
+  end
+
+  @doc """
+  Base URL override for the Gemini Managed Agents self-hosted environment
+  poller and in-guest worker, or `nil` to use the public Gemini API. Set
+  `TUIST_GEMINI_API_URL` to point both at a stub.
+  """
+  def gemini_api_url_override do
+    case System.get_env("TUIST_GEMINI_API_URL") do
+      value when is_binary(value) ->
+        case value |> String.trim() |> String.trim_trailing("/") do
+          "" -> nil
+          url -> url
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def gemini_api_url do
+    gemini_api_url_override() || "https://generativelanguage.googleapis.com"
   end
 
   @doc """
@@ -2970,6 +3104,19 @@ defmodule Tuist.Environment do
     end
   end
 
+  @doc """
+  The ServiceAccounts in the sandboxes namespace that may connect as a Linux
+  sandbox node (`TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS`, comma-separated):
+  sandboxd and the remote execution workers. Unset accepts none.
+  """
+  def linux_sandbox_node_service_accounts do
+    "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS"
+    |> System.get_env("")
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
   def sandbox_ports_domain, do: Application.get_env(:tuist, :sandbox_ports_domain)
 
   def sandbox_ports_service_account_username, do: Application.get_env(:tuist, :sandbox_ports_service_account_username)
@@ -3037,9 +3184,9 @@ defmodule Tuist.Environment do
   def runner_macos_bundles, do: macos_bundles_env("TUIST_RUNNER_MACOS_BUNDLES")
 
   @doc """
-  The Xcode bundles macOS sandboxes serve, as `[%{name:, xcode_versions:}]`,
+  The Xcode bundles macOS sandboxes serve, as `[%{name:, os_version:, xcode_versions:}]`,
   from `TUIST_MACOS_SANDBOX_BUNDLES` (JSON, `tuist.macosSandboxBundles` in the
-  chart). Each of a bundle's Xcodes is a rack template
+  chart: every runner bundle but a flagged one). Each of a bundle's Xcodes is a rack template
   (`Tuist.Sandboxes.Xcode.bundle_template/2`). Empty when unset or unparseable.
   """
   def macos_sandbox_bundles, do: macos_bundles_env("TUIST_MACOS_SANDBOX_BUNDLES")
@@ -3068,7 +3215,9 @@ defmodule Tuist.Environment do
   `%{profile => [%{runtime:, name:}]}` keyed like `profiles.json` (`bundle-27`,
   `bundle-27-macos-27`), from `TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS` (JSON,
   `runnersFleet.prebootedSimulators` in the chart, which the deploy sets from
-  the runner image release). Empty when unset or unparseable.
+  the runner image release). A device also carries `xcodes:` when only those
+  Xcodes' jobs see it: bundle-26's claims unregister the runtimes the job's
+  Xcode did not install. Empty when unset or unparseable.
   """
   def runner_macos_prebooted_simulators do
     with json when json != "" <- System.get_env("TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS", ""),
@@ -3076,15 +3225,23 @@ defmodule Tuist.Environment do
       for {profile, devices} <- map, is_list(devices), into: %{} do
         {profile,
          for(
-           %{"runtime" => runtime, "name" => name} <- devices,
+           %{"runtime" => runtime, "name" => name} = device <- devices,
            is_binary(runtime) and is_binary(name),
-           do: %{runtime: runtime, name: name}
+           do: prebooted_simulator(runtime, name, device["xcodes"])
          )}
       end
     else
       _ -> %{}
     end
   end
+
+  defp prebooted_simulator(runtime, name, [_ | _] = xcodes) do
+    if Enum.all?(xcodes, &is_binary/1),
+      do: %{runtime: runtime, name: name, xcodes: xcodes},
+      else: %{runtime: runtime, name: name}
+  end
+
+  defp prebooted_simulator(runtime, name, _xcodes), do: %{runtime: runtime, name: name}
 
   defp macos_bundles_env(name) do
     with json when json != "" <- System.get_env(name, ""),
@@ -3105,7 +3262,7 @@ defmodule Tuist.Environment do
   @doc """
   The Xcodes macOS sandboxes serve, the default first, from
   `TUIST_MACOS_SANDBOX_XCODE_VERSIONS` (comma-separated), which the chart
-  renders from `sandboxes.macos.xcodeVersion` and `xcodeVersions`. Empty
+  renders from the runner catalog: its default Xcode, then its Tahoe images. Empty
   when unset: sandboxes then boot only the `macos` template's Xcode.
   `Tuist.Sandboxes.Xcode` validates `xcode_version` against it.
   """
@@ -3187,16 +3344,23 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  Least-privilege database role the internal Atlas query runner drops to via
-  `SET LOCAL ROLE` before executing operator-supplied SQL. Set to `tuist_ops_ro`
-  by the chart in managed environments (requires `GRANT tuist_ops_ro TO
-  tuist_web` — see `infra/cnpg/tuist-ops-ro-grants.sql`). Unset in dev/test, where
-  queries run as the default role.
+  Database role the internal Atlas query runner logs in as, with
+  `atlas_db_readonly_password/0`, to run operator-supplied SQL. `Tuist.Release`
+  grants it SELECT on every column except credentials. Set to `tuist_ops_ro` by
+  the chart in managed CNPG environments. Unset in dev/test, where queries run
+  on the application pool.
   """
   def atlas_db_readonly_role do
     case System.get_env("TUIST_ATLAS_DB_READONLY_ROLE") do
       role when role in [nil, ""] -> nil
       role -> role
+    end
+  end
+
+  def atlas_db_readonly_password do
+    case System.get_env("TUIST_ATLAS_DB_READONLY_PASSWORD") do
+      password when password in [nil, ""] -> nil
+      password -> password
     end
   end
 

@@ -102,7 +102,7 @@ larch_ready() {
     # A mini's port: untagged on the machines VLAN, not management.
     [ "$(port 1)" = '[10,[]]' ]
     # A port with nothing recorded on it: on no segment.
-    [ "$(port 6)" = '[1,[]]' ]
+    [ "$(port 11)" = '[1,[]]' ]
     # larch-pdu-b's card and larch-edge-b's BMC.
     [ "$(port 23)" = '[20,[]]' ]
     [ "$(port 28)" = '[20,[]]' ]

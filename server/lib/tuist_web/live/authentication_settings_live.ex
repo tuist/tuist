@@ -53,7 +53,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   end
 
   def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
+    if Authorization.authorize(:account_authentication_update, current_user, selected_account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")
     end
@@ -99,11 +99,11 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   ## SSO events ----------------------------------------------------------
 
   # A socket outlives the role that opened it, so mount's answer is a snapshot.
-  # Every event that writes resolves `:account_update` again, which is what stops
+  # Every event that writes resolves `:account_authentication_update` again, which is what stops
   # an administrator demoted while this page is open from carrying on changing
   # the single sign-on configuration or minting SCIM tokens.
   defp authorize_account_update!(%{assigns: %{current_user: current_user, selected_account: selected_account}}) do
-    if Authorization.authorize(:account_update, current_user, selected_account) == :ok do
+    if Authorization.authorize(:account_authentication_update, current_user, selected_account) == :ok do
       :ok
     else
       raise UnauthorizedError,

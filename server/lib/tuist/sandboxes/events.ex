@@ -45,11 +45,16 @@ defmodule Tuist.Sandboxes.Events do
       node_name: (on_node? && sandbox.node_name) || "",
       template: (on_node? && sandbox.template) || "",
       platform: to_string(sandbox.platform),
+      repository: repository(sandbox, on_node?),
       inserted_at: Map.get_lazy(extra, :inserted_at, &NaiveDateTime.utc_now/0)
     })
 
     :ok
   end
+
+  # The repository of a Mac created for one, which sizes its warm pool.
+  defp repository(%Sandbox{platform: :darwin, repository: repository}, true) when is_binary(repository), do: repository
+  defp repository(_sandbox, _on_node?), do: ""
 
   @doc """
   The extra attributes of a boot's `started` event: what it booted from
@@ -112,6 +117,10 @@ defmodule Tuist.Sandboxes.Events do
   defp transition_event(:error), do: "failed"
   defp transition_event(_state), do: nil
 
+  # A simulator host's usage is billed on its own date
+  # (`Tuist.Sandboxes.Pricing.simulators_billing_started?/0`), so its
+  # events say so.
+  def source(%Sandbox{simulator_host: true}), do: "simulator"
   def source(%Sandbox{amp_orb_id: orb_id}) when is_binary(orb_id), do: "amp"
   def source(%Sandbox{agent_environment_id: id}) when not is_nil(id), do: "claude"
   def source(%Sandbox{}), do: "api"

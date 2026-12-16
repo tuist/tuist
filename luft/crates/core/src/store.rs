@@ -90,6 +90,16 @@ CREATE TABLE thread_aliases (
         "add_inbox_next_cursor",
         "ALTER TABLE inboxes ADD COLUMN next_cursor TEXT;",
     ),
+    (
+        // The last Home briefing per account, shown while a refresh fails.
+        "create_homes",
+        "
+CREATE TABLE homes (
+    account TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+",
+    ),
 ];
 
 const READ: &str = "Could not read local data";
@@ -586,12 +596,36 @@ impl Store {
         Ok(())
     }
 
+    /// The account's last Home briefing, as `home::present` returned it.
+    pub fn home(&self, account: &str) -> Result<Option<Value>> {
+        Ok(self
+            .json_rows("SELECT data FROM homes WHERE account = ?1", account)?
+            .pop())
+    }
+
+    /// Keeps `home` as the account's last briefing, or forgets it with `None`.
+    pub fn save_home(&mut self, account: &str, home: Option<&Value>) -> Result<()> {
+        match home {
+            Some(home) => self.db.execute(
+                "INSERT INTO homes (account, data) VALUES (?1, ?2)
+                 ON CONFLICT (account) DO UPDATE SET data = excluded.data",
+                params![account, home.to_string()],
+            ),
+            None => self
+                .db
+                .execute("DELETE FROM homes WHERE account = ?1", [account]),
+        }
+        .map_err(|_| SAVE)?;
+        Ok(())
+    }
+
     /// Deletes every row, for sign-out.
     pub fn clear(self) -> Result<()> {
         self.db
             .execute_batch(
                 "DELETE FROM inboxes; DELETE FROM threads; DELETE FROM conversations;
-                 DELETE FROM messages; DELETE FROM outbox; DELETE FROM thread_aliases;",
+                 DELETE FROM messages; DELETE FROM outbox; DELETE FROM thread_aliases;
+                 DELETE FROM homes;",
             )
             .map_err(|_| SAVE)
     }

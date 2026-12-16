@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-logr/logr"
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -233,7 +234,7 @@ func TestReservationRevokesBeforeTaintAndFailsClosed(t *testing.T) {
 			signals := sandboxAllocationClient(t)
 			signals.BaseURL = server.URL
 			r := &RunnerPoolReconciler{Client: c, APIReader: c, SandboxesNamespace: "tuist-sandboxes", SignalsClient: signals}
-			err := r.reserveNode(context.Background(), node, "ci", time.Now())
+			err := r.reserveNode(context.Background(), node, "ci", time.Now(), false)
 			if !called.Load() || (err == nil) != (status == http.StatusNoContent) {
 				t.Fatalf("called=%v err=%v", called.Load(), err)
 			}
@@ -271,7 +272,7 @@ func TestReservationRevokesARemoteExecutionWorkerUnderItsOwnName(t *testing.T) {
 	signals := sandboxAllocationClient(t)
 	signals.BaseURL = server.URL
 	r := &RunnerPoolReconciler{Client: c, APIReader: c, SandboxesNamespace: "tuist-sandboxes", SignalsClient: signals}
-	if err := r.reserveNode(context.Background(), node, "ci", time.Now()); err != nil {
+	if err := r.reserveNode(context.Background(), node, "ci", time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	if len(revoked) != 2 || revoked["node-a"] != "daemon" || revoked["node-a.remote-execution"] != "worker" {
@@ -544,6 +545,92 @@ func TestSandboxAllocationsAvoidHostsForAnUnseatedProtectedFloor(t *testing.T) {
 	}
 	if grants["node-c"].Avoid || grants["node-c.remote-execution"].Avoid {
 		t.Fatalf("reopened host's grants still avoided: %+v %+v", grants["node-c"], grants["node-c.remote-execution"])
+	}
+}
+
+// A pool's dedicated hosts keep the floor taint through a queue of small
+// jobs. The hosts its runners hold, busy or idle, count toward them, so a
+// busy pool does not take more hosts than it is given.
+func TestSandboxFloorHostsKeepDedicatedHostsThroughAQueue(t *testing.T) {
+	riseL := func(name string) corev1.Node { return *linuxNodeWithResources(name, "runners-linux", 31, 125*1024) }
+	nodes := []corev1.Node{riseL("node-a"), riseL("node-b"), riseL("node-c"), riseL("node-d"), riseL("node-e"), riseL("node-f")}
+	small := linuxFleetPool("small", 1, 8192, 0, 100)
+	small.Spec.PodCPUMilli = 2000
+	queued := map[string]int32{small.Name: 100}
+	busy := busyLinuxRunner("big-job", "big", "node-a", 32)
+	busy.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("30")
+
+	// Remote execution hosts are picked last and never dedicated: with
+	// three of them, the four picks are node-a, node-e, node-f and one
+	// remote execution host, which yields.
+	execution := []sandboxDaemon{{node: "node-b", execution: true}, {node: "node-c", execution: true}, {node: "node-d", execution: true}}
+
+	for _, tc := range []struct {
+		dedicated int32
+		pods      []corev1.Pod
+		daemons   []sandboxDaemon
+		yielded   int
+	}{
+		{0, nil, nil, 4},
+		{4, nil, nil, 0},
+		{4, []corev1.Pod{*busy}, nil, 1},
+		{4, nil, execution, 1},
+	} {
+		big := linuxFleetPool("big", 4, 32768, 4, 10)
+		big.Spec.PodCPUMilli = 30000
+		big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+		big.Spec.Autoscaling.DedicatedHosts = tc.dedicated
+		pools := map[string]*tuistv1.RunnerPool{big.Name: big, small.Name: small}
+
+		avoided, _, yielded := sandboxFloorHosts(nodes, tc.pods, tc.daemons, pools, queued, nil)
+		if len(avoided) != 4 || len(yielded) != tc.yielded {
+			t.Fatalf("dedicatedHosts %d with %d runners and %d remote execution hosts: avoided %v, yielded %v, want 4 avoided and %d yielded", tc.dedicated, len(tc.pods), len(tc.daemons), avoided, yielded, tc.yielded)
+		}
+		for _, d := range tc.daemons {
+			if avoided[d.node] != "" && !yielded[d.node] {
+				t.Fatalf("remote execution host %s kept its floor taint through the queue", d.node)
+			}
+		}
+	}
+}
+
+// A 16 vCPU floor never takes a remote execution host, even the emptiest
+// one: its taint would keep the worker DaemonSet off the host, and the runner
+// would take the CPU the worker grows its VMs into.
+func TestSandboxFloorHostsSkipRemoteExecutionHostsForLargeShapes(t *testing.T) {
+	big := linuxFleetPool("big", 1, 32768, 2, 10)
+	big.Spec.PodCPUMilli = 30000
+	big.Spec.LargeShapeHosts = true
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	riseL := func(name string) corev1.Node { return *linuxNodeWithResources(name, "runners-linux", 31, 125*1024) }
+	execution := riseL("node-a")
+	execution.Labels[podtemplate.RemoteExecutionHostLabel] = "true"
+	nodes := []corev1.Node{execution, riseL("node-b")}
+	daemons := []sandboxDaemon{{node: "node-b", cpuMilli: 4000}}
+
+	avoided, _, _ := sandboxFloorHosts(nodes, nil, daemons, map[string]*tuistv1.RunnerPool{big.Name: big}, nil, nil)
+	if len(avoided) != 1 || avoided["node-b"] != big.Name {
+		t.Fatalf("avoided %v, want only node-b for %s", avoided, big.Name)
+	}
+}
+
+// A large-shape floor stays within the labelled group even when it has more
+// seats than the group has hosts: a seat on a shared host kept its small
+// runners and new sandboxes off it (2026-12-11, about 2.3 shared hosts held
+// on average while the 16 vCPU pools ran no jobs).
+func TestSandboxFloorHostsKeepLargeShapeFloorsInTheGroup(t *testing.T) {
+	big := linuxFleetPool("big", 1, 32768, 3, 10)
+	big.Spec.PodCPUMilli = 30000
+	big.Spec.LargeShapeHosts = true
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	riseL := func(name string) corev1.Node { return *linuxNodeWithResources(name, "runners-linux", 31, 125*1024) }
+	labelled := riseL("node-a")
+	labelled.Labels[podtemplate.LargeShapeHostLabel] = "true"
+	nodes := []corev1.Node{labelled, riseL("node-b"), riseL("node-c")}
+
+	avoided, _, _ := sandboxFloorHosts(nodes, nil, nil, map[string]*tuistv1.RunnerPool{big.Name: big}, nil, nil)
+	if len(avoided) != 1 || avoided["node-a"] != big.Name {
+		t.Fatalf("avoided %v, want only the labelled node-a for %s", avoided, big.Name)
 	}
 }
 

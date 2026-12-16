@@ -32,6 +32,11 @@ defmodule Tuist.GitHistory.Ref do
     field :head_observed_at, :utc_datetime_usec
     field :detached, :boolean, default: false
     field :file_changes_expires_at, :utc_datetime
+    # Below the floor each path keeps only its newest row
+    # (`Tuist.GitHistory.FileChanges.compact/1`); `file_changes_compacted`
+    # is how far the deletes below it got.
+    field :file_changes_floor, :integer, default: 0
+    field :file_changes_compacted, :integer, default: 0
     timestamps(type: :utc_datetime)
   end
 end

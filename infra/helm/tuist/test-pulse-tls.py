@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Pulse client TLS fails closed: https only with the Pulse CA.
+"""Pulse client TLS fails closed: https only with the Pulse CA, and a client
+switched on never renders as plaintext against a cluster.
 
 Covers both charts that read the CA with the same lookup: this chart's
 pulseTLS (server, processor, registry sync, registry, Kura's Sentry copy) and infra/helm/symptoms'
@@ -25,6 +26,9 @@ KUBECTL = os.environ.get("KUBECTL", "kubectl")
 NAMESPACE = "pulse-tls-test"
 CLIENTS = ["pulseTLS.server=true", "pulseTLS.registry=true", "pulseTLS.kura=true",
            f"pulseTLS.namespace={NAMESPACE}"]
+# Explicit: the canary values switch every client on.
+OFF = ["pulseTLS.server=false", "pulseTLS.registry=false", "pulseTLS.kura=false",
+       f"pulseTLS.namespace={NAMESPACE}"]
 # The containers that talk to Pulse: web, processor, registry sync, registry.
 CONTAINERS = ["server", "processor", "swift-registry-sync", "registry"]
 
@@ -45,10 +49,10 @@ def render(overrides=(), server=False):
     return [document for document in documents if document]
 
 
-def render_symptoms(tls, server=False):
+def render_symptoms(tls, server=False, namespace=NAMESPACE):
     command = ["helm", "template", "symptoms", str(SYMPTOMS), "-n", "symptoms-canary",
                "-f", str(SYMPTOMS / "values-canary.yaml"), "-f", str(SYMPTOMS / "values-ci.yaml"),
-               "--set", f"pulse.tls={str(tls).lower()}", "--set", f"pulse.namespace={NAMESPACE}"]
+               "--set", f"pulse.tls={str(tls).lower()}", "--set", f"pulse.namespace={namespace}"]
     if server:
         command.append("--dry-run=server")
     documents = json.loads(run("yq", "ea", "-o=json", "[.]", "-", stdin=run(*command)))
@@ -118,8 +122,9 @@ CRD = {
 
 class RenderTests(unittest.TestCase):
     def test_no_cluster_means_no_ca_and_plaintext(self):
-        # helm template, CI and first installs: lookup finds nothing.
-        for overrides in ((), CLIENTS):
+        # helm template and CI: without a cluster lookup returns nothing at
+        # all, so a client switched on renders as plaintext instead of failing.
+        for overrides in (OFF, CLIENTS):
             with self.subTest(overrides=overrides):
                 documents = render(overrides)
                 self.assertEqual(pulse_ca(documents), [])
@@ -176,13 +181,26 @@ class LookupTests(unittest.TestCase):
         for item in requests:
             run(KUBECTL, "create", "-f", "-", stdin=json.dumps(item))
 
-    def assert_plaintext(self, overrides=CLIENTS):
-        documents = render(overrides, server=True)
+    def assert_switched_off_plaintext(self):
+        documents = render(OFF, server=True)
         self.assertEqual(pulse_ca(documents), [])
         self.assertIsNone(kura_ca(documents))
         for container, names in pulse_env(documents).items():
             self.assertEqual(names, set(), container)
-        self.assertEqual(render_symptoms("pulseTLS.server=true" in overrides, server=True), ([], []))
+        self.assertEqual(render_symptoms(False, server=True), ([], []))
+
+    def assert_refused(self, namespace=NAMESPACE):
+        """Each client switched on alone fails the render, never plaintext."""
+        for client in ("server", "registry", "kura"):
+            with self.subTest(client=client):
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    render([*OFF, f"pulseTLS.{client}=true", f"pulseTLS.namespace={namespace}"], server=True)
+                self.assertIn(f"pulseTLS.{client} is on, but no Ready CertificateRequest", error.exception.stderr)
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            render_symptoms(True, server=True, namespace=namespace)
+        self.assertIn("pulse.tls is on, but no Ready CertificateRequest", error.exception.stderr)
+        # Switched off, the same cluster still renders plaintext.
+        self.assertEqual(render_symptoms(False, server=True, namespace=namespace), ([], []))
 
     def assert_tls(self, bundle):
         documents = render(CLIENTS, server=True)
@@ -199,10 +217,13 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(env, ["SYMPTOMS_PULSE_CA_CERT_PEM", "SYMPTOMS_PULSE_CA_SHA256", "SYMPTOMS_PULSE_TLS_OVERRIDE"])
         self.assertEqual(render_symptoms(False, server=True), ([], []))
 
-    def test_fails_closed_without_a_usable_serving_ca(self):
+    def test_refuses_to_render_without_a_usable_serving_ca(self):
         cases = {
             "no requests": [],
             "serving request not ready": [request("pulse-tls-1", "pulse-tls", 1, ready=False, ca=self.old)],
+            # A renewal in flight after the Ready request was garbage collected
+            # (revisionHistoryLimit 1, cert-manager's default from 1.18).
+            "only a newer request, not ready": [request("pulse-tls-2", "pulse-tls", 2, ready=False)],
             "serving request without a CA": [request("pulse-tls-1", "pulse-tls", 1, ca="")],
             "serving request with a non-PEM CA": [request("pulse-tls-1", "pulse-tls", 1, ca="not a certificate")],
             # The CA alone is not what Pulse serves with.
@@ -212,15 +233,18 @@ class LookupTests(unittest.TestCase):
         for name, requests in cases.items():
             with self.subTest(name):
                 self.given(*requests)
-                self.assert_plaintext()
+                self.assert_refused()
+
+    def test_refuses_to_render_when_the_pulse_namespace_is_missing(self):
+        self.assert_refused(namespace="pulse-tls-test-absent")
 
     def test_switch_off_renders_nothing_even_with_a_ca(self):
         self.given(request("pulse-tls-1", "pulse-tls", 1, ca=self.old))
-        self.assert_plaintext(overrides=[f"pulseTLS.namespace={NAMESPACE}"])
+        self.assert_switched_off_plaintext()
 
     def test_kura_needs_its_sentry_copy_and_its_own_switch(self):
         self.given(request("pulse-tls-1", "pulse-tls", 1, ca=self.old))
-        documents = render(["pulseTLS.server=true", f"pulseTLS.namespace={NAMESPACE}"], server=True)
+        documents = render([*OFF, "pulseTLS.server=true"], server=True)
         self.assertIsNone(kura_ca(documents))
         documents = render([*CLIENTS, "sentryPulse.services.kura=false"], server=True)
         self.assertEqual([d for d in documents if d["metadata"]["name"] == "kura-sentry-pulse-secrets"], [])

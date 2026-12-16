@@ -94,8 +94,12 @@ type Record struct {
 	// HoldID is detached guest work the host cannot observe, such as an Amp
 	// Orb's turn. It protects the running VM from idle eviction until a pause
 	// or a release with the same ID, or until HoldUntil when that is set.
-	HoldID         string    `json:"hold_id,omitempty"`
-	HoldUntil      time.Time `json:"hold_until"`
+	HoldID    string    `json:"hold_id,omitempty"`
+	HoldUntil time.Time `json:"hold_until"`
+	// HoldIssuedMs is the server's issue time of the newest hold that
+	// reached the sandbox; an older one arriving late is dropped, so a lease
+	// sent off the request path cannot replace the next command's hold.
+	HoldIssuedMs   int64     `json:"hold_issued_ms,omitempty"`
 	FinishedWorkID string    `json:"finished_work_id,omitempty"`
 	IdleAt         time.Time `json:"idle_at"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -188,6 +192,11 @@ type Manager struct {
 	// Ready and booting warm VMs by Pod UID, and whether one is booting.
 	warm        map[types.UID]*warmVM
 	warmBooting bool
+	// reserving marks creates waiting in Capacity.Reserve, which runs
+	// outside the gate; reserveMu keeps those waits one at a time, as the
+	// gate did, so two creates never count each other's hold in Fits.
+	reserving map[string]bool
+	reserveMu sync.Mutex
 	// The warm shapes reports last read per template, answered while the
 	// gate is held (warmShapes).
 	warmShapesMu   sync.Mutex
@@ -349,6 +358,23 @@ func atomicFile(path string, data []byte) error {
 	defer dir.Close()
 	return dir.Sync()
 }
+
+// reserve runs Capacity.Reserve with the gate released, which the caller
+// holds and holds again on return.
+func (m *Manager) reserve(ctx context.Context, r *Record) error {
+	if m.reserving == nil {
+		m.reserving = map[string]bool{}
+	}
+	m.reserving[r.SandboxID] = true
+	m.Gate.Unlock()
+	m.reserveMu.Lock()
+	err := m.Capacity.Reserve(ctx, r)
+	m.reserveMu.Unlock()
+	m.Gate.Lock()
+	delete(m.reserving, r.SandboxID)
+	return err
+}
+
 func (m *Manager) begin(r *Record, op string) error {
 	r.Operation = op
 	r.Error = ""
@@ -504,7 +530,7 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 		}
 		return errors.New("sandbox already exists; reconcile its recorded operation")
 	}
-	if a.FromDiskSnapshot == "" && a.FromArchive == nil {
+	if a.FromArchive == nil {
 		if w := m.claimWarm(a); w != nil {
 			return m.createOnWarm(ctx, a, w)
 		}
@@ -518,7 +544,13 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 		m.publish()
 		return err
 	}
-	if err := m.Capacity.Reserve(ctx, r); err != nil {
+	// The reservation can wait up to ciWait for CI to retire a runner. Under
+	// the gate that wait held up every other operation on the host: on
+	// 2026-12-11 a cold create on ber1 b11 held it 45 s after a warm claim
+	// there had finished, and the claim's residency hold, and so its
+	// create_sandbox, waited the full 45 s. The record is published and
+	// marked reserving, so Reconcile and Delete leave it alone meanwhile.
+	if err := m.reserve(ctx, r); err != nil {
 		// No runtime side effect has happened yet. A failed reservation can be
 		// released without touching a VM, so queued CI is never blocked by it.
 		if releaseErr := m.Capacity.Release(ctx, r); releaseErr != nil {
@@ -785,6 +817,11 @@ func (m *Manager) DiskSnapshots() []protocol.DiskSnapshotInfo {
 		slog.Warn("macOS disk snapshots unreadable", "error", err)
 		return nil
 	}
+	for i := range snapshots {
+		if shapes := m.warmSnapshotShapes(snapshots[i].ID); len(shapes) > 0 {
+			snapshots[i].Warm = shapes
+		}
+	}
 	return snapshots
 }
 
@@ -822,6 +859,9 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	r := m.records[id]
 	if r == nil {
 		return nil
+	}
+	if m.reserving[id] {
+		return errors.New("sandbox create is waiting for capacity; delete it again once it ends")
 	}
 	m.interruptArchive(id)
 	if err := m.begin(r, "delete"); err != nil {
@@ -882,6 +922,13 @@ var holdIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,255}$`)
 // A hold on a running VM takes no capacity it does not already hold, so it
 // needs no grant; only resuming a paused one does.
 func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) error {
+	return m.HoldIssued(ctx, id, work, ttl, 0)
+}
+
+// HoldIssued is Hold ordered by issuedAtMs, the server's time when it
+// decided on the hold: a hold older than the newest one the sandbox took is
+// dropped. Zero is unordered and always applies.
+func (m *Manager) HoldIssued(ctx context.Context, id, work string, ttl time.Duration, issuedAtMs int64) error {
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	r, err := m.get(id)
@@ -891,6 +938,9 @@ func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) 
 	if !holdIDPattern.MatchString(work) {
 		return errors.New("invalid hold identity")
 	}
+	if staleHold(r, issuedAtMs) {
+		return nil
+	}
 	if r.State == "paused" && r.Operation == "" {
 		if err = m.resume(ctx, r); err != nil {
 			return err
@@ -899,13 +949,24 @@ func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) 
 	if r.State != "running" || r.Operation != "" {
 		return errors.New("sandbox is not running")
 	}
+	setHold(r, work, ttl, issuedAtMs)
+	return m.persist(r)
+}
+
+func staleHold(r *Record, issuedAtMs int64) bool {
+	return issuedAtMs > 0 && issuedAtMs < r.HoldIssuedMs
+}
+
+func setHold(r *Record, work string, ttl time.Duration, issuedAtMs int64) {
 	until := time.Time{}
 	if ttl > 0 {
 		until = time.Now().UTC().Add(ttl)
 	}
 	r.HoldID = work
 	r.HoldUntil = until
-	return m.persist(r)
+	if issuedAtMs > r.HoldIssuedMs {
+		r.HoldIssuedMs = issuedAtMs
+	}
 }
 
 // Release ends a hold. Another ID, or none, is left alone, so a late release
@@ -991,6 +1052,10 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			continue
 		}
 		if r.State == "error" && !r.Resident && r.Operation == "" {
+			continue
+		}
+		// Its create is still running, waiting for capacity outside the gate.
+		if m.reserving[r.SandboxID] {
 			continue
 		}
 		// A create or claim still journaled here failed, and the server saw it
@@ -1080,8 +1145,14 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	}
 	return errors.Join(errs...)
 }
+
+// Exec runs a command in the guest. With a WorkID it first holds the
+// sandbox for that work, with no expiry, as Hold does (Hello.ExecHolds).
 func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protocol.Stream)) (protocol.ExecResult, error) {
-	r, done, err := m.startGuestWork(ctx, a.SandboxID)
+	if a.WorkID != "" && !holdIDPattern.MatchString(a.WorkID) {
+		return protocol.ExecResult{}, errors.New("invalid hold identity")
+	}
+	r, done, err := m.startGuestWorkHolding(ctx, a.SandboxID, a.WorkID, a.IssuedAtMs)
 	if err != nil {
 		return protocol.ExecResult{}, err
 	}
@@ -1093,6 +1164,12 @@ func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protoc
 // eviction waits for the work and the idle clock starts when it ends. It
 // returns a copy of the record for the runtime.
 func (m *Manager) startGuestWork(ctx context.Context, id string) (*Record, func(), error) {
+	return m.startGuestWorkHolding(ctx, id, "", 0)
+}
+
+// startGuestWorkHolding is startGuestWork that also holds the sandbox for
+// work, when set, under the same gate.
+func (m *Manager) startGuestWorkHolding(ctx context.Context, id, work string, issuedAtMs int64) (*Record, func(), error) {
 	m.Gate.Lock()
 	r, err := m.get(id)
 	// Only a resume takes capacity, and resume asks for the grant. A running VM
@@ -1103,6 +1180,10 @@ func (m *Manager) startGuestWork(ctx context.Context, id string) (*Record, func(
 	}
 	if err == nil && (r.State != "running" || r.Operation != "") {
 		err = errors.New("sandbox is not running")
+	}
+	if err == nil && work != "" && !staleHold(r, issuedAtMs) {
+		setHold(r, work, 0, issuedAtMs)
+		err = m.persist(r)
 	}
 	if err != nil {
 		m.Gate.Unlock()

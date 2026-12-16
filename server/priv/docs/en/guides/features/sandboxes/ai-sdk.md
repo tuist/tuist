@@ -7,11 +7,6 @@
 ---
 # Vercel AI SDK {#ai-sdk}
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> Tuist Sandboxes, both Linux and macOS, are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account.
-
 The [AI SDK](https://ai-sdk.dev) lets tools and agents run their commands and edit their files in a [sandbox](https://ai-sdk.dev/docs/reference/ai-sdk-core/sandbox) of your choice. The `@tuist/ai-sdk-sandbox` package makes that sandbox a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link>, on Linux or on a Mac with Xcode, so an agent you build with the AI SDK can build and test Apple-platform code.
 
 ## Install {#install}

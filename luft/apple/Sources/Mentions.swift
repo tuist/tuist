@@ -6,7 +6,10 @@ import LuftCore
 struct OutgoingMessage {
     let args: [String: Any]
     private let message: Data
-    var failed = false
+    var failed = false { didSet { if failed { failures += 1 } } }
+    /// Counts failed attempts, so the error haptic plays for each, even a retry
+    /// that fails in the same update that started it.
+    private(set) var failures = 0
 
     init(_ args: [String: Any]) throws {
         let input = try JSONSerialization.data(withJSONObject: ["submission": args])
@@ -31,7 +34,7 @@ struct OutgoingMessageStatus: View {
 
     var body: some View {
         if failed {
-            Button("Retry sending message", action: retry)
+            Button("Retry Sending", action: retry)
         } else {
             Text("Sending…").font(.caption).foregroundStyle(Noora.labelSecondary)
         }

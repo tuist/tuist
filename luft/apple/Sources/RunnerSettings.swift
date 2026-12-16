@@ -140,44 +140,62 @@
         }
     }
 
+    /// Luft ▸ Settings…: toolbar panes, as in other Mac apps. Personal settings
+    /// (Accounts) stay apart from those shared with an organization (Organizations).
     struct SettingsView: View {
         let client: AppClient
         let updater: PreviewUpdater
-        @AppStorage("settings-pane") private var pane = "app"
+        @AppStorage("settings-pane") private var pane = "general"
         @State private var addingAccount = false
 
+        private static let panes = ["general", "runner", "accounts", "organizations"]
+
         var body: some View {
+            // Each pane has its content's size; the window resizes to it.
             TabView(selection: $pane) {
-                RunnerSettingsView(client: client, updater: updater)
-                    .tabItem { Label("App", systemImage: "gearshape") }
-                    .tag("app")
+                Form { AppPreferencesSections(client: client, updater: updater) }
+                    .formStyle(.grouped)
+                    .frame(width: 520)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .tabItem { Label("General", systemImage: "gearshape") }
+                    .tag("general")
+                RunnerSettingsView(client: client)
+                    .frame(width: 620)
+                    .frame(minHeight: 420, idealHeight: 640, maxHeight: .infinity)
+                    .tabItem { Label("Runner", systemImage: "desktopcomputer") }
+                    .tag("runner")
                 AccountsSettingsView(client: client, addingAccount: $addingAccount)
-                    .tabItem { Label("Account", systemImage: "person.crop.circle") }
-                    .tag("account")
+                    .frame(width: 720, height: 500)
+                    .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
+                    .tag("accounts")
                 OrganizationsSettingsView(client: client)
+                    .frame(width: 720, height: 500)
                     .tabItem { Label("Organizations", systemImage: "building.2") }
                     .tag("organizations")
             }
-            .frame(minWidth: 800, minHeight: 440)
-            .navigationTitle(pane == "account" ? Text("Account") : pane == "organizations" ? Text("Organizations") : Text("App"))
+            .navigationTitle(title)
             .tint(Color(nsColor: .controlAccentColor))
-            .preferredColorScheme(Themes.shared.selected.appearance)
             .onAppear {
-                if !["app", "account", "organizations"].contains(pane) {
-                    pane = "app"
+                // Earlier builds saved "app" and "account".
+                switch pane {
+                case "app": pane = "general"
+                case "account": pane = "accounts"
+                default:
+                    if !Self.panes.contains(pane) {
+                        pane = "general"
+                    }
                 }
             }
             .sheet(isPresented: $addingAccount) {
-                NavigationStack {
-                    LogInView(client: client)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Cancel") { addingAccount = false }
-                            }
+                // A Mac sheet keeps Cancel at its bottom, without a navigation bar.
+                LogInView(client: client)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { addingAccount = false }
                         }
-                }
-                .frame(minWidth: 480, minHeight: 640)
-                .onDisappear { Task { await client.cancelSignIn() } }
+                    }
+                    .frame(width: 480, height: 640)
+                    .onDisappear { Task { await client.cancelSignIn() } }
             }
             .task { await client.start() }
             .task(id: client.view.profiles.map(\.id)) {
@@ -187,13 +205,56 @@
             }
         }
 
+        private var title: Text {
+            switch pane {
+            case "runner": Text("Runner")
+            case "accounts": Text("Accounts")
+            case "organizations": Text("Organizations")
+            default: Text("General")
+            }
+        }
+    }
+
+    /// A list or table with the + and − buttons a Mac attaches to its bottom edge.
+    struct EditableListBox<Content: View>: View {
+        let addLabel: LocalizedStringKey
+        let add: () -> Void
+        let removeLabel: LocalizedStringKey
+        let canRemove: Bool
+        let remove: () -> Void
+        @ViewBuilder let content: Content
+
+        var body: some View {
+            VStack(spacing: 0) {
+                content
+                Divider()
+                HStack(spacing: 0) {
+                    Button(action: add) {
+                        Image(systemName: "plus").frame(width: 24, height: 22).contentShape(Rectangle())
+                    }
+                    .help(Text(addLabel))
+                    .accessibilityLabel(Text(addLabel))
+                    Divider().frame(height: 14)
+                    Button(action: remove) {
+                        Image(systemName: "minus").frame(width: 24, height: 22).contentShape(Rectangle())
+                    }
+                    .disabled(!canRemove)
+                    .help(Text(removeLabel))
+                    .accessibilityLabel(Text(removeLabel))
+                    Spacer()
+                }
+                .buttonStyle(.borderless)
+            }
+            .background(Color(nsColor: .controlBackgroundColor))
+            .overlay(Rectangle().strokeBorder(Color(nsColor: .separatorColor)))
+        }
     }
 
     struct AccountsSettingsView: View {
         let client: AppClient
         @Binding var addingAccount: Bool
         @State private var selectedID: String?
-        @State private var removingAccount = false
+        @State private var signingOut = false
 
         private var selected: AppProfile? {
             client.view.profiles.first { $0.id == selectedID } ?? client.view.active ?? client.view.profiles.first
@@ -201,8 +262,11 @@
 
         var body: some View {
             if let selected {
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 20) {
+                    EditableListBox(
+                        addLabel: "Add Account…", add: { addingAccount = true },
+                        removeLabel: "Sign Out…", canRemove: true, remove: { signingOut = true }
+                    ) {
                         List(selection: Binding<String?>(get: { selected.id }, set: { selectedID = $0 })) {
                             ForEach(client.view.profiles) { profile in
                                 HStack(spacing: 8) {
@@ -211,7 +275,7 @@
                                         .foregroundStyle(.secondary)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(verbatim: profile.handle ?? profile.email ?? profile.server)
-                                        Text(profile.email ?? profile.server)
+                                        Text(verbatim: profile.email ?? profile.server)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -220,36 +284,25 @@
                                 .tag(profile.id)
                             }
                         }
-                        .listStyle(.inset)
+                        .listStyle(.plain)
                         .scrollContentBackground(.hidden)
                         .accessibilityLabel("Accounts")
                         .accessibilityIdentifier("settings-accounts")
-                        ControlGroup {
-                            Button { addingAccount = true } label: { Image(systemName: "plus") }
-                                .help("Add Account…")
-                                .accessibilityLabel("Add Account…")
-                            Button { removingAccount = true } label: { Image(systemName: "minus") }
-                                .help("Remove Account…")
-                                .accessibilityLabel("Remove Account…")
-                        }
-                        .glassButtonStyle()
-                        .fixedSize()
                     }
                     .frame(width: 210)
-                    .padding(.top, 10)
                     AccountSettingsDetail(client: client, account: selected)
                         .environment(\.settingsProfileID, selected.id)
                         .id(selected.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(24)
-                .alert("Remove Account?", isPresented: $removingAccount) {
+                .padding(20)
+                .alert("Sign Out of \(selected.displayName)?", isPresented: $signingOut) {
                     Button("Cancel", role: .cancel) {}
-                    Button("Sign Out", role: .destructive) {
+                    Button("Sign Out") {
                         Task { await PushNotifications.shared.signOut(profileID: selected.id) }
                     }
                 } message: {
-                    Text("This signs the account out of this Mac. It doesn't delete the account.")
+                    Text("You can sign in again anytime.")
                 }
             } else {
                 ContentUnavailableView {
@@ -263,181 +316,171 @@
         }
     }
 
+    private extension AppProfile {
+        /// "@handle", or the email or server of a profile without one.
+        var displayName: String {
+            handle.map { "@\($0)" } ?? email ?? server
+        }
+    }
+
+    /// One account's settings in Mail's Accounts layout: a boxed tab view.
     private struct AccountSettingsDetail: View {
         let client: AppClient
         let account: AppProfile
-        @State private var pane = 0
         @State private var sheet: SettingsSheet?
         @State private var confirmingDelete = false
 
         var body: some View {
-            SettingsPanelTabs(selection: $pane, tabs: [
-                (String(localized: "Account Information"), AnyView(information)),
-                (String(localized: "AI Subscriptions"), AnyView(connections(subscriptions: true))),
-                (String(localized: "MCP Servers"), AnyView(connections(subscriptions: false))),
-            ])
+            // One grouped form with a section per area, as in System Settings, instead of
+            // nested tabs: a Settings pane's own TabView already provides the top level.
+            Form {
+                information
+                if account.rejected {
+                    Section {
+                        Text("Your session has expired. Sign in again to manage AI subscriptions and MCP servers.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    AISubscriptionsSection(client: client, sheet: $sheet)
+                    MCPServersSection(client: client, accountHandle: nil, sheet: $sheet)
+                }
+                Section {
+                    LabeledContent("Threads") {
+                        ActivityDetailsSetting(profileID: account.id).id(account.id)
+                    }
+                }
+                // Last, after the settings, like account deletion in System Settings.
+                Section {
+                    HStack {
+                        Spacer()
+                        Button("Delete Account…", role: .destructive) { confirmingDelete = true }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .environment(\.settingsProfileID, account.id)
             .sheet(item: $sheet) { $0.content }
-            .alert("Delete Account", isPresented: $confirmingDelete) {
+            .alert("Delete \(account.displayName)?", isPresented: $confirmingDelete) {
                 Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) {
+                Button("Delete Account", role: .destructive) {
                     Task {
                         do { _ = try await client.call("delete_account", profileID: account.id) }
                         catch { client.error = error.localizedDescription }
                     }
                 }
             } message: {
-                Text("Are you sure you want to delete your account? This action cannot be undone.")
+                Text(
+                    "Tuist deletes the account with its projects and settings right away, and Luft signs it out of this Mac. This can’t be undone."
+                )
             }
         }
 
-        private var information: some View {
-            VStack(alignment: .leading, spacing: 16) {
-                Form {
-                    LabeledContent("Account", value: account.handle ?? account.email ?? "")
-                    LabeledContent("Email", value: account.email ?? "")
-                    LabeledContent("Server", value: account.server)
-                    ActivityDetailsSetting(profileID: account.id).id(account.id)
-                    LabeledContent("Status") {
-                        Text(account.rejected ? "Sign In Again" : "Signed In")
-                            .foregroundStyle(account.rejected ? .orange : .secondary)
+        @ViewBuilder private var information: some View {
+            Section("Account Information") {
+                LabeledContent("Account", value: account.displayName)
+                LabeledContent("Email", value: account.email ?? "")
+                LabeledContent("Server", value: account.server)
+                LabeledContent("Status") {
+                    if account.rejected {
+                        Label {
+                            Text("Session Expired")
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    } else {
+                        Text("Signed In")
                     }
                 }
-                .formStyle(.columns)
-                .textSelection(.enabled)
                 if account.rejected {
                     Button("Sign In Again") {
                         Task { await client.signIn(server: account.server, provider: "tuist") }
                     }
                     .disabled(client.signingIn)
                 }
-                Divider()
-                HStack(spacing: 16) {
-                    Link("Terms of Service", destination: URL(string: "https://tuist.dev/terms")!)
-                    Link("Privacy Policy", destination: URL(string: "https://tuist.dev/privacy")!)
-                    Link("Get help", destination: URL(string: "mailto:contact@tuist.dev")!)
-                }
-                .buttonStyle(.link)
-                .font(.callout)
-                Spacer(minLength: 0)
-                Button("Delete Account…", role: .destructive) { confirmingDelete = true }
-                    .buttonStyle(.bordered)
-                    .tint(.red)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-
-        @ViewBuilder private func connections(subscriptions: Bool) -> some View {
-            if account.rejected {
-                ContentUnavailableView(
-                    "Sign In Again", systemImage: "person.crop.circle.badge.exclamationmark",
-                    description: Text("Your session has expired. Sign in again to keep using this profile.")
-                )
-            } else {
-                Group {
-                    if subscriptions {
-                        AISubscriptionsSection(client: client, sheet: $sheet)
-                    } else {
-                        MCPServersSection(client: client, accountHandle: nil, sheet: $sheet)
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
+            .textSelection(.enabled)
         }
     }
 
+    /// Organization settings, grouped under the account each organization belongs to.
     struct OrganizationsSettingsView: View {
         let client: AppClient
-        @State private var organization = ""
+        @State private var selectedID: String?
         @State private var sheet: SettingsSheet?
-        @State private var pane = 0
 
-        private var organizations: [AppAccount] {
-            client.view.accounts.filter { $0.profile_id == client.view.active?.id && !$0.personal && !$0.rejected }
+        private var groups: [(profile: AppProfile, organizations: [AppAccount])] {
+            client.view.profiles.compactMap { profile in
+                let organizations = client.view.accounts.filter { $0.profile_id == profile.id && !$0.personal }
+                return organizations.isEmpty ? nil : (profile, organizations)
+            }
         }
 
-        private var handle: String? {
-            organizations.first(where: { $0.name == organization })?.name ?? organizations.first?.name
+        private var selected: AppAccount? {
+            let available = groups.flatMap(\.organizations).filter { !$0.rejected }
+            return available.first { $0.id == selectedID }
+                ?? available.first { $0.profile_id == client.view.active?.id }
+                ?? available.first
         }
 
         var body: some View {
-            VStack(spacing: 0) {
-                if let handle {
-                    HStack(alignment: .top, spacing: 16) {
-                        List(selection: Binding<String?>(get: { handle }, set: {
-                            if let name = $0 {
-                                organization = name
-                            }
-                        })) {
-                            ForEach(organizations) { account in
-                                Label(account.name, systemImage: "building.2")
-                                    .tag(account.name)
+            if let selected {
+                HStack(alignment: .top, spacing: 20) {
+                    List(selection: Binding<String?>(get: { selected.id }, set: {
+                        if let id = $0 {
+                            selectedID = id
+                        }
+                    })) {
+                        ForEach(groups, id: \.profile.id) { group in
+                            Section {
+                                ForEach(group.organizations) { organization in
+                                    Label(organization.name, systemImage: "building.2")
+                                        .tag(organization.id)
+                                        .selectionDisabled(organization.rejected)
+                                        .foregroundStyle(organization.rejected ? .secondary : .primary)
+                                }
+                            } header: {
+                                Text(verbatim: group.profile.displayName)
                             }
                         }
-                        .listStyle(.inset)
-                        .scrollContentBackground(.hidden)
-                        .accessibilityLabel("Organizations")
-                        .accessibilityIdentifier("settings-organizations")
-                        .frame(width: 210)
-                        .padding(.top, 10)
-                        SettingsPanelTabs(selection: $pane, tabs: [
-                            (String(localized: "Saved Prompts"), AnyView(
-                                SavedPromptsView(client: client, accountHandle: handle, embedded: true)
-                            )),
-                            (String(localized: "MCP Servers"), AnyView(
-                                MCPServersSection(client: client, accountHandle: handle, sheet: $sheet)
-                                    .padding(20)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            )),
-                        ])
-                        .id("\(client.view.active?.id ?? "")/\(handle)")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .padding(24)
-                } else {
-                    ContentUnavailableView(
-                        "No Organizations", systemImage: "building.2",
-                        description: Text(
-                            "Organizations you belong to appear here. Choose an account to manage its organizations."
-                        )
-                    )
+                    .listStyle(.bordered(alternatesRowBackgrounds: false))
+                    .accessibilityLabel("Organizations")
+                    .accessibilityIdentifier("settings-organizations")
+                    .frame(width: 210)
+                    // Sections, not nested tabs, as in the Accounts pane.
+                    Form {
+                        Section("Saved Prompts") {
+                            SavedPromptsView(client: client, accountHandle: selected.name, embedded: true)
+                                .frame(height: 220)
+                        }
+                        MCPServersSection(client: client, accountHandle: selected.name, sheet: $sheet)
+                    }
+                    .formStyle(.grouped)
+                    .scrollContentBackground(.hidden)
+                    .environment(\.settingsProfileID, selected.profile_id)
+                    .id(selected.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .padding(20)
+                .sheet(item: $sheet) { $0.content }
+            } else {
+                ContentUnavailableView(
+                    "No Organizations", systemImage: "building.2",
+                    description: Text("Organizations from your signed-in accounts appear here.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .sheet(item: $sheet) { $0.content }
-            .onChange(of: client.view.active?.id) { _, _ in organization = "" }
-        }
-    }
-
-    /// A contained selector like Mail's, with current system glass on navigation only.
-    private struct SettingsPanelTabs: View {
-        @Binding var selection: Int
-        let tabs: [(title: String, content: AnyView)]
-
-        var body: some View {
-            VStack(spacing: 12) {
-                Picker(selection: $selection) {
-                    ForEach(tabs.indices, id: \.self) { index in
-                        Text(verbatim: tabs[index].title).tag(index)
-                    }
-                } label: { EmptyView() }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                    .padding(.top, 10)
-                tabs[selection].content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .glassButtonStyle()
         }
     }
 
     struct RunnerSettingsView: View {
         let client: AppClient
-        let updater: PreviewUpdater
         @State private var runner = RunnerController()
         @State private var connecting = false
+        @State private var confirmingDisconnect = false
         @State private var name = ""
+        @FocusState private var nameFocused: Bool
 
         var body: some View {
             ScrollViewReader { proxy in
@@ -456,7 +499,6 @@
 
         private var form: some View {
             Form {
-                AppPreferencesSections(client: client, updater: updater)
                 Section {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "desktopcomputer")
@@ -515,7 +557,7 @@
             .formStyle(.grouped)
             .disabled(runner.busy)
             .alert(
-                "Something went wrong",
+                "Something Went Wrong",
                 isPresented: Binding(get: { runner.error != nil }, set: {
                     if !$0 {
                         runner.error = nil
@@ -571,7 +613,14 @@
                             .labelsHidden()
                             .multilineTextAlignment(.trailing)
                             .textFieldStyle(.plain)
-                            .onSubmit { Task { await runner.set("name", name) } }
+                            .focused($nameFocused)
+                            .onSubmit { saveName(report) }
+                            // Like other Mac settings fields, leaving it saves it too.
+                            .onChange(of: nameFocused) { _, focused in
+                                if !focused {
+                                    saveName(report)
+                                }
+                            }
                     }
                 }
             }
@@ -601,8 +650,21 @@
                             Text("It was removed, or its account lost access to threads.")
                         }
                     }
-                    LabeledContent("Account") {
-                        Button("Disconnect", role: .destructive) { Task { await disconnect(link) } }
+                    LabeledContent {
+                        Button("Disconnect…") { confirmingDisconnect = true }
+                            .confirmationDialog(
+                                "Disconnect This Mac?",
+                                isPresented: $confirmingDisconnect,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Disconnect", role: .destructive) { Task { await disconnect(link) } }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Threads stop running on this Mac until you connect it again.")
+                            }
+                    } label: {
+                        Text("Disconnect This Mac")
+                        Text("Tuist removes this runner. Its folders and settings stay on this Mac.")
                     }
                 } else if let profile = client.view.active {
                     LabeledContent {
@@ -618,6 +680,11 @@
                     }
                 }
             }
+        }
+
+        private func saveName(_ report: RunnerReport) {
+            guard name != report.config.name else { return }
+            Task { await runner.set("name", name) }
         }
 
         private func connect(_ report: RunnerReport) async {
@@ -659,7 +726,7 @@
         private func connectionText(_ report: RunnerReport) -> String {
             switch report.status?.connection {
             case "connected": String(localized: "Connected")
-            case "unauthorized": String(localized: "Not accepted")
+            case "unauthorized": String(localized: "Not Accepted")
             case "offline": String(localized: "Offline")
             default: report.running ? String(localized: "Connecting…") : String(localized: "Stopped")
             }
@@ -677,7 +744,7 @@
             guard report.running, let status = report.status else {
                 return report.loaded ? String(localized: "Starting…") : String(localized: "Stopped")
             }
-            return status.activity == "busy" ? String(localized: "Running · busy") : String(localized: "Running · idle")
+            return status.activity == "busy" ? String(localized: "Running · Busy") : String(localized: "Running · Idle")
         }
 
         private func statusColor(_ report: RunnerReport) -> Color {
@@ -747,6 +814,8 @@
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
+                        .help("Actions")
+                        .accessibilityLabel(Text("Actions for \(displayName(folder))"))
                     } label: {
                         Label {
                             Text(verbatim: displayName(folder))
@@ -803,7 +872,8 @@
                         Image(systemName: "plus")
                     }
                     .buttonStyle(.borderless)
-                    .help("Add Folder")
+                    .help("Add Folder…")
+                    .accessibilityLabel("Add Folder…")
                 }
             }
         }
@@ -867,7 +937,12 @@
                 HStack {
                     switch granted {
                     case true?: Text("Allowed").foregroundStyle(.secondary)
-                    case false?: Text("Not Allowed").foregroundStyle(.orange)
+                    case false?:
+                        Label {
+                            Text("Not Allowed").foregroundStyle(.secondary)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
                     case nil: Text("Unknown").foregroundStyle(.secondary)
                     }
                     if granted == false {

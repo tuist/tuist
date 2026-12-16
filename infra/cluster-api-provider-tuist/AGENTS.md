@@ -78,7 +78,12 @@ macOS host's token lives `--node-credential-ttl` (7 days). A host whose Node
 has been NotReady or Unknown with no heartbeat for half that gets a fresh
 kubeconfig through the drift push, at most once per half lifetime
 (`controllers/macos/credential_repush.go`), so one cut off longer than its
-token rejoins once it is reachable again. The chart's admission
+token rejoins once it is reachable again. A host config push, which restarts
+tart-kubelet, waits while the host's Ready Node carries
+`tuist.dev/staging-pull=true` (a runner image or base pull ahead of a
+release), for at most 90 minutes per host (`controllers/macos/staging_hold.go`):
+on release 0.86.5 a deploy's restarts cancelled every rack host's pull of a
+new base, and the release staged an hour late. The chart's admission
 policy holds a host to its own Node's labels, taints and Pods; the real-API
 test is `controllers/macos/node_scope_envtest_test.go` (needs helm and
 `KUBEBUILDER_ASSETS`, skips without). The sections below detail the
@@ -562,8 +567,21 @@ then does the lender take the runtime back: it removes the borrower's key and
 moves the marker home, deletes the tailnet devices the host ran as in both
 envs (each takeover logs it in as a new device, and the old one would keep
 the name its next login wants, leaving it `<name>-1`, which no egress Service
-addresses), marks the Machine not bootstrapped, deletes the lease, and
-bootstrap pushes its own runtime as a takeover. The devices go through the
+addresses), marks the Machine not bootstrapped and deletes the lease. It then
+holds the host (`AwaitingErase`, `EraseRequired`) until a reinstall
+(`tuist.dev/os-reinstall`) started after the return has trusted the erased
+host's new key, and only then does bootstrap push its own runtime as a
+takeover (`eraseReturnedHost`). The borrower's key logs in as the SSH user,
+who has passwordless sudo, and the return removes only the lease block from
+`authorized_keys` while bootstrap rewrites only its own files, so anything the
+borrower planted (another key, a launchd job, sshd or sudoers changes) would
+otherwise run next to this env's node identity and jobs. The reinstall keeps
+no tailnet state of a returned host. `tuist.dev/reclaim-without-erase=<why>`
+on the RackHost skips the erase, logged with its reason, for a host whose
+erase cannot run. A host taken back with `tuist.dev/reclaim-runtime` and no
+lend on record is erased the same way. Lending and returning each log one line
+(`rack host lent`, `rack host returned`) with the host, serial, borrower and
+lease key fingerprint. The devices go through the
 rack's tailnet API (`--rack-linux-tailscale-secret-name`); one it cannot
 delete is named in a `TailnetCleanupFailed` event for a person and never holds
 the return. A borrower
@@ -731,8 +749,9 @@ mode behind it:
   `rackFleet.imageCache` renders `--rackhost-image-mirrors`, which the manager
   validates at startup, and `routeHosts` renders `--rackhost-image-mirror-hosts`.
   `rackFleetConfig` overlays the mirrors as `ImageMirrors` on the hosts named
-  there (`*` for all): one `--image-mirror` per cache in tart-kubelet's launchd
-  plist. tart-kubelet refuses to start on a malformed one, which is why the
+  there (`*` for all), after their site's `--rackhost-site-image-mirror`
+  caches (`SiteImageMirrors`, a cache only that site's hosts reach): one
+  `--image-mirror` per cache in tart-kubelet's launchd plist. tart-kubelet refuses to start on a malformed one, which is why the
   operator checks first. It is in the plist, so in the hash, and routing a
   host drifts that host only. See "The rack's VM image cache" in
   `infra/rack-nodes/AGENTS.md`.
@@ -1920,6 +1939,12 @@ converge writes:
   nexthop on a dead link has to be skipped, which the pod cannot set itself;
   and `accept_ra = 0` for `all` and `default`, so `wan0`, created at runtime,
   never takes router advertisements from upstream. IPv6 forwarding stays off.
+  At the sites `--rack-edge-netdev-budget-site` lists (chart
+  `rackLinuxFleet.edgeNetdevBudgetSites`) it also doubles the softirq budget
+  (`net.core.netdev_budget` 600, `netdev_budget_usecs` 4000), so a busy
+  uplink's receive rings drain before the NIC drops packets. Adding a site
+  changes its edges' configuration hash, which restarts networkd, resolved,
+  containerd and the kubelet there: add one while its runners are cordoned.
 
 Another role gets these files removed, so a role change cleans up; the
 sysctls' values stay in the kernel until the host reboots.
@@ -2081,6 +2106,59 @@ that way now: AMT activated, a link on the management port, and the last read
 through an edge (`status.amt.lastPowerRead`, hourly while the host is on the
 tailnet, a minute after a read that failed) answered. AMT reports no address while it sees no link, so the
 operator falls back to the static one it gave it (`status.amt.assignedAddress`).
+A host with no activated AMT that names its BMC (`spec.bmc`: its address and
+MAC, which the chart takes from `rack-sites/<site>.yaml`, the address recorded
+on the node's management link in the site definition, which the edges reserve
+and route, or from the host's own `bmc` in the values), as the ASUS RS501A's
+at larch, is driven through the BMC instead (`racklinuxhost_bmc_power.go`),
+over Redfish through an edge on the management segment:
+- Its power state is read the same way and on the same intervals, into
+  `status.bmc`, and `PowerReachable` follows that read (`BMCUnreachable` when
+  it failed, `BMCLoginRefused` when the BMC took no password the operator
+  knows, which is tried again only after an hour so the account is not
+  locked).
+- Each successful power read also compares the BIOS settings as of the last
+  POST with `redfish.Baseline`, in the same session, into `status.bmc.bios`
+  (`drift`, or `error` when they could not be read), with every setting
+  named from the BIOS's attribute registry (`settings`; unnamed, with
+  `settingsError`, when the registry cannot be read). It only reads; applying
+  the baseline stays with `cmd/rack-bmc apply`. The same read records the
+  boot override in effect and the one pending in the BMC's settings object
+  (`Systems/Self/SD`), the boot order and every boot option with its UEFI
+  device path into `status.bmc.boot`, so a one-time network boot the firmware
+  skipped shows whether it had an enabled entry for the boot NIC's MAC.
+- It logs in as `admin` with a password derived from the rack power cards'
+  root key (`rackcard.BMCPassword`, 20 characters, the most the BMC takes, for
+  the BMC's MAC). A BMC that refuses it is adopted with the password a person
+  left in the Secret `<host UUID>-bmc` as `adopt-password`, else primeLine's
+  or ASUS's factory one: `admin` moves onto the derived password, and
+  `Administrator` too while it still has ASUS's factory one. The Secret keeps
+  only the pin of the certificate the BMC first presents (`tls-sha256`).
+  `cmd/rack-card-password` does not derive BMC passwords yet.
+- No password leaves the operator until the edge's neighbour table shows
+  `spec.bmc.mac` at `spec.bmc.address` on the device the edge routes that
+  address over (`bmcNeighborIs`, after a credential-free TCP handshake
+  resolves it); an edge that does not is skipped like one that routes it
+  through a gateway, and a BMC with no `mac` is not driven. The passwords are
+  derived for the MAC alone and a new BMC is pinned at its first login, so
+  without this check a `spec.bmc` patched by the elevated
+  `tuist-fleet-unwedge` tier, which reads no Secrets, could pair one BMC's MAC
+  with a listener's address (a tailnet peer, an edge's own address, another
+  device on mgmt0) and collect that BMC's admin passwords. An attacker on the
+  management segment's L2 can still spoof ARP; the segment is trusted.
+- A reinstall power-cycles the host through the BMC instead of running the
+  installer-once script on it: a graceful shutdown (forced off after three
+  minutes), a one-time boot of the firmware's enabled UEFI PXE IPv4 entry for
+  the boot MAC (`UefiBootNext` with `BootNext`), which the BMC takes only with
+  the host off, and power on, recorded with its edge and any error in
+  `status.bmc.lastPowerAction` (action `pxe`). Without such an entry, or with a BMC whose
+  allowed override targets lack `UefiBootNext`, it leaves the host running
+  (`ReinstallNotStarted`). larch-store-a's firmware ignored a one-time boot
+  set from the running system twice, and a generic one-time `Pxe` boot, which
+  starts the first network entry, an onboard port off the machines network,
+  never reached the boot server (12 Dec 2026).
+`spec.online` and `tuist.dev/reboot` still need AMT. Without either,
+`PowerReachable` is `AMTNotActivated`.
 Nothing powers on an edge while no edge is up: the edges need the firmware's
 Restore On AC Power Loss (see `infra/rack-nodes/AGENTS.md`). The annotation
 takes `cycle` (hard power cycle), `reset`, or `pxe` (a power cycle into the
@@ -2150,6 +2228,13 @@ configuration (`rack_linux_converge.go`):
 - holds that address on the `tuist-cluster` dummy (networkd);
 - maps `<address>:4240` to it (`tuist_cluster_health`) for Cilium's health
   responder, which binds the node IP;
+- SNATs its 8472/udp from `<address>` to it (`tuist_cluster_health`
+  postrouting), so the VXLAN Cilium hands to `cilium_wg0` carries the
+  InternalIP a WireGuard peer accepts. The site's edges then forward packets
+  from their own WAN address on `machines0` (`accept_local`, loose rp_filter,
+  `/etc/sysctl.d/99-tuist-cluster-tunnel.conf`, only on edges with
+  cluster-network hosts); the masquerade matches only the machines prefix, so
+  it leaves them alone;
 - sets the Cilium nodes' `lxc*` rp_filter sysctl.
 
 The operator removes the Cilium exclusion from an existing Node itself, since a
@@ -2470,7 +2555,11 @@ check `tailscale status` on it, then its pair. The annotation moves and reverts
 a node without a deploy, as on the Macs, and wins over the fleet value:
 `kubectl -n <ns> annotate --overwrite rlm <name> tuist.dev/tailscale-version=<release>`.
 The node agent applies it within its 30-second poll; apt installs the release
-in either direction.
+in either direction. The operator honours a pin only when it is the fleet
+release or is listed in `rackLinuxFleet.tailscale.allowedVersions`; any other
+pin is ignored with a `TailscaleVersionNotAllowed` event, because the write tier
+can set the annotation and an open pin would reach any published release. Add a
+release to that list (a deploy) before pinning it.
 
 Production's nodes ran these releases before any was pinned (read from the
 admin console on 2026-12-04). They are the revert targets for the first move:

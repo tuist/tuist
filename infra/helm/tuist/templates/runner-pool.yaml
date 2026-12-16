@@ -265,19 +265,13 @@ shape fails the render, since a job would get less than its profile names.
 {{- $placements = append $placements (dict "fleet" (include "tuist.rackFleetName" .) "site" .Values.rackFleet.site "overrides" ($rackRunners.xcodeOverrides | default dict) "autoscaling" $rackRunners.autoscaling "rollout" $rackRunners.rollout "shapes" $rackShapes "guestShapes" ($rackRunners.guestShapes | default dict) "stacked" ($rackRunners.stackedImages | default false)) }}
 {{- end }}
 {{- /*
-The catalog pools of the Xcodes macOS sandboxes serve, and the pools of the
-bundles they serve (`sandboxes.macos.bundles`), rank first in the golden
-budget (`tuist.dev/macos-sandbox-template`), so every rack host keeps the
-images the sandbox templates are cloned from.
+The pools of the images macOS sandbox templates are cloned from
+(`tuist.macosSandboxImageKeys`) rank first in the golden budget
+(`tuist.dev/macos-sandbox-template`), so every rack host keeps them.
 */}}
 {{- $sandboxXcodeVersions := list }}
 {{- if .Values.sandboxes.macos.enabled }}
-{{- range (include "tuist.macosSandboxXcodeVersions" . | fromJsonArray) }}
-{{- $sandboxXcodeVersions = append $sandboxXcodeVersions (include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" .)) }}
-{{- end }}
-{{- range (include "tuist.macosSandboxBundles" . | fromJsonArray) }}
-{{- $sandboxXcodeVersions = append $sandboxXcodeVersions .name }}
-{{- end }}
+{{- $sandboxXcodeVersions = include "tuist.macosSandboxImageKeys" . | fromJsonArray }}
 {{- end }}
 {{- /*
 Xcode bundles (`tuist.macosBundles`) render next to the catalog images, one
@@ -305,7 +299,9 @@ moving every line at once; the server moves the line when its rollout ends.
 {{- range $bundle := (include "tuist.macosBundles" . | fromJsonArray) }}
 {{- $pullGiB := 0 }}
 {{- range ($.Values.runnersFleet.bundles | default list) }}
-{{- if eq (.name | toString) $bundle.name }}{{ $pullGiB = .pullGiB | default 0 | int }}{{ end }}
+{{- $osVersion := .osVersion | default "macos-26" | toString }}
+{{- $key := ternary (.name | toString) (printf "%s-%s" .name $osVersion) (eq $osVersion "macos-26") }}
+{{- if eq $key $bundle.name }}{{ $pullGiB = .pullGiB | default 0 | int }}{{ end }}
 {{- end }}
 {{- $poolImages = append $poolImages (dict "xcodeVersion" $bundle.name "default" false "bundle" true "pullGiB" $pullGiB) }}
 {{- end }}
@@ -808,6 +804,15 @@ not multiply the fleet's standby Pods; its entry's `autoscaling` block
 can raise it.
 */}}
 {{- $shapeImage := .Values.runnersFleetLinux.shapeRunnerImage | default "" }}
+{{- /*
+A Linux runner image rollout (`Tuist.Runners.LineImages`) records each shape's
+image under `linux.<vcpus>vcpu-<gb>gb` in the server's
+`tuist-runner-line-images` ConfigMap. The default Ubuntu release's pool of the
+shape renders that image over the values' and any staging hold, so a deploy
+leaves the shape on the image its rollout reached; the server moves it when the
+rollout completes. Other releases and the account-image pools follow the values.
+*/}}
+{{- $linuxLineImages := dig "data" (dict) (lookup "v1" "ConfigMap" $namespace "tuist-runner-line-images" | default dict) }}
 {{- $shapeRuntimeClass := .Values.runnersFleetLinux.shapeRuntimeClass | default "" }}
 {{- $shapeAutoscalingDefaults := .Values.runnersFleetLinux.shapeAutoscaling | default dict }}
 {{- $osVersions := include "tuist.runnersLinuxOSVersions" $ | fromJsonArray }}
@@ -895,7 +900,11 @@ spec:
   {{- end }}
   {{- end }}
   replicas: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
-  image: {{ (get ($.Values.runnersFleetLinux.imageHolds | default dict) $poolName) | default $os.image | quote }}
+  {{- $linuxImage := (get ($.Values.runnersFleetLinux.imageHolds | default dict) $poolName) | default $os.image }}
+  {{- if and $os.default (not $os.imagePool) }}
+  {{- $linuxImage = get $linuxLineImages (printf "linux.%s" $shapeKey) | default $linuxImage }}
+  {{- end }}
+  image: {{ $linuxImage | quote }}
   os: linux
   {{- with $os.agentImage }}
   agentImage: {{ . | quote }}
@@ -945,6 +954,15 @@ spec:
   {{- if $guestVCPUs }}
   guestVCPUs: {{ $guestVCPUs }}
   {{- end }}
+  {{- if dig "largeShapeHosts" false $shape }}
+  largeShapeHosts: true
+  {{- end }}
+  {{- if dig "borrowLargeShapeHosts" false $shape }}
+  borrowLargeShapeHosts: true
+  {{- end }}
+  {{- if dig "pairOnHost" false $shape }}
+  pairOnHost: true
+  {{- end }}
   provisioning:
     maxConcurrentPerNode: {{ dig "maxConcurrentPerNode" 6 $provisioning }}
     startTimeoutSeconds: {{ dig "startTimeoutSeconds" 300 $provisioning }}
@@ -968,6 +986,9 @@ spec:
     {{- end }}
     {{- if dig "protectFloorFromSandboxes" false $autoscaling }}
     protectFloorFromSandboxes: true
+    {{- end }}
+    {{- with dig "dedicatedHosts" 0 $autoscaling }}
+    dedicatedHosts: {{ . }}
     {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}

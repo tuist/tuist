@@ -159,13 +159,31 @@ func (r *CloudflareCustomCertificateReconciler) reconcileDelete(ctx context.Cont
 		// Cloudflare refuses to delete a pack's primary certificate while
 		// another certificate is in the pack; the error requeues this CR
 		// until its sibling is gone.
-		if err := r.CF.DeleteCustomCertificate(ctx, zone, cr.Status.CertificateID); err != nil {
+		if err := r.CF.DeleteCustomCertificate(ctx, zone, cr.Status.CertificateID); err != nil && r.stillListed(ctx, zone, cr.Status.CertificateID) {
 			_ = r.writeStatus(ctx, cr, nil, fmt.Sprintf("delete custom certificate: %v", err), "", cfv1alpha1.ReasonReconcileError, metav1.ConditionFalse, cr.Status.ObservedGeneration)
 			return ctrl.Result{RequeueAfter: dependencyRequeue}, nil
 		}
 		log.FromContext(ctx).Info("deleted custom certificate", "id", cr.Status.CertificateID)
 	}
 	return ctrl.Result{}, removeFinalizerAndPersist(ctx, r.Client, cr)
+}
+
+// stillListed reports whether the zone still holds certificate id after a
+// failed delete. For a certificate that has already left its pack,
+// Cloudflare answers 400 "Invalid certificate", not 404 (staging,
+// 2026-12-12), so only the zone's list tells a refusal from a certificate
+// that is already gone. A failed list counts as still listed.
+func (r *CloudflareCustomCertificateReconciler) stillListed(ctx context.Context, zone, id string) bool {
+	all, err := r.CF.ListCustomCertificates(ctx, zone)
+	if err != nil {
+		return true
+	}
+	for i := range all {
+		if all[i].ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *CloudflareCustomCertificateReconciler) readSecret(ctx context.Context, cr *cfv1alpha1.CloudflareCustomCertificate) (*tlsMaterial, error) {
@@ -196,14 +214,19 @@ func (r *CloudflareCustomCertificateReconciler) findLive(ctx context.Context, cr
 	}
 	if id != "" {
 		live, err := r.CF.GetCustomCertificate(ctx, cr.Spec.ZoneID, id)
-		if err != nil || live != nil {
-			return live, err
+		if err != nil && r.stillListed(ctx, cr.Spec.ZoneID, id) {
+			return nil, err
+		}
+		if err == nil && live != nil {
+			return live, nil
 		}
 		if cr.Status.CertificateID == "" {
 			return nil, fmt.Errorf("adopted custom certificate %s not found", id)
 		}
 		// The certificate this CR uploaded is gone (deleted in the
-		// dashboard): look again by hosts, then upload a new one.
+		// dashboard, or dropped from its pack when its sibling was
+		// replaced, after which Cloudflare answers 400 for its id): look
+		// again by hosts, then upload a new one.
 	}
 	all, err := r.CF.ListCustomCertificates(ctx, cr.Spec.ZoneID)
 	if err != nil {
@@ -217,13 +240,21 @@ func (r *CloudflareCustomCertificateReconciler) findLive(ctx context.Context, cr
 	return nil, nil
 }
 
+// expirySlack is how far Cloudflare's reported expiry may differ from the
+// Secret's before the certificate counts as renewed.
+const expirySlack = time.Hour
+
 func certificateDiffs(live *cloudflare.CustomCertificate, material *tlsMaterial, bundleMethod string) []string {
 	want := material.notAfter.UTC().Format(time.RFC3339)
 	if live == nil {
 		return []string{fmt.Sprintf("create custom certificate for %v expiring %s", material.hosts, want)}
 	}
 	var diffs []string
-	if got, err := time.Parse(time.RFC3339, live.ExpiresOn); err != nil || !got.Equal(material.notAfter.Truncate(time.Second)) {
+	// Cloudflare reports one expiry for every certificate in a pack, so an
+	// ECDSA and RSA pair issued seconds apart never match exactly. A
+	// renewal moves the expiry by weeks; replacing one member drops the
+	// other from the pack (staging and canary, 2026-12-12).
+	if got, err := time.Parse(time.RFC3339, live.ExpiresOn); err != nil || got.Sub(material.notAfter).Abs() > expirySlack {
 		diffs = append(diffs, fmt.Sprintf("expiresOn: %q -> %q", live.ExpiresOn, want))
 	}
 	if !sameHosts(live.Hosts, material.hosts) {

@@ -32,7 +32,17 @@ let tuist = Tuist(
             passthroughSwiftPackageManagerArguments: [
                 "--replace-scm-with-registry",
             ],
-            packageManifestEnvironment: .automatic
+            // No manifest of ours reads these. Left visible, they differ between CI
+            // and remote builds (the CI provider markers and the tools each installs),
+            // so remote builds never reused the manifests and lockfile validation CI's
+            // `.build` volume keeps.
+            packageManifestEnvironment: .automatic(excluding: [
+                "GITHUB_ACTIONS", "RUNNER_*", "ACTIONS_*",
+                "PATH", "JAVA_HOME", "MISE_*",
+                "TUIST_ENABLE_CACHING", "TUIST_URL",
+                // Tuist Runners' per-host and per-job values, for CLIs that keep them.
+                "TUIST_RUNNER_*", "TUIST_JOB_*",
+            ])
         )
     )
 )

@@ -104,7 +104,9 @@ defmodule Atlas.MCP.Proxy do
   """
   def call_upstream_tool(server_name, conn, tool_name, arguments) when is_map(arguments) do
     with {:ok, server} <- fetch_server(server_name),
-         true <- caller_allowed?(server, conn) || {:error, "MCP upstream #{server_name} is not available to you."} do
+         true <-
+           (not Tool.shared_slack_session?(conn) and caller_allowed?(server, conn)) ||
+             {:error, "MCP upstream #{server_name} is not available to you."} do
       server
       |> with_session(
         conn,
@@ -209,8 +211,11 @@ defmodule Atlas.MCP.Proxy do
 
   defp proxy_config, do: Config.get()
 
+  # Upstream sessions belong to the MCP user, which for the Slack agent is a
+  # shared operator, and upstreams carry no Atlas scope that could check the
+  # person writing. Slack sessions get no proxied tools at all.
   defp server_allowed?(conn, %Server{} = server) do
-    caller_allowed?(server, conn) and
+    not Tool.shared_slack_session?(conn) and caller_allowed?(server, conn) and
       (not restricted_mcp_session?(conn) or server_tool_group(server) in allowed_tool_groups(conn))
   end
 
@@ -271,10 +276,12 @@ defmodule Atlas.MCP.Proxy do
           authorization_url: get_config(raw, :authorization_url),
           token_url: get_config(raw, :token_url),
           registration_url: get_config(raw, :registration_url),
+          revocation_url: get_config(raw, :revocation_url),
           client_id: get_config(raw, :client_id),
           client_secret: get_config(raw, :client_secret),
           scopes: normalize_scopes(get_config(raw, :scopes, [])),
           max_scopes: normalize_scopes(get_config(raw, :max_scopes, [])),
+          discard_refresh_token: truthy?(get_config(raw, :discard_refresh_token, false)),
           authorization_params: normalize_map(get_config(raw, :authorization_params, %{})),
           token_headers: normalize_headers(get_config(raw, :token_headers, [])),
           shared_oauth: truthy?(get_config(raw, :shared_oauth, false)),

@@ -192,7 +192,7 @@ defmodule Tuist.Runners.Dispatch do
   # Only an account with no paid plan is ever blocked: exceeding the
   # allowance is precisely what a paid account is billed for.
   defp check_allowance(account) do
-    if Allowance.exhausted?(account), do: {:error, :allowance_exhausted}, else: :ok
+    if Allowance.exhausted?(account), do: {:error, {:allowance_exhausted, account.id}}, else: :ok
   end
 
   # GitHub never lets the Tuist App register a runner for a repository a
@@ -254,7 +254,7 @@ defmodule Tuist.Runners.Dispatch do
 
         {:ignored, :no_account}
 
-      {:error, :allowance_exhausted} ->
+      {:error, {:allowance_exhausted, account_id}} ->
         # Logged loudly and distinctly because nothing tells the
         # customer: the job simply stays queued on GitHub until it times
         # out, which looks exactly like a capacity shortage from their
@@ -262,6 +262,7 @@ defmodule Tuist.Runners.Dispatch do
         Logger.info(
           "runners: free runner allowance of #{Allowance.free_monthly_minutes(:macos)} macOS minutes exhausted, " <>
             "not dispatching; job will stay queued on GitHub until it times out",
+          account_id: account_id,
           owner: owner,
           repo: full_name,
           workflow_job_id: Map.get(job, "id")
@@ -711,7 +712,8 @@ defmodule Tuist.Runners.Dispatch do
       run_attempt: get_integer(job, "run_attempt", 1),
       job_name: get_string(job, "name"),
       head_branch: get_string(job, "head_branch"),
-      head_sha: get_string(job, "head_sha")
+      head_sha: get_string(job, "head_sha"),
+      github_created_at: parse_step_time(Map.get(job, "created_at"))
     }
   end
 
@@ -774,7 +776,12 @@ defmodule Tuist.Runners.Dispatch do
     candidate_pool_name(account, pool) || pool || Catalog.pool_name(profile)
   end
 
-  defp profile_pool_name(_account, profile), do: Catalog.pool_name(profile)
+  # A Linux shape's pool has a candidate only while a Linux runner image
+  # rollout has it open, and only for the default Ubuntu release's pool.
+  defp profile_pool_name(account, profile) do
+    pool = Catalog.pool_name(profile)
+    candidate_pool_name(account, pool) || pool
+  end
 
   # A profile that selects an account image runs its digest-pinned source on
   # the shape's `-images` pool (`Catalog.pool_name/1`); the job row records it

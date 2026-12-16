@@ -10,6 +10,7 @@ import (
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
@@ -47,16 +48,24 @@ const sandboxAvoidForAnnotation = "tuist.dev/sandbox-avoid-for"
 // and while the ones no idle runner of their pool takes need more CPU than
 // the unchosen hosts have free, hosts yield, held ones first, then the last
 // picked. A yielded host keeps its mark, so the next tick picks it again,
-// but carries no floor taint; `yielded` names them.
+// but carries no floor taint; `yielded` names them. A pool's first chosen
+// hosts, up to autoscaling.dedicatedHosts less the hosts its runners hold,
+// never yield, so at least that many hosts stay its own through a queue of
+// small jobs (2026-12-10: during a 2 and 4 vCPU surge the 16vcpu-32gb
+// floor hosts went untainted, small runners filled them, and 15 jobs of
+// that pool queued with none running).
 func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool, queued map[string]int32, held map[string]string) (avoided map[string]string, picked, yielded map[string]bool) {
 	protected := sandboxProtectedRunners(pods, pools)
 	sandboxCPU := map[string]int64{}
+	execution := map[string]bool{}
 	for _, d := range daemons {
 		sandboxCPU[d.node] += d.cpuMilli
+		execution[d.node] = execution[d.node] || d.execution
 	}
 	others := map[string]corev1.ResourceList{}
 	seated := map[string]int{}
 	largest := map[string]int64{}
+	runnerHosts := map[string]map[string]bool{}
 	byPool := map[string][]corev1.Pod{}
 	for i := range pods {
 		pod := &pods[i]
@@ -76,6 +85,10 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			if protected[pod.UID] {
 				seated[name]++
 			}
+			if runnerHosts[name] == nil {
+				runnerHosts[name] = map[string]bool{}
+			}
+			runnerHosts[name][pod.Spec.NodeName] = true
 			largest[pod.Spec.NodeName] = max(largest[pod.Spec.NodeName], footprint.Cpu().MilliValue())
 		case !isSandboxDaemon(pod):
 			addResources(others, pod.Spec.NodeName, footprint)
@@ -95,6 +108,7 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 	yielded = map[string]bool{}
 	var chosen []string
 	qualifies := map[string]string{}
+	group := hasLargeShapeHost(nodes)
 	for _, name := range names {
 		pool := pools[name]
 		missing := int(pool.Spec.Autoscaling.MinWarmPoolFloorOrDefault()) - seated[name]
@@ -102,7 +116,7 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 		var candidates []*corev1.Node
 		for i := range nodes {
 			node := &nodes[i]
-			if avoided[node.Name] != "" || nodeFilterReason(node) != "" {
+			if avoided[node.Name] != "" || nodeFilterReason(node) != "" || !warmMayUseNode(pool, node, group) {
 				continue
 			}
 			if isReserved(node) && !reservedFor(node, name) {
@@ -127,11 +141,21 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			if rx, ry := reservedFor(x, name), reservedFor(y, name); rx != ry {
 				return rx
 			}
+			// A large-shape host stays free of small runners and sandboxes,
+			// so a floor seated there never has to drain one.
+			if lx, ly := isLargeShapeHost(x) && pool.Spec.LargeShapeHosts, isLargeShapeHost(y) && pool.Spec.LargeShapeHosts; lx != ly {
+				return lx
+			}
 			if ax, ay := x.Annotations[sandboxAvoidForAnnotation] == name, y.Annotations[sandboxAvoidForAnnotation] == name; ax != ay {
 				return ax
 			}
 			if ox, oy := x.Annotations[sandboxAvoidForAnnotation] != "", y.Annotations[sandboxAvoidForAnnotation] != ""; ox != oy {
 				return oy
+			}
+			// A remote execution worker can grow back at any time, and its
+			// CPU is never reclaimed for a floor.
+			if ex, ey := execution[x.Name], execution[y.Name]; ex != ey {
+				return ey
 			}
 			if sandboxCPU[x.Name] != sandboxCPU[y.Name] {
 				return sandboxCPU[x.Name] < sandboxCPU[y.Name]
@@ -197,7 +221,25 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			room += max(cpu, 0)
 		}
 	}
+	// A pool's dedicated hosts never yield: the first of its chosen hosts,
+	// as many as autoscaling.dedicatedHosts less the hosts its runners hold.
+	// A host with a remote execution worker is never one, since nothing
+	// bounds how long the worker keeps the floor from seating.
+	dedicated := map[string]bool{}
+	allowance := map[string]int{}
+	for _, name := range names {
+		allowance[name] = int(pools[name].Spec.Autoscaling.DedicatedHosts) - len(runnerHosts[name])
+	}
+	for _, node := range chosen {
+		if pool := avoided[node]; allowance[pool] > 0 && !execution[node] {
+			dedicated[node] = true
+			allowance[pool]--
+		}
+	}
 	for i := len(chosen) - 1; i >= 0 && demand > room; i-- {
+		if dedicated[chosen[i]] {
+			continue
+		}
 		yielded[chosen[i]] = true
 		room += max(free[chosen[i]], 0)
 	}
@@ -358,10 +400,46 @@ func (r *RunnerPoolReconciler) retireIdlePodsOnFloorHosts(ctx context.Context, p
 	}
 	value := podtemplate.ReservationValue(pool.Name)
 	var errs []error
+	large := map[string]bool{}
 	for i := range nodes {
 		if floorTaintValue(&nodes[i]) == value {
 			errs = append(errs, r.retireIdlePodsOnReservedNode(ctx, &nodes[i], pool, r.now()))
 		}
+		if !poolMayUseNode(pool, &nodes[i]) {
+			large[nodes[i].Name] = true
+		}
+	}
+	if len(large) > 0 {
+		errs = append(errs, r.retireOwnIdlePodsOnLargeShapeHosts(ctx, pool, large))
 	}
 	return errors.Join(errs...)
+}
+
+// retireOwnIdlePodsOnLargeShapeHosts retires the pool's idle runners left on
+// hosts poolMayUseNode now rules out: a large-shape host for a small pool, or
+// a remote execution host for a large one, after the label went on.
+// The pool's new Pods can no longer schedule there, and an idle one left
+// behind would claim the next job and keep the host from a whole-host shape.
+// Each pool retires only its own, so the large shapes never retire each
+// other's warm runners.
+func (r *RunnerPoolReconciler) retireOwnIdlePodsOnLargeShapeHosts(ctx context.Context, pool *tuistv1.RunnerPool, nodes map[string]bool) error {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(pool.Namespace), client.MatchingLabels{"tuist.dev/runner-pool": pool.Name}); err != nil {
+		return fmt.Errorf("list %s pods on large-shape hosts: %w", pool.Name, err)
+	}
+	now := r.now()
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !nodes[pod.Spec.NodeName] || !pod.DeletionTimestamp.IsZero() || !isRunnerPod(pod) {
+			continue
+		}
+		if !isIdle(pod) || seatInFlight(pod, now) {
+			continue
+		}
+		if err := r.reapRunner(ctx, pod); err != nil {
+			return fmt.Errorf("retire idle pod %s on large-shape host %s: %w", pod.Name, pod.Spec.NodeName, err)
+		}
+		log.FromContext(ctx).Info("retired idle pod on a large-shape host", "pod", pod.Name, "node", pod.Spec.NodeName)
+	}
+	return nil
 }

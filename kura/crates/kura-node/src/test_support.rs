@@ -51,6 +51,7 @@ where
         node_url: "http://127.0.0.1:7443".into(),
         peer_gateway_url: None,
         peer_topology: None,
+        peer_dial_policy: None,
         peers: vec!["http://127.0.0.1:7443".into()],
         discovery_dns_name: None,
         global_discovery_dns_name: None,
@@ -60,7 +61,7 @@ where
         gateway_grpc_port: None,
         accelerated_file_serving: AcceleratedFileServingConfig {
             enabled: true,
-            mode: AcceleratedFileServingMode::Splice,
+            mode: AcceleratedFileServingMode::Sendfile,
             max_concurrent: 32,
             chunk_bytes: 1024 * 1024,
         },
@@ -166,7 +167,8 @@ where
     .expect("failed to build Bazel test artifact delivery");
     let usage = Usage::from_config(config.usage.as_ref(), &config.node_url, metrics.clone())
         .expect("failed to build test usage");
-    let peer_client_factory = PeerClientFactory::plain();
+    let peer_client_factory = PeerClientFactory::plain()
+        .with_dial_policy(config.peer_dial_policy.clone(), metrics.clone());
     let client = Client::builder()
         .timeout(Duration::from_secs(5))
         .build()

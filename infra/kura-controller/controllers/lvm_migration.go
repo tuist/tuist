@@ -13,6 +13,12 @@ import (
 
 const lvmMigrationNodeAnnotation = "tuist.dev/kura-lvm-migrate"
 
+// lvmMigrationInPlace selects a source node whose replicas are rebuilt on its
+// own prepared capacity rather than drained to another node: a region with one
+// storage node per spread value (the rack sites) has no other node a replica
+// may land on. The node stays schedulable so the rebuilt pod can return to it.
+const lvmMigrationInPlace = "in-place"
+
 // A StatefulSet has one replacement template for every ordinal. Preserve the
 // legacy template until one of the remaining legacy claims belongs to the
 // selected source; otherwise an unrelated restart could request LVM capacity
@@ -41,6 +47,8 @@ func (r *KuraInstanceReconciler) lvmMigrationTemplateHeld(ctx context.Context, i
 // Regional enrollment changes the desired layout, not permission to discard
 // every legacy volume. One explicitly selected, cordoned source node may drain
 // into prepared capacity; unselected hosts retain their old pods and claims.
+// A source selected `in-place` instead stays schedulable and takes its own
+// replicas back, which needs a second replica to serve while each rebuilds.
 func (r *KuraInstanceReconciler) lvmMigrationAllowed(ctx context.Context, instance *kurav1.KuraInstance, volume dataVolumeReplacement) (bool, error) {
 	if diskResource(instance) != kuraDiskResource || volume.claim.Spec.VolumeName == "" {
 		return true, nil
@@ -63,7 +71,7 @@ func (r *KuraInstanceReconciler) lvmMigrationAllowed(ctx context.Context, instan
 	var selected *corev1.Node
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
-		if node.Annotations[lvmMigrationNodeAnnotation] != "true" {
+		if mark := node.Annotations[lvmMigrationNodeAnnotation]; mark != "true" && mark != lvmMigrationInPlace {
 			continue
 		}
 		if selected != nil {
@@ -86,6 +94,16 @@ func (r *KuraInstanceReconciler) lvmMigrationAllowed(ctx context.Context, instan
 		}
 	}
 	source := hosts[0]
+	if selected != nil && selected.Name == source && selected.Annotations[lvmMigrationNodeAnnotation] == lvmMigrationInPlace {
+		if replicas(instance) < 2 || selected.DeletionTimestamp != nil {
+			return false, nil
+		}
+		capacity := selected.Status.Allocatable[kuraDiskResource]
+		if capacity.Cmp(diskReservation(instance)) < 0 {
+			return false, nil
+		}
+		return hasLandingNode([]corev1.Node{*selected}, nil, selector), nil
+	}
 	if selected == nil || selected.Name != source || !selected.Spec.Unschedulable || selected.DeletionTimestamp != nil {
 		stranded, err := r.lvmLegacyReplicaStranded(ctx, instance, sts, volume)
 		if err != nil || !stranded {

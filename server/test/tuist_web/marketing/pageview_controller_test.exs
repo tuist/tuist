@@ -216,4 +216,24 @@ defmodule TuistWeb.Marketing.PageviewControllerTest do
 
     assert views(path) == []
   end
+
+  test "stores the verified bot category Cloudflare gave the browser, and none for anyone else", %{host: host} do
+    agent_path = "/pv-agent-#{System.unique_integer([:positive])}"
+    person_path = "/pv-person-#{System.unique_integer([:positive])}"
+    edge = %{build_conn() | remote_ip: {104, 22, 160, 71}}
+
+    edge
+    |> put_req_header("x-tuist-known-bot", "true")
+    |> put_req_header("x-tuist-bot-category", "AI Assistant")
+    |> beacon("https://#{host}#{agent_path}", "")
+
+    # A client claiming a category without Cloudflare's known-bot flag.
+    edge
+    |> put_req_header("x-tuist-known-bot", "false")
+    |> put_req_header("x-tuist-bot-category", "AI Assistant")
+    |> beacon("https://#{host}#{person_path}", "")
+
+    assert [%{bot_category: "AI Assistant"}] = views(agent_path)
+    assert [%{bot_category: ""}] = views(person_path)
+  end
 end

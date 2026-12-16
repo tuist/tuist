@@ -580,7 +580,7 @@ defmodule Atlas.TuistAcquisition do
     FROM (
       SELECT account_id, min(inserted_at) AS first_at
       FROM sandbox_events
-      WHERE event = 'simulator_app_launched' AND source = 'api' AND inserted_at < {end_ts:DateTime('UTC')}
+      WHERE event = 'simulator_app_launched' AND source IN ('api', 'simulator') AND inserted_at < {end_ts:DateTime('UTC')}
         AND account_id IN {account_ids:Array(Int64)}
       GROUP BY account_id
       HAVING first_at >= {start_ts:DateTime('UTC')}

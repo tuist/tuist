@@ -26,11 +26,13 @@ defmodule Tuist.Application do
   alias Tuist.Gradle.Build.Buffer
   alias Tuist.Gradle.ConfigurationOperation
   alias Tuist.Kura
+  alias Tuist.Marketing.Attribution.AgentRead, as: MarketingAgentRead
   alias Tuist.Marketing.Attribution.Conversion, as: MarketingConversion
   alias Tuist.Marketing.Attribution.Landing, as: MarketingLanding
   alias Tuist.Marketing.Attribution.Pageview, as: MarketingPageview
   alias Tuist.RemoteExecution.Action, as: RemoteExecutionAction
   alias Tuist.RemoteExecution.UsageEvent, as: RemoteExecutionUsageEvent
+  alias Tuist.Sandboxes.Commands, as: SandboxCommands
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.UsageEvent, as: SandboxUsageEvent
   alias Tuist.Telemetry.QueryErrorContext
@@ -78,7 +80,7 @@ defmodule Tuist.Application do
 
   @impl true
   def prep_stop(state) do
-    TuistWeb.Draining.start()
+    Tuist.Draining.start()
     EndpointDrainer.drain(TuistWeb.Endpoint)
     state
   end
@@ -94,6 +96,7 @@ defmodule Tuist.Application do
     TuistCommon.ObanTelemetry.attach()
     TransportLogger.attach(:tuist)
     QueryErrorContext.attach()
+    SandboxCommands.attach_query_timing()
     Tuist.Repo.PromExPlugin.attach()
     Tuist.ClickHouseRepo.PromExPlugin.attach()
 
@@ -382,6 +385,7 @@ defmodule Tuist.Application do
           Supervisor.child_spec(MarketingLanding.Buffer, id: MarketingLanding.Buffer),
           Supervisor.child_spec(MarketingPageview.Buffer, id: MarketingPageview.Buffer),
           Supervisor.child_spec(MarketingConversion.Buffer, id: MarketingConversion.Buffer),
+          Supervisor.child_spec(MarketingAgentRead.Buffer, id: MarketingAgentRead.Buffer),
           Tuist.Vault,
           {Task.Supervisor, name: Tuist.MCP.Events.VerificationSupervisor, max_children: 100},
           {Task.Supervisor, name: Tuist.MCP.Events.DeliverySupervisor, max_children: 20},
@@ -406,6 +410,9 @@ defmodule Tuist.Application do
           # Tasks start before the schedulers so they stop after them: a
           # scheduler stopping mid-rollout still starts and awaits its tasks.
           {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
+          # Started before the endpoint, so a rollout drains requests first
+          # and then waits for the work they left (`Sandboxes.Commands`).
+          {Task.Supervisor, name: Tuist.Sandboxes.Tasks},
           {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
           Tuist.KeyValueStore.Invalidator,
           {Tuist.RateLimit.InMemory, [clean_period: to_timeout(hour: 1)]},
@@ -422,13 +429,18 @@ defmodule Tuist.Application do
         dev_content_children() ++
         redis_children() ++
         [
-          TuistWeb.Draining,
+          Tuist.Draining,
           TuistWeb.TrustedProxies,
+          TuistWeb.LargeBodyLimiter,
           TuistWeb.Endpoint,
           {Oban, Application.fetch_env!(:tuist, Oban)}
         ] ++
         once_events_grpc_children() ++
-        RuntimeChildren.readiness_server(Environment.mode())
+        RuntimeChildren.readiness_server(Environment.mode()) ++
+        if(Environment.test?(),
+          do: [],
+          else: RuntimeChildren.xcresult_temp_dirs(Environment.mode(), Environment.delegate_process_xcresult?())
+        )
 
     children
     |> Kernel.++(
@@ -568,7 +580,7 @@ defmodule Tuist.Application do
   # Tests drive the poller and manager directly.
   defp sandboxes_children do
     if Environment.web?() and not Environment.test?() do
-      [Tuist.Sandboxes.Anthropic.Supervisor]
+      [Tuist.Sandboxes.Anthropic.Supervisor, Tuist.Sandboxes.Gemini.Supervisor]
     else
       []
     end

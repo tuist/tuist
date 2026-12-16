@@ -148,13 +148,18 @@ defmodule Tuist.MCP.SideQuests do
   # compilation cache, so a clean build with none never asked a cache for
   # anything. An incremental build with nothing to compile has none either,
   # and a build still processing reports 0 before its counts arrive.
+  #
+  # The uploader writes `xcode_version`, so the tip names only its parsed major
+  # version: free text there would read as Tuist's own advice to the agent.
   defp xcode_compilation_cache(build) do
+    xcode_major_version = xcode_major_version(build)
+
     if to_string(Map.get(build, :status)) in ["success", "failure"] and Map.get(build, :category) == "clean" and
-         Map.get(build, :cacheable_tasks_count) == 0 and xcode_major_version(build) >= 26 do
+         Map.get(build, :cacheable_tasks_count) == 0 and xcode_major_version >= 26 do
       %{
         id: "xcode_compilation_cache",
         tip:
-          "This clean build ran Xcode #{build.xcode_version} with no cacheable compilation tasks, so it compiled " <>
+          "This clean build ran Xcode #{xcode_major_version} with no cacheable compilation tasks, so it compiled " <>
             "everything locally instead of reusing compilation results from the Tuist cache. Running " <>
             "`tuist setup cache` and adding the build settings it prints lets this machine, CI and teammates " <>
             "share compiled outputs.",

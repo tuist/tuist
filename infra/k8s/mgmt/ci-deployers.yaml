@@ -426,7 +426,8 @@ spec:
           'github-actions:workflow:typesense-deployment.yml',
           'github-actions:workflow:mdm-deployment.yml',
           'github-actions:workflow:tuist-ops-deployment.yml',
-          'github-actions:workflow:luft-server-deployment.yml'])
+          'github-actions:workflow:luft-server-deployment.yml',
+          'github-actions:workflow:vm-registry-deployment.yml'])
   variables:
     - name: allowed
       expression: >-
@@ -436,7 +437,8 @@ spec:
           'typesense': ['TYPESENSE_API_KEY', 'SEARCH_GITHUB_TOKEN'],
           'mdm': ['MDM', 'MDM_PG_BACKUP', 'TUIST_OPS_BOT'],
           'tuist-ops': ['TUIST_OPS_BOT', 'TUIST_OPS_PG_BACKUP'],
-          'luft': ['LUFT_SERVER', 'LUFT_SERVER_CLUSTER_COOKIE', 'LUFT_GIT_S3', 'CHATGPT_OAUTH']
+          'luft': ['LUFT_SERVER', 'LUFT_SERVER_CLUSTER_COOKIE', 'LUFT_GIT_S3', 'CHATGPT_OAUTH'],
+          'vm-image-registry': ['VM_IMAGE_REGISTRY_S3']
         }
     - name: items
       expression: >-
@@ -657,6 +659,32 @@ roleRef:
   name: tuist-ci-runner-base-announcer
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-base-announce.yml"}
+---
+# A Layer 1 bundle build that warms simulators reads which ones CI uses
+# (`tuist-runner-warm-simulators`, written by the server from test analytics).
+# Read-only, that one ConfigMap.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-warm-simulators-reader
+  namespace: tuist-runners
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["tuist-runner-warm-simulators"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-warm-simulators-reader
+  namespace: tuist-runners
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-warm-simulators-reader
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:macos-xcode-image.yml"}
 ---
 # Linux image staging (.github/scripts/linux-runner-image-prepare.sh) runs
 # pre-pull DaemonSets in their own namespace, watches their pods, and deletes

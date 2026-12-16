@@ -776,6 +776,70 @@ defmodule Tuist.ShardsTest do
       assert durations["AppTests/FastSuite"] == 1_000
     end
 
+    test "prices suites by the plan's branch history before history on other branches" do
+      project = ProjectsFixtures.project_fixture(default_branch: "main")
+
+      # Other branches still run ListSuite before the change that split it, so their history
+      # outnumbers the branch's and would hold the pooled P90 at the old duration for weeks.
+      for index <- 1..3 do
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          is_ci: true,
+          git_branch: "feature/other-#{index}",
+          test_modules: [
+            %{
+              name: "AppTests",
+              status: "success",
+              duration: 105_000,
+              test_cases: [],
+              test_suites: [
+                %{name: "ListSuite", status: "success", duration: 90_000},
+                %{name: "OtherSuite", status: "success", duration: 10_000},
+                %{name: "LegacySuite", status: "success", duration: 5_000}
+              ]
+            }
+          ]
+        )
+      end
+
+      RunsFixtures.test_fixture(
+        project_id: project.id,
+        is_ci: true,
+        git_branch: "feature/split",
+        test_modules: [
+          %{
+            name: "AppTests",
+            status: "success",
+            duration: 13_000,
+            test_cases: [],
+            test_suites: [
+              %{name: "ListSuite", status: "success", duration: 1_000},
+              %{name: "OtherSuite", status: "success", duration: 12_000}
+            ]
+          }
+        ]
+      )
+
+      RunsFixtures.optimize_test_runs()
+
+      params = %{
+        reference: "branch-suite-timing",
+        git_branch: "feature/split",
+        test_suites: ["AppTests/ListSuite", "AppTests/OtherSuite", "AppTests/LegacySuite"],
+        granularity: "suite",
+        shard_total: 2
+      }
+
+      result = Shards.create_shard_plan(project, params)
+
+      # LegacySuite has no run on the branch, so it keeps the history of the other branches.
+      assert planned_suite_durations(result.plan) == %{
+               "AppTests/ListSuite" => 1_000,
+               "AppTests/OtherSuite" => 12_000,
+               "AppTests/LegacySuite" => 5_000
+             }
+    end
+
     test "prices suites of a parallelizable module by the module's measured concurrency" do
       project = ProjectsFixtures.project_fixture()
 
@@ -811,7 +875,6 @@ defmodule Tuist.ShardsTest do
 
       params = %{
         reference: "suite-parallelism",
-        parallelizable_modules: ["ParallelTests"],
         test_suites: [
           "ParallelTests/Suite1",
           "ParallelTests/Suite2",
@@ -870,7 +933,6 @@ defmodule Tuist.ShardsTest do
 
       params = %{
         reference: "suite-parallelism-packing",
-        parallelizable_modules: ["ParallelTests"],
         test_suites: [
           "ParallelTests/Suite1",
           "ParallelTests/Suite2",
@@ -893,7 +955,7 @@ defmodule Tuist.ShardsTest do
       assert Enum.max(totals) == 25_000
     end
 
-    test "leaves a module the client did not declare parallelizable at its measured durations" do
+    test "prices every module by its measured concurrency, whether or not the client declares it" do
       project = ProjectsFixtures.project_fixture()
 
       RunsFixtures.test_fixture(
@@ -916,34 +978,64 @@ defmodule Tuist.ShardsTest do
 
       RunsFixtures.optimize_test_runs()
 
-      suites = Enum.map(1..4, fn index -> "ParallelTests/Suite#{index}" end)
-
-      # History shows this module running four suites concurrently, but whether it still does is the
-      # client's to state. Without a declaration the measured concurrency is not applied at all,
-      # rather than being carried over from runs whose configuration may no longer hold.
-      undeclared =
+      # Swift Testing runs a module's suites concurrently even when the `.xctestrun` says the
+      # module isn't parallelizable, so a client's declaration can't be what turns scaling on.
+      result =
         Shards.create_shard_plan(project, %{
           reference: "undeclared",
-          test_suites: suites,
+          test_suites: Enum.map(1..4, fn index -> "ParallelTests/Suite#{index}" end),
           granularity: "suite",
           shard_total: 1
         })
 
-      assert Map.values(planned_suite_durations(undeclared.plan)) == List.duplicate(20_000, 4)
-
-      declared =
-        Shards.create_shard_plan(project, %{
-          reference: "declared",
-          parallelizable_modules: ["ParallelTests"],
-          test_suites: suites,
-          granularity: "suite",
-          shard_total: 1
-        })
-
-      assert Map.values(planned_suite_durations(declared.plan)) == List.duplicate(5_000, 4)
+      assert Map.values(planned_suite_durations(result.plan)) == List.duplicate(5_000, 4)
     end
 
-    test "prices a partial suite inventory by what the plan actually holds" do
+    test "measures concurrency from a module's latest runs" do
+      project = ProjectsFixtures.project_fixture()
+      now = NaiveDateTime.utc_now()
+
+      module_run = fn duration, ran_at ->
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          is_ci: true,
+          git_branch: project.default_branch,
+          ran_at: ran_at,
+          test_modules: [
+            %{
+              name: "AppTests",
+              status: "success",
+              duration: duration,
+              test_cases: [],
+              test_suites:
+                Enum.map(1..4, fn index ->
+                  %{name: "Suite#{index}", status: "success", duration: 20_000}
+                end)
+            }
+          ]
+        )
+      end
+
+      # Twelve older runs overlapped the four suites in 20s; the eleven since ran them one after
+      # another. Across the whole window the median run is still a parallel one, but the module
+      # has stopped running in parallel, and the latest twenty runs say so.
+      for day <- 1..12, do: module_run.(20_000, NaiveDateTime.add(now, -day - 2, :day))
+      for hour <- 1..11, do: module_run.(80_000, NaiveDateTime.add(now, -hour, :hour))
+
+      RunsFixtures.optimize_test_runs()
+
+      result =
+        Shards.create_shard_plan(project, %{
+          reference: "latest-runs",
+          test_suites: Enum.map(1..4, fn index -> "AppTests/Suite#{index}" end),
+          granularity: "suite",
+          shard_total: 1
+        })
+
+      assert Map.values(planned_suite_durations(result.plan)) == List.duplicate(20_000, 4)
+    end
+
+    test "prices a module at its measured wall clock even when one suite reports longer" do
       project = ProjectsFixtures.project_fixture()
 
       RunsFixtures.test_fixture(
@@ -954,11 +1046,11 @@ defmodule Tuist.ShardsTest do
           %{
             name: "ParallelTests",
             status: "success",
-            duration: 20_000,
+            duration: 10_000,
             test_cases: [],
             test_suites:
               Enum.map(1..4, fn index ->
-                %{name: "Suite#{index}", status: "success", duration: 20_000}
+                %{name: "Suite#{index}", status: "success", duration: 40_000}
               end)
           }
         ]
@@ -966,34 +1058,18 @@ defmodule Tuist.ShardsTest do
 
       RunsFixtures.optimize_test_runs()
 
-      # The module runs four suites concurrently in 20s, so history measures a factor of 4. A plan
-      # holding one of them still has to wait for that suite in full: the other three are not there
-      # to overlap with, so it cannot be priced at a quarter.
-      single =
+      # Swift Testing reports suite durations that are not spans of the module's wall clock: here each
+      # suite reports 40s in a module that took 10s. The module costs its shard 10s, so its suites are
+      # priced at a sixteenth, not floored at the longest suite's 40s.
+      result =
         Shards.create_shard_plan(project, %{
-          reference: "partial-one",
-          parallelizable_modules: ["ParallelTests"],
-          test_suites: ["ParallelTests/Suite1"],
+          reference: "longer-than-module",
+          test_suites: Enum.map(1..4, fn index -> "ParallelTests/Suite#{index}" end),
           granularity: "suite",
           shard_total: 1
         })
 
-      assert planned_suite_durations(single.plan) == %{"ParallelTests/Suite1" => 20_000}
-
-      # Two of the four overlap with each other and nothing else, so together they cost one suite.
-      pair =
-        Shards.create_shard_plan(project, %{
-          reference: "partial-two",
-          parallelizable_modules: ["ParallelTests"],
-          test_suites: ["ParallelTests/Suite1", "ParallelTests/Suite2"],
-          granularity: "suite",
-          shard_total: 1
-        })
-
-      assert planned_suite_durations(pair.plan) == %{
-               "ParallelTests/Suite1" => 10_000,
-               "ParallelTests/Suite2" => 10_000
-             }
+      assert Map.values(planned_suite_durations(result.plan)) == List.duplicate(2_500, 4)
     end
 
     test "measures concurrency from deduplicated rows" do
@@ -1035,7 +1111,6 @@ defmodule Tuist.ShardsTest do
       result =
         Shards.create_shard_plan(project, %{
           reference: "deduplicated",
-          parallelizable_modules: ["AppTests"],
           test_suites: [
             "AppTests/Suite1",
             "AppTests/Suite2",
@@ -1078,7 +1153,6 @@ defmodule Tuist.ShardsTest do
 
       params = %{
         reference: "suite-single",
-        parallelizable_modules: ["AppTests"],
         test_suites: ["AppTests/OnlySuite"],
         granularity: "suite",
         shard_total: 1
@@ -1117,7 +1191,6 @@ defmodule Tuist.ShardsTest do
 
       params = %{
         reference: "suite-clamped",
-        parallelizable_modules: ["AppTests"],
         test_suites: suites,
         granularity: "suite",
         shard_total: 1
@@ -1126,9 +1199,9 @@ defmodule Tuist.ShardsTest do
       result = Shards.create_shard_plan(project, params)
       durations = planned_suite_durations(result.plan)
 
-      # The raw ratio is 8000x. Twenty planned suites leave the per-plan cap at 20, so the clamp is
-      # what holds the divisor at 16 rather than pricing the module at nothing.
-      assert Map.values(durations) == List.duplicate(2_500, 20)
+      # The raw ratio is 8000x. The clamp holds the divisor at 256 rather than pricing the module at
+      # nothing.
+      assert Map.values(durations) == List.duplicate(156, 20)
     end
 
     test "leaves module granularity timing untouched" do

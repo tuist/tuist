@@ -234,6 +234,16 @@ Main gets 34–152 commits and 8–25 production deploys a day.
 | Platt calibration and page price | Weekly, and right after a missed incident or a page labelled fine; an event-triggered refit moves the intercept by at most 0.5 logit and applies only if a 28-day replay loses no recall and adds no false pages |
 | Impact rates, grouping, known noise | By a person, in a pull request behind the same replay gate |
 
+Metric baseline refreshes read Pulse incrementally. Each history query's last
+result is kept in `history_reads`, and the next refresh reads only from an
+hour before its end, replacing samples that arrived late, then drops samples
+older than 28 days. Reads use a 5-minute grid of absolute time so the stored
+and new samples line up. Once a day per query, at an hour derived from the
+query, the read covers all 28 days again, so a sample later than the hour of
+overlap is missing until that query's next successful full read. A stored
+result not read again for 28 days is deleted. Rereading every query's 28 days
+hourly OOM-killed Pulse datanodes in December 2026.
+
 Metric baseline refreshes retain each entity/stream's complete history as a
 compressed Erlang-term binary, decoding only the history being evaluated.
 Keeping every sample's `DateTime` map on the heap across the entire inventory

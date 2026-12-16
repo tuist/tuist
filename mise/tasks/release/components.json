@@ -228,7 +228,7 @@
       "tag_regex": "^runner-image@[0-9]+\\.[0-9]+\\.[0-9]+$",
       "cliff_config": "infra/runner-image/cliff.toml",
       "initial_version": "0.1.0",
-      "include_paths": ["infra/runner-image/**/*", "infra/certificate-trust/policy.json", "infra/certificate-trust/pem-store.sh", "infra/certificate-trust/controls/**/*", "infra/linux-runner-image/cmd/tuist-cache-volume/**/*", ".github/actions/build-runner-image-binaries/**/*"]
+      "include_paths": ["infra/runner-image/**/*", "infra/certificate-trust/policy.json", "infra/certificate-trust/pem-store.sh", "infra/certificate-trust/controls/**/*", "infra/linux-runner-image/cmd/tuist-cache-volume/**/*", "infra/linux-runner-image/job-runner/**/*", ".github/actions/build-runner-image-binaries/**/*"]
     },
     {
       "name": "linux-runner-image",
@@ -285,6 +285,86 @@
       "cliff_config": "ai-sdk-sandbox/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["ai-sdk-sandbox/**/*"]
+    },
+    {
+      "name": "mastra-sandbox",
+      "tag_prefix": "mastra-sandbox@",
+      "tag_regex": "^mastra-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "mastra-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["mastra-sandbox/**/*"]
+    },
+    {
+      "name": "openai-agents-sandbox",
+      "tag_prefix": "openai-agents-sandbox@",
+      "tag_regex": "^openai-agents-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "openai-agents-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["openai-agents-sandbox/**/*"]
+    },
+    {
+      "name": "smolagents-sandbox",
+      "tag_prefix": "smolagents-sandbox@",
+      "tag_regex": "^smolagents-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "smolagents-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["smolagents-sandbox/**/*"]
+    },
+    {
+      "name": "claude-agent-sdk-sandbox",
+      "tag_prefix": "claude-agent-sdk-sandbox@",
+      "tag_regex": "^claude-agent-sdk-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "claude-agent-sdk-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["claude-agent-sdk-sandbox/**/*"]
+    },
+    {
+      "name": "deepagents-sandbox",
+      "tag_prefix": "deepagents-sandbox@",
+      "tag_regex": "^deepagents-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "deepagents-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["deepagents-sandbox/**/*"]
+    },
+    {
+      "name": "e2e",
+      "tag_prefix": "e2e@",
+      "tag_regex": "^e2e@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "e2e/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["e2e/**/*"]
+    },
+    {
+      "name": "pi-sandbox",
+      "tag_prefix": "pi-sandbox@",
+      "tag_regex": "^pi-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "pi-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["pi-sandbox/**/*"]
+    },
+    {
+      "name": "rex",
+      "tag_prefix": "rex@",
+      "tag_regex": "^rex@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "rex/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["rex/**/*"]
+    },
+    {
+      "name": "orca-sandbox",
+      "tag_prefix": "orca-sandbox@",
+      "tag_regex": "^orca-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "orca-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["orca-sandbox/**/*"]
+      },
+      {
+      "name": "opencode-sandbox",
+      "tag_prefix": "opencode-sandbox@",
+      "tag_regex": "^opencode-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "opencode-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["opencode-sandbox/**/*"]
     }
   ]
 }

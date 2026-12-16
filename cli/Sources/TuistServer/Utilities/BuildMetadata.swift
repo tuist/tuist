@@ -73,21 +73,28 @@ public enum BuildMetadata {
         return components.url
     }
 
-    public static func discoverLimit(serverURL: URL) async -> Int {
-        guard let url = discoveryURL(serverURL: serverURL) else { return 20 }
+    /// One session for the process. On Linux, FoundationNetworking can abort the process when a session is invalidated
+    /// and released while libcurl still holds its multi handle ("_MultiHandle deallocated with non-zero retain count").
+    private static let limitSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 2
         configuration.timeoutIntervalForResource = 2
-        let session = URLSession(configuration: configuration, delegate: NoMetadataRedirects(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
+        return URLSession(configuration: configuration, delegate: NoMetadataRedirects(), delegateQueue: nil)
+    }()
+
+    /// The most custom-metadata values a server takes.
+    public static let maximumLimit = 64
+
+    public static func discoverLimit(serverURL: URL) async -> Int {
+        guard let url = discoveryURL(serverURL: serverURL) else { return 20 }
         do {
-            let (_, response) = try await session.data(from: url)
+            let (_, response) = try await limitSession.data(from: url)
             guard let response = response as? HTTPURLResponse, response.statusCode == 200,
                   let header = response.value(forHTTPHeaderField: "x-tuist-custom-metadata-max-values"),
-                  let limit = Int(header), (20 ... 64).contains(limit)
+                  let limit = Int(header), (20 ... maximumLimit).contains(limit)
             else { return 20 }
             return limit
         } catch {

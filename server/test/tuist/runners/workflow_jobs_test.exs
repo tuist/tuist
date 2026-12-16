@@ -442,7 +442,21 @@ defmodule Tuist.Runners.WorkflowJobsTest do
       :ok = WorkflowJobs.transition_claimed(910_035, "pod-1", claimed_at)
       :ok = WorkflowJobs.transition_running(910_035, "runner-x", claimed_at)
 
-      assert :ok = WorkflowJobs.requeue_by_handle(910_035, claimed_at)
+      handler_id = "workflow-jobs-requeued-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Telemetry.event_name_job_requeued(),
+          fn _name, _measurements, metadata, _config -> send(test_pid, {:requeued, metadata}) end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      assert :ok = WorkflowJobs.requeue_by_handle(910_035, claimed_at, "stale_claim")
+      assert_received {:requeued, %{reason: "stale_claim"}}
 
       row = get_row!(910_035)
       assert row.status == "queued"

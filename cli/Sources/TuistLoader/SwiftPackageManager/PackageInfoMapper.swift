@@ -2687,15 +2687,18 @@ extension ProjectDescription.Settings {
             "OTHER_SWIFT_FLAGS": ["$(inherited)"],
         ]
 
-        // Swift's back-deployment compatibility dylibs (e.g. libswiftCompatibilitySpan) ship only in the
-        // toolchain's versioned prebuilt directory, not in the simulator/device runtime. Packages that adopt
-        // back-deployed stdlib types (Span, RawSpan, ...) reference them via @rpath, so expose that directory
-        // to dyld; otherwise loading the product fails with "Library not loaded: @rpath/libswiftCompatibilitySpan.dylib".
-        settingsDictionary.appendArraySetting(
-            key: "LD_RUNPATH_SEARCH_PATHS",
-            values: try await SwiftBackDeploymentLibrariesProvider.current.runpathSearchPaths(),
-            includeInherited: true
-        )
+        // Builds and tests may need Swift compatibility dylibs (e.g. libswiftCompatibilitySpan) from the toolchain.
+        // Only define the build action's paths so archives don't embed a host-specific LC_RPATH that can fail Gatekeeper.
+        let backDeploymentPaths = try await SwiftBackDeploymentLibrariesProvider.current.runpathSearchPaths()
+        if !backDeploymentPaths.isEmpty {
+            let key = SwiftBackDeploymentLibrariesProvider.runpathsSettingPrefix
+            settingsDictionary["\(key)_build"] = .array(backDeploymentPaths)
+            settingsDictionary.appendArraySetting(
+                key: "LD_RUNPATH_SEARCH_PATHS",
+                values: ["$(\(key)_$(ACTION))"],
+                includeInherited: true
+            )
+        }
 
         if !enabledTraits.isEmpty {
             var traitConditions: Set<String> = []

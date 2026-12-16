@@ -124,8 +124,10 @@ extension CargoClangInvocation {
                 exec -a cc -- "$@"
               ' -- "${BASH_ENV+x}" "${BASH_ENV-}" "${SHLVL-0}" "$TUIST_CARGO_CC_COMPILER" "$@"
             fi
-            # A recorded build script's compiler must reach the hook, which records it too.
-            if [ -n "${TUIST_CARGO_CACHE_REMOTE_URL:-}" ] && [ -z "${TUIST_CARGO_READ_SCRIPT:-}" ]; then
+            # A recorded build script's compiler must reach the hook, which records it too. Without a cache token
+            # (signed out, no cache grant, or still on its way) small sources are worth caching locally.
+            if [ -n "${TUIST_CARGO_CACHE_REMOTE_URL:-}" ] && [ -z "${TUIST_CARGO_READ_SCRIPT:-}" ] &&
+               [ -n "${TUIST_CARGO_CACHE_TOKEN_FILE:-}" ] && [ -e "$TUIST_CARGO_CACHE_TOKEN_FILE" ]; then
               for TUIST_CARGO_CC_INPUT do
                 case "$TUIST_CARGO_CC_INPUT" in
                   *.c)
@@ -200,7 +202,10 @@ struct CargoClangInvocation: CargoCacheAction {
             let base = URL(fileURLWithPath: directory.pathString)
             let destination = URL(fileURLWithPath: parsed.output, relativeTo: base).standardizedFileURL
             guard destination.pathExtension == "o" else { return nil }
-            if environment["TUIST_CARGO_CACHE_REMOTE_URL"] != nil {
+            // Without a cache token (signed out, no cache grant, or still on its way), small sources are cached locally.
+            if environment["TUIST_CARGO_CACHE_REMOTE_URL"] != nil,
+               let token = environment["TUIST_CARGO_CACHE_TOKEN_FILE"], FileManager.default.fileExists(atPath: token)
+            {
                 let source = URL(fileURLWithPath: parsed.source, relativeTo: base).resolvingSymlinksInPath()
                 // Small translation units often compile faster than remote discovery and transfer.
                 guard (try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) >= minimumRemoteSourceBytes else {

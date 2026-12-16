@@ -610,6 +610,24 @@ defmodule Tuist.StorageTest do
     end
   end
 
+  describe "object_missing?/2" do
+    test "is true only when the store answers 404, never when it fails or cannot be reached" do
+      stub(Environment, :s3_bucket_name, fn -> "bucket" end)
+      stub(ExAws.Config, :new, fn :s3 -> %{} end)
+      stub(ExAws.S3, :head_object, fn "bucket", "key" -> %S3{} end)
+
+      for {answer, missing} <- [
+            {{:error, {:http_error, 404, %{}}}, true},
+            {{:ok, %{}}, false},
+            {{:error, {:http_error, 503, %{}}}, false},
+            {{:error, :timeout}, false}
+          ] do
+        expect(ExAws, :request, fn _operation, _opts -> answer end)
+        assert Storage.object_missing?("key", :test) == missing
+      end
+    end
+  end
+
   describe "get_object_as_string/1" do
     test "obtains the object using ExAws.S3 and sends the right telemetry event" do
       # Given

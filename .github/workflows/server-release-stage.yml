@@ -291,7 +291,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -413,7 +413,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -488,7 +488,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -571,6 +571,7 @@ jobs:
       - uses: ./.github/actions/mise-install
         with:
           install: "git-cliff"
+          cache: "false"
 
       - name: Get release notes
         id: release-notes
@@ -604,16 +605,42 @@ jobs:
           set -euo pipefail
           echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
 
+      # The cascade's build-xcresult-processor-image job built and pushed
+      # this commit's image before the lock; this only gives it the
+      # release's tags. Without that image (the job failed, or another
+      # caller), build and push it here.
+      - id: prebuilt
+        name: Tag the prebuilt image
+        env:
+          IMAGE: ghcr.io/tuist/tuist-xcresult-processor
+          VERSION: ${{ needs.check-releases.outputs.xcresult-processor-image-next-version-number }}
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          prebuilt="$IMAGE:sha-${DEPLOY_SHA:0:12}"
+          if crane manifest "$prebuilt" >/dev/null 2>&1; then
+            crane tag "$prebuilt" "$VERSION"
+            crane tag "$prebuilt" latest
+            echo "Tagged $prebuilt as $VERSION and latest."
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No $prebuilt; building the image here."
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Initialize Packer
+        if: steps.prebuilt.outputs.tagged != 'true'
         working-directory: infra/xcresult-processor-image
         run: packer init -upgrade xcresult-processor.pkr.hcl
 
       - uses: ./.github/actions/reclaim-tart-disk
+        if: steps.prebuilt.outputs.tagged != 'true'
 
       # The processor parses .xcresult bundles from *all* customer runner
       # profiles, so `xcode-version` tracks the newest stable Xcode rather
       # than following beta or RC profiles onto a prerelease toolchain.
       - name: Build image
+        if: steps.prebuilt.outputs.tagged != 'true'
         working-directory: infra/xcresult-processor-image
         run: |
           set -euo pipefail
@@ -633,6 +660,7 @@ jobs:
       # with no GHCR throttling; if that stops holding, lower it back
       # rather than reaching for a larger chunk size.
       - name: Push image to GHCR
+        if: steps.prebuilt.outputs.tagged != 'true'
         timeout-minutes: 90
         uses: ./.github/actions/tart-push
         with:

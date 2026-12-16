@@ -24,8 +24,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   script from building the repository again for an hour.
 
   Only the clone gets a credential: the token `Router.credentials/3` mints
-  for that repository, in the command's environment, unset before the
-  script runs. The script gets the Tuist environment
+  for that repository, or for a GitLab project the account's GitLab
+  connection's API token (`Repositories.clone/2`), in the command's
+  environment, unset before the script runs. The script gets the Tuist environment
   (`Sandboxes.tuist_env/2`), which holds none, so the snapshot holds none.
   A Mac build's script also gets an identity token with the CI preset on the
   account's cache (`Tuist.Sandboxes.CommandCredentials`), valid only while
@@ -52,8 +53,6 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
-  alias Tuist.GitHub.Client, as: GitHubClient
-  alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
@@ -62,13 +61,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.Repositories
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
-  alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.Xcode
-  alias Tuist.VCS
 
   require Logger
 
@@ -163,17 +161,47 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # and searches `~/Library/Developer/Toolchains` before the mount, so a link
   # there, refreshed once per boot before anything builds, gives every boot the
   # same commands. Xcode then warns that the mount's copy is already registered.
+  # The link names the asset's disk image attached at Xcode's own fixed mount
+  # point (`DVTDownloads/MetalToolchain/mounts/<asset>`), so each boot attaches
+  # the same asset's image again with `hdiutil` (0.6 s on a cold guest), or the
+  # newest installed asset on a disk linked elsewhere. Asking Xcode for the
+  # mount (`xcodebuild -showComponent`), now the fallback when no image
+  # attaches, took 12 s on a cold boot, most of a repository Mac's first
+  # command (production, Xcode 27.2, 2026-12-13). A Mac starts the link at
+  # create (`Devices.boot_in_background/2`) and a command that arrives meanwhile
+  # waits for that run instead of starting its own.
   @link_metal_toolchain """
   __tuist_link_metal_toolchain() {
-    local link="$HOME/Library/Developer/Toolchains/Metal.xctoolchain" marker="$HOME/.tuist-sandbox/metal-toolchain-boot" booted mount
+    local link="$HOME/Library/Developer/Toolchains/Metal.xctoolchain" marker="$HOME/.tuist-sandbox/metal-toolchain-boot" booted mount holder i=0
+    local mounts="$HOME/Library/Developer/DVTDownloads/MetalToolchain/mounts" assets=/System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain target id= image
     [ ! -d "$link" ] || return 0
     booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
     [ "$(cat "$marker" 2> /dev/null)" != "$booted" ] || return 0
-    mount=$(xcodebuild -showComponent metalToolchain -json 2> /dev/null | plutil -extract toolchainSearchPath raw -o - - 2> /dev/null) || mount=
-    if [ -n "$mount" ] && [ -d "$mount/Metal.xctoolchain" ]; then
-      mkdir -p "${link%/*}" && ln -sfn "$mount/Metal.xctoolchain" "$link" || true
+    mkdir -p "${marker%/*}" || return 0
+    until mkdir "$marker.lock" 2> /dev/null; do
+      holder=$(cat "$marker.lock/pid" 2> /dev/null) || holder=
+      if [ -n "$holder" ] && ! kill -0 "$holder" 2> /dev/null; then rm -rf "$marker.lock"; continue; fi
+      i=$((i + 1)); [ "$i" -le 120 ] || return 0
+      sleep 0.25
+    done
+    echo $$ > "$marker.lock/pid"
+    if [ ! -d "$link" ] && [ "$(cat "$marker" 2> /dev/null)" != "$booted" ]; then
+      target=$(readlink "$link" 2> /dev/null) || target=
+      case "$target" in "$mounts"/*/Metal.xctoolchain) id=${target#"$mounts"/}; id=${id%/Metal.xctoolchain} ;; esac
+      [ -n "$id" ] && [ -d "$assets/$id.asset" ] || id=$(ls -t "$assets" 2> /dev/null | sed -nE 's/^([0-9a-f]+)\\.asset$/\\1/p' | head -1)
+      image=$(ls "$assets/$id.asset/AssetData/Restore/"*.dmg 2> /dev/null | head -1) || image=
+      mount=
+      if [ -n "$id" ] && [ -n "$image" ] && mkdir -p "$mounts/$id"; then
+        [ -d "$mounts/$id/Metal.xctoolchain" ] || hdiutil attach -quiet -nobrowse -readonly -noverify -noautofsck -mountpoint "$mounts/$id" "$image" > /dev/null 2>&1 || true
+        [ ! -d "$mounts/$id/Metal.xctoolchain" ] || mount="$mounts/$id"
+      fi
+      [ -n "$mount" ] || mount=$(xcodebuild -showComponent metalToolchain -json 2> /dev/null | plutil -extract toolchainSearchPath raw -o - - 2> /dev/null) || mount=
+      if [ -n "$mount" ] && [ -d "$mount/Metal.xctoolchain" ]; then
+        mkdir -p "${link%/*}" && ln -sfn "$mount/Metal.xctoolchain" "$link" || true
+      fi
+      printf '%s' "$booted" > "$marker" || true
     fi
-    mkdir -p "${marker%/*}" && printf '%s' "$booted" > "$marker" || true
+    rm -rf "$marker.lock"
   }
   __tuist_link_metal_toolchain
   unset -f __tuist_link_metal_toolchain
@@ -351,7 +379,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   """
   def mac_source(%Account{} = account, repository, attrs) when is_binary(repository) do
     cond do
-      not Regex.match?(@repository, repository) ->
+      not Repositories.valid?(repository) ->
         {:error, :invalid_parameters}
 
       Map.get(Sandboxes.platform_defaults(attrs), :platform) not in [:darwin, "darwin"] ->
@@ -602,19 +630,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     end
   end
 
-  # The default branch's head as GitHub reports it through the account's
-  # installation, which the build clones.
-  defp default_branch_head(account_id, repository) do
-    with {:ok, installation} <- VCS.get_github_app_installation_for_account(account_id),
-         {:ok, %{"default_branch" => default}} when is_binary(default) <-
-           GitHubClient.get_repository(installation, repository),
-         {:ok, %{"commit" => %{"sha" => head}}} when is_binary(head) <-
-           GitHubClient.get_branch(installation, repository, default) do
-      {:ok, head}
-    else
-      _ -> {:error, :unavailable}
-    end
-  end
+  # The default branch's head as the repository's host reports it, which
+  # the build clones.
+  defp default_branch_head(account_id, repository), do: Repositories.default_branch_head(account_id, repository)
 
   # A Linux environment's Mac snapshots age out after six hours; a committed
   # setup's on its projects' schedule, if any.
@@ -845,7 +863,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # (`Tuist.Sandboxes.RepositorySetups`) replaces the environments' scripts
   # for it, and its row, when it names a `prebuild`, is the one environment.
   # Without one, the enabled Linux Claude Code environments with a macOS
-  # setup script, oldest first, and no config. When GitHub cannot be read,
+  # setup script, oldest first, and no config. When the host cannot be read,
   # the row the last read left stands in, without `boot`.
   defp mac_environments(%Account{} = account, repository) do
     {config, environments} =
@@ -892,15 +910,11 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
   @doc false
   # Any account member can name the repository, and the build clones it with
-  # the account's GitHub installation: only a github.com repository one of
-  # the account's projects is connected to is built, under its connected name.
-  def connected_repository(account, repository) do
-    repository
-    |> Projects.projects_by_vcs_repository_full_handle(preload: [:vcs_connection], client_url: "https://github.com")
-    |> Enum.find_value(fn project ->
-      if project.account_id == account.id, do: project.vcs_connection.repository_full_handle
-    end)
-  end
+  # the account's credentials: only a github.com repository one of the
+  # account's projects is connected to, or a GitLab project the account's
+  # GitLab connection reads, is built, under its canonical name
+  # (`Repositories.connected/2`).
+  def connected_repository(account, repository), do: Repositories.connected(account, repository)
 
   # A Mac build of a Linux environment runs its macOS setup script for the
   # Macs its sessions create; every other build runs its own platform's.
@@ -1030,8 +1044,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   end
 
   defp start_command(build, agent_environment, sandbox) do
-    url = "https://github.com/" <> build.repository
-    {git_env, _secret} = Router.credentials(agent_environment.account, url, :account)
+    {url, git_env} = Repositories.clone(agent_environment.account, build.repository)
     path = clone_path(build, agent_environment, sandbox)
 
     env =
@@ -1073,18 +1086,26 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
       {:error, reason} when reason in @retryable_errors ->
         {:snooze, @retry_seconds}
 
-      # A Mac's idle pause can beat the first command, and CI can take the
-      # slot it freed before the command resumes it. The builder has done
-      # nothing yet: drop it, and the next step places a new one on a host
-      # with an idle slot.
-      {:error, {:host_busy, _why}} ->
-        _ = Sandboxes.delete(sandbox)
-        {:snooze, @retry_seconds}
-
       {:error, reason} ->
-        fail(build, sandbox, reason)
+        if replace_builder?(reason, sandbox) do
+          _ = Sandboxes.delete(sandbox)
+          {:snooze, @retry_seconds}
+        else
+          fail(build, sandbox, reason)
+        end
     end
   end
+
+  # Builders whose first command could not start, having done nothing yet:
+  # the next step places a new one. A Mac's idle pause can beat the first
+  # command, and CI can take the slot it freed before the command resumes
+  # it. A step rescued after its pod went away resumes the paused builder,
+  # and the restored guest can fail the first exec (on 2026-12-14, "guest
+  # returned no completion proof" 80 ms after the restore); a fresh
+  # builder's failure fails the build.
+  defp replace_builder?({:host_busy, _why}, _sandbox), do: true
+  defp replace_builder?(reason, %Sandbox{state: :paused}) when is_binary(reason), do: true
+  defp replace_builder?(_reason, _sandbox), do: false
 
   defp build_script(build, agent_environment, sandbox) do
     cond do

@@ -97,6 +97,11 @@ func ParseShapes(csv string) ([]Shape, error) {
 }
 
 // Metadata describes a built shape snapshot.
+// EmbeddedExecutorArg is the kernel command line argument that makes the guest
+// agent run remote execution actions in its own process (sandbox-image's
+// sysconfig.CmdlineEmbeddedExecutor).
+const EmbeddedExecutorArg = "sbx.embedded_executor=1"
+
 type Metadata struct {
 	Name              string `json:"name"`
 	Tag               string `json:"tag"`
@@ -114,6 +119,9 @@ type Metadata struct {
 	// ToolsPmem: that tools drive is a virtio-pmem device rather than a
 	// block drive (Builder.ToolsPmem).
 	ToolsPmem bool `json:"tools_pmem,omitempty"`
+	// EmbeddedExecutor: the snapshot booted with EmbeddedExecutorArg
+	// (Builder.EmbeddedExecutor).
+	EmbeddedExecutor bool `json:"embedded_executor,omitempty"`
 	// Balloon: the snapshot has firecracker.ReportingBalloon.
 	Balloon            bool      `json:"balloon,omitempty"`
 	FirecrackerVersion string    `json:"firecracker_version"`
@@ -551,10 +559,10 @@ func (s *Store) PreviousTag(name, current string) (string, error) {
 // than workspaceGB, which creates of that size could not clone, shapes
 // whose cache placeholder drive does not match cacheDrive, shapes whose
 // tools drive does not match what toolsDrive and toolsPmem give the
-// template, and shapes
+// template, whose embedded executor boot argument is not embeddedExecutor, and shapes
 // holding a file the daemon does not own; the next create rebuilds them.
 // Sandboxes linked to a removed memfile keep their own hard link.
-func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int, cacheDrive, balloon, toolsDrive, toolsPmem bool) error {
+func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int, cacheDrive, balloon, toolsDrive, toolsPmem, embeddedExecutor bool) error {
 	templates, err := s.List()
 	if err != nil {
 		return err
@@ -571,7 +579,7 @@ func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int, c
 			dir := filepath.Join(t.Dir, shapesDir, e.Name())
 			meta := shapeMetadata(dir)
 			if strings.HasSuffix(e.Name(), buildSuffix) || !vm.Exists(filepath.Join(dir, ReadyFile)) ||
-				meta.FirecrackerVersion != firecrackerVersion || meta.WorkspaceGB != workspaceGB || meta.CacheDrive != cacheDrive || meta.Balloon != balloon ||
+				meta.FirecrackerVersion != firecrackerVersion || meta.WorkspaceGB != workspaceGB || meta.CacheDrive != cacheDrive || meta.Balloon != balloon || meta.EmbeddedExecutor != embeddedExecutor ||
 				meta.ToolsDrive != (toolsDrive && t.HasTools()) ||
 				meta.ToolsPmem != (toolsDrive && toolsPmem && t.HasTools() && InitrdTakesPmem(t.Initrd())) || !ownedByDaemon(dir) {
 				if err := os.RemoveAll(dir); err != nil {

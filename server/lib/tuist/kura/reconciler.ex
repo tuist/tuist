@@ -633,7 +633,14 @@ defmodule Tuist.Kura.Reconciler do
 
   # Always asks the row: this tick's copy may predate a drain or a newer image
   # that closed the deployment, and applying it then would act on a closed one.
-  defp ensure_running(%Deployment{} = deployment), do: Kura.mark_running(deployment)
+  # A deployment deleted with its server since leaves nothing to reconcile, and
+  # `:ok` falls through the callers' `with` like any finished pass.
+  defp ensure_running(%Deployment{} = deployment) do
+    case Kura.mark_running(deployment) do
+      {:error, :not_found} -> :ok
+      result -> result
+    end
+  end
 
   # Every live status, `:replicating` included: its workload is up on the
   # desired image and catching up from its mesh peers behind the backfill

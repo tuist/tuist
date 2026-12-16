@@ -5,6 +5,7 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Marketing.Attribution.AgentRead
   alias Tuist.Marketing.Attribution.Landing
   alias Ueberauth.Strategy.Github.OAuth
 
@@ -183,5 +184,66 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
       |> URI.decode_query()
 
     assert query == %{"utm_source" => "example.org", "utm_medium" => "referral"}
+  end
+
+  describe "agent reads" do
+    # A Cloudflare edge address, which `TuistWeb.RemoteIp` trusts to speak
+    # for the client.
+    @edge {104, 22, 160, 71}
+
+    defp agent_fetch(path, agent, opts \\ []) do
+      %{build_conn() | remote_ip: Keyword.get(opts, :peer, @edge), host: URI.parse(Tuist.Environment.app_url()).host}
+      |> put_req_header("user-agent", "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; #{agent}/1.0")
+      |> put_req_header("x-tuist-known-bot", Keyword.get(opts, :known_bot, "true"))
+      |> put_req_header("x-tuist-bot-category", Keyword.get(opts, :category, "AI Assistant"))
+      |> put_req_header("accept", Keyword.get(opts, :accept, "text/html"))
+      |> get(path)
+    end
+
+    defp agent_reads(agent) do
+      AgentRead.Buffer.flush()
+      ClickHouseRepo.all(from(r in AgentRead, where: r.agent == ^agent))
+    end
+
+    test "counts a page a verified agent fetched, and its Markdown as the same page, with its category" do
+      agent = "Probe#{System.unique_integer([:positive])}-User"
+      site = URI.parse(Tuist.Environment.app_url()).host
+
+      assert agent |> then(&agent_fetch("/about", &1)) |> html_response(200)
+
+      assert agent
+             |> then(&agent_fetch("/marketing-markdown/about", &1, category: "Search Engine Crawler"))
+             |> response(200)
+
+      assert [
+               %{site: ^site, path: "/about", locale: "", category: "AI Assistant"},
+               %{site: ^site, path: "/about", locale: "", category: "Search Engine Crawler"}
+             ] = agent |> agent_reads() |> Enum.sort_by(& &1.category)
+    end
+
+    test "counts Markdown asked for by Accept or by URL as its page, and the llms.txt indexes" do
+      agent = "Probe#{System.unique_integer([:positive])}-User"
+
+      negotiated = agent_fetch("/pricing", agent, accept: "text/markdown")
+      assert response_content_type(negotiated, :markdown) =~ "text/markdown"
+      assert agent |> then(&agent_fetch("/en/docs-markdown/guides/install-tuist", &1)) |> response(200)
+      assert agent |> then(&agent_fetch("/llms.txt", &1)) |> response(200)
+
+      assert [
+               %{path: "/docs/guides/install-tuist", locale: "en"},
+               %{path: "/llms.txt", locale: ""},
+               %{path: "/pricing", locale: ""}
+             ] = agent |> agent_reads() |> Enum.sort_by(& &1.path)
+    end
+
+    test "ignores bots Cloudflare did not verify, claims that skipped the edge, and failed pages" do
+      agent = "Probe#{System.unique_integer([:positive])}-User"
+
+      agent_fetch("/about", agent, known_bot: "false")
+      agent_fetch("/about", agent, peer: {203, 0, 113, 7})
+      assert agent_fetch("/marketing-markdown/no-such-page-#{agent}", agent).status == 404
+
+      assert agent_reads(agent) == []
+    end
   end
 end

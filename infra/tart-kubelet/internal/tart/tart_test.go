@@ -90,6 +90,33 @@ func TestGetSurfacesProbeFailuresOtherThanNotFound(t *testing.T) {
 	}
 }
 
+// A VM that exits while `tart stop` waits out its grace period is stopped,
+// not a failed stop (2026-12-14, a macOS sandbox delete on larch b01 failed
+// with ESRCH after the guest shut down on the SIGINT). Other failures stay.
+func TestStopTreatsAnAlreadyExitedVMAsStopped(t *testing.T) {
+	cases := map[string]struct {
+		stderr string
+		ok     bool
+	}{
+		"exited before SIGKILL": {"failed to forcefully terminate the VM \"sbw-1\": No such process\n", true},
+		"exited before stop":    {"VM \"sbw-1\" is not running\n", true},
+		"kill refused":          {"failed to forcefully terminate the VM \"sbw-1\": Operation not permitted\n", false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := &Client{Binary: fakeTart(t, tc.stderr, 1)}
+
+			err := c.Stop(context.Background(), "sbw-1", time.Second)
+			if tc.ok && err != nil {
+				t.Fatalf("Stop returned %v, want nil", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("Stop returned nil, want the failure surfaced")
+			}
+		})
+	}
+}
+
 // fakeTart writes a stub `tart` that prints stderr and exits with code.
 func fakeTart(t *testing.T, stderr string, code int) string {
 	t.Helper()

@@ -82,6 +82,7 @@ func main() {
 	metricsAddr := envOr("METRICS_ADDR", ":9470")
 	adminAddr := os.Getenv("ADMIN_ADDR")
 	directExecAddr := os.Getenv("DIRECT_EXEC_ADDR")
+	portRelayAddr := os.Getenv("PORT_RELAY_ADDR")
 	bootTimeout := durationEnv(logger, "BOOT_TIMEOUT", sandbox.DefaultBootTimeout)
 	templateBootTimeout := durationEnv(logger, "TEMPLATE_BOOT_TIMEOUT", template.DefaultBootTimeout)
 	shutdownTimeout := durationEnv(logger, "SHUTDOWN_TIMEOUT", 60*time.Second)
@@ -327,8 +328,11 @@ func main() {
 	// virtio-pmem device the guest mounts with DAX, for templates whose
 	// initramfs takes one. Changing it rebuilds those shape snapshots.
 	toolsPmem := toolsDrive && os.Getenv("TOOLS_PMEM") == "true"
+	// Remote execution only: template snapshots boot the guest agent in
+	// embedded executor mode. Changing it rebuilds the shape snapshots.
+	embeddedExecutor := os.Getenv("EMBEDDED_EXECUTOR") == "true"
 	store := &template.Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive, toolsPmem); err != nil {
+	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive, toolsPmem, embeddedExecutor); err != nil {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
@@ -393,10 +397,11 @@ func main() {
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
 		UIDBase: uidBase, DNS: dns, FirecrackerVersion: fcVersion, WorkspaceGB: templateWorkspaceGB,
 		BootTimeout: templateBootTimeout, Log: logger, Events: events,
-		CacheDrive: cacheDriveInTemplate,
-		Balloon:    balloon,
-		ToolsDrive: toolsDrive,
-		ToolsPmem:  toolsPmem,
+		CacheDrive:       cacheDriveInTemplate,
+		Balloon:          balloon,
+		ToolsDrive:       toolsDrive,
+		ToolsPmem:        toolsPmem,
+		EmbeddedExecutor: embeddedExecutor,
 		Observe: func(shape template.Shape, elapsed time.Duration, err error) {
 			if err == nil {
 				metrics.TemplateBuild.WithLabelValues(shape.String()).Observe(elapsed.Seconds())
@@ -617,6 +622,28 @@ func main() {
 		return store.Get(templateName, manager.DefaultTemplateTag())
 	})
 
+	disk := diskusage.Accounter{
+		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
+		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), HostDataDir: os.Getenv("HOST_DATA_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
+	}
+	diskReport := func() protocol.DiskReport {
+		report, err := disk.Report()
+		if err != nil {
+			logger.Warn("measuring disk usage", "error", err)
+		}
+		metrics.DiskSandboxesBytes.Set(float64(report.SandboxesBytes))
+		metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
+		return report
+	}
+	// Measure before /metrics serves: the first report to the server comes
+	// a report interval after connecting, and until then every restart
+	// exported 0 bytes available (production, 2026-12-15). The hello's
+	// report walks the jails moments later; free space is one statfs.
+	if _, available, err := diskusage.Filesystem(dataDir); err == nil {
+		metrics.DiskAvailableBytes.Set(float64(available))
+	}
+	metrics.MemoryUsedBytes.Set(float64(hostinfo.MemoryUsed()))
+
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -654,17 +681,21 @@ func main() {
 		}()
 	}
 
-	disk := diskusage.Accounter{
-		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
-		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
-	}
-	diskReport := func() protocol.DiskReport {
-		report, err := disk.Report()
+	if portRelayAddr != "" {
+		relay, err := net.Listen("tcp", portRelayAddr)
 		if err != nil {
-			logger.Warn("measuring disk usage", "error", err)
+			logger.Error("port relay", "error", err)
+			os.Exit(1)
 		}
-		return report
+		go func() {
+			logger.Info("port relay listening", "addr", portRelayAddr)
+			if err := direct.ServePortRelay(ctx, relay, manager, logger); err != nil {
+				logger.Error("port relay", "error", err)
+				os.Exit(1)
+			}
+		}()
 	}
+
 	// Each sandbox carries its jail's share of the disk report. The list is
 	// taken before the measurement, so a sandbox listed as paused was
 	// measured after its pause wrote its memory image.
@@ -690,8 +721,10 @@ func main() {
 					ExecutionDeadlines:     true,
 					ExecutionSlots:         executionSlots,
 					DirectExecEndpoint:     directExecEndpoint,
+					PortRelayEndpoint:      portRelayAddr,
 					SnapshotCompat:         snapshotCompat,
 					LazyDisks:              true,
+					LazyDiskSnapshots:      true,
 					SealedArchives:         true,
 					CPUGuarantees:          vmCgroups != nil,
 					CacheGrants:            cacheImages != nil,
@@ -710,8 +743,6 @@ func main() {
 				sandboxes := manager.List()
 				report := diskReport()
 				metrics.MemoryUsedBytes.Set(float64(used))
-				metrics.DiskSandboxesBytes.Set(float64(report.SandboxesBytes))
-				metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
 				metrics.ObserveVMs(sandboxes)
 				out := protocol.Report{Capacity: hostinfo.Capacity(), Sandboxes: withDisk(sandboxes, report), DiskSnapshots: manager.DiskSnapshots(), Memory: protocol.MemoryReport{UsedBytes: used}, Disk: report}
 				// Installs add templates between hellos.

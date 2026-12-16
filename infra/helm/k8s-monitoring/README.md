@@ -15,7 +15,7 @@ Wraps [`grafana/k8s-monitoring`](https://github.com/grafana/k8s-monitoring-helm)
 | Kubernetes control endpoint | Request latency, requests in flight, rejected requests, and scrape availability |
 | etcd | Leader state, commit latency, write-ahead-log synchronization latency, and peer round-trip time |
 | Stable outbound gateway | Controller reconciliation plus active and prepared gateway state |
-| Management cluster | Desired, current, ready, available, and up-to-date control-plane replicas |
+| Management cluster | Desired, current, ready, available, and up-to-date control-plane and MachineDeployment replicas; each Machine's phase, creation time and conditions; each HCloudMachine's server type, boot state, readiness and conditions (`kube_customresource_machine_*`, `kube_customresource_hcloudmachine_*`) |
 | Hetzner load balancers | Target health, connections, requests, and inbound/outbound bandwidth |
 
 The recommended incident alerts and Grafana setup steps are in
@@ -99,7 +99,7 @@ All of them reach it at the receiver Service's **tailnet** hostname, set by the 
 
 ### Rack Linux hosts export their own host metrics
 
-node-exporter does not run on a rack's nodes (`node.cluster.x-k8s.io/instance-type=rack`). This release is waited on before every deploy, and a node-exporter Pod on a dark rack node would keep the DaemonSet from reading as ready, so a rack that is down for transport, power or its uplink would fail every deploy. `alloy-rack`, an Alloy resource the wait reads as ready once the operator has applied it, collects a rack Linux host's metrics instead: its `prometheus.exporter.unix` reads the host's `/proc`, `/sys` and root filesystem, and the scrape keeps `job="integrations/node_exporter"`, sets `instance` to the node's name, and applies `hostMetrics.linuxHosts`' allow-list and processing rules, which it reads from the values, so a host reads as it would from node-exporter. It pushes to the receiver over the tailnet like its Kura scrape. The allow-list keeps `node_hwmon_temp_celsius` (with `node_hwmon_sensor_label` to name the inputs) and `node_thermal_zone_temp`, which is where the hosts' CPU and NVMe temperatures come from.
+node-exporter does not run on a rack's nodes (`node.cluster.x-k8s.io/instance-type=rack`). This release is waited on before every deploy, and a node-exporter Pod on a dark rack node would keep the DaemonSet from reading as ready, so a rack that is down for transport, power or its uplink would fail every deploy. `alloy-rack`, an Alloy resource the wait reads as ready once the operator has applied it, collects a rack Linux host's metrics instead: its `prometheus.exporter.unix` reads the host's `/proc`, `/sys` and root filesystem, and the scrape keeps `job="integrations/node_exporter"`, sets `instance` to the node's name, and applies `hostMetrics.linuxHosts`' allow-list and processing rules, which it reads from the values, so a host reads as it would from node-exporter. It pushes to the receiver over the tailnet like its Kura scrape. The allow-list keeps `node_hwmon_temp_celsius` (with `node_hwmon_sensor_label` to name the inputs) and `node_thermal_zone_temp`, which is where the hosts' CPU and NVMe temperatures come from. Rack hosts alone also keep `node_softnet_*` and a filtered `node_ethtool_*` (the NICs' receive drop counters and per-queue packets), so an edge's burst drops can be traced to its NIC, one receive queue or the kernel backlog without logging in.
 
 The Mac minis' temperatures, fan speeds, system power and thermal pressure come from [`macos-host-sensors`](../../macos-host-sensors/AGENTS.md) through node_exporter's textfile collector, as `macos_*` in `tuist-macos-node-exporter`. That prefix is outside the families the destination drops outside production, so every mini keeps them in every environment; it is a few dozen series per host.
 
@@ -144,8 +144,9 @@ The workload collectors reach Pulse over `http` or `https` on the same port, as 
 Per environment, staging first, then canary, then production, each its own deploy:
 
 1. The `pulse` release serves TLS beside plaintext (`tls.mode.<env>: serve`, see [its README](../pulse/README.md#tls-tlsmode)).
-2. Set `pulseClient.scheme: https` in `values-<env>.yaml`. `pulse-readiness.sh` refuses this until Certificate `pulse-tls-ca` is Ready, because Alloy fails its whole config load on a missing Secret.
-3. Once every other Pulse client is on TLS too, the `pulse` release moves to `only`.
+2. Set `pulseClient.tlsCA: true` in `values-<env>.yaml`. The writers stay on `http`, but Alloy loads `pulse-tls-ca` now. Changing the scheme and the CA Secret in one deploy let the writers send over https for up to a minute before Alloy's Secret watch caught up, and they dropped those batches (`x509: certificate signed by unknown authority`, canary).
+3. Set `pulseClient.scheme: https` in `values-<env>.yaml`. `pulse-readiness.sh` refuses this, and `tlsCA`, until Certificate `pulse-tls-ca` is Ready, because Alloy fails its whole config load on a missing Secret.
+4. Once every other Pulse client is on TLS too, the `pulse` release moves to `only`.
 
 To fall back to plaintext without a deploy, add a `scheme-override` key, which the chart never renders. Helm keeps it across later deploys, so it holds until removed (`observability` write; canary and production need an elevation):
 

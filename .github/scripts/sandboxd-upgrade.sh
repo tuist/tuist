@@ -77,10 +77,15 @@ want_config=$(k get configmap "$config_map" -o json | jq -j '.data."config.env"'
 # Init containers, and volumes only they mount, are left out too: they ran
 # when the Pod started, so a change to them (encrypting a node's
 # /data/sandboxes) waits for that Pod's next start instead of replacing it.
+# NoSchedule tolerations are left out the same way: they only decide where a
+# new Pod may start, so a running Pod needs no restart to gain one, and
+# replacing every Pod for one would pause every sandbox in the fleet.
 normalize='del(."$patch") | del(.metadata.labels."controller-revision-hash")
   | .spec.containers |= map(if .name == $c then del(.image) else . end)
   | [.spec.containers[].volumeMounts[]?.name] as $mounted
   | del(.spec.initContainers)
+  | .spec.tolerations = [.spec.tolerations[]? | select(.effect != "NoSchedule")]
+  | if .spec.tolerations == [] then del(.spec.tolerations) else . end
   | if .spec.volumes then .spec.volumes |= map(select(.name as $n | any($mounted[]; . == $n))) else . end'
 want_spec=$(jq -cS --arg c "$container" ".spec.template | $normalize" <<< "$ds")
 
@@ -305,10 +310,11 @@ for pass in first deferred; do
     [ "$failed" = 0 ] || break 2
     IFS='|' read -r pod node hash old_id image image_id <<< "${queue[$i]}"
     [ -n "$pod" ] || continue
-    # Same daemon image and a template that differs only in init containers:
-    # nothing to restart, so the Pod only moves to the current revision.
+    # Same daemon image and a template that differs only in init containers
+    # or NoSchedule tolerations: nothing to restart, so the Pod only moves to
+    # the current revision.
     if [ "$hash" != "$current_hash" ] && [ "$(bare_image "$image")" = "$want_image" ] && [ "$(have_spec "$hash")" = "$want_spec" ]; then
-      echo "Adopting $pod on $node into revision $current_hash: only its init containers differ"
+      echo "Adopting $pod on $node into revision $current_hash: only its init containers or NoSchedule tolerations differ"
       k patch pod "$pod" --type=merge -p "$(jq -cn --arg h "$current_hash" '{metadata: {labels: {"controller-revision-hash": $h}}}')" >/dev/null
       hash=$current_hash
     fi

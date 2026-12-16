@@ -39,6 +39,9 @@ defmodule Tuist.Sandboxes.Commands do
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.Workers.CommandWatchWorker
   alias Tuist.Sandboxes.Workers.EndLeaseWorker
+  alias Tuist.Tasks
+
+  require Logger
 
   @residency "commands"
   @lease_seconds 600
@@ -49,6 +52,7 @@ defmodule Tuist.Sandboxes.Commands do
   @max_timeout_ms to_timeout(hour: 6)
   @max_wait_seconds 50
   @chunk_bytes 512 * 1024
+  @max_collect_seconds 10
   @max_stdin_bytes 256 * 1024
   # Linux caps each environment string at 128 KiB (MAX_ARG_STRLEN), so the
   # base64 of a stdin write travels in parts of at most this many bytes.
@@ -59,15 +63,55 @@ defmodule Tuist.Sandboxes.Commands do
   @invalid_cwd_exit_code 46
   @list_limit 100
   @finished_retention_days 7
+  # A start this slow logs how long each of its steps took.
+  @slow_start_ms 500
+  @steps {__MODULE__, :steps}
+  @db {__MODULE__, :db}
   @env_name ~r/\A[A-Za-z_][A-Za-z0-9_]*\z/
+
+  # How long a start with a wait blocks on the command's exit before the
+  # read's polling takes over.
+  @launch_wait_ms 1_000
 
   @dir ~S|d="$HOME/.cache/tuist/commands/$TUIST_COMMAND_ID"|
 
+  @kill_script @dir <>
+                 """
+
+                 [ -d "$d" ] || exit #{@missing_exit_code}
+                 """ <>
+                 ~S"""
+                 [ -e "$d/exit_code" ] && exit 0
+                 # Readers take the command as running, not lost, until it is marked.
+                 : > "$d/killing"
+                 mark() { [ -s "$d/killed" ] || printf '%s' "$TUIST_REASON" > "$d/killed"; }
+                 # A note goes to the command's stderr once nothing else writes
+                 # it, and the command reads as ended only after it.
+                 [ -n "${TUIST_NOTE-}" ] || mark
+                 : > "$d/stdin_closed"
+                 pid=$(cat "$d/pid")
+                 if kill -TERM -- -"$pid" 2> /dev/null; then
+                   i=0
+                   while kill -0 -- -"$pid" 2> /dev/null && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
+                   kill -KILL -- -"$pid" 2> /dev/null || true
+                 fi
+                 if [ -n "${TUIST_NOTE-}" ]; then printf '\n%s\n' "$TUIST_NOTE" >> "$d/stderr"; mark; fi
+                 exit 0
+                 """
+
   # The feeder copies what `write_stdin/4` appends to `stdin` into the
   # command, and ends its stdin once `stdin_closed` exists and everything is
-  # copied (at once when stdin is not attached). The script waits for the
-  # pid file, which the detached shell writes after setsid: until then the
-  # command is still in the starting exec's process group.
+  # copied (at once when stdin is not attached).
+  #
+  # `launch.pl` forks a child that calls setsid and runs the command, and
+  # returns once the child's exec closes a close-on-exec pipe: a macOS guest
+  # kills the exec's process group as the exec returns, so the child must
+  # have left it by then. It writes the child's pid, the session to kill.
+  # With `launch_wait_ms` it then waits for the command's shell to exit, up
+  # to that long: a timed sleep in a macOS guest overshoots by up to 150 ms,
+  # so a short command's exit wakes the start instead of a poll noticing it.
+  # The wait follows the shell, not file descriptors, so a daemon the
+  # command leaves behind does not hold it.
   #
   # The script enters the command's working directory itself: the guest
   # agent refuses to start any process in a missing directory, which would
@@ -101,20 +145,66 @@ defmodule Tuist.Sandboxes.Commands do
                     select(undef, undef, undef, 0.1);
                   }
                   FEED
-                  unset TUIST_COMMAND TUIST_STDIN TUIST_CWD
+                  timeout_ms=${TUIST_TIMEOUT_MS-}
+                  timeout_note=${TUIST_TIMEOUT_NOTE-}
+                  unset TUIST_COMMAND TUIST_STDIN TUIST_CWD TUIST_TIMEOUT_MS TUIST_TIMEOUT_NOTE
                   # Both clients append progress here (`read/3` returns the last line).
                   : "${STRUO_PROGRESS:=$d/struo-progress.jsonl}"
                   : "${ONCE_PROGRESS:=$d/struo-progress.jsonl}"
                   export STRUO_PROGRESS ONCE_PROGRESS
-                  perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' \
-                    /bin/bash -c 'echo $$ > "$1/pid"; perl "$1/feed.pl" "$1" | /bin/bash -l "$1/command" > "$1/stdout" 2> "$1/stderr"; echo $? > "$1/exit_code.tmp"; mv "$1/exit_code.tmp" "$1/exit_code"' _ "$d" \
-                    < /dev/null > /dev/null 2>&1 &
-                  i=0
-                  while [ ! -s "$d/pid" ]; do
-                    i=$((i + 1))
-                    [ "$i" -le 200 ] || { echo "the command did not start" >&2; exit 1; }
-                    sleep 0.05
-                  done
+                  cat > "$d/launch.pl" <<'LAUNCH'
+                  use POSIX ();
+                  use Time::HiRes ();
+                  my ($pid_file, $wait_ms) = splice(@ARGV, 0, 2);
+                  pipe(my $r, my $w) or die "pipe: $!\n";
+                  defined(my $pid = fork) or die "fork: $!\n";
+                  if (!$pid) {
+                    close $r;
+                    my $fail = sub { syswrite($w, "$_[0]: $!"); POSIX::_exit(127) };
+                    POSIX::setsid() or $fail->("setsid");
+                    open(STDIN, '<', '/dev/null') && open(STDOUT, '>', '/dev/null') && open(STDERR, '>&', \*STDOUT) or $fail->("open");
+                    exec(@ARGV) or $fail->("exec");
+                  }
+                  close $w;
+                  # Close-on-exec closes the pipe once the child runs the program.
+                  if (sysread($r, my $error, 4096)) { waitpid($pid, 0); die "$error\n" }
+                  open(my $out, '>', "$pid_file.tmp") or die "$pid_file: $!\n";
+                  print $out "$pid\n";
+                  close $out or die "$pid_file: $!\n";
+                  rename("$pid_file.tmp", $pid_file) or die "$pid_file: $!\n";
+                  exit 0 unless $wait_ms > 0;
+                  eval {
+                    local $SIG{ALRM} = sub { die "wait\n" };
+                    Time::HiRes::alarm($wait_ms / 1000);
+                    waitpid($pid, 0);
+                    Time::HiRes::alarm(0);
+                  };
+                  exit 0;
+                  LAUNCH
+                  perl "$d/launch.pl" "$d/pid" "${launch_wait_ms:-0}" \
+                    /bin/bash -c 'perl "$1/feed.pl" "$1" | /bin/bash -l "$1/command" > "$1/stdout" 2> "$1/stderr"; echo $? > "$1/exit_code.tmp"; mv "$1/exit_code.tmp" "$1/exit_code"' _ "$d" \
+                    || { echo "the command did not start" >&2; exit 1; }
+                  if [ -n "$timeout_ms" ]; then
+                  cat > "$d/kill.sh" <<'KILL'
+                  """ <>
+                  @kill_script <>
+                  ~S"""
+                  KILL
+                  cat > "$d/watch.pl" <<'WATCH'
+                  use Time::HiRes qw(time sleep);
+                  my ($d, $ms) = @ARGV;
+                  my $end = time + $ms / 1000;
+                  while (!-e "$d/exit_code") {
+                    my $left = $end - time;
+                    if ($left <= 0) { exec "/bin/bash", "$d/kill.sh" or exit 1 }
+                    sleep($left < 1 ? $left : 1);
+                  }
+                  WATCH
+                  # If the watchdog does not start, the server's watcher still
+                  # kills the command, only later.
+                  TUIST_REASON=timeout TUIST_NOTE="$timeout_note" \
+                    perl "$d/launch.pl" "$d/watch_pid" 0 perl "$d/watch.pl" "$d" "$timeout_ms" || true
+                  fi
                   """
 
   # Prints `<state> <exit code or -> <stdout size> <stderr size> <reason or ->
@@ -136,12 +226,25 @@ defmodule Tuist.Sandboxes.Commands do
                    if [ -e "$d/exit_code" ]; then
                      state=exited
                    elif ! kill -0 "$(cat "$d/pid" 2> /dev/null)" 2> /dev/null; then
-                     [ -e "$d/exit_code" ] && state=exited || state=lost
+                     if [ -e "$d/exit_code" ]; then
+                       state=exited
+                     # A kill in progress (the guest's timeout watchdog runs
+                     # beside readers) ends the command; it is not lost.
+                     elif [ -e "$d/killing" ] && [ ! -s "$d/killed" ]; then
+                       :
+                     else
+                       state=lost
+                     fi
                    fi
                    so=$(( $(wc -c < "$d/stdout") ))
                    se=$(( $(wc -c < "$d/stderr") ))
                    [ "$state" != running ] && break
-                   [ "$so" -gt "$TUIST_STDOUT_OFFSET" ] || [ "$se" -gt "$TUIST_STDERR_OFFSET" ] && break
+                   # With TUIST_UNTIL_EXIT, only a full chunk ends the wait before the exit.
+                   if [ "${TUIST_UNTIL_EXIT-}" = 1 ]; then
+                     [ $(( so - TUIST_STDOUT_OFFSET )) -ge "$TUIST_CHUNK" ] || [ $(( se - TUIST_STDERR_OFFSET )) -ge "$TUIST_CHUNK" ] && break
+                   else
+                     [ "$so" -gt "$TUIST_STDOUT_OFFSET" ] || [ "$se" -gt "$TUIST_STDERR_OFFSET" ] && break
+                   fi
                    [ "$(date +%s)" -ge "$end" ] && break
                    # Every 0.1 s for the first two seconds, so a short command's
                    # exit reaches the caller at once, then every 0.5 s.
@@ -198,28 +301,6 @@ defmodule Tuist.Sandboxes.Commands do
 
   # Signals the command's session (its pid is the group id), then kills
   # what is left after five seconds. The first reason recorded wins.
-  @kill_script @dir <>
-                 """
-
-                 [ -d "$d" ] || exit #{@missing_exit_code}
-                 """ <>
-                 ~S"""
-                 [ -e "$d/exit_code" ] && exit 0
-                 mark() { [ -s "$d/killed" ] || printf '%s' "$TUIST_REASON" > "$d/killed"; }
-                 # A note goes to the command's stderr once nothing else writes
-                 # it, and the command reads as ended only after it.
-                 [ -n "${TUIST_NOTE-}" ] || mark
-                 : > "$d/stdin_closed"
-                 pid=$(cat "$d/pid")
-                 if kill -TERM -- -"$pid" 2> /dev/null; then
-                   i=0
-                   while kill -0 -- -"$pid" 2> /dev/null && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
-                   kill -KILL -- -"$pid" 2> /dev/null || true
-                 fi
-                 if [ -n "${TUIST_NOTE-}" ]; then printf '\n%s\n' "$TUIST_NOTE" >> "$d/stderr"; mark; fi
-                 exit 0
-                 """
-
   def residency, do: @residency
   def max_stdin_bytes, do: @max_stdin_bytes
 
@@ -231,8 +312,9 @@ defmodule Tuist.Sandboxes.Commands do
   `:residency` (a residency the caller already holds on the sandbox, such
   as a thread's run, for the command to run under instead of the shared
   `commands` one; it outlives the command and its holder ends it),
-  `:env`, `:cwd` (default the workspace), `:timeout_ms` (default one hour, at
-  most six), `:stdin` (`true` to keep stdin open for `write_stdin/5`;
+  `:env`, `:cwd` (default the workspace), `:timeout_ms` (default one hour,
+  pushed back to the new expiry whenever the sandbox is extended, see
+  `Tuist.Sandboxes.extend/2`; at most six hours when given), `:stdin` (`true` to keep stdin open for `write_stdin/5`;
   otherwise the command reads an empty stdin), `:id` (a UUID the client
   chose, so that sending the request again answers the command it started
   instead of starting another), `:await_setup` (`false` to start without
@@ -252,18 +334,86 @@ defmodule Tuist.Sandboxes.Commands do
     with {:ok, script} <- script(params),
          {:ok, env} <- validate_env(Map.get(params, :env) || %{}),
          {:ok, id} <- command_id(Map.get(params, :id)) do
+      started = System.monotonic_time(:millisecond)
+      Process.put(@steps, [])
+      Process.put(@db, {0, 0})
+
       # A request sent again with the same `id`, such as after a gateway
       # error hid the answer, gets the command the first one started.
-      case id && get(sandbox, id) do
-        {:ok, command} ->
-          {:ok, serialize(command)}
+      result =
+        case id && step(:lookup, fn -> get(sandbox, id) end) do
+          {:ok, command} ->
+            {:ok, serialize(command)}
 
-        _ ->
-          deadline = System.monotonic_time(:millisecond) + @host_wait_ms
-          start_admitted(sandbox, id || Ecto.UUID.generate(), params, script, env, deadline)
-      end
+          _ ->
+            deadline = System.monotonic_time(:millisecond) + @host_wait_ms
+            start_admitted(sandbox, id || Ecto.UUID.generate(), params, script, env, deadline)
+        end
+
+      Process.delete(@db)
+      log_slow_start(sandbox, started, Process.delete(@steps))
+      result
     end
   end
+
+  # Times one step of a start, for `log_slow_start/3`, with the time its
+  # queries waited for a connection and spent in the database.
+  defp step(name, fun) do
+    started = System.monotonic_time(:millisecond)
+    db_before = Process.get(@db, {0, 0})
+    result = fun.()
+
+    with steps when is_list(steps) <- Process.get(@steps) do
+      {queue, query} = Process.get(@db, {0, 0})
+      {queue_before, query_before} = db_before
+      db = {ms(queue - queue_before), ms(query - query_before)}
+      Process.put(@steps, [{name, System.monotonic_time(:millisecond) - started, db} | steps])
+    end
+
+    result
+  end
+
+  defp ms(native), do: System.convert_time_unit(native, :native, :millisecond)
+
+  @doc false
+  # Attached to `[:tuist, :repo, :query]` at boot. Queries run in the caller's
+  # process, so a start being timed sums its own queries' times.
+  def handle_query(_event, measurements, _metadata, _config) do
+    with {queue, query} <- Process.get(@db) do
+      Process.put(
+        @db,
+        {queue + (measurements[:queue_time] || 0),
+         query + (measurements[:query_time] || 0) + (measurements[:decode_time] || 0)}
+      )
+    end
+
+    :ok
+  end
+
+  def attach_query_timing do
+    :telemetry.attach({__MODULE__, :query_timing}, [:tuist, :repo, :query], &__MODULE__.handle_query/4, nil)
+  end
+
+  # Slow starts showed up only as a total in the ingress logs (Sydney,
+  # December 2026), with no way to tell a slow query from a slow Mac.
+  defp log_slow_start(sandbox, started, steps) do
+    duration_ms = System.monotonic_time(:millisecond) - started
+
+    if duration_ms >= @slow_start_ms do
+      steps = steps |> Enum.reverse() |> Enum.map_join(" ", &format_step/1)
+
+      Logger.info("sandboxes: slow command start #{steps}",
+        sandbox_id: sandbox.id,
+        node: sandbox.node_name,
+        duration_ms: duration_ms
+      )
+    end
+  end
+
+  # A step's queue and database time show only when it waited on either, so
+  # a slow insert reads as pool wait, database time, or time outside both.
+  defp format_step({name, ms, {0, 0}}), do: "#{name}_ms=#{ms}"
+  defp format_step({name, ms, {queue, query}}), do: "#{name}_ms=#{ms} #{name}_queue_ms=#{queue} #{name}_db_ms=#{query}"
 
   defp host_poll_ms, do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:host_poll_ms, @host_poll_ms)
 
@@ -304,9 +454,9 @@ defmodule Tuist.Sandboxes.Commands do
   defp host_busy?(_reason), do: false
 
   defp start_new(sandbox, id, params, script, env) do
-    with {:ok, running} <- Sandboxes.ensure_running(sandbox) do
+    with {:ok, running} <- step(:ensure_running, fn -> Sandboxes.ensure_running(sandbox) end) do
       timeout_ms = params |> Map.get(:timeout_ms, @default_timeout_ms) |> max(1) |> min(@max_timeout_ms)
-      prune_finished(running)
+      step(:prune, fn -> prune_finished(running) end)
 
       case start_on(running, id, params, script, env, timeout_ms) do
         # The pause can also land on the row first, such as a new Mac's idle
@@ -341,11 +491,12 @@ defmodule Tuist.Sandboxes.Commands do
       cwd: Map.get(params, :cwd),
       stdin: Map.get(params, :stdin) == true,
       track_activation: Map.get(params, :track_activation) == true,
+      default_timeout: is_nil(Map.get(params, :timeout_ms)),
       deadline_at: DateTime.add(DateTime.utc_now(:second), div(timeout_ms, 1000) + 1)
     }
     |> Ecto.Changeset.change()
     |> Ecto.Changeset.unique_constraint(:id, name: :sandbox_commands_pkey)
-    |> Repo.insert()
+    |> then(&step(:insert, fn -> Repo.insert(&1) end))
     |> case do
       {:ok, command} ->
         launch_started(sandbox, command, env, params)
@@ -363,17 +514,20 @@ defmodule Tuist.Sandboxes.Commands do
 
   defp launch_started(sandbox, command, env, params) do
     case hold_and_launch(sandbox, command, env, params) do
-      {:ok, held} ->
-        {:ok, _job} =
-          %{
-            sandbox_id: held.id,
-            command_id: command.id,
-            deadline_ms: DateTime.to_unix(command.deadline_at, :millisecond)
-          }
-          |> CommandWatchWorker.new(schedule_in: 15)
-          |> Oban.insert()
+      {:ok, held, read} ->
+        # A command the start's own read saw end needs no watcher.
+        if is_nil(read) or read.status == :running do
+          {:ok, _job} =
+            %{
+              sandbox_id: held.id,
+              command_id: command.id,
+              deadline_ms: DateTime.to_unix(command.deadline_at, :millisecond)
+            }
+            |> CommandWatchWorker.new(schedule_in: 15)
+            |> then(&step(:watch, fn -> Oban.insert(&1) end))
+        end
 
-        {:ok, serialize(command)}
+        {:ok, step(:record, fn -> with_read(held, command, read) end)}
 
       {:error, reason} ->
         Repo.delete!(command)
@@ -387,13 +541,53 @@ defmodule Tuist.Sandboxes.Commands do
   defp hold_and_launch(sandbox, command, env, params) do
     residency = Map.get(params, :residency) || @residency
 
-    with {:ok, held} <- Sandboxes.begin_shared_residency(sandbox, residency),
-         :ok <- Sandboxes.hold_host_residency(held, residency),
-         :ok <-
-           launch(held, command, Map.merge(tuist_env(held, command, params), env), await_setup?(held, command, params)) do
-      {:ok, held}
+    # A host whose hello sets `exec_holds` takes the hold with the exec,
+    # which saves a round trip to the Mac.
+    with {:ok, held} <- step(:residency, fn -> Sandboxes.begin_shared_residency(sandbox, residency) end),
+         exec_hold = if(Sandboxes.exec_holds?(held), do: residency),
+         :ok <- if(exec_hold, do: :ok, else: step(:hold, fn -> Sandboxes.hold_host_residency(held, residency) end)),
+         command_env = step(:credentials, fn -> tuist_env(held, command, params) end),
+         {:ok, read} <-
+           launch(
+             held,
+             command,
+             command_env |> Map.merge(env) |> Map.merge(deadline_env(params)),
+             await_setup?(held, command, params),
+             inline_wait(params),
+             exec_hold
+           ) do
+      {:ok, held, read}
     end
   end
+
+  # `:wait_seconds` makes the start's own exec read the command until it ends,
+  # so a short command costs one guest call instead of a start and a read:
+  # each is a round trip from the server to the node and an exec in the guest.
+  defp inline_wait(%{wait_seconds: wait}) when is_integer(wait) and wait > 0, do: min(wait, @max_collect_seconds)
+  defp inline_wait(_params), do: nil
+
+  defp with_read(_sandbox, command, nil), do: serialize(command)
+
+  defp with_read(sandbox, command, read) do
+    command = record(sandbox, command, read.status, read.exit_code)
+    Map.merge(serialize(command), Map.drop(read, [:status, :exit_code]))
+  end
+
+  # A timeout the caller gave is also enforced in the guest: a watchdog in a
+  # session of its own runs the kill script at the deadline, since
+  # `CommandWatchWorker` checks only every 15 seconds and let a 1.5 s
+  # timeout run 12 s and exit 0 (staging, December 2026). A command without
+  # one is left to the watcher: `Sandboxes.extend/2` moves its deadline,
+  # which a guest deadline would not follow. Always set, so a caller's own
+  # variables of these names never arm a watchdog.
+  defp deadline_env(%{timeout_ms: timeout_ms}) when is_integer(timeout_ms) do
+    %{
+      "TUIST_TIMEOUT_MS" => timeout_ms |> max(1) |> min(@max_timeout_ms) |> Integer.to_string(),
+      "TUIST_TIMEOUT_NOTE" => CommandWatchWorker.timeout_note()
+    }
+  end
+
+  defp deadline_env(_params), do: %{"TUIST_TIMEOUT_MS" => "", "TUIST_TIMEOUT_NOTE" => ""}
 
   # Minted at each launch, on the node the sandbox runs on now, so a command
   # never gets a stale credential or another site's cache. The caller's own
@@ -410,8 +604,10 @@ defmodule Tuist.Sandboxes.Commands do
 
   defp await_setup?(_sandbox, _command, _params), do: false
 
-  defp launch(sandbox, command, env, await_setup?) do
+  defp launch(sandbox, command, env, await_setup?, wait, exec_hold) do
     script = if await_setup?, do: RepositoryBoot.wait_script(sandbox) <> command.command, else: command.command
+
+    {guest_script, timeout_ms} = guest_script(wait)
 
     exec_opts = [
       env:
@@ -421,16 +617,37 @@ defmodule Tuist.Sandboxes.Commands do
           "TUIST_CWD" => command.cwd || "",
           "TUIST_STDIN" => if(command.stdin, do: "1", else: "0")
         }),
-      timeout_ms: 30_000
+      timeout_ms: timeout_ms,
+      raw_output: wait != nil,
+      hold: exec_hold
     ]
 
-    case Sandboxes.exec_running(sandbox, ["/bin/bash", "-c", @start_script], exec_opts) do
-      {:ok, %{exit_code: 0}} -> :ok
+    case step(:exec, fn -> Sandboxes.exec_running(sandbox, ["/bin/bash", "-c", guest_script], exec_opts) end) do
+      {:ok, %{exit_code: 0}} when is_nil(wait) -> {:ok, nil}
+      # The command started either way; a read that fails leaves its output to `GET .../logs`.
+      {:ok, %{exit_code: 0} = result} -> {:ok, with_ok(parse(result, 0, 0))}
       {:ok, %{exit_code: @invalid_cwd_exit_code}} -> {:error, {:invalid_cwd, command.cwd}}
       {:ok, %{stderr: stderr}} -> {:error, String.trim("could not start the command: " <> stderr)}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # With a wait, the start's exec reads the command after launching it. The
+  # read's settings are plain shell variables, not the exec's environment, so
+  # the detached command does not inherit them.
+  defp guest_script(nil), do: {@start_script, 30_000}
+
+  defp guest_script(wait) do
+    {"launch_wait_ms=#{@launch_wait_ms}\n" <>
+       @start_script <>
+       """
+       set +eu
+       TUIST_WAIT=#{wait} TUIST_STDOUT_OFFSET=0 TUIST_STDERR_OFFSET=0 TUIST_CHUNK=#{@chunk_bytes} TUIST_UNTIL_EXIT=1
+       """ <> @read_script, 30_000 + wait * 1000}
+  end
+
+  defp with_ok({:ok, read}), do: read
+  defp with_ok(_error), do: nil
 
   defp script(%{command: command} = params) when is_binary(command) and command != "" do
     case Map.get(params, :args) do
@@ -487,10 +704,16 @@ defmodule Tuist.Sandboxes.Commands do
       "TUIST_WAIT" => Integer.to_string(wait),
       "TUIST_STDOUT_OFFSET" => Integer.to_string(stdout_offset),
       "TUIST_STDERR_OFFSET" => Integer.to_string(stderr_offset),
-      "TUIST_CHUNK" => opts |> Keyword.get(:max_bytes, @chunk_bytes) |> max(0) |> min(@chunk_bytes) |> Integer.to_string()
+      "TUIST_CHUNK" =>
+        opts |> Keyword.get(:max_bytes, @chunk_bytes) |> max(0) |> min(@chunk_bytes) |> Integer.to_string(),
+      "TUIST_UNTIL_EXIT" => if(Keyword.get(opts, :until_exit), do: "1", else: "0")
     }
 
     with {:ok, command} <- get(sandbox, id) do
+      # A log stream holds the sandbox it loaded when it started, which may
+      # have expired and paused since (canary, 2026-12-10).
+      sandbox = Sandboxes.get_sandbox_by_id(sandbox.id) || sandbox
+
       if expired_and_ended?(sandbox, command),
         do: {:ok, Map.merge(serialize(command), empty_read(stdout_offset, stderr_offset))},
         else: read_guest(sandbox, command, env, wait, stdout_offset, stderr_offset)
@@ -528,8 +751,6 @@ defmodule Tuist.Sandboxes.Commands do
     end
   end
 
-  @max_collect_seconds 10
-
   @doc """
   Reads the command's output from the start until it ends, for up to
   `wait_seconds` (at most #{@max_collect_seconds}) and #{@chunk_bytes} bytes
@@ -550,7 +771,10 @@ defmodule Tuist.Sandboxes.Commands do
            read(sandbox, id,
              stdout_offset: stdout_offset,
              stderr_offset: stderr_offset,
-             wait_seconds: max(div(left + 999, 1000), 1)
+             wait_seconds: max(div(left + 999, 1000), 1),
+             # One guest read for a short command that prints, instead of one
+             # for its output and another for its exit: each costs 0.1 s or more.
+             until_exit: true
            ) do
       read = %{read | stdout: out <> read.stdout, stderr: err <> read.stderr}
       full? = byte_size(read.stdout) >= @chunk_bytes or byte_size(read.stderr) >= @chunk_bytes
@@ -713,11 +937,7 @@ defmodule Tuist.Sandboxes.Commands do
     # The watcher and a reader can both see the same exit with a stale running row.
     case Repo.update_all(query, set: [status: status, exit_code: exit_code, finished_at: now, updated_at: now]) do
       {1, [updated]} ->
-        if updated.track_activation and status == :exited and exit_code == 0 do
-          record_api_success(sandbox)
-        end
-
-        release_if_idle(sandbox)
+        after_record(sandbox, fn -> activate_and_release(sandbox, updated) end)
         updated
 
       {0, []} ->
@@ -726,6 +946,25 @@ defmodule Tuist.Sandboxes.Commands do
   end
 
   def record(_sandbox, command, _status, _exit_code), do: command
+
+  # A Mac's release only renews the session's lease, which nothing reading
+  # the command waits for, so it runs after the reply: under database load
+  # it took up to 0.5 s of a start's time (Sydney, December 2026). A Linux
+  # release ends the residency, which a caller's next request can see.
+  defp after_record(%Sandbox{platform: :darwin}, fun) do
+    {:ok, _pid} = Tasks.run_async(fun, Tuist.Sandboxes.Tasks)
+    :ok
+  end
+
+  defp after_record(_sandbox, fun), do: fun.()
+
+  defp activate_and_release(sandbox, %SandboxCommand{} = command) do
+    if command.track_activation and command.status == :exited and command.exit_code == 0 do
+      step(:activation, fn -> record_api_success(sandbox) end)
+    end
+
+    step(:release, fn -> release_if_idle(sandbox) end)
+  end
 
   @doc "Records a successful explicit API execution on a plain sandbox."
   def record_api_success(%Sandbox{} = sandbox) do
@@ -811,9 +1050,20 @@ defmodule Tuist.Sandboxes.Commands do
   defp after_idle(_outcome), do: :ok
 
   # The host hold runs a little past the lease, so it only ends on its own
-  # when the server never ended the lease.
+  # when the server never ended the lease. A host that orders holds by their
+  # issue time (`exec_holds`) gets it off the request path: arriving after
+  # the next command's hold, it is dropped instead of putting an expiry on
+  # that command's hold.
   defp lease(%Sandbox{} = sandbox) do
-    _ = Sandboxes.hold_host_residency(sandbox, @residency, (@lease_seconds + @host_hold_slack_seconds) * 1000)
+    hold_ms = (@lease_seconds + @host_hold_slack_seconds) * 1000
+
+    if Sandboxes.exec_holds?(sandbox) do
+      issued_at_ms = System.system_time(:millisecond)
+      Tasks.run_async(fn -> Sandboxes.hold_host_residency(sandbox, @residency, hold_ms, issued_at_ms) end)
+    else
+      _ = Sandboxes.hold_host_residency(sandbox, @residency, hold_ms)
+    end
+
     schedule_lease_end(sandbox, DateTime.add(DateTime.utc_now(), @lease_seconds))
   end
 

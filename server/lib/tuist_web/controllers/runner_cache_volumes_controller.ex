@@ -8,8 +8,10 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   alias Tuist.Runners.ExecutionTokens
   alias Tuist.Runners.VolumePrefetch
 
+  @node_name_extra "authentication.kubernetes.io/node-name"
+
   def authorize(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, identity} <- CacheVolumes.allocate(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(identity)
     else
@@ -33,7 +35,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   end
 
   def checkout(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, checkout} <- CacheVolumes.allocate_checkout(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(checkout)
     else
@@ -50,7 +52,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   end
 
   def docker(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, identity} <- CacheVolumes.allocate_docker(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(identity)
     else
@@ -73,7 +75,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   # The cache-signing grant for the job the pod actually executes, asked by the
   # node agent for the job-started hook. 404: the job gets none (a fork's).
   def grant(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, grant} <- CacheVolumes.cache_grant(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(%{cache_signing_grant: grant})
     else
@@ -95,7 +97,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   # A job's GitHub Actions OIDC token, forwarded by the node agent from the
   # job-started hook, binding the pod's session to the job it names.
   def execution(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          :ok <- ExecutionTokens.prove(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(%{})
     else
@@ -104,7 +106,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   end
 
   def docker_seen(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          :ok <- CacheVolumes.mark_docker_seen(params) do
       send_resp(conn, :no_content, "")
     else
@@ -113,7 +115,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   end
 
   def report(conn, %{"node_name" => node, "id" => id} = params) do
-    case authenticate(conn) do
+    case authenticate(conn, params) do
       :ok ->
         case CacheVolumes.report(node, id, params) do
           {:ok, result} ->
@@ -136,7 +138,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   def report(conn, _), do: send_resp(conn, :bad_request, "")
 
   def image(conn, %{"node_name" => node, "id" => id} = params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, result} <- CacheVolumes.image(node, id, params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(result)
     else
@@ -149,8 +151,8 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   def image(conn, _), do: send_resp(conn, :bad_request, "")
 
   # The custom HEADs a Linux host should prefetch (`VolumePrefetch.for_node/2`).
-  def masters(conn, %{"node_name" => node}) when is_binary(node) and node != "" do
-    case authenticate(conn) do
+  def masters(conn, %{"node_name" => node} = params) when is_binary(node) and node != "" do
+    case authenticate(conn, params) do
       :ok ->
         masters =
           Enum.map(VolumePrefetch.for_node(node, :linux), fn master ->
@@ -184,7 +186,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
 
   # The GitHub Actions cache entry a running job restores (`ActionsCache.lookup/1`).
   def actions_cache_lookup(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, entry} <- ActionsCache.lookup(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(%{entry: entry})
     else
@@ -195,7 +197,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   # Whether the agent sends the job's cache requests to itself
   # (`ActionsCache.enabled/1`).
   def actions_cache_enabled(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, enabled} <- ActionsCache.enabled(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(%{enabled: enabled})
     else
@@ -204,7 +206,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   end
 
   def actions_cache_reserve(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, id} <- ActionsCache.reserve(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(%{id: id})
     else
@@ -214,7 +216,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
 
   # Where the agent uploads an entry it received (`ActionsCache.upload/1`).
   def actions_cache_upload(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          {:ok, upload} <- ActionsCache.upload(params) do
       conn |> put_resp_header("cache-control", "no-store") |> json(upload)
     else
@@ -223,7 +225,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   end
 
   def actions_cache_commit(conn, params) do
-    with :ok <- authenticate(conn),
+    with :ok <- authenticate(conn, params),
          :ok <- ActionsCache.commit(params) do
       send_resp(conn, :no_content, "")
     else
@@ -243,15 +245,22 @@ defmodule TuistWeb.RunnerCacheVolumesController do
   defp actions_cache_error(conn, {:error, :not_found}), do: send_resp(conn, :not_found, "")
   defp actions_cache_error(conn, _), do: send_resp(conn, :forbidden, "")
 
-  defp authenticate(conn) do
+  # The agent's token must be bound to the node the request names: a pod-bound
+  # token (the Linux agent's) or a Node-bound one (a macOS host's) carries it.
+  # Without this, one node's token speaks for every pod in the fleet.
+  defp authenticate(conn, %{"node_name" => node}) when is_binary(node) and node != "" do
+    namespace = Application.get_env(:tuist, :runner_cache_volumes_namespace, Environment.runners_namespace())
+    name = Application.get_env(:tuist, :runner_cache_volumes_sa_name, "tuist-runner-cache-volumes")
+    username = "system:serviceaccount:#{namespace}:#{name}"
+
     with ["Bearer " <> token] <- get_req_header(conn, "authorization"),
-         {:ok, %{namespace: namespace, name: name}} <- K8sClient.create_controller_token_review(token),
-         true <-
-           namespace == Application.get_env(:tuist, :runner_cache_volumes_namespace, Environment.runners_namespace()),
-         true <- name == Application.get_env(:tuist, :runner_cache_volumes_sa_name, "tuist-runner-cache-volumes") do
+         {:ok, %{username: ^username, extra: %{@node_name_extra => [^node]}}} <-
+           K8sClient.create_bound_token_review(token, nil) do
       :ok
     else
       _ -> {:error, :unauthorized}
     end
   end
+
+  defp authenticate(_conn, _params), do: {:error, :unauthorized}
 end

@@ -31,6 +31,12 @@ const sessionCookie = "__Host-tuist-port"
 const nonceCookie = "__Host-tuist-port-nonce"
 const returnCookie = "__Host-tuist-port-return"
 
+// A program presents an exposure's access token as this header or query
+// parameter; a browser that opened an access URL keeps it in accessCookie.
+const accessHeader = "X-Tuist-Port-Token"
+const accessParam = "tuist_port_token"
+const accessCookie = "__Host-tuist-port-access"
+
 var exposureID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type gateway struct {
@@ -44,6 +50,10 @@ type admission struct {
 	Host   string `json:"relay_host"`
 	Port   int    `json:"relay_port"`
 	Ticket string `json:"ticket"`
+	// Set on a 409 refusal: why an admitted viewer's sandbox is not running.
+	Reason    string `json:"reason"`
+	SandboxID string `json:"sandbox_id"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 func main() {
@@ -96,6 +106,11 @@ func (g *gateway) control(ctx context.Context, id, operation string, values map[
 		return admission{}, 503, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusConflict {
+		var refusal admission
+		_ = json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&refusal)
+		return refusal, res.StatusCode, errors.New("sandbox unavailable")
+	}
 	if res.StatusCode != http.StatusOK {
 		return admission{}, res.StatusCode, errors.New("authorization refused")
 	}
@@ -162,22 +177,93 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Cross-origin request denied", 403)
 		return
 	}
-	token := cookieValue(r, sessionCookie)
-	if token == "" {
+	credential, fromQuery := accessCredential(r)
+	if credential == nil {
+		if token := cookieValue(r, sessionCookie); token != "" {
+			credential = map[string]string{"token": token}
+		}
+	}
+	if credential == nil {
+		// A public exposure admits a request without credentials; a members
+		// one answers 401 and the viewer signs in.
+		relay, status, err := g.control(r.Context(), id, "connect", map[string]string{})
+		if err == nil {
+			g.proxy(w, r, id, map[string]string{}, relay)
+			return
+		}
+		if status != 401 {
+			http.Error(w, unavailableMessage(relay), 503)
+			return
+		}
 		g.signIn(w, r, id)
 		return
 	}
-	relay, status, err := g.control(r.Context(), id, "connect", map[string]string{"token": token})
+	relay, status, err := g.control(r.Context(), id, "connect", copyValues(credential))
 	if err != nil {
-		if status == 401 {
+		switch {
+		case status != 401:
+			http.Error(w, unavailableMessage(relay), 503)
+		case credential["token"] != "":
 			setCookie(w, sessionCookie, "", -1)
 			g.signIn(w, r, id)
-		} else {
-			http.Error(w, "Sandbox unavailable. Resume it and keep the application running.", 503)
+		default:
+			setCookie(w, accessCookie, "", -1)
+			http.Error(w, "Invalid or revoked access token.", 401)
 		}
 		return
 	}
-	g.proxy(w, r, id, token, relay)
+	if fromQuery && navigation(r) {
+		// The application's own links drop the query parameter.
+		setCookie(w, accessCookie, credential["access_token"], 3600)
+	}
+	g.proxy(w, r, id, credential, relay)
+}
+
+// accessCredential reads an access token from the header, the query or the
+// access cookie, in that order. fromQuery says the query carried it.
+func accessCredential(r *http.Request) (map[string]string, bool) {
+	if token := r.Header.Get(accessHeader); token != "" {
+		return map[string]string{"access_token": token}, false
+	}
+	if token := r.URL.Query().Get(accessParam); token != "" {
+		return map[string]string{"access_token": token}, true
+	}
+	if token := cookieValue(r, accessCookie); token != "" {
+		return map[string]string{"access_token": token}, false
+	}
+	return nil, false
+}
+
+func copyValues(values map[string]string) map[string]string {
+	copied := make(map[string]string, len(values))
+	for key, value := range values {
+		copied[key] = value
+	}
+	return copied
+}
+
+// Tells an admitted viewer why the application is gone and how to bring it
+// back. Only the server's 409 carries a reason; anything else is an outage.
+func unavailableMessage(refusal admission) string {
+	sandbox := "<sandbox-id>"
+	if exposureID.MatchString(refusal.SandboxID) {
+		sandbox = refusal.SandboxID
+	}
+	restart := "Then start the application again in a long-running `tuist sandbox exec`; pausing stopped it."
+	switch refusal.Reason {
+	case "expired":
+		when := "its lifetime ended"
+		if at, err := time.Parse(time.RFC3339, refusal.ExpiresAt); err == nil {
+			when += " at " + at.UTC().Format("15:04 UTC on 2 Jan")
+		}
+		return "This sandbox paused when " + when + ".\n\nResume it with `tuist sandbox resume " + sandbox + "` and keep it running longer with `tuist sandbox extend " + sandbox + " --lifetime-minutes <minutes>`. " + restart + "\n"
+	case "paused", "archived":
+		return "This sandbox is " + refusal.Reason + ".\n\nResume it with `tuist sandbox resume " + sandbox + "`. " + restart + "\n"
+	case "":
+		return "Sandbox unavailable. Try again in a moment.\n"
+	default:
+		return "This sandbox is " + refusal.Reason + " and not serving the application. Try again once it is running.\n"
+	}
 }
 
 func (g *gateway) signIn(w http.ResponseWriter, r *http.Request, id string) {
@@ -249,7 +335,7 @@ func (g *gateway) callback(w http.ResponseWriter, r *http.Request, id string) {
 	g.browserRedirect(w, nonce, "https://"+r.Host+path, true)
 }
 
-func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id, token string, relay admission) {
+func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id string, credential map[string]string, relay admission) {
 	if relay.Host == "" || relay.Port < 1 || relay.Port > 65535 || relay.Ticket == "" || strings.ContainsAny(relay.Ticket, " \r\n") {
 		http.Error(w, "Sandbox unavailable", 503)
 		return
@@ -281,7 +367,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id, token string
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if _, _, err := g.control(ctx, id, "validate", map[string]string{"token": token}); err != nil {
+				if _, _, err := g.control(ctx, id, "validate", copyValues(credential)); err != nil {
 					cancel()
 					return
 				}
@@ -304,6 +390,12 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id, token string
 				if !strings.HasPrefix(c.Name, "__Host-tuist-port") {
 					p.Out.AddCookie(c)
 				}
+			}
+			// The access token never reaches the guest application.
+			p.Out.Header.Del(accessHeader)
+			if query := p.Out.URL.Query(); query.Has(accessParam) {
+				query.Del(accessParam)
+				p.Out.URL.RawQuery = query.Encode()
 			}
 			p.Out.Header.Set("X-Forwarded-Proto", "https")
 			p.Out.Header.Set("X-Forwarded-Host", r.Host)

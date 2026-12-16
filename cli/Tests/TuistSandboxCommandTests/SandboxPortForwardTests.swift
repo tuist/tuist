@@ -163,6 +163,42 @@ struct SandboxPortForwardTests {
         #expect(try await second.receive() == Data("still".utf8))
     }
 
+    @Test func a_new_sessions_stream_sends_before_the_answer_only_when_the_server_holds_the_bytes() async throws {
+        let server = FakeTunnelServer(earlyData: true)
+        let tunnel = SandboxPortTunnel { server.connect() }
+        let url = URL(string: "wss://tuist.dev/x/connect?session=new")!
+
+        guard case let .early(stream, answer) = await tunnel.open(url, early: true)
+        else { Issue.record("expected an early stream"); return }
+        try await stream.send(Data("hello".utf8))
+        guard case .opened(session: "s1") = await answer.value else { Issue.record("expected s1"); return }
+        #expect(try await stream.receive() == Data("hello".utf8))
+        #expect(server.requests == [["session": "new", "early": "true"]])
+
+        // A resumed session has bytes to agree on first, so it waits for the answer.
+        let resumed = URL(string: "wss://tuist.dev/x/connect?session=cd")!
+        guard case .stream = await tunnel.open(resumed, early: true) else { Issue.record("expected a stream"); return }
+        #expect(server.requests.last == ["session": "cd"])
+
+        // A host without sessions refuses early bytes; later opens send none.
+        server.answer = .refused(409, code: "sessions_unsupported")
+        server.answerOnce = true
+        guard case let .early(_, refused) = await tunnel.open(url, early: true),
+              case .refused(409, code: "sessions_unsupported") = await refused.value
+        else { Issue.record("expected sessions_unsupported"); return }
+        await tunnel.refuseEarlyData()
+        guard case .stream = await tunnel.open(url, early: true) else { Issue.record("expected a stream"); return }
+        #expect(server.requests.last == ["session": "new"])
+    }
+
+    @Test func a_server_without_early_data_gets_none() async {
+        let server = FakeTunnelServer()
+        let tunnel = SandboxPortTunnel { server.connect() }
+        guard case .stream = await tunnel.open(URL(string: "wss://tuist.dev/x/connect?session=new")!, early: true)
+        else { Issue.record("expected a stream"); return }
+        #expect(server.requests == [["session": "new"]])
+    }
+
     @Test func a_tunnel_passes_a_reverse_connection_and_a_resumed_session() async {
         let server = FakeTunnelServer()
         let tunnel = SandboxPortTunnel { server.connect() }
@@ -200,18 +236,20 @@ private final class FakeTunnelServer: @unchecked Sendable {
     enum Answer: Equatable {
         case open
         case expired
-        case refused(Int)
+        case refused(Int, code: String = "x")
     }
 
     private let lock = NSLock()
     private let status: Int
+    private let earlyData: Bool
     private var _connections = 0
     private var _requests: [[String: String]] = []
     private var _answer = Answer.open
     private var _answerOnce = false
 
-    init(status: Int = 101) {
+    init(status: Int = 101, earlyData: Bool = false) {
         self.status = status
+        self.earlyData = earlyData
     }
 
     var connections: Int { lock.withLock { _connections } }
@@ -227,9 +265,9 @@ private final class FakeTunnelServer: @unchecked Sendable {
         set { lock.withLock { _answerOnce = newValue } }
     }
 
-    func connect() -> (status: Int?, channel: SandboxForwardChannel?) {
+    func connect() -> (status: Int?, channel: SandboxForwardChannel?, earlyData: Bool) {
         lock.withLock { _connections += 1 }
-        return (status, status == 101 ? FakeTunnelChannel(server: self) : nil)
+        return (status, status == 101 ? FakeTunnelChannel(server: self) : nil, earlyData)
     }
 
     /// The server's answers to one client message.
@@ -240,7 +278,8 @@ private final class FakeTunnelServer: @unchecked Sendable {
         let payload = Data(bytes.dropFirst(5))
         switch bytes[0] {
         case Tunnel.open:
-            let request = (try? JSONDecoder().decode([String: String].self, from: payload)) ?? [:]
+            let object = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] ?? [:]
+            let request = object.mapValues { "\($0 as? Bool == true ? "true" : $0)" }
             let answer: Answer = lock.withLock {
                 _requests.append(request)
                 let answer = _answer
@@ -255,8 +294,8 @@ private final class FakeTunnelServer: @unchecked Sendable {
                 return [Tunnel.message(Tunnel.opened, id, Data(#"{"session":"s\#(id)"}"#.utf8))]
             case .expired:
                 return [Tunnel.message(Tunnel.error, id, Data(#"{"status":410,"code":"tunnel_expired"}"#.utf8))]
-            case let .refused(status):
-                return [Tunnel.message(Tunnel.error, id, Data(#"{"status":\#(status),"code":"x"}"#.utf8))]
+            case let .refused(status, code):
+                return [Tunnel.message(Tunnel.error, id, Data(#"{"status":\#(status),"code":"\#(code)"}"#.utf8))]
             }
         case Tunnel.data:
             return [Tunnel.message(Tunnel.data, id, payload)]

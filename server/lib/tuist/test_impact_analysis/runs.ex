@@ -72,18 +72,25 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   server was to diff the stored files (`resolve_baseline`) and can't, either
   commit's files not being stored, it records a fallback with the reason the
   client gave for its files (`fallback_reason`) or `diff_unavailable`.
+  `actor` is who the request authenticated as (`auth_subject`,
+  `actor_account_id`, `auth_token_id`), recorded on the run.
   """
-  def create(%Project{} = project, params) do
+  def create(%Project{} = project, params, actor \\ %{}) do
     commit_sha = Map.get(params, :commit_sha) || params.head_sha
     params = server_diff(project, params, commit_sha)
     {decided, skipped} = split_modules(params)
-    create_run(project, params, commit_sha, decided, skipped)
+    create_run(project, params, commit_sha, decided, skipped, actor)
   end
 
-  defp create_run(project, params, commit_sha, decided, skipped) do
+  defp create_run(project, params, commit_sha, decided, skipped, actor) do
     id = UUIDv7.generate()
     params = Map.merge(params, %{decided_modules: decided, skipped_modules: skipped, run_id: id})
-    attrs = Map.put(run_attrs(project, params, commit_sha), :id, id)
+
+    attrs =
+      project
+      |> run_attrs(params, commit_sha)
+      |> Map.merge(Map.take(actor, [:auth_subject, :actor_account_id, :auth_token_id]))
+      |> Map.put(:id, id)
 
     case decide(project, params, commit_sha) do
       {:nothing_left, extra} ->
@@ -279,8 +286,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   end
 
   @doc """
-  The checked-out commit the impact run's diff is stored under in
-  `test_impact_diffs`: its commit's, or one of its own when the diff isn't
+  The checked-out commit the impact run's diff is stored under
+  (`Tuist.TestImpactAnalysis.DiffRecord`): its commit's, or one of its own when the diff isn't
   the commit's, its checkout or its baseline having uncommitted changes, so
   clean runs of the commit never reuse it.
   """
@@ -494,7 +501,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
             &Map.merge(%{blob: nil, affected_modules: nil}, Map.take(&1, [:path, :status, :blob, :affected_modules]))
           )
 
-        count = Map.get(params, :changed_files_count) || length(files)
+        # The client's count can only say the list was cut short.
+        count = max(Map.get(params, :changed_files_count) || 0, length(files))
 
         :ok =
           Storage.put_diff(%{
@@ -588,7 +596,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       })
 
     with {:ok, run} <- Storage.create_run(attrs) do
-      {:ok, %{run: run, skipped_tests: skip_entries(selected ++ skipped, MapSet.new(selected, & &1.test_case_id))}}
+      skipped_tests = skip_entries(selected ++ skipped, MapSet.new(selected, & &1.test_case_id), whole_modules?(run))
+      {:ok, %{run: run, skipped_tests: skipped_tests}}
     end
   end
 
@@ -605,11 +614,12 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
   @doc """
   The skip list of an unsharded run: the tests in scope not selected, as
-  `%{module, suite, name}`, or one `%{module}` for a module none of whose
-  tests is selected and that gained no file. A test the baseline didn't run
-  isn't in scope, so it's never on the list and runs.
+  `%{module, suite, name}`. With `whole_modules?` (`whole_modules?/1`), a
+  module none of whose tests is selected and that gained no file is one
+  `%{module}` instead. A test the baseline didn't run isn't in scope, so it's
+  never on the list and runs.
   """
-  def skip_entries(tests, selected_ids) do
+  def skip_entries(tests, selected_ids, whole_modules? \\ true) do
     tests
     |> Enum.group_by(& &1.module_name)
     |> Enum.sort_by(&elem(&1, 0))
@@ -618,11 +628,31 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
       cond do
         skipped == [] -> []
-        selected == [] and not added?(skipped) -> [%{module: module}]
+        whole_modules? and selected == [] and not added?(skipped) -> [%{module: module}]
         true -> test_entries(skipped)
       end
     end)
   end
+
+  @doc """
+  Whether the run's skip list may skip a module whole, a `%{module}` entry
+  for a module none of whose tests is selected. Only when the server knows
+  that module gained no file, since a file it gained can add tests the
+  server has never seen, which a module entry would skip too:
+
+  - a client's diff names the modules each added file belongs to
+    (`affected_modules`), and `Decision.decide/4` keeps a matched path on
+    the skipped tests of a module that gained one (`added?/1`);
+  - on Mix a module is defined in one file, so a new file defines a new
+    module, which no entry names, and a test added to an existing module
+    changes its file, which selects it.
+
+  A diff the server took from stored commit files (`server_diff`) names no
+  modules, so on any other build system each skipped test is listed.
+  """
+  def whole_modules?(%{build_system: "mix"}), do: true
+  def whole_modules?(%{server_diff: true}), do: false
+  def whole_modules?(_run), do: true
 
   @doc """
   The skip list of one shard of a plan that distributes the impact run
@@ -632,14 +662,15 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     `-only-testing`, so its list is the tests in them not selected;
   - the catch-all shard, given the suites the other shards own
     (`other_suites`), runs every suite but those. Its list skips the modules
-    none of whose tests is selected, the other shards' suites
-    (`%{module, suite}`), and the tests not selected in every other suite.
+    none of whose tests is selected (when `whole_modules?/1` allows it), the
+    other shards' suites (`%{module, suite}`), and the tests not selected in
+    every other suite.
 
   Nil when the run doesn't exist or isn't a selection.
   """
   def shard_skip(project_id, run_id, own_suites, other_suites \\ nil) do
     case named_decision(project_id, run_id) do
-      {tests, selected_ids} ->
+      {tests, selected_ids, whole_modules?} ->
         case other_suites do
           nil ->
             tests
@@ -648,7 +679,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
             |> test_entries()
 
           other_suites ->
-            catch_all_skip(tests, selected_ids, other_suites)
+            catch_all_skip(tests, selected_ids, other_suites, whole_modules?)
         end
 
       nil ->
@@ -664,48 +695,41 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   """
   def skipped_tests(project_id, run_id) do
     case named_decision(project_id, run_id) do
-      {tests, selected_ids} -> skip_entries(tests, selected_ids)
+      {tests, selected_ids, whole_modules?} -> skip_entries(tests, selected_ids, whole_modules?)
       nil -> nil
     end
   end
 
-  # The stored decision's tests, the skipped ones named, and the ids of the
-  # selected ones. A skipped test without a name can't be listed, so it runs.
+  # The stored decision's tests, the skipped ones named, the ids of the
+  # selected ones, and whether its list may skip modules whole. A skipped test
+  # without a name can't be listed, so it runs.
   defp named_decision(project_id, run_id) do
-    case stored(project_id, run_id) do
-      %{tests: tests} ->
-        tests = Enum.map(tests, &named/1)
-        {tests, for(%{decision: :selected} = test <- tests, into: MapSet.new(), do: test.test_case_id)}
-
-      nil ->
-        nil
+    with {:ok, %{outcome: "selected"} = run} <- Storage.get_run(project_id, run_id),
+         %{tests: tests} <- Decision.stored(project_id, run_id) do
+      tests = Enum.map(tests, &named/1)
+      selected_ids = for %{decision: :selected} = test <- tests, into: MapSet.new(), do: test.test_case_id
+      {tests, selected_ids, whole_modules?(run)}
+    else
+      _ -> nil
     end
   end
 
   defp named(%{decision: :skipped, name: name} = test) when name in [nil, ""], do: %{test | decision: :selected}
   defp named(test), do: test
 
-  # A selection's stored decision; nil for a run that doesn't exist, fell
-  # back or has none.
-  defp stored(project_id, run_id) do
-    case Storage.get_run(project_id, run_id) do
-      {:ok, %{outcome: "selected"}} -> Decision.stored(project_id, run_id)
-      _ -> nil
-    end
-  end
+  defp catch_all_skip(tests, selected_ids, other_suites, whole_modules?) do
+    other_by_module = Enum.group_by(other_suites, &elem(&1, 0), &elem(&1, 1))
 
-  defp catch_all_skip(tests, selected_ids, other_suites) do
     tests
     |> Enum.group_by(& &1.module_name)
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.flat_map(fn {module, tests} ->
       {selected, skipped} = Enum.split_with(tests, &MapSet.member?(selected_ids, &1.test_case_id))
 
-      if selected == [] and not added?(skipped) do
+      if whole_modules? and selected == [] and not added?(skipped) do
         if skipped == [], do: [], else: [%{module: module}]
       else
-        suites =
-          for {^module, suite} <- other_suites |> MapSet.to_list() |> Enum.sort(), do: %{module: module, suite: suite}
+        suites = for suite <- other_by_module |> Map.get(module, []) |> Enum.sort(), do: %{module: module, suite: suite}
 
         suites ++ test_entries(Enum.reject(skipped, &MapSet.member?(other_suites, {module, &1.suite_name})))
       end

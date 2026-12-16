@@ -264,6 +264,9 @@ func TestHostSSH_SudoAllowlistIsReadOnlyInspection(t *testing.T) {
 
 	var rules []string
 	for line := range strings.SplitSeq(sudoers, "\n") {
+		if strings.HasPrefix(line, "Defaults") && !strings.Contains(line, "secure_path=/usr/bin:/bin:/usr/sbin:/sbin,") {
+			t.Errorf("%q lets the caller's PATH reach root", line)
+		}
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "Defaults") {
 			continue
 		}
@@ -514,7 +517,7 @@ func runGuard(t *testing.T, rows string, leftovers bool) string {
 	_ = os.MkdirAll(state, 0o700)
 	_ = os.MkdirAll(scratch, 0o700)
 	if leftovers {
-		_ = os.WriteFile(filepath.Join(state, "diag-a"), []byte("net=vmnet\n"), 0o600)
+		_ = os.WriteFile(filepath.Join(state, "diag-a"), []byte("golden=tuist-golden-0a1b2c3d4e5f6a7b\n"), 0o600)
 	}
 	for name, body := range map[string]string{
 		"launchctl": "", "rm": "", "find": "", "pkill": "", "tuist-diag-vm": "",
@@ -582,6 +585,13 @@ case "$*" in
   *) echo "pmset: unexpected $*" >&2; exit 1 ;;
 esac
 `
+	// pfctl prints the VM guard anchor's rules unless the test unloaded it.
+	hostSSHVMStubPfctl = `#!/bin/sh
+printf '%s\037' pfctl "$@" >>"$STUB_LOG"; echo >>"$STUB_LOG"
+[ "$*" = "-a com.apple/tuist.vmguard -sr" ] && [ -z "$STUB_NO_VMGUARD" ] && cat "$STUB_DIR/vmguard"
+[ "$*" = "-s info" ] && [ -z "$STUB_PF_DISABLED" ] && echo "Status: Enabled for 3 days 01:02:03"
+exit 0
+`
 	hostSSHVMStubDf = `#!/bin/sh
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
 echo "/dev/disk3s5 100 0 $STUB_FREE 0% /System/Volumes/Data"
@@ -622,7 +632,7 @@ func newVMHost(t *testing.T, local, running []string, free int) vmHost {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	_ = os.MkdirAll(bin, 0o755)
-	for name, body := range map[string]string{"sudo": hostSSHVMStubSudo, "ps": hostSSHVMStubPs, "df": hostSSHVMStubDf, "pmset": hostSSHVMStubPmset, "sleep": "#!/bin/sh\n"} {
+	for name, body := range map[string]string{"sudo": hostSSHVMStubSudo, "ps": hostSSHVMStubPs, "df": hostSSHVMStubDf, "pmset": hostSSHVMStubPmset, "pfctl": hostSSHVMStubPfctl, "sleep": "#!/bin/sh\n"} {
 		_ = os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755)
 	}
 	lines := func(vms []string) []byte {
@@ -635,13 +645,20 @@ func newVMHost(t *testing.T, local, running []string, free int) vmHost {
 	_ = os.WriteFile(filepath.Join(dir, "running"), lines(running), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "scratch"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "scratch", "result.txt"), []byte("1 GB in 2 s\n"), 0o644)
+	// The VM guard's private-destination drop as installVMEgressFirewall
+	// writes it, which pfctl -sr prints back unchanged.
+	for line := range strings.SplitSeq(renderVMGuardScript("", ""), "\n") {
+		if strings.HasPrefix(line, "block drop in quick from <vm_sources> to <vm_private_dst>") {
+			_ = os.WriteFile(filepath.Join(dir, "vmguard"), []byte(line+"\n"), 0o644)
+		}
+	}
 	return vmHost{dir: dir, free: free}
 }
 
 func (h vmHost) run(t *testing.T, args []string, env ...string) vmRun {
 	t.Helper()
 	dir, bin, free := h.dir, filepath.Join(h.dir, "bin"), h.free
-	script := fmt.Sprintf("ADMIN_USER=tuist\nTART=/usr/local/bin/tart\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=%d\n",
+	script := fmt.Sprintf("ADMIN_USER=tuist\nTART=/usr/local/bin/tart\nPFCTL="+filepath.Join(bin, "pfctl")+"\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=%d\n",
 		filepath.Join(dir, "scratch"), filepath.Join(dir, "env"), filepath.Join(dir, "state"), filepath.Join(dir, "auth.log"), hostSSHVMMinFreePercent) + hostSSHVMWrapperBody
 	cmd := exec.Command("/bin/sh", append([]string{"-c", script, "tuist-diag-vm"}, args...)...)
 	cmd.Env = append(os.Environ(), append([]string{
@@ -671,11 +688,10 @@ func TestHostSSH_VMWrapperStartsADiagVM(t *testing.T) {
 	for _, tc := range []struct {
 		args    []string
 		wantSet [][]string
-		bridged bool
 	}{
 		{args: []string{"start", "diag-download"}},
-		{args: []string{"start", "diag-download", "--cpu", "4", "--memory", "8192", "--net", "bridged"},
-			wantSet: [][]string{{"set", "diag-download", "--cpu", "4"}, {"set", "diag-download", "--memory", "8192"}}, bridged: true},
+		{args: []string{"start", "diag-download", "--cpu", "4", "--memory", "8192"},
+			wantSet: [][]string{{"set", "diag-download", "--cpu", "4"}, {"set", "diag-download", "--memory", "8192"}}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			// Exactly the floor: a start at 20% free goes ahead, 19% is refused below.
@@ -690,14 +706,13 @@ func TestHostSSH_VMWrapperStartsADiagVM(t *testing.T) {
 			want = append(want, tc.wantSet...)
 			runArgs := []string{"run", "diag-download", "--no-graphics", "--no-audio",
 				"--dir", "scratch:" + filepath.Join(run.dir, "scratch"), "--dir", "env:" + filepath.Join(run.dir, "env") + ":ro"}
-			if tc.bridged {
-				runArgs = append(runArgs, "--net-bridged=en0")
-			}
 			want = append(want, runArgs)
 			if got := run.tartCalls(); !slices.EqualFunc(got, want, slices.Equal) {
 				t.Errorf("tart calls = %q, want %q", got, want)
 			}
-			if !slices.ContainsFunc(run.calls, func(c []string) bool { return slices.Equal(c[:6], []string{"sudo", "-n", "-b", "-u", "tuist", "-H"}) }) {
+			if !slices.ContainsFunc(run.calls, func(c []string) bool {
+				return len(c) >= 6 && slices.Equal(c[:6], []string{"sudo", "-n", "-b", "-u", "tuist", "-H"})
+			}) {
 				t.Errorf("did not run the VM in the background as the admin: %q", run.calls)
 			}
 			if state, err := os.ReadFile(filepath.Join(run.dir, "state", "diag-download")); err != nil || !strings.Contains(string(state), "golden=tuist-golden-0a1b2c3d4e5f6a7b") {
@@ -735,7 +750,6 @@ func TestHostSSH_VMWrapperRefuses(t *testing.T) {
 		{name: "too many CPUs", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--cpu", "9"}, want: "--cpu is 1 to 8"},
 		{name: "too much memory", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--memory", "16385"}, want: "--memory"},
 		{name: "a CPU count that is not a number", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--cpu", "4 --dir x:/"}, want: "takes a number"},
-		{name: "another network", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--net", "bridged=en1"}, want: "vmnet or bridged"},
 		{name: "another option", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--dir", "x:/Users/tuist"}, want: "usage"},
 		{name: "a runner's name", local: []string{golden}, free: 50, args: []string{"start", "tuist-runner-x1"}, want: "not a diag VM"},
 		{name: "exec in a runner", local: []string{"tuist-runner-x1"}, running: []string{"tuist-runner-x1"}, args: []string{"exec", "tuist-runner-x1", "id"}, want: "not a diag VM"},
@@ -759,6 +773,78 @@ func TestHostSSH_VMWrapperRefuses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// tuist-ops-diag's pf rule matches only its own sockets (`user 481`), and the
+// guest runs as the admin, so a diag VM is kept off private networks only by
+// the VM guard, which matches vmnet's guest range on the vmnet bridges. A
+// bridged guest takes an address on the machines segment that no rule
+// matches, so the wrapper offers vmnet only, and starts nothing while the VM
+// guard is not loaded.
+func TestHostSSH_VMWrapperKeepsTheGuestBehindTheVMGuard(t *testing.T) {
+	golden := "tuist-golden-0a1b2c3d4e5f6a7b"
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  []string
+		want string
+	}{
+		{name: "bridged onto the machines segment", args: []string{"start", "diag-a", "--net", "bridged"}, want: "usage"},
+		{name: "the VM guard is not loaded", args: []string{"start", "diag-a"}, env: []string{"STUB_NO_VMGUARD=1"}, want: "VM guard"},
+		{name: "pf is disabled", args: []string{"start", "diag-a"}, env: []string{"STUB_PF_DISABLED=1"}, want: "pf is disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runVMWrapper(t, []string{golden}, nil, 50, tc.args, tc.env...)
+			if run.code != 2 || !strings.Contains(run.out, tc.want) {
+				t.Errorf("exit %d, want 2 and %q:\n%s", run.code, tc.want, run.out)
+			}
+			for _, c := range run.tartCalls() {
+				if c[0] != "list" {
+					t.Errorf("ran tart %q", c)
+				}
+			}
+		})
+	}
+}
+
+// Each call is one args line and one exit line in the shipped auth log, so
+// an argument cannot forge another entry.
+func TestHostSSH_VMWrapperLogsOneLinePerCall(t *testing.T) {
+	forged := "id\n2026-12-08T10:00:00Z tuist-diag-vm[1]: caller=tuist exit 0\r\033[2K"
+	run := runVMWrapper(t, []string{"diag-a"}, []string{"diag-a"}, 50, []string{"exec", "diag-a", forged})
+	if run.code != 0 {
+		t.Fatalf("exit %d:\n%s", run.code, run.out)
+	}
+	log, _ := os.ReadFile(filepath.Join(run.dir, "auth.log"))
+	lines := strings.Split(strings.TrimSuffix(string(log), "\n"), "\n")
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], `caller=tuist-ops-diag args: exec diag-a id?2026-12-08T10:00:00Z tuist-diag-vm[1]: caller=tuist exit 0??[2K`) ||
+		!strings.HasSuffix(lines[1], "caller=tuist-ops-diag exit 0") || strings.Contains(string(log), "\r") {
+		t.Errorf("auth log = %q", log)
+	}
+}
+
+// The wrapper runs as root with the caller's environment, so a PATH the
+// operator sets must not choose what it runs.
+func TestHostSSH_VMWrapperIgnoresTheCallersPath(t *testing.T) {
+	run := runHostSSHScript(t, "/bin/sh", renderHostSSHScript(hostSSHConfig()), t.TempDir())
+	if run.err != nil {
+		t.Fatalf("%v\n%s", run.err, run.out)
+	}
+	wrapper, _ := run.file(t, hostSSHVMWrapper)
+	evil := t.TempDir()
+	marker := filepath.Join(evil, "ran")
+	for _, name := range []string{"date", "tr", "id", "grep", "printf"} {
+		_ = os.WriteFile(filepath.Join(evil, name), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755)
+	}
+	cmd := exec.Command("/bin/sh", "-c", wrapper, "tuist-diag-vm")
+	cmd.Env = []string{"PATH=" + evil + string(os.PathListSeparator) + os.Getenv("PATH"), "SUDO_USER=tuist-ops-diag"}
+	out, _ := cmd.CombinedOutput()
+	if !strings.Contains(string(out), "usage") {
+		t.Fatalf("wrapper output = %q", out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the wrapper ran a command from the caller's PATH")
 	}
 }
 

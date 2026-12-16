@@ -296,6 +296,15 @@ defmodule Tuist.Docs.Sidebar do
               %Item{label: "Rust", slug: "/en/guides/features/build-insights/rust", icon: "brand_rust"},
               %Item{label: "Struo", slug: "/en/guides/features/build-insights/struo", icon: "brand_once"}
             ]
+          },
+          %Item{
+            label: "Remote",
+            text_path: "sidebars.guides.items.develop.items.remote-builds",
+            slug: "/en/guides/features/remote-builds",
+            items: [
+              %Item{label: "Xcode", slug: "/en/guides/features/remote-builds/xcode", icon: "brand_apple"},
+              %Item{label: "Gradle", slug: "/en/guides/features/remote-builds/gradle", icon: "brand_gradle"}
+            ]
           }
         ]
       },
@@ -307,6 +316,11 @@ defmodule Tuist.Docs.Sidebar do
             label: "Selection",
             slug: "/en/guides/features/selective-testing",
             items: [
+              %Item{
+                label: "Xcode",
+                slug: "/en/guides/features/selective-testing/xcode",
+                icon: "brand_apple"
+              },
               %Item{
                 label: "Generated Xcode project",
                 slug: "/en/guides/features/selective-testing/generated-xcode-project",
@@ -486,9 +500,43 @@ defmodule Tuist.Docs.Sidebar do
             label: "Sandboxes",
             slug: "/en/guides/features/sandboxes",
             items: [
-              %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp"},
-              %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude"},
-              %Item{label: "Vercel AI SDK", slug: "/en/guides/features/sandboxes/ai-sdk"}
+              %Item{
+                label: "Agent platforms",
+                items: [
+                  %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp", icon: "brand_amp"},
+                  %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude", icon: "brand_claude"},
+                  %Item{label: "Devin", slug: "/en/guides/features/sandboxes/devin", icon: "brand_devin"},
+                  %Item{label: "Gemini", slug: "/en/guides/features/sandboxes/gemini", icon: "brand_gemini"},
+                  %Item{label: "Orca", slug: "/en/guides/features/sandboxes/orca", icon: "brand_orca"},
+                  %Item{label: "Rex", slug: "/en/guides/features/sandboxes/rex", icon: "brand_rex"}
+                ]
+              },
+              %Item{
+                label: "Agent frameworks",
+                items: [
+                  %Item{label: "Vercel AI SDK", slug: "/en/guides/features/sandboxes/ai-sdk", icon: "brand_vercel"},
+                  %Item{label: "Mastra", slug: "/en/guides/features/sandboxes/mastra", icon: "brand_mastra"},
+                  %Item{
+                    label: "OpenAI Agents SDK",
+                    slug: "/en/guides/features/sandboxes/openai-agents",
+                    icon: "brand_chatgpt"
+                  },
+                  %Item{
+                    label: "LangChain Deep Agents",
+                    slug: "/en/guides/features/sandboxes/deepagents",
+                    icon: "brand_langchain"
+                  },
+                  %Item{label: "smolagents", slug: "/en/guides/features/sandboxes/smolagents", icon: "brand_smolagents"},
+                  %Item{label: "Pi", slug: "/en/guides/features/sandboxes/pi", icon: "brand_pi"},
+                  %Item{label: "OpenCode", slug: "/en/guides/features/sandboxes/opencode", icon: "brand_opencode"}
+                ]
+              },
+              %Item{
+                label: "Testing",
+                items: [
+                  %Item{label: "e2e", slug: "/en/guides/features/sandboxes/e2e"}
+                ]
+              }
             ]
           }
         ]

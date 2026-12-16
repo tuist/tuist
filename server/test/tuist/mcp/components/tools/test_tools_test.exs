@@ -670,7 +670,11 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       end)
 
       stub(Projects, :get_project_by_id, fn 1 -> project end)
-      stub(Tuist.Authorization, :authorize, fn :test_read, :subject, ^project -> :ok end)
+
+      stub(Tuist.Authorization, :authorize, fn action, :subject, ^project
+                                               when action in [:test_read, :run_read_session] ->
+        :ok
+      end)
 
       stub(Analytics, :get_test_run_metrics, fn %{id: "run-1"} ->
         %{total_count: 50, failed_count: 2, flaky_count: 1, avg_duration: 300}
@@ -722,6 +726,68 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       assert result["selective_testing"]["strategy"] == "coverage"
     end
 
+    test "returns a null session URL to callers who can read the run but aren't project members" do
+      project = %{id: 1, name: "app", account: %{name: "acme"}}
+
+      stub(Tests, :get_test, fn "run-1" ->
+        {:ok,
+         %{
+           id: "run-1",
+           status: :success,
+           duration: 10_000,
+           is_ci: true,
+           is_flaky: false,
+           scheme: "AppTests",
+           git_branch: "main",
+           git_commit_sha: "abc123",
+           ran_at: ~N[2024-01-01 12:00:00],
+           project_id: 1
+         }}
+      end)
+
+      stub(Projects, :get_project_by_id, fn 1 -> project end)
+
+      stub(Tuist.Authorization, :authorize, fn
+        :test_read, :subject, ^project -> :ok
+        :run_read_session, :subject, ^project -> {:error, :forbidden}
+      end)
+
+      stub(Analytics, :get_test_run_metrics, fn _ ->
+        %{total_count: 1, failed_count: 0, flaky_count: 0, avg_duration: 1}
+      end)
+
+      stub(CoverageQuery, :test_run, fn _ ->
+        %{
+          enabled: false,
+          git_dirty: false,
+          measured: false,
+          partial: false,
+          covered_lines: 0,
+          executable_lines: 0,
+          coverage: nil
+        }
+      end)
+
+      stub(SelectionQuery, :test_run, fn _ ->
+        %{strategy: "coverage", baseline_sha: "0f0f", requested: 1, selected: 1, skipped: 0, estimated: 0}
+      end)
+
+      stub(Storage, :generate_download_url, fn object_key, _actor, _opts -> "https://storage.test/#{object_key}" end)
+
+      stub(CommandEvents, :get_command_event_by_test_run_id, fn "run-1", [project_id: 1] ->
+        {:ok, %{id: "command-event-1"}}
+      end)
+
+      conn = %Plug.Conn{assigns: %{current_subject: :subject}}
+
+      assert %{"content" => [%{"type" => "text", "text" => text}]} =
+               GetTestRun.call(conn, %{"test_run_id" => "run-1"})
+
+      result = JSON.decode!(text)
+      assert result["result_bundle_url"] == "https://storage.test/acme/app/runs/run-1/result_bundle.zip"
+      assert result["session_url"] == nil
+    end
+
     test "returns a null session URL when no command event ran the test run" do
       project = %{id: 1, name: "app", account: %{name: "acme"}}
 
@@ -742,7 +808,11 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       end)
 
       stub(Projects, :get_project_by_id, fn 1 -> project end)
-      stub(Tuist.Authorization, :authorize, fn :test_read, :subject, ^project -> :ok end)
+
+      stub(Tuist.Authorization, :authorize, fn action, :subject, ^project
+                                               when action in [:test_read, :run_read_session] ->
+        :ok
+      end)
 
       stub(Analytics, :get_test_run_metrics, fn _ ->
         %{total_count: 1, failed_count: 0, flaky_count: 0, avg_duration: 1}
@@ -796,7 +866,11 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
 
       stub(Tests, :get_test, fn "run-1" -> {:ok, run} end)
       stub(Projects, :get_project_by_id, fn 1 -> project end)
-      stub(Tuist.Authorization, :authorize, fn :test_read, :subject, ^project -> :ok end)
+
+      stub(Tuist.Authorization, :authorize, fn action, :subject, ^project
+                                               when action in [:test_read, :run_read_session] ->
+        :ok
+      end)
 
       stub(Analytics, :get_test_run_metrics, fn _ ->
         %{total_count: 1, failed_count: 0, flaky_count: 0, avg_duration: 1}

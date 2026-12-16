@@ -78,6 +78,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
     }
 
   alias Tuist.CommandEvents
+  alias Tuist.MCP.Authorization
   alias Tuist.MCP.Formatter
   alias Tuist.MCP.SideQuests
   alias Tuist.MCP.Tool, as: MCPTool
@@ -98,7 +99,8 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
       "Get detailed metrics for a specific test run, including its own code coverage, its selective testing " <>
         "summary (strategy, baseline, and requested, selected, skipped and estimated test counts, the ones test selection effectiveness is computed from), and temporary download URLs (valid for 15 minutes) for its " <>
         "result bundle — the .xcresult holding the failure details, attachments and timings Xcode recorded — and " <>
-        "the session archive (CLI logs) of the command that ran it, or null when no command is linked to the run. " <>
+        "the session archive (CLI logs) of the command that ran it, or null when no command is linked to the run or " <>
+        "the caller is not a member of the project, such as a visitor of a public project. " <>
         "A sharded run's result_bundle_url is its first reporting shard's bundle; shard_result_bundles lists one bundle " <>
         "per shard report, retries included, with that report's status, so a shard that failed without a failing test " <>
         "(such as a test runner that never launched) can be inspected. It is empty for unsharded runs and for shards " <>
@@ -136,7 +138,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
            avg_test_duration: metrics.avg_duration,
            result_bundle_url: artifact_url(CommandEvents.get_result_bundle_key(run.id, project), project.account),
            shard_result_bundles: shard_result_bundles(run, project),
-           session_url: session_url(run, project),
+           session_url: session_url(conn.assigns, run, project),
            coverage: CoverageQuery.test_run(run),
            selective_testing: SelectionQuery.test_run(run)
          },
@@ -165,10 +167,12 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
 
   # The CLI uploads the session archive under the ID of the command event that
   # ran the tests, not the test run's, the same lookup the dashboard makes.
-  defp session_url(run, project) do
-    case CommandEvents.get_command_event_by_test_run_id(run.id, project_id: run.project_id) do
-      {:ok, command_event} -> artifact_url(CommandEvents.get_session_key(command_event.id, project), project.account)
-      {:error, :not_found} -> nil
+  defp session_url(assigns, run, project) do
+    with true <- Authorization.authorize_request(assigns, :read_session, project, :run),
+         {:ok, command_event} <- CommandEvents.get_command_event_by_test_run_id(run.id, project_id: run.project_id) do
+      artifact_url(CommandEvents.get_session_key(command_event.id, project), project.account)
+    else
+      _ -> nil
     end
   end
 

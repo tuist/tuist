@@ -61,6 +61,48 @@ func (p basePrewarmPlan) images(fleet string, held map[string]struct{}, now time
 	return bases
 }
 
+// missingBaseOf maps each runner image a stacked pool moves to onto the base
+// it is announced with, when that base is among missing.
+func missingBaseOf(pools []runnerPoolSpec, upcoming, bases upcomingImages, missing map[string]struct{}) map[string]string {
+	baseOf := map[string]string{}
+	for _, pool := range pools {
+		next := upcoming.forPool(pool)
+		if next == "" || !pool.stacked() {
+			continue
+		}
+		if base := bases.forPool(pool); base != "" {
+			if _, ok := missing[base]; ok {
+				baseOf[next] = base
+			}
+		}
+	}
+	return baseOf
+}
+
+// withBasesFirst puts each missing base right before the first runner image
+// built on it and the other bases after the runner images. A runner image
+// pulled before its base comes whole, base layers included, through the rack
+// image cache: on release 0.86.5, 34 hosts did that in 57 to 67 minutes, and
+// 4 that pulled the base first took 2 to 4 minutes for it and 6 to 7 for the
+// runner image.
+func withBasesFirst(runners, bases []string, baseOf map[string]string) []string {
+	placed := map[string]bool{}
+	ordered := make([]string, 0, len(runners)+len(bases))
+	for _, image := range runners {
+		if base := baseOf[image]; base != "" && !placed[base] {
+			placed[base] = true
+			ordered = append(ordered, base)
+		}
+		ordered = append(ordered, image)
+	}
+	for _, base := range bases {
+		if !placed[base] {
+			ordered = append(ordered, base)
+		}
+	}
+	return ordered
+}
+
 // uncachedBases checks both upstream and mirror OCI records. Pulling a base
 // explicitly keeps its content through Tart GC; unlike a runner image, it
 // needs no golden VM or scheduling label. Qualified with Tart 2.41.1-tuist.3:

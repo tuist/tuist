@@ -279,7 +279,7 @@ defmodule Tuist.Kura.PlacementProposalsTest do
       {:ok, _first} = PlacementProposals.sweep(@today)
 
       Repo.delete_all(OriginRollup)
-      seed_runs(account, "SG", 30, 20)
+      seed_runs(account, "US-OR", 30, 20)
 
       {:ok, _second} = PlacementProposals.sweep(@today)
 

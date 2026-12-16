@@ -4,6 +4,27 @@ defmodule Tuist.EnvironmentTest do
 
   alias Tuist.Environment
 
+  test "accepts no Linux sandbox node service account unless configured" do
+    stub(System, :get_env, fn "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS", "" -> "" end)
+    assert Environment.linux_sandbox_node_service_accounts() == []
+
+    stub(System, :get_env, fn "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS", "" -> " tuist-sandboxd, ,workers " end)
+    assert Environment.linux_sandbox_node_service_accounts() == ["tuist-sandboxd", "workers"]
+  end
+
+  test "webhook overlap uses an absolute deadline and fails closed on invalid configuration" do
+    now = ~U[2026-12-01 12:00:00Z]
+    stub(Environment, :github_app_webhook_secret, fn -> "primary" end)
+    stub(Environment, :github_app_webhook_rotation, fn -> {"additional", "2026-12-01T12:01:00Z"} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary", "additional"]
+    assert Environment.github_app_webhook_secrets(DateTime.add(now, 60, :second)) == ["primary"]
+    assert Environment.github_app_webhook_secrets(DateTime.add(now, 61, :second)) == ["primary"]
+    stub(Environment, :github_app_webhook_rotation, fn -> {"additional", "invalid"} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary"]
+    stub(Environment, :github_app_webhook_rotation, fn -> {nil, nil} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary"]
+  end
+
   test "handle policies exempt app only for projects and preserve migration reservations" do
     account_handles = Environment.blocked_account_handles()
 
@@ -105,6 +126,13 @@ defmodule Tuist.EnvironmentTest do
       end)
 
       assert Environment.shard_storage_targets() == %{"gra-v1" => %{"site" => "gra"}}
+    end
+  end
+
+  describe "legacy_bitrise_account_ids/1" do
+    test "reads account IDs and ignores anything that isn't one" do
+      assert Environment.legacy_bitrise_account_ids(" 3279, 5330,,12abc, -4, 0 ,8643 ") == [3279, 5330, 8643]
+      assert Environment.legacy_bitrise_account_ids(nil) == []
     end
   end
 

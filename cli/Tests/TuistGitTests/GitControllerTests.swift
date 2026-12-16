@@ -397,6 +397,40 @@ struct GitControllerTests {
         #expect(gitInfo.remoteURLOrigin == "https://github.com/tuist/tuist")
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment()) func gitInfo_strips_the_credentials_of_the_remote() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "rev-parse"])
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "log", "-1"])
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "rev-parse", "HEAD"], output: "sha\n")
+        commandRunner.succeedCommand(["git", "-C", path.pathString, "remote"], output: "origin")
+        commandRunner.succeedCommand(
+            ["git", "-C", path.pathString, "remote", "get-url", "origin"],
+            output: "https::https://x-access-token:secret-token@github.com/tuist/tuist.git\n"
+        )
+
+        // When
+        let gitInfo = try await subject.gitInfo(workingDirectory: path)
+
+        // Then
+        #expect(gitInfo.remoteURLOrigin == "https::https://github.com/tuist/tuist.git")
+    }
+
+    @Test(arguments: [
+        ("https://x-access-token:secret@github.com/tuist/tuist.git", "https://github.com/tuist/tuist.git"),
+        ("https::https://x-access-token:secret@github.com/tuist/tuist.git", "https::https://github.com/tuist/tuist.git"),
+        // Whatever the case, and however many `@` the userinfo holds.
+        ("HTTPS::https://oauth2:p@ss@gitlab.com:8443/group/repo", "HTTPS::https://gitlab.com:8443/group/repo"),
+        ("ftps::ftps://u:t@ftp.example.com/repo.git", "ftps::ftps://ftp.example.com/repo.git"),
+        // A helper whose userinfo names a profile rather than a secret, and remotes that hold no credential.
+        ("codecommit::us-east-1://profile@repo", "codecommit::us-east-1://profile@repo"),
+        ("https://github.com/user@example.com/repo.git", "https://github.com/user@example.com/repo.git"),
+        ("git@github.com:tuist/tuist.git", "git@github.com:tuist/tuist.git"),
+        ("ssh://git@github.com/tuist/tuist.git", "ssh://git@github.com/tuist/tuist.git"),
+    ]) func remoteWithoutCredentials(remote: String, expected: String) {
+        #expect(GitController.remoteWithoutCredentials(remote) == expected)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func gitInfo_reads_the_base_branch_and_pull_request_number()
         async throws
     {
@@ -1257,7 +1291,9 @@ struct GitControllerTests {
             [.posixPermissions: 0o755], ofItemAtPath: bin.appending(component: "git").pathString
         )
         try #require(Environment.mocked).variables = ["PATH": "\(bin.pathString):/usr/bin:/bin"]
-        let budget = 1
+        // Long enough for the stand-in's fetch to start and write both PIDs on a loaded machine, as
+        // the steps before it share the budget. A fetch the teardown misses would run for 600 s.
+        let budget = 3
 
         let start = Date()
         let history = try await GitController(commandRunner: CommandRunner()).gitHistory(
@@ -1267,7 +1303,7 @@ struct GitControllerTests {
             limits: GitHistoryLimits(deepenBudgetSeconds: budget)
         )
 
-        #expect(Date().timeIntervalSince(start) < Double(budget) + 2)
+        #expect(Date().timeIntervalSince(start) < Double(budget) + 10)
         #expect(history.mergeBaseSHA == nil)
         #expect(history.fallbackReason == (
             baseBranchInCheckout

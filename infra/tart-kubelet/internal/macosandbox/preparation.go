@@ -140,14 +140,20 @@ var templateRetryInterval = 5 * time.Minute
 // seconds. A template that fails is retried after the others. previous is
 // the image each template cloned before this configuration, which a release
 // of the same Xcode pulls only an overlay over (ensureImage).
+//
+// Only the default template falls back to the previous default. Another
+// template that shares its image, such as a macOS release's bundle template
+// when that release becomes the default, waits for the new image: on
+// 2026-12-11 hosts served macOS 26 under the macOS 27 templates while they
+// pulled it.
 func (s *Service) prepareTemplates(ctx context.Context, control *corev1.Pod, runtime *TartRuntime, templates *Templates, pending []TemplateConfig, previous map[string]string) {
-	defaultImage := pending[0].Image
+	defaultTemplate := pending[0].Template
 	for len(pending) > 0 {
 		var failed []TemplateConfig
 		for _, t := range pending {
 			served := t.Image
 			var err error
-			if t.Image == defaultImage {
+			if t.Template == defaultTemplate {
 				served, err = s.prepareDefault(ctx, control, runtime, t.Image)
 			} else {
 				err = s.withPreparingControl(ctx, control, func(prepareCtx context.Context) error {

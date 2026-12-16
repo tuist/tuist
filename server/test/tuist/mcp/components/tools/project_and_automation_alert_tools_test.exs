@@ -4,10 +4,15 @@ defmodule Tuist.MCP.Components.Tools.ProjectAndAutomationAlertToolsTest do
 
   alias Tuist.Automations
   alias Tuist.Automations.Alerts.Revision
+  alias Tuist.MCP.Components.Tools.CreateAutomationAlert
+  alias Tuist.MCP.Components.Tools.CreateWebhookEndpoint
   alias Tuist.MCP.Components.Tools.GetAutomationAlert
   alias Tuist.MCP.Components.Tools.GetProject
   alias Tuist.MCP.Components.Tools.ListAutomationAlerts
   alias Tuist.Projects
+  alias Tuist.Webhooks
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   describe "get_project" do
     test "returns dashboard configuration" do
@@ -169,5 +174,78 @@ defmodule Tuist.MCP.Components.Tools.ProjectAndAutomationAlertToolsTest do
       recovery_config: %{"window" => "14d"},
       recovery_actions: [%{"type" => "remove_label", "label" => "flaky"}]
     }
+  end
+
+  describe "setting up a webhook automation" do
+    test "an agent creates an endpoint with its own secret and an automation that targets it, without the secret in any output" do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      conn = %Plug.Conn{assigns: %{current_subject: user, current_user: user}}
+      secret = "agent-held-secret-" <> String.duplicate("x", 32)
+
+      endpoint_result =
+        CreateWebhookEndpoint.call(conn, %{
+          "account_handle" => user.account.name,
+          "name" => "Amp flaky triage",
+          "url" => "https://ampcode.com/webhooks/example",
+          "event_types" => ["automation.triggered", "automation.recovered"],
+          "signing_secret" => secret
+        })
+
+      assert %{"structuredContent" => %{"id" => endpoint_id, "signing_secret_last_four" => "xxxx"}} = endpoint_result
+      refute inspect(endpoint_result) =~ secret
+      assert {:ok, %{signing_secret: ^secret}} = Webhooks.get_endpoint(endpoint_id)
+
+      alert_result =
+        CreateAutomationAlert.call(conn, %{
+          "account_handle" => user.account.name,
+          "project_handle" => project.name,
+          "name" => "Flaky tests to Amp",
+          "monitor_type" => "flaky_run_count",
+          "trigger_config" => %{"threshold" => 3, "window" => "30d", "window_type" => "last_days"},
+          "trigger_actions" => [%{"type" => "send_webhook", "webhook_endpoint_id" => endpoint_id}]
+        })
+
+      assert %{"structuredContent" => %{"id" => alert_id, "trigger_actions" => [%{"type" => "send_webhook"}]}} =
+               alert_result
+
+      assert {:ok, %{project_id: project_id}} = Automations.get_alert(alert_id)
+      assert project_id == project.id
+    end
+
+    test "rejects a short signing secret and a send_webhook action pointing at another account's endpoint" do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      other = AccountsFixtures.user_fixture(preload: [:account])
+      conn = %Plug.Conn{assigns: %{current_subject: user, current_user: user}}
+
+      assert %{"isError" => true} =
+               CreateWebhookEndpoint.call(conn, %{
+                 "account_handle" => user.account.name,
+                 "name" => "Short",
+                 "url" => "https://example.com/hook",
+                 "event_types" => ["automation.triggered"],
+                 "signing_secret" => "too-short"
+               })
+
+      {:ok, foreign, _} =
+        Webhooks.create_endpoint(other.account.id, %{
+          "name" => "Theirs",
+          "url" => "https://example.com/theirs",
+          "event_types" => ["automation.triggered"]
+        })
+
+      assert %{"isError" => true, "content" => [%{"text" => message}]} =
+               CreateAutomationAlert.call(conn, %{
+                 "account_handle" => user.account.name,
+                 "project_handle" => project.name,
+                 "name" => "Leak",
+                 "monitor_type" => "flaky_run_count",
+                 "trigger_config" => %{"threshold" => 3, "window" => "30d", "window_type" => "last_days"},
+                 "trigger_actions" => [%{"type" => "send_webhook", "webhook_endpoint_id" => foreign.id}]
+               })
+
+      assert message =~ "outside this account"
+    end
   end
 end

@@ -20,6 +20,27 @@ identifier.
 See the [ReqLLM docs](https://hexdocs.pm/req_llm) for the full list and
 their option semantics.
 
+## Prompt caching
+
+Providers charge less for the start of a prompt they have already seen. Most,
+such as OpenAI, cache it automatically. Anthropic caches only when a request
+asks, so Condukt sets ReqLLM's `anthropic_prompt_cache: true` with a cache
+breakpoint on the last message (`anthropic_cache_messages: true`) on every
+`anthropic:` request. Each request in a run then reads the previous one's
+prompt from the cache. Set either option yourself to override it, or turn
+caching off:
+
+```elixir
+MyApp.Agent.start_link(
+  model: "anthropic:claude-sonnet-4-20250514",
+  llm_request_options: [provider_options: [anthropic_prompt_cache: false]]
+)
+```
+
+Caching pays off only while the start of the history stays the same, which
+is why the built-in compactors trim in batches. See
+[Compaction](compaction.md#built-in-compactors).
+
 ## Preparing images before persistence
 
 ReqLLM transports image attachments but does not decode or resize them.

@@ -14,5 +14,5 @@ and `HarnessV1NetworkSandboxSession` over the public sandboxes API
   cut a release; `package.json` keeps `0.0.0` and the workflow stamps the
   version from git-cliff. Imports in `src/` need `.js` extensions (NodeNext).
 - Path scripts must run in bash 3.2 (macOS) and take paths only as `$1`.
-- `exec` silently truncates each stream at 1 MiB, so keep inline reads under
+- `exec` truncates each stream at 1 MiB (flagged by `stdout_truncated`), so keep inline reads under
   `INLINE_READ_LIMIT` and move larger files through `uploads`.

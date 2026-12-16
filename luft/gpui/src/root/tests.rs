@@ -333,14 +333,13 @@ fn destination_shortcuts_open_creation_flows_and_close_the_account_menu(cx: &mut
     });
     draw(cx);
     assert!(cx.debug_bounds("shortcut-Home").is_none());
-    assert!(cx.debug_bounds("shortcut-Ops").is_none());
     cx.simulate_event(gpui::ModifiersChangedEvent::default());
     draw(cx);
     assert!(cx.debug_bounds("shortcut-Home").is_none());
     for (key, tab) in [
         ("3", tuist_navigation::Tab::Lounges),
         ("4", tuist_navigation::Tab::Dms),
-        ("5", tuist_navigation::Tab::Dms), // Ops is hidden; its shortcut does nothing.
+        ("5", tuist_navigation::Tab::Dms), // Nothing is bound to 5.
         ("2", tuist_navigation::Tab::Threads),
         ("1", tuist_navigation::Tab::Home),
     ] {

@@ -38,6 +38,9 @@ class TuistBuildCacheFunctionalTest {
     @Volatile
     private var servedChecksum: (ByteArray) -> String = ::sha256
 
+    @Volatile
+    private var maxEntryBytes = Long.MAX_VALUE
+
     @BeforeEach
     fun setUp() {
         server = MockWebServer()
@@ -45,6 +48,9 @@ class TuistBuildCacheFunctionalTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.requestUrl?.encodedPath.orEmpty()
                 return when {
+                    path.startsWith("/api/cache/gradle/") && request.method == "PUT" &&
+                        request.bodySize > maxEntryBytes ->
+                        MockResponse().setResponseCode(413).setBody("Request body exceeded allowed size")
                     path.startsWith("/api/cache/gradle/") && request.method == "PUT" -> {
                         val body = request.body.readByteArray()
                         entries[path] = body
@@ -98,6 +104,37 @@ class TuistBuildCacheFunctionalTest {
         val warm = run("clean", "produce")
         assertEquals(TaskOutcome.FROM_CACHE, warm.task(":produce")?.outcome, warm.output)
         assertEquals("produced", File(projectDir, "build/produced.txt").readText())
+    }
+
+    @Test
+    fun `keeps the remote cache after the server refuses an entry as too large`() {
+        maxEntryBytes = 1024 * 1024
+        File(projectDir, "build.gradle").appendText(
+            """
+
+            tasks.register('large') {
+                def output = layout.buildDirectory.file('large.bin')
+                outputs.file(output)
+                outputs.cacheIf { true }
+                doLast {
+                    def bytes = new byte[2 * 1024 * 1024]
+                    new Random(42).nextBytes(bytes)
+                    output.get().asFile.bytes = bytes
+                }
+            }
+            tasks.named('produce') { dependsOn 'large' }
+            """.trimIndent()
+        )
+
+        val cold = run("produce")
+        assertFalse(
+            cold.output.contains("disabled during the build"),
+            "a refused entry must not disable the remote cache:\n${cold.output}"
+        )
+
+        val warm = run("clean", "produce")
+        assertEquals(TaskOutcome.SUCCESS, warm.task(":large")?.outcome, warm.output)
+        assertEquals(TaskOutcome.FROM_CACHE, warm.task(":produce")?.outcome, warm.output)
     }
 
     private fun run(vararg tasks: String): BuildResult =

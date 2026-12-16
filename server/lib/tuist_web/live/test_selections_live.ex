@@ -6,7 +6,8 @@ defmodule TuistWeb.TestSelectionsLive do
   hashing skipped anything (an Xcode project's runs). Then the impact runs,
   one per invocation in the period, newest first (`Selections.list_runs/3`), each opening
   the Selective Testing tab of the test run that reported it
-  (`TuistWeb.TestSelection.RunTab`).
+  (`TuistWeb.TestSelection.RunTab`). The environment filter, CI by default
+  as local runs select too, applies to both.
   """
   use TuistWeb, :live_view
   use Noora
@@ -44,6 +45,8 @@ defmodule TuistWeb.TestSelectionsLive do
     params = Query.query_params(uri)
     uri = URI.new!("?" <> URI.encode_query(params))
     %{preset: preset, period: period} = DatePicker.date_picker_params(params, "analytics")
+    environment = params["analytics-environment"] || "ci"
+    is_ci = ci_filter(environment)
 
     {:noreply,
      socket
@@ -51,16 +54,18 @@ defmodule TuistWeb.TestSelectionsLive do
      |> assign(:analytics_preset, preset)
      |> assign(:analytics_period, period)
      |> assign(:analytics_trend_label, trend_label(preset))
+     |> assign(:analytics_environment, environment)
+     |> assign(:analytics_environment_label, environment_label(environment))
      |> assign(:selected_widget, selected_widget(params["analytics-selected-widget"]))
-     |> assign_runs(period, params)
-     |> assign_async(:analytics, fn -> {:ok, %{analytics: Selections.analytics(project.id, period)}} end)}
+     |> assign_runs(period, is_ci, params)
+     |> assign_async(:analytics, fn -> {:ok, %{analytics: Selections.analytics(project.id, period, is_ci: is_ci)}} end)}
   end
 
-  defp assign_runs(%{assigns: %{selected_project: project}} = socket, period, params) do
+  defp assign_runs(%{assigns: %{selected_project: project}} = socket, period, is_ci, params) do
     search = params["search"] || ""
 
     {rows, meta} =
-      Selections.list_runs(project.id, period, search: search, page: parse_page(params["page"]))
+      Selections.list_runs(project.id, period, search: search, is_ci: is_ci, page: parse_page(params["page"]))
 
     socket
     |> assign(:search, search)
@@ -252,6 +257,14 @@ defmodule TuistWeb.TestSelectionsLive do
       _ -> 1
     end
   end
+
+  defp ci_filter("ci"), do: true
+  defp ci_filter("local"), do: false
+  defp ci_filter(_environment), do: nil
+
+  defp environment_label("ci"), do: dgettext("dashboard_tests", "CI")
+  defp environment_label("local"), do: dgettext("dashboard_tests", "Local")
+  defp environment_label(_environment), do: dgettext("dashboard_tests", "Any")
 
   defp selected_widget(widget) when widget in @widgets, do: widget
   defp selected_widget(_widget), do: "skip_rate"

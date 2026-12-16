@@ -30,7 +30,9 @@ defmodule Tuist.Images.Builds do
   @deadline_seconds @queue_seconds + @run_seconds
 
   def request(%Account{} = account, id) do
-    with {:ok, _} <- Images.get(account, id),
+    # An update's candidate builds too (`Images.update_source/3`).
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         true <- Repo.exists?(from i in Image, where: i.id == ^id and i.account_id == ^account.id) || :not_found,
          builder when is_binary(builder) <- Environment.account_image_builder(),
          true <- Regex.match?(~r/\Aghcr\.io\/tuist\/tuist-sandbox-template@sha256:[0-9a-f]{64}\z/, builder) do
       Repo.transaction(fn ->
@@ -43,7 +45,7 @@ defmodule Tuist.Images.Builds do
         end
       end)
     else
-      {:error, :not_found} = error -> error
+      result when result in [:error, :not_found] -> {:error, :not_found}
       _ -> {:error, :builds_disabled}
     end
   end
@@ -130,7 +132,7 @@ defmodule Tuist.Images.Builds do
 
     cond do
       Enum.any?(conditions, &(&1["type"] == "Failed" and &1["status"] == "True")) ->
-        finish(image, %{state: "failed", build_error: "conversion_failed"})
+        finish(image, %{state: "failed", build_error: "conversion_failed", build_message: failure_message(image, job)})
 
       Enum.any?(conditions, &(&1["type"] == "Complete" and &1["status"] == "True")) ->
         complete(image, job)
@@ -160,6 +162,39 @@ defmodule Tuist.Images.Builds do
     end
   end
 
+  # The builder writes `{"error": message}` to its termination message when it
+  # fails. Pods the kernel or kubelet stopped leave none, so say why instead.
+  defp failure_message(image, job) do
+    with {:ok, pods} <- Client.list_pods(@namespace, "job-name=#{job_name(image.build_id)}"),
+         [pod] <- Enum.filter(pods, &owned_by?(&1, job)) do
+      terminated =
+        Enum.find_value(get_in(pod, ["status", "containerStatuses"]) || [], %{}, fn status ->
+          status["name"] == "builder" && get_in(status, ["state", "terminated"])
+        end)
+
+      cond do
+        message = builder_message(terminated["message"]) -> message
+        terminated["reason"] == "OOMKilled" -> "The build ran out of its 4 GiB of memory."
+        get_in(pod, ["status", "reason"]) == "DeadlineExceeded" -> "The build ran longer than 20 minutes."
+        true -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp builder_message(message) when is_binary(message) and byte_size(message) <= 4096 do
+    with {:ok, %{"error" => error}} when is_binary(error) <- JSON.decode(message),
+         error = String.trim(Regex.replace(~r{[a-zA-Z][a-zA-Z0-9+.-]*://\S+}, error, "<url>")),
+         true <- String.valid?(error) and error != "" do
+      String.slice(error, 0, 1024)
+    else
+      _ -> nil
+    end
+  end
+
+  defp builder_message(_), do: nil
+
   defp owned_by?(pod, job) do
     uid = get_in(job, ["metadata", "uid"])
     is_binary(uid) and Enum.any?(get_in(pod, ["metadata", "ownerReferences"]) || [], &(&1["uid"] == uid))
@@ -176,10 +211,18 @@ defmodule Tuist.Images.Builds do
   defp bounded?(value, max), do: is_integer(value) and value > 0 and value <= max
 
   defp finish(image, attrs) do
-    Repo.update_all(
-      from(i in Image, where: i.id == ^image.id and i.build_id == ^image.build_id and i.state in ["queued", "building"]),
-      set: Map.to_list(Map.put(attrs, :updated_at, DateTime.utc_now(:second)))
-    )
+    {:ok, _} =
+      Repo.transaction(fn ->
+        {count, _} =
+          Repo.update_all(
+            from(i in Image,
+              where: i.id == ^image.id and i.build_id == ^image.build_id and i.state in ["queued", "building"]
+            ),
+            set: Map.to_list(Map.put(attrs, :updated_at, DateTime.utc_now(:second)))
+          )
+
+        if count == 1 and attrs.state == "converted", do: Images.record_conversion!(image.id)
+      end)
 
     cleanup_runtime(image.build_id)
   end

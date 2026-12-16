@@ -27,10 +27,16 @@ That account's `KuraInstance` in that region then renders
 suffix. Every other account's manifest, revision included, is unchanged, so
 nothing else rolls. The controller holds the new class until an operator selects
 and cordons one source node with `tuist.dev/kura-lvm-migrate=true`, then moves
-it as described below. Capacity admission charges the enrolled instance what the
-controller requests: the thin reservation of its claim (`diskReservation`) on
-`tuist.dev/kura-disk` for each replica, so placement only fits it on thin-ready
-nodes with that much pool capacity.
+it as described below. A site with a single storage node, such as a rack, has
+nowhere else for its replica to land: mark that node
+`tuist.dev/kura-lvm-migrate=in-place` and leave it schedulable instead. Once it
+is thin-ready with room for the instance's reservation, each replica on it is
+rebuilt onto its own thin pool while the instance's other replica serves.
+Single-replica instances are never rebuilt in place. Capacity admission
+charges the enrolled instance what the controller requests: the thin
+reservation of its claim (`diskReservation`) on `tuist.dev/kura-disk` for each
+replica, so placement only fits it on thin-ready nodes with that much pool
+capacity.
 
 Disabling the flag or delisting the region renders the previous class and
 revision again, which the controller sees as another storage change. To pause,

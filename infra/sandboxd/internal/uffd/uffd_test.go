@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -116,13 +117,16 @@ func guest(sock string) error {
 			hash.Write(mem)
 		}
 	} else {
-		at, _ := strconv.Atoi(line)
-		for _, mem := range mems {
-			if at < len(mem) {
-				hash.Write(mem[at : at+pageSize])
-				break
+		// Comma-separated offsets, touched in that order.
+		for _, field := range strings.Split(line, ",") {
+			at, _ := strconv.Atoi(field)
+			for _, mem := range mems {
+				if at < len(mem) {
+					hash.Write(mem[at : at+pageSize])
+					break
+				}
+				at -= len(mem)
 			}
-			at -= len(mem)
 		}
 	}
 	fmt.Println(hex.EncodeToString(hash.Sum(nil)))
@@ -134,6 +138,8 @@ type memSource struct {
 	zero  map[int]bool
 	fail  atomic.Bool
 	calls atomic.Int64
+	mu    sync.Mutex
+	order []int
 }
 
 func newSource() *memSource {
@@ -158,6 +164,9 @@ func (m *memSource) Size() int64      { return testSize }
 func (m *memSource) ChunkSize() int64 { return testChunk }
 func (m *memSource) Chunk(ctx context.Context, i int) ([]byte, error) {
 	m.calls.Add(1)
+	m.mu.Lock()
+	m.order = append(m.order, i)
+	m.mu.Unlock()
 	if m.fail.Load() {
 		return nil, errors.New("store unavailable")
 	}
@@ -241,7 +250,9 @@ func digest(b []byte) string {
 
 func TestFaultsFetchOnlyTheChunksTheGuestTouches(t *testing.T) {
 	src := newSource()
-	r := start(t, src, Options{FaultWorkers: 2})
+	// A held fill fetches nothing until it is let go, as while a resume
+	// waits for the guest.
+	r := start(t, src, Options{FaultWorkers: 2, FillWorkers: 2, FillAfter: make(chan struct{})})
 	// The page straddles nothing, but its chunk starts in the first region
 	// and ends in the second.
 	at := testSplit + 2*pageSize
@@ -250,6 +261,112 @@ func TestFaultsFetchOnlyTheChunksTheGuestTouches(t *testing.T) {
 	}
 	if stats := r.srv.Stats(); stats.Faulted != 1 || stats.Filled != 0 || src.calls.Load() != 1 {
 		t.Fatalf("stats %+v after %d fetches, expected one faulted chunk", stats, src.calls.Load())
+	}
+	if s := r.srv.Stats(); s.FaultWait <= 0 || s.FaultRead <= 0 || s.FaultQueue < 0 ||
+		s.FaultQueue+s.FaultRead > s.FaultWait || s.FaultWaitMax != s.FaultWait {
+		t.Fatalf("fault timing %+v, expected the one chunk's wait split into queue and read", s)
+	}
+}
+
+func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing.T) {
+	src := newSource()
+	// The fill is held, as while a resume waits for the guest: only the
+	// prefetch may install chunks before the guest looks.
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, FillAfter: make(chan struct{}),
+		Prefetch: []int{7, 1, 3, 99}, PrefetchWorkers: 2})
+	deadline := time.Now().Add(20 * time.Second)
+	for r.srv.Stats().Prefetched < 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("prefetch never finished: %+v", r.srv.Stats())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// The guest touches a chunk past the rest, then one before them.
+	late, early := 8*testChunk+pageSize, 2*testChunk+3*pageSize
+	beforeTouch := time.Now()
+	want := sha256.New()
+	want.Write(src.data[late : late+pageSize])
+	want.Write(src.data[early : early+pageSize])
+	if got := r.touch(t, fmt.Sprintf("%d,%d", late, early)); got != hex.EncodeToString(want.Sum(nil)) {
+		t.Fatalf("guest read the wrong pages")
+	}
+	if s := r.srv.Stats(); s.Prefetched != 3 || s.Faulted != 2 || s.Filled != 0 || src.calls.Load() != 5 {
+		t.Fatalf("stats %+v after %d fetches, expected three prefetched chunks and two faulted", s, src.calls.Load())
+	}
+	// The next resume prefetches only what the guest faulted on, in the
+	// order it touched them; the chunks this prefetch installed first are
+	// not carried over.
+	if got := fmt.Sprint(r.srv.WorkingSet()); got != "[8 2]" {
+		t.Fatalf("working set %s, expected [8 2]", got)
+	}
+	// What the guest touched from a moment on, such as its configure.
+	if got := fmt.Sprint(r.srv.TouchedSince(beforeTouch)); got != "[8 2]" {
+		t.Fatalf("touched since before the touch %s, expected [8 2]", got)
+	}
+	if got := r.srv.TouchedSince(time.Now()); len(got) != 0 {
+		t.Fatalf("touched since now %v", got)
+	}
+}
+
+// heldSource holds the read of one chunk until release closes.
+type heldSource struct {
+	*memSource
+	hold    int
+	once    sync.Once
+	reading chan struct{}
+	release chan struct{}
+}
+
+func (h *heldSource) Chunk(ctx context.Context, i int) ([]byte, error) {
+	if i == h.hold {
+		h.once.Do(func() { close(h.reading) })
+		<-h.release
+	}
+	return h.memSource.Chunk(ctx, i)
+}
+
+func TestTheFillWaitsWhileTheGuestWaitsOnAFault(t *testing.T) {
+	held := yieldMax
+	yieldMax = time.Minute
+	t.Cleanup(func() { yieldMax = held })
+	src := &heldSource{memSource: newSource(), hold: 5, reading: make(chan struct{}), release: make(chan struct{})}
+	fill := make(chan struct{})
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, FillAfter: fill, YieldToFaults: true})
+	// Cleanups run last first: let the held read go before start's waits
+	// on Serve.
+	released := sync.OnceFunc(func() { close(src.release) })
+	t.Cleanup(released)
+	at := 5*testChunk + pageSize
+	fmt.Fprintln(r.stdin, strconv.Itoa(at))
+	<-src.reading
+	close(fill)
+	time.Sleep(200 * time.Millisecond)
+	if n := src.calls.Load(); n != 0 {
+		t.Fatalf("the fill read %d chunks while the guest waited on its fault", n)
+	}
+	released()
+	waited := make(chan error, 1)
+	go func() { waited <- r.cmd.Wait() }()
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("guest: %v: %s", err, r.out)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("guest still waiting on its memory: %+v", r.srv.Stats())
+	}
+	if got := strings.TrimSpace(r.out.String()); got != digest(src.data[at:at+pageSize]) {
+		t.Fatalf("guest read the wrong page")
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for r.srv.Stats().Filled < 8 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the fill never finished: %+v", r.srv.Stats())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s := r.srv.Stats(); s.Faulted != 1 || s.YieldWait < 100*time.Millisecond {
+		t.Fatalf("stats %+v, expected one faulted chunk and the fill's wait on it", s)
 	}
 }
 
@@ -267,14 +384,17 @@ func TestEveryPageReadsBackThroughFaults(t *testing.T) {
 func TestFillInstallsEverythingBeforeTheGuestLooks(t *testing.T) {
 	src := newSource()
 	loaded := make(chan Stats, 1)
-	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, OnLoaded: func(s Stats) { loaded <- s }})
+	// The restore that held the fill has answered.
+	fillAfter := make(chan struct{})
+	close(fillAfter)
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, FillAfter: fillAfter, OnLoaded: func(s Stats) { loaded <- s }})
 	var stats Stats
 	select {
 	case stats = <-loaded:
 	case <-time.After(20 * time.Second):
 		t.Fatal("fill never finished")
 	}
-	if stats.Filled != 9 || stats.Faulted != 0 || stats.Bytes != testSize-2*testChunk {
+	if stats.Filled != 9 || stats.Faulted != 0 || stats.Bytes != testSize-2*testChunk || stats.FaultWait != 0 {
 		t.Fatalf("stats %+v", stats)
 	}
 	src.fail.Store(true)

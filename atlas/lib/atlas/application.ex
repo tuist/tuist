@@ -78,7 +78,7 @@ defmodule Atlas.Application do
         Sweeper
       ] ++
       clickhouse_children() ++
-      BrowseChrome.children() ++
+      Atlas.Browser.children() ++
       [
         # Start to serve requests, typically the last entry
         AtlasWeb.Endpoint

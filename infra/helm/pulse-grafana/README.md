@@ -49,8 +49,10 @@ there (infra/helm/pulse `tls.mode` serve). It verifies Pulse against `ca.crt` of
 Pulse's serving Secret (the CA that signed what Pulse serves now), passed as
 `$PULSE_CA_CERT`, and nothing else. The chart fails closed: it reads Pulse's
 Certificate `pulse-tls` with `lookup` (the deployer may read Certificates but
-not Secrets here) and renders TLS only when it is Ready. Otherwise, including
-`helm template` and CI, the render is the plaintext one, byte for byte.
+not Secrets here) and renders TLS only when it is Ready. Against a cluster where
+it is not, the render fails rather than send the dashboard password in
+plaintext; set `pulseTLS: false` to stay on `http://` on purpose. Without a
+cluster (`helm template`, CI) the render is the plaintext one, byte for byte.
 
 The SQL plugin verifies the certificate against its `host` setting as given, so
 the TLS source sets a bare host name and port rather than a URL. Key exchange:

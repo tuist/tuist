@@ -347,8 +347,18 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// before its first poll makes that job wait for a replacement to pull
 	// the new image from scratch. It runs one job on the old image and
 	// exits like any other single-shot runner.
+	//
+	// A warm sandbox Pod never polls dispatch, so the server never drains
+	// it and a drain-eligible label would hold the roll cap until something
+	// else retired the Pod. After the 2026-12-15 05:10 roll the default
+	// image's warm pools each kept a stale VM for about six hours without
+	// a current replacement, and creates booted cold. Their idle Pods are
+	// reaped directly instead, including ones an earlier controller labelled.
+	warmSandboxPool := podtemplate.IsMacosSandboxWarm(pool)
 	var drainCandidates []*corev1.Pod
 	var reapCandidates []*corev1.Pod
+	// Read from the server on the first unschedulable reap only.
+	var unservedJobs *int32
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		if startTimedOut(p, pool, r.now()) {
@@ -424,17 +434,30 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 		if unschedulableTimedOut(p, pool, r.now()) {
 			rejectedAt, _ := unschedulableSince(p)
+			// Only a Pod a queued job waits for counts as a start timeout. A
+			// warm spare that found no host is the pool probing for room: the
+			// 16 vCPU 64 GB pool reaped 144 of them overnight on 2026-12-12
+			// with no job waiting, which read as a capacity failure.
+			if unservedJobs == nil {
+				n := r.unservedQueuedJobs(ctx, pool, pods.Items)
+				unservedJobs = &n
+			}
+			waitedOn := *unservedJobs > 0
 			logger.Info("reap runner pod the scheduler could not place",
 				"pod", p.Name,
 				"bound", false,
 				"age", r.now().Sub(rejectedAt).String(),
+				"waitedOn", waitedOn,
 			)
 			if r.Recorder != nil {
 				r.Recorder.Eventf(p, corev1.EventTypeWarning, "RunnerPodUnschedulable",
 					"No node could accommodate this Pod for %d seconds; releasing its fleet provisioning slot",
 					pool.Spec.Provisioning.StartTimeoutSecondsOrDefault())
 			}
-			metrics.RecordPodStartTimeout(pool.Name, unschedulableTimeoutReason)
+			if waitedOn {
+				*unservedJobs--
+				metrics.RecordPodStartTimeout(pool.Name, unschedulableTimeoutReason)
+			}
 			if err := r.reapRunner(ctx, p); err != nil {
 				logger.Error(err, "reap unschedulable runner pod; will retry", "pod", p.Name)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -452,10 +475,10 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			switch {
 			case staleImage || staleRuntimeClassRevision:
 				staleAlive++
-				if staleImage && p.Labels[drainEligibleLabel] == "true" {
+				if staleImage && p.Labels[drainEligibleLabel] == "true" && !warmSandboxPool {
 					markedStale++
 				} else if isIdle(p) && !macOSSeatInFlight(p, r.now()) {
-					if p.Status.Phase == corev1.PodPending {
+					if p.Status.Phase == corev1.PodPending || warmSandboxPool {
 						reapCandidates = append(reapCandidates, p)
 					} else if staleImage {
 						drainCandidates = append(drainCandidates, p)

@@ -2,26 +2,20 @@ defmodule Atlas.Slack.URLContentTest do
   use ExUnit.Case, async: true
   use Mimic
 
+  alias Atlas.Moodboard.Resolver
+  alias Atlas.Moodboard.SafeHTTP
   alias Atlas.Slack.URLContent
 
   setup :verify_on_exit!
 
   test "fetches and normalizes public HTML content" do
-    Req
-    |> expect(:run, fn %Req.Request{} = request ->
-      assert URI.to_string(request.url) == "https://example.com/docs"
-      assert request.options.receive_timeout == 10_000
-      assert request.options.redirect == false
-      assert request.options.max_redirects == 0
-
-      assert request.headers["accept"] == [
-               "text/html, text/plain;q=0.9, text/markdown;q=0.9, application/json;q=0.8, application/xml;q=0.7, text/xml;q=0.7"
-             ]
-
-      {request,
-       %Req.Response{
+    expect(SafeHTTP, :fetch, fn "https://example.com/docs", [timeout: 10_000, max_bytes: 10_000_000] ->
+      {:ok,
+       %{
          status: 200,
-         headers: %{"content-type" => ["text/html; charset=utf-8"]},
+         url: "https://example.com/docs",
+         redirects: 0,
+         headers: [{"content-type", "text/html; charset=utf-8"}],
          body: """
          <html>
            <head>
@@ -49,26 +43,16 @@ defmodule Atlas.Slack.URLContentTest do
     assert result.content =~ "- Create the account"
   end
 
-  test "follows public redirects before returning content" do
-    Req
-    |> stub(:run, fn %Req.Request{} = request ->
-      case URI.to_string(request.url) do
-        "https://example.com/start" ->
-          {request,
-           %Req.Response{
-             status: 302,
-             headers: %{"location" => ["/final"]},
-             body: ""
-           }}
-
-        "https://example.com/final" ->
-          {request,
-           %Req.Response{
-             status: 200,
-             headers: %{"content-type" => ["text/plain"]},
-             body: "Final page"
-           }}
-      end
+  test "reports the final address after redirects" do
+    expect(SafeHTTP, :fetch, fn "https://example.com/start", _opts ->
+      {:ok,
+       %{
+         status: 200,
+         url: "https://example.com/final",
+         redirects: 1,
+         headers: [{"content-type", "text/plain"}],
+         body: "Final page"
+       }}
     end)
 
     assert {:ok, result} = URLContent.fetch("https://example.com/start")
@@ -77,29 +61,75 @@ defmodule Atlas.Slack.URLContentTest do
     assert result.content == "Final page"
   end
 
+  test "upgrades http links to https" do
+    expect(SafeHTTP, :fetch, fn "https://example.com/plain", _opts ->
+      {:ok,
+       %{
+         status: 200,
+         url: "https://example.com/plain",
+         redirects: 0,
+         headers: [{"content-type", "application/json"}],
+         body: ~s({"name":"Toss"})
+       }}
+    end)
+
+    assert {:ok, result} = URLContent.fetch("http://example.com/plain")
+    assert result.content =~ ~s("name": "Toss")
+  end
+
+  test "refuses a public-looking name that resolves to an internal address" do
+    Req |> reject(:run, 1)
+    reject(&Mint.HTTP.connect/4)
+    expect(Resolver, :resolve, fn "internal.example.test" -> {:ok, [{93, 184, 215, 14}, {127, 0, 0, 1}]} end)
+
+    assert {:error, message} = URLContent.fetch("http://internal.example.test/")
+    assert message =~ "Atlas will not fetch this URL"
+  end
+
+  test "refuses a redirect to a name that resolves to an internal address" do
+    Req |> reject(:run, 1)
+
+    stub(Resolver, :resolve, fn
+      "example.com" -> {:ok, [{93, 184, 215, 14}]}
+      "kubernetes.default.svc" -> {:ok, [{10, 96, 0, 1}]}
+    end)
+
+    expect(Mint.HTTP, :connect, fn :https, {93, 184, 215, 14}, 443, _opts -> {:ok, :conn} end)
+    expect(Mint.HTTP, :request, fn :conn, "GET", "/start", _headers, nil -> {:ok, :conn, :ref} end)
+
+    expect(Mint.HTTP, :recv, fn :conn, 0, _timeout ->
+      {:ok, :conn,
+       [{:status, :ref, 302}, {:headers, :ref, [{"location", "https://kubernetes.default.svc/"}]}, {:done, :ref}]}
+    end)
+
+    expect(Mint.HTTP, :close, fn :conn -> {:ok, :conn} end)
+
+    assert {:error, message} = URLContent.fetch("https://example.com/start")
+    assert message =~ "Atlas will not fetch this URL"
+  end
+
   test "rejects local hosts without issuing a request" do
-    Req
-    |> reject(:run, 1)
+    reject(&SafeHTTP.fetch/2)
 
     assert {:error, message} = URLContent.fetch("https://localhost/private")
     assert message =~ "local or private network host"
   end
 
   test "rejects private IP literals without issuing a request" do
-    Req
-    |> reject(:run, 1)
+    reject(&SafeHTTP.fetch/2)
 
     assert {:error, message} = URLContent.fetch("http://192.168.1.20/secret")
     assert message =~ "local or private network host"
   end
 
   test "rejects unsupported content types" do
-    Req
-    |> expect(:run, fn %Req.Request{} = request ->
-      {request,
-       %Req.Response{
+    expect(SafeHTTP, :fetch, fn "https://example.com/file.pdf", _opts ->
+      {:ok,
+       %{
          status: 200,
-         headers: %{"content-type" => ["application/pdf"]},
+         url: "https://example.com/file.pdf",
+         redirects: 0,
+         headers: [{"content-type", "application/pdf"}],
          body: "%PDF-1.7"
        }}
     end)

@@ -21,6 +21,23 @@ struct SwiftBackDeploymentLibrariesProviderTests {
         #expect(paths == ["$(TOOLCHAIN_DIR)/usr/lib/swift-6.2/$(PLATFORM_NAME)"])
     }
 
+    @Test func runpathSearchPaths_findsTheToolchainOnce_whenCalledConcurrently() async throws {
+        let commandRunner = MockCommandRunner()
+        commandRunner.succeedCommand(["/usr/bin/xcrun", "--find", "swiftc"], output: "/toolchain/usr/bin/swiftc")
+        let subject = SwiftBackDeploymentLibrariesProvider(commandRunner: commandRunner)
+
+        let results = try await withThrowingTaskGroup(of: [String].self) { group in
+            for _ in 0 ..< 50 {
+                group.addTask { try await subject.runpathSearchPaths() }
+            }
+            return try await group.reduce(into: [[String]]()) { $0.append($1) }
+        }
+
+        #expect(results.count == 50)
+        #expect(Set(results) == [["$(TOOLCHAIN_DIR)/usr/lib/swift-6.2/$(PLATFORM_NAME)"]])
+        #expect(commandRunner.calls.filter { $0.contains("--find swiftc") }.count == 1)
+    }
+
     @Test(.inTemporaryDirectory) func runpathSearchPaths_dedupesDiscoveredSegmentWithFallback() async throws {
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
         let fileSystem = FileSystem()

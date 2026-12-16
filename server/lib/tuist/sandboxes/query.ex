@@ -7,7 +7,9 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Environment
   alias Tuist.RateLimit
+  alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Analytics
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
@@ -15,7 +17,11 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.Names
   alias Tuist.Sandboxes.Ports
+  alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.RepositoryBoot
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
@@ -28,8 +34,8 @@ defmodule Tuist.Sandboxes.Query do
   require Logger
 
   @max_range_seconds 90 * 86_400
-  @no_filters %{"search" => nil, "status" => nil, "vcpus" => nil}
-  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds)
+  @no_filters %{"search" => nil, "status" => nil, "vcpus" => nil, "name" => nil, "labels" => nil}
+  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds name labels)
   @capacity_wait_ms 25_000
   # A read answers well inside an MCP client's 60-second tool timeout, and
   # returns as soon as new output arrives.
@@ -43,7 +49,25 @@ defmodule Tuist.Sandboxes.Query do
   @run_output_bytes 64 * 1024
   # Offsets past any output make a read return the sizes alone.
   @past_end Bitwise.bsl(1, 62)
-  @creates_per_minute 10
+  @refused_creates_per_minute 10
+  # A create refused after it waited for room or at a limit (see `run(:create, ...)`).
+  @refused_create_reasons [
+    :no_capacity,
+    :no_node,
+    :sandbox_concurrency_limit,
+    :sandbox_macos_concurrency_limit,
+    :sandbox_member_concurrency_limit
+  ]
+  # User snapshots (`Sandboxes.snapshot/2`): a week by default, an hour to 30
+  # days, and at most this many an account holds at once. Each is a whole
+  # sandbox's disks in object storage (4 to 20 GiB measured on Orb snapshots,
+  # 2026-11), stored at Tuist's cost: nothing bills them yet.
+  @snapshot_default_expiry_seconds 7 * 86_400
+  @snapshot_min_expiry_seconds 3600
+  @snapshot_max_expiry_seconds 30 * 86_400
+  @snapshots_per_account 20
+  # Fields a sandbox created from a snapshot takes from it.
+  @snapshot_fixed_fields ~w(platform template xcode_version os_version workspace_gb repository)
   @settings_fields [
     {"member_limit_enabled", :sandbox_member_limit_enabled},
     {"running_sandboxes_per_member", :sandbox_member_running_limit},
@@ -101,19 +125,6 @@ defmodule Tuist.Sandboxes.Query do
     with {:ok, found} <- find(account, params), do: {:ok, sandbox(found)}
   end
 
-  def run(:expose_port, account, params) do
-    with {:ok, sandbox} <- find(account, params),
-         {:ok, port} <- Ports.expose(sandbox, params["port"]) do
-      {:ok, Ports.serialize(port)}
-    end
-  end
-
-  def run(:list_ports, account, params) do
-    with {:ok, sandbox} <- find(account, params) do
-      {:ok, %{ports: Enum.map(Ports.list(sandbox), &Ports.serialize/1)}}
-    end
-  end
-
   def run(:unexpose_port, account, params) do
     with {:ok, sandbox} <- find(account, params),
          :ok <- Ports.unexpose(sandbox, params["port"]) do
@@ -125,7 +136,7 @@ defmodule Tuist.Sandboxes.Query do
   # A resume at the account's limit waits, like a create, for a sandbox to
   # pause or end (`Concurrency.retry_at_limit/2`).
   def run(:resume, account, params) do
-    deadline = System.monotonic_time(:millisecond) + capacity_wait_ms()
+    deadline = System.monotonic_time(:millisecond) + capacity_wait_ms(params)
 
     transition(account, params, fn found ->
       Concurrency.retry_at_limit(deadline, fn -> resume_and_keep(found) end)
@@ -153,13 +164,26 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  def run(:list_snapshots, account, params) do
+    with {:ok, page, size} <- pagination(params) do
+      {snapshots, count} = DiskSnapshots.list_user(account.id, page, size)
+      {:ok, %{snapshots: Enum.map(snapshots, &snapshot/1), pagination_metadata: metadata(page, size, count)}}
+    end
+  end
+
+  def run(:show_snapshot, account, params) do
+    with {:ok, found} <- find_snapshot(account, params), do: {:ok, snapshot(found)}
+  end
+
   # Cloud simulators (`Simulators`): the caller gets a simulator, not a Mac,
   # and drives it with the device tools by its `sandbox_id`, `session` and
   # `device_id`.
   def run(:simulators, account, _params), do: {:ok, %{simulators: account |> Simulators.list() |> Enum.map(&simulator/1)}}
 
   def run(:create_simulator, account, params) do
-    with {:ok, created} <- Simulators.create(account, params["device"], capacity_wait_ms: capacity_wait_ms()),
+    with {:ok, platform} <- simulator_platform(params["platform"]),
+         {:ok, created} <-
+           Simulators.create(account, params["device"], platform: platform, capacity_wait_ms: capacity_wait_ms()),
          do: {:ok, simulator(created)}
   end
 
@@ -185,6 +209,19 @@ defmodule Tuist.Sandboxes.Query do
           "target" => "device"
         })
       )
+    end
+  end
+
+  # What the app did: its log, crash reports and a screen recording.
+  def run({:simulator, action}, account, params) when action in [:logs, :crashes, :crash, :record_start, :record_stop] do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+      case action do
+        :logs -> Simulators.logs(found, params)
+        :crashes -> Simulators.crashes(found)
+        :crash -> Simulators.crash(found, params["name"])
+        :record_start -> Simulators.record_start(found)
+        :record_stop -> Simulators.record_stop(found)
+      end
     end
   end
 
@@ -279,26 +316,46 @@ defmodule Tuist.Sandboxes.Query do
   # is for account admins, which the HTTP API and MCP tools check.
   def run(:settings, account, _params), do: {:ok, settings(account)}
 
-  # Only the fields given change; `running_sandboxes_per_member: null`
-  # clears the number, which only an account with the limit off may do.
-  def run(:update_settings, account, params) do
-    attrs =
-      for {param, field} <- @settings_fields, Map.has_key?(params, param), into: %{}, do: {field, params[param]}
+  # The dashboard's Sandbox usage card for the current billing period.
+  def run(:usage, account, _params) do
+    usage = Pricing.period_breakdown(account, hd(Tuist.Billing.recent_billing_periods(account, 1)))
+    macos = Enum.find(usage.platforms, &(&1.platform == :macos))
+    linux = Enum.find(usage.platforms, &(&1.platform == :linux))
 
-    case Concurrency.update_member_limits(account, attrs) do
-      {:ok, account} ->
-        {:ok, settings(account)}
-
-      {:error, changeset} ->
-        names = Map.new(@settings_fields, fn {param, field} -> {field, param} end)
-
-        message =
-          changeset
-          |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
-          |> Enum.map_join(", ", fn {field, messages} -> "#{names[field]} #{Enum.join(messages, ", ")}" end)
-
-        {:error, {:invalid_input, message}}
+    charges = fn row ->
+      %{
+        value_cents: row.gross.amount,
+        early_access_credit_cents: row.early_access_credit.amount,
+        trial_credit_cents: row.trial_covered.amount,
+        free_minutes_credit_cents: row.included_credit.amount,
+        billed_cents: row.billed.amount
+      }
     end
+
+    {:ok,
+     %{
+       period: %{start: Date.to_iso8601(usage.period_start), end: Date.to_iso8601(usage.period_end)},
+       currency: Atom.to_string(usage.billed.currency),
+       value_cents: usage.gross.amount,
+       billed_cents: usage.billed.amount,
+       macos:
+         Map.merge(charges.(macos), %{
+           minutes: trunc(macos.minutes),
+           previous_period_minutes: macos.previous_minutes,
+           projected_minutes: macos.projected_minutes,
+           cents_per_minute: Pricing.cents_per_macos_minute()
+         }),
+       linux:
+         Map.merge(charges.(linux), %{
+           vcpu_hours: linux.vcpu_hours,
+           memory_gib_hours: linux.memory_gib_hours,
+           previous_period_vcpu_hours: linux.previous_vcpu_hours,
+           projected_vcpu_hours: linux.projected_vcpu_hours,
+           cents_per_vcpu_hour: Pricing.cents_per_vcpu_hour(),
+           cents_per_gib_hour: Pricing.cents_per_gib_hour()
+         }),
+       days: Enum.map(usage.days, &%{date: Date.to_iso8601(&1.date), value_cents: round(&1.dollars * 100)})
+     }}
   end
 
   def run(:analytics, account, params) do
@@ -348,8 +405,54 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # Only the fields given change; `running_sandboxes_per_member: null`
+  # clears the number, which only an account with the limit off may do.
+  def run(:update_settings, account, params, actor) do
+    attrs =
+      for {param, field} <- @settings_fields, Map.has_key?(params, param), into: %{}, do: {field, params[param]}
+
+    case Concurrency.update_member_limits(account, attrs, actor) do
+      {:ok, account} ->
+        {:ok, settings(account)}
+
+      {:error, changeset} ->
+        names = Map.new(@settings_fields, fn {param, field} -> {field, param} end)
+
+        message =
+          changeset
+          |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+          |> Enum.map_join(", ", fn {field, messages} -> "#{names[field]} #{Enum.join(messages, ", ")}" end)
+
+        {:error, {:invalid_input, message}}
+    end
+  end
+
   # Installing on a cloud simulator takes the app from a Preview the caller
   # may read or from an upload, never from a path or URL the caller names.
+  # `viewer` is who gets the access tokens, as `Ports.serialize/2` says.
+  def run(:expose_port, account, params, viewer) do
+    with {:ok, sandbox} <- find(account, params),
+         {:ok, port} <-
+           Ports.expose(sandbox, params["port"],
+             visibility: params["visibility"],
+             rotate_token: params["rotate_token"] == true,
+             by: viewer
+           ) do
+      {:ok, Ports.serialize(port, viewer)}
+    end
+  end
+
+  def run(:list_ports, account, params, viewer) do
+    with {:ok, sandbox} <- find(account, params) do
+      {:ok, %{ports: Enum.map(Ports.list(sandbox), &Ports.serialize(&1, viewer))}}
+    end
+  end
+
+  # `viewer` gets the view's access token, as `Ports.serialize/2` says.
+  def run({:simulator, :view}, account, params, viewer) do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.view(found, viewer)
+  end
+
   def run({:simulator, :install}, account, params, subject) do
     source =
       case params do
@@ -403,6 +506,48 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # A snapshot of a plain sandbox's disks (`Sandboxes.snapshot/2`), which new
+  # sandboxes are created from (`snapshot_id` on `:create`). It holds whatever
+  # the guest held, so it keeps the sandbox's `guest_grant` and its creator,
+  # and creating from it is checked like reaching inside (`snapshot_access/3`).
+  # Snapshots live in the archive tier: without it a snapshot would be a node
+  # copy alone, lost with its node, so they are refused there.
+  def run(:create_snapshot, account, params, created_by) do
+    with :ok <- snapshots_available(),
+         {:ok, found} <- find(account, params),
+         true <- Sandboxes.member_sandbox?(found) || {:error, :snapshot_not_supported},
+         {:ok, expires_at} <- snapshot_expiry(params["expires_in_seconds"]),
+         true <- DiskSnapshots.count_user(account.id) < @snapshots_per_account || {:error, :snapshot_limit},
+         {:ok, saved} <-
+           Sandboxes.snapshot(
+             found,
+             %{
+               expires_at: expires_at,
+               name: params["name"],
+               guest_grant: found.guest_grant || CommandCredentials.creator_grant(created_by, account),
+               created_by_user_id: creator_user_id(created_by),
+               created_by_account_token_id: creator_token_id(created_by)
+             },
+             room_wait_ms: capacity_wait_ms()
+           ) do
+      {:ok, snapshot(saved)}
+    end
+  end
+
+  # Nothing stores who deleted a snapshot, so this line records it.
+  def run(:delete_snapshot, account, params, deleted_by) do
+    with {:ok, found} <- find_snapshot(account, params) do
+      Logger.info(
+        "sandboxes: delete snapshot #{found.id} of sandbox #{found.source_sandbox_id} of account #{account.id} by #{Sandboxes.guest_actor(deleted_by, nil)}"
+      )
+
+      # A delete that could not reach storage keeps the row without a node,
+      # and the expiry sweep deletes it again; to the caller it is gone.
+      _ = DiskSnapshots.delete(found)
+      {:ok, %{id: found.id, deleted: true}}
+    end
+  end
+
   # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
   # A macOS sandbox for a `repository` boots from its Claude Code macOS
   # snapshot when one is ready, and has one built otherwise.
@@ -411,9 +556,12 @@ defmodule Tuist.Sandboxes.Query do
   # (25 seconds, retrying placement every few seconds) before it
   # answers `:no_capacity`, so an agent's create succeeds as soon as a CI job
   # frees a Mac instead of after its next retry. The wait fits a Mac boot
-  # inside MCP clients' 60-second tool timeout. Creates are also limited per
-  # account (`@creates_per_minute`), so agents retrying in a loop are slowed
-  # down before they reach admission.
+  # inside MCP clients' 60-second tool timeout. An account whose creates were
+  # refused `@refused_creates_per_minute` times in the current minute gets
+  # `rate_limited` before admission, so agents retrying a full fleet in a
+  # loop stop holding requests that wait for room. Creates that succeed are
+  # bounded by the account's limits instead, so a burst on a fleet with room
+  # is never slowed down.
   #
   # `created_by` is whoever creates it (`Devices.boot_in_background/2`): a
   # repository's Mac signs its compilation cache proxy in with no more cache
@@ -431,29 +579,97 @@ defmodule Tuist.Sandboxes.Query do
     # Who alone reaches inside under creator-only access when no user created it.
     attrs = Map.put(attrs, :created_by_account_token_id, creator_token_id(created_by))
 
-    with :ok <- limit_creates(account),
-         {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
+    with :ok <- limit_refused_creates(account) do
+      account |> create(attrs, params, created_by) |> count_refused_create(account)
+    end
+  end
+
+  defp create(account, attrs, params, created_by) do
+    with :ok <- name_free(account, attrs[:name]),
+         # One the creator did not choose reads better in `ssh <name>@tuist.run` than an id.
+         attrs = if(attrs[:name], do: attrs, else: Map.put(attrs, :name, Names.generate(account))),
+         {:ok, user_snapshot} <- snapshot_source(account, params, created_by),
+         {:ok, source} <-
+           if(user_snapshot,
+             do: {:ok, nil},
+             else: repository_source(account, params["repository"], attrs)
+           ),
          # The source's template and workspace are the ones its snapshot was
          # saved with (a bundle's template, for an Xcode a bundle holds), which
          # a restore keeps.
          attrs =
            if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template, :workspace_gb])), else: attrs),
+         attrs = if(user_snapshot, do: from_snapshot(attrs, user_snapshot), else: attrs),
          {:ok, created} <-
-           Sandboxes.create_sandbox(account, attrs,
-             from_disk_snapshot: source && source.snapshot,
-             capacity_wait_ms: capacity_wait_ms()
+           account
+           |> Sandboxes.create_sandbox(attrs,
+             from_disk_snapshot: user_snapshot || (source && source.snapshot),
+             capacity_wait_ms: capacity_wait_ms(params),
+             discard_refused: true
+           )
+           |> snapshot_refusal(account, user_snapshot)
+           |> name_taken(
+             account,
+             attrs[:name]
            ) do
-      ClaudeCodeSnapshots.request_mac_build(source)
+      request_build(source)
+      created = record_linux_boot(source, created)
+      log_snapshot_boot(created, user_snapshot, created_by)
       held = kept(created)
 
-      if source do
-        start_repository_setup(account, held, source, created_by)
-        boot_device_in_background(held, created_by)
-      end
-
+      set_up_mac(source, account, created, held, created_by)
       {:ok, sandbox(held)}
     end
   end
+
+  # A snapshot not uploaded yet could only go to the hosts holding it.
+  defp snapshot_refusal({:error, :no_capacity}, account, %DiskSnapshot{id: id}) do
+    case DiskSnapshots.get_user(account.id, id) do
+      %DiskSnapshot{archived_at: nil} -> {:error, :snapshot_host_busy}
+      _archived_or_gone -> {:error, :no_capacity}
+    end
+  end
+
+  defp snapshot_refusal(result, _account, _user_snapshot), do: result
+
+  # A sandbox created from a snapshot holds what its source's guest held, and
+  # its row does not name the snapshot, so this line records where it came from
+  # and who booted it.
+  defp log_snapshot_boot(_created, nil, _created_by), do: :ok
+
+  defp log_snapshot_boot(created, %DiskSnapshot{} = snapshot, created_by),
+    do:
+      Sandboxes.log_guest_action(
+        created,
+        "create from snapshot #{snapshot.id} of sandbox #{snapshot.source_sandbox_id}",
+        created_by
+      )
+
+  # A name is checked before the create waits for room, and again by the
+  # unique index when two creates race for it.
+  defp name_free(_account, nil), do: :ok
+
+  defp name_free(account, name) when is_binary(name) do
+    case Sandboxes.list_sandboxes(account, name: name, limit: 1) do
+      [existing] -> {:error, {:name_taken, name, existing.id}}
+      [] -> :ok
+    end
+  end
+
+  defp name_free(_account, _name), do: :ok
+
+  defp name_taken({:error, %Ecto.Changeset{errors: errors}} = error, account, name) do
+    if match?({_, [{:constraint, :unique} | _]}, errors[:name]) do
+      case name_free(account, name) do
+        {:error, _taken} = taken -> taken
+        :ok -> error
+      end
+    else
+      error
+    end
+  end
+
+  defp name_taken(result, _account, _name), do: result
 
   # The person behind the request: a user, through a session or MCP, or the
   # user who authorized an OAuth account token (as runs are attributed,
@@ -469,12 +685,117 @@ defmodule Tuist.Sandboxes.Query do
   defp creator_token_id(%AuthenticatedAccount{issued_by: nil, token_id: id}), do: id
   defp creator_token_id(_subject), do: nil
 
-  # Every 503 comes after the server already waited for a node or for
-  # capacity, so an immediate retry only repeats that wait. The hint is
-  # longer than any CLI retry budget (`RetryMiddleware` waits at most 30
-  # seconds per retry, 10 retries at most), so released CLIs report it at
-  # once, and it is what the messages tell agents to wait.
-  @unavailable_retry_after_seconds 300
+  defp snapshots_available,
+    do: if(Environment.sandbox_archive_after_hours(), do: :ok, else: {:error, :snapshots_unavailable})
+
+  defp snapshot_expiry(nil), do: snapshot_expiry(@snapshot_default_expiry_seconds)
+
+  defp snapshot_expiry(seconds)
+       when is_integer(seconds) and seconds >= @snapshot_min_expiry_seconds and seconds <= @snapshot_max_expiry_seconds,
+       do: {:ok, DateTime.utc_now() |> DateTime.add(seconds, :second) |> DateTime.truncate(:second)}
+
+  defp snapshot_expiry(_seconds),
+    do:
+      {:error,
+       {:invalid_input,
+        "`expires_in_seconds` is from #{@snapshot_min_expiry_seconds} (an hour) to #{@snapshot_max_expiry_seconds} (30 days)."}}
+
+  defp find_snapshot(account, params) do
+    case DiskSnapshots.get_user(account.id, params["snapshot_id"]) do
+      %DiskSnapshot{} = found -> {:ok, found}
+      nil -> {:error, :snapshot_not_found}
+    end
+  end
+
+  # The user snapshot a create boots from, ready and not past its expiry
+  # (the sweep deletes it within a minute or so).
+  defp snapshot_source(_account, %{"snapshot_id" => nil}, _created_by), do: {:ok, nil}
+
+  defp snapshot_source(account, %{"snapshot_id" => _id} = params, created_by) do
+    fixed = for field <- @snapshot_fixed_fields, params[field] != nil, do: field
+
+    with {:ok, found} <- find_snapshot(account, params),
+         true <- DateTime.after?(found.expires_at, DateTime.utc_now()) || {:error, :snapshot_not_found},
+         true <- found.state == :ready || {:error, :snapshot_not_ready},
+         true <-
+           fixed == [] ||
+             {:error,
+              {:invalid_input,
+               "A sandbox created from a snapshot runs the snapshot's platform, image and workspace: leave out #{Enum.map_join(fixed, ", ", &"`#{&1}`")}."}},
+         :ok <- snapshot_access(created_by, account, found) do
+      {:ok, found}
+    end
+  end
+
+  defp snapshot_source(_account, _params, _created_by), do: {:ok, nil}
+
+  # A sandbox created from a snapshot holds what the snapshot's guest held,
+  # so its guest grant is the snapshot's, which the caller must cover.
+  defp from_snapshot(attrs, %DiskSnapshot{} = found) do
+    Map.merge(attrs, %{
+      platform: found.platform,
+      template: found.template,
+      workspace_gb: found.workspace_gb,
+      guest_grant: found.guest_grant
+    })
+  end
+
+  # Creating a sandbox from a snapshot reaches what its source's guest held,
+  # so it is checked as reaching inside the source would be: under
+  # creator-only access only the snapshot's creator may, and otherwise anyone
+  # whose own cache access covers its guest grant.
+  defp snapshot_access(subject, account, %DiskSnapshot{} = found) do
+    source = %Sandbox{
+      account: account,
+      account_id: account.id,
+      purpose: :agent,
+      guest_grant: found.guest_grant || %{"scopes" => []},
+      created_by_user_id: found.created_by_user_id,
+      created_by_account_token_id: found.created_by_account_token_id
+    }
+
+    cond do
+      not Sandboxes.creator_access?(subject, source) -> {:error, :creator_only}
+      not CommandCredentials.guest_access?(subject, source) -> {:error, :guest_grant_exceeded}
+      true -> :ok
+    end
+  end
+
+  @doc "The public shape of a user snapshot (`Schemas.snapshot/0`)."
+  def snapshot(%DiskSnapshot{} = found) do
+    %{
+      id: found.id,
+      name: found.name,
+      sandbox_id: found.source_sandbox_id,
+      platform: found.platform,
+      template: found.template,
+      workspace_gb: found.workspace_gb,
+      status: snapshot_status(found),
+      size_bytes: found.archive_bytes || found.disk_bytes,
+      created_at: found.inserted_at,
+      expires_at: found.expires_at
+    }
+  end
+
+  # `ready` once any host can restore it: until its upload to storage
+  # completes only the host that saved it can, and a client that restores
+  # as soon as the node copy was ready found that host full (ComputeSDK's
+  # test of two concurrent restores, 2026-12-12). A create still takes it
+  # before then (`snapshot_source/3`), from that host. A Mac snapshot with no
+  # measured bytes is never uploaded (`Archives.queue_disk_snapshot/1`).
+  defp snapshot_status(%DiskSnapshot{state: :ready, archived_at: %DateTime{}}), do: "ready"
+  defp snapshot_status(%DiskSnapshot{state: :ready, platform: :darwin, disk_bytes: nil}), do: "ready"
+  defp snapshot_status(_found), do: "saving"
+
+  # Every 503, and every refusal at an account or member limit, comes after
+  # the server already waited for a node, for capacity or for a sandbox to
+  # stop, so an immediate retry only repeats that wait. The hint is longer
+  # than any CLI retry budget (`RetryMiddleware` waits at most 30 seconds per
+  # retry, 10 retries at most), so released CLIs report it at once instead of
+  # replaying a create four times, about two minutes at a limit, and it is
+  # what the busy-fleet message tells agents to wait.
+  @waited_retry_after_seconds 300
+  @limit_reasons [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit, :sandbox_member_concurrency_limit]
 
   @doc """
   The answer to an error `run/3` (or another sandbox action) returned: its
@@ -487,14 +808,69 @@ defmodule Tuist.Sandboxes.Query do
     answer = %{status: status, code: code, message: message}
 
     cond do
-      match?({:rate_limited, _seconds}, reason) -> Map.put(answer, :retry_after, elem(reason, 1))
-      status == :service_unavailable -> Map.put(answer, :retry_after, @unavailable_retry_after_seconds)
-      true -> answer
+      match?({:rate_limited, _seconds}, reason) ->
+        Map.put(answer, :retry_after, elem(reason, 1))
+
+      # Another server answers the retry at once, unlike a refusal for room.
+      reason == :server_draining ->
+        Map.put(answer, :retry_after, 1)
+
+      status == :service_unavailable or reason in @limit_reasons ->
+        Map.put(answer, :retry_after, @waited_retry_after_seconds)
+
+      true ->
+        answer
     end
   end
 
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
+
+  defp describe({:name_taken, name, id}),
+    do:
+      {:conflict, "name_taken",
+       "The account already has a sandbox named `#{name}`: #{id}. Use it, or delete it to reuse the name."}
+
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
+  defp describe(:snapshot_not_found), do: {:not_found, "not_found", "Snapshot not found."}
+
+  defp describe(:snapshot_not_ready),
+    do: {:conflict, "snapshot_not_ready", "The snapshot is still being saved. Retry once its status is `ready`."}
+
+  defp describe(:snapshot_limit),
+    do:
+      {:conflict, "snapshot_limit",
+       "The account holds #{@snapshots_per_account} snapshots, the most it may. Delete one, or wait for one to expire."}
+
+  defp describe(:snapshot_not_supported),
+    do:
+      {:conflict, "snapshot_not_supported",
+       "Only sandboxes created through the API can be snapshotted: this one serves an agent environment, an Amp Orb or remote execution."}
+
+  # One host's disk, not the fleet: the sandbox's disks live there, so no
+  # other host can take its snapshot, and another provider would not have them.
+  defp describe(:snapshot_no_disk),
+    do:
+      {:service_unavailable, "host_disk_full",
+       "The host this sandbox runs on has no disk for the snapshot right now; the server waited #{div(capacity_wait_ms(), 1000)} seconds while it freed room. The sandbox itself is unchanged. The host keeps freeing room by moving idle sandboxes to storage, so try once more in a few minutes."}
+
+  # Never a sandbox without the snapshot's files: the create fails instead.
+  defp describe({:snapshot_restore_failed, reason}),
+    do:
+      {:bad_gateway, "snapshot_restore_failed",
+       "The sandbox could not be created from the snapshot (#{inspect(reason)}), so no sandbox was created from the template in its place. Retry; if it fails again, the snapshot may be lost: take a new one."}
+
+  # Until its upload completes, a fresh snapshot lives only on the host
+  # that saved it, so a full host is not a busy fleet.
+  defp describe(:snapshot_host_busy),
+    do:
+      {:service_unavailable, "snapshot_host_busy",
+       "The snapshot is only on the host that saved it until its upload to storage completes, usually within a few minutes, and that host has no room right now. Its status turns `ready` once any host can restore it: wait for that, then retry."}
+
+  defp describe(:snapshots_unavailable),
+    do:
+      {:unprocessable_entity, "snapshots_unavailable",
+       "This server keeps no sandbox archives (`TUIST_SANDBOX_ARCHIVE_AFTER_HOURS` is unset), where snapshots are stored."}
+
   defp describe(:simulator_not_found), do: {:not_found, "not_found", "Simulator not found."}
   defp describe(:command_not_found), do: {:not_found, "not_found", "Command not found."}
 
@@ -506,7 +882,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:preview_not_runnable),
     do:
       {:unprocessable_entity, "preview_not_runnable",
-       "The Preview has no iOS simulator build. Share an app built for the simulator, such as with `xcodebuild -sdk iphonesimulator` followed by `tuist share`."}
+       "The Preview has no build this simulator runs: an iOS simulator needs an app built with `xcodebuild -sdk iphonesimulator`, an Android emulator an x86_64 APK, shared with `tuist share`."}
 
   defp describe(:upload_not_found), do: {:not_found, "upload_not_found", "No upload with that ID."}
 
@@ -538,7 +914,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:not_simulator_app),
     do:
       {:unprocessable_entity, "not_simulator_app",
-       "The app is not built for the iOS simulator. Build it with `-sdk iphonesimulator`; device builds and .ipa files do not run on a simulator."}
+       "The app is not built for this simulator. An iOS simulator runs apps built with `-sdk iphonesimulator`, not device builds or .ipa files; an Android emulator runs APKs with x86_64 or no native code."}
 
   defp describe(:repository_not_connected),
     do:
@@ -548,7 +924,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:no_repository_setup),
     do:
       {:unprocessable_entity, "no_repository_setup",
-       "Nothing prepares this repository's sandboxes on that platform: on macOS its tuist.toml at the root of the default branch names no [sandbox.macos] prebuild script (and no Claude Code environment has a macOS setup script), on Linux no Claude Code environment has a setup script, or it is not connected to one of the account's projects."}
+       "Nothing prepares this repository's sandboxes on that platform: on macOS its tuist.toml at the root of the default branch names no [sandbox.macos] prebuild script (and no Claude Code environment has a macOS setup script), on Linux no Claude Code environment has a setup script, or Tuist cannot read it: a github.com repository must be connected to one of the account's projects, and a GitLab project (`<host>/<path>`) readable by the API token of the account's GitLab connection for that instance."}
 
   defp describe(:prebuild_in_progress),
     do:
@@ -605,12 +981,12 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:sandbox_concurrency_limit),
     do:
       {:too_many_requests, "account_limit",
-       "The account is using all of its Linux sandbox CPU or memory. Pause or delete a Linux sandbox it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Macs have a limit of their own."}
+       "The account is using all of its Linux sandbox CPU or memory. Creates and resumes wait up to #{div(capacity_wait_ms(), 1000)} seconds for room before this answer unless `wait_for_capacity` is false, so retrying right away only repeats that wait: pause or delete a Linux sandbox the account no longer needs first; paused and archived sandboxes don't count. To raise the limit, write to contact@tuist.dev. Macs have a limit of their own."}
 
   defp describe(:sandbox_macos_concurrency_limit),
     do:
       {:too_many_requests, "account_limit",
-       "The account is running all the Macs its macOS sandbox limit allows. Pause or delete a Mac it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Linux sandboxes have a limit of their own."}
+       "The account is running all the Macs its macOS sandbox limit allows. Creates and resumes wait up to #{div(capacity_wait_ms(), 1000)} seconds for one to stop before this answer unless `wait_for_capacity` is false, so retrying right away only repeats that wait: pause or delete a Mac the account no longer needs first; paused and archived Macs don't count. A paid plan raises the limit, and so does writing to contact@tuist.dev. Linux sandboxes have a limit of their own."}
 
   defp describe(:sandbox_member_concurrency_limit),
     do:
@@ -618,10 +994,15 @@ defmodule Tuist.Sandboxes.Query do
        "You are running as many sandboxes as an account admin allows each member. Pause or delete a sandbox you no longer need, or ask an account admin to raise the per-member limit; retrying does not help until then."}
 
   defp describe({:platform_not_enabled, platform}) do
-    name = if platform == :darwin, do: "macOS", else: "Linux"
+    name =
+      case platform do
+        :darwin -> "macOS sandboxes are"
+        :android -> "Android emulators are"
+        _ -> "Linux sandboxes are"
+      end
 
     {:forbidden, "platform_not_enabled",
-     "#{name} sandboxes are not enabled for this account yet. Retrying does not help; request access at contact@tuist.dev."}
+     "#{name} not enabled for this account yet. Retrying does not help; request access at contact@tuist.dev."}
   end
 
   defp describe(:allowance_exhausted),
@@ -671,7 +1052,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:no_capacity),
     do:
       {:service_unavailable, "fleet_busy",
-       "Every sandbox host is busy right now; the server already waited #{div(capacity_wait_ms(), 1000)} seconds for one to free up. Macs are shared with CI jobs, which take priority and usually free up within minutes. Do not retry in a loop: tell the user the hosts are busy and try once more in about #{div(@unavailable_retry_after_seconds, 60)} minutes. The default shape fits more hosts. `tuist sandbox create --wait-timeout 5m` waits for a host for up to 5 minutes instead."}
+       "Every sandbox host is busy right now; unless `wait_for_capacity` was false, the server already waited #{div(capacity_wait_ms(), 1000)} seconds for one to free up. Macs are shared with CI jobs, which take priority and usually free up within minutes. Do not retry in a loop: tell the user the hosts are busy and try once more in about #{div(@waited_retry_after_seconds, 60)} minutes. The default shape fits more hosts. `tuist sandbox create --wait-timeout 5m` waits for a host for up to 5 minutes instead."}
 
   # A paused macOS sandbox resumes warm only on the Mac that holds it, which
   # it shares with CI. A refused resume also moves it to storage, so a later
@@ -719,6 +1100,11 @@ defmodule Tuist.Sandboxes.Query do
       {:service_unavailable, "archive_unavailable",
        "The storage that holds this sandbox's archive is not configured on this server, so the archive can't be reached."}
 
+  defp describe(:server_draining),
+    do:
+      {:service_unavailable, "server_draining",
+       "The server that took the request is restarting while the sandbox's node made room for it. The sandbox stays paused; retry, and another server resumes it."}
+
   defp describe(:not_connected), do: {:service_unavailable, "node_not_connected", "The sandbox's node is not connected."}
 
   defp describe(:node_disconnected),
@@ -732,12 +1118,12 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:devices_unsupported),
     do:
       {:bad_request, "devices_unsupported",
-       "This sandbox runs no devices: today only macOS sandboxes run iOS simulators, and Android emulators are not supported yet. Create a macOS sandbox with `create_sandbox` and `platform: darwin`."}
+       "This sandbox or device does not support that: macOS sandboxes run iOS simulators, and Android emulators run through `create_simulator` with `platform: android`, which has no recording or crash list (its crashes are in the app's log)."}
 
   defp describe(:ports_unsupported),
     do:
       {:bad_request, "ports_unsupported",
-       "This sandbox cannot forward ports: today only macOS sandboxes on hosts with port forwarding enabled do. Linux sandboxes are not supported yet."}
+       "This sandbox cannot forward ports: its host or node has port forwarding off, or it is a reverse forward, which only macOS sandboxes support."}
 
   defp describe(:invalid_port), do: {:bad_request, "invalid_port", "The port must be between 1 and 65535."}
 
@@ -749,7 +1135,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:connection_gone),
     do:
       {:not_found, "connection_gone",
-       "The reverse forward's connection is gone: it was already claimed, or it waited too long and the sandbox dropped it."}
+       "The connection is gone: a reverse forward's connection was already claimed or waited too long, or the forwarded connection to resume ended."}
 
   defp describe({:device_not_booted, nil}),
     do:
@@ -776,6 +1162,11 @@ defmodule Tuist.Sandboxes.Query do
       {:not_found, "app_not_found",
        "The app is not installed on the device, `app_path` is not an .app in the sandbox, or the installed archive holds no .app. Build it there, for example with `tuist sandbox exec`, and pass the built .app's path as `app_path`, or install it on a simulator first."}
 
+  defp describe(:view_unavailable),
+    do:
+      {:conflict, "view_unavailable",
+       "The simulator's Mac predates live views. Create a new simulator once its Mac is replaced; its device actions still work."}
+
   defp describe(:input_unavailable),
     do:
       {:conflict, "input_unavailable",
@@ -785,6 +1176,16 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:not_found, "element_not_found",
        "No element with that accessibility `id` or `label` appeared within 5 seconds. Read the screen with `get_sandbox_device_ui` and tap by an `id` or `label` it lists, or by `x` and `y`."}
+
+  defp describe(:not_recording),
+    do:
+      {:conflict, "not_recording",
+       "The simulator is not recording. Start a recording first; it stops by itself after 5 minutes and is kept until you stop it, or until the next recording starts."}
+
+  defp describe(:crash_not_found),
+    do:
+      {:not_found, "crash_not_found",
+       "The simulator has no crash report with that name. List its reports first; a report appears about 15 seconds after the crash."}
 
   defp describe({:invalid_input, message}), do: {:bad_request, "invalid_input", message}
 
@@ -819,20 +1220,41 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error)
+
+  # `wait_for_capacity: false` answers a refusal at once, for callers with
+  # somewhere else to go, such as a router that falls back to another
+  # provider (ComputeSDK). MCP tools don't offer it: agents loop on refusals.
+  defp capacity_wait_ms(%{"wait_for_capacity" => false}), do: 0
+  defp capacity_wait_ms(_params), do: capacity_wait_ms()
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)
 
-  defp limit_creates(account) do
-    case RateLimit.hit("sandboxes:create:account:#{account.id}",
-           limit: @creates_per_minute,
-           window: to_timeout(minute: 1),
-           failure_policy: :local
-         ) do
-      {:allow, _count} -> :ok
+  # Reads the refusals of the current minute without counting this create
+  # (an increment of 0 reads the window on both backends).
+  defp limit_refused_creates(account) do
+    # Deny at the limit itself: this create would be the next refusal.
+    case refused_creates_hit(account, 0, @refused_creates_per_minute - 1) do
       {:deny, retry_after_ms} -> {:error, {:rate_limited, max(1, div(retry_after_ms + 999, 1000))}}
+      _allowed -> :ok
     end
+  end
+
+  defp count_refused_create({:error, reason} = result, account) when reason in @refused_create_reasons do
+    _ = refused_creates_hit(account, 1, @refused_creates_per_minute)
+    result
+  end
+
+  defp count_refused_create(result, _account), do: result
+
+  defp refused_creates_hit(account, increment, limit) do
+    RateLimit.hit("sandboxes:create:refused:account:#{account.id}",
+      limit: limit,
+      window: to_timeout(minute: 1),
+      increment: increment,
+      failure_policy: :local
+    )
   end
 
   # vCPUs to millicores; anything else reaches the changeset as is, which
@@ -868,11 +1290,13 @@ defmodule Tuist.Sandboxes.Query do
       :archive_bytes,
       :lifetime_seconds,
       :expires_at,
+      :name,
       :error_message,
       :inserted_at,
       :updated_at
     ])
     |> Map.put(:status, status(sandbox))
+    |> Map.put(:labels, sandbox.labels || %{})
     |> Map.put(:guaranteed_vcpus, Sandbox.vcpus(Sandbox.guaranteed_cpu_milli(sandbox)))
   end
 
@@ -935,6 +1359,78 @@ defmodule Tuist.Sandboxes.Query do
     do: {:repository_mac, created_by}
 
   defp boot_subject(_params, created_by), do: created_by
+
+  # A snapshot only its busy host holds, before its archive is uploaded,
+  # boots the template instead, which then sets the repository up as if no
+  # snapshot were ready (`RepositoryBoot`). On 2026-12-13 such a Mac came up
+  # with neither the snapshot nor a clone, and its first sync sent the whole
+  # checkout.
+  defp booted_source(%{snapshot: %DiskSnapshot{id: id}} = source, %Sandbox{booted_disk_snapshot_id: booted})
+       when booted != id, do: %{source | snapshot: nil}
+
+  defp booted_source(source, _created), do: source
+
+  # Each start is a round trip into the guest (1.5 to 2 s on a freshly
+  # claimed Mac, 2026-12-11), so they run side by side rather than one after
+  # the other. A Linux sandbox's prebuild already holds its checkout.
+  defp set_up_mac(%{} = source, account, %Sandbox{platform: :darwin} = created, held, created_by) do
+    setup_source = booted_source(source, created)
+    setup = Task.async(fn -> start_repository_setup(account, held, setup_source, created_by) end)
+    boot_device_in_background(held, created_by)
+    Task.await(setup, :infinity)
+  end
+
+  defp set_up_mac(_source, _account, _created, _held, _created_by), do: :ok
+
+  # A Linux sandbox for a `repository` boots from the repository's
+  # `[sandbox.linux]` prebuild, the one its Amp Orbs boot from, with the
+  # checkout where that prebuild cloned it (`ClaudeCodeSnapshots.orb_checkout/0`).
+  # Only a ready prebuild in the caller's template and workspace size counts,
+  # and only then does the sandbox record the repository: without one it
+  # boots bare and a prebuild is requested for the next sandbox.
+  defp repository_source(account, repository, attrs) do
+    if Map.get(Sandboxes.platform_defaults(attrs), :platform) in [:darwin, "darwin"] do
+      ClaudeCodeSnapshots.mac_source(account, repository, attrs)
+    else
+      linux_source(account, repository, attrs)
+    end
+  end
+
+  defp linux_source(account, repository, attrs) when is_binary(repository) do
+    with {:ok, %{} = source} <- ClaudeCodeSnapshots.orb_source(account, repository) do
+      # Missing or past its projects' schedule, the prebuild is built again.
+      :ok = ClaudeCodeSnapshots.request_orb_build(source)
+
+      wanted_template = attrs[:template]
+      wanted_workspace_gb = attrs[:workspace_gb]
+
+      case source.snapshot do
+        %DiskSnapshot{template: template, workspace_gb: workspace_gb}
+        when wanted_template in [nil, template] and wanted_workspace_gb in [nil, workspace_gb] ->
+          {:ok, Map.merge(source, %{platform: :linux, template: template, workspace_gb: workspace_gb})}
+
+        _none ->
+          {:ok, nil}
+      end
+    end
+  end
+
+  defp linux_source(_account, _repository, _attrs), do: {:ok, nil}
+
+  defp request_build(%{platform: :linux}), do: :ok
+  defp request_build(source), do: ClaudeCodeSnapshots.request_mac_build(source)
+
+  # A Linux sandbox that fell back to the template has no checkout, so it
+  # does not claim the repository.
+  defp record_linux_boot(
+         %{platform: :linux, snapshot: %DiskSnapshot{id: id}},
+         %Sandbox{booted_disk_snapshot_id: booted} = sandbox
+       )
+       when booted != id do
+    sandbox |> Ecto.Changeset.change(repository: nil) |> Repo.update!()
+  end
+
+  defp record_linux_boot(_source, sandbox), do: sandbox
 
   defp start_repository_setup(account, sandbox, source, created_by) do
     case RepositoryBoot.start(account, sandbox, source, created_by) do
@@ -1024,9 +1520,34 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  @doc """
+  Logs who took a successful prebuild or simulator action
+  (`Sandboxes.log_account_action/4`), for the API and the MCP tools alike, and
+  returns `result`. Other actions and errors are left alone.
+  """
+  def audit({:ok, data} = result, action, account, subject, bearer)
+      when action in [:create_prebuild, :create_simulator, :delete_simulator] do
+    Sandboxes.log_account_action(account.id, audit_kind(action, data), subject, bearer)
+    result
+  end
+
+  def audit(result, _action, _account, _subject, _bearer), do: result
+
+  defp audit_kind(:create_prebuild, build), do: "prebuild #{build.id} of #{build.repository} on #{build.platform}"
+
+  defp audit_kind(:create_simulator, simulator),
+    do: "simulator #{simulator.id} (#{simulator.device_type}) created on #{simulator.sandbox_id}"
+
+  defp audit_kind(:delete_simulator, %{id: id}), do: "simulator #{id} deleted"
+
+  defp simulator_platform(nil), do: {:ok, :ios}
+  defp simulator_platform("ios"), do: {:ok, :ios}
+  defp simulator_platform("android"), do: {:ok, :android}
+  defp simulator_platform(_), do: {:error, {:invalid_input, "`platform` is `ios` or `android`."}}
+
   defp simulator(%Simulator{} = simulator) do
     simulator
-    |> Map.take([:id, :sandbox_id, :device_type, :device_id, :runtime, :state, :last_active_at, :inserted_at])
+    |> Map.take([:id, :platform, :sandbox_id, :device_type, :device_id, :runtime, :state, :last_active_at, :inserted_at])
     |> Map.put(:session, simulator.id)
   end
 
@@ -1054,17 +1575,21 @@ defmodule Tuist.Sandboxes.Query do
   defp filters(params) do
     sort = Map.get(params, "sort_by", "created")
     order = Map.get(params, "sort_order", if(sort == "identifier", do: "asc", else: "desc"))
-    %{"search" => search, "status" => status, "vcpus" => vcpus} = Map.merge(@no_filters, params)
+
+    %{"search" => search, "status" => status, "vcpus" => vcpus, "name" => name, "labels" => labels} =
+      Map.merge(@no_filters, params)
 
     if sort in Schemas.sorts() and order in ["asc", "desc"] and valid_search?(search) and
-         status in [nil | Schemas.statuses()] and valid_vcpus?(vcpus) do
+         status in [nil | Schemas.statuses()] and valid_filters?(vcpus, name, labels) do
       {:ok,
        [
          sort_by: sort_field(sort),
          sort_order: String.to_existing_atom(order),
          search: search,
          status: status && {:==, String.to_existing_atom(status)},
-         vcpus: vcpus && {:==, vcpus}
+         vcpus: vcpus && {:==, vcpus},
+         name: name,
+         labels: labels
        ]}
     else
       {:error, :invalid_parameters}
@@ -1072,6 +1597,12 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   defp valid_search?(search), do: is_nil(search) or (is_binary(search) and String.length(search) in 1..200)
+
+  defp valid_filters?(vcpus, name, labels),
+    do:
+      valid_vcpus?(vcpus) and (is_nil(name) or Sandbox.name_valid?(name)) and
+        (is_nil(labels) or Sandbox.labels_valid?(labels))
+
   defp valid_vcpus?(vcpus), do: is_nil(vcpus) or (is_integer(vcpus) and vcpus > 0)
 
   defp period(params) do

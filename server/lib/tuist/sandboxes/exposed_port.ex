@@ -5,6 +5,8 @@ defmodule Tuist.Sandboxes.ExposedPort do
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "sandbox_ports" do
     field :port, :integer
+    field :visibility, :string, default: "members"
+    field :token_generation, :integer, default: 0
     belongs_to :sandbox, Tuist.Sandboxes.Sandbox, type: :binary_id
     timestamps(type: :utc_datetime)
   end

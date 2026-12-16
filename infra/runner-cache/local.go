@@ -707,7 +707,7 @@ func (b *LocalImages) Attach(ctx context.Context, slot Slot, path string) (err e
 			}
 			if err == nil {
 				args := []string{"-F", "-m", "0"}
-				if slot.Kind == KindDocker {
+				if guestMounted(slot) {
 					args = dockerFormatArgs
 				}
 				err = b.operation(slot, "format", "empty", func() error {
@@ -730,7 +730,10 @@ func (b *LocalImages) Attach(ctx context.Context, slot Slot, path string) (err e
 		source = "local"
 	}
 	if slot.Kind == KindDocker {
-		return b.operation(slot, "mount", "none", func() error { return b.exposeDocker(slot, path) })
+		return b.operation(slot, "mount", "none", func() error { return b.exposeImage(slot, path, DockerImageName) })
+	}
+	if slot.Mount == MountGuest {
+		return b.operation(slot, "mount", "none", func() error { return b.exposeGuest(slot, path) })
 	}
 	grow := filesystemSmaller(image)
 	device, err := b.deviceContext(ctx, image)
@@ -767,6 +770,10 @@ func (b *LocalImages) Attach(ctx context.Context, slot Slot, path string) (err e
 	b.recordBaseline(slot, path)
 	return nil
 }
+
+// guestMounted reports a branch the job's VM loop-mounts: a Docker data root
+// or a MountGuest custom volume. The host never mounts either.
+func guestMounted(slot Slot) bool { return slot.Kind == KindDocker || slot.Mount == MountGuest }
 
 var loopDevice = regexp.MustCompile(`^/dev/loop[0-9]+$`)
 
@@ -806,12 +813,15 @@ func (b *LocalImages) deviceContext(ctx context.Context, image string) (string, 
 	return device, nil
 }
 func writeMarker(slot Slot, path string) error {
-	root, err := os.OpenRoot(path)
+	root, err := openPodDir(path)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	if err = root.Remove(".tuist-volume"); err != nil && !os.IsNotExist(err) {
+	return writeMarkerIn(slot, root)
+}
+func writeMarkerIn(slot Slot, root *os.Root) error {
+	if err := root.Remove(".tuist-volume"); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	f, err := root.OpenFile(".tuist-volume", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
@@ -829,11 +839,14 @@ func (b *LocalImages) Measure(slot Slot, path string) (int64, int64, error) {
 	if slot.Kind == KindDocker {
 		return b.measureDocker(slot)
 	}
+	if slot.Mount == MountGuest {
+		return measureGuest(path)
+	}
 	return b.MeasureFS(path)
 }
 func (b *LocalImages) detach(slot Slot, path string) error {
-	// The guest mounted a Docker image inside its VM; the host never did.
-	if slot.Kind == KindDocker {
+	// The guest mounted the image inside its VM; the host never did.
+	if guestMounted(slot) {
 		return nil
 	}
 	device, err := b.device(b.image(slot))
@@ -866,6 +879,9 @@ func (b *LocalImages) Seal(slot Slot, path string) (err error) {
 	defer func() { done(err) }()
 	if slot.Kind == KindDocker {
 		return b.sealDocker(slot, path)
+	}
+	if slot.Mount == MountGuest {
+		return b.sealGuest(slot, path)
 	}
 	if b.Cold(slot) && !slot.PublishCold {
 		return ErrWithheld
@@ -1047,8 +1063,8 @@ func (b *LocalImages) verify(slot Slot, path string) error {
 
 func (b *LocalImages) Delete(slot Slot, path string) error {
 	suffixes := []string{"", ".tmp", ".zst", ".gz", ".checking", ".detaching", ".verified", ".entries", ".base", ".cold", ".paths", ".paths.tmp"}
-	if slot.Kind == KindDocker {
-		return b.releaseDocker(slot, path, suffixes)
+	if guestMounted(slot) {
+		return b.releaseExposed(slot, path, suffixes)
 	}
 	if err := b.detach(slot, path); err != nil {
 		return err
@@ -1072,8 +1088,8 @@ func removeMountpoint(path string) error {
 // the server has acknowledged publication. The immutable local master is evictable.
 func (b *LocalImages) Keep(slot Slot, path string) error {
 	suffixes := []string{"", ".verified", ".entries", ".base", ".cold", ".paths"}
-	if slot.Kind == KindDocker {
-		return b.releaseDocker(slot, path, suffixes)
+	if guestMounted(slot) {
+		return b.releaseExposed(slot, path, suffixes)
 	}
 	if err := b.detach(slot, path); err != nil {
 		return err
@@ -1173,16 +1189,22 @@ func (b *LocalImages) maintainMaster(path string, heads HeadReader) error {
 	if b.Replace != nil {
 		next := slot.Identity
 		next.BaseGeneration, next.ImageDigest, next.ContentDigest = head.BaseGeneration, head.ImageDigest, head.ContentDigest
-		if head.BaseGeneration > slot.BaseGeneration && validHead(next) && time.Since(info.ModTime()) < 24*time.Hour && !b.HasMaster(next) {
-			// As in queueRefresh: a master no job here cloned since it was fetched
-			// in the background stays as the lineage's older copy, or every host
-			// that used a lineage once follows each generation it publishes.
-			if slot.Kind != KindDocker && (speculative(path) || refreshed(path)) {
-				return nil
+		if head.BaseGeneration > slot.BaseGeneration && validHead(next) && !b.HasMaster(next) {
+			// Until its successor is local, a superseded master stays as the
+			// lineage's older copy, which a job mounts instead of starting empty;
+			// expiry and pressure eviction still remove it. Removing it once its
+			// last use was a day old, or when its successor could not be queued,
+			// sent 411 of 437 superseded cold attaches in the week to 2026-12-15
+			// to a host that had used the lineage within seven days.
+			//
+			// Only a master used in the last day asks for its successor. As in
+			// queueRefresh, a master no job here cloned since it was fetched in
+			// the background is not followed either, or every host that used a
+			// lineage once follows each generation it publishes.
+			if time.Since(info.ModTime()) < 24*time.Hour && (slot.Kind == KindDocker || !(speculative(path) || refreshed(path))) {
+				b.Replace(next)
 			}
-			if b.Replace(next) {
-				return nil
-			}
+			return nil
 		}
 		return b.evictMaster(path, EvictSuperseded, "head_generation", head.BaseGeneration)
 	}

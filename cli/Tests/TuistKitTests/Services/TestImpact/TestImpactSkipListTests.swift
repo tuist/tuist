@@ -52,13 +52,4 @@ struct TestImpactSkipListTests {
 
         #expect(environment.isEmpty)
     }
-
-    @Test func narrows_the_modules_some_of_whose_tests_are_skipped() {
-        let skipList = TestImpactSkipList([
-            SkippedTest(module: "AppUITests", suite: nil, name: nil),
-            SkippedTest(module: "CoreTests", suite: "MoneyTests", name: "testAdd()"),
-        ])
-
-        #expect(skipList.narrowedModules == ["CoreTests"])
-    }
 }

@@ -44,7 +44,7 @@ defmodule TuistWeb.API.Schemas.Shards.Shard do
         type: :string,
         format: :uuid,
         description:
-          "For a plan that distributes a selection by module (Mix): the impact run, which the shard reports with its tests. Absent for other plans."
+          "For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans."
       },
       download_url: %Schema{
         type: :string,

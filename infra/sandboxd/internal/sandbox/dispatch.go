@@ -286,6 +286,21 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 			return protocol.ErrorResult(cmd.ID, err)
 		}
 		return protocol.OKResult(cmd.ID, struct{}{})
+	case protocol.OpOpenPort:
+		var args protocol.OpenPortArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		admitter, ok := ops.(interface {
+			AdmitPort(protocol.OpenPortArgs) error
+		})
+		if !ok {
+			return protocol.ErrorResult(cmd.ID, fmt.Errorf("unknown op %q", cmd.Op))
+		}
+		if err := admitter.AdmitPort(args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, struct{}{})
 	case protocol.OpReclaim:
 		var args protocol.ReclaimArgs
 		if err := decode(&args); err != nil {

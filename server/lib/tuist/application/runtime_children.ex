@@ -10,6 +10,8 @@ defmodule Tuist.Application.RuntimeChildren do
   default and has to opt in.
   """
 
+  alias Tuist.Processor.XCResultTempDirs
+
   def cluster([]), do: []
 
   def cluster(topologies) do
@@ -101,4 +103,15 @@ defmodule Tuist.Application.RuntimeChildren do
   end
 
   def readiness_server(_), do: []
+
+  @doc """
+  Child spec for the sweeper of stale xcresult extraction directories.
+
+  Returns `Tuist.Processor.XCResultTempDirs` wherever the `process_xcresult`
+  queue runs: the xcresult processor, and the web tier when it does not
+  delegate that queue. Empty for every other mode.
+  """
+  def xcresult_temp_dirs(:xcresult_processor, _delegated?), do: [XCResultTempDirs]
+  def xcresult_temp_dirs(:web, false), do: [XCResultTempDirs]
+  def xcresult_temp_dirs(_mode, _delegated?), do: []
 end

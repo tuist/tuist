@@ -1,3 +1,8 @@
+#if canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
 import Foundation
 import TuistREAPI
 
@@ -340,11 +345,23 @@ struct CargoReadSet: Codable, Equatable {
             let names = try FileManager.default.contentsOfDirectory(atPath: path).sorted()
             return "listing:" + REAPI.digest(Data(names.joined(separator: "\n").utf8)).hash
         case S_IFREG:
-            let digest = try hasher.digest(URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath(), shared: true)
+            let digest = try hasher.digest(Self.resolved(path), shared: true)
             return "file:\(digest.hash):\(digest.sizeBytes)"
         default:
             return "special:\(value.st_mode & S_IFMT)"
         }
+    }
+
+    /// The file an existing path names. A key evaluates every recorded input, and on Linux Foundation resolves links
+    /// one component at a time, which `realpath` does several times faster.
+    private static func resolved(_ path: String) -> URL {
+        #if os(Linux)
+            if let real = realpath(path, nil) {
+                defer { free(real) }
+                return URL(fileURLWithPath: String(cString: real), isDirectory: false)
+            }
+        #endif
+        return URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath()
     }
 
     private static func standardized(_ path: String) -> String {

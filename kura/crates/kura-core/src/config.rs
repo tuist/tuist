@@ -195,6 +195,9 @@ pub struct Config {
     pub peers: Vec<String>,
     pub discovery_dns_name: Option<String>,
     pub global_discovery_dns_name: Option<String>,
+    /// Where a managed pod may open peer connections (`KURA_PEER_DIAL_POLICY`,
+    /// set by kura-controller). Unset on self-hosted nodes.
+    pub peer_dial_policy: Option<crate::peer_dial::PeerDialPolicy>,
     pub peer_tls: Option<PeerTlsConfig>,
     pub public_tls: Option<PublicTlsConfig>,
     /// TLS port for the co-hosted HTTP+gRPC surface, active when `public_tls` is set.
@@ -815,6 +818,28 @@ impl Config {
         let global_discovery_dns_name = lookup(KURA_GLOBAL_DISCOVERY_DNS_NAME)
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
+        let peer_dial_policy = optional_parsed_value(
+            &mut lookup,
+            "KURA_PEER_DIAL_POLICY",
+            &mut invalid,
+            crate::peer_dial::PeerDialMode::parse,
+        )
+        .map(|mode| {
+            let private_url = peer_topology
+                .as_ref()
+                .and_then(|topology| topology.private_url.as_deref());
+            crate::peer_dial::PeerDialPolicy::new(
+                mode,
+                node_url
+                    .as_deref()
+                    .into_iter()
+                    .chain(peer_gateway_url.as_deref())
+                    .chain(private_url)
+                    .chain(discovery_dns_name.as_deref())
+                    .chain(global_discovery_dns_name.as_deref())
+                    .chain(peers.iter().map(String::as_str)),
+            )
+        });
         let accelerated_file_serving_enabled = optional_parsed_value(
             &mut lookup,
             KURA_ACCELERATED_FILE_SERVING_ENABLED,
@@ -827,7 +852,7 @@ impl Config {
         )
         .unwrap_or(true);
         let accelerated_file_serving_mode =
-            lookup(KURA_ACCELERATED_FILE_SERVING_MODE).unwrap_or_else(|| "splice".to_owned());
+            lookup(KURA_ACCELERATED_FILE_SERVING_MODE).unwrap_or_else(|| "sendfile".to_owned());
         let accelerated_file_serving_mode = match accelerated_file_serving_mode.as_str() {
             "sendfile" => Some(AcceleratedFileServingMode::Sendfile),
             "splice" => Some(AcceleratedFileServingMode::Splice),
@@ -2087,6 +2112,7 @@ impl Config {
             node_url: node_url.expect("node_url should be present when configuration is valid"),
             peer_gateway_url,
             peer_topology,
+            peer_dial_policy,
             peers,
             discovery_dns_name,
             global_discovery_dns_name,
@@ -2994,7 +3020,7 @@ mod tests {
             config.accelerated_file_serving,
             AcceleratedFileServingConfig {
                 enabled: true,
-                mode: AcceleratedFileServingMode::Splice,
+                mode: AcceleratedFileServingMode::Sendfile,
                 max_concurrent: 32,
                 chunk_bytes: 1024 * 1024,
             }
@@ -3157,7 +3183,7 @@ mod tests {
             (KURA_METADATA_STORE_MAX_OPEN_FILES, "1024"),
             (KURA_METADATA_STORE_MAX_BACKGROUND_JOBS, "4"),
             (KURA_ACCELERATED_FILE_SERVING_ENABLED, "false"),
-            (KURA_ACCELERATED_FILE_SERVING_MODE, "sendfile"),
+            (KURA_ACCELERATED_FILE_SERVING_MODE, "splice"),
             (KURA_ACCELERATED_FILE_SERVING_MAX_CONCURRENT, "16"),
             (KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES, "2097152"),
             (
@@ -3215,7 +3241,7 @@ mod tests {
             config.accelerated_file_serving,
             AcceleratedFileServingConfig {
                 enabled: false,
-                mode: AcceleratedFileServingMode::Sendfile,
+                mode: AcceleratedFileServingMode::Splice,
                 max_concurrent: 16,
                 chunk_bytes: 2 * 1024 * 1024,
             }

@@ -82,7 +82,7 @@ The command reads the commit from the checkout's `HEAD`, the commit your tests r
 - **Functions.** Each line belongs to the function that starts closest above it. A generic function counts once, however many types it was instantiated with.
 - **Doctests** run as usual but aren't measured.
 
-Tuist also records which code each test executed, for <.localized_link href="/guides/features/selective-testing/rust">coverage-based test selection</.localized_link>. To tell tests apart, a run with coverage on starts each test of a test binary in a process of its own, as `cargo test -- --exact <name>` would, and code a test runs in a program it starts from your package (`CARGO_BIN_EXE_<name>`) counts for that test. Tests still run in parallel, up to one per CPU or `--test-threads`.
+With coverage scoped to tests (`scope = "test"` under `[test_insights.coverage]`, or `TUIST_TEST_COVERAGE_SCOPE=test`), Tuist also records which code each test executed, for <.localized_link href="/guides/features/selective-testing/rust">coverage-based test selection</.localized_link>. To tell tests apart, such a run starts each test of a test binary in a process of its own, as `cargo test -- --exact <name>` would, and code a test runs in a program it starts from your package (`CARGO_BIN_EXE_<name>`) counts for that test. Tests still run in parallel, up to one per CPU or `--test-threads`.
 
 ### Skipped tests {#skipped-tests}
 

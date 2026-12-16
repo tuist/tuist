@@ -2,19 +2,19 @@ defmodule Tuist.Images.CleanupBuildWorker do
   @moduledoc """
   Deletes conversion artifacts after seven days, including failed/orphan uploads.
   Enqueued before any upload URL is issued. The encrypted storage actor survives
-  account deletion. This conversion tier is temporary, not published images.
+  account deletion. This conversion tier is temporary, not published images,
+  except that a converted image an agent environment selects keeps its artifact
+  until no environment does: the job checks again daily (`Images.expire_unless_selected/2`).
   """
   use Oban.Worker, queue: :default, max_attempts: 20
 
-  import Ecto.Query
-
   alias Tuist.Accounts.Account
+  alias Tuist.Images
   alias Tuist.Images.Builds
-  alias Tuist.Images.Image
-  alias Tuist.Repo
   alias Tuist.Storage
 
   @salt "account-image-build-cleanup"
+  @selected_recheck_seconds 86_400
   @storage_fields [:id, :s3_bucket_name, :s3_access_key_id, :s3_secret_access_key, :s3_region, :s3_endpoint]
 
   def for_build(account, image) do
@@ -32,13 +32,13 @@ defmodule Tuist.Images.CleanupBuildWorker do
     with {:ok, %{id: ^account_id} = actor} <-
            Phoenix.Token.decrypt(Tuist.Web.endpoint(), @salt, storage, max_age: :infinity),
          :ok <- Builds.cleanup_runtime(build_id),
+         # Expired first, so no create installs the template while its object
+         # goes; a failed delete retries on an already expired image.
+         {:ok, :expired} <- Images.expire_unless_selected(id, build_id),
          :ok <- Storage.delete_object(Builds.object_key(account_id, id, build_id), struct(Account, actor)) do
-      Repo.update_all(from(i in Image, where: i.id == ^id and i.build_id == ^build_id and i.state == "converted"),
-        set: [state: "expired", artifact: nil, updated_at: DateTime.utc_now(:second)]
-      )
-
       :ok
     else
+      {:ok, :selected} -> {:snooze, @selected_recheck_seconds}
       _ -> {:snooze, 300}
     end
   rescue

@@ -549,6 +549,15 @@ public enum EnvKey: String, CaseIterable {
         guard let envValueString else {
             return nil
         }
+        // ArgumentParser reads only `true` and `false`; the other clients (and our docs) also take `1`/`0`
+        // and `yes`/`no`, as in `TUIST_TEST_SELECTIVE_TESTING=0`, which would otherwise be ignored.
+        if T.self == Bool.self {
+            switch envValueString.lowercased() {
+            case "1", "true", "yes": return true as? T
+            case "0", "false", "no": return false as? T
+            default: return nil
+            }
+        }
         return T(argument: envValueString)
     }
 

@@ -33,6 +33,9 @@ type macResponse struct {
 	Warm      bool   `json:"warm"`
 	Error     string `json:"error"`
 	Reason    string `json:"reason"`
+	// ReadOnlyReason is the server's code for why this job does not save the
+	// volume, passed on by hosts that know it.
+	ReadOnlyReason string `json:"read_only_reason"`
 	// Volume names the APFS volume of a volume the host hot-plugged as a USB
 	// disk, in place of an image in the share.
 	Volume string `json:"volume"`
@@ -53,7 +56,7 @@ func macUnavailable(reason string) error {
 	}
 }
 
-func acquireMac(key string, size int64) (string, string, bool, error) {
+func acquireMac(key string, size int64) (volumeGrant, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	attachImage := func(image, mountPoint string) error {
@@ -325,7 +328,7 @@ func macImageHasRoom(ctx context.Context, run macRunner, image string) bool {
 
 // acquireMacAt asks the host for the volume and mounts it. With mountBlock it
 // asks for a volume the host hot-plugs as a USB disk, and accepts no other.
-func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot string, attachImage func(image, mountPoint string) error, mountBlock func(volume, mountPoint string) error) (string, string, bool, error) {
+func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot string, attachImage func(image, mountPoint string) error, mountBlock func(volume, mountPoint string) error) (volumeGrant, error) {
 	request := map[string]any{"key": key, "uid": os.Getuid()}
 	if size > 0 {
 		request["requested_volume_bytes"] = size
@@ -335,21 +338,21 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 	}
 	response, err := exchangeMac(ctx, share, request)
 	if err != nil {
-		return "", "", false, err
+		return volumeGrant{}, err
 	}
 	if response.Error != "" || !directoryPattern.MatchString(response.Directory) || response.ID == "" {
-		return "", "", false, macUnavailable(response.Reason)
+		return volumeGrant{}, macUnavailable(response.Reason)
 	}
 	base := filepath.Join(mountRoot, response.Directory)
 	shared := filepath.Join(share, response.Directory)
 	if proof, err := os.ReadFile(filepath.Join(base, ".tuist-volume")); err == nil && string(proof) == response.ID {
-		return response.Directory, response.ID, response.Warm, nil
+		return volumeGrant{Directory: response.Directory, ID: response.ID, Warm: response.Warm, ReadOnlyReason: response.ReadOnlyReason}, nil
 	}
 	if err = os.MkdirAll(base, 0755); err != nil {
-		return "", "", false, err
+		return volumeGrant{}, err
 	}
 	if err = os.Remove(filepath.Join(shared, ".detached")); err != nil && !os.IsNotExist(err) {
-		return "", "", false, err
+		return volumeGrant{}, err
 	}
 	_ = os.Remove(filepath.Join(shared, ".attach-error"))
 	switch {
@@ -362,10 +365,10 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 	}
 	if err != nil {
 		recordAttachError(shared, err)
-		return "", "", false, err
+		return volumeGrant{}, err
 	}
 	if err = os.WriteFile(filepath.Join(base, ".tuist-volume"), []byte(response.ID), 0644); err != nil {
-		return "", "", false, err
+		return volumeGrant{}, err
 	}
 	// Without a baseline the volume reports itself changed, so it is still saved.
 	_ = os.Remove(baselinePath(mountRoot, response.Directory))
@@ -373,9 +376,9 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 		_ = os.WriteFile(baselinePath(mountRoot, response.Directory), []byte(names), 0644)
 	}
 	if err = os.WriteFile(filepath.Join(shared, ".mounted"), []byte(response.ID), 0644); err != nil {
-		return "", "", false, err
+		return volumeGrant{}, err
 	}
-	return response.Directory, response.ID, response.Warm, nil
+	return volumeGrant{Directory: response.Directory, ID: response.ID, Warm: response.Warm, ReadOnlyReason: response.ReadOnlyReason}, nil
 }
 
 // Only clean detach marks a branch eligible. A force-detach, failed job,
@@ -553,7 +556,7 @@ func attachMac(key string, targets []string, root string, size int64) error {
 	if err := validateMacTargets(targets); err != nil {
 		return err
 	}
-	return attachUsing(key, targets, root, func() (string, string, bool, error) { return acquireMac(key, size) }, func(_ string, source, target string) error { return linkMacDirectory(root, source, target) })
+	return attachUsing(key, targets, root, func() (volumeGrant, error) { return acquireMac(key, size) }, func(_ string, source, target string) error { return linkMacDirectory(root, source, target) })
 }
 func validateMacTargets(targets []string) error {
 	for _, target := range targets {

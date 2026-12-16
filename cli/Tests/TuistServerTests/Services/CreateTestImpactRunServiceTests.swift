@@ -12,7 +12,8 @@ struct CreateTestImpactRunServiceTests {
     private func request(
         _ basis: TestImpactRunRequest.Basis,
         parentSHAs: [String] = ["base", "head"],
-        ancestorSHAs: [String] = []
+        ancestorSHAs: [String] = [],
+        uncommittedFiles: [TestImpactUncommittedFile] = []
     ) -> TestImpactRunRequest {
         TestImpactRunRequest(
             headSHA: "head",
@@ -28,7 +29,8 @@ struct CreateTestImpactRunServiceTests {
             testPlan: nil,
             destination: nil,
             trackedFiles: ["Fixtures/**", "!Docs/**"],
-            paths: ["App/**", "!App/Legacy/**"]
+            paths: ["App/**", "!App/Legacy/**"],
+            uncommittedFiles: uncommittedFiles
         )
     }
 
@@ -117,6 +119,34 @@ struct CreateTestImpactRunServiceTests {
         #expect(body.changed_files == nil)
     }
 
+    @Test func letsTheServerResolveTheBaselineWithTheUncommittedFilesAndNoDiff() {
+        let dirty = request(
+            .serverResolved(fallbackReason: .commitFilesPending, dirty: true),
+            uncommittedFiles: [
+                TestImpactUncommittedFile(path: "Core/Sources/Money.swift", status: "M", blob: "new", headBlob: "old"),
+                TestImpactUncommittedFile(path: "Core/Sources/Old.swift", status: "D", blob: nil, headBlob: "gone"),
+            ]
+        )
+        let body = CreateTestImpactRunService.body(for: dirty)
+
+        #expect(body.resolve_baseline == true)
+        #expect(body.baseline_sha == nil)
+        #expect(body.changed_files == nil)
+        #expect(body.changed_files_count == nil)
+        #expect(body.fallback_reason == "commit_files_pending")
+        #expect(body.dirty == true)
+        #expect(body.uncommitted_files == [
+            .init(blob: "new", head_blob: "old", path: "Core/Sources/Money.swift", status: "M"),
+            .init(blob: nil, head_blob: "gone", path: "Core/Sources/Old.swift", status: "D"),
+        ])
+
+        let clean = CreateTestImpactRunService.body(for: request(.serverResolved(fallbackReason: nil, dirty: false)))
+        #expect(clean.resolve_baseline == true)
+        #expect(clean.fallback_reason == nil)
+        #expect(clean.dirty == nil)
+        #expect(clean.uncommitted_files == nil)
+    }
+
     @Test func returnsTheSelectedTests() {
         let response = Output.ok(.init(body: .json(.init(
             counts: .init(requested: 11, selected: 5, skipped: 6),
@@ -161,10 +191,11 @@ struct CreateTestImpactRunServiceTests {
     }
 
     @Test func fallsBackWithoutARecordOnAnErrorResponse() {
+        // Without a baseline request ahead of it, the run's own 404 is what says selection is off.
         #expect(
             CreateTestImpactRunService.outcome(from: .notFound(.init(body: .json(.init(
                 message: "Test impact analysis isn't enabled for this project."
-            ))))) == .failed("Test impact analysis isn't enabled for this project.")
+            ))))) == .notEnabled
         )
         #expect(
             CreateTestImpactRunService.outcome(from: .badRequest(.init(body: .json(.init(message: "Invalid params")))))

@@ -1621,6 +1621,23 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
       assert manifest["metadata"]["annotations"]["tuist.dev/kura-manifest-revision"] == revision
     end
 
+    # TUIST-X8-06: managed pods dial their KURA_PEERS from inside Tuist's network.
+    test "on a hosted deployment, leaves out enrolled peers that name hosts inside Tuist's network" do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Tuist.Billing, :effective_plan, fn _ -> :enterprise end)
+      region = eu_region(%{mesh: true})
+      server = %Server{account: %Account{id: 1, name: "tuist"}}
+
+      stub(Mesh, :self_hosted_peer_urls, fn _ -> [] end)
+      without_peers = KubernetesController.manifest_revision(server, region)
+
+      stub(Mesh, :self_hosted_peer_urls, fn _ -> ["http://169.254.169.254", "https://kubernetes.default.svc:443"] end)
+      assert KubernetesController.manifest_revision(server, region) == without_peers
+
+      stub(Mesh, :self_hosted_peer_urls, fn _ -> ["https://kura.acme.example:7443"] end)
+      refute KubernetesController.manifest_revision(server, region) == without_peers
+    end
+
     test "is independent of the peer ordering" do
       region = eu_region(%{mesh: true})
 

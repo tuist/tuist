@@ -961,8 +961,11 @@ defmodule Tuist.GitHistory do
   @doc """
   A place's chain as ranges of positions per ref, nearest first: its ref up
   to the position (`:at`) or just below it (`:below`), then each ref it
-  forks from up to the fork. Each segment also says when the ref's file
-  changes expire (`expires_at`, nil when none were written on it).
+  forks from up to the fork, each above its own fork (`lo`, 0 for a ref that
+  forks from none). Each segment also says when the ref's file
+  changes expire (`expires_at`, nil when none were written on it) and the
+  ref's compaction floor (`floor`, `Tuist.GitHistory.FileChanges.compact/1`):
+  below it a path keeps only its newest row, so nothing reads there.
   """
   def chain({ref_id, position}, which) do
     hi = if which == :at, do: position, else: position - 1
@@ -972,36 +975,51 @@ defmodule Tuist.GitHistory do
     %{rows: rows} =
       Repo.query!(
         """
-        WITH RECURSIVE up (id, parent_ref_id, fork_position, expires_at, depth) AS (
-          SELECT id, parent_ref_id, fork_position, file_changes_expires_at, 0 FROM git_refs WHERE id = $1
+        WITH RECURSIVE up (id, parent_ref_id, fork_position, expires_at, floor, depth) AS (
+          SELECT id, parent_ref_id, fork_position, file_changes_expires_at, file_changes_floor, 0
+          FROM git_refs WHERE id = $1
           UNION ALL
-          SELECT r.id, r.parent_ref_id, r.fork_position, r.file_changes_expires_at, up.depth + 1
+          SELECT r.id, r.parent_ref_id, r.fork_position, r.file_changes_expires_at, r.file_changes_floor, up.depth + 1
           FROM up JOIN git_refs r ON r.id = up.parent_ref_id
           WHERE up.depth < 1000
         )
-        SELECT id, fork_position, expires_at FROM up ORDER BY depth
+        SELECT id, parent_ref_id IS NOT NULL, fork_position, expires_at, floor FROM up ORDER BY depth
         """,
         [ref_id]
       )
 
     case rows do
       [] ->
-        [%{ref_id: ref_id, hi: hi, expires_at: nil}]
+        [%{ref_id: ref_id, lo: 0, hi: hi, expires_at: nil, floor: 0}]
 
-      [[_id, fork, expires_at] | parents] ->
+      [[_id, forks?, fork, expires_at, floor] | parents] ->
+        own = %{ref_id: ref_id, lo: lo(forks?, fork), hi: hi, expires_at: expires_at, floor: floor}
+
         {segments, _seen, _hi} =
-          Enum.reduce_while(parents, {[%{ref_id: ref_id, hi: hi, expires_at: expires_at}], MapSet.new([ref_id]), fork}, fn
-            [id, parent_fork, parent_expires], {acc, seen, child_fork} ->
+          Enum.reduce_while(parents, {[own], MapSet.new([ref_id]), fork}, fn
+            [id, parent_forks?, parent_fork, parent_expires, parent_floor], {acc, seen, child_fork} ->
+              segment = %{
+                ref_id: id,
+                lo: lo(parent_forks?, parent_fork),
+                hi: child_fork,
+                expires_at: parent_expires,
+                floor: parent_floor
+              }
+
               if MapSet.member?(seen, id),
                 do: {:halt, {acc, seen, child_fork}},
-                else:
-                  {:cont,
-                   {[%{ref_id: id, hi: child_fork, expires_at: parent_expires} | acc], MapSet.put(seen, id), parent_fork}}
+                else: {:cont, {[segment | acc], MapSet.put(seen, id), parent_fork}}
           end)
 
         Enum.reverse(segments)
     end
   end
+
+  # A forking ref's commits all sit above its fork, so its rows at or below
+  # it belong to none of them: a former root's, once it forks (`adopt/2`),
+  # or rows its compaction kept. They are never read over its parent's.
+  defp lo(true, fork), do: fork
+  defp lo(false, _fork), do: 0
 
   defp stale?(%Ref{head_observed_at: %DateTime{} = current}, %DateTime{} = observed_at),
     do: DateTime.before?(observed_at, current)

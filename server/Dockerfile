@@ -11,12 +11,12 @@ ARG DOCKER_OFFICIAL_IMAGE_PREFIX=
 ARG DEBIAN_SUITE=bookworm
 # Renovate bumps the *_IMAGE tags below. The Elixir and OTP versions in the
 # builder tags match mise.toml.
-ARG BOOKWORM_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.1.3-debian-bookworm-20261123-slim"
+ARG BOOKWORM_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.2-debian-bookworm-20261123-slim"
 ARG BOOKWORM_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:bookworm-20261027-slim"
 # Swift 6.4 includes the FoundationNetworking fix for concurrent registry
 # redirects on Bookworm (swiftlang/swift-corelibs-foundation#5448).
 ARG BOOKWORM_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-bookworm"
-ARG TRIXIE_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.1.3-debian-trixie-20261123-slim"
+ARG TRIXIE_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.2-debian-trixie-20261123-slim"
 ARG TRIXIE_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:trixie-20261123-slim"
 ARG TRIXIE_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-trixie"
 ARG NODE_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}node:22-slim"
@@ -297,7 +297,7 @@ FROM debian-${DEBIAN_SUITE} AS runner-base
 ARG APT_CACHE_BUST=0
 # Trixie no longer packages libncurses5; OTP links ncurses 6 (libtinfo6).
 ARG DEBIAN_SUITE
-RUN : "APT_CACHE_BUST=${APT_CACHE_BUST} apt-layer-revision=2" \
+RUN : "APT_CACHE_BUST=${APT_CACHE_BUST} apt-layer-revision=4" \
   && if [ "$DEBIAN_SUITE" = bookworm ]; then ncurses=libncurses5; else ncurses=libncurses6; fi \
   && apt-get update -y && \
   apt-get upgrade -y && \

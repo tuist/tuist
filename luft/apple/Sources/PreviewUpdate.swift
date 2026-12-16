@@ -24,8 +24,11 @@ private struct PreviewUpdateResponse: Decodable {
 final class PreviewUpdater {
     private(set) var update: PreviewUpdate?
     private(set) var installing = false
-    /// Whether to ask the person to update now, which keeps them on the latest preview.
-    var suggesting = false
+    /// A check the person asked for is running.
+    private(set) var checking = false
+    /// When the last check finished, and whether it failed. Settings shows the result quietly.
+    private(set) var lastChecked: Date?
+    private(set) var checkFailed = false
     /// iOS took over the install: the app stays open until iOS replaces it.
     private(set) var awaitingInstall = false
     @ObservationIgnored private let client: AppClient
@@ -34,17 +37,35 @@ final class PreviewUpdater {
         self.client = client
     }
 
-    /// Asks the core whether tuist.dev has a newer internal preview for this platform.
-    /// Failures leave the current state: a missed check only delays the banner.
-    func check() async {
+    /// Whether this copy can update itself: only distribution copies opt in, so a local
+    /// build never replaces itself with a preview, and the simulator cannot install device builds.
+    var available: Bool {
         #if targetEnvironment(simulator)
-            // The simulator cannot install device builds.
+            false
+        #else
+            Bundle.main.object(forInfoDictionaryKey: "LuftPreviewUpdatesEnabled") as? Bool == true
+        #endif
+    }
+
+    /// Asks the core whether tuist.dev has a newer internal preview for this platform.
+    /// Automatic checks fail quietly: a missed check only delays the Settings row. A check
+    /// the person asked for shows its progress and result there.
+    func check(userInitiated: Bool = false) async {
+        #if targetEnvironment(simulator)
             return
         #else
-            // Only distribution copies opt in; a local build must never replace itself with a preview.
-            guard Bundle.main.object(forInfoDictionaryKey: "LuftPreviewUpdatesEnabled") as? Bool == true else {
+            guard available else {
                 updateLog.info("Skipped: this build has no LuftPreviewUpdatesEnabled")
                 return
+            }
+            if userInitiated {
+                guard !checking else { return }
+                checking = true
+            }
+            defer {
+                if userInitiated {
+                    checking = false
+                }
             }
             guard client.view.active != nil else {
                 updateLog.info("Skipped: no active profile")
@@ -65,19 +86,26 @@ final class PreviewUpdater {
                 data = try await client.call("preview_update", ["platform": platform, "binary_id": binaryID])
             } catch {
                 updateLog.error("Check failed: \(String(describing: error), privacy: .public)")
+                if userInitiated {
+                    checkFailed = true
+                }
                 return
             }
             guard let response = try? JSONDecoder().decode(
                 PreviewUpdateResponse.self, from: JSONSerialization.data(withJSONObject: data)
             ) else {
                 updateLog.error("Check failed: invalid response")
+                if userInitiated {
+                    checkFailed = true
+                }
                 return
             }
             updateLog.info(
                 "Newer preview: \(response.update?.commit ?? "none", privacy: .public), suggest: \(response.suggest == true)"
             )
             update = response.update
-            if response.suggest == true { suggesting = true }
+            lastChecked = Date()
+            checkFailed = false
         #endif
     }
 
@@ -168,7 +196,8 @@ final class PreviewUpdater {
     }
 #endif
 
-/// Profile's row under App version: a newer build with one Update button.
+/// Settings ▸ General's update row: the result of the last check, Check for Updates…,
+/// and Update when a newer build is available. Nothing interrupts the person to suggest it.
 struct PreviewUpdateRow: View {
     let updater: PreviewUpdater
 
@@ -180,16 +209,34 @@ struct PreviewUpdateRow: View {
                         .accessibilityLabel(Text("Updating…"))
                 } else {
                     Button("Update") { Task { await updater.install() } }
-                        .prominentGlassButtonStyle()
-                        .controlSize(.small)
                 }
             } label: {
-                Text("New version available")
+                Text("New Version Available")
                 if let commit = update.commit {
                     Text("Build \(commit)").monospaced()
                 }
                 if updater.awaitingInstall {
                     Text("Confirm the install. iOS closes Luft to finish it.")
+                }
+            }
+        } else if updater.available {
+            LabeledContent {
+                if updater.checking {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel(Text("Checking for Updates…"))
+                } else {
+                    #if os(macOS)
+                        Button("Check for Updates…") { Task { await updater.check(userInitiated: true) } }
+                    #else
+                        Button("Check Now") { Task { await updater.check(userInitiated: true) } }
+                    #endif
+                }
+            } label: {
+                Text("Updates")
+                if updater.checkFailed {
+                    Text("Luft couldn’t check for updates. Check your connection and try again.")
+                } else if let checked = updater.lastChecked {
+                    Text("Luft is up to date. Last checked \(checked, format: .relative(presentation: .named)).")
                 }
             }
         }

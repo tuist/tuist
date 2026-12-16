@@ -60,7 +60,9 @@ const RackMachineFinalizer = "rackapplesilicon.cluster.x-k8s.io/finalizer"
 type RackAppleSiliconMachineReconciler struct {
 	client.Client
 	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
-	credentialRepush   credentialRepush
+	credentialRepush credentialRepush
+	// stagingHold holds a host config push during a staging pull; see its doc.
+	stagingHold        stagingHold
 	Scheme             *runtime.Scheme
 	CredentialsManager *credentials.Manager
 	Recorder           record.EventRecorder
@@ -104,6 +106,11 @@ type RackAppleSiliconMachineReconciler struct {
 	// every one, so one host can carry the caches before the rest. Only the
 	// hosts it names drift when it changes.
 	ImageMirrorHosts []string
+
+	// SiteImageMirrors are, by site, the image caches only the rack hosts
+	// there reach, such as one at its storage node's machines address. A host
+	// ImageMirrorHosts names tries its site's before ImageMirrors.
+	SiteImageMirrors map[string][]string
 
 	// ActionsCacheStores is, by site, the store holding the GitHub Actions
 	// cache entries of the rack hosts there. A host at a site with one serves
@@ -355,7 +362,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileNormal(
 		return ctrl.Result{}, err
 	}
 	if gate.stop {
-		if _, byLease := machine.Annotations[leaseOSUpdateAnnotation]; !byLease && osUpdatePending(machine) {
+		if _, byLease := machine.Annotations[leaseOSUpdateAnnotation]; !byLease && osUpdatePending(machine) && !awaitingErase(host) {
 			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "OSUpdateWhileLent",
 				"Not updating %s's macOS while it is lent: the borrower asks for it with %s on its RackHostLease", host.Name, OSUpdateAnnotation)
 		}
@@ -553,6 +560,16 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	if !drift && !credentialStale {
 		return ctrl.Result{}, nil
 	}
+	if !credentialStale {
+		hold, err := r.stagingHold.holds(ctx, r.Client, machine.Name, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if hold {
+			logger.Info("holding the host config push while the host stages a runner image", "host", host.Name)
+			return ctrl.Result{}, nil
+		}
+	}
 
 	perHost, prepErr := r.perHostConfig(ctx, machine, host, sshKey, sudoPassword, knownFingerprint)
 	if prepErr != nil {
@@ -604,6 +621,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	machine.Status.HostConfigHash = desiredHash
 	machine.Status.TartKubeletUpdateAttempts = 0
 	r.credentialRepush.pushed(machine.Name, time.Now())
+	r.stagingHold.pushed(machine.Name)
 	if credentialStale {
 		r.Recorder.Eventf(machine, corev1.EventTypeNormal, "CredentialRepushed",
 			"Pushed a fresh kubeconfig: the Node had not heartbeat for half the token lifetime")
@@ -1217,7 +1235,7 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 	cfg.SSHIngressAllowCIDRs = append(slices.Clone(r.FleetConfig.SSHIngressAllowCIDRs), host.Spec.SSHIngressAllowCIDRs...)
 	cfg.VMCacheGatewayCIDRs = slices.Clone(r.VMCacheGatewayCIDRs)
 	if slices.Contains(r.ImageMirrorHosts, "*") || slices.Contains(r.ImageMirrorHosts, host.Name) {
-		cfg.ImageMirrors = slices.Clone(r.ImageMirrors)
+		cfg.ImageMirrors = append(slices.Clone(r.SiteImageMirrors[host.Spec.Location.Site]), r.ImageMirrors...)
 	}
 	// A lent host's custom cache volumes are the other cluster's server's,
 	// which keeps no Actions cache in this env's stores.

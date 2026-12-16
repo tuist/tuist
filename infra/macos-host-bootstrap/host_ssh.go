@@ -324,12 +324,12 @@ sudo tee "$SUDOERS.tmp" >/dev/null <<SUDOERS
 # Managed by macos-host-bootstrap (installHostSSH). Read-only inspection
 # for the certificate-only $DIAG_USER user. Full paths only; commands with
 # write subcommands are allowed with their exact arguments only.
-Defaults:$DIAG_USER always_set_home, log_allowed, loglinelen=0, logfile=$AUTH_LOG
+Defaults:$DIAG_USER always_set_home, secure_path=/usr/bin:/bin:/usr/sbin:/sbin, log_allowed, loglinelen=0, logfile=$AUTH_LOG
 $DIAG_USER ALL=(root) NOPASSWD: /usr/bin/du, /bin/ls, /usr/sbin/lsof, /usr/bin/tmutil listlocalsnapshots /, /usr/sbin/diskutil apfs list
 $DIAG_USER ALL=($ADMIN_USER) NOPASSWD: /usr/local/bin/tart list
 # The operator tier: the same inspection, and diag VMs through the wrapper,
 # which checks its own arguments.
-Defaults:$OPS_USER always_set_home, log_allowed, loglinelen=0, logfile=$AUTH_LOG
+Defaults:$OPS_USER always_set_home, secure_path=/usr/bin:/bin:/usr/sbin:/sbin, log_allowed, loglinelen=0, logfile=$AUTH_LOG
 $OPS_USER ALL=(root) NOPASSWD: /usr/bin/du, /bin/ls, /usr/sbin/lsof, /usr/bin/tmutil listlocalsnapshots /, /usr/sbin/diskutil apfs list, $VM_WRAPPER
 $OPS_USER ALL=($ADMIN_USER) NOPASSWD: /usr/local/bin/tart list
 SUDOERS
@@ -382,9 +382,11 @@ PF
 GUARD
 } | sudo tee "$GUARD.tmp" >/dev/null
 # The operator's wrapper, which the guard runs to clean up after a session.
+# It runs as root with the caller's environment, which the stock sudoers
+# keeps PATH from (secure_path above is the other half), so it sets its own.
 {
-  printf '#!/bin/sh\n# Managed by macos-host-bootstrap (installHostSSH).\n'
-  printf 'ADMIN_USER=%s\nTART=/usr/local/bin/tart\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=%s\nMAX_MEMORY_MB=%s\nMIN_FREE_PERCENT=%s\n' \
+  printf '#!/bin/sh\n# Managed by macos-host-bootstrap (installHostSSH).\nPATH=/usr/bin:/bin:/usr/sbin:/sbin\nexport PATH\n'
+  printf 'ADMIN_USER=%s\nTART=/usr/local/bin/tart\nPFCTL=/sbin/pfctl\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=%s\nMAX_MEMORY_MB=%s\nMIN_FREE_PERCENT=%s\n' \
     "$ADMIN_USER" "$OPS_HOME/scratch" "$OPS_HOME/env" "$VM_STATE" "$AUTH_LOG" "$MAX_CPU" "$MAX_MEMORY_MB" "$MIN_FREE_PERCENT"
   cat <<'WRAPPER'
 @WRAPPER_BODY@
@@ -580,11 +582,18 @@ exit "$status"
 // `powermode` sets the host's energy mode (automatic, low or high) and
 // records the mode it found in the VM state directory, so the guard's
 // cleanup restores it once the operator's session ends.
-// Each call and its exit code go to the host auth log, which is shipped.
+// The guest runs as the admin, so tuist-ops-diag's own pf rule (`user`)
+// never matches its traffic: the VM guard (renderVMGuardScript) keeps it off
+// private networks and this host, by its vmnet source on the vmnet bridges.
+// start therefore offers vmnet only, never bridged (whose guest takes an
+// address on the machines segment that no rule matches), and refuses while
+// the VM guard is not loaded.
+// Each call and its exit code go to the host auth log, which is shipped, one
+// line each: the arguments' control characters are logged as `?`.
 const hostSSHVMWrapperBody = `set -u
 CALLER="${SUDO_USER:-$(id -un)}"
 log() {
-  printf '%s tuist-diag-vm[%s]: caller=%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$CALLER" "$*" >>"$AUTH_LOG" 2>/dev/null || true
+  printf '%s tuist-diag-vm[%s]: caller=%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$CALLER" "$(printf '%s' "$*" | LC_ALL=C tr -c '[:print:]' '?')" >>"$AUTH_LOG" 2>/dev/null || true
 }
 log "args: $*"
 trap 'rc=$?; log "exit $rc"' EXIT
@@ -593,7 +602,7 @@ refuse() {
   exit 2
 }
 usage() {
-  refuse "usage: tuist-diag-vm start <diag-name> [--golden <tuist-golden-name>] [--cpu N] [--memory MB] [--net vmnet|bridged]
+  refuse "usage: tuist-diag-vm start <diag-name> [--golden <tuist-golden-name>] [--cpu N] [--memory MB]
        tuist-diag-vm exec <diag-name> <command...>
        tuist-diag-vm ip|stop|delete <diag-name>
        tuist-diag-vm powermode [automatic|low|high]
@@ -640,14 +649,13 @@ case "$command" in
     name="$1"
     shift
     check_name "$name"
-    golden= cpu= memory= net=vmnet
+    golden= cpu= memory=
     while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || usage
       case "$1" in
         --golden) golden="$2" ;;
         --cpu) number "$1" "$2"; cpu="$2" ;;
         --memory) number "$1" "$2"; memory="$2" ;;
-        --net) net="$2" ;;
         *) usage ;;
       esac
       shift 2
@@ -658,10 +666,12 @@ case "$command" in
     if [ -n "$memory" ] && { [ "$memory" -lt 2048 ] || [ "$memory" -gt "$MAX_MEMORY_MB" ]; }; then
       refuse "--memory is 2048 to $MAX_MEMORY_MB MB on this host"
     fi
-    case "$net" in
-      vmnet|bridged) ;;
-      *) refuse "--net is vmnet or bridged" ;;
-    esac
+    # The VM guard's private-destination drop, which keeps the guest off
+    # private networks and this host.
+    # pfctl lists an anchor's rules while pf is disabled too.
+    "$PFCTL" -s info 2>/dev/null | grep -q '^Status: Enabled' &&
+      "$PFCTL" -a com.apple/tuist.vmguard -sr 2>/dev/null | grep -qF 'from <vm_sources> to <vm_private_dst>' ||
+      refuse "the VM guard (com.apple/tuist.vmguard) is not loaded or pf is disabled: start none"
     for vm in $(running_vms); do
       case "$vm" in
         diag-*) refuse "$vm is running: one diag VM at a time" ;;
@@ -686,14 +696,13 @@ case "$command" in
     mkdir -p "$VM_STATE"
     chmod 0700 "$VM_STATE"
     # Recorded first, so the guard removes a half-started VM too.
-    printf 'net=%s\ngolden=%s\n' "$net" "$golden" >"$VM_STATE/$name"
+    printf 'golden=%s\n' "$golden" >"$VM_STATE/$name"
     # Clone and run in one call: tart-kubelet's GC reaps a VM that is not
     # a golden base, has no Pod and is not running.
     as_admin clone "$golden" "$name" || exit 1
     if [ -n "$cpu" ]; then as_admin set "$name" --cpu "$cpu" || exit 1; fi
     if [ -n "$memory" ]; then as_admin set "$name" --memory "$memory" || exit 1; fi
     set -- run "$name" --no-graphics --no-audio --dir "scratch:$OPS_SCRATCH" --dir "env:$ENV_SHARE:ro"
-    if [ "$net" = bridged ]; then set -- "$@" --net-bridged=en0; fi
     # Not nohup: macOS's refuses outside a console session ("can't detach
     # from console"). An ignored SIGHUP survives exec, so the VM outlives
     # the SSH connection that started it.
@@ -706,7 +715,7 @@ case "$command" in
       echo "tuist-diag-vm: $name did not start" >&2
       exit 1
     fi
-    echo "$name runs from $golden on $net. Its scratch share is $OPS_SCRATCH."
+    echo "$name runs from $golden on vmnet. Its scratch share is $OPS_SCRATCH."
     ;;
   exec)
     [ $# -ge 2 ] || usage
@@ -718,11 +727,7 @@ case "$command" in
   ip)
     [ $# -eq 1 ] || usage
     check_name "$1"
-    if grep -qx 'net=bridged' "$VM_STATE/$1" 2>/dev/null; then
-      as_admin ip "$1" --resolver arp
-    else
-      as_admin ip "$1"
-    fi
+    as_admin ip "$1"
     ;;
   stop)
     [ $# -eq 1 ] || usage

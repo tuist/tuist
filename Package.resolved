@@ -1,5 +1,5 @@
 {
-  "originHash" : "28ab203ba74ec1537775bf10f248d6ff9a8670b61e4ae4f1d63897b1cbdb04ae",
+  "originHash" : "2af1003404e15d0f6a7220f23062dacc5c706991cdcb9b2c45678541dacf729b",
   "pins" : [
     {
       "identity" : "1024jp.gzipswift",
@@ -716,7 +716,7 @@
       "kind" : "registry",
       "location" : "",
       "state" : {
-        "version" : "0.5.3"
+        "version" : "0.6.0"
       }
     },
     {

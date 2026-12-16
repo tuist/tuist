@@ -142,6 +142,48 @@ defmodule Tuist.Runners.CacheVolumes.IdentityTest do
     end
   end
 
+  test "Buildkite records why a build cannot save, without the environment's own value" do
+    {job, payload} = buildkite()
+    feature = put_in(payload, ["env", "BUILDKITE_BRANCH"], "feature")
+    assert {:ok, %{read_only_reason: nil}} = Identity.buildkite_identity(job, feature)
+
+    fork =
+      update_in(feature["env"], fn env ->
+        Map.merge(env, %{
+          "BUILDKITE_PULL_REQUEST" => "42",
+          "BUILDKITE_PULL_REQUEST_REPO" => "https://github.com/fork/repo"
+        })
+      end)
+
+    for {env, reason} <- [
+          {%{"BUILDKITE_SOURCE" => "trigger_job"}, "trigger_job_build"},
+          {%{"BUILDKITE_SOURCE" => "api"}, "api_build"},
+          {%{"BUILDKITE_SOURCE" => "ui"}, "ui_build"},
+          {%{"BUILDKITE_SOURCE" => "something-new"}, "unknown_build_source"},
+          {%{"BUILDKITE_SOURCE" => nil}, "unknown_build_source"},
+          # A tag wins over the source: a schedule of a tag still never saves.
+          {%{"BUILDKITE_TAG" => "v1", "BUILDKITE_SOURCE" => "trigger_job"}, "tag"},
+          {%{"BUILDKITE_BRANCH" => ""}, "no_branch"}
+        ] do
+      changed = update_in(feature["env"], &Map.merge(&1, env))
+      assert {:ok, %{writer_branch: nil, read_only_reason: ^reason}} = Identity.buildkite_identity(job, changed)
+    end
+
+    assert {:ok, %{writer_branch: nil, read_only_reason: "fork_pull_request"}} = Identity.buildkite_identity(job, fork)
+
+    {:ok, identity} = Identity.buildkite_identity(job, put_in(feature, ["env", "BUILDKITE_SOURCE"], "trigger_job"))
+    stored = Map.new(identity, fn {key, value} -> {Atom.to_string(key), value} end)
+    stub(Buildkite, :get_installation, fn 1 -> %Buildkite.Installation{enabled: true} end)
+
+    for {stored_reason, resolved} <- [{"trigger_job_build", "trigger_job_build"}, {"<script>", nil}, {nil, nil}] do
+      assigned = %{job | account_id: 1, cache_volume_identity: Map.put(stored, "read_only_reason", stored_reason)}
+      stub(Buildkite, :get_job, fn 42 -> assigned end)
+
+      assert {:ok, %{read_only_reason: ^resolved}} =
+               Identity.resolve(%{provider: "buildkite", account_id: 1, workflow_job_id: 42})
+    end
+  end
+
   test "Buildkite resolves the captured identity after the scheduling payload disappears" do
     {assigned, payload} = buildkite()
     {:ok, identity} = Identity.buildkite_identity(assigned, payload)

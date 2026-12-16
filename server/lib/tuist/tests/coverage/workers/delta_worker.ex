@@ -14,7 +14,8 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
   of their own so a burst for one
   project (a rebuild of its refs) holds none of the `:default` queue's slots.
   A write whose chain still has a write pending below it comes back after
-  that one.
+  that one, and one whose inserts the ClickHouse replicas didn't confirm in
+  time comes back to compute them again.
   """
   use Oban.Worker,
     queue: :coverage_deltas,
@@ -29,6 +30,8 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
   @delay_seconds 10
   @unavailable_attempts 3
   @busy_snooze_seconds 5
+  @unconfirmed_attempts 20
+  @unconfirmed_snooze_seconds 30
 
   def enqueue(project_id, sha) do
     %{project_id: project_id, git_commit_sha: sha}
@@ -43,30 +46,46 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
         :ok
 
       project ->
-        case Deltas.with_project_lock(project_id, fn -> Deltas.write(project, sha) end) do
-          # Another write of the project holds its lease; this one comes
-          # back rather than wait holding a connection.
-          :busy ->
-            {:snooze, @busy_snooze_seconds}
+        project_id
+        |> Deltas.with_project_lock(fn -> Deltas.write(project, sha) end)
+        |> handle(project_id, sha, attempt)
+    end
+  end
 
-          # Another write below goes first; this one comes back after it.
-          :deferred ->
-            enqueue(project_id, sha)
-            :ok
+  defp handle(outcome, project_id, sha, attempt) do
+    case outcome do
+      # Another write of the project holds its lease; this one comes
+      # back rather than wait holding a connection.
+      :busy ->
+        {:snooze, @busy_snooze_seconds}
 
-          # The runs' rows may not have reached this replica yet, or a run
-          # landed after the published fold, whose refold queues the commit
-          # again. Past a few tries they are gone.
-          :unavailable when attempt < @unavailable_attempts ->
-            {:snooze, 30}
+      # Another write below goes first; this one comes back after it.
+      :deferred ->
+        enqueue(project_id, sha)
+        :ok
 
-          :unavailable ->
-            Logger.info("Coverage deltas of #{sha} not written: its runs' rows do not add up to its totals")
-            :ok
+      # The runs' rows may not have reached this replica yet, or a run
+      # landed after the published fold, whose refold queues the commit
+      # again. Past a few tries they are gone.
+      :unavailable when attempt < @unavailable_attempts ->
+        {:snooze, 30}
 
-          _written ->
-            :ok
-        end
+      :unavailable ->
+        Logger.info("Coverage deltas of #{sha} not written: its runs' rows do not add up to its totals")
+        :ok
+
+      # The replicas didn't confirm a write in time; nothing marks it, so
+      # readers keep reading the runs' rows. It's computed again later,
+      # for about ten minutes, as long as `TotalsWorker` waits for one.
+      :unconfirmed when attempt < @unconfirmed_attempts ->
+        {:snooze, @unconfirmed_snooze_seconds}
+
+      :unconfirmed ->
+        Logger.warning("Coverage deltas of #{sha} not written: the ClickHouse replicas didn't confirm them")
+        :ok
+
+      _written ->
+        :ok
     end
   end
 end

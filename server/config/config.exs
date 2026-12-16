@@ -31,6 +31,7 @@ blocked_account_handles = [
   "support",
   "faq",
   "terms",
+  "zero-to-bazel",
   "privacy",
   "cookie",
   "legal",
@@ -228,6 +229,14 @@ config :esbuild,
     ],
     cd: Path.expand("../assets/apidocs", __DIR__),
     env: %{"NODE_PATH" => "#{Path.expand("../deps", __DIR__)}:#{node_modules_path}"}
+  ],
+  # Zero to Bazel stands apart from the Tuist dashboard and marketing site:
+  # only the LiveView client and its own stylesheet, no Noora.
+  zero_to_bazel: [
+    args:
+      ~w(zero_to_bazel.js --bundle --target=es2017 --outdir=../../priv/static/zero-to-bazel/assets --entry-names=bundle),
+    cd: Path.expand("../assets/zero_to_bazel", __DIR__),
+    env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]
 
 config :excellent_migrations, start_after: "20240926093919"
@@ -355,6 +364,9 @@ config :logger, :console,
     :connection_id,
     :reported_pod,
     :reported_pool,
+    # A sandbox node's report about a sandbox placed on another node.
+    :assigned_node,
+    :reported_state,
     :binding,
     :open_sessions,
     :reason,
@@ -419,6 +431,8 @@ config :logger, :console,
     :reconciling,
     # Tuist.Sandboxes structured fields
     :sandbox_id,
+    :assigned_node,
+    :reported_state,
     :agent_environment_id,
     :anthropic_environment_id,
     :environment_id,
@@ -429,6 +443,10 @@ config :logger, :console,
     :restore_ms,
     :admit_ms,
     :node_call_ms,
+    # A slow call to a node and its round trip (`Tuist.Sandboxes.Nodes`)
+    :node_op,
+    :round_trip_ms,
+    :node_ms,
     :placement_ms,
     # Each connected macOS host's warm VM and why it was or was not chosen
     :shape,
@@ -438,6 +456,10 @@ config :logger, :console,
     :snapshot_ms,
     :mem_bytes,
     :disks_synced,
+    # Which check refused a disk snapshot's room on its node
+    :ceiling_bytes,
+    :fits_budget,
+    :fits_filesystem,
     :from_archive,
     :archive_key,
     :archive_bytes,
@@ -636,8 +658,9 @@ config :tuist, :runner_macos_shapes, [
 # in step with that catalog. Exactly one entry should carry
 # `default: true`.
 config :tuist, :runner_macos_xcode_versions, [
-  %{xcode_version: "27.3-beta"},
-  %{xcode_version: "27.2", default: true},
+  %{xcode_version: "27.3", default: true},
+  %{xcode_version: "27.3-rc"},
+  %{xcode_version: "27.2"},
   %{xcode_version: "27.1"},
   %{xcode_version: "27.0"},
   %{xcode_version: "26.6"},
@@ -685,7 +708,6 @@ config :tuist, :urls,
   linkedin: "https://www.linkedin.com/company/tuistio",
   newsletter: "https://lists.tuist.dev/subscription/form",
   podcast: "https://podcast.tuist.dev",
-  peertube: "https://videos.tuist.dev",
   status: "https://status.tuist.dev",
   get_started: "https://tuist.dev/en/docs",
   forum: "https://community.tuist.dev",

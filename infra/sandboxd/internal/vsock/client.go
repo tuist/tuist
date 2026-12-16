@@ -86,6 +86,7 @@ type request struct {
 	Signal          int               `json:"signal,omitempty"`
 	Rows            uint16            `json:"rows,omitempty"`
 	Cols            uint16            `json:"cols,omitempty"`
+	Port            int               `json:"port,omitempty"`
 }
 
 // PTYRequest is an interactive terminal (sbx-agent's pty op): Cmd runs as
@@ -131,12 +132,47 @@ func (c *Client) OpenPTY(ctx context.Context, req PTYRequest) (net.Conn, error) 
 	return bufferedConn{Conn: cn.Conn, reader: cn.reader}, nil
 }
 
+// Connect dials port on the guest's loopback (sbx-agent's connect op) and
+// returns the connection, which carries that TCP connection's bytes from then
+// on. Agents before protocol version 3 answer with an unknown op error.
+func (c *Client) Connect(ctx context.Context, port int) (net.Conn, error) {
+	cn, err := c.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stop := watchContext(ctx, cn)
+	defer stop()
+	if err := cn.send(request{ID: c.nextID(), Op: "connect", Port: port}); err != nil {
+		cn.Close()
+		return nil, fmt.Errorf("agent connect: %w", err)
+	}
+	resp, err := cn.recv()
+	if err != nil {
+		cn.Close()
+		return nil, fmt.Errorf("agent connect: %w", err)
+	}
+	if resp.Type != "started" {
+		cn.Close()
+		return nil, &AgentError{Op: "connect", Message: resp.Message}
+	}
+	return bufferedConn{Conn: cn.Conn, reader: cn.reader}, nil
+}
+
 type bufferedConn struct {
 	net.Conn
 	reader *bufio.Reader
 }
 
 func (b bufferedConn) Read(p []byte) (int, error) { return b.reader.Read(p) }
+
+// CloseWrite passes a caller's half-close on to the guest when the transport
+// can carry one.
+func (b bufferedConn) CloseWrite() error {
+	if half, ok := b.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return b.Conn.Close()
+}
 
 type response struct {
 	ID              string  `json:"id"`

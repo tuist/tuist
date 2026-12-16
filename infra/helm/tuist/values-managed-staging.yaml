@@ -88,6 +88,13 @@ capi:
     cidr: 172.30.241.0/24
 
 kuraController:
+  # Count managed peer dials to non-public addresses outside the pod's own
+  # deployment (TUIST-X8-06, kura_peer_dial_refusals_total) before any
+  # environment enforces them. Pods adopt it on their next Kura image change.
+  peerDialPolicy: audit
+  # Tenant-bound Kura credentials (TUIST-X10-01), staging first.
+  managedCredentials:
+    enabled: true
   privateReplication:
     enabled: true
   stableDNS:
@@ -189,6 +196,13 @@ server:
       enabled: true
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
+      enabled: true
+    # Sign in with ChatGPT (Zero to Bazel): off until OpenAI issues Tuist a
+    # client ID approved for ChatGPT plan usage, stored as CHATGPT/client_id.
+    chatgpt:
+      enabled: false
+    # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
+    zeroToBazelGithubApp:
       enabled: true
     originAppKey:
       enabled: true
@@ -326,6 +340,13 @@ server:
       # Faster than the hourly production default so staging lifecycle drills
       # move into drain promptly after the one-day eligibility window.
       value: "*/5 * * * *"
+    # Kura analytics webhooks accept only the tenant key of the account a
+    # body names, not the fleet key (TUIST-X10-06). Staging's managed pods
+    # receive tenant keys from the controller; set this in another
+    # environment only after its tuist_kura_analytics_webhooks_verified_count
+    # shows no key="fleet" signatures.
+    - name: TUIST_KURA_ANALYTICS_TENANT_KEYS_ONLY
+      value: "true"
     # Runner platforms whose fleets can reach their region's private
     # cache endpoint — the dispatch gate for handing out
     # `cache_endpoint_url` (Catalog.fleet_on_cluster_network?/1).
@@ -590,6 +611,17 @@ server:
               matchLabels:
                 tailscale.com/parent-resource-type: proxygroup
                 tailscale.com/parent-resource: macmini-egress
+      # The in-rack store (Garage `shard-storage`) behind the Actions cache:
+      # the sweep deletes expired and over-quota entries through its S3 API.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kura
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: shard-storage
+        ports:
+          - {protocol: TCP, port: 3900}
 
 objectStorage:
   external:
@@ -963,6 +995,8 @@ ovhFleets:
 # operator orders each Mac mini, then SSH-bootstraps it with
 # tart-kubelet. The Mac mini joins the cluster as a real Node.
 macosFleet:
+  # Reload kvm_amd with AVIC on each runner host as it drains.
+  kataAVIC: "on"
   # Every Mac host this env runs, including the alder rack hosts production
   # lends it. Keep the three envs on one release. 2.41.1-tuist.5 is 2.41.1
   # with USB disk hot-plug (infra/tart-build), which block cache volumes
@@ -1109,7 +1143,7 @@ buildersFleet:
 # non-root Kata Job) on staging before canary and production.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:baf7b5069d86307f9cffc67152ac2ae78d894a7f42beb8ae6dd5aec56a18a61d
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:789e9018c7ce66d2cc512676a38ae1d52a8d0bda95a875cfbc5fc8b1ddb91729
 
 # Firecracker sandboxes for coding-agent sessions, on the OVH RISE-S that also
 # hosts the Linux runner pool. The daemon starts at the chart's 1 GiB floor,
@@ -1121,6 +1155,8 @@ accountImages:
 # validation Jobs can drive the daemon without going through the server.
 sandboxes:
   enabled: true
+  portRelay:
+    enabled: true
   # Keep 4 remote execution slots ready on staging's one worker (chart
   # floor 1, ceiling 10) through the compute allocator.
   remoteExecutionFloorSlots: 4
@@ -1135,6 +1171,10 @@ sandboxes:
   ciTemplate:
     enabled: true
     onDemand: true
+  # Cloud Android emulators: nodes install the android template on their
+  # first android sandbox. Creates still need the :android_emulators flag.
+  androidTemplate:
+    enabled: true
   nodePools:
     - runners-linux
   tolerations:

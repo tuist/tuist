@@ -34,7 +34,7 @@ func TestMacCommandKeepsImageHelperOutsideJobCleanup(t *testing.T) {
 
 func TestMacAttachAndDetach(t *testing.T) {
 	share, mount := t.TempDir(), t.TempDir()
-	response := macResponse{Directory: digest("volume"), ID: "lease", Warm: true}
+	response := macResponse{Directory: digest("volume"), ID: "lease", Warm: true, ReadOnlyReason: "trigger_job_build"}
 	data, _ := json.Marshal(response)
 	respondMac(t, share, data)
 	makeShare(t, share, response.Directory)
@@ -46,9 +46,9 @@ func TestMacAttachAndDetach(t *testing.T) {
 		}
 		return nil
 	}
-	dir, id, warm, err := acquireMacAt(context.Background(), "key", 0, share, mount, attachImage, nil)
-	if err != nil || dir != response.Directory || id != "lease" || !warm {
-		t.Fatal(dir, id, warm, err)
+	granted, err := acquireMacAt(context.Background(), "key", 0, share, mount, attachImage, nil)
+	if want := (volumeGrant{Directory: response.Directory, ID: "lease", Warm: true, ReadOnlyReason: "trigger_job_build"}); err != nil || granted != want {
+		t.Fatal(granted, err)
 	}
 	command := func(args ...string) error {
 		calls++
@@ -60,7 +60,7 @@ func TestMacAttachAndDetach(t *testing.T) {
 	if err = detachMacAt(share, mount, command, fakeMacMeasure, func(string, bool) {}, func() {}); err != nil {
 		t.Fatal(err)
 	}
-	marker, _ := os.ReadFile(filepath.Join(share, dir, ".detached"))
+	marker, _ := os.ReadFile(filepath.Join(share, granted.Directory, ".detached"))
 	if string(marker) != "lease" || calls != 2 {
 		t.Fatal(string(marker), calls)
 	}
@@ -84,7 +84,7 @@ func TestMacRequestCarriesTheRequestedSizeOnlyWhenGiven(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 		}()
-		if _, _, _, err := acquireMacAt(context.Background(), "key", size, share, mount, func(string, string) error { return nil }, nil); err == nil {
+		if _, err := acquireMacAt(context.Background(), "key", size, share, mount, func(string, string) error { return nil }, nil); err == nil {
 			t.Fatal("unavailable volume attached")
 		}
 		<-done
@@ -231,7 +231,7 @@ func TestMacCancelledAcquisitionNeverMountsLateResponse(t *testing.T) {
 	cancel()
 	data, _ := json.Marshal(macResponse{Directory: digest("volume"), ID: "lease"})
 	_ = os.WriteFile(filepath.Join(share, digest("key")+".request.response"), data, 0600)
-	_, _, _, err := acquireMacAt(ctx, "key", 0, share, mount, func(string, string) error {
+	_, err := acquireMacAt(ctx, "key", 0, share, mount, func(string, string) error {
 		t.Fatal("mounted after cancellation")
 		return nil
 	}, nil)
@@ -283,10 +283,10 @@ func TestMacRetryIgnoresStaleResponseAndCleansMailbox(t *testing.T) {
 	respondMac(t, share, data)
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_, _, warm, err := acquireMacAt(ctx, "key", 0, share, mount, func(string, string) error { return nil }, nil)
+		granted, err := acquireMacAt(ctx, "key", 0, share, mount, func(string, string) error { return nil }, nil)
 		cancel()
-		if err != nil || !warm {
-			t.Fatal(warm, err)
+		if err != nil || !granted.Warm {
+			t.Fatal(granted, err)
 		}
 	}
 	files, _ := os.ReadDir(share)
@@ -560,7 +560,7 @@ func TestMacUnavailableExplainsTheHostReason(t *testing.T) {
 		share, mount := t.TempDir(), t.TempDir()
 		data, _ := json.Marshal(macResponse{Error: "unavailable", Reason: reason})
 		respondMac(t, share, data)
-		_, _, _, err := acquireMacAt(context.Background(), "key", 0, share, mount, func(string, string) error {
+		_, err := acquireMacAt(context.Background(), "key", 0, share, mount, func(string, string) error {
 			t.Fatal("mounted an unavailable volume")
 			return nil
 		}, nil)

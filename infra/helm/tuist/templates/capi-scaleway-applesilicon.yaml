@@ -689,6 +689,9 @@ spec:
             {{- range .Values.rackLinuxFleet.authorizedKeys }}
             - {{ printf "--rack-linux-authorized-key=%s" . | quote }}
             {{- end }}
+            {{- range .Values.rackLinuxFleet.edgeNetdevBudgetSites }}
+            - {{ printf "--rack-edge-netdev-budget-site=%s" . | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.rackLinuxFleet.amt.provisioningExternalSecret.enabled }}
             - --rack-linux-amt-provisioning-secret-name={{ include "tuist.rackLinuxFleetName" . }}-amt-provisioning
@@ -727,8 +730,14 @@ spec:
             - --rackhost-actions-cache-store={{ $name }}={{ . }}
             {{- end }}
             {{- end }}
+            {{- $siteMirrors := include "tuist.rackSiteImageMirrors" . }}
             {{- with include "tuist.rackImageMirrors" . }}
             - --rackhost-image-mirrors={{ . }}
+            {{- end }}
+            {{- range $mirror := splitList "," $siteMirrors | compact }}
+            - --rackhost-site-image-mirror={{ $mirror }}
+            {{- end }}
+            {{- if or (include "tuist.rackImageMirrors" .) $siteMirrors }}
             - --rackhost-image-mirror-hosts={{ include "tuist.rackImageMirrorHosts" $ }}
             {{- end }}
             {{- if .Values.rackFleet.cardRootKey.enabled }}
@@ -943,6 +952,12 @@ spec:
             - --linux-node-certificates
             {{- end }}
             - --linux-rollout-max-draining={{ .Values.macosFleet.linuxRolloutMaxDraining | default 1 }}
+            {{- with .Values.macosFleet.kataAVIC }}
+            {{- if not (has . (list "on" "off")) }}
+            {{- fail "macosFleet.kataAVIC must be on, off or empty" }}
+            {{- end }}
+            - --kata-avic={{ . }}
+            {{- end }}
             {{- with .Values.macosFleet.kataExtraEnableAnnotations }}
             - --kata-extra-enable-annotations={{ join "," . }}
             {{- end }}
@@ -988,6 +1003,10 @@ spec:
             {{- with (dig "tailscale" "version" "" .Values.rackLinuxFleet) }}
             - name: CAPI_RACK_LINUX_TAILSCALE_VERSION
               value: {{ . | quote }}
+            {{- end }}
+            {{- with (dig "tailscale" "allowedVersions" list .Values.rackLinuxFleet) }}
+            - name: CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS
+              value: {{ join "," . | quote }}
             {{- end }}
             {{- end }}
             {{- with (dig "tailscale" "version" "" .Values.macosFleet) }}

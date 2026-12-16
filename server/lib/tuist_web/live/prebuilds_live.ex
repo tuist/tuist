@@ -174,7 +174,7 @@ defmodule TuistWeb.PrebuildsLive do
   defp authorize!(socket) do
     %{selected_account: account, current_user: user} = socket.assigns
     SandboxesLive.ensure_available!(user, account)
-    if Authorization.authorize(:account_update, user, account) != :ok, do: raise(NotFoundError)
+    if Authorization.authorize(:account_sandbox_settings_update, user, account) != :ok, do: raise(NotFoundError)
   end
 
   defp load(socket) do

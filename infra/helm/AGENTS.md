@@ -72,7 +72,7 @@ Helm-installed resource; publishing it is a separate rollout step.
   other images' bursts wait for. Images with a job in most weekday working
   hours keep one: every Tahoe Xcode runs on a bundle, and bundle-27 and
   bundle-26 keep one each (`rackFleet.runners.xcodeOverrides`, default 0).
-  The catalog default is 27.2, but it only seeds new accounts' protected
+  The catalog default is 27.3, but it only seeds new accounts' protected
   `macos` profile; existing accounts' `tuist-macos` stays on 26.6, which
   bundle-26 holds.
   Re-measure from `tuist.runner_jobs` before changing them.

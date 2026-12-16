@@ -46,6 +46,20 @@ defmodule TuistEx.Analytics.ShardsTest do
     assert body.shard_total == 2
   end
 
+  # A busy server takes longer than the 15 s default to plan, and a timeout is
+  # never asked again, so it would fail the run.
+  test "waits at least 60 s for a plan" do
+    Mimic.expect(TuistEx.Analytics.HTTP, :project_request, fn _method, _suffix, _body, options ->
+      send(self(), {:options, options})
+      {:ok, %{}}
+    end)
+
+    Shards.create_plan("reference", ["ATest"], [], [])
+
+    assert_received {:options, options}
+    assert is_integer(options[:timeout]) and options[:timeout] >= 60_000
+  end
+
   test "asks for a plan again while the server answers 503, and never after another failure" do
     responses = [
       {:error, {:http, 503, %{}}},

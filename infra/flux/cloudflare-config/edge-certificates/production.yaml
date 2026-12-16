@@ -46,7 +46,7 @@ spec:
     name: edge-production-ecdsa-tls
   hosts: [tuist.dev, "*.tuist.dev"]
   bundleMethod: force
-  mode: read_only
+  mode: active
 ---
 apiVersion: cloudflare.tuist.dev/v1alpha1
 kind: CloudflareCustomCertificate
@@ -59,4 +59,4 @@ spec:
     name: edge-production-rsa-tls
   hosts: [tuist.dev, "*.tuist.dev"]
   bundleMethod: force
-  mode: read_only
+  mode: active

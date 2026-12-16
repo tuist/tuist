@@ -166,6 +166,78 @@ func TestPlanPreemption_SplitsDemandAcrossVictims(t *testing.T) {
 	}
 }
 
+func TestPlanPreemption_DoesNotTradeRunnersBack(t *testing.T) {
+	pools := []*preemptionPool{
+		{name: "linux-2vcpu-8gb", cost: 1, allocated: 1, replicas: 8, preemptible: plannerPods("a", 7)},
+		// 4×16 just took runners from 2×8 and is starved again; 8×32 is not.
+		{name: "linux-4vcpu-16gb", cost: 2, queued: 3, rejected: 3, allocated: 4, replicas: 4,
+			gaveTo: map[string]bool{"linux-2vcpu-8gb": true}},
+		{name: "linux-8vcpu-32gb", cost: 4, queued: 1, rejected: 1, allocated: 2, replicas: 2},
+	}
+
+	chosen, _ := planPreemption("linux-2vcpu-8gb", pools)
+	if len(chosen) != 4 {
+		t.Fatalf("2×8 gives up %d runners, want 4 (8×32's demand only; none back to 4×16)", len(chosen))
+	}
+
+	pools[2].queued, pools[2].rejected = 0, 0
+	if chosen, _ := planPreemption("linux-2vcpu-8gb", pools); len(chosen) != 0 {
+		t.Fatalf("2×8 gives up %d runners to the pool it just took runners from, want 0", len(chosen))
+	}
+}
+
+func warmLinuxPod(pool *tuistv1.RunnerPool, name, node string, warmFor time.Duration) *corev1.Pod {
+	pod := warmLinuxRunnerPod(name, pool.Spec.Image, pool.Name, "")
+	pod.Spec.NodeName = node
+	pod.Status.InitContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(preemptionNow.Add(-warmFor))
+	return pod
+}
+
+func TestPlanPreemption_LargeShapeSparesWaitLongerToYield(t *testing.T) {
+	starved := linuxFleetPool("linux-8vcpu-32gb", 0, 32768, 0, 10)
+	small := linuxFleetPool("linux-2vcpu-8gb", 4, 8192, 0, 10)
+	large := linuxFleetPool("linux-16vcpu-64gb", 2, 65536, 0, 10)
+	large.Spec.LargeShapeHosts = true
+
+	for _, tc := range []struct {
+		refusedFor           time.Duration
+		wantSmall, wantLarge int
+	}{
+		{refusedFor: 3 * time.Second},
+		{refusedFor: 30 * time.Second, wantSmall: 1},
+		{refusedFor: 90 * time.Second, wantLarge: 1}, // name order reaches 16×64 first, and one covers the need
+	} {
+		t.Run(tc.refusedFor.String(), func(t *testing.T) {
+			inputs := []*preemptionPool{
+				classifyForPreemption(fleetMember{pool: starved, cost: 32768, queued: 1},
+					1, []corev1.Pod{*rejectedPod("refused", starved.Name, tc.refusedFor, insufficientCPU)}, preemptionNow),
+				classifyForPreemption(fleetMember{pool: small, cost: 8192, allocated: 1},
+					4, []corev1.Pod{*warmLinuxPod(small, "small-a", "host-a", 10*time.Minute), *warmLinuxPod(small, "small-b", "host-a", 10*time.Minute)}, preemptionNow),
+				classifyForPreemption(fleetMember{pool: large, cost: 65536, allocated: 1},
+					2, []corev1.Pod{*warmLinuxPod(large, "large-a", "host-b", 10*time.Minute), *warmLinuxPod(large, "large-b", "host-c", 10*time.Minute)}, preemptionNow),
+			}
+			if got, _ := planPreemption(small.Name, inputs); len(got) != tc.wantSmall {
+				t.Errorf("2×8 yields %d runners, want %d", len(got), tc.wantSmall)
+			}
+			if got, _ := planPreemption(large.Name, inputs); len(got) != tc.wantLarge {
+				t.Errorf("16×64 yields %d runners, want %d", len(got), tc.wantLarge)
+			}
+		})
+	}
+}
+
+func TestRecordPreemptions_KeepsRecentStampsAndDropsOld(t *testing.T) {
+	pool := linuxFleetPool("linux-2vcpu-8gb", 2, 8192, 0, 10)
+	recordPreemptions(pool, []string{"old"}, preemptionNow.Add(-preemptionTradeBack))
+	recordPreemptions(pool, []string{"kept"}, preemptionNow.Add(-time.Minute))
+	recordPreemptions(pool, []string{"new"}, preemptionNow)
+
+	got := recentPreemptions(pool, preemptionNow)
+	if len(got) != 2 || !got["kept"] || !got["new"] {
+		t.Fatalf("recent = %v, want kept and new", got)
+	}
+}
+
 func darwinRackPool(name string, replicas int32) *tuistv1.RunnerPool {
 	pool := macosFleetPool(name, rackFleet, replicas, 0, 18)
 	pool.Spec.PodCPUMilli = 6000
@@ -861,5 +933,52 @@ func TestAutoscaler_RunnerImageCandidateDoesNotPreemptSiblings(t *testing.T) {
 	}
 	if marked := markedPods(t, c, "macos-ber1-27-0"); len(marked) != 0 {
 		t.Fatalf("marked = %v, want none for a candidate pool", marked)
+	}
+}
+
+// A warm runner on a host no starved pool may schedule on frees nothing for
+// it. On 2026-12-11 from 09:44 the 16vcpu-32gb pool retired a warm runner on
+// a large-shape host six times in 15 minutes for 8vcpu-32gb and smaller
+// pools, which cannot use those hosts, and booted it again each time.
+func TestPreemption_RetiresOnlyRunnersOnHostsAStarvedPoolMayUse(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		starvedLarge bool
+		want         string
+	}{
+		{name: "small pool starved", starvedLarge: false, want: "on-shared"},
+		{name: "large-shape pool starved", starvedLarge: true, want: "on-labelled,on-shared"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			victim := linuxLargePool()
+			victim.Spec.LargeShapeHosts = true
+			starved := linuxSmallPool()
+			starved.Spec.LargeShapeHosts = tc.starvedLarge
+
+			labelled := ax162Node("bm-0")
+			labelled.Labels[podtemplate.LargeShapeHostLabel] = "true"
+			r := &AutoscalerReconciler{Client: reservationReconciler(labelled, ax162Node("bm-1")).Client}
+
+			onLabelled := placedPod("on-labelled", victim.Name, "bm-0", "")
+			onShared := placedPod("on-shared", victim.Name, "bm-1", "")
+			victimInput := &preemptionPool{name: victim.Name, preemptible: []*corev1.Pod{onLabelled, onShared}}
+			starvedInput := &preemptionPool{name: starved.Name, queued: 1, rejected: 1}
+			fleet := &fleetAllocation{members: map[string]fleetMember{
+				victim.Name:  {pool: victim},
+				starved.Name: {pool: starved},
+			}}
+
+			if err := r.keepPreemptionOnStarvedPoolsHosts(context.Background(), victim, fleet, []*preemptionPool{victimInput, starvedInput}); err != nil {
+				t.Fatal(err)
+			}
+
+			var names []string
+			for _, pod := range victimInput.preemptible {
+				names = append(names, pod.Name)
+			}
+			if got := strings.Join(names, ","); got != tc.want {
+				t.Fatalf("preemptible = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

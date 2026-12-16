@@ -26,7 +26,7 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   alias Tuist.TestImpactAnalysis.TestEvidence
   alias Tuist.Tests.Coverage.ExcludedPaths
 
-  @settings [select_sequential_consistency: 1]
+  @settings []
   # Line sets per query branch, so a large carry stays within a request's size.
   @sets_chunk 5_000
   # Line sets per branch of the lines read, each sent as one string.

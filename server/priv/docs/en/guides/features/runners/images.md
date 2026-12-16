@@ -29,6 +29,10 @@ Each image contains **exactly one Xcode**, which is selected with `xcode-select`
 
 {{runner_macos_xcode_versions}}
 
+Each macOS release offers these Xcode versions. <.localized_link href="/guides/features/sandboxes#xcode">macOS sandboxes</.localized_link> offer the same images, with the same defaults:
+
+{{runner_macos_releases_table}}
+
 - **Path.** Xcode is at `/Applications/Xcode_<version>.app`. For a version with a patch component, `/Applications/Xcode_<major>.<minor>.app` points at the same bundle, so `Xcode_26.4.app` resolves to `Xcode_26.4.1.app`. Workflows that hardcode a GitHub-style path or call `xcode-select -s` with it keep working.
 - **Simulators.** The iOS, tvOS, watchOS and visionOS simulator runtimes that ship with that Xcode are downloaded into the image, so the first `xcodebuild test` doesn't have to fetch them.
 - **Metal toolchain.** Since Xcode 26, the Metal compiler isn't bundled with Xcode and has to be downloaded separately. Every image includes the Metal toolchain matching its Xcode, installed for the user jobs run as, so `xcrun metal` and projects with `.metal` sources build without running `xcodebuild -downloadComponent MetalToolchain`.
@@ -111,4 +115,4 @@ To keep a toolchain between jobs instead of installing it every time, put it on 
 
 Images are rebuilt when Apple ships a new Xcode or beta, when the CI agents are updated, and when we change the images themselves. A job always runs on a complete, tested image: new images roll out to the fleet gradually and never change while a job runs.
 
-If a tool your workflow relies on is missing, [contact us](mailto:contact@tuist.dev) or ask in the [community Slack](https://slack.tuist.dev).
+If a tool your workflow relies on is missing, [contact us](mailto:contact@tuist.dev) or ask in the [community Discord](https://discord.gg/VDX5Tq8x99).

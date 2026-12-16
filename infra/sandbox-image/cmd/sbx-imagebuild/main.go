@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -26,7 +27,7 @@ func main() {
 	}
 }
 
-func run() error {
+func run() (err error) {
 	var opts imagebuild.Options
 	var guestBin, templatePrepare, source, uploadURLFile, resultFile string
 	var maxContentGiB int64
@@ -47,6 +48,16 @@ func run() error {
 	flag.Int64Var(&maxContentGiB, "max-content-gib", 64, "largest flattened image accepted, in GiB of file content")
 	flag.IntVar(&opts.Limits.Entries, "max-entries", 4_000_000, "most paths a flattened image may hold")
 	flag.Parse()
+	if resultFile != "" {
+		// The server shows this message to the image's owner, so a failed
+		// build explains itself instead of reporting only a failure code.
+		defer func() {
+			if err != nil {
+				encoded, _ := json.Marshal(map[string]string{"error": failureMessage(err)})
+				_ = os.WriteFile(resultFile, encoded, 0o600)
+			}
+		}()
+	}
 	if (uploadURLFile == "") != (resultFile == "") {
 		return fmt.Errorf("upload-url-file and result-file must be supplied together")
 	}
@@ -114,4 +125,17 @@ func run() error {
 	}
 	fmt.Printf("built template %s from %s\n", meta.Name, meta.ImageDigest)
 	return nil
+}
+
+var urlPattern = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://\S+`)
+
+// failureMessage bounds an error for the termination message, which
+// Kubernetes caps at 4096 bytes, and drops any URL in case one ever
+// carries a presigned signature.
+func failureMessage(err error) string {
+	message := strings.ToValidUTF8(urlPattern.ReplaceAllString(err.Error(), "<url>"), "")
+	if len(message) > 1024 {
+		message = strings.ToValidUTF8(message[:1024], "") + "…"
+	}
+	return message
 }

@@ -27,6 +27,7 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   alias Tuist.Accounts.Account
   alias Tuist.Repo
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Archives
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Events
@@ -482,7 +483,16 @@ defmodule Tuist.Sandboxes.AmpOrbs do
 
         {:ok, sandbox}
 
-      _failure ->
+      failure ->
+        # Never log the output: the guest controls it and the env carries the Orb token.
+        stage = if Archives.loading_disks?(sandbox), do: " while its restore's disks load", else: ""
+
+        Logger.warning("sandboxes: Orb bootstrap failed#{stage}",
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name,
+          reason: bootstrap_result(failure)
+        )
+
         _ = Sandboxes.release_host_residency(sandbox, "amp:" <> sandbox.amp_orb_id)
         _ = Sandboxes.end_residency(sandbox)
         {:error, :orb_bootstrap_failed}
@@ -497,8 +507,19 @@ defmodule Tuist.Sandboxes.AmpOrbs do
 
   defp bootstrap_command(_sandbox), do: ["/usr/local/bin/sbx-orb-bootstrap"]
 
+  defp bootstrap_result({:ok, %{exit_code: code}}), do: "exit #{inspect(code)}"
+  defp bootstrap_result({:error, reason}), do: inspect(reason)
+
+  # A warm restore answers while its disks still stream from the archive, and
+  # the guest faults in the Amp CLI from them: on 2026-12-10 a bootstrap right
+  # after a 72 s restore took 23.5 s and failed the spawn at 15 s. Amp waits
+  # 120 s from the spawn for the bootstrap connection, so the budget stays
+  # inside what is left of that after a typical restore.
   defp bootstrap_timeout(%Sandbox{platform: :darwin}), do: 120_000
-  defp bootstrap_timeout(_sandbox), do: 15_000
+
+  defp bootstrap_timeout(sandbox) do
+    if Archives.loading_disks?(sandbox), do: 40_000, else: 15_000
+  end
 
   # The guest gets no Tuist credential. The Tuist clients in it sign in by
   # exchanging the Orb's Amp identity token, which works only for an Amp

@@ -120,7 +120,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   def guest_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
 
-    Authorization.authorize(:account_update, plain(subject), account) == :ok or
+    Authorization.authorize(:account_sandbox_settings_update, plain(subject), account) == :ok or
       covers?(caller_grant(subject, account), guest_grant(sandbox, subject))
   end
 

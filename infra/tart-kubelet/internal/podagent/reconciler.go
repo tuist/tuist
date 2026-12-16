@@ -533,6 +533,18 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 		env["TUIST_ACTIONS_CACHE_URL"] = ActionsCacheGuestURL
 	}
 
+	// A pool can give its guests a bigger disk than the image's
+	// (RunnerPoolSpec.PodDiskGB, rendered as this annotation), resized below.
+	// TUIST_GUEST_DISK_GROW tells the guest whether to look for that space:
+	// the look runs before the first poll and costs seconds of diskutil on a
+	// disk the host never grew. The guest still looks when the variable is
+	// missing, so an image newer than this host keeps growing its disk.
+	diskGB, diskErr := guestDiskGBFromPod(pod)
+	env["TUIST_GUEST_DISK_GROW"] = "0"
+	if diskErr == nil && diskGB > 0 {
+		env["TUIST_GUEST_DISK_GROW"] = "1"
+	}
+
 	vmName := VMNameForPod(pod)
 	envDir, err := r.Tart.StageEnvFile(vmName, env)
 	if err != nil {
@@ -638,12 +650,10 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 			return fmt.Errorf("tart set: %w", err)
 		}
 	}
-	// A pool can give its guests a bigger disk than the image's
-	// (RunnerPoolSpec.PodDiskGB, rendered as this annotation). The guest
-	// grows its APFS container into the space at boot, before it polls.
-	// Best-effort: on error the VM boots on the image's disk, which is what
-	// every guest had before, rather than leaving the Pod stuck.
-	diskGB, err := guestDiskGBFromPod(pod)
+	// The guest grows its APFS container into the space at boot, before it
+	// polls. Best-effort: on error the VM boots on the image's disk, which is
+	// what every guest had before, rather than leaving the Pod stuck.
+	err = diskErr
 	if err == nil && diskGB > 0 {
 		err = r.Tart.ResizeDisk(ctx, vmName, diskGB)
 	}
@@ -2189,8 +2199,9 @@ func (s *Store) Snapshot() map[string]*Entry {
 }
 
 // nodeAccessRetry is how long to wait before retrying a Pod whose references
-// this host may not read yet: 2 s, doubling with each 403 in a row, up to
-// the usual 30 s.
+// this host may not read yet: 250 ms, doubling with each 403 in a row, up to
+// the usual 30 s. The grant usually lands within a second of the bind, and a
+// cold runner's whole boot waits on it, so the first retries are short.
 func (r *Reconciler) nodeAccessRetry(uid types.UID) time.Duration {
 	r.accessMu.Lock()
 	defer r.accessMu.Unlock()
@@ -2199,7 +2210,7 @@ func (r *Reconciler) nodeAccessRetry(uid types.UID) time.Duration {
 	}
 	n := r.accessWaits[uid]
 	r.accessWaits[uid] = n + 1
-	retry := 2 * time.Second
+	retry := 250 * time.Millisecond
 	for i := 0; i < n && retry < 30*time.Second; i++ {
 		retry *= 2
 	}

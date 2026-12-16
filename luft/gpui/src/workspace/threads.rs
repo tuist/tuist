@@ -42,7 +42,7 @@ impl Transport for Http<'_> {
 }
 
 impl Http<'_> {
-    /// Release reviews invalidate queued work even if token refresh was blocked.
+    /// `authorized` invalidates queued work even if token refresh was blocked.
     pub(super) fn send_guarded(
         &mut self,
         method: &str,
@@ -51,7 +51,7 @@ impl Http<'_> {
         authorized: impl Fn() -> bool,
     ) -> Result<(u64, Value), &'static str> {
         if !authorized() {
-            return Err("The release session changed. Open it again.");
+            return Err("The session changed. Try again.");
         }
         let token = self
             .session
@@ -76,7 +76,7 @@ impl Http<'_> {
                 .body(body.to_string());
         }
         if !authorized() {
-            return Err("The release session changed. Open it again.");
+            return Err("The session changed. Try again.");
         }
         let response = request.send().map_err(|_| "Server request failed")?;
         let status = u64::from(response.status().as_u16());

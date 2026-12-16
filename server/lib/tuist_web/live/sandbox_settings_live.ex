@@ -36,7 +36,7 @@ defmodule TuistWeb.SandboxSettingsLive do
     {:ok, account} = Accounts.get_account_by_id(socket.assigns.selected_account.id)
     authorize!(socket.assigns.current_user, account)
 
-    case Concurrency.update_member_limits(account, params) do
+    case Concurrency.update_member_limits(account, params, socket.assigns.current_user) do
       {:ok, account} ->
         {:noreply,
          socket
@@ -50,7 +50,7 @@ defmodule TuistWeb.SandboxSettingsLive do
 
   # Organizations with sandboxes only: a personal account has one member.
   def available?(current_user, account) do
-    is_nil(account.user_id) and Authorization.authorize(:account_update, current_user, account) == :ok and
+    is_nil(account.user_id) and Authorization.authorize(:account_sandbox_settings_update, current_user, account) == :ok and
       FeatureFlags.sandboxes_enabled?(account)
   end
 

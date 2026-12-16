@@ -22,8 +22,16 @@ defmodule TuistWeb.Plugs.AttributionPlug do
       the sign-up page passed along is held on the server for an hour under
       the OAuth `state` sent through the provider, for the callback to pick up.
 
+    * `:landing` and `:agent_read` (Markdown pages): a successful page that a
+      Cloudflare-verified bot or agent fetched
+      (`TuistWeb.RemoteIp.cloudflare_bot_category/1`) is counted as an agent
+      read. These fetches run no JavaScript, so the pageview beacon never
+      sees them.
+
   Landings and held campaigns share an hourly budget per client address, so
   made-up campaign links sent in a loop cannot grow ClickHouse or Redis.
+  Agent reads come only from bots Cloudflare verified, and share an hourly
+  budget per site.
   """
   import Phoenix.Controller, only: [redirect: 2]
   import Plug.Conn
@@ -38,10 +46,16 @@ defmodule TuistWeb.Plugs.AttributionPlug do
   # Landings and held sign-up campaigns one client address can record per hour.
   @writes_per_client 20
 
-  def init(action) when action in [:landing, :signup, :oauth_request], do: action
+  # Far above the few thousand pages verified bots fetch an hour; past it,
+  # agent reads are dropped until the hour ends.
+  @agent_reads_per_site_per_hour 50_000
+
+  def init(action) when action in [:landing, :agent_read, :signup, :oauth_request], do: action
+
+  def call(%Plug.Conn{method: "GET"} = conn, :agent_read), do: count_agent_read(conn)
 
   def call(%Plug.Conn{method: "GET"} = conn, :landing) do
-    conn = fetch_query_params(conn)
+    conn = conn |> fetch_query_params() |> count_agent_read()
 
     case Attribution.from_params(conn.query_params) do
       nil ->
@@ -109,6 +123,42 @@ defmodule TuistWeb.Plugs.AttributionPlug do
   end
 
   def call(conn, _action), do: conn
+
+  defp count_agent_read(conn) do
+    case RemoteIp.cloudflare_bot_category(conn) do
+      nil ->
+        conn
+
+      category ->
+        register_before_send(conn, fn conn ->
+          site = Attribution.pageview_site(conn.host)
+
+          if conn.status in 200..299 and is_binary(site) and
+               match?(
+                 {:allow, _count},
+                 RateLimit.hit("agent-reads:#{site}", limit: @agent_reads_per_site_per_hour, window: to_timeout(hour: 1))
+               ) do
+            # `/marketing-markdown/runners` is the Markdown of `/runners` and
+            # `/ko/docs-markdown/guides/x` of `/ko/docs/guides/x`, so each
+            # counts as a read of that page.
+            {page, locale} =
+              conn.request_path |> String.replace_prefix("/marketing-markdown", "") |> Localization.counted_page()
+
+            page = String.replace(page, ~r{\A/docs-markdown(?=/|\z)}, "/docs")
+
+            Attribution.record_agent_read(%{
+              site: site,
+              path: page,
+              locale: locale,
+              category: category,
+              user_agent: conn |> get_req_header("user-agent") |> List.first()
+            })
+          end
+
+          conn
+        end)
+    end
+  end
 
   # Every counted landing and held sign-up campaign is a write anyone can
   # cause with a made-up link, so one client address gets a budget a person

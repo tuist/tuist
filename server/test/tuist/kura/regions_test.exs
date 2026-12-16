@@ -7,6 +7,35 @@ defmodule Tuist.Kura.RegionsTest do
 
   setup :set_mimic_from_context
 
+  test "no two accounts can be given the same Kura instance name" do
+    # Instances are named `kura-<tenant>-<cluster_id>`, or that plus `-m` for a
+    # move target. Tenants may hold hyphens, so two names meet only when one
+    # cluster's suffix ends with `-<another suffix>`: tenant `x-a` in cluster
+    # `b` and tenant `x` in cluster `a-b` are both `kura-x-a-b`. Old rows keep
+    # cluster ids no region uses any more (the identity backfill's list).
+    retired = ~w(us-east-1 us-west-1 eu-west-1 eu-central-1 ca-east-1 ap-southeast-1 sa-west-1 eu-east-1
+                 us-central-1 scw-fr-par staging local-controller)
+
+    cluster_ids =
+      for region <- Regions.all(),
+          cluster_id = region.provisioner_config[:cluster_id],
+          is_binary(cluster_id),
+          do: cluster_id
+
+    suffixes =
+      for cluster_id <- cluster_ids ++ retired,
+          suffix <- [cluster_id, cluster_id <> "-m"],
+          uniq: true,
+          do: suffix
+
+    assert length(suffixes) > 2
+
+    for suffix <- suffixes, other <- suffixes, suffix != other do
+      refute String.ends_with?(suffix, "-" <> other),
+             "cluster suffix #{suffix} ends with -#{other}, so two tenants could share an instance name"
+    end
+  end
+
   test "every eligible enrolled region has at least two replicas" do
     stub(Tuist.Environment, :kura_lvm_region_ids, fn -> [] end)
     ids = for region <- Regions.all(), region.provisioner_config[:storage_class] == "scw-local-nvme", do: region.id

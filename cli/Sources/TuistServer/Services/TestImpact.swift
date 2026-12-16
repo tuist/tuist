@@ -28,6 +28,14 @@ public struct TestImpactFallbackReason: RawRepresentable, Hashable, Sendable, Cu
     public static let trackedFileChanged = TestImpactFallbackReason(rawValue: "tracked_file_changed")
     /// Test impact analysis isn't enabled for the project.
     public static let notEnabled = TestImpactFallbackReason(rawValue: "not_enabled")
+    /// The checked-out commit's files were uploaded but the server is still writing them, so a server
+    /// that resolves the baseline can't diff them yet.
+    public static let commitFilesPending = TestImpactFallbackReason(rawValue: "commit_files_pending")
+    /// The checked-out commit's files couldn't be uploaded: the upload failed or the remote URL is
+    /// unknown.
+    public static let commitFilesUnavailable = TestImpactFallbackReason(rawValue: "commit_files_unavailable")
+    /// What an older server answered for a dirty checkout.
+    public static let dirtyCheckout = TestImpactFallbackReason(rawValue: "dirty_checkout")
 
     /// The reasons the baseline request returns that still create an impact run, so the server
     /// records the fallback.
@@ -75,6 +83,24 @@ public struct TestImpactChangedFile: Equatable, Sendable {
     }
 }
 
+/// A tracked file the working tree changed against the checked-out commit, as the runs request
+/// sends it: with both blobs, the server compares it by content and can use the run as a baseline.
+public struct TestImpactUncommittedFile: Equatable, Sendable {
+    public let path: String
+    public let status: String
+    /// The working tree's blob, nil when the file is deleted.
+    public let blob: String?
+    /// The checked-out commit's blob, nil when the file is added.
+    public let headBlob: String?
+
+    public init(path: String, status: String, blob: String?, headBlob: String?) {
+        self.path = path
+        self.status = status
+        self.blob = blob
+        self.headBlob = headBlob
+    }
+}
+
 /// What one `tuist test` invocation sends to decide its tests.
 public struct TestImpactRunRequest: Equatable, Sendable {
     public enum Basis: Equatable, Sendable {
@@ -84,6 +110,10 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         /// Why there's no baseline to select against: the baseline request's reason, or
         /// `history_unavailable`.
         case fallback(TestImpactFallbackReason)
+        /// The server resolves the baseline and diffs the commits' files it stores
+        /// (`resolve_baseline`). `fallbackReason` says why the checked-out commit's files aren't
+        /// stored, which the server records when it then can't diff.
+        case serverResolved(fallbackReason: TestImpactFallbackReason?, dirty: Bool)
     }
 
     public let buildSystem: String
@@ -114,6 +144,8 @@ public struct TestImpactRunRequest: Equatable, Sendable {
     /// The project's coverage paths, repository-relative, a `!` in front of an exclusion: changed files outside them neither
     /// select a test nor match a tracked-file pattern. Empty is the whole repository.
     public let paths: [String]
+    /// A dirty checkout's every uncommitted change to a tracked file, whatever the basis.
+    public let uncommittedFiles: [TestImpactUncommittedFile]
 
     public init(
         buildSystem: String = "xcode",
@@ -131,7 +163,8 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         destination: String?,
         scope: String? = nil,
         trackedFiles: [String] = [],
-        paths: [String] = []
+        paths: [String] = [],
+        uncommittedFiles: [TestImpactUncommittedFile] = []
     ) {
         self.buildSystem = buildSystem
         self.headSHA = headSHA
@@ -149,6 +182,7 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         self.scope = scope
         self.trackedFiles = trackedFiles
         self.paths = paths
+        self.uncommittedFiles = uncommittedFiles
     }
 }
 
@@ -188,6 +222,9 @@ public enum TestImpactRunOutcome: Equatable, Sendable {
     case selected(TestImpactSelection)
     /// The server recorded a fallback: default selective testing, uploading with `runID`.
     case fallback(runID: String, reason: TestImpactFallbackReason?, matchedPath: String?)
+    /// Selection isn't enabled for the project (404), which a request with `resolve_baseline` learns
+    /// here rather than from the baseline request: default selective testing, without a warning.
+    case notEnabled
     /// The request failed or timed out: default selective testing, with a warning and no impact run.
     case failed(String)
 }

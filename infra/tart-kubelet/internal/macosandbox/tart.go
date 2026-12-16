@@ -395,11 +395,32 @@ func (t *TartRuntime) Claim(ctx context.Context, r *Record) error {
 		}
 	}
 	workspace := time.Since(start)
+	t.nameGuest(ctx, r)
+	name := time.Since(start) - workspace
 	t.selectXcode(ctx, r)
-	xcode := time.Since(start) - workspace
+	xcode := time.Since(start) - workspace - name
 	_, err := t.control(ctx, r, "status")
-	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "xcode_ms", xcode.Milliseconds(), "status_ms", (time.Since(start) - workspace - xcode).Milliseconds())
+	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "name_ms", name.Milliseconds(), "xcode_ms", xcode.Milliseconds(), "status_ms", (time.Since(start) - workspace - name - xcode).Milliseconds())
 	return err
+}
+
+// nameGuest gives the guest the sandbox's hostname (`sbx-<id>`), as
+// sandboxd's configure does on Linux, so a shell prompt says which sandbox
+// it is in instead of the image's "Managed's Virtual Machine". The names
+// live on the VM's disk, so pauses, snapshots and archives keep them. A
+// sandbox works under any name, so a failure is logged rather than failing
+// the create.
+func (t *TartRuntime) nameGuest(ctx context.Context, r *Record) {
+	if r.Hostname == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c",
+		`set -e; for name in HostName LocalHostName ComputerName; do /usr/bin/sudo -n /usr/sbin/scutil --set "$name" "$1"; done`, "sh", r.Hostname)
+	if err != nil {
+		slog.Warn("macOS sandbox hostname not set", "sandbox_id", r.SandboxID, "hostname", r.Hostname, "error", err, "output", strings.TrimSpace(string(out)))
+	}
 }
 
 // selectXcode points the guest's `xcode-select` and `/Applications/Xcode.app`
@@ -528,6 +549,15 @@ func (t *TartRuntime) Resume(ctx context.Context, r *Record) error {
 // second, so a probe gets a budget that does not kill and restart it.
 // The returned trace lists each probe's step, outcome and duration.
 func (t *TartRuntime) waitGuestReady(ctx context.Context, r *Record, h *tart.RunHandle) ([]string, error) {
+	// Every boot and restore passes here once. The VM's Tart log stays on the
+	// host, so record how its process ended in this log, which reaches Pulse:
+	// a VM that dies on its own otherwise shows only as failing commands until
+	// the next pause finds it lost (d1819763 on alder-b17, 2026-12-11).
+	go func() {
+		<-h.Done()
+		err, _ := h.Exited()
+		slog.Info("macOS sandbox VM process exited", "vm", h.Name, "error", err, "tart_log", h.LogTail(20))
+	}()
 	var trace []string
 	err := h.WaitReady(ctx, 5*time.Second, func(ctx context.Context) error {
 		start := time.Now()
@@ -935,12 +965,26 @@ type guestReply struct {
 // guestBridge runs the bridge from a root-owned copy on the guest's disk.
 // After a suspended VM resumes, the guest can still read the VirtioFS share
 // but `runner` can no longer execute from it (EPERM), so the share only
-// delivers the tools: a copy that differs from the share is replaced.
+// delivers the tools: a copy whose version stamp (installTools) differs
+// from the share's is replaced. The stamp is read with the shell's own
+// builtins and copied last, so a call forks nothing before sudo and a copy
+// cut short is replaced on the next call.
+//
+// When the share cannot be read, the bridge runs the copy already on the
+// guest's disk, the one this sandbox ran before it paused, and a failed
+// update falls back to it too. Copying whenever the stamp was unreadable
+// made a share the guest could not read exit every call 1 before the bridge
+// started, which is what restored checkpoints showed: every ping failed in
+// 30 to 50 ms until "guest returned no completion proof" (9 sandboxes on
+// 2026-12-01..16).
 const guestBridge = `set -eu
 s="/Volumes/My Shared Files/sandbox-tools"
 l=/usr/local/libexec/tuist-sandbox
-if ! /usr/bin/cmp -s "$s/sbx-macos" "$l/sbx-macos"; then
-	/usr/bin/sudo -n /bin/sh -c 'set -eu; /bin/mkdir -p "$2"; for f in sbx-macos sbx-worker; do /bin/cp -X "$1/$f" "$2/.$f.$$"; /bin/chmod 0755 "$2/.$f.$$"; /bin/mv -f "$2/.$f.$$" "$2/$f"; done' sh "$s" "$l"
+v=; c=
+read -r v 2>/dev/null <"$s/version" || :
+read -r c 2>/dev/null <"$l/version" || :
+if { [ -n "$v" ] && [ "$v" != "$c" ]; } || [ ! -x "$l/sbx-macos" ]; then
+	/usr/bin/sudo -n /bin/sh -c 'set -eu; /bin/mkdir -p "$2"; for f in sbx-macos sbx-worker version; do /bin/cp -X "$1/$f" "$2/.$f.$$"; /bin/chmod 0755 "$2/.$f.$$"; /bin/mv -f "$2/.$f.$$" "$2/$f"; done' sh "$s" "$l" || [ -x "$l/sbx-macos" ]
 fi
 exec /usr/bin/sudo -n -H -u runner /usr/bin/env PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin "$l/sbx-macos"`
 
@@ -960,6 +1004,11 @@ func (t *TartRuntime) guest(ctx context.Context, r *Record, request any, out fun
 		return result, err
 	}
 	// Do not include guest output or command credentials in host errors.
+	// Commands' output and credentials travel on stdout; stderr carries only
+	// what Tart, the shell, sudo and cp say about a bridge that never
+	// started, so its tail names the step that failed.
+	var stderr guestStderr
+	cmd.Stderr = &stderr
 	if err = cmd.Start(); err != nil {
 		return result, err
 	}
@@ -993,8 +1042,24 @@ func (t *TartRuntime) guest(ctx context.Context, r *Record, request any, out fun
 	waitErr := cmd.Wait()
 	if result.Type == "" && err == nil {
 		err = errors.New("guest returned no completion proof")
+		if tail := strings.TrimSpace(string(stderr)); tail != "" {
+			err = fmt.Errorf("%w: %s", err, tail)
+		}
 	}
 	return result, errors.Join(err, waitErr)
+}
+
+// guestStderr keeps the last guestStderrBytes written to it.
+type guestStderr []byte
+
+const guestStderrBytes = 1024
+
+func (g *guestStderr) Write(p []byte) (int, error) {
+	*g = append(*g, p...)
+	if over := len(*g) - guestStderrBytes; over > 0 {
+		*g = (*g)[over:]
+	}
+	return len(p), nil
 }
 func (t *TartRuntime) Exec(ctx context.Context, r *Record, a protocol.ExecArgs, out func(protocol.Stream)) (protocol.ExecResult, error) {
 	timeout := a.TimeoutMs

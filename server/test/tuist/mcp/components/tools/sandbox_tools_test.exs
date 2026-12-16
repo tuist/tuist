@@ -13,18 +13,24 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.CancelSandboxCommand
   alias Tuist.MCP.Components.Tools.CreateSandbox
   alias Tuist.MCP.Components.Tools.CreateSandboxDevice
+  alias Tuist.MCP.Components.Tools.CreateSandboxSnapshot
+  alias Tuist.MCP.Components.Tools.CreateSimulator
   alias Tuist.MCP.Components.Tools.DeleteSandbox
   alias Tuist.MCP.Components.Tools.DeleteSandboxDevice
+  alias Tuist.MCP.Components.Tools.DeleteSandboxSnapshot
   alias Tuist.MCP.Components.Tools.GetPrebuild
   alias Tuist.MCP.Components.Tools.GetSandbox
   alias Tuist.MCP.Components.Tools.GetSandboxAnalytics
   alias Tuist.MCP.Components.Tools.GetSandboxDeviceUI
   alias Tuist.MCP.Components.Tools.GetSandboxScreenshot
   alias Tuist.MCP.Components.Tools.GetSandboxSettings
+  alias Tuist.MCP.Components.Tools.GetSandboxSnapshot
+  alias Tuist.MCP.Components.Tools.GetSandboxUsage
   alias Tuist.MCP.Components.Tools.LaunchSandboxApp
   alias Tuist.MCP.Components.Tools.ListPrebuilds
   alias Tuist.MCP.Components.Tools.ListSandboxDevices
   alias Tuist.MCP.Components.Tools.ListSandboxes
+  alias Tuist.MCP.Components.Tools.ListSandboxSnapshots
   alias Tuist.MCP.Components.Tools.OpenSandboxURL
   alias Tuist.MCP.Components.Tools.ReadSandboxCommand
   alias Tuist.MCP.Components.Tools.RunSandboxCommand
@@ -66,6 +72,9 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     assert %{"structuredContent" => %{"bucket" => "day", "concurrency" => %{"limits" => %{"vcpus" => 32}}}} =
              GetSandboxAnalytics.call(conn, %{"account_handle" => account.name})
+
+    assert %{"structuredContent" => %{"currency" => "USD", "macos" => %{"cents_per_minute" => 5}}} =
+             GetSandboxUsage.call(conn, %{"account_handle" => account.name})
   end
 
   test "members read the sandbox settings; only admins change them", %{account: account, conn: conn} do
@@ -102,7 +111,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed", stderr: "setup error", logs_available: true)
 
     stub(Tuist.Authorization, :authorize, fn action, :subject, %{id: id}
-                                             when id == account.id and action in [:sandboxes_write, :account_update] ->
+                                             when id == account.id and
+                                                    action in [:sandboxes_write, :account_sandbox_settings_update] ->
       :ok
     end)
 
@@ -120,6 +130,44 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     end)
 
     assert %{"isError" => true} = ListPrebuilds.call(conn, %{"account_handle" => account.name})
+  end
+
+  test "create_simulator logs who created it", %{account: account} do
+    user = AccountsFixtures.user_fixture()
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+
+    devices = %{
+      "devices" => %{
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [
+          %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}
+        ]
+      }
+    }
+
+    stub(Tuist.Authorization, :authorize, fn :sandboxes_write, ^user, %{id: id} when id == account.id -> :ok end)
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+    end)
+
+    Logger.put_module_level(Sandboxes, :info)
+
+    {result, log} =
+      with_log([level: :info], fn ->
+        CreateSimulator.call(%Plug.Conn{assigns: %{current_user: user}}, %{
+          "account_handle" => account.name,
+          "device" => "iPhone 18 Pro"
+        })
+      end)
+
+    assert %{"structuredContent" => %{"id" => id, "sandbox_id" => sandbox_id}} = result
+
+    assert log =~
+             "sandboxes: simulator #{id} (iPhone 18 Pro) created on #{sandbox_id} of account #{account.id} by user #{user.id}"
   end
 
   describe "an account member who isn't an administrator" do
@@ -176,6 +224,43 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
       assert %{"structuredContent" => %{"bucket" => "day"}} =
                GetSandboxAnalytics.call(conn, %{"account_handle" => account.name})
+    end
+
+    test "snapshots a sandbox and creates sandboxes from the snapshot", %{account: account, conn: conn} do
+      stub(Tuist.Environment, :sandbox_archive_after_hours, fn -> 24 end)
+
+      stub(Nodes, :connected_nodes, fn -> [%{name: "node-a", disk: %{}, templates: [%{name: "default", ready: true}]}] end)
+
+      stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
+      source = sandbox_fixture(account: account, state: :paused, paused_at: DateTime.utc_now(), node_name: "node-a")
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+      expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == source.id -> {:ok, %{}} end)
+      handle = %{"account_handle" => account.name}
+
+      assert %{"structuredContent" => %{"id" => snapshot_id, "status" => "saving", "sandbox_id" => source_id}} =
+               CreateSandboxSnapshot.call(conn, Map.merge(handle, %{"sandbox_id" => source.id, "name" => "seeded"}))
+
+      assert source_id == source.id
+
+      assert %{"structuredContent" => %{"snapshots" => [%{"id" => ^snapshot_id, "name" => "seeded"}]}} =
+               ListSandboxSnapshots.call(conn, handle)
+
+      assert %{"structuredContent" => %{"id" => ^snapshot_id}} =
+               GetSandboxSnapshot.call(conn, Map.put(handle, "snapshot_id", snapshot_id))
+
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{from_disk_snapshot: ^snapshot_id}, _opts ->
+        {:ok, %{"template_tag" => "sha-abc"}}
+      end)
+
+      assert %{"structuredContent" => %{"state" => "running"}} =
+               CreateSandbox.call(conn, Map.put(handle, "snapshot_id", snapshot_id))
+
+      expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: ^snapshot_id}, _opts -> {:ok, %{}} end)
+
+      assert %{"structuredContent" => %{"id" => ^snapshot_id, "deleted" => true}} =
+               DeleteSandboxSnapshot.call(conn, Map.put(handle, "snapshot_id", snapshot_id))
     end
 
     test "a viewer can't use sandboxes", %{account: account, viewer_conn: conn} do
@@ -451,7 +536,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "the log names the kind of input, never its text", %{conn: conn, args: args} do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "UDID", stderr: ""}} end)
 
       log =
@@ -521,7 +605,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "only admins reach the devices of a sandbox that serves an integration", %{conn: conn, account: account} do
       stub(Tuist.Authorization, :authorize, fn
-        :account_update, _subject, _account -> {:error, :forbidden}
+        :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}
         _action, _subject, _account -> :ok
       end)
 
@@ -540,7 +624,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       sandbox_id: id
     } do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "dev.tuist.App", stderr: ""}} end)
       app_path = "/Users/runner/secret-checkout/App.app"
       url = "myapp://callback?token=url-secret-1"
@@ -564,7 +647,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "the log names the OAuth client and issuer of the token, never the token", %{account: account, args: args} do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       issuer = AccountsFixtures.user_fixture()
       client_id = Ecto.UUID.generate()
       {:ok, bearer, _claims} = Tuist.Guardian.encode_and_sign(issuer, %{"client_id" => client_id})
@@ -913,7 +995,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "only admins run commands in a sandbox that serves an integration", %{conn: conn, account: account} do
       stub(Tuist.Authorization, :authorize, fn
-        :account_update, _subject, _account -> {:error, :forbidden}
+        :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}
         _action, _subject, _account -> :ok
       end)
 

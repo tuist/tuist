@@ -43,8 +43,10 @@ secrets, and CNPG database, independent of the customer server.
   `JIT.TailscaleClient`, not email allowlists.
 - `/elevate-github <login> [duration] <intent>` uses the same human approval flow,
   but changes live organization membership. Elevate only active `member`s, never
-  existing admins or non-members. `RevertWorker` must demote back to `member`,
-  retry failures, and surface `revert_failed` on Slack; that job enforces expiry.
+  existing admins or non-members. `RevertWorker` must demote back to `member`
+  the account with the GitHub user id recorded at promotion (logins can be
+  renamed while it is an owner), retry failures or an answer about another
+  account, and surface `revert_failed` on Slack; that job enforces expiry.
   The GitHub App needs organization Members read/write permission.
 - Project-access read grants are self-serve with a reason; admin grants require
   Slack approval. The customer server verifies signed Ed25519 grants offline.

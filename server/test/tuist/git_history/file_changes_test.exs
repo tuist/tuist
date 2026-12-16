@@ -1270,6 +1270,188 @@ defmodule Tuist.GitHistory.FileChangesTest do
     end
   end
 
+  describe "compact/1" do
+    # main: a..f; feature forks at d: g1, g2. A.swift changes on every
+    # commit, B.swift never, C.swift goes at d and D.swift comes at e.
+    defp compaction_seed(repository) do
+      commits(repository, [
+        {"a", []},
+        {"b", ["a"]},
+        {"c", ["b"]},
+        {"d", ["c"]},
+        {"e", ["d"]},
+        {"f", ["e"]},
+        {"g1", ["d"]},
+        {"g2", ["g1"]}
+      ])
+
+      head(repository, "main", "f")
+      head(repository, "feature", "g2")
+
+      for {sha, index} <- Enum.with_index(~w(a b c d e f g1 g2)) do
+        files = %{"A.swift" => "a-#{sha}", "B.swift" => "b"}
+        files = if index < 3, do: Map.put(files, "C.swift", "c"), else: files
+        files = if sha in ~w(e f), do: Map.put(files, "D.swift", "d"), else: files
+        list(repository, sha, files)
+      end
+    end
+
+    # The graph's window passed `shas`: they go, as `GitHistory.prune/2` drops them.
+    defp drop_commits(repository, shas) do
+      Repo.delete_all(from(c in Commit, where: c.repository_id == ^repository and c.sha in ^shas))
+    end
+
+    defp reads(repository) do
+      read = ~w(d e f g1 g2)
+
+      %{
+        files: Map.new(read, &{&1, files_of(repository, &1)}),
+        blobs: Map.new(read, &{&1, GitHistory.blobs_at(repository, &1, ["A.swift", "C.swift", "D.swift"])}),
+        changed: [
+          GitHistory.changed_files(repository, "d", "f"),
+          GitHistory.changed_files(repository, "g2", "f"),
+          GitHistory.changed_files(repository, "e", "g1")
+        ]
+      }
+    end
+
+    defp files_of(repository, sha), do: repository |> GitHistory.commit_files(sha) |> Map.new(&{&1.path, &1.git_blob_id})
+
+    defp main_rows(repository, path) do
+      main = ref_id(repository, "main")
+      for row <- rows(repository), row.ref_id == main, row.path == path, do: row.position
+    end
+
+    test "keeps each path's newest row below the floor and every read above it", %{repository: repository} do
+      compaction_seed(repository)
+      drop_commits(repository, ~w(a b c))
+      {_main, d_position} = place(repository, "d")
+      before = reads(repository)
+
+      assert FileChanges.compact(repository) == 2
+
+      assert GitHistory.ref(repository, "main").file_changes_floor == d_position
+      assert reads(repository) == before
+      assert files_of(repository, "f") == %{"A.swift" => "a-f", "B.swift" => "b", "D.swift" => "d"}
+      # A.swift's rows at a and b are gone; c's is the one d reads below it.
+      assert main_rows(repository, "A.swift") == Enum.to_list((d_position - 1)..elem(place(repository, "f"), 1))
+      assert main_rows(repository, "C.swift") == [1, d_position]
+      assert FileChanges.compact(repository) == 0
+    end
+
+    test "goes on from the previous floor as the window moves", %{repository: repository} do
+      compaction_seed(repository)
+      {_main, d_position} = place(repository, "d")
+      drop_commits(repository, ~w(a b c))
+      assert FileChanges.compact(repository) == 2
+
+      # The feature branch was merged and deleted: nothing forks at d.
+      drop_commits(repository, ~w(d g1 g2))
+      Repo.delete_all(from(r in Ref, where: r.repository_id == ^repository and r.name == "feature"))
+      before = Map.new(~w(e f), &{&1, files_of(repository, &1)})
+
+      # A.swift's row at c, C.swift's at a, which its deletion at d supersedes,
+      # and then that deletion's empty row: nothing lies below it on main.
+      assert FileChanges.compact(repository) == 3
+      assert Map.new(~w(e f), &{&1, files_of(repository, &1)}) == before
+      assert main_rows(repository, "A.swift") == Enum.to_list(d_position..elem(place(repository, "f"), 1))
+      assert main_rows(repository, "C.swift") == []
+      assert repository |> GitHistory.changed_files("e", "f") |> Enum.map(& &1.path) == ["A.swift"]
+    end
+
+    test "a forking ref keeps the empty row that hides its parent's", %{repository: repository} do
+      commits(repository, [{"a", []}, {"b", ["a"]}, {"g1", ["a"]}, {"g2", ["g1"]}])
+      head(repository, "main", "b")
+      head(repository, "feature", "g2")
+      list(repository, "a", %{"X.swift" => "x", "Y.swift" => "y"})
+      list(repository, "b", %{"X.swift" => "x", "Y.swift" => "y2"})
+      list(repository, "g1", %{"Y.swift" => "y"})
+      list(repository, "g2", %{"Y.swift" => "y3"})
+      {feature, g2_position} = place(repository, "g2")
+      # Everything below g2 on feature is past the floor; g1 deleted X.swift.
+      Repo.update_all(from(r in Ref, where: r.id == ^feature), set: [file_changes_floor: g2_position])
+
+      FileChanges.compact(repository)
+
+      assert files_of(repository, "g2") == %{"Y.swift" => "y3"}
+    end
+
+    test "a forking ref's rows at or below its fork are not read", %{repository: repository} do
+      compaction_seed(repository)
+      main = ref_id(repository, "main")
+      feature = ref_id(repository, "feature")
+      before = Map.new(~w(g1 g2), &{&1, files_of(repository, &1)})
+
+      # Rows left on feature below its fork, as a former root keeps them once
+      # it forks: main's first commit's, C.swift included, which d deleted.
+      Repo.query!(
+        """
+        INSERT INTO git_file_changes (repository_id, ref_id, path_id, position, blob, mode)
+        SELECT repository_id, $2, path_id, position, blob, mode FROM git_file_changes
+        WHERE repository_id = $1 AND ref_id = $3 AND position = 1
+        """,
+        [repository, feature, main]
+      )
+
+      assert Map.new(~w(g1 g2), &{&1, files_of(repository, &1)}) == before
+      refute "C.swift" in Enum.map(GitHistory.changed_files(repository, "d", "g2"), & &1.path)
+    end
+
+    test "a ref forking at position 0 reads none of its parent's rows and leaves the floor", %{
+      repository: repository
+    } do
+      compaction_seed(repository)
+      commits(repository, [{"x1", []}, {"x2", ["x1"]}])
+      head(repository, "orphan", "x2")
+      list(repository, "x2", %{"X.swift" => "x"})
+      main = ref_id(repository, "main")
+      orphan = ref_id(repository, "orphan")
+      Repo.update_all(from(r in Ref, where: r.id == ^orphan), set: [parent_ref_id: main, fork_position: 0])
+      drop_commits(repository, ~w(a b c))
+      {_main, d_position} = place(repository, "d")
+      before = Map.put(reads(repository), :orphan, files_of(repository, "x2"))
+
+      assert FileChanges.compact(repository) == 2
+
+      assert GitHistory.ref(repository, "main").file_changes_floor == d_position
+      assert Map.put(reads(repository), :orphan, files_of(repository, "x2")) == before
+    end
+
+    test "a commit placed below the floor is not written", %{repository: repository} do
+      commits(repository, [{"a", []}, {"b", ["a"]}, {"c", ["b"]}])
+      head(repository, "main", "c")
+      list(repository, "a", %{"A.swift" => "a1"})
+      {main, c_position} = place(repository, "c")
+      Repo.update_all(from(r in Ref, where: r.id == ^main), set: [file_changes_floor: c_position + 1])
+
+      list(repository, "c", %{"A.swift" => "a3"})
+
+      assert GitHistory.commit_files(repository, "c") == []
+      assert FileChanges.current(repository, "c") == nil
+
+      assert FileChanges.write_from_diff(repository, "b", "a", [%{path: "A.swift", status: "M", blob: "a2"}], 100) ==
+               :pending
+    end
+
+    test "a held ref lock leaves the repository to the next run", %{repository: repository} do
+      compaction_seed(repository)
+      drop_commits(repository, ~w(a b c))
+
+      key = "git_refs:#{repository}"
+      now = DateTime.utc_now()
+
+      Repo.insert_all("leases", [
+        %{key: key, holder: Ecto.UUID.bingenerate(), expires_at: DateTime.add(now, 60), acquired_at: now}
+      ])
+
+      assert FileChanges.compact(repository) == 0
+      assert GitHistory.ref(repository, "main").file_changes_floor == 0
+
+      Repo.delete_all(from(l in "leases", where: l.key == ^key))
+      assert FileChanges.compact(repository) == 2
+    end
+  end
+
   describe "reading a commit's files" do
     @listings %{
       "a" => %{

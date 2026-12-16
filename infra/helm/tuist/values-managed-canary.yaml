@@ -88,7 +88,7 @@ server:
     # TLS distribution, one step per deploy: off -> accept -> on -> only.
     # Back the same way. See "Encrypting internal links" in README.md.
     tls:
-      mode: "off"
+      mode: "only"
   # TLS for the internal API's in-cluster callers, one step per deploy:
   # off -> serve -> use. Back the same way. See "Encrypting internal links"
   # in README.md.
@@ -96,6 +96,9 @@ server:
     mode: "use"
     # Callers use TLS. Revert without a deploy:
     # `mise run k8s:internal-tls-cap canary serve`.
+    # Linux runner Pods poll dispatch over TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap canary serve`.
+    runnerDispatch: true
 
   kuraCapacityAdmission:
     enabled: true
@@ -113,6 +116,13 @@ server:
       enabled: true
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
+      enabled: true
+    # Sign in with ChatGPT (Zero to Bazel): off until OpenAI issues Tuist a
+    # client ID approved for ChatGPT plan usage, stored as CHATGPT/client_id.
+    chatgpt:
+      enabled: false
+    # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
+    zeroToBazelGithubApp:
       enabled: true
     # Cloak key rotation off V1, step 2 of the Tuist.Vault moduledoc: new
     # writes use k2026-11 (SECRET_KEYS/encryption_keys); V1 stays to read
@@ -361,6 +371,12 @@ server:
     # under a non-empty value, not a real transition.
     - name: TUIST_KURA_PLACEMENT_AUTOMATIC_APPLIES_PER_DAY
       value: expand=all,correct=all,relocate=all,retire=25
+    # Every canary Kura pod reads its tenant-bound credential
+    # (kuraController.managedCredentials), so the Kura endpoints stop honouring
+    # the deployment-wide one, which acts for any account (TUIST-X10-01).
+    # Roll back by removing this entry.
+    - name: TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED
+      value: "false"
     # Hand cluster-networked fleets the in-cluster cache endpoint. macOS
     # resolves to its rack site's private gateway; this env serves no site
     # cache, so it falls back to the public cache. linux resolves through
@@ -480,6 +496,13 @@ capi:
     cidr: 172.30.242.0/24
 
 kuraController:
+  # Count managed peer dials to non-public addresses outside the pod's own
+  # deployment (TUIST-X8-06, kura_peer_dial_refusals_total) before any
+  # environment enforces them. Pods adopt it on their next Kura image change.
+  peerDialPolicy: audit
+  # Tenant-bound Kura credentials (TUIST-X10-01), after staging.
+  managedCredentials:
+    enabled: true
   privateReplication:
     enabled: true
   stableDNS:
@@ -986,6 +1009,9 @@ buildersFleet:
 sandboxes:
   # Deploy the daemon; account access is controlled by the `sandboxes` flag.
   enabled: true
+  # Linux port forwards and exposed ports through sandboxd's port relay.
+  portRelay:
+    enabled: true
   image:
     tag: "sha-1949e6dfc6f9"
   templateImage:
@@ -1050,7 +1076,7 @@ sandboxes:
 # end to end on staging (2026-12-07). Same builder digest as staging.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:baf7b5069d86307f9cffc67152ac2ae78d894a7f42beb8ae6dd5aec56a18a61d
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:789e9018c7ce66d2cc512676a38ae1d52a8d0bda95a875cfbc5fc8b1ddb91729
 
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
@@ -1151,7 +1177,7 @@ redis:
   # only. Back the same way. See "Encrypting internal links" in README.md.
   embedded:
     tls:
-      mode: "off"
+      mode: "use"
 
 ampOrbProvider:
   enabled: true

@@ -9,6 +9,7 @@ defmodule Tuist.Billing.Workers.SubscriptionUnpaidNotificationWorker do
   alias Tuist.Accounts
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserNotifier
+  alias Tuist.Authorization.Access
   alias Tuist.Billing
 
   @impl Oban.Worker
@@ -16,7 +17,7 @@ defmodule Tuist.Billing.Workers.SubscriptionUnpaidNotificationWorker do
     # An invoice paid before this ran leaves the account on its plan again.
     with {:ok, account} <- Accounts.get_account_by_id(account_id),
          %User{} = user <- Accounts.get_user_by_id(user_id),
-         true <- Accounts.owns_account_or_is_admin_to_account_organization?(user, account),
+         true <- Access.manage_billing?(Access.for(user, account)),
          true <- Billing.payment_failed?(account) do
       case UserNotifier.deliver_subscription_unpaid_notification(user, account) do
         {:ok, _email} -> :ok

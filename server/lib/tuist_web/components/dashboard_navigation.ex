@@ -66,6 +66,12 @@ defmodule TuistWeb.DashboardNavigation do
           item(dgettext("dashboard", "Traces"), root <> "/pulse/traces", "list_tree"),
           item(dgettext("dashboard", "Errors"), root <> "/pulse/errors", "alert_circle")
         ]),
+        item(
+          dgettext("dashboard", "Images"),
+          root <> "/images",
+          "package",
+          admin? and FeatureFlags.account_images_enabled?(account)
+        ),
         item(dgettext("dashboard", "Webhooks"), root <> "/webhooks", "webhook", admin?),
         item(dgettext("dashboard", "Cache"), root <> "/cache", "database", admin?),
         item(dgettext("dashboard", "Billing"), root <> "/billing", "credit_card", admin?),

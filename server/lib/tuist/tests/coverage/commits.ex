@@ -33,6 +33,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Fold
+  alias Tuist.Tests.Analytics, as: TestsAnalytics
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Deltas
   alias Tuist.Tests.Coverage.ExcludedPaths
@@ -42,6 +43,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageCommit
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.Test
   alias Tuist.VCS
 
@@ -79,6 +81,71 @@ defmodule Tuist.Tests.Coverage.Commits do
   @doc "Why the commit's figure is a lower bound (`Tuist.Tests.Coverage.GapReasons`), none when it is whole."
   def gap_reasons(row), do: GapReasons.decode(Map.get(row, :gap_reasons) || 0)
 
+  @doc """
+  Why the commit's figure is a lower bound, grouped by what a reader can do
+  about it (`GapReasons.groups/1`). A figure that is a lower bound with no
+  reason stored is one whose schemes' runs all left tests out without
+  naming them (`partial_schemes`), its own group. Empty for a whole figure.
+  """
+  def gap_groups(row) do
+    case {incomplete?(row), gap_reasons(row)} do
+      {false, _reasons} -> []
+      {true, []} -> [{:partial_schemes, []}]
+      {true, reasons} -> GapReasons.groups(reasons)
+    end
+  end
+
+  # Gaps the fold settles before it counts which tests were skipped, so the
+  # skipped tests behind them are in no count: a target's tests it never
+  # listed, or the tests a caller left out.
+  @uncounted_reasons [:caller_selected_tests, :target_without_history, :test_list_changed]
+  # The fold stops before resolving any skipped test when one of these holds
+  # for the whole commit, so they leave the skipped count at zero.
+  @uncounted_when_none_counted [:tracked_file_changed, :no_ancestor]
+
+  @doc """
+  The commit's tests split by how its figure accounts for them: `measured`,
+  the distinct tests its runs executed (`Tuist.Tests.Analytics.test_case_counts/2`
+  over the runs the figure counts); `carried`, the skipped tests whose coverage
+  was carried forward; and `not_determined`, the skipped tests whose coverage
+  couldn't be. What any run of the commit executed is dropped from the skipped
+  tests before they are counted (`Reported`), so the three never overlap.
+
+  `uncounted` says the figure also leaves out skipped tests no count holds
+  (`@uncounted_reasons`, a lower bound with no reason stored, or a commit
+  whose fold stopped before counting), so the three don't add up to the suite.
+  """
+  def test_breakdown(project_id, row) do
+    measured =
+      case Map.get(row, :test_run_ids) || [] do
+        [] ->
+          0
+
+        # Coverage folds only runs of reporting version 0 (`Coverage.publish/4`),
+        # whose test cases the per-run view holds.
+        run_ids ->
+          counts = TestsAnalytics.test_case_counts(project_id, Enum.map(run_ids, &%{id: &1}))
+          counts.passed + counts.failed
+      end
+
+    skipped = Map.get(row, :skipped_tests_count) || 0
+    carried = Map.get(row, :carried_tests_count) || 0
+
+    %{
+      measured: measured,
+      carried: carried,
+      not_determined: max(skipped - carried, 0),
+      uncounted: incomplete?(row) and uncounted?(gap_reasons(row), skipped)
+    }
+  end
+
+  defp uncounted?([], _skipped), do: true
+
+  defp uncounted?(reasons, skipped),
+    do:
+      Enum.any?(@uncounted_reasons, &(&1 in reasons)) or
+        (skipped == 0 and Enum.any?(@uncounted_when_none_counted, &(&1 in reasons)))
+
   @doc "Narrows a query over `CoverageCommit` to the commits whose figure is complete (`incomplete?/1`)."
   def complete_figures(query), do: where(query, [c], c.reported_kind != "partial")
 
@@ -102,6 +169,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   def enqueue_recompute(project_id, sha), do: CommitWorker.enqueue(project_id, sha)
 
   @publish_attempts 3
+  @run_ids_per_query 2_500
   @pending_completions "coverage_commit_completions"
   @signal_wait_ms 15_000
 
@@ -426,8 +494,7 @@ defmodule Tuist.Tests.Coverage.Commits do
           base_branch: fragment("argMax(?, ?)", t.base_branch, t.inserted_at),
           ran_at: min(t.ran_at)
         }
-      ),
-      settings: [select_sequential_consistency: 1]
+      )
     )
   end
 
@@ -908,30 +975,30 @@ defmodule Tuist.Tests.Coverage.Commits do
   def runs(_project_id, []), do: []
 
   def runs(project_id, shas) when is_list(shas) do
-    # The ancestor window is thousands of commits wide, and ClickHouse binds one
-    # HTTP form field per parameter, so the shas are read in chunks and the
-    # ordering is restored here rather than by the query.
-    shas
-    |> Coverage.id_chunks()
-    |> Enum.flat_map(&runs_chunk(project_id, &1))
+    # The commits' runs are found through the coverage ledger
+    # (`coverage_reports`, PostgreSQL), which every run is in once all its
+    # coverage rows are on every replica, in one read however wide the
+    # ancestor window, and read from `test_runs` by id. ClickHouse takes each
+    # chunk of ids as one `Array(UUID)` parameter
+    # (`Tuist.ClickHouse.ArrayInParams`, about 3,000 UUIDs under its size
+    # cap), and the ordering is restored here rather than by the query.
+    totals = project_id |> Coverage.gathered_reports(shas: shas) |> Map.new(&{&1.test_run_id, &1})
+
+    totals
+    |> Map.keys()
+    |> Enum.chunk_every(@run_ids_per_query)
+    |> Enum.flat_map(&runs_by_id(project_id, &1, totals))
     |> Enum.sort_by(& &1.ran_at, NaiveDateTime)
   end
 
-  # The commits' runs are found through their coverage totals, which carry
-  # the SHA under an index, and joined to the runs by id: grouping every run
-  # of the project first made each commit read cost the project's history.
-  defp runs_chunk(project_id, shas) do
-    totals = Coverage.run_totals_query(project_id, shas: shas)
-
+  defp runs_by_id(project_id, ids, totals) do
     runs =
       from(t in Test.query(),
-        where:
-          t.project_id == ^project_id and t.git_commit_sha in ^shas and
-            t.id in subquery(from(c in subquery(totals), select: c.test_run_id)),
+        where: t.project_id == ^project_id and t.id in ^ids,
         group_by: t.id,
         having: fragment("argMax(?, ?)", t.submission_auth, t.inserted_at) != "network_trusted",
         select: %{
-          id: t.id,
+          id: fragment("toString(?)", t.id),
           scheme: fragment("argMax(?, ?)", t.scheme, t.inserted_at),
           build_system: fragment("any(?)", t.build_system),
           git_commit_sha: fragment("any(?)", t.git_commit_sha),
@@ -949,39 +1016,27 @@ defmodule Tuist.Tests.Coverage.Commits do
         }
       )
 
-    ClickHouseRepo.all(
-      from(c in subquery(totals),
-        join: t in subquery(runs),
-        on: t.id == c.test_run_id,
-        select: %{
-          test_run_id: c.test_run_id,
-          git_dirty: t.git_dirty,
-          # The run's, not the published totals': a client that processed the bundle itself
-          # publishes its coverage with the run's creation, before the processor has read the
-          # scheme off the bundle, and the recompute that follows the processing reads it here.
-          # The run's rows are read by their latest version for the same reason: the row the
-          # creation wrote carries no scheme, and `any` could pick it.
-          scheme: t.scheme,
-          build_system: c.build_system,
-          partial: c.partial,
-          git_commit_sha: t.git_commit_sha,
-          git_repository_id: t.git_repository_id,
-          git_branch: t.git_branch,
-          is_pull_request: t.is_pull_request,
-          pull_request_number: t.pull_request_number,
-          base_branch: t.base_branch,
-          coverage_evidence_status: t.coverage_evidence_status,
-          only_test_identifiers: t.only_test_identifiers,
-          skip_test_identifiers: t.skip_test_identifiers,
-          test_impact_run_id: t.test_impact_run_id,
-          ran_at: t.ran_at,
-          covered_lines: c.covered_lines,
-          executable_lines: c.executable_lines
-        },
-        order_by: [asc: t.ran_at]
-      ),
-      settings: [select_sequential_consistency: 1]
-    )
+    # The run's scheme, not the published totals': a client that processed the
+    # bundle itself publishes its coverage with the run's creation, before the
+    # processor has read the scheme off the bundle, and the recompute that
+    # follows the processing reads it here. The run's rows are read by their
+    # latest version for the same reason: the row the creation wrote carries
+    # no scheme, and `any` could pick it.
+    runs
+    |> ClickHouseRepo.all()
+    |> Enum.map(fn run ->
+      total = Map.fetch!(totals, run.id)
+
+      run
+      |> Map.drop([:id, :build_system])
+      |> Map.merge(%{
+        test_run_id: run.id,
+        build_system: total.build_system,
+        partial: total.partial,
+        covered_lines: total.covered_lines,
+        executable_lines: total.executable_lines
+      })
+    end)
   end
 
   @newest_run_first [desc: :ran_at, desc: :id]
@@ -1000,10 +1055,12 @@ defmodule Tuist.Tests.Coverage.Commits do
 
   `search` keeps the schemes containing it, ignoring case; `scheme` as
   `{:== | :!=, name}` and `kind` as `{:== | :!=, :full | :partial}` narrow
-  them further, an unmeasured run being partial. Pages
-  are read from a cursor (`after`, `before`) of `page_size` runs (20 by
-  default) along the order `test_runs` is stored in, so a page costs the same
-  however long the period.
+  them further, an unmeasured run being partial. Pages are read from a
+  cursor (`after`, `before`) of `page_size` runs (20 by default): the runs
+  that gathered coverage from the `coverage_reports` ledger along its
+  indexes on a branch's and a pull request's runs by when they ran, and
+  the unmeasured ones from `test_runs` along the order it is stored in, so
+  a page costs the same however long the period.
   """
   def run_cursor_page(project_id, scope, opts \\ []) do
     size = Keyword.get(opts, :page_size, 20)
@@ -1040,15 +1097,22 @@ defmodule Tuist.Tests.Coverage.Commits do
   defp newer_runs?({:older, _}, _more?, above?), do: above?.()
   defp newer_runs?(nil, _more?, _above?), do: false
 
+  @skipped_batch 100
+  @skipped_batch_max 3_200
+
+  # A page is the newest `limit` runs of two disjoint sets merged: the runs
+  # that gathered coverage, from the ledger (`gathered_page/6`), and the runs
+  # set up to collect it that gathered none, from `test_runs`
+  # (`skipped_page/7`), which are never full.
   defp read_run_page(project_id, scope, opts, keyset, order, limit) do
-    ClickHouseRepo.all(
-      from(r in subquery(run_page_query(project_id, scope, opts)),
-        where: ^keyset,
-        order_by: ^order,
-        limit: ^limit
-      ),
-      settings: [select_sequential_consistency: 1]
-    )
+    gathered = gathered_page(project_id, scope, opts, keyset, order, limit)
+
+    skipped =
+      if full_only?(Keyword.get(opts, :kind)),
+        do: [],
+        else: skipped_page(project_id, scope, opts, {keyset, order, limit}, gathered, @skipped_batch)
+
+    merge_runs(gathered ++ skipped, order, limit)
   end
 
   @doc """
@@ -1057,32 +1121,132 @@ defmodule Tuist.Tests.Coverage.Commits do
   what its Scheme filter offers, the schemes of runs skipped whole included.
   """
   def run_schemes(project_id, scope, opts \\ []) do
-    query = run_page_query(project_id, scope, Keyword.drop(opts, [:search, :scheme, :kind]))
+    opts = Keyword.drop(opts, [:search, :scheme, :kind])
+    gathered = from(r in subquery(gathered_runs_query(project_id, scope, opts)), distinct: true, select: r.scheme)
+    collecting = from(r in subquery(collecting_runs_query(project_id, scope, opts)), distinct: true, select: r.scheme)
 
-    ClickHouseRepo.all(
-      from(r in subquery(query), where: r.scheme != "", distinct: true, select: r.scheme, order_by: r.scheme),
-      settings: [select_sequential_consistency: 1]
-    )
+    (Repo.all(gathered) ++ ClickHouseRepo.all(collecting))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.sort()
   end
+
+  defp merge_runs(rows, order, limit), do: rows |> Enum.sort_by(&run_key/1, run_sorter(order)) |> Enum.take(limit)
+
+  defp run_sorter(@newest_run_first), do: &(compare_run_keys(&1, &2) != :lt)
+  defp run_sorter(_oldest_first), do: &(compare_run_keys(&1, &2) != :gt)
+
+  defp compare_run_keys({at, id}, {other_at, other_id}) do
+    case NaiveDateTime.compare(at, other_at) do
+      :eq when id == other_id -> :eq
+      :eq when id < other_id -> :lt
+      :eq -> :gt
+      order -> order
+    end
+  end
+
+  # The runs that gathered coverage (a product line measured, or a file
+  # listed: what `Coverage.gathered_reports/2` keeps), narrowed by the run's
+  # own fields the ledger keeps, its indexes serving the order.
+  defp gathered_page(project_id, scope, opts, keyset, order, limit) do
+    query = gathered_runs_query(project_id, scope, opts)
+
+    from(r in subquery(query), where: ^keyset, order_by: ^order, limit: ^limit)
+    |> Repo.all()
+    |> Enum.map(&%{&1 | ran_at: DateTime.to_naive(&1.ran_at)})
+  end
+
+  defp gathered_runs_query(project_id, scope, opts) do
+    from(r in CoverageReport,
+      where: r.project_id == ^project_id and (r.executable_lines > 0 or r.files > 0) and not is_nil(r.ran_at),
+      select: %{
+        id: r.test_run_id,
+        ran_at: r.ran_at,
+        git_dirty: coalesce(r.git_dirty, false),
+        scheme: r.scheme,
+        build_system: r.build_system,
+        git_commit_sha: r.git_commit_sha
+      }
+    )
+    |> gathered_kind(Keyword.get(opts, :kind))
+    |> run_scope(scope)
+    |> run_period(opts)
+    |> gathered_scheme(Keyword.get(opts, :search, ""), Keyword.get(opts, :scheme))
+  end
+
+  # Full when its totals say so; partial otherwise, as is every run that
+  # gathered nothing.
+  defp full_only?(nil), do: false
+  defp full_only?({operator, kind}), do: operator == :== == (kind == :full)
+
+  defp gathered_kind(query, nil), do: query
+
+  defp gathered_kind(query, kind) do
+    if full_only?(kind), do: where(query, [r], not r.partial), else: where(query, [r], r.partial)
+  end
+
+  defp gathered_scheme(query, search, scheme) do
+    query =
+      if search == "",
+        do: query,
+        else: where(query, [r], fragment("strpos(lower(?), lower(?)) > 0", r.scheme, ^search))
+
+    case scheme do
+      {:==, name} -> where(query, [r], r.scheme == ^name)
+      {:!=, name} -> where(query, [r], r.scheme != ^name)
+      nil -> query
+    end
+  end
+
+  # The runs in `test_runs` that said they collected coverage
+  # (`collecting_run_condition/0`), less those the ledger holds as gathered,
+  # which `gathered_page/6` lists. Those are most of them, so the runs are
+  # read a batch at a time, from where the last batch ended, until no unread
+  # run could still make the page. A run selective testing skipped whole has
+  # no ledger row at all.
+  defp skipped_page(project_id, scope, opts, {keyset, order, limit}, gathered, batch_size, skipped \\ []) do
+    query = collecting_runs_query(project_id, scope, opts)
+    batch = ClickHouseRepo.all(from(r in subquery(query), where: ^keyset, order_by: ^order, limit: ^batch_size))
+    held = project_id |> Coverage.gathered_reports(ids: Enum.map(batch, & &1.id)) |> MapSet.new(& &1.test_run_id)
+    skipped = skipped ++ Enum.reject(batch, &MapSet.member?(held, &1.id))
+    page = merge_runs(gathered ++ skipped, order, limit)
+
+    cond do
+      length(batch) < batch_size ->
+        skipped
+
+      length(page) == limit and ranks_by?(run_key(List.last(page)), run_key(List.last(batch)), order) ->
+        skipped
+
+      true ->
+        next = dynamic(^keyset and ^beyond(run_key(List.last(batch)), order))
+        next_size = min(batch_size * 2, @skipped_batch_max)
+        skipped_page(project_id, scope, opts, {next, order, limit}, gathered, next_size, skipped)
+    end
+  end
+
+  # Whether `key` comes no later than `last` in the page's order: every run
+  # after `last` then comes after it too.
+  defp ranks_by?(key, last, @newest_run_first), do: compare_run_keys(key, last) != :lt
+  defp ranks_by?(key, last, _oldest_first), do: compare_run_keys(key, last) != :gt
+
+  defp beyond(key, @newest_run_first), do: older_run(key)
+  defp beyond(key, _oldest_first), do: newer_run(key)
 
   # One row per run, however many times it was written; the period and the
   # subject narrow the rows before they are grouped, along the table's order.
-  # A run is listed when it gathered coverage or, measured or not, when it
-  # belongs to its commit's coverage (`clean_run_condition/0`) and said it
-  # collected coverage: a run selective testing skipped whole has no coverage
-  # row at all, and only its `coverage_enabled` tells it from a run with
-  # coverage off. That condition reads the grouped run, so it is selected
-  # and filtered on above the grouping, where the set the run is in can be
-  # read too.
-  defp run_page_query(project_id, scope, opts) do
-    gathered = gathered_run_ids(project_id, scope, opts)
-
+  # Whether it said it collected coverage reads the grouped run, so it is
+  # selected and filtered on above the grouping. The id is read as text:
+  # ClickHouse orders UUIDs by their second half first, and runs that ran at
+  # the same instant (a sharded run's shards) must order, and compare with a
+  # cursor, as the ledger and `merge_runs/3` order them.
+  defp collecting_runs_query(project_id, scope, opts) do
     runs =
       from(t in Test.query(),
         where: t.project_id == ^project_id,
         group_by: t.id,
         select: %{
-          id: t.id,
+          id: fragment("toString(?)", t.id),
           ran_at: min(t.ran_at),
           git_dirty: fragment("argMax(?, ?)", t.git_dirty, t.inserted_at),
           scheme: fragment("argMax(?, ?)", t.scheme, t.inserted_at),
@@ -1091,25 +1255,11 @@ defmodule Tuist.Tests.Coverage.Commits do
         }
       )
       |> select_merge(^%{collecting: collecting_run_condition()})
-      |> run_kind(gathered, Keyword.get(opts, :kind))
       |> run_scope(scope)
       |> run_period(opts)
       |> run_scheme(Keyword.get(opts, :search, ""), Keyword.get(opts, :scheme))
 
-    from(r in subquery(runs), where: r.collecting or r.id in subquery(gathered))
-  end
-
-  # The runs that gathered coverage (`Coverage.gathered_runs_query/1`, the
-  # rule `runs/2` reads them by), published no earlier than the period
-  # starts, since a run's coverage lands after it.
-  defp gathered_run_ids(project_id, scope, opts) do
-    query = project_id |> Coverage.gathered_runs_query() |> select([c], c.test_run_id)
-
-    case {scope, Keyword.get(opts, :since)} do
-      {{:commit, sha}, _since} -> where(query, [c], c.git_commit_sha == ^sha)
-      {_scope, nil} -> query
-      {_scope, since} -> where(query, [c], c.inserted_at >= ^since)
-    end
+    from(r in subquery(runs), where: r.collecting)
   end
 
   defp collecting_run_condition do
@@ -1119,21 +1269,12 @@ defmodule Tuist.Tests.Coverage.Commits do
     )
   end
 
-  # A listed run is full when its totals say so and partial otherwise, an
-  # unmeasured run included, so both kinds read the one set of full runs.
-  defp run_kind(query, _gathered, nil), do: query
-
-  defp run_kind(query, gathered, {operator, kind}) do
-    full = having(gathered, [c], fragment("argMax(?, ?)", c.partial, c.version) == false)
-
-    if operator == :== == (kind == :full),
-      do: where(query, [t], t.id in subquery(full)),
-      else: where(query, [t], t.id not in subquery(full))
-  end
-
   defp run_scope(query, {:commit, sha}), do: where(query, [t], t.git_commit_sha == ^sha)
   defp run_scope(query, {:branch, branch}), do: where(query, [t], t.git_branch == ^branch)
-  defp run_scope(query, {:pull_request, number}), do: where(query, [t], t.pull_request_number == ^number)
+  # `> 0` lets PostgreSQL use the ledger's partial index on a prepared,
+  # generic plan, where it can't tell the number is positive.
+  defp run_scope(query, {:pull_request, number}),
+    do: where(query, [t], t.pull_request_number == ^number and t.pull_request_number > 0)
 
   defp run_period(query, opts) do
     query = if since = Keyword.get(opts, :since), do: where(query, [t], t.ran_at >= ^since), else: query
@@ -1189,9 +1330,7 @@ defmodule Tuist.Tests.Coverage.Commits do
 
     totals =
       project_id
-      |> Coverage.run_totals_query()
-      |> where([c], c.test_run_id in ^ids)
-      |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+      |> Coverage.gathered_reports(ids: ids)
       |> Map.new(&{&1.test_run_id, &1})
 
     Enum.map(rows, fn row ->
@@ -1218,8 +1357,7 @@ defmodule Tuist.Tests.Coverage.Commits do
           executable_lines: fragment("toUInt64(sum(?))", f.executable_lines),
           measured_files_count: fragment("toUInt32(count(?))", f.path)
         }
-      ),
-      settings: [select_sequential_consistency: 1]
+      )
     ) || %{covered_lines: 0, executable_lines: 0, measured_files_count: 0}
   end
 
@@ -1278,18 +1416,15 @@ defmodule Tuist.Tests.Coverage.Commits do
 
   defp report_paths(project_id, run_ids) do
     ClickHouseRepo.all(
-      from(f in Coverage.report_files_for_runs(project_id, run_ids, lines: false), distinct: true, select: f.path),
-      settings: [select_sequential_consistency: 1]
+      from(f in Coverage.report_files_for_runs(project_id, run_ids, lines: false), distinct: true, select: f.path)
     )
   end
 
   @doc "The commit's files with the runs' reports merged, without line data, by path."
   def merged_files(project_id, sha, opts \\ []) do
-    settings = if Keyword.get(opts, :consistent, false), do: [settings: [select_sequential_consistency: 1]], else: []
-
     case run_ids(project_id, sha) do
       [] -> []
-      ids -> ClickHouseRepo.all(from(f in subquery(merged_query(project_id, ids, opts)), order_by: f.path), settings)
+      ids -> ClickHouseRepo.all(from(f in subquery(merged_query(project_id, ids, opts)), order_by: f.path))
     end
   end
 
@@ -1362,8 +1497,10 @@ defmodule Tuist.Tests.Coverage.Commits do
         []
 
       ids ->
+        merged = Coverage.merged_files_query_for_runs(project_id, ids, Coverage.excluded(project_id, opts))
+
         ClickHouseRepo.all(
-          from(f in subquery(Coverage.merged_files_query_for_runs(project_id, ids, Coverage.excluded(project_id, opts))),
+          from(f in subquery(merged),
             group_by: fragment("arrayJoin(?)", f.targets),
             select: %{
               name: fragment("arrayJoin(?)", f.targets),
@@ -1507,12 +1644,10 @@ defmodule Tuist.Tests.Coverage.Commits do
   @doc """
   The commit's files as its pages show them, by path: what its runs measured
   or, when coverage was carried into it (`carried?/1`), with that coverage
-  applied, as `list_files/5` reads them. `consistent: true` reads the runs'
-  rows as of every write so far (`select_sequential_consistency`).
+  applied, as `list_files/5` reads them.
   """
   def final_files(project_id, sha, opts \\ []),
-    do:
-      carried_files(project_id, sha, opts) || merged_files(project_id, sha, Keyword.take(opts, [:excluded, :consistent]))
+    do: carried_files(project_id, sha, opts) || merged_files(project_id, sha, Keyword.take(opts, [:excluded]))
 
   defp measured_changed_files(_project_id, [], _to_ids, _count, _excluded), do: []
   defp measured_changed_files(_project_id, _from_ids, [], _count, _excluded), do: []
@@ -1580,7 +1715,7 @@ defmodule Tuist.Tests.Coverage.Commits do
       # The settled reported coverage holds every file with its targets, so
       # the runs' rows are merged again only when it is not exact.
       Reported.files(project, sha, excluded: excluded) ||
-        merged_files(project_id, sha, excluded: excluded, consistent: Keyword.get(opts, :consistent, false))
+        merged_files(project_id, sha, excluded: excluded)
     else
       _ -> nil
     end

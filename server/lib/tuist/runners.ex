@@ -121,6 +121,7 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.GitLab
+  alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.LearnedWarmFloors
   alias Tuist.Runners.MacosSandboxWarmPools
@@ -170,6 +171,9 @@ defmodule Tuist.Runners do
   @max_claim_attempts_per_dispatch 16
   @mint_hold_ttl to_timeout(minute: 1)
   @dispatch_hold_ttl to_timeout(minute: 30)
+  # GitHub cancels a job that stays queued for a day, so no refused job
+  # outlives this.
+  @allowance_refusal_ttl to_timeout(day: 1)
 
   # Dispatch-time volume affinity. `pick_queued` fetches the K
   # oldest queued jobs; the server hands the polling runner the oldest one
@@ -752,6 +756,66 @@ defmodule Tuist.Runners do
     }
     |> Map.merge(macos_sandbox_warm_signals(fleet_name))
     |> Map.merge(image_pool_signals(fleet_name, queued))
+    |> linux_candidate_signals()
+  end
+
+  # A Linux runner image rollout's candidate (`<pool>-candidate`) must never
+  # take a host seat a customer job is waiting for: Linux hosts have none
+  # spare at weekday peak. It asks only for its pinned jobs (the line probe,
+  # which names the candidate's own label and which only it can run), and
+  # none while a customer job waits on the line, its own or routed here (the
+  # peak guard). The routed customer jobs are the line pool's demand: its
+  # runners claim them (`Catalog.claimable_fleet_names/1`), and it counts them
+  # (`dispatchable_queued_count/1`), so its scale-up, preemption and host
+  # reservations serve them. Counted here instead, as they were until
+  # 2026-12-14, they reached neither pool whenever the line had Pods still
+  # waiting for a host: two of Fitify's 8×32 jobs waited 132 and 180 s with
+  # both pools reporting nothing queued. Nothing keeps the candidate warm. The
+  # controller sets no Pod priority, so a Pod it already asked for can still
+  # take a seat before the guard turns.
+  defp linux_candidate_signals(%{fleet: fleet} = signals) do
+    with true <- String.ends_with?(fleet, "-candidate"),
+         :linux <- Catalog.fleet_platform(fleet) do
+      line_pool = String.replace_suffix(fleet, "-candidate", "")
+
+      demand =
+        if signals.queued == 0 or line_queued?(line_pool) or routed_queued?(fleet),
+          do: 0,
+          else: min(Jobs.queued_pinned_count(fleet), signals.queued)
+
+      Map.merge(signals, %{
+        queued: demand,
+        withheld: 0,
+        p95_concurrent_last_hour: 0,
+        learned_warm_floor: 0,
+        cold_jobs: 0,
+        hours_with_jobs: 0,
+        remote_execution_floor_slots: 0
+      })
+    else
+      _ -> signals
+    end
+  end
+
+  defp line_queued?(line_pool) do
+    line_pool |> Jobs.queued_count_by_fleet_and_account() |> Map.values() |> Enum.any?(&(&1 > 0))
+  end
+
+  defp routed_queued?(candidate_pool) do
+    candidate_pool |> Jobs.queued_routed_count_by_account() |> Map.values() |> Enum.any?(&(&1 > 0))
+  end
+
+  # The jobs routed to a Linux line pool's open candidate, by account: the
+  # line's runners take them, so they are the line's demand
+  # (`linux_candidate_signals/1`). Empty for every other pool.
+  defp routed_to_candidate(fleet_name) do
+    with false <- String.ends_with?(fleet_name, "-candidate"),
+         :linux <- Catalog.fleet_platform(fleet_name),
+         candidate when is_binary(candidate) <- Catalog.candidate_pool_name(fleet_name) do
+      Jobs.queued_routed_count_by_account(candidate)
+    else
+      _ -> %{}
+    end
   end
 
   # An image pool's runner Pods each run one job's image, so the controller
@@ -891,7 +955,13 @@ defmodule Tuist.Runners do
   # silently report zero demand and scale itself to nothing. Nothing was
   # capped in that case, so nothing is withheld.
   defp dispatchable_queued_count(fleet_name) do
-    queued_by_account = Jobs.queued_count_by_fleet_and_account(fleet_name)
+    queued_by_account =
+      Map.merge(
+        Jobs.queued_count_by_fleet_and_account(fleet_name),
+        routed_to_candidate(fleet_name),
+        fn _account_id, own, routed -> own + routed end
+      )
+
     raw = queued_by_account |> Map.values() |> Enum.sum()
 
     {dispatchable, withheld} =
@@ -984,18 +1054,8 @@ defmodule Tuist.Runners do
     with {:ok, sa} <- K8sClient.get_service_account(namespace, sa_name),
          {:ok, fleet_name} <- pool_label(sa) do
       case check_not_stale(namespace, sa_name, fleet_name) do
-        {:ok, node_name} ->
-          pod = %{node_name: node_name, guest: guest, site: Sites.claim_site(fleet_name, node_name), runner_image: :any}
-          {claim_and_serve(namespace, sa_name, fleet_name, pod), fleet_name}
-
-        {:ok, node_name, runner_image} ->
-          pod = %{
-            node_name: node_name,
-            guest: guest,
-            site: Sites.claim_site(fleet_name, node_name),
-            runner_image: runner_image
-          }
-
+        {:ok, %{node_name: node_name} = seen} ->
+          pod = Map.merge(seen, %{guest: guest, site: Sites.claim_site(fleet_name, node_name)})
           {claim_and_serve(namespace, sa_name, fleet_name, pod), fleet_name}
 
         {:error, reason} ->
@@ -1065,6 +1125,7 @@ defmodule Tuist.Runners do
           sa_name: sa_name,
           fleet_name: fleet_name,
           node_name: pod.node_name,
+          image: Map.get(pod, :image),
           guest: pod.guest,
           site: pod.site,
           candidate: candidate,
@@ -1101,6 +1162,10 @@ defmodule Tuist.Runners do
   # `Allowance.minutes_used/1` is cached for 30 seconds, which bounds the
   # overshoot to what the account starts in that time. An account that no
   # longer loads is left to the claim, which refuses it.
+  #
+  # A drained connection pool or an unreachable ClickHouse makes the check
+  # raise. Raising failed the whole poll with a 500 after the runner had
+  # waited on it; the poll now ends empty and the runner asks again.
   defp check_allowance(%{account_id: account_id} = candidate) do
     with {:ok, account} <- Accounts.get_account_by_id(account_id),
          true <- Allowance.exhausted?(account) do
@@ -1109,11 +1174,45 @@ defmodule Tuist.Runners do
         workflow_job_id: candidate.workflow_job_id
       )
 
-      Dispatch.report_refused(provider(candidate), :allowance_exhausted)
+      report_allowance_refusal(candidate)
       {:error, :allowance_exhausted}
     else
       _ -> :ok
     end
+  rescue
+    error in DBConnection.ConnectionError ->
+      Logger.warning("runners: could not check the free runner allowance; not claiming this poll",
+        account_id: account_id,
+        workflow_job_id: candidate.workflow_job_id,
+        reason: inspect(error.reason)
+      )
+
+      {:error, :allowance_unavailable}
+  end
+
+  # Every idle runner's poll reaches the same queued job until it times
+  # out on GitHub, so the refusal is counted once per job rather than once
+  # per poll. Redis makes that once across server instances; without it,
+  # once per instance.
+  defp report_allowance_refusal(candidate) do
+    key = [__MODULE__, :allowance_refused, candidate.workflow_job_id]
+    token = :crypto.strong_rand_bytes(8)
+
+    first? =
+      case KeyValueStore.put_new(key, token, persist_across_deployments: true, ttl: @allowance_refusal_ttl) do
+        {:ok, stored} ->
+          stored == token
+
+        {:error, _reason} ->
+          if KeyValueStore.get(key) do
+            false
+          else
+            KeyValueStore.put(key, true, ttl: @allowance_refusal_ttl)
+            true
+          end
+      end
+
+    if first?, do: Dispatch.report_refused(provider(candidate), :allowance_exhausted)
   end
 
   # A mint that failed for the account or repository (the GitHub App lacks a
@@ -1202,7 +1301,7 @@ defmodule Tuist.Runners do
         |> handle_serve_claim(context)
 
       {:error, :completed} ->
-        _ = Claims.release(candidate.workflow_job_id, claim.claimed_at)
+        _ = Claims.release(candidate.workflow_job_id, claim.claimed_at, "claim_raced_completion")
         retry_claim_and_serve(context, :workflow_job)
     end
   end
@@ -1328,14 +1427,14 @@ defmodule Tuist.Runners do
            site: site,
            retry_context: retry_context,
            candidate: candidate
-         },
+         } = context,
          exclusion_scope
        ) do
     retry_claim_and_serve(
       namespace,
       sa_name,
       fleet_name,
-      %{node_name: node_name, guest: guest, site: site},
+      %{node_name: node_name, image: Map.get(context, :image), guest: guest, site: site},
       retry_context,
       candidate,
       exclusion_scope
@@ -1531,7 +1630,8 @@ defmodule Tuist.Runners do
   # claim loop: the failed job is requeued and this poll tries the next
   # eligible job, repository, or account, so one broken installation cannot
   # monopolize every idle runner.
-  defp to_caller_result({:error, reason}) when reason in [:empty, :lost_race, :pod_in_use], do: {:error, :no_work_yet}
+  defp to_caller_result({:error, reason}) when reason in [:empty, :lost_race, :pod_in_use, :allowance_unavailable],
+    do: {:error, :no_work_yet}
 
   defp to_caller_result(result), do: result
 
@@ -1601,6 +1701,7 @@ defmodule Tuist.Runners do
             memory_gb: resources.memory_gb,
             pod_name: pod_name,
             node_name: node_name,
+            image: Map.get(context, :image),
             runner_name: runner_name,
             executed_workflow_job_id: if(assigned_job?, do: candidate.workflow_job_id),
             repository: Map.get(candidate, :repository, ""),
@@ -1748,8 +1849,13 @@ defmodule Tuist.Runners do
   # fully returns the job to the queue or leaves the claim intact
   # for the stale-claims worker — never a half-released state.
   defp release_safely(candidate, claim, reason) do
-    case Claims.release(candidate.workflow_job_id, claim.claimed_at) do
+    case Claims.release(candidate.workflow_job_id, claim.claimed_at, "dispatch_failed") do
       :ok ->
+        Logger.info("runners: dispatch failed after the claim; job handed back",
+          workflow_job_id: candidate.workflow_job_id,
+          original_reason: inspect(reason)
+        )
+
         :ok
 
       {:error, :stale_claim} ->
@@ -2027,7 +2133,11 @@ defmodule Tuist.Runners do
     # `["self-hosted", "Linux", "X64"]` for the Hetzner Cloud
     # fleet); `dispatch_label` is appended so the customer's
     # `runs-on` matches and GitHub binds the workflow_job to this
-    # specific pool's runner.
+    # specific pool's runner. `tuist-env-<environment>` names the
+    # deployment that minted it: staging and production dispatch the
+    # same pool labels for the same organization, so a job that must run
+    # on one environment's image (runner-image-line-probes.yml) adds it
+    # to `runs-on`.
     # Match GitHub-hosted's workspace path so on-disk artifacts
     # that bake absolute paths (SwiftPM `.build/checkouts/`,
     # DerivedData, `actions/cache` payloads) work interchangeably
@@ -2050,7 +2160,7 @@ defmodule Tuist.Runners do
          {:ok, %{encoded_jit_config: jit, runner_name: runner_name}} <-
            GitHubClient.generate_jit_config(installation, github_org, %{
              name: runner_name,
-             labels: runner_labels ++ [dispatch_label],
+             labels: runner_labels ++ [dispatch_label, "tuist-env-#{Tuist.Environment.deploy_env_name()}"],
              work_folder: work_folder,
              repository_full_handle: Map.get(candidate, :repository)
            }) do
@@ -2200,11 +2310,14 @@ defmodule Tuist.Runners do
   # would stall the whole pool. The drain check is opportunistic
   # cleanup, not a correctness gate; the reconciler's
   # Pending-stale path catches the unhappy long-tail.
-  # Returns {:ok, node_name} — the Node the polling Pod is running on, read
-  # from the same Pod object the staleness check already fetches (no extra
-  # API call) — so the caller can score volume affinity for this node.
-  # node_name is nil when the Pod/pool lookup fails or spec.nodeName isn't
-  # set yet; affinity then degrades to "no preference". {:error, :drain}
+  # Returns {:ok, %{node_name, runner_image, image}}, read from the same Pod
+  # object the staleness check already fetches (no extra API call):
+  # `node_name` so the caller can score volume affinity for this node (nil
+  # when the lookup fails or spec.nodeName isn't set yet; affinity then
+  # degrades to "no preference"), `runner_image` the image an image pool's
+  # Pod takes jobs for (`:any` elsewhere), and `image` the runner
+  # container's image, recorded on the billing session so runner image
+  # rollouts attribute the job to the image that ran it. {:error, :drain}
   # still short-circuits a stale Pod.
   defp check_not_stale(namespace, sa_name, fleet_name) do
     pod_name = pod_name_from_sa(sa_name)
@@ -2250,7 +2363,8 @@ defmodule Tuist.Runners do
             # created for, never the pool's, so it is never stale; it takes
             # only jobs of its own image. The image is the runner container's,
             # read from the Pod the controller created, not from the guest.
-            {:ok, node_name_of(pod), runner_image_of(pod)}
+            image = runner_image_of(pod)
+            {:ok, %{node_name: node_name_of(pod), runner_image: image, image: image}}
 
           true ->
             check_image_staleness(namespace, fleet_name, pod)
@@ -2266,7 +2380,8 @@ defmodule Tuist.Runners do
 
   # An image pool's Pod without a readable image takes no job.
   defp unreadable_pod(fleet_name) do
-    if Catalog.image_pool?(fleet_name), do: {:ok, nil, nil}, else: {:ok, nil}
+    runner_image = if Catalog.image_pool?(fleet_name), do: nil, else: :any
+    {:ok, %{node_name: nil, runner_image: runner_image, image: nil}}
   end
 
   defp runner_image_of(pod) do
@@ -2284,19 +2399,24 @@ defmodule Tuist.Runners do
   defp operator_drain?(pod), do: get_in(pod, ["metadata", "labels", @operator_drain_label]) == "true"
 
   defp check_image_staleness(namespace, fleet_name, pod) do
+    seen = %{node_name: node_name_of(pod), runner_image: :any, image: runner_image_of(pod)}
+
     with {:ok, pool} <- K8sClient.get_runner_pool(namespace, fleet_name),
          {:ok, pool_image} <- pool_image(pool),
          {:ok, pod_image} <- pod_image(pod) do
       cond do
         pod_image == pool_image ->
-          {:ok, node_name_of(pod)}
+          {:ok, seen}
 
-        not drain_eligible?(pod) ->
+        # The post-promotion check found this image regressed its line
+        # (`ImageRollouts.withdrawn_image?/1`), so a stale Pod still on it
+        # stops at once instead of waiting for the controller's roll pace.
+        not drain_eligible?(pod) and not ImageRollouts.withdrawn_image?(pod_image) ->
           # Stale, but the controller hasn't marked this Pod
           # drain-eligible yet — it paces the rollout by labeling only a
           # capped number of stale Pods at a time. Keep polling; we'll
           # 410 once the controller labels it.
-          {:ok, node_name_of(pod)}
+          {:ok, seen}
 
         true ->
           Logger.info("runners: draining stale pod",
@@ -2311,7 +2431,7 @@ defmodule Tuist.Runners do
     else
       # Pool lookup / image parse failed but we have the Pod; degrade to "not
       # stale" with the Pod's node for affinity.
-      _ -> {:ok, node_name_of(pod)}
+      _ -> {:ok, seen}
     end
   end
 

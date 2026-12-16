@@ -144,6 +144,7 @@ func main() {
 		ovhPoolPrepInterval          time.Duration
 		linuxRolloutMaxDraining      int
 		kataExtraEnableAnnotations   string
+		kataAVIC                     string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -360,6 +361,7 @@ func main() {
 		"Tailscale release every rack Linux node runs, such as 1.106.4, installed from pkgs.tailscale.com and held. "+
 			"A machine annotated tuist.dev/tailscale-version runs that release instead. Empty leaves each node's package as "+
 			"its install put it.")
+	rackLinuxTailscaleAllowedVersions := parseCommaList(envOrDefault("CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS", ""))
 	var rackLinuxInternetBootServerURL string
 	flag.StringVar(&rackLinuxInternetBootServerURL, "rack-linux-internet-boot-server-url", "",
 		"The boot server preinstalled rack hosts reach over the internet before their site has one. Set, the first edge of a site is published an install once its TPM is pinned.")
@@ -381,6 +383,14 @@ func main() {
 			"sets spec.amt.activate. Repeatable.",
 		func(v string) error {
 			rackLinuxAMTProducts = append(rackLinuxAMTProducts, v)
+			return nil
+		})
+	var rackEdgeNetdevBudgetSites []string
+	flag.Func("rack-edge-netdev-budget-site",
+		"A rack site whose edges run twice the kernel's softirq budget (net.core.netdev_budget 600, netdev_budget_usecs 4000). "+
+			"Repeatable. Adding a site restarts networkd, resolved, containerd and the kubelet on its edges, one edge at a time.",
+		func(v string) error {
+			rackEdgeNetdevBudgetSites = append(rackEdgeNetdevBudgetSites, v)
 			return nil
 		})
 	var rackLinuxAMTAddressRange, rackLinuxAMTGateway string
@@ -430,6 +440,22 @@ func main() {
 	flag.StringVar(&rackHostImageMirrorHostsRaw, "rackhost-image-mirror-hosts", "",
 		"Comma-separated RackHost names that get --rackhost-image-mirrors, or * for every rack host. Empty routes none. "+
 			"Flows from the chart's rackFleet.imageCache.routeHosts.")
+	rackHostSiteImageMirrors := map[string][]string{}
+	flag.Func("rackhost-site-image-mirror",
+		"<site>=<upstream>=<endpoint>: a VM image cache only rack hosts at <site> reach, such as one at a machines address. "+
+			"Those of the --rackhost-image-mirror-hosts it names try their site's, in flag order, before --rackhost-image-mirrors. "+
+			"Repeatable. Flows from the chart's rackFleet.imageCache.nodes[].site.",
+		func(v string) error {
+			site, mirror, ok := strings.Cut(v, "=")
+			if !ok || site == "" {
+				return fmt.Errorf("want <site>=<upstream>=<endpoint>, got %q", v)
+			}
+			if err := bootstrap.ValidateImageMirror(mirror); err != nil {
+				return err
+			}
+			rackHostSiteImageMirrors[site] = append(rackHostSiteImageMirrors[site], mirror)
+			return nil
+		})
 	rackHostActionsCacheStores := map[string]string{}
 	flag.Func("rackhost-actions-cache-store",
 		"<site>=<url>: the store holding the GitHub Actions cache entries of rack hosts at <site>. Each such host's tart-kubelet "+
@@ -584,6 +610,11 @@ func main() {
 		"Comma-separated Kata hypervisor annotations (such as default_memory) Kata "+
 			"runner Pods may set, added to the nested-virtualization drop-in's list. Empty by default.")
 
+	flag.StringVar(&kataAVIC, "kata-avic", "",
+		"AVIC on the Kata runner hosts' kvm_amd: on or off reloads it on each host that differs, "+
+			"drained in the rollout slots --linux-rollout-max-draining bounds; empty reloads nothing "+
+			"and gives slots back, which pauses a rollout.")
+
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -644,6 +675,12 @@ func main() {
 	if rackLinuxTailscaleVersion != "" && !linux.ValidTailscaleVersion(rackLinuxTailscaleVersion) {
 		setupLog.Error(fmt.Errorf("not a version"), "--rack-linux-tailscale-version is not a Tailscale release", "version", rackLinuxTailscaleVersion)
 		os.Exit(1)
+	}
+	for _, v := range rackLinuxTailscaleAllowedVersions {
+		if !linux.ValidTailscaleVersion(v) {
+			setupLog.Error(fmt.Errorf("not a version"), "CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS lists something that is not a Tailscale release", "version", v)
+			os.Exit(1)
+		}
 	}
 	tailscaleReleases, err := bootstrap.LoadTailscaleReleases(tailscaleReleasesDir)
 	if err != nil {
@@ -1027,6 +1064,7 @@ func main() {
 		VMCacheGatewayCIDRs:           parseCommaList(rackHostVMCacheGatewayCIDRsRaw),
 		ImageMirrors:                  rackHostImageMirrors,
 		ImageMirrorHosts:              parseCommaList(rackHostImageMirrorHostsRaw),
+		SiteImageMirrors:              rackHostSiteImageMirrors,
 		ActionsCacheStores:            rackHostActionsCacheStores,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,
 		TartKubeletBinarySHA:          binarySHA,
@@ -1124,6 +1162,7 @@ func main() {
 		Install:            rackInstall,
 		Machines:           rackMachines,
 		AMT:                rackAMT,
+		BMCRootKeySecret:   types.NamespacedName{Namespace: secretsNamespace, Name: rackCardRootSecret},
 		CredentialsManager: credsManager,
 		EgressNamespace:    egressNamespace,
 		EgressProxyGroup:   egressProxyGroup,
@@ -1140,21 +1179,23 @@ func main() {
 	}
 
 	if err := (&linux.RackLinuxMachineReconciler{
-		Client:              mgr.GetClient(),
-		APIReader:           mgr.GetAPIReader(),
-		Scheme:              mgr.GetScheme(),
-		Recorder:            mgr.GetEventRecorderFor("racklinuxmachine-controller"),
-		CredentialsManager:  credsManager,
-		FleetName:           rackLinuxFleetName,
-		APIServerURL:        apiServerURL,
-		KubernetesMinor:     "v1.34",
-		ControlPlaneVersion: controlPlaneVersion(restConfig),
-		TailscaleVersion:    rackLinuxTailscaleVersion,
-		EgressNamespace:     egressNamespace,
-		EgressProxyGroup:    egressProxyGroup,
-		EgressProxyTags:     egressProxyTags,
-		AMTProducts:         rackLinuxAMTProducts,
-		NodeBinary:          rackNodeBinary,
+		Client:                   mgr.GetClient(),
+		APIReader:                mgr.GetAPIReader(),
+		Scheme:                   mgr.GetScheme(),
+		Recorder:                 mgr.GetEventRecorderFor("racklinuxmachine-controller"),
+		CredentialsManager:       credsManager,
+		FleetName:                rackLinuxFleetName,
+		APIServerURL:             apiServerURL,
+		KubernetesMinor:          "v1.34",
+		ControlPlaneVersion:      controlPlaneVersion(restConfig),
+		TailscaleVersion:         rackLinuxTailscaleVersion,
+		AllowedTailscaleVersions: rackLinuxTailscaleAllowedVersions,
+		EgressNamespace:          egressNamespace,
+		EgressProxyGroup:         egressProxyGroup,
+		EgressProxyTags:          egressProxyTags,
+		AMTProducts:              rackLinuxAMTProducts,
+		EdgeNetdevBudgetSites:    rackEdgeNetdevBudgetSites,
+		NodeBinary:               rackNodeBinary,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackLinuxMachineReconciler")
 		os.Exit(1)
@@ -1202,6 +1243,7 @@ func main() {
 			// conversion (rolloutSlotsTaken).
 			KataBlockRootfsMaxConverting: linuxRolloutMaxDraining,
 			KataExtraEnableAnnotations:   parseCommaList(kataExtraEnableAnnotations),
+			KataAVIC:                     kataAVIC,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup OVHDedicatedMachineReconciler")
 			os.Exit(1)

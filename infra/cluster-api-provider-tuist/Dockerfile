@@ -66,6 +66,9 @@ ARG TAILSCALE_NEXT_VERSION=1.106.4
 # TART_VERSION and TAILSCALE_VERSION: deliberate bump via the
 # Dockerfile.
 ARG NODE_EXPORTER_VERSION=1.8.2
+# SHA-256 of that release's darwin-arm64 tarball, from its sha256sums.txt.
+# Bump it together with NODE_EXPORTER_VERSION.
+ARG NODE_EXPORTER_DARWIN_ARM64_SHA256=1b50711d389116d0b6d414240e06fbedfc6bbec6a710fef16771c113a1f7e83c
 
 # OpenSSH for OVH and Vultr hosts: Ubuntu 26.04's own source package, rebuilt
 # for 24.04 (noble) unchanged except for its version, so config paths,
@@ -270,12 +273,16 @@ FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS node-exporter-fetcher
 # /out/node_exporter-darwin-arm64 regardless of which version is
 # pinned.
 ARG NODE_EXPORTER_VERSION
+ARG NODE_EXPORTER_DARWIN_ARM64_SHA256
 RUN apk add --no-cache curl tar
 WORKDIR /out
-RUN curl -fsSL \
-    "https://github.com/prometheus/node_exporter/releases/download/v${NODE_EXPORTER_VERSION}/node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64.tar.gz" \
-    | tar -xz --strip-components=1 "node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64/node_exporter" \
-    && mv node_exporter node_exporter-darwin-arm64
+RUN set -eu; \
+    curl -fsSL -o /tmp/node_exporter.tar.gz \
+      "https://github.com/prometheus/node_exporter/releases/download/v${NODE_EXPORTER_VERSION}/node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64.tar.gz"; \
+    echo "${NODE_EXPORTER_DARWIN_ARM64_SHA256}  /tmp/node_exporter.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/node_exporter.tar.gz --strip-components=1 "node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64/node_exporter"; \
+    rm /tmp/node_exporter.tar.gz; \
+    mv node_exporter node_exporter-darwin-arm64
 
 
 # Always linux/amd64, like the hosts it is for. Build profiles drop the GNOME
@@ -292,10 +299,21 @@ RUN apt-get update \
       libfido2-dev libkrb5-dev libpam0g-dev libselinux1-dev libssl-dev libwrap0-dev \
       pkgconf systemd-dev zlib1g-dev
 WORKDIR /build
+# Launchpad keeps every published version but goes down at times; the
+# archive pool serves the same files until a version is superseded for a
+# while. The pins check either source. Both answered 502/503 for minutes at
+# once on 2026-12-09, failing every build and its retry, so the download
+# alternates between them for up to four rounds.
 RUN set -eu; \
     for pin in ${OPENSSH_NOBLE_SOURCE_SHA256S}; do \
       sha="${pin%%:*}"; file="${pin#*:}"; \
-      curl -fsSL -o "${file}" "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/${OPENSSH_NOBLE_SOURCE}/${file}"; \
+      for round in 1 2 3 4; do \
+        curl -fsSL --max-time 60 -o "${file}" "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/${OPENSSH_NOBLE_SOURCE}/${file}" \
+          || curl -fsSL --max-time 60 -o "${file}" "http://archive.ubuntu.com/ubuntu/pool/main/o/openssh/${file}" \
+          && break; \
+        [ "${round}" -lt 4 ] || exit 1; \
+        sleep 20; \
+      done; \
       echo "${sha}  ${file}" | sha256sum -c -; \
     done; \
     dpkg-source --no-check -x openssh_*.dsc src; \

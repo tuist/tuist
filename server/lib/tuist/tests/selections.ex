@@ -30,7 +30,8 @@ defmodule Tuist.Tests.Selections do
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.Coverage.Scope
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.RunSelections
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCaseRun
@@ -87,44 +88,43 @@ defmodule Tuist.Tests.Selections do
     skip_rate(ran, total - ran)
   end
 
-  # What a set of runs adds up to: their skip rate and the estimated time
-  # their skipped tests saved, in milliseconds, each split into what hashing
-  # and coverage skipped. The skip rate is the runs' avoided tests over
-  # their tests in scope, pooled (`Tuist.Tests.RunSelections`): the same
-  # measure as the dashboards'; a run without its selection recorded yet
-  # adds nothing to it.
-  defp selection_sums(runs) do
-    selections = runs |> Enum.map(& &1.selection) |> Enum.reject(&is_nil/1)
-    scope = sum_of(selections, :scope_tests)
+  @max_points 40
+  @sum_keys ~w(runs fallbacks scope_tests avoided_tests module_hash_avoided coverage_avoided module_hash_duration coverage_duration)a
+
+  # What a set of runs adds up to (`period_sums/5`'s rows, added together):
+  # their skip rate and the estimated time their skipped tests saved, in
+  # milliseconds, each split into what hashing and coverage skipped. The
+  # skip rate is the runs' avoided tests over their tests in scope, pooled
+  # (`Tuist.Tests.RunSelections`): the same measure as the dashboards'; a
+  # run without its selection recorded yet adds nothing to it.
+  defp selection_sums(rows) do
+    sums = Map.new(@sum_keys, fn key -> {key, rows |> Enum.map(&Map.fetch!(&1, key)) |> Enum.sum()} end)
 
     rate = fn key ->
-      if runs == [] or scope == 0, do: 0.0, else: Float.round(sum_of(selections, key) / scope * 100, 1)
+      if sums.scope_tests == 0, do: 0.0, else: Float.round(Map.fetch!(sums, key) / sums.scope_tests * 100, 1)
     end
 
-    module_hash_time_saved = sum_of(selections, :module_hash_duration)
-    coverage_time_saved = sum_of(selections, :coverage_duration)
-
     %{
-      runs: length(runs),
-      fallbacks: Enum.count(runs, &(&1.outcome == "fallback")),
+      runs: sums.runs,
+      fallbacks: sums.fallbacks,
       skip_rate: rate.(:avoided_tests),
       module_hash_skip_rate: rate.(:module_hash_avoided),
       coverage_skip_rate: rate.(:coverage_avoided),
-      time_saved: module_hash_time_saved + coverage_time_saved,
-      module_hash_time_saved: module_hash_time_saved,
-      coverage_time_saved: coverage_time_saved
+      time_saved: sums.module_hash_duration + sums.coverage_duration,
+      module_hash_time_saved: sums.module_hash_duration,
+      coverage_time_saved: sums.coverage_duration
     }
   end
 
-  defp sum_of(rows, key), do: rows |> Enum.map(&to_integer(Map.get(&1, key))) |> Enum.sum()
-
   @doc """
   The project's impact runs over a period, counting only those a test run
-  reported: totals, their trend against the period before, and per-bucket
-  series (hours for a period of two days or less, days otherwise) of runs,
-  skip rate and estimated time saved. The skip rate is the dashboards' test
-  selection effectiveness over the same runs: their avoided tests over their
-  tests in scope, pooled, as the test runs' selections recorded them
+  reported: totals, their trend against the period before, and series of
+  runs, skip rate and estimated time saved, oldest first and at most
+  #{@max_points} points, one per hour, day, week or month (in UTC), the finest
+  that fits the period (`grouping`); past #{@max_points} months only the most
+  recent #{@max_points}. The skip rate is the dashboards' test selection
+  effectiveness over the same runs: their avoided tests over their tests in
+  scope, pooled, as the test runs' selections recorded them
   (`Tuist.Tests.RunSelections`), so a run without its selection recorded yet
   adds nothing to it. The time saved is the skipped tests' baseline
   durations, in milliseconds. Both are also split into what hashing
@@ -132,27 +132,31 @@ defmodule Tuist.Tests.Selections do
   whether hashing skipped anything in the period: an Xcode project's runs
   skip modules by hash before coverage decides, other build systems' don't.
   The end is carried to the close of its second, as the date picker's
-  periods are in whole seconds.
+  periods are in whole seconds. Options: `:is_ci` (`true` or `false`) counts
+  only the runs that test runs on CI, or off it, reported.
   """
-  def analytics(project_id, {start_datetime, end_datetime}) do
+  def analytics(project_id, {start_datetime, end_datetime}, opts \\ []) do
     until = DateTime.add(end_datetime, 1, :second)
-    bucket = bucket(start_datetime, end_datetime)
-    format = bucket_format(bucket)
+    grouping = grouping(start_datetime, end_datetime)
     span = DateTime.diff(end_datetime, start_datetime, :second)
     previous_start = DateTime.add(start_datetime, -span, :second)
+    is_ci = Keyword.get(opts, :is_ci)
 
-    runs = period_runs(project_id, start_datetime, until)
-    previous_runs = period_runs(project_id, previous_start, start_datetime)
+    rows = period_sums(project_id, start_datetime, until, is_ci, grouping)
+    previous_rows = period_sums(project_id, previous_start, start_datetime, is_ci, grouping)
 
-    by_bucket = Enum.group_by(runs, &Calendar.strftime(&1.inserted_at, format))
+    by_bucket = Map.new(rows, &{&1.period, &1})
 
     points =
       start_datetime
-      |> buckets(end_datetime, bucket)
-      |> Enum.map(fn {date, key} -> by_bucket |> Map.get(key, []) |> selection_sums() |> Map.put(:date, date) end)
+      |> buckets(end_datetime, grouping)
+      |> Enum.take(-@max_points)
+      |> Enum.map(fn {date, key} ->
+        by_bucket |> Map.get(key) |> List.wrap() |> selection_sums() |> Map.put(:date, date)
+      end)
 
-    current = selection_sums(runs)
-    previous = selection_sums(previous_runs)
+    current = selection_sums(rows)
+    previous = selection_sums(previous_rows)
 
     series =
       ~w(runs skip_rate module_hash_skip_rate coverage_skip_rate time_saved module_hash_time_saved coverage_time_saved)a
@@ -163,43 +167,108 @@ defmodule Tuist.Tests.Selections do
         totals: current,
         split?: current.module_hash_skip_rate > 0 or current.module_hash_time_saved > 0,
         trends: Map.new(~w(runs skip_rate time_saved)a, &{&1, trend(Map.get(previous, &1), Map.get(current, &1))}),
+        grouping: grouping,
         dates: Enum.map(points, & &1.date)
       }
     )
   end
 
-  # The impact runs selected in [start, until) that a test run reported, as
-  # `%{id, inserted_at, outcome, selection}`, `selection` what their test
-  # runs' selections recorded (`RunSelections.by_impact_run/2`), nil until
-  # it's recorded.
-  defp period_runs(project_id, start_datetime, until) do
-    reported = reported_test_runs(project_id, start_datetime, until)
+  # The sums of the impact runs selected in [start, until) that a test run
+  # reported, per `grouping` bucket of when they were selected: `period`
+  # (the bucket's start), `runs`, `fallbacks` and what their test runs'
+  # selections recorded (`RunSelections.by_impact_run/2`), zero until it's
+  # recorded. The impact runs are in PostgreSQL and their test runs and
+  # selections in ClickHouse: one ClickHouse read returns every reported
+  # run's selection as columns, each a comma-separated string, which one
+  # PostgreSQL read joins to the runs of the period and adds up per bucket.
+  # No id list is sent to ClickHouse, the runs pass through as a few binaries
+  # rather than terms, and only the buckets come back.
+  defp period_sums(project_id, start_datetime, until, is_ci, grouping) do
+    selections = RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))
 
-    runs =
-      Repo.all(
-        from(r in RunRecord,
-          where: r.project_id == ^project_id and r.id in ^Map.keys(reported),
-          where: r.inserted_at >= ^start_datetime and r.inserted_at < ^until,
-          select: %{id: r.id, inserted_at: r.inserted_at, outcome: r.outcome}
+    columns =
+      ClickHouseRepo.one(
+        from(
+          r in subquery(
+            select(reported_query(project_id, start_datetime, until, is_ci), [t], %{
+              id: fragment("assumeNotNull(?)", t.test_impact_run_id)
+            })
+          ),
+          left_join: s in subquery(selections),
+          on: s.test_impact_run_id == r.id,
+          select: %{
+            ids: fragment("arrayStringConcat(groupArray(toString(?)), ',')", r.id),
+            scope_tests: fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.scope_tests),
+            avoided_tests: fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.avoided_tests),
+            module_hash_avoided:
+              fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.module_hash_avoided),
+            coverage_avoided: fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.coverage_avoided),
+            module_hash_duration:
+              fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.module_hash_duration),
+            coverage_duration: fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.coverage_duration)
+          }
         )
       )
 
-    selections =
-      case Enum.map(runs, & &1.id) do
-        [] ->
-          %{}
+    case columns do
+      %{ids: ""} ->
+        []
 
-        ids ->
-          from(s in subquery(RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))),
-            where: s.test_impact_run_id in ^ids,
-            select: {fragment("toString(?)", s.test_impact_run_id), s}
-          )
-          |> ClickHouseRepo.all()
-          |> Map.new()
-      end
-
-    Enum.map(runs, &Map.put(&1, :selection, Map.get(selections, &1.id)))
+      columns ->
+        project_id
+        |> bucket_sums(start_datetime, until, grouping, columns)
+        |> Repo.all()
+        |> Enum.map(&%{&1 | period: DateTime.truncate(&1.period, :second)})
+    end
   end
+
+  defp bucket_sums(project_id, start_datetime, until, grouping, columns) do
+    select_merge(
+      from(r in RunRecord,
+        join:
+          s in fragment(
+            """
+            SELECT * FROM unnest(
+              string_to_array(?, ',')::uuid[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[]
+            ) AS s(id, scope_tests, avoided_tests, module_hash_avoided, coverage_avoided, module_hash_duration, coverage_duration)
+            """,
+            ^columns.ids,
+            ^columns.scope_tests,
+            ^columns.avoided_tests,
+            ^columns.module_hash_avoided,
+            ^columns.coverage_avoided,
+            ^columns.module_hash_duration,
+            ^columns.coverage_duration
+          ),
+        on: s.id == r.id,
+        where: r.project_id == ^project_id,
+        where: r.inserted_at >= ^start_datetime and r.inserted_at < ^until,
+        group_by: ^bucket(grouping),
+        select: %{
+          runs: count(),
+          fallbacks: filter(count(), r.outcome == "fallback"),
+          scope_tests: type(sum(s.scope_tests), :integer),
+          avoided_tests: type(sum(s.avoided_tests), :integer),
+          module_hash_avoided: type(sum(s.module_hash_avoided), :integer),
+          coverage_avoided: type(sum(s.coverage_avoided), :integer),
+          module_hash_duration: type(sum(s.module_hash_duration), :integer),
+          coverage_duration: type(sum(s.coverage_duration), :integer)
+        }
+      ),
+      ^%{period: bucket(grouping)}
+    )
+  end
+
+  defp bucket(:hour), do: dynamic([r], fragment("date_trunc('hour', ?, 'UTC')", r.inserted_at))
+  defp bucket(:day), do: dynamic([r], fragment("date_trunc('day', ?, 'UTC')", r.inserted_at))
+  defp bucket(:week), do: dynamic([r], fragment("date_trunc('week', ?, 'UTC')", r.inserted_at))
+  defp bucket(:month), do: dynamic([r], fragment("date_trunc('month', ?, 'UTC')", r.inserted_at))
 
   @doc "The share of tests that were skipped, as a percentage with one decimal."
   def skip_rate(selected, skipped) do
@@ -241,41 +310,63 @@ defmodule Tuist.Tests.Selections do
   defp trend(previous, current) when previous in [0, +0.0] or current in [0, +0.0], do: 0.0
   defp trend(previous, current), do: Float.round((current - previous) / previous * 100, 1)
 
-  defp bucket(start_datetime, end_datetime) do
-    if DateTime.diff(end_datetime, start_datetime, :hour) <= 48, do: :hour, else: :day
+  # The finest of hours, days, weeks and months whose buckets over the
+  # period number 40 (`@max_points`) or fewer; months otherwise.
+  defp grouping(start_datetime, end_datetime) do
+    Enum.find(~w(hour day week)a, :month, &(bucket_count(start_datetime, end_datetime, &1) <= @max_points))
   end
 
-  defp bucket_format(:hour), do: "%Y-%m-%d %H:00"
-  defp bucket_format(:day), do: "%Y-%m-%d"
+  defp bucket_count(start_datetime, end_datetime, :hour),
+    do: div(DateTime.diff(end_datetime, hour_start(start_datetime), :second), 3600) + 1
 
+  defp bucket_count(start_datetime, end_datetime, grouping),
+    do: start_datetime |> buckets(end_datetime, grouping) |> length()
+
+  # Every bucket of the period, oldest first, as `{date, key}`: the date the
+  # chart shows (the hour, or the day the day, week or month starts on) and
+  # the start of the bucket in UTC, as `period_sums/5` names it.
   defp buckets(start_datetime, end_datetime, :hour) do
-    first = %{DateTime.truncate(start_datetime, :second) | minute: 0, second: 0}
-    hours = div(DateTime.diff(end_datetime, first, :second), 3600)
+    first = hour_start(start_datetime)
 
-    for offset <- 0..hours//1 do
+    for offset <- 0..(bucket_count(start_datetime, end_datetime, :hour) - 1)//1 do
       datetime = DateTime.add(first, offset, :hour)
-      {datetime, Calendar.strftime(datetime, "%Y-%m-%d %H:00")}
+      {datetime, datetime}
     end
   end
 
-  defp buckets(start_datetime, end_datetime, :day) do
+  defp buckets(start_datetime, end_datetime, grouping) do
+    last = DateTime.to_date(end_datetime)
+
     start_datetime
     |> DateTime.to_date()
-    |> Date.range(DateTime.to_date(end_datetime))
-    |> Enum.map(&{&1, Date.to_iso8601(&1)})
+    |> bucket_start(grouping)
+    |> Stream.iterate(&next_bucket(&1, grouping))
+    |> Enum.take_while(&(Date.compare(&1, last) != :gt))
+    |> Enum.map(&{&1, DateTime.new!(&1, ~T[00:00:00])})
   end
+
+  defp hour_start(datetime), do: %{DateTime.truncate(datetime, :second) | minute: 0, second: 0}
+
+  defp bucket_start(date, :day), do: date
+  defp bucket_start(date, :week), do: Date.beginning_of_week(date)
+  defp bucket_start(date, :month), do: Date.beginning_of_month(date)
+
+  defp next_bucket(date, :day), do: Date.add(date, 1)
+  defp next_bucket(date, :week), do: Date.add(date, 7)
+  defp next_bucket(date, :month), do: Date.shift(date, month: 1)
 
   @doc """
   A page of the project's impact runs selected in `period` (`{start, end}`)
   that a test run reported, newest first, each with the id of the latest test
   run that reported it (`test_run_id`). Options: `:search` (a commit SHA
-  prefix, or part of a branch, scheme or test plan name), `:page` and
-  `:page_size`. Returns
+  prefix, or part of a branch, scheme or test plan name), `:is_ci` (`true`
+  or `false`: only the runs test runs on CI, or off it, reported), `:page`
+  and `:page_size`. Returns
   `{rows, %{current_page, total_pages, total_count}}`.
   """
   def list_runs(project_id, {start_datetime, end_datetime}, opts \\ []) do
     until = DateTime.add(end_datetime, 1, :second)
-    reported = reported_test_runs(project_id, start_datetime, until)
+    reported = reported_test_runs(project_id, start_datetime, until, Keyword.get(opts, :is_ci))
     page = max(Keyword.get(opts, :page, 1), 1)
     page_size = Keyword.get(opts, :page_size, 20)
 
@@ -305,18 +396,33 @@ defmodule Tuist.Tests.Selections do
   # test runs written from `start` on, as one is written after its impact
   # run, with a day's margin past `until` for runs that finished after the
   # period ended: an impact run whose client gave up waiting is still
-  # written, but no test run points to it.
-  defp reported_test_runs(project_id, start_datetime, until) do
-    from(t in Test,
-      where: t.project_id == ^project_id and not is_nil(t.test_impact_run_id),
-      where: t.inserted_at >= ^start_datetime and t.inserted_at < ^DateTime.add(until, 1, :day),
-      group_by: t.test_impact_run_id,
-      select:
-        {fragment("toString(assumeNotNull(?))", t.test_impact_run_id), fragment("toString(argMax(?, ?))", t.id, t.ran_at)}
-    )
+  # written, but no test run points to it. With `is_ci` true or false, only
+  # the test runs on CI, or off it.
+  defp reported_test_runs(project_id, start_datetime, until, is_ci) do
+    project_id
+    |> reported_query(start_datetime, until, is_ci)
+    |> select([t], {
+      fragment("toString(assumeNotNull(?))", t.test_impact_run_id),
+      fragment("toString(argMax(?, ?))", t.id, t.ran_at)
+    })
     |> ClickHouseRepo.all()
     |> Map.new()
   end
+
+  # Those test runs grouped by impact run.
+  defp reported_query(project_id, start_datetime, until, is_ci) do
+    filter_ci(
+      from(t in Test,
+        where: t.project_id == ^project_id and not is_nil(t.test_impact_run_id),
+        where: t.inserted_at >= ^start_datetime and t.inserted_at < ^DateTime.add(until, 1, :day),
+        group_by: t.test_impact_run_id
+      ),
+      is_ci
+    )
+  end
+
+  defp filter_ci(query, is_ci) when is_boolean(is_ci), do: where(query, [t], t.is_ci == ^is_ci)
+  defp filter_ci(query, nil), do: query
 
   defp filter_run_search(query, search) when search in [nil, ""], do: query
 
@@ -433,8 +539,10 @@ defmodule Tuist.Tests.Selections do
   A page of a diff's changed files, each with whether it's a tracked file,
   the pattern that tracks it (`matched_pattern`, nil when it isn't), and how
   many of the run's selected tests it selected. Options: `:search` (part of
-  the path), `:tracked` (`true` for tracked files only), `:page` and
-  `:page_size`. The files that selected the most tests come first.
+  the path), `:tracked` (`true` for tracked files only), `:in_paths`
+  (`true` for the files inside the run's coverage paths only, the ones
+  selection considered), `:page` and `:page_size`. The files that selected
+  the most tests come first.
   """
   def changed_files(project, %Run{} = run, diff, opts \\ []) do
     tracked = tracked_matcher(project, run)
@@ -442,6 +550,7 @@ defmodule Tuist.Tests.Selections do
     search = opts |> Keyword.get(:search, "") |> to_string() |> String.trim() |> String.downcase()
 
     diff.changed_files
+    |> in_paths(run, Keyword.get(opts, :in_paths) == true)
     |> Enum.map(fn file ->
       match = TrackedFiles.match(tracked, file.path)
 
@@ -458,6 +567,18 @@ defmodule Tuist.Tests.Selections do
     |> Enum.sort_by(&{-&1.selected_tests_count, &1.path})
     |> paginate_list(opts)
   end
+
+  @doc """
+  How many of the diff's changed files are inside the run's coverage paths:
+  the diff's whole count when the run configured none. Only the files the
+  diff stores are checked, so a diff capped by its client counts those.
+  """
+  def changed_files_count(%Run{paths: []}, diff), do: diff.changed_files_count
+  def changed_files_count(%Run{} = run, diff), do: diff.changed_files |> in_paths(run, true) |> length()
+
+  # A run without coverage paths covers the whole repository.
+  defp in_paths(files, _run, false), do: files
+  defp in_paths(files, %Run{paths: paths}, true), do: Scope.filter(Scope.new(paths), files)
 
   @doc "The diff's changed files among `paths`, keyed by path."
   def changed_files_by_path(nil, _paths), do: %{}
@@ -691,7 +812,7 @@ defmodule Tuist.Tests.Selections do
 
     if run_ids,
       do: where(query, [c], c.test_run_id in ^run_ids),
-      else: where(query, [c], c.test_run_id in subquery(baseline_test_runs(run)))
+      else: where(query, [c], c.test_run_id in ^baseline_test_runs(run))
   end
 
   # The tests the decision read: those of its baseline runs
@@ -712,17 +833,21 @@ defmodule Tuist.Tests.Selections do
     from(c in subquery(numbered))
   end
 
+  # The baseline commit's runs with coverage, from the ledger.
   defp baseline_test_runs(%Run{project_id: project_id, baseline_sha: baseline_sha, build_context: context}) do
     query =
-      from(r in CoverageRun,
+      from(r in CoverageReport,
         where: r.project_id == ^project_id and r.git_commit_sha == ^baseline_sha,
         select: r.test_run_id
       )
 
-    case Map.get(context || %{}, "scheme", "") do
-      "" -> query
-      scheme -> where(query, [r], r.scheme == ^scheme)
-    end
+    case_result =
+      case Map.get(context || %{}, "scheme", "") do
+        "" -> query
+        scheme -> where(query, [r], r.scheme == ^scheme)
+      end
+
+    Repo.all(case_result)
   end
 
   @doc """
@@ -1087,13 +1212,7 @@ defmodule Tuist.Tests.Selections do
   def coverage?(_project_id, sha) when sha in [nil, ""], do: false
 
   def coverage?(project_id, sha) do
-    from(r in CoverageRun,
-      where: r.project_id == ^project_id and r.git_commit_sha == ^sha,
-      select: 1,
-      limit: 1
-    )
-    |> ClickHouseRepo.one()
-    |> is_integer()
+    Repo.exists?(from(r in CoverageReport, where: r.project_id == ^project_id and r.git_commit_sha == ^sha))
   end
 
   defp filter_test_search(query, search) when search in [nil, ""], do: query

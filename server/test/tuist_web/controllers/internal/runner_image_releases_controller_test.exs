@@ -49,6 +49,12 @@ defmodule TuistWeb.Internal.RunnerImageReleasesControllerTest do
 
   defp claims_for("fork"), do: %{"repository" => "someone/tuist"}
 
+  defp claims_for("linux"),
+    do: %{"job_workflow_ref" => "tuist/tuist/.github/workflows/linux-runner-image-release.yml@refs/heads/main"}
+
+  defp claims_for("probes"),
+    do: %{"job_workflow_ref" => "tuist/tuist/.github/workflows/runner-image-line-probes.yml@refs/heads/main"}
+
   defp image(char), do: "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate(char, 64)
 
   defp body(release, target \\ image("b"), extra \\ %{}) do
@@ -107,9 +113,81 @@ defmodule TuistWeb.Internal.RunnerImageReleasesControllerTest do
     assert ImageRollouts.active_rollout().id == newer
   end
 
-  test "a release that skips staging is expedited", %{conn: conn} do
-    assert %{"mode" => "expedited"} =
+  test "a release that skips staging is expedited and does not wait for the hosts", %{conn: conn} do
+    assert %{"mode" => "expedited", "lines" => [%{"staged" => true}]} =
              conn |> report("token:release", body("0.84.0", image("b"), %{"skip_staging" => true})) |> json_response(201)
+  end
+
+  test "the line probes record their results on the release's rollout, from their own workflow only", %{conn: conn} do
+    conn |> report("token:release", body("0.84.0")) |> json_response(201)
+    probes = %{"release" => "0.84.0", "results" => [%{"line" => "bundle-27.stacked", "result" => "passed", "url" => "u"}]}
+    path = @path <> "/probes"
+
+    for name <- ["release", "canary"] do
+      assert build_conn()
+             |> put_req_header("authorization", "Bearer token:" <> name)
+             |> post(path, probes)
+             |> json_response(401)
+    end
+
+    assert %{"recorded" => 1} =
+             build_conn()
+             |> put_req_header("authorization", "Bearer token:probes")
+             |> post(path, probes)
+             |> json_response(200)
+
+    assert [%{probe_status: :passed, probe_url: "u"}] = ImageRollouts.lines(ImageRollouts.active_rollout())
+
+    unknown = put_in(probes, ["results", Access.at(0), "line"], "26.6.stacked")
+
+    assert build_conn()
+           |> put_req_header("authorization", "Bearer token:probes")
+           |> post(path, unknown)
+           |> json_response(422)
+  end
+
+  test "the Linux release workflow starts a Linux rollout of Linux lines only, beside the macOS one", %{conn: conn} do
+    %{"id" => macos} = conn |> report("token:release", body("0.84.0")) |> json_response(201)
+
+    linux_body = %{
+      "release" => "0.84.0",
+      "lines" => [
+        %{
+          "line" => "linux.4vcpu-16gb",
+          "candidate_pool" => "tuist-runner-pool-linux-4vcpu-16gb-candidate",
+          "baseline_image" => "ghcr.io/tuist/tuist-linux-runner@sha256:" <> String.duplicate("a", 64),
+          "target_image" => "ghcr.io/tuist/tuist-linux-runner@sha256:" <> String.duplicate("b", 64)
+        }
+      ]
+    }
+
+    assert %{"error" => error} = build_conn() |> report("token:linux", body("0.84.0")) |> json_response(422)
+    assert error =~ "not a linux line"
+    assert build_conn() |> report("token:release", linux_body) |> json_response(422)
+
+    # The same version number as the macOS release: still its own rollout.
+    assert %{"platform" => "linux", "id" => linux} =
+             build_conn() |> report("token:linux", linux_body) |> json_response(201)
+
+    assert linux != macos
+    assert ImageRollouts.active_rollout(:macos).id == macos
+    assert ImageRollouts.active_rollout(:linux).id == linux
+
+    # The line probes name the platform whose release they vouch for.
+    probes = %{
+      "release" => "0.84.0",
+      "platform" => "linux",
+      "results" => [%{"line" => "linux.4vcpu-16gb", "result" => "passed"}]
+    }
+
+    assert %{"recorded" => 1} =
+             build_conn()
+             |> put_req_header("authorization", "Bearer token:probes")
+             |> post(@path <> "/probes", probes)
+             |> json_response(200)
+
+    assert [%{probe_status: :passed}] = ImageRollouts.lines(ImageRollouts.active_rollout(:linux))
+    assert [%{probe_status: :pending}] = ImageRollouts.lines(ImageRollouts.active_rollout(:macos))
   end
 
   test "refuses tokens from another environment, workflow, branch or repository", %{conn: conn} do

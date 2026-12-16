@@ -2,8 +2,10 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
   use Atlas.MCP.ToolCase
   use Mimic
 
+  alias Atlas.Audit.Activity
   alias Atlas.Integrations.CloudflareTokens
   alias Atlas.MCP
+  alias Atlas.MCP.OAuthSession
   alias Atlas.MCP.Proxy
   alias Atlas.MCP.Proxy.Config
   alias Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEdit
@@ -36,6 +38,7 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
             "auth_type" => "oauth2",
             "authorization_url" => "https://mcp.cloudflare.example/authorize",
             "token_url" => "https://mcp.cloudflare.example/token",
+            "revocation_url" => "https://mcp.cloudflare.example/token",
             "allowed_user_emails" => ["operator@tuist.dev"]
           }
         ]
@@ -48,6 +51,8 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
           name: "cloudflare-tokens",
           url: "https://mcp.cloudflare.example/mcp",
           auth_type: :oauth2,
+          token_url: "https://mcp.cloudflare.example/token",
+          revocation_url: "https://mcp.cloudflare.example/token",
           allowed_user_emails: ["operator@tuist.dev"]
         }
       ]
@@ -72,6 +77,14 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
     refute_received {:put, _}
 
     {:ok, _} = MCP.decide_tool_approval(owner, approval.id, "approved")
+    connect(owner)
+
+    # The grant's own session is revoked at Cloudflare and deleted once the PUT lands.
+    expect(Req, :post, fn %Req.Request{} = request ->
+      assert URI.to_string(request.url) == "https://mcp.cloudflare.example/token"
+      assert request.options.form["token"] == "cf-access"
+      {:ok, %Req.Response{status: 200, body: ""}}
+    end)
 
     assert {:ok, %{changed: true, zoneId: @zone_id, tokenName: "cloudflare-tuist-dns"}} =
              execute_tool(GrantCloudflareTokenZoneDNSEdit, agent_conn(owner), @args)
@@ -82,6 +95,11 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
     assert body["status"] == "active"
     assert [@existing, %{"effect" => "allow", "permission_groups" => groups}] = body["policies"]
     assert Enum.map(groups, & &1["id"]) == [@zone_read, @dns_write]
+
+    activity = Atlas.Repo.get_by!(Activity, action: "cloudflare_token.dns_edit_granted", target_id: @token)
+    assert activity.metadata["approval_id"] == approval.id
+    assert activity.metadata["confirmed"] == true
+    assert MCP.get_oauth_session(owner, "cloudflare-tokens") == nil
 
     # Granted now, so the same call changes nothing and needs no approval.
     assert {:ok, %{changed: false}} = execute_tool(GrantCloudflareTokenZoneDNSEdit, agent_conn(owner), @args)
@@ -102,6 +120,29 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
     assert message =~ "/approvals/"
     refute message =~ approval.id
     refute_received {:put, _}
+  end
+
+  test "a PUT Cloudflare accepted is audited with its approval even when the read-back does not show the grant" do
+    owner = insert_user!(%{email: "operator@tuist.dev"})
+    cloudflare([@existing])
+    Process.put(:ignore_put, true)
+
+    assert {:error, _} = execute_tool(GrantCloudflareTokenZoneDNSEdit, agent_conn(owner), @args)
+    [approval] = MCP.list_pending_tool_approvals(owner)
+    {:ok, _} = MCP.decide_tool_approval(owner, approval.id, "approved")
+    connect(owner)
+
+    # A revocation Cloudflare refuses still deletes Atlas's copy.
+    expect(Req, :post, fn _request -> {:ok, %Req.Response{status: 503, body: ""}} end)
+
+    assert {:error, message} = execute_tool(GrantCloudflareTokenZoneDNSEdit, agent_conn(owner), @args)
+    assert message =~ "does not grant DNS Write"
+    assert MCP.get_oauth_session(owner, "cloudflare-tokens") == nil
+    assert_received {:put, _}
+
+    activity = Atlas.Repo.get_by!(Activity, action: "cloudflare_token.dns_edit_granted", target_id: @token)
+    assert activity.metadata["approval_id"] == approval.id
+    assert activity.metadata["confirmed"] == false
   end
 
   test "a token already covering every zone in the account is left alone" do
@@ -155,6 +196,16 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
     assert token["policies"] == [@existing]
   end
 
+  defp connect(user) do
+    %OAuthSession{user_id: user.id, server_name: "cloudflare-tokens"}
+    |> OAuthSession.changeset(%{
+      status: "authorized",
+      access_token: "cf-access",
+      expires_at: DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.truncate(:second)
+    })
+    |> Atlas.Repo.insert!()
+  end
+
   defp agent_conn(user), do: %{assigns: %{current_user: user, audit_interface: "mcp"}}
 
   # Plays Cloudflare's `execute` tool: decodes the one request the code makes
@@ -186,7 +237,7 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
 
   defp respond(%{"method" => "PUT", "path" => "/accounts/" <> @account <> "/tokens/" <> @token, "body" => body}) do
     send(self(), {:put, body})
-    Process.put(:policies, body["policies"])
+    if !Process.get(:ignore_put), do: Process.put(:policies, body["policies"])
     %{"result" => token()}
   end
 

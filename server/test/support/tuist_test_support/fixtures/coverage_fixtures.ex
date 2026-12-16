@@ -23,7 +23,6 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.CoverageFile
-  alias Tuist.Tests.CoverageRun
 
   @remote_url "https://github.com/tuist/app"
 
@@ -291,8 +290,43 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
   end
 
   @doc """
+  Publishes run totals as `Tuist.Tests.Coverage.Workers.TotalsWorker` does:
+  the `coverage_reports` ledger row readers find a run's coverage through.
+  Missing fields take defaults; the run ran when its totals were recorded.
+  """
+  def coverage_reports(rows) do
+    rows =
+      Enum.map(rows, fn row ->
+        Map.merge(
+          %{
+            build_system: "xcode",
+            coverage_tool: "",
+            coverage_tool_version: "",
+            git_object_format: "",
+            scheme: "",
+            platform: "",
+            paths: [],
+            git_commit_sha: "",
+            partial: false,
+            files: 0,
+            report_shards: [],
+            report_inserted_at: [],
+            ran_at: row[:inserted_at],
+            git_branch: "",
+            pull_request_number: 0,
+            git_dirty: false
+          },
+          row
+        )
+      end)
+
+    Coverage.record_reports(rows)
+    :ok
+  end
+
+  @doc """
   Stores a commit's coverage as its fold would leave it, without going
-  through ingestion: the measured set, one `coverage_runs` row per entry of
+  through ingestion: the measured set, one `coverage_reports` row per entry of
   `:runs` (each a keyword list of `id`, `scheme`, `platform` and `partial`;
   by default a whole run of App on iOS) and, for runs with `evidence: true`
   (the default), a test-scoped `coverage_files` row. `:partial_schemes` sets
@@ -330,8 +364,7 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
 
     now = NaiveDateTime.utc_now()
 
-    IngestRepo.insert_all(
-      CoverageRun,
+    coverage_reports(
       for run <- runs do
         %{
           project_id: project.id,

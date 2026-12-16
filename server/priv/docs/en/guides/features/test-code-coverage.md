@@ -36,3 +36,19 @@ Code coverage tells you which lines of your code your tests executed. Tuist uplo
     link="/guides/features/test-code-coverage/gradle"
 />
 </.home_cards>
+
+## Pull request comments {#pull-request-comments}
+
+When a project is connected to <.localized_link href="/guides/integrations/gitforge/github">GitHub</.localized_link>, Tuist's run report comment on a pull request has a Coverage section. It appears once every test run of the pull request's latest commit has reported and your pipeline signals completion, for example with `tuist coverage complete` or `mix tuist.coverage.complete`, as each build system's guide describes. Until then, the section says coverage is still being collected.
+
+![The Coverage section of a pull request comment, showing total and patch coverage and the changed lines no test covers](/images/guides/features/test-code-coverage/pull-request-patch-coverage.png)
+
+The section shows:
+
+- **Total**: the project's coverage at the commit and its change from the pull request's base commit. If the base commit has no complete coverage, Tuist compares with the nearest commit before it on the base branch that has, and says which one.
+- **Patch**: the coverage of the lines the pull request adds or modifies. Only executable code counts: comments, blank lines and removed lines are left out. When no changed line is executable, the row says so.
+- **Modules**: each module's coverage, its change, and its share of the changed lines, for projects with more than one module. A file compiled into several modules counts toward each.
+- **Changed lines no test covers**: each changed file with uncovered changed lines and the line numbers to look at.
+- **Files whose coverage changed most**: files whose coverage moved, including files the pull request didn't touch.
+
+Patch coverage needs no extra setup: Tuist works out the changed lines from the commits it already knows and GitHub's comparison of the two commits. It is measured against the commit the pull request branched from, so commits merged into the base branch afterwards don't count as changes. Only the tests that ran at the commit count toward changed lines: coverage carried from tests that selective testing skipped applies only to files the pull request didn't change.

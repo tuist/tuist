@@ -2899,7 +2899,7 @@
               "transformations": []
             }
           },
-          "description": "Apply outcomes for artifacts and namespace deletes pushed into this node's retained `/_internal/replicate/*` receivers. Since kura@0.46 only a self-hosted peer still on a release that predates pull replication sends there, so this stays empty on managed fleets; pulled data shows up in the Backfill and Pull replication rows.\n\nPrometheus name: `kura_replication_apply_results_total_total` · labels: source, item_type, outcome",
+          "description": "Apply outcomes for artifacts and namespace deletes pushed into this node's retained `/_internal/replicate/*` receivers. Since kura@0.46 only a self-hosted peer still on a release that predates pull replication sends there, so this stays empty on managed fleets; pulled data shows up in the Backfill and Pull replication rows. `ignored_future` is a version more than an hour ahead of this node's clock, skipped so it cannot outrank later writes: a peer with a badly skewed clock, or a forged version.\n\nPrometheus name: `kura_replication_apply_results_total_total` · labels: source, item_type, outcome",
           "id": 127,
           "links": [],
           "title": "replication_apply_results_total (rate)",

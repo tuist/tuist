@@ -221,10 +221,11 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
   describe "per-member limits" do
     defp limit_members(account, limit),
       do:
-        Concurrency.update_member_limits(account, %{
-          sandbox_member_limit_enabled: true,
-          sandbox_member_running_limit: limit
-        })
+        Concurrency.update_member_limits(
+          account,
+          %{sandbox_member_limit_enabled: true, sandbox_member_running_limit: limit},
+          user_fixture()
+        )
 
     test "a member runs at most the limit, Linux and macOS together; others and unattributed sandboxes don't count" do
       account = account_fixture()
@@ -270,7 +271,7 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
       request = %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096, created_by_user_id: alice.id}
       assert {:error, :sandbox_member_concurrency_limit} = Concurrency.check(account.id, request)
 
-      {:ok, account} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: false})
+      {:ok, account} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: false}, user_fixture())
       assert account.sandbox_member_running_limit == 1
       assert :ok = Concurrency.check(account.id, request)
     end
@@ -300,6 +301,47 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
       assert {:ok, %{state: :resuming}} = Capacity.admit(paused)
     end
 
+    test "Amp Orbs whose creator is not captured yet share one member's limit" do
+      account = account_fixture()
+      alice = user_fixture()
+      {:ok, account} = limit_members(account, 2)
+      orb = fn -> %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096, amp_orb_id: "amp-#{UUIDv7.generate()}"} end
+
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}")
+      # A captured creator moves the Orb out of the shared group, whether or not
+      # the creator is a member; so do sandboxes that are no Orb.
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}", created_by_user_id: alice.id)
+
+      [account: account, amp_orb_id: "amp-#{UUIDv7.generate()}"]
+      |> sandbox_fixture()
+      |> Ecto.Changeset.change(amp_creator_user_id: "amp-user-outside")
+      |> Repo.update!()
+
+      sandbox_fixture(account: account)
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}", state: :paused)
+
+      assert :ok = Concurrency.check(account.id, orb.())
+
+      second = sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}")
+      assert {:error, :sandbox_member_concurrency_limit} = Concurrency.check(account.id, orb.())
+      # Other sandboxes nobody can be named for are not held back by the Orbs.
+      assert :ok = Concurrency.check(account.id, %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096})
+
+      # A resume of an unattributed Orb waits for the same room.
+      paused = sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}", state: :paused)
+      stub(Nodes, :await_lookup, fn _ -> {:ok, self(), %{}} end)
+      assert {:error, :sandbox_member_concurrency_limit} = Capacity.admit(paused)
+
+      # Capturing the creator frees the place.
+      Repo.update!(Ecto.Changeset.change(second, amp_creator_user_id: "amp-user-alice", created_by_user_id: alice.id))
+      assert :ok = Concurrency.check(account.id, orb.())
+
+      {:ok, account} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: false}, user_fixture())
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}")
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}")
+      assert :ok = Concurrency.check(account.id, orb.())
+    end
+
     test "member refusals are not recorded as demand that grows the account's limits" do
       account = account_fixture()
       alice = user_fixture()
@@ -318,19 +360,22 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
       assert {:error, changeset} = limit_members(account, 0)
       assert %{sandbox_member_running_limit: [_]} = errors_on(changeset)
 
-      assert {:error, changeset} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: true})
+      assert {:error, changeset} =
+               Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: true}, user_fixture())
+
       assert %{sandbox_member_running_limit: ["is required while the limit is on"]} = errors_on(changeset)
 
       {:ok, account} = limit_members(account, 3)
 
       assert {:error, _} =
-               Concurrency.update_member_limits(account, %{"sandbox_member_running_limit" => ""})
+               Concurrency.update_member_limits(account, %{"sandbox_member_running_limit" => ""}, user_fixture())
 
       {:ok, account} =
-        Concurrency.update_member_limits(account, %{
-          "sandbox_member_limit_enabled" => "false",
-          "sandbox_member_running_limit" => ""
-        })
+        Concurrency.update_member_limits(
+          account,
+          %{"sandbox_member_limit_enabled" => "false", "sandbox_member_running_limit" => ""},
+          user_fixture()
+        )
 
       assert {account.sandbox_member_limit_enabled, account.sandbox_member_running_limit} == {false, nil}
     end
@@ -339,15 +384,28 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
       account = account_fixture()
       alice = user_fixture()
       bob = user_fixture()
-      stub(Capacity, :place, fn _ -> {:error, :no_capacity} end)
+      test_pid = self()
+
+      stub(Capacity, :place, fn sandbox ->
+        send(test_pid, {:placing, sandbox.created_by_user_id})
+        {:error, :no_capacity}
+      end)
 
       created_by = fn subject, params ->
         Query.run(:create, account, params, subject)
 
-        from(s in Sandbox, where: s.account_id == ^account.id, order_by: [desc: s.inserted_at, desc: s.id], limit: 1)
-        |> Repo.one!()
-        |> tap(&Repo.delete!/1)
-        |> Map.fetch!(:created_by_user_id)
+        # A create waiting for room places the same sandbox several times.
+        drain = fn drain, seen ->
+          receive do
+            {:placing, user_id} -> drain.(drain, [user_id | seen])
+          after
+            0 -> seen
+          end
+        end
+
+        assert [user_id | _] = placed = drain.(drain, [])
+        assert Enum.uniq(placed) == [user_id]
+        user_id
       end
 
       assert created_by.(alice, %{"created_by_user_id" => bob.id}) == alice.id

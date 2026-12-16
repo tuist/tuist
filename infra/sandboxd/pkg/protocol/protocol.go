@@ -17,7 +17,17 @@ const (
 	FrameEvent   = "event"
 	FrameReport  = "report"
 	FrameCommand = "command"
+	// FrameReconnect asks a node that said Hello.Handover to open a new
+	// connection while this one stays open: the server sending it is
+	// shutting down, and the commands it carries keep running and answer
+	// on the new connection, which the server hands them to.
+	FrameReconnect = "reconnect"
 )
+
+// Reconnect is the server's FrameReconnect.
+type Reconnect struct {
+	Type string `json:"type"`
+}
 
 const (
 	OpCreate      = "create"
@@ -51,8 +61,9 @@ const (
 	OpReleaseResidency = "release_residency"
 	// OpOpenPort admits one connection to a guest loopback port: the node
 	// accepts it on its port relay listener from a caller that presents the
-	// ticket whose SHA-256 the command carries. The answer is an
-	// OpenPortResult.
+	// ticket whose SHA-256 the command carries. A macOS host answers an
+	// OpenPortResult; a Linux node answers nothing and advertises its relay
+	// as Hello.PortRelayEndpoint instead, without sessions.
 	OpOpenPort = "open_port"
 	// OpOpenReversePort admits a reverse forward on a guest loopback port
 	// (`tuist sandbox port-forward -R`), the same way: without a
@@ -153,6 +164,13 @@ type DiskReport struct {
 	TemplatesBytes uint64 `json:"templates_bytes"`
 	SnapshotsBytes uint64 `json:"snapshots_bytes"`
 	BudgetBytes    uint64 `json:"budget_bytes"`
+	// HostTotalBytes and HostAvailableBytes measure the host filesystem the
+	// data directory's volume sits on (HOST_DATA_DIR), when that is another
+	// filesystem: an encrypted sandbox volume is a sparse file on /data, which
+	// it shares with the runner cache and Kata, and the kubelet evicts on
+	// /data, not on the volume. Absent without HOST_DATA_DIR.
+	HostTotalBytes     uint64 `json:"host_total_bytes,omitempty"`
+	HostAvailableBytes uint64 `json:"host_available_bytes,omitempty"`
 	// Jails is SandboxesBytes per sandbox ID; it travels as each
 	// sandbox's SandboxInfo.DiskBytes.
 	Jails map[string]uint64 `json:"-"`
@@ -221,7 +239,14 @@ type SandboxInfo struct {
 	// template or other sandbox shares, measured with the disk report, so
 	// the server can reserve a paused sandbox's use instead of its ceiling.
 	// Omitted until the first measurement after the sandbox appears.
-	DiskBytes  uint64    `json:"disk_bytes,omitempty"`
+	DiskBytes uint64 `json:"disk_bytes,omitempty"`
+	// DisksBytes is the blocks a paused sandbox's rootfs and workspace
+	// allocate, shared or not: the most a disk snapshot cloned from them
+	// can come to hold on its own once whatever shares its blocks diverges
+	// or goes, so the server reserves it for a save instead of the
+	// snapshot's ceiling. Only OpStatus measures it, and only for a paused
+	// sandbox whose disks are plain files on the jail's filesystem.
+	DisksBytes uint64    `json:"disks_bytes,omitempty"`
 	Generation int       `json:"generation"`
 	CreatedAt  time.Time `json:"created_at"`
 	Error      string    `json:"error,omitempty"`
@@ -238,6 +263,9 @@ type DiskSnapshotInfo struct {
 	// Bytes is what the snapshot holds on its own, which a macOS host
 	// reserves against its disk budget. Linux nodes leave it out.
 	Bytes int64 `json:"bytes,omitempty"`
+	// Warm lists the shapes (`<vcpus>x<memory_mb>`) of booted macOS VMs
+	// cloned from this snapshot that a create from it claims, one per VM.
+	Warm []string `json:"warm,omitempty"`
 }
 
 type Hello struct {
@@ -263,12 +291,21 @@ type Hello struct {
 	DefaultTemplateTag string `json:"default_template_tag,omitempty"`
 	// DirectExecEndpoint serves claims of claimed execs.
 	DirectExecEndpoint string `json:"direct_exec_endpoint,omitempty"`
+	// PortRelayEndpoint is the Linux node's port relay (`host:port`), where
+	// a caller presents an open_port ticket as on a macOS host.
+	PortRelayEndpoint string `json:"port_relay_endpoint,omitempty"`
 	// SnapshotCompat is equal on nodes that can restore each other's
 	// memory snapshots; an archive with memory restores warm only on them.
 	SnapshotCompat string `json:"snapshot_compat,omitempty"`
+	// Handover: the daemon takes FrameReconnect. The client sets it.
+	Handover bool `json:"handover,omitempty"`
 	// LazyDisks: the daemon restores archives written with lazy disks
 	// (ArchiveArgs.LazyDisks), serving their disks by range.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// LazyDiskSnapshots: the daemon writes disk snapshot archives with lazy
+	// disks (ArchiveDisksArgs.LazyDisks) and restores and copies archives
+	// that hold lazy disks without a memory image.
+	LazyDiskSnapshots bool `json:"lazy_disk_snapshots,omitempty"`
 	// SealedArchives: the daemon seals archives when their command carries
 	// an ArchiveSeal, and opens sealed ones (ArchiveSource.Seal).
 	SealedArchives bool `json:"sealed_archives,omitempty"`
@@ -298,6 +335,11 @@ type Hello struct {
 	// AccountImages: install_template takes an Artifact (ACCOUNT_IMAGES), so
 	// the server can place a create of an "img-<sha256>" template here.
 	AccountImages bool `json:"account_images,omitempty"`
+	// ExecHolds: a macOS host's exec takes ExecArgs.WorkID and holds the
+	// sandbox for it before the command runs, saving the server a separate
+	// hold_residency call, and a hold_residency carrying issued_at_ms is
+	// dropped when a newer one already reached the sandbox.
+	ExecHolds bool `json:"exec_holds,omitempty"`
 }
 
 type Result struct {
@@ -306,6 +348,9 @@ type Result struct {
 	OK    bool   `json:"ok"`
 	Data  any    `json:"data,omitempty"`
 	Error string `json:"error,omitempty"`
+	// ElapsedMs is how long the node spent handling the command, so the
+	// server can tell node time from the connection's in its round trip.
+	ElapsedMs int64 `json:"elapsed_ms,omitempty"`
 }
 
 type Stream struct {
@@ -503,6 +548,12 @@ type ArchiveDisksArgs struct {
 	SnapshotID string   `json:"snapshot_id"`
 	PartSize   int64    `json:"part_size"`
 	PartURLs   []string `json:"part_urls"`
+	// LazyDisks chunks the rootfs and workspace ahead of the disk stream,
+	// as ArchiveArgs.LazyDisks does after a memory image, so a restore
+	// boots on them while they arrive. Only daemons whose hello sets
+	// LazyDiskSnapshots write or restore such an archive; the answer's
+	// LazyDisks and TailOffset say it was written so.
+	LazyDisks bool `json:"lazy_disks,omitempty"`
 	// Seal is ArchiveArgs.Seal.
 	Seal *ArchiveSeal `json:"seal,omitempty"`
 }
@@ -563,7 +614,8 @@ type ArchiveSource struct {
 	Bytes  int64  `json:"bytes"`
 	SHA256 string `json:"sha256"`
 	// TailOffset and TailSHA256, from the ArchiveResult, locate the disk
-	// stream of an archive that holds a memory image ahead of it.
+	// stream of an archive that holds a memory image or lazy disks ahead
+	// of it.
 	TailOffset int64  `json:"tail_offset,omitempty"`
 	TailSHA256 string `json:"tail_sha256,omitempty"`
 	// LazyDisks: the disk stream holds the disks' chunk indexes, not the
@@ -585,6 +637,11 @@ type ExecArgs struct {
 	// runs: a remote execution VM is prepared before its action is known, and
 	// the guarantee is the action's.
 	CPUGuaranteeMilli uint64 `json:"cpu_guarantee_milli,omitempty"`
+	// WorkID, on a host whose hello sets ExecHolds, holds the sandbox for
+	// that work, with no expiry, before the command runs, as hold_residency
+	// does. IssuedAtMs orders it against other holds (Hello.ExecHolds).
+	WorkID     string `json:"work_id,omitempty"`
+	IssuedAtMs int64  `json:"issued_at_ms,omitempty"`
 }
 
 // ClaimArgs: the exec runs only once a caller presents the nonce whose
@@ -759,13 +816,15 @@ type ArchiveResult struct {
 	StoredBytes int64         `json:"stored_bytes"`
 	DisksSynced bool          `json:"disks_synced"`
 	DurationMs  int64         `json:"duration_ms"`
-	// With a memory image: where the disk stream starts and its digest,
-	// the node's SnapshotCompat, and the memory stored before compression.
+	// With a memory image or lazy disks: where the disk stream starts and
+	// its digest. With a memory image: the node's SnapshotCompat, and the
+	// memory stored before compression.
 	TailOffset  int64  `json:"tail_offset,omitempty"`
 	TailSHA256  string `json:"tail_sha256,omitempty"`
 	Compat      string `json:"compat,omitempty"`
 	MemoryBytes int64  `json:"memory_bytes,omitempty"`
-	// LazyDisks: the disks were chunked (ArchiveArgs.LazyDisks).
+	// LazyDisks: the disks were chunked (ArchiveArgs.LazyDisks,
+	// ArchiveDisksArgs.LazyDisks).
 	LazyDisks bool `json:"lazy_disks,omitempty"`
 	// Sealed: the archive was sealed with ArchiveArgs.Seal.
 	Sealed bool `json:"sealed,omitempty"`
@@ -791,7 +850,7 @@ func ErrorResult(id string, err error) Result {
 }
 
 // Decode parses one text frame into its typed struct. The returned value is
-// one of *Hello, *Result, *Stream, *Event, *Report or *Command.
+// one of *Hello, *Result, *Stream, *Event, *Report, *Command or *Reconnect.
 func Decode(data []byte) (any, error) {
 	var env Envelope
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -811,6 +870,8 @@ func Decode(data []byte) (any, error) {
 		target = &Report{}
 	case FrameCommand:
 		target = &Command{}
+	case FrameReconnect:
+		target = &Reconnect{}
 	case "":
 		return nil, errors.New("frame has no type")
 	default:

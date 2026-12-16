@@ -615,13 +615,19 @@ defmodule TuistWeb.AppLayoutComponents do
         navigate={tokens_path}
       />
       <.tab_menu_horizontal_item
-        :if={Authorization.authorize(:account_update, @current_user, @selected_account) == :ok}
+        :if={
+          Authorization.authorize(:account_integrations_update, @current_user, @selected_account) ==
+            :ok
+        }
         label={dgettext("dashboard", "Integrations")}
         selected={String.starts_with?(@current_path, integrations_path)}
         navigate={integrations_path}
       />
       <.tab_menu_horizontal_item
-        :if={Authorization.authorize(:account_update, @current_user, @selected_account) == :ok}
+        :if={
+          Authorization.authorize(:account_authentication_update, @current_user, @selected_account) ==
+            :ok
+        }
         label={dgettext("dashboard", "Authentication")}
         selected={String.starts_with?(@current_path, authentication_path)}
         navigate={authentication_path}
@@ -635,7 +641,7 @@ defmodule TuistWeb.AppLayoutComponents do
       <.tab_menu_horizontal_item
         :if={
           not is_nil(@selected_account.organization_id) and
-            Authorization.authorize(:account_update, @current_user, @selected_account) == :ok and
+            Authorization.authorize(:account_ai_update, @current_user, @selected_account) == :ok and
             FeatureFlags.organization_luft_enabled?(@selected_account)
         }
         label={dgettext("dashboard", "AI")}

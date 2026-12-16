@@ -165,14 +165,18 @@ func TestCustomMailboxResponsePublication(t *testing.T) {
 	}
 }
 
-func TestCustomVolumeReusesAndRefreshesHostToken(t *testing.T) {
+func TestCustomVolumeReusesAndRefreshesNodeBoundToken(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	requests := 0
-	kube.PrependReactor("create", "serviceaccounts", func(ktesting.Action) (bool, runtime.Object, error) {
+	kube.PrependReactor("create", "serviceaccounts", func(action ktesting.Action) (bool, runtime.Object, error) {
 		requests++
+		// The server accepts only a token bound to the Node the request names.
+		if ref := action.(ktesting.CreateAction).GetObject().(*authenticationv1.TokenRequest).Spec.BoundObjectRef; ref == nil || ref.Kind != "Node" || ref.APIVersion != "v1" || ref.Name != "host-node" {
+			t.Fatalf("token not bound to the host's Node: %+v", ref)
+		}
 		return true, &authenticationv1.TokenRequest{Status: authenticationv1.TokenRequestStatus{Token: "host-only", ExpirationTimestamp: metav1.NewTime(time.Now().Add(time.Minute))}}, nil
 	})
-	c := &CustomVolumes{Kube: kube, Namespace: "runners", ServiceAccount: "cache-agent"}
+	c := &CustomVolumes{Kube: kube, Node: "host-node", Namespace: "runners", ServiceAccount: "cache-agent"}
 	for range 2 {
 		if token, err := c.token(context.Background()); err != nil || token != "host-only" {
 			t.Fatal(token, err)
@@ -190,6 +194,23 @@ func TestCustomVolumeReusesAndRefreshesHostToken(t *testing.T) {
 	}
 	if requests != 2 {
 		t.Fatal("did not refresh expiring token")
+	}
+
+	// A Node-bound token dies with a re-registered Node: the server's 403
+	// drops it, so the next request mints a fresh one.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	c.URL, c.HTTP = server.URL, server.Client()
+	if status, _ := c.request(context.Background(), "report", map[string]any{}, &struct{}{}); status != http.StatusForbidden {
+		t.Fatal(status)
+	}
+	if _, err := c.token(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 3 {
+		t.Fatal("kept a token the server refused")
 	}
 }
 

@@ -186,6 +186,16 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account may connect Devin and have its sessions served
+  (`Tuist.Sandboxes.DevinIntegrations`). Needs `sandboxes_enabled?/1`, and in
+  canary and production the account's `:devin_integration` flag too.
+  """
+  def devin_integration_enabled?(account) do
+    sandboxes_enabled?(account) and
+      (not sandboxes_flag_required?() or FunWithFlags.enabled?(:devin_integration, for: account))
+  end
+
+  @doc """
   Whether the account may create sandboxes on `platform` (`:linux` or
   `:darwin`). Canary and production require `:sandboxes` or the platform's
   own flag, `:linux_sandboxes` or `:macos_sandboxes`, so one platform can
@@ -197,10 +207,29 @@ defmodule Tuist.FeatureFlags do
       FunWithFlags.enabled?(sandbox_platform_flag(platform), for: account)
   end
 
+  @doc """
+  Whether the account may create Android emulators
+  (`Tuist.Sandboxes.Simulators`). Off for every account in every environment
+  until the `android` sandbox template is installed on its region's nodes;
+  enable it per account with the `:android_emulators` flag.
+  """
+  def android_emulators_enabled?(account), do: FunWithFlags.enabled?(:android_emulators, for: account)
+
   defp sandbox_platform_flag(:linux), do: :linux_sandboxes
   defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
 
   defp sandboxes_flag_required?, do: Environment.env() in [:can, :prod]
+
+  @doc """
+  Whether the account may manage account images: register, build and delete
+  them, and point a runner profile at one. Canary and production require the
+  account's `:account_images` flag while the feature is in early access;
+  development, test and staging default to enabled. Profiles and sandboxes
+  that already use an image keep working when the flag is off.
+  """
+  def account_images_enabled?(account) do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:account_images, for: account)
+  end
 
   @doc """
   Global kill switch for copying long remote action logs to object storage:
@@ -241,6 +270,21 @@ defmodule Tuist.FeatureFlags do
       :sandbox_sealed_archives,
       account,
       flag_enabled?(:sandbox_sealed_archives, account, flags)
+    )
+  end
+
+  @doc """
+  Default-off switch that stops admitting sandbox port access tokens minted
+  before they named their credential (`Tuist.Sandboxes.Ports`). Until it is on,
+  those keep working with the holder recheck alone, so a deploy breaks no
+  program still holding one; turn it on per account, then globally, once
+  callers have listed or exposed their ports again.
+  """
+  def sandbox_port_legacy_tokens_rejected?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_port_legacy_tokens_rejected,
+      account,
+      flag_enabled?(:sandbox_port_legacy_tokens_rejected, account, flags)
     )
   end
 

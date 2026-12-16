@@ -52,11 +52,12 @@ open class TokenProvider(
                 // Only a refresh takes the cross-process lock. Its flock goes through JNA, which runs
                 // `ldconfig -p` the first time it loads on Linux, and Gradle refuses to store the
                 // configuration cache after a process starts while it configures, as build cache
-                // lookups for compiled build scripts do.
+                // lookups for compiled build scripts do. A session with nothing to refresh is not
+                // authenticated before the lock.
                 val token = tokenCache.getValue(
                     forceRefresh,
                     deadlineNanos,
-                    current = { if (forceRefresh) null else validStoredToken() }
+                    current = { validStoredToken(forceRefresh) }
                 ) { resolveToken(deadlineNanos) }
                 if (token.isBlank()) throw NotAuthenticatedException(serverURL)
                 token
@@ -87,10 +88,17 @@ open class TokenProvider(
         return getToken(forceRefresh)
     }
 
-    /** The stored access token while it has not expired, or `null` when it needs a refresh. */
-    private fun validStoredToken(): Pair<String, Long?>? {
-        val accessToken = (credentialStore.readValidated(serverURL) ?: throw NotAuthenticatedException(serverURL)).accessToken
-        if (JwtParser.isExpired(accessToken)) return null
+    /**
+     * The stored access token while it has not expired, or `null` when it needs a refresh. Absent
+     * credentials, or an expired token without a refresh token, are not authenticated before the
+     * refresh lock is taken: there is nothing to refresh.
+     */
+    private fun validStoredToken(forceRefresh: Boolean): Pair<String, Long?>? {
+        val credentials = credentialStore.readValidated(serverURL) ?: throw NotAuthenticatedException(serverURL)
+        val accessToken = credentials.accessToken
+        val expired = JwtParser.isExpired(accessToken)
+        if (expired && credentials.refreshToken.isNullOrBlank()) throw NotAuthenticatedException(serverURL)
+        if (forceRefresh || expired) return null
         return Pair(accessToken, JwtParser.getExpirationMs(accessToken))
     }
 

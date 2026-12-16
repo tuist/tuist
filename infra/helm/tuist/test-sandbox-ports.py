@@ -97,7 +97,11 @@ class SandboxPortsTests(unittest.TestCase):
         self.assertFalse(any(doc["kind"] == "Ingress" and doc["metadata"]["name"] == "tuist-tuist-sandbox-ports" for doc in docs))
         policy = resource(docs, "NetworkPolicy", "tuist-tuist-sandbox-ports")["spec"]
         self.assertEqual(policy["policyTypes"], ["Ingress", "Egress"])
-        self.assertEqual(len(policy["egress"]), 3)
+        # The macOS hosts' relay, then (staging enables it) Linux nodes' sandboxd port relay.
+        self.assertEqual(len(policy["egress"]), 4)
+        linux_relay = policy["egress"][3]
+        self.assertEqual(linux_relay["to"][0]["podSelector"]["matchLabels"], {"tuist.dev/sandboxd": "true"})
+        self.assertEqual(linux_relay["ports"], [{"protocol": "TCP", "port": 7072}])
         relay = policy["egress"][2]
         self.assertEqual(relay["to"][0]["namespaceSelector"]["matchLabels"],
                          {"kubernetes.io/metadata.name": "tailscale-operator"})

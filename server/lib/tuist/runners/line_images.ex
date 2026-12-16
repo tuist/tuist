@@ -12,8 +12,13 @@ defmodule Tuist.Runners.LineImages do
   adopts or deletes it; `close_candidate/1` deletes it once no job is in
   flight on it.
 
+  A Linux line is one shape's pool of the default Ubuntu release,
+  `linux.<shape>` (`linux.4vcpu-16gb`). Its candidate keeps no warm runner
+  and starts with none: it scales only for its own queued jobs, within the
+  limits `Tuist.Runners.scaling_signals_for_fleet/1` puts on it.
+
   The `tuist-runner-line-images` ConfigMap holds each line's image under
-  `<line>` (`<xcode or bundle>.<variant>`), and the chart renders a line's
+  `<line>` (`<xcode or bundle>.<variant>` or `linux.<shape>`), and the chart renders a line's
   pools on it (`lookup`) over the digest its values resolve. Reporting a
   release pins its lines to the images they run (`pin/1`), so a deploy that
   resolves the release's tags leaves the lines where they are. Promoting a
@@ -56,12 +61,17 @@ defmodule Tuist.Runners.LineImages do
         "tuist.dev/runner-image-candidate" => "true"
       })
 
+    # Linux hosts have no spare seat at peak, so a Linux candidate keeps none
+    # warm and boots none on creation.
+    linux? = spec["os"] == "linux"
+    warm = if linux?, do: 0, else: 1
+
     autoscaling =
       case spec["autoscaling"] do
         %{} = autoscaling ->
           autoscaling
           |> Map.drop(["maxLearnedWarmPoolFloor", "minLearnedWarmPoolFloor"])
-          |> Map.put("minWarmPoolFloor", min(autoscaling["minWarmPoolFloor"] || 1, 1))
+          |> Map.put("minWarmPoolFloor", min(autoscaling["minWarmPoolFloor"] || 1, warm))
           |> Map.put("holdRecentPeak", false)
 
         _ ->
@@ -72,6 +82,7 @@ defmodule Tuist.Runners.LineImages do
       spec
       |> Map.merge(%{"image" => image, "dispatchLabel" => (spec["dispatchLabel"] || "") <> @candidate_suffix})
       |> then(&if(autoscaling, do: Map.put(&1, "autoscaling", autoscaling), else: &1))
+      |> then(&if(linux?, do: Map.put(&1, "replicas", 0), else: &1))
 
     %{
       "apiVersion" => "tuist.dev/v1alpha1",
@@ -93,8 +104,8 @@ defmodule Tuist.Runners.LineImages do
   end
 
   @doc """
-  Moves every pool of `line` (`<xcode or bundle>.<variant>`) to `image`, after
-  recording it for the chart.
+  Moves every pool of `line` (`<xcode or bundle>.<variant>` or
+  `linux.<shape>`) to `image`, after recording it for the chart.
   """
   def promote(line, image) when is_binary(line) and is_binary(image) do
     namespace = Environment.runners_namespace()
@@ -113,12 +124,25 @@ defmodule Tuist.Runners.LineImages do
     end
   end
 
+  defp split_line("linux." <> shape = line) do
+    if Regex.match?(~r/\A[0-9]+vcpu-[0-9]+gb\z/, shape), do: {:ok, shape, :linux}, else: {:error, {:invalid_line, line}}
+  end
+
   defp split_line(line) do
     case line |> String.split(".") |> Enum.split(-1) do
       {[_ | _] = key, [variant]} when variant in ["stacked", "standalone"] -> {:ok, Enum.join(key, "."), variant}
       _ -> {:error, {:invalid_line, line}}
     end
   end
+
+  # The default Ubuntu release's pool of the shape; not its account-image pool.
+  defp line_pool?(%{"metadata" => %{"labels" => labels}, "spec" => %{"os" => "linux"} = spec}, shape, :linux)
+       when is_map(labels) do
+    labels["tuist.dev/shape"] == shape and labels["tuist.dev/os-default"] == "true" and spec["imagePool"] != true and
+      labels["tuist.dev/runner-image-candidate"] != "true"
+  end
+
+  defp line_pool?(_pool, _shape, :linux), do: false
 
   defp line_pool?(%{"metadata" => %{"labels" => labels}}, line_key, variant) when is_map(labels) do
     (labels["tuist.dev/xcode-version"] == line_key or labels["tuist.dev/xcode-bundle"] == line_key) and

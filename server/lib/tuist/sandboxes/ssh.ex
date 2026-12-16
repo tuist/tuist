@@ -10,7 +10,10 @@ defmodule Tuist.Sandboxes.SSH do
   current SSO and two-factor policy met by the sign-in that added the key.
 
   The SSH user picks the target: none opens the lobby, an account handle
-  the newest running or paused sandbox there, and an id prefix that sandbox.
+  the newest running or paused sandbox there, a sandbox's name that sandbox,
+  and an id prefix that sandbox. A target of hex digits and `-` is only ever
+  an id prefix (no name takes that form), and ambiguous when an account
+  handle matches it too.
   """
   alias Tuist.Accounts
   alias Tuist.Accounts.UserSSHKey
@@ -20,6 +23,7 @@ defmodule Tuist.Sandboxes.SSH do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.Repositories
   alias Tuist.Sandboxes.Sandbox
 
   @reachable_states [:creating, :running, :resuming, :paused, :archived]
@@ -74,12 +78,32 @@ defmodule Tuist.Sandboxes.SSH do
   def resolve(_key, target) when target in [nil, "", "tuist"], do: :lobby
 
   def resolve(%UserSSHKey{} = key, target) when is_binary(target) do
-    target = String.downcase(target)
     accounts = accounts(key)
+    account = Enum.find(accounts, &(String.downcase(&1.name) == String.downcase(target)))
 
-    case Enum.find(accounts, &(String.downcase(&1.name) == target)) do
-      nil -> by_prefix(key, accounts, target)
+    cond do
+      Sandbox.id_like?(target) -> by_prefix(key, accounts, account, String.downcase(target))
       account -> newest(key, account)
+      true -> by_name(key, accounts, target) || :lobby
+    end
+  end
+
+  # Names are unique per account, so a name two accounts use is ambiguous.
+  defp by_name(key, accounts, name) do
+    if Sandbox.name_valid?(name) do
+      matches =
+        Enum.flat_map(accounts, fn account ->
+          account
+          |> Sandboxes.list_sandboxes(name: name, limit: 1)
+          |> Enum.filter(&(&1.state in @reachable_states and Ports.authorize(key.user, &1) == :ok))
+          |> Enum.map(&%{&1 | account: account})
+        end)
+
+      case matches do
+        [sandbox] -> {:ok, sandbox}
+        [] -> nil
+        _ -> {:error, :ambiguous}
+      end
     end
   end
 
@@ -92,28 +116,68 @@ defmodule Tuist.Sandboxes.SSH do
     end
   end
 
-  defp by_prefix(key, accounts, target) do
-    if String.length(target) >= @min_prefix and target =~ ~r/\A[0-9a-f-]+\z/ do
-      case accounts |> Enum.flat_map(&reachable(key, &1)) |> Enum.filter(&String.starts_with?(&1.id, target)) do
-        [sandbox] -> {:ok, sandbox}
-        [] -> {:error, :not_found}
-        _ -> {:error, :ambiguous}
-      end
-    else
-      :lobby
+  # A target that could be an id prefix never picks a sandbox by its name,
+  # which another member chooses, and an account handle it also matches
+  # makes it ambiguous: either could be a lure for the prefix of yours.
+  defp by_prefix(key, accounts, account, prefix) do
+    long? = String.length(prefix) >= @min_prefix
+
+    matches =
+      if long?,
+        do: accounts |> Enum.flat_map(&reachable(key, &1)) |> Enum.filter(&String.starts_with?(&1.id, prefix)),
+        else: []
+
+    case {matches, account} do
+      {[], nil} -> if(long?, do: {:error, :not_found}, else: :lobby)
+      {[], account} -> newest(key, account)
+      {[sandbox], nil} -> {:ok, sandbox}
+      _ -> {:error, :ambiguous}
     end
   end
 
-  @doc "Creates a sandbox for the member in `account_name`, as `POST /api/.../sandboxes` would."
-  def create(%UserSSHKey{} = key, account_name, platform) when platform in ["linux", "macos"] do
-    with %{} = account <- Enum.find(accounts(key), &(&1.name == account_name)) || {:error, :not_found},
-         params = %{"platform" => if(platform == "macos", do: "darwin", else: "linux")},
+  @doc """
+  Creates a sandbox for the member in `account_name`, as `POST /api/.../sandboxes`
+  would. Options are `:name` and `:repository` (`owner/name`, a sandbox booted
+  from its prebuild for the platform).
+
+  Unlike the API, a repository no project of the account connects is
+  `{:error, :repository_not_connected}` rather than a sandbox without a checkout,
+  and without `account_name` the account is the first of `accounts/1` with a
+  project connected to it.
+  """
+  def create(key, account_name, platform, opts \\ [])
+
+  def create(%UserSSHKey{} = key, account_name, platform, opts) when platform in ["linux", "macos"] do
+    repository = opts[:repository]
+
+    params =
+      for {field, value} <- [name: opts[:name], repository: repository],
+          is_binary(value),
+          into: %{"platform" => if(platform == "macos", do: "darwin", else: "linux")},
+          do: {to_string(field), value}
+
+    with %{} = account <- target_account(key, account_name, repository),
+         :ok <- connected(account, repository),
          {:ok, %{id: id}} <- Query.run(:create, account, params, key.user) do
       {:ok, %{Repo.get!(Sandbox, id) | account: account}}
     end
   end
 
-  def create(_key, _account_name, _platform), do: {:error, :invalid_platform}
+  def create(_key, _account_name, _platform, _opts), do: {:error, :invalid_platform}
+
+  defp target_account(key, account_name, repository) when account_name in [nil, ""] and is_binary(repository) do
+    Enum.find(accounts(key), &Repositories.connected(&1, repository)) || {:error, :repository_not_connected}
+  end
+
+  defp target_account(key, account_name, _repository) do
+    Enum.find(accounts(key), &(&1.name == account_name)) || {:error, :not_found}
+  end
+
+  defp connected(_account, nil), do: :ok
+
+  defp connected(account, repository) do
+    if Repositories.connected(account, repository), do: :ok, else: {:error, :repository_not_connected}
+  end
 
   @doc """
   Opens a terminal in the sandbox `id`, resuming it: a relay to the guest's
@@ -122,16 +186,26 @@ defmodule Tuist.Sandboxes.SSH do
   On macOS the gateway signs in to the guest with `session_key`, an Ed25519
   key it made for this session alone: it is authorized for the guest user
   through exec, and only for logins in the next few minutes.
+
+  `audit` is what the gateway saw, for the log line: the `:target` the
+  member typed, their `:client_ip`, and `:agent_forwarding` when they
+  forward their SSH agent, which lends the guest their keys while connected.
   """
-  def connect(%UserSSHKey{} = key, id, session_key \\ nil) do
+  def connect(%UserSSHKey{} = key, id, session_key \\ nil, audit \\ []) do
     with {:ok, sandbox} <- authorized(key, id),
          {:ok, relay} <- open(sandbox, session_key) do
       UserSSHKey.touch(key)
-      Sandboxes.log_guest_action(sandbox, "ssh with key #{key.fingerprint}", key.user)
+
+      Sandboxes.log_guest_action(
+        sandbox,
+        "ssh with key #{key.fingerprint} as #{inspect(audit[:target])} from #{audit[:client_ip] || "unknown"}" <>
+          if(audit[:agent_forwarding], do: " forwarding its SSH agent", else: ""),
+        key.user
+      )
 
       {:ok,
        relay
-       |> Map.take([:relay_host, :relay_port, :ticket])
+       |> Map.take([:relay_host, :relay_port, :ticket, :user])
        |> Map.put(:kind, if(sandbox.platform == :darwin, do: "ssh", else: "pty"))
        |> Map.put(:sandbox, sandbox)}
     end
@@ -150,8 +224,12 @@ defmodule Tuist.Sandboxes.SSH do
   end
 
   defp authorized(key, id) do
-    with %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(id) || {:error, :not_found},
-         sandbox = Repo.preload(sandbox, :account),
+    # Found by id, then again through the account so the API's filters apply:
+    # remote-execution VMs and legacy threads' sandboxes are never reachable.
+    with %Sandbox{} = found <- Sandboxes.get_sandbox_by_id(id) || {:error, :not_found},
+         %{account: account} = Repo.preload(found, :account),
+         {:ok, sandbox} <- Sandboxes.get_sandbox(account, found.id),
+         sandbox = %{sandbox | account: account},
          true <- (sandbox.state in @reachable_states and usable?(key, sandbox.account)) || {:error, :not_found},
          :ok <- Ports.authorize(key.user, sandbox) do
       {:ok, sandbox}
@@ -161,7 +239,9 @@ defmodule Tuist.Sandboxes.SSH do
   defp open(%Sandbox{platform: :darwin} = sandbox, "ssh-ed25519 " <> _ = session_key) do
     case UserSSHKey.parse(session_key) do
       {:ok, _key, ^session_key, nil} ->
-        with :ok <- authorize_session_key(sandbox, session_key), do: Sandboxes.open_port(sandbox, 22)
+        with {:ok, user} <- authorize_session_key(sandbox, session_key),
+             {:ok, relay} <- Sandboxes.open_port(sandbox, 22),
+             do: {:ok, Map.put(relay, :user, user)}
 
       _ ->
         {:error, :invalid_session_key}
@@ -171,12 +251,16 @@ defmodule Tuist.Sandboxes.SSH do
   defp open(%Sandbox{platform: :darwin}, _session_key), do: {:error, :invalid_session_key}
   defp open(sandbox, _session_key), do: Sandboxes.open_pty(sandbox)
 
-  # The guest user is `admin` (`/Users/runner` links to its home). sshd
-  # checks the expiry only at sign-in, so an open session outlives it.
-  # Each call drops the session keys that expired, keeping concurrent ones.
+  # The key goes to the user exec runs as (`runner` on current images), or
+  # `admin` when exec runs as root, and the script prints that user for the
+  # gateway to sign in as. sshd checks the expiry only at sign-in, so an
+  # open session outlives it. Each call drops the session keys that
+  # expired, keeping concurrent ones.
   @authorize_script ~S"""
   set -e
-  dir="${SSH_HOME:-/Users/admin}/.ssh"
+  if [ "$(id -u)" = 0 ]; then user=admin; else user="$(id -un)"; fi
+  home="$(eval echo "~$user")"
+  dir="$home/.ssh"
   mkdir -p "$dir" && chmod 700 "$dir"
   file="$dir/authorized_keys"
   touch "$file" && chmod 600 "$file"
@@ -186,23 +270,34 @@ defmodule Tuist.Sandboxes.SSH do
   printf 'expiry-time="%sZ" %s tuist-ssh-session\n' "$1" "$2" >> "$file.tmp"
   chmod 600 "$file.tmp" && mv "$file.tmp" "$file"
   # Exec may run as root; sshd refuses files the user does not own.
-  if [ "$(id -u)" = 0 ]; then chown -R admin:staff "$dir"; fi
+  if [ "$(id -u)" = 0 ]; then chown -R "$user":staff "$dir"; fi
+  printf '%s\n' "$user"
   """
 
   defp authorize_session_key(sandbox, session_key) do
     expiry = DateTime.utc_now() |> DateTime.add(10, :minute) |> Calendar.strftime("%Y%m%d%H%M")
 
     case Sandboxes.exec(sandbox, ["/bin/sh", "-c", @authorize_script, "sh", expiry, session_key], timeout_ms: 60_000) do
-      {:ok, %{exit_code: 0}} -> :ok
-      {:ok, _} -> {:error, :session_key_refused}
-      {:error, reason} -> {:error, reason}
+      {:ok, %{exit_code: 0, stdout: stdout}} ->
+        case stdout |> String.split("\n", trim: true) |> List.last() do
+          user when is_binary(user) -> {:ok, user}
+          nil -> {:error, :session_key_refused}
+        end
+
+      {:ok, _} ->
+        {:error, :session_key_refused}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
   def serialize(%Sandbox{} = sandbox) do
     %{
       id: sandbox.id,
+      name: sandbox.name,
       account: sandbox.account.name,
+      repository: sandbox.repository,
       platform: if(sandbox.platform == :darwin, do: "macos", else: "linux"),
       state: to_string(sandbox.state),
       created_at: sandbox.inserted_at

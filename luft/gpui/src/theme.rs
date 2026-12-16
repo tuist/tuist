@@ -40,10 +40,12 @@ impl ThemeState {
 }
 
 /// `<data>/desktop/settings.json`, next to the saved accounts.
-fn settings_path() -> PathBuf {
-    tuist_credentials::Directories::from_env()
-        .data
-        .join("desktop/settings.json")
+fn settings_path() -> Option<PathBuf> {
+    Some(
+        tuist_credentials::Directories::from_env()?
+            .data
+            .join("desktop/settings.json"),
+    )
 }
 
 pub fn init(cx: &mut gpui::App) {
@@ -51,8 +53,8 @@ pub fn init(cx: &mut gpui::App) {
         return;
     }
     // Read once at launch, never while rendering.
-    let selected = std::fs::read(settings_path())
-        .ok()
+    let selected = settings_path()
+        .and_then(|path| std::fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|settings| Some(settings.get("theme")?.as_str()?.to_owned()));
     cx.set_global(ThemeState {
@@ -96,7 +98,9 @@ pub fn select(id: &str, cx: &mut gpui::App) {
     let settings = serde_json::json!({ "theme": id }).to_string();
     cx.background_executor()
         .spawn(async move {
-            let path = settings_path();
+            let Some(path) = settings_path() else {
+                return;
+            };
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }

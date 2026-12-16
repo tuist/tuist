@@ -2,6 +2,7 @@ defmodule Mix.Tasks.Tuist.TestTest do
   use ExUnit.Case, async: true
 
   alias Mix.Tasks.Tuist.Test, as: Task
+  alias TuistEx.Analytics.Coverage
 
   test "takes the same command line as mix test, keeping only its own options" do
     assert {[url: "https://tuist.example", retries: 2],
@@ -398,7 +399,7 @@ defmodule Mix.Tasks.Tuist.TestTest do
     Mix.env(:test)
 
     config = [
-      tuist: [selective_testing: [strategy: :coverage]],
+      tuist: [selective_testing: [strategy: :coverage, local: true]],
       test_coverage: [tool: :custom]
     ]
 
@@ -493,8 +494,9 @@ defmodule Mix.Tasks.Tuist.TestTest do
           assert_received {:args, _args, options}
           refute Keyword.has_key?(options, :test_impact_run_id)
 
-          # Neither a run without coverage nor one that turns selection off asks.
+          # A run without coverage asks too; one that turns selection off doesn't.
           run.([])
+          assert_received {:decided, _options}
           run.(["--cover", "--no-selective-testing"])
           refute_received {:decided, _}
           assert_received {:args, args, _options}
@@ -548,14 +550,78 @@ defmodule Mix.Tasks.Tuist.TestTest do
     assert output =~ "selection verified"
   end
 
-  test "selects only in an opted-in --cover run that doesn't pass --no-selective-testing" do
+  test "selects in an opted-in run with or without --cover until selection is turned off" do
     config = [tuist: [selective_testing: [strategy: :coverage]]]
 
-    assert Task.selects?([coverage: true], config)
-    refute Task.selects?([coverage: false], config)
-    refute Task.selects?([], config)
-    refute Task.selects?([coverage: true, no_selective_testing: true], config)
-    refute Task.selects?([coverage: true], tuist: [])
+    unset = fn
+      "CI" -> "true"
+      _name -> nil
+    end
+
+    assert Task.selects?([coverage: true], config, unset)
+    assert Task.selects?([coverage: false], config, unset)
+    assert Task.selects?([], config, unset)
+    refute Task.selects?([coverage: true, no_selective_testing: true], config, unset)
+
+    refute Task.selects?([], config, fn
+             "TUIST_TEST_SELECTIVE_TESTING" -> "0"
+             "CI" -> "true"
+             _name -> nil
+           end)
+
+    refute Task.selects?([coverage: true], [tuist: []], unset)
+  end
+
+  test "a local run selects only when the project or TUIST_TEST_SELECTIVE_TESTING_LOCAL allows it" do
+    config = [tuist: [selective_testing: [strategy: :coverage]]]
+    local = [tuist: [selective_testing: [strategy: :coverage, local: true]]]
+    environment = fn variables -> &Map.get(variables, &1) end
+
+    refute Task.selects?([], config, environment.(%{}))
+    assert Task.selects?([], config, environment.(%{"GITHUB_ACTIONS" => "true"}))
+    assert Task.selects?([], local, environment.(%{}))
+    assert Task.selects?([], config, environment.(%{"TUIST_TEST_SELECTIVE_TESTING_LOCAL" => "1"}))
+    refute Task.selects?([], local, environment.(%{"TUIST_TEST_SELECTIVE_TESTING_LOCAL" => "0"}))
+    # The variable only governs local runs: CI selects whatever it says.
+    assert Task.selects?(
+             [],
+             config,
+             environment.(%{"CI" => "true", "TUIST_TEST_SELECTIVE_TESTING_LOCAL" => "0"})
+           )
+  end
+
+  test "coverage and its scope come from the project, which TUIST_TEST_COVERAGE and TUIST_TEST_COVERAGE_SCOPE override" do
+    unset = fn _name -> nil end
+    on = [tuist: [coverage: [enabled: true, scope: :test]]]
+
+    assert Coverage.with_configured(["--trace"], [tuist: []], unset) == ["--trace"]
+    assert Coverage.with_configured(["--trace"], on, unset) == ["--trace", "--cover"]
+    assert Coverage.with_configured([], on, fn "TUIST_TEST_COVERAGE" -> "0" end) == []
+
+    assert Coverage.with_configured([], [tuist: []], fn "TUIST_TEST_COVERAGE" -> "1" end) == [
+             "--cover"
+           ]
+
+    assert Coverage.with_configured(["--cover"], on, fn "TUIST_TEST_COVERAGE" -> "0" end) == [
+             "--cover"
+           ]
+
+    assert Coverage.coverage_scope([tuist: []], unset) == :run
+    # The coverage strategy makes the scope test unless the project or the environment says run.
+    strategy = [tuist: [selective_testing: [strategy: :coverage]]]
+    assert Coverage.coverage_scope(strategy, unset) == :test
+
+    assert Coverage.coverage_scope(
+             [tuist: [selective_testing: [strategy: :coverage], coverage: [scope: :run]]],
+             unset
+           ) == :run
+
+    assert Coverage.coverage_scope(strategy, fn "TUIST_TEST_COVERAGE_SCOPE" -> "run" end) == :run
+    assert Coverage.coverage_scope(on, unset) == :test
+    assert Coverage.coverage_scope(on, fn "TUIST_TEST_COVERAGE_SCOPE" -> "run" end) == :run
+
+    assert Coverage.coverage_scope([tuist: []], fn "TUIST_TEST_COVERAGE_SCOPE" -> "test" end) ==
+             :test
   end
 
   test "keeps --no-selective-testing to itself" do

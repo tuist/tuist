@@ -152,6 +152,35 @@ spec:
                     sidecar to every Linux runner Pod. The microVM keeps
                     the sidecar's privileged surface off the bare-metal
                     host.
+                largeShapeHosts:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only. Lets the pool use the hosts labelled
+                    tuist.dev/large-shape-host=true, and prefer them. Pools
+                    without it never schedule there, and agent sandboxes are
+                    reclaimed from those hosts, so they stay free for shapes
+                    that need nearly a whole host. The pool still runs on the
+                    rest of the fleet.
+                borrowLargeShapeHosts:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only, for pools without largeShapeHosts. After its
+                    queued Pods have been refused for capacity for a minute,
+                    the pool may reserve a large-shape host whose only runner
+                    is an idle warm large-shape one, while another such
+                    runner stays warm beyond the large shapes' queued jobs.
+                    Its Pods seat there until the reservation releases.
+                pairOnHost:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only. The pool's Pods prefer hosts that already run
+                    a Pod of the same shape, and other Linux pools prefer
+                    hosts without one, so a shape taking half a host seats two
+                    per host. Matched by shape, so a rollout's candidate pool
+                    pairs with its line's. Preferences only.
                 nestedVirtualization:
                   type: boolean
                   description: |
@@ -312,6 +341,19 @@ spec:
                         new sandbox work on last (annotation
                         tuist.dev/sandbox-avoid-for) until a runner seats.
                         Warm runners above the floor stay reclaimable.
+                    dedicatedHosts:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      description: |
+                        Linux only. Keeps this many hosts for the pool
+                        against other pools' queued jobs: up to this many
+                        less the hosts its runners hold, busy or idle, of
+                        the hosts marked for its protected floor keep their
+                        tuist.dev/floor-for taint when queued jobs need
+                        their CPU. Past that the floor yields as before.
+                        A pool with minWarmPoolFloor 0 keeps none. 0 lets
+                        every floor host yield.
                     maxReplicas:
                       type: integer
                       default: 0

@@ -153,7 +153,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `cold_reason`): `downloading` (a fetch of the lineage was in flight),
   `evicted_<reason>` (the reason `evictMaster` wrote to the lineage's
   `masters/<scope>/evicted` file when it removed its latest master) or
-  `not_on_host`. An empty marker (older agents) reports no reason.
+  `not_on_host`. An empty marker (older agents) reports no reason. A checkout
+  the host cannot give a job ends its use with `not_on_host`, `no_saved_copy`
+  (the lineage has no HEAD) or `refused` (`Refusing`).
 - Linux `verify` trims a branch (`LocalImages.Trim`, `TrimFS`: `FITRIM` through
   the no-follow descriptor) right after the write-back check and before detach.
   Branches mount without discard, so otherwise every block a job ever wrote stays
@@ -267,7 +269,12 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   runs its installation callback.
   `maintainMaster` asks for the HEAD before taking it. Never hold a scope lock
   across a network call: APFS jobs clone under that lock. With `Replace` set, maintenance keeps a superseded master
-  used in the last day while its successor is queued, instead of removing it.
+  until its successor is local, as the lineage's older copy a job mounts
+  instead of starting empty, and asks `Replace` for the successor only for a
+  master used in the last day; expiry and pressure eviction still remove it.
+  Evicting it once idle for a day, or when the queue was full, sent 411 of 437
+  superseded macOS cold attaches in the week to 2026-12-15 to a host that had
+  used the lineage within seven days.
   As with Linux refreshes, a speculative or refreshed master is not replaced
   until a job clones it, and a spare prefetch installed beside a used older
   master is marked refreshed and inherits that master's last use. Without
@@ -388,11 +395,20 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   pull request's test merge, read with `cat-file commit` because a depth-1 fetch
   leaves its parents out). That master is published like a moved tip. Once a
   master exists, other exports only add objects.
-- A cold build refuses an export that is not the job's checkout or lacks LFS
-  objects its commit references, as `withheld`. Every later job of that lineage
-  exports the same way, so the host remembers the refusal (`Refusing`, in memory,
-  `checkoutRefusedFor`) and both agents answer the lineage's checkout requests
-  without a HEAD `denied` meanwhile, which keeps guests from exporting at all.
+- A tip's tree leaves out the LFS files whose objects the host lacks (jobs that
+  skip LFS, actions/checkout's default, export none). Never serve a pointer in
+  the tree: the index records it as written, so a job that fetches LFS would
+  keep it. A left-out file is restored by actions/checkout's reset or checkout
+  through the job's own LFS settings: a pointer under `GIT_LFS_SKIP_SMUDGE`, the
+  content otherwise, and a failed download makes actions/checkout clone afresh.
+  Both runner images configure the LFS filter system-wide; a container job
+  whose git lacks it and that asks for LFS would get pointers. A tip with every
+  LFS object only moves to a commit with all of its own (`lfsComplete`).
+- A cold build refuses an export that is not the job's checkout, as
+  `withheld`. Every later job of that lineage exports the same way, so the host
+  remembers the refusal (`Refusing`, in memory, `checkoutRefusedFor`) and both
+  agents answer the lineage's checkout requests without a HEAD `denied`
+  meanwhile, which keeps guests from exporting at all.
 - `ReceiveCheckoutExport` unpacks a streamed export (Linux has no writable host
   share): regular files named `head`, `shallow`, `pack` or `lfs/<oid>` only,
   within the export bounds, written through `os.Root`, else the whole stream is
@@ -435,6 +451,31 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `rebase` image operation; a conflict is `ErrSuperseded`) and published as any
   branch. Without a merge a branch whose HEAD moved stays `ErrSuperseded`.
 
+- `Identity.Mount` `guest` (`MountGuest`, `guest.go`, set by the Linux agent
+  only when the client's `/acquire` asks with `mount: guest`, never for a
+  checkout, Docker or `asif` volume) is a custom volume the job's VM
+  loop-mounts itself, like a Docker data root: over virtio-fs, a warm Gradle
+  cache's configuration took ~76 s against ~8 s on local disk (#15878), and a
+  staging benchmark of 100k small files ran 5-30x slower per metadata
+  operation than local ext4 while a guest loop-mount of an image on the same
+  share stayed within 1.5x. `Attach` links the branch into the pod's directory
+  as `volume.img` beside an empty `volume/` and never runs losetup, mount or
+  resize2fs; `detach` is a no-op. `Seal` (`sealGuest`) requires the guest's
+  `volume.json` (`ReadVolumeReport`, bounded, not followed) to say `clean`,
+  the link to still be the branch and `ext4Clean`; it withholds `ErrFull` and
+  `ErrUnchanged` from the report's usage and `changed`, and records paths from
+  the `.tuist-paths` the guest copied beside the image. `Measure` is unknown
+  until the report exists. Empty images use `dockerFormatArgs`. Older clients
+  omit `mount` and keep the host-mounted path. The guest picks the mode, so the
+  agent sends it to the server as `mount` (`guest` or `host`), which keeps a
+  `host` lineage per volume beside the guest-mounted `sparse` one: the host
+  kernel must never mount a master a guest wrote at the block level.
+
+- The guest writes `pods/<uid>`, so it can replace a volume's directory there
+  with a link. Every host write into that directory and every guest report read
+  goes through `openPodDir`, which refuses any link at the name (`os.Root` alone
+  follows links that stay inside its parent), and links through the held
+  descriptor (`linkInto`). Never build such a path with `filepath.Join` for a write.
 - Replacement-image tests must keep the original inode allocated (rename it
   aside before creating the replacement). Unlinking and immediately recreating
   a file can reuse its inode on Linux, so it does not reliably exercise the

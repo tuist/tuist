@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -215,7 +216,7 @@ func TestReservation_ReservesANodeThatChangedSinceItWasRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := r.reserveNode(context.Background(), stale, "pool-a", reservationNow); err != nil {
+	if err := r.reserveNode(context.Background(), stale, "pool-a", reservationNow, false); err != nil {
 		t.Fatalf("reserve from a stale read: %v", err)
 	}
 	got := nodeByName(t, r, "node-a")
@@ -416,6 +417,158 @@ func TestReservation_HoldsAtMostOneHostFleetWide(t *testing.T) {
 
 	if isReserved(nodeByName(t, r, "m4-1")) {
 		t.Fatal("a second concurrent reservation would take a quarter of the fleet offline")
+	}
+}
+
+func heldLinuxNode(name, pool string, age time.Duration) *corev1.Node {
+	node := ax162Node(name)
+	node.Spec.Taints = []corev1.Taint{{
+		Key:    podtemplate.ReservationTaintKey,
+		Value:  podtemplate.ReservationValue(pool),
+		Effect: corev1.TaintEffectNoSchedule,
+	}}
+	node.Annotations = map[string]string{reservationAtAnnotation: reservationNow.Add(-age).Format(time.RFC3339)}
+	return node
+}
+
+// A large-shape pool needs a whole host per Pod, so one reservation at a
+// time serves a burst one drain after another: 2026-12-11 07:36, the last
+// 5 of Carousell's 15 16vcpu-32gb jobs waited 437 to 1,073 s. It takes a
+// host per Pod still to place, up to maxParallelReservations fleet-wide;
+// every other pool keeps the fleet's one reservation.
+func TestReservation_LargeShapePoolHoldsAHostPerPodToPlace(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		largeShape bool
+		pending    int
+		othersHeld int
+		want       int
+	}{
+		{name: "large shape with two Pods to place", largeShape: true, pending: 2, want: 2},
+		{name: "large shape with one Pod to place", largeShape: true, pending: 1, want: 1},
+		{name: "pool outside the large-shape group", largeShape: false, pending: 2, want: 1},
+		{name: "fleet already at the parallel cap", largeShape: true, pending: 3, othersHeld: 2, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := linuxLargePool()
+			pool.Spec.LargeShapeHosts = tc.largeShape
+			objects := []client.Object{pool, linuxSmallPool(), heldLinuxNode("bm-0", pool.Name, time.Minute)}
+			for i := 1; i <= 4; i++ {
+				name := fmt.Sprintf("bm-%d", i)
+				if i <= tc.othersHeld {
+					objects = append(objects, heldLinuxNode(name, linuxSmallPoolName, time.Minute))
+					continue
+				}
+				objects = append(objects, ax162Node(name))
+			}
+			var pods []corev1.Pod
+			for i := 0; i < tc.pending; i++ {
+				pod := pendingPod(fmt.Sprintf("large-%d", i), pool.Name, 5*time.Minute)
+				objects = append(objects, pod)
+				pods = append(pods, *pod)
+			}
+
+			r := reservationReconciler(objects...)
+			if err := r.reconcileReservation(context.Background(), pool, pods); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+
+			var nodes corev1.NodeList
+			if err := r.List(context.Background(), &nodes); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(reservedNodes(nodes.Items, podtemplate.ReservationValue(pool.Name))); got != tc.want {
+				t.Fatalf("pool holds %d hosts, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A large-shape pool's warm spare reserves only within the labelled group, so
+// it does not retire small runners on a shared host for a runner no job waits
+// for (2026-12-11 10:34: a 16vcpu-64gb spare reserved xnmp9 and six idle
+// small runners went). A queued job still reserves a shared host.
+func TestReservation_LargeShapeWarmSpareStaysInTheGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		queued int32
+		want   bool
+	}{
+		{name: "warm spare", queued: 0, want: false},
+		{name: "queued job", queued: 1, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := linuxLargePool()
+			pool.Spec.LargeShapeHosts = true
+			labelled := ax162Node("bm-0")
+			labelled.Labels[podtemplate.LargeShapeHostLabel] = "true"
+			starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+			r := reservationReconciler(pool, linuxSmallPool(), labelled, ax162Node("bm-1"), starved,
+				placedPod("other-large-busy", pool.Name+"-images", "bm-0", "acme"),
+			)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: tc.queued})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+
+			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+			if got := isReserved(nodeByName(t, r, "bm-1")); got != tc.want {
+				t.Fatalf("shared bm-1 reserved = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A Pod of a pool holding several hosts can land elsewhere. The hosts it
+// no longer needs go back at once, newest first, instead of each waiting
+// out its timeout.
+func TestReservation_ReleasesHostsBeyondThePodsToPlace(t *testing.T) {
+	pool := linuxLargePool()
+	pool.Spec.LargeShapeHosts = true
+	starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+
+	r := reservationReconciler(pool, linuxSmallPool(), starved, ax162Node("bm-2"),
+		heldLinuxNode("bm-0", pool.Name, 4*time.Minute),
+		heldLinuxNode("bm-1", pool.Name, time.Minute),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if !isReserved(nodeByName(t, r, "bm-0")) {
+		t.Fatal("the older host, which has drained longest, should stay held")
+	}
+	if isReserved(nodeByName(t, r, "bm-1")) {
+		t.Fatal("a host beyond the pool's one Pod to place should go back")
+	}
+}
+
+// Once the fleet's first reservation is out, a small pool starved longer
+// cannot take another, so a large-shape pool does not yield to it.
+func TestReservation_ParallelReservationSkipsASiblingThatCannotTakeIt(t *testing.T) {
+	small := starvedSince(linuxSmallPool(), 45*time.Minute)
+	small.Spec.Replicas = 1
+	large := starvedSince(linuxLargePool(), 5*time.Minute)
+	large.Spec.LargeShapeHosts = true
+	starved := []*corev1.Pod{pendingPod("large-0", large.Name, 5*time.Minute), pendingPod("large-1", large.Name, 5*time.Minute)}
+
+	r := reservationReconciler(large, small, starved[0], starved[1],
+		heldLinuxNode("ax-0", large.Name, time.Minute), ax162Node("ax-1"), ax162Node("ax-2"),
+	)
+	if err := r.reconcileReservation(context.Background(), large, []corev1.Pod{*starved[0], *starved[1]}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if !isReserved(nodeByName(t, r, "ax-1")) && !isReserved(nodeByName(t, r, "ax-2")) {
+		t.Fatal("yielded a parallel reservation to a small pool that cannot take it")
 	}
 }
 
@@ -2241,6 +2394,139 @@ func TestReservation_CountsSandboxDaemonsAtTheirFloor(t *testing.T) {
 	}
 }
 
+// Agent sandboxes above their floor are mostly in a turn, which the
+// reservation does not wait out, while a CI job ends: on 2026-12-10 from
+// 11:42 to 12:00 the 16vcpu-32gb pool reserved six such hosts in a row ahead
+// of hosts running a job, released each after sandboxTurnReservationWait,
+// and seated nothing. A remote execution worker's VMs are waited out, so
+// they still rank as before.
+func TestReservation_PrefersAHostRunningAJobOverOneHeldByAgentSandboxes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		execution bool
+		want      string
+	}{
+		{name: "agent sandboxes", want: "rl-job"},
+		{name: "remote execution VMs", execution: true, want: "rl-sandbox"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := linuxMidPool()
+			pool.Spec.PodCPUMilli = 30000
+			starved := kataPod(pendingPod("mid-0", pool.Name, 5*time.Minute), 30000, 32768)
+			daemon := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "daemon-0", Namespace: "tuist-sandboxes", Labels: map[string]string{sandboxdLabel: "true"}},
+				Spec: corev1.PodSpec{NodeName: "rl-sandbox", Containers: []corev1.Container{
+					{Name: sandboxdContainer, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+						corev1.ResourceCPU:    *resource.NewMilliQuantity(4250, resource.DecimalSI),
+						corev1.ResourceMemory: *resource.NewQuantity(gib, resource.BinarySI),
+					}}, Env: []corev1.EnvVar{
+						{Name: "MEMORY_FLOOR_GIB", Value: "1"},
+						{Name: "CPU_FLOOR_MILLI", Value: "250"},
+					}},
+				}},
+				Status: corev1.PodStatus{Phase: corev1.PodRunning},
+			}
+			if tc.execution {
+				daemon.Labels = map[string]string{executionDaemonLabel: "true"}
+			}
+
+			// rl-job sorts first by name too, so the sandbox host wins only on rank.
+			r := reservationReconciler(pool, linuxSmallPool(), riseLNode("rl-sandbox"), riseLNode("rl-job"), starved, daemon,
+				kataPod(placedPod("job-0", linuxSmallPoolName, "rl-job", "acme"), 2000, 8192),
+			)
+			r.SandboxesNamespace = "tuist-sandboxes"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Method == http.MethodPost {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 1})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+			for _, name := range []string{"rl-sandbox", "rl-job"} {
+				if got := isReserved(nodeByName(t, r, name)); got != (name == tc.want) {
+					t.Errorf("%s reserved = %t, want the reservation on %s", name, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// Agent sandboxes still above their floor once the reclaim has had its time
+// are in a turn, which can outlast the reservation (2026-12-08 jdkg4,
+// 2026-12-10 lh6sp), so the host is rested and another one reserved. A
+// remote execution worker's VMs end within ten minutes and are waited out.
+func TestReservation_RestsAHostHeldBySandboxTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		execution bool
+		released  bool
+	}{
+		{name: "agent sandboxes in a turn", released: true},
+		{name: "remote execution VMs", execution: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := linuxMidPool()
+			pool.Spec.PodCPUMilli = 30000
+			starved := kataPod(pendingPod("mid-0", pool.Name, 10*time.Minute), 30000, 32768)
+			daemon := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "daemon-0", Namespace: "tuist-sandboxes", Labels: map[string]string{sandboxdLabel: "true"}},
+				Spec: corev1.PodSpec{NodeName: "rl-0", Containers: []corev1.Container{
+					{Name: sandboxdContainer, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+						corev1.ResourceCPU:    *resource.NewMilliQuantity(4250, resource.DecimalSI),
+						corev1.ResourceMemory: *resource.NewQuantity(gib, resource.BinarySI),
+					}}, Env: []corev1.EnvVar{
+						{Name: "MEMORY_FLOOR_GIB", Value: "1"},
+						{Name: "CPU_FLOOR_MILLI", Value: "250"},
+					}},
+				}},
+				Status: corev1.PodStatus{Phase: corev1.PodRunning},
+			}
+			if tc.execution {
+				daemon.Labels = map[string]string{executionDaemonLabel: "true"}
+			}
+			node := riseLNode("rl-0")
+			node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{
+				Key:    podtemplate.ReservationTaintKey,
+				Value:  podtemplate.ReservationValue(pool.Name),
+				Effect: corev1.TaintEffectNoSchedule,
+			})
+			node.Annotations = map[string]string{
+				reservationAtAnnotation: reservationNow.Add(-sandboxTurnReservationWait - time.Minute).Format(time.RFC3339),
+			}
+
+			r := reservationReconciler(pool, linuxSmallPool(), node, riseLNode("rl-1"), starved, daemon)
+			r.SandboxesNamespace = "tuist-sandboxes"
+			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+
+			held := nodeByName(t, r, "rl-0")
+			if isReserved(held) == tc.released {
+				t.Fatalf("rl-0 reserved = %t, want %t", isReserved(held), !tc.released)
+			}
+			if !tc.released {
+				return
+			}
+			if !inReservationCooldown(held, reservationNow) {
+				t.Error("rl-0 was released without a cooldown, so it would be reserved again at once")
+			}
+			if !isReserved(nodeByName(t, r, "rl-1")) {
+				t.Error("rl-1 seats the shape and should take the reservation")
+			}
+		})
+	}
+}
+
 // A candidate pool never takes a host from its siblings (2026-12-03).
 func TestReservation_RunnerImageCandidateTakesNoHost(t *testing.T) {
 	pool := largePool()
@@ -2257,5 +2543,91 @@ func TestReservation_RunnerImageCandidateTakesNoHost(t *testing.T) {
 		if isReserved(nodeByName(t, r, name)) {
 			t.Fatalf("%s was reserved for a candidate pool", name)
 		}
+	}
+}
+
+func largeShapeRiseLNode(name string) *corev1.Node {
+	node := riseLNode(name)
+	node.Labels[podtemplate.LargeShapeHostLabel] = "true"
+	return node
+}
+
+// An 8vcpu-32gb pool starved for a minute borrows a large-shape host held
+// only by an idle warm 16 vCPU runner, while another warm 16 vCPU runner
+// stays for the large shapes' own jobs. Replaying 2026-12-11 to 12-16 this
+// cut customer 8vcpu-32gb waits over a minute from 179 to 60.
+func TestReservation_BorrowsALargeShapeHostKeepingOneWarmRunner(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		starvedFor  time.Duration
+		largeQueued int32
+		busyBig1    bool
+		want        string
+	}{
+		{name: "two warm, none queued", starvedFor: 5 * time.Minute, want: "big-0"},
+		{name: "last warm runner", starvedFor: 5 * time.Minute, busyBig1: true},
+		{name: "large shape has a queued job", starvedFor: 5 * time.Minute, largeQueued: 1},
+		{name: "refused for under a minute", starvedFor: 45 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			borrower := starvedSince(&tuistv1.RunnerPool{
+				ObjectMeta: metav1.ObjectMeta{Name: "runner-pool-linux-8vcpu-32gb", Namespace: "runners"},
+				Spec: tuistv1.RunnerPoolSpec{
+					OS: "linux", FleetSelector: linuxReservationFleet,
+					PodCPUMilli: 14000, PodMemoryMB: 37 * 1024, BorrowLargeShapeHosts: true,
+				},
+			}, tc.starvedFor)
+			large := linuxLargePool()
+			large.Spec.LargeShapeHosts = true
+			large.Spec.PodCPUMilli = 30000
+			starved := pendingPod("borrower-0", borrower.Name, tc.starvedFor)
+
+			warm := func(name, node string) *corev1.Pod {
+				pod := warmLinuxRunnerPod(name, large.Spec.Image, large.Name, "")
+				pod.Namespace = "runners"
+				pod.Spec.NodeName = node
+				return pod
+			}
+			second := warm("large-warm-1", "big-1")
+			if tc.busyBig1 {
+				second.Labels["tuist.dev/runner-pool-owner"] = "acme"
+			}
+			r := reservationReconciler(borrower, large, linuxSmallPool(), starved,
+				largeShapeRiseLNode("big-0"), largeShapeRiseLNode("big-1"), warm("large-warm-0", "big-0"), second)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				queued := int32(2)
+				if req.URL.Query().Get("fleet") == large.Name {
+					queued = tc.largeQueued
+				}
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: queued})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+
+			if err := r.reconcileReservation(context.Background(), borrower, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+			for _, name := range []string{"big-0", "big-1"} {
+				node := nodeByName(t, r, name)
+				lent := node.Labels[podtemplate.LargeShapeLentLabel] == podtemplate.ReservationValue(borrower.Name)
+				if want := name == tc.want; isReserved(node) != want || lent != want {
+					t.Fatalf("%s reserved = %v, lent = %v, want %v", name, isReserved(node), lent, want)
+				}
+			}
+			if tc.want == "" {
+				return
+			}
+			if err := r.releaseReservation(context.Background(), nodeByName(t, r, tc.want), time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := nodeByName(t, r, tc.want).Labels[podtemplate.LargeShapeLentLabel]; ok {
+				t.Fatal("release left the host lent")
+			}
+		})
 	}
 }

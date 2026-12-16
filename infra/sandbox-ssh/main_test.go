@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
 
 func newSigner(t *testing.T) ssh.Signer {
@@ -83,15 +84,24 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "link_status":
 		status := "pending"
 		if f.approve {
-			f.mu.Lock()
-			if f.added == nil {
-				f.added = map[string]bool{}
-			}
-			f.added[body["public_key"]] = true
-			f.mu.Unlock()
-			status = "added"
+			status = "approved"
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": status})
+		return
+	case "link_confirm":
+		// Only the code the approving page showed adds the key.
+		if !f.approve || body["confirmation"] != "BCD-FGH" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "invalid_confirmation", "message": "That is not the code the page showed."})
+			return
+		}
+		f.mu.Lock()
+		if f.added == nil {
+			f.added = map[string]bool{}
+		}
+		f.added[body["public_key"]] = true
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "added"})
 		return
 	}
 	if !f.knows(body["public_key"]) {
@@ -105,8 +115,8 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"authenticate": map[string]any{"handle": "marek", "accounts": []string{"marek", "tuist"}},
 		"list":         map[string]any{"sandboxes": []sandbox{linux}},
 		"resolve":      map[string]any{"result": "sandbox", "sandbox": linux},
+		"create":       map[string]any{"sandbox": sandbox{ID: linux.ID, Name: "brisk-otter", Account: "marek", Platform: "linux", State: "running"}},
 		"keys":         map[string]any{"keys": []map[string]any{{"name": "laptop", "fingerprint": "SHA256:abc", "type": "ssh-ed25519", "current": true}}},
-		"add_key":      map[string]string{"name": "desk", "fingerprint": "SHA256:new"},
 		"remove_key":   map[string]string{"name": "laptop", "fingerprint": "SHA256:abc"},
 		"connect":      connection{Kind: "pty", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", Sandbox: linux},
 	}
@@ -114,9 +124,26 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.sessionKey = body["session_public_key"]
 		f.mu.Unlock()
-		answers["connect"] = connection{Kind: "ssh", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", Sandbox: sandbox{ID: linux.ID, Account: "marek", Platform: "macos", State: "paused"}}
+		answers["connect"] = connection{Kind: "ssh", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", User: "runner", Sandbox: sandbox{ID: linux.ID, Account: "marek", Platform: "macos", State: "paused"}}
 	}
 	switch body["operation"] {
+	case "create":
+		// A project of tuist connects tuist/app, which has a prebuild for
+		// both platforms, and tuist/bare, which has none.
+		switch {
+		case body["repository"] == "" || body["account"] == "tuist" && body["repository"] == "tuist/app":
+		case (body["repository"] == "tuist/app" || body["repository"] == "tuist/bare") && body["account"] == "":
+			prepared := map[string]string{"tuist/app": "tuist/app"}[body["repository"]]
+			answers["create"] = map[string]any{"sandbox": sandbox{ID: linux.ID, Name: "brisk-otter", Account: "tuist", Platform: body["platform"], State: "running", Repository: prepared}}
+		default:
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "repository_not_connected", "message": "No project of the account is connected to this github.com repository."})
+			return
+		}
+	case "add_key":
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "browser_required", "message": "Add keys at https://tuist.dev/."})
+		return
 	case "resolve":
 		if body["target"] != "abcd" {
 			answers["resolve"] = map[string]any{"result": "lobby"}
@@ -252,7 +279,7 @@ func TestUnknownKeyWaitsForTheLinkThenContinues(t *testing.T) {
 	calls := make(chan map[string]string, 32)
 	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), approve: true, calls: calls}, time.Minute)
 
-	out, code := run(t, dial(t, addr, "", stranger), "ls --json", "")
+	out, code := run(t, dial(t, addr, "", stranger), "ls --json", "BCD-FGH\n")
 	if code != 0 || !strings.Contains(out, "https://tuist.dev/auth/ssh/BCDFGHJK") || !strings.Contains(out, "Key added.") || !strings.Contains(out, `"account":"marek"`) {
 		t.Fatalf("code %d, output %q", code, out)
 	}
@@ -260,6 +287,122 @@ func TestUnknownKeyWaitsForTheLinkThenContinues(t *testing.T) {
 		if call := <-calls; call["operation"] == "link_start" && (call["public_key"] != keyLine(stranger.PublicKey()) || call["client_ip"] != "127.0.0.1") {
 			t.Fatalf("link_start without the key or address: %v", call)
 		}
+	}
+}
+
+func TestApprovalWithoutTheConfirmationCodeAddsNothing(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), approve: true}
+	addr := startGateway(t, control, time.Minute)
+
+	// The browser approved, but this terminal cannot type the page's code.
+	out, code := run(t, dial(t, addr, "", stranger), "ls --json", "WRONG1\n")
+	if code == 0 || strings.Contains(out, "Key added.") || control.knows(keyLine(stranger.PublicKey())) {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+// ptyLinkSession signs in with an unknown key on a terminal and returns its
+// stdin and output once it started.
+func ptyLinkSession(t *testing.T, addr string, signer ssh.Signer) (*ssh.Session, io.WriteCloser, *syncBuffer) {
+	t.Helper()
+	session, err := dial(t, addr, "", signer).NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	stdin, _ := session.StdinPipe()
+	out := &syncBuffer{}
+	session.Stdout = out
+	if err := session.Start("ls --json"); err != nil {
+		t.Fatal(err)
+	}
+	return session, stdin, out
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func waitFor(t *testing.T, out *syncBuffer, text string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if strings.Contains(out.String(), text) {
+			return
+		}
+	}
+	t.Fatalf("no %q in %q", text, out.String())
+}
+
+func TestTerminalRetypesAWrongConfirmationCode(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), approve: true}
+	addr := startGateway(t, control, time.Minute)
+
+	session, stdin, out := ptyLinkSession(t, addr, stranger)
+	waitFor(t, out, "Code from the page: ")
+	_, _ = stdin.Write([]byte("WRONG1\r"))
+	waitFor(t, out, "That is not the code the page showed.")
+	if control.knows(keyLine(stranger.PublicKey())) {
+		t.Fatal("a wrong code added the key")
+	}
+	_, _ = stdin.Write([]byte("BCD-FGH\r"))
+	waitFor(t, out, "Key added.")
+	_ = stdin.Close()
+	_ = session.Wait()
+	if !control.knows(keyLine(stranger.PublicKey())) {
+		t.Fatalf("key not added: %q", out.String())
+	}
+}
+
+func TestCodeTypedBeforeTheApprovalIsSeenIsKept(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), approve: true}
+	// The first poll comes long after the code is typed.
+	addr := startGateway(t, control, time.Minute, func(g *gateway) { g.linkPoll = 300 * time.Millisecond })
+
+	session, stdin, out := ptyLinkSession(t, addr, stranger)
+	waitFor(t, out, "Waiting (Ctrl-C to cancel)")
+	_, _ = stdin.Write([]byte("BCD-FGH\r"))
+	waitFor(t, out, "Key added.")
+	_ = stdin.Close()
+	_ = session.Wait()
+}
+
+func TestCtrlCAtTheConfirmationPromptCancels(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), approve: true}
+	addr := startGateway(t, control, time.Minute)
+
+	session, stdin, out := ptyLinkSession(t, addr, stranger)
+	waitFor(t, out, "Code from the page: ")
+	_, _ = stdin.Write([]byte{3})
+	if err := session.Wait(); err == nil || !strings.Contains(out.String(), "Cancelled.") || control.knows(keyLine(stranger.PublicKey())) {
+		t.Fatalf("err %v, output %q", err, out.String())
+	}
+}
+
+func TestReadLineLeavesTheRestOfTheInput(t *testing.T) {
+	r := strings.NewReader("BCD-FGH\nnext command input")
+	line, err := readLine(r, 64)
+	rest, _ := io.ReadAll(r)
+	if err != nil || line != "BCD-FGH" || string(rest) != "next command input" {
+		t.Fatalf("line %q, err %v, rest %q", line, err, rest)
 	}
 }
 
@@ -327,7 +470,8 @@ func TestLobbySSHKeyCommands(t *testing.T) {
 	if out, code := run(t, conn, "ssh-key ls", ""); code != 0 || !strings.Contains(out, "* laptop") {
 		t.Fatalf("ls: code %d, output %q", code, out)
 	}
-	if out, code := run(t, conn, "ssh-key add", keyLine(laptop.PublicKey())+"\n"); code != 0 || !strings.Contains(out, "Added desk (SHA256:new).") {
+	// Keys are added only in the browser.
+	if out, code := run(t, conn, "ssh-key add", keyLine(laptop.PublicKey())+"\n"); code != 1 || !strings.Contains(out, "Add keys at") {
 		t.Fatalf("add: code %d, output %q", code, out)
 	}
 	if out, code := run(t, conn, "ssh-key rm SHA256:abc", ""); code != 0 || !strings.Contains(out, "Removed laptop (SHA256:abc).") {
@@ -372,6 +516,70 @@ func TestLobbyListsSandboxesAsJSON(t *testing.T) {
 		if call := <-calls; call["public_key"] != keyLine(member.PublicKey()) {
 			t.Fatalf("call without the member's key: %v", call)
 		}
+	}
+}
+
+// A shell command sent to the lobby, the usual first try, comes back as the
+// command that runs it in a sandbox.
+func TestHelpAndNewShowTheHostnameForm(t *testing.T) {
+	member := newSigner(t)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
+
+	out, code := run(t, dial(t, addr, "", member), "help", "")
+	if code != 0 || !strings.Contains(out, "ssh <name or id prefix>.tuist.run") || !strings.Contains(out, "`tuist sandbox ssh-config`") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	out, code = run(t, dial(t, addr, "", member), "new", "")
+	if code != 0 || !strings.Contains(out, "Next time: ssh brisk-otter@tuist.run") || !strings.Contains(out, "Or ssh brisk-otter.tuist.run, once ~/.ssh/config has the rule `tuist sandbox ssh-config` prints") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+func TestUnknownLobbyCommandPointsToTheSandbox(t *testing.T) {
+	member := newSigner(t)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
+
+	out, code := run(t, dial(t, addr, "", member), "echo hello world", "")
+	if code != 1 || !strings.Contains(out, `Unknown command "echo"`) || !strings.Contains(out, "ssh <id>@tuist.run echo hello world") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+// A repository asks for a sandbox prepared from it in the account that
+// connects it, not the member's personal one, and the member hears where its
+// checkout is. One no project connects makes no sandbox.
+func TestNewWithARepositoryCreatesAPreparedSandbox(t *testing.T) {
+	member := newSigner(t)
+	calls := make(chan map[string]string, 16)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls}, time.Minute)
+	conn := dial(t, addr, "", member)
+
+	// Like a plain new, a repository gives Linux unless --macos asks for a Mac.
+	for _, c := range []struct{ args, platform, checkout string }{
+		{"new --repository tuist/app", "linux", "tuist/app is in /workspace/amp/repo"},
+		{"new --macos --repository tuist/app", "macos", "tuist/app is in ~/work/app"},
+	} {
+		out, code := run(t, conn, c.args, "")
+		if code != 0 || !strings.Contains(out, "Created abcd1234-0000-0000-0000-000000000000 in tuist.") || !strings.Contains(out, c.checkout) {
+			t.Fatalf("%s: code %d, output %q", c.args, code, out)
+		}
+		for len(calls) > 0 {
+			if call := <-calls; call["operation"] == "create" && (call["platform"] != c.platform || call["repository"] != "tuist/app" || call["account"] != "") {
+				t.Fatalf("%s: create %v", c.args, call)
+			}
+		}
+	}
+	if out, code := run(t, conn, "new --repository tuist/bare", ""); code != 0 || !strings.Contains(out, "tuist/bare has no ready [sandbox.linux] prebuild") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	if out, code := run(t, conn, "new --repository tuist/bare --macos", ""); code != 0 || !strings.Contains(out, "tuist/bare has no [sandbox.macos] prebuild") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	if out, code := run(t, conn, "new --repository=tuist/other", ""); code != 1 || !strings.Contains(out, "No Tuist project you can reach is connected to tuist/other.") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	if out, code := run(t, conn, "new --repository tuist/app --account marek", ""); code != 1 || !strings.Contains(out, "No Tuist project of marek is connected to tuist/app.") {
+		t.Fatalf("code %d, output %q", code, out)
 	}
 }
 
@@ -462,7 +670,7 @@ func fakeMacGuest(t *testing.T, control *fakeControl) string {
 	config := &ssh.ServerConfig{PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 		control.mu.Lock()
 		defer control.mu.Unlock()
-		if meta.User() == "admin" && control.sessionKey != "" && keyLine(key) == control.sessionKey {
+		if meta.User() == "runner" && control.sessionKey != "" && keyLine(key) == control.sessionKey {
 			return nil, nil
 		}
 		return nil, errors.New("not the session key")
@@ -493,7 +701,13 @@ func fakeMacGuest(t *testing.T, control *fakeControl) string {
 					}
 					go func() {
 						defer channel.Close()
+						forwarded := false
 						for req := range requests {
+							if req.Type == "auth-agent-req@openssh.com" {
+								forwarded = true
+								_ = req.Reply(true, nil)
+								continue
+							}
 							if req.Type != "exec" {
 								_ = req.Reply(req.Type == "pty-req", nil)
 								continue
@@ -501,6 +715,13 @@ func fakeMacGuest(t *testing.T, control *fakeControl) string {
 							var payload struct{ Command string }
 							_ = ssh.Unmarshal(req.Payload, &payload)
 							_ = req.Reply(true, nil)
+							// What ssh-add -l sees through SSH_AUTH_SOCK: the
+							// agent sshd reaches over an auth-agent channel.
+							if payload.Command == "ssh-add -l" {
+								fmt.Fprintln(channel, guestAgentKeys(conn, forwarded))
+								_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+								return
+							}
 							fmt.Fprintf(channel, "guest ran %q as admin\n", payload.Command)
 							code, _ := strconv.Atoi(strings.TrimPrefix(payload.Command, "exit "))
 							_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(code)}))
@@ -512,6 +733,27 @@ func fakeMacGuest(t *testing.T, control *fakeControl) string {
 		}
 	}()
 	return listener.Addr().String()
+}
+
+func guestAgentKeys(conn ssh.Conn, forwarded bool) string {
+	if !forwarded {
+		return "no agent"
+	}
+	channel, reqs, err := conn.OpenChannel("auth-agent@openssh.com", nil)
+	if err != nil {
+		return "agent channel refused: " + err.Error()
+	}
+	defer channel.Close()
+	go ssh.DiscardRequests(reqs)
+	keys, err := agent.NewClient(channel).List()
+	if err != nil {
+		return "agent: " + err.Error()
+	}
+	var comments []string
+	for _, key := range keys {
+		comments = append(comments, key.Comment)
+	}
+	return "agent keys: " + strings.Join(comments, ",")
 }
 
 type bufferedConn struct {
@@ -533,6 +775,56 @@ func TestMacOSSandboxRunsThroughTheGuestSSHD(t *testing.T) {
 	out, code := run(t, dial(t, addr, "abcd", member), "exit 3", "")
 	if code != 3 || !strings.Contains(out, `guest ran "exit 3" as admin`) {
 		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+// ssh -A to a Mac hands the guest the member's agent, and only then: the
+// guest lists the laptop's key through it without the key leaving the laptop.
+func TestMacOSSandboxReachesTheForwardedAgent(t *testing.T) {
+	member := newSigner(t)
+	calls := make(chan map[string]string, 32)
+	control := &fakeControl{known: keyLine(member.PublicKey()), mac: true, calls: calls}
+	control.relay = fakeMacGuest(t, control)
+	addr := startGateway(t, control, time.Minute)
+
+	_, laptopKey, _ := ed25519.GenerateKey(rand.Reader)
+	keyring := agent.NewKeyring()
+	if err := keyring.Add(agent.AddedKey{PrivateKey: laptopKey, Comment: "laptop-github"}); err != nil {
+		t.Fatal(err)
+	}
+	client := dial(t, addr, "abcd", member)
+	if err := agent.ForwardToAgent(client, keyring); err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := agent.RequestAgentForwarding(session); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := session.CombinedOutput("ssh-add -l"); err != nil || !strings.Contains(string(out), "agent keys: laptop-github") {
+		t.Fatalf("err %v, output %q", err, out)
+	}
+
+	// Without -A the guest gets no agent.
+	if out, _ := run(t, dial(t, addr, "abcd", member), "ssh-add -l", ""); !strings.Contains(out, "no agent") {
+		t.Fatalf("output %q", out)
+	}
+
+	// The server's audit log learns what each connect was typed as, from
+	// where, and whether it forwarded the member's agent.
+	var connects []map[string]string
+	for len(calls) > 0 {
+		if call := <-calls; call["operation"] == "connect" {
+			connects = append(connects, call)
+		}
+	}
+	if len(connects) != 2 ||
+		connects[0]["target"] != "abcd" || connects[0]["client_ip"] != "127.0.0.1" || connects[0]["agent_forwarding"] != "true" ||
+		connects[1]["agent_forwarding"] != "" {
+		t.Fatalf("connects %v", connects)
 	}
 }
 
@@ -561,7 +853,7 @@ func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, code := run(t, ssh.NewClient(conn, chans, reqs), "whoami", ""); code != 0 {
+			if _, code := run(t, ssh.NewClient(conn, chans, reqs), "whoami", "BCD-FGH\n"); code != 0 {
 				t.Fatalf("code %d", code)
 			}
 			want := map[string]string{"v1": "203.0.113.7", "v2": "198.51.100.9"}[name]
@@ -577,6 +869,18 @@ func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
 	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute, func(g *gateway) { g.proxyProtocol = true })
 	if _, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "x", Auth: []ssh.AuthMethod{ssh.PublicKeys(member)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second}); err == nil { //nolint:gosec
 		t.Fatal("a connection without a PROXY header got in")
+	}
+}
+
+func TestHostnameFormReachesTheSandbox(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, false)}
+	addr := startGateway(t, control, time.Minute)
+
+	// What `tuist sandbox ssh-config` makes of `ssh abcd.tuist.run exit 3`.
+	out, code := run(t, dial(t, addr, "abcd.tuist.run", member), "exit 3", "")
+	if code != 3 || !strings.Contains(out, "cmd=exit 3") {
+		t.Fatalf("code %d, output %q", code, out)
 	}
 }
 

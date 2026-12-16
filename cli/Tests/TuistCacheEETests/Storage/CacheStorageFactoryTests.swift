@@ -55,24 +55,6 @@ struct CacheStorageFactoryTests {
         )
     }
 
-    @Test(arguments: [("cache-token", "cache-token"), (nil, "ci-token")] as [(String?, String)])
-    func reapiCallsSendTheExchangedCacheToken(exchanged: String?, sent: String) async throws {
-        given(serverAuthenticationController).authenticationToken(serverURL: .value(Constants.URLs.production))
-            .willReturn(.project("ci-token"))
-        given(cacheTokenStore).cacheToken(
-            authenticationURL: .value(Constants.URLs.production),
-            fullHandle: .value("tuist/project")
-        ).willReturn(exchanged)
-
-        let credential = try await subject.reapiCredential(
-            serverURL: Constants.URLs.production,
-            fullHandle: "tuist/project",
-            networkTrusted: false
-        )
-
-        #expect(credential == sent)
-    }
-
     @Test(.withScopedAlertController(), .withMockedEnvironment())
     func anExhaustedPlanAtTheExchangeKeepsLocalModulesWithoutASecondWarning() async throws {
         given(serverEnvironmentService).url(configServerURL: .any).willReturn(Constants.URLs.production)
@@ -484,5 +466,100 @@ struct CacheStorageFactoryTests {
             return await indexed.selectiveTestsStorage as? CacheStorage
         }
         return storage as? CacheStorage
+    }
+}
+
+/// Which credential REAPI module cache calls send, and to which caches.
+@Suite(.coverageAttribution)
+struct CacheStorageFactoryREAPICredentialTests {
+    private let cacheTokenStore = MockCacheTokenStoring()
+    private let serverAuthenticationController = MockServerAuthenticationControlling()
+    private let subject: CacheStorageFactory
+
+    init() {
+        subject = CacheStorageFactory(
+            cacheDirectoriesProvider: CacheDirectoriesProvider(),
+            serverAuthenticationController: serverAuthenticationController,
+            serverEnvironmentService: MockServerEnvironmentServicing(),
+            cacheURLStore: MockCacheURLStoring(),
+            cacheTokenStore: cacheTokenStore,
+            validateREAPI: { _ in }
+        )
+    }
+
+    @Test(arguments: [("cache-token", "cache-token"), (nil, "ci-token")] as [(String?, String)])
+    func reapiCallsSendTheExchangedCacheToken(exchanged: String?, sent: String) async throws {
+        given(serverAuthenticationController).authenticationToken(serverURL: .value(Constants.URLs.production))
+            .willReturn(.project("ci-token"))
+        given(cacheTokenStore).cacheToken(
+            authenticationURL: .value(Constants.URLs.production),
+            fullHandle: .value("tuist/project")
+        ).willReturn(exchanged)
+
+        let credential = try await subject.reapiCredential(
+            serverURL: Constants.URLs.production,
+            cacheURL: URL(string: "https://tuist.cache.tuist.dev")!,
+            fullHandle: "tuist/project",
+            networkTrusted: false
+        )
+
+        #expect(credential == sent)
+    }
+
+    /// A node a Tuist-hosted server lists for an account, such as that account's own Kura, gets cache
+    /// tokens only: the credential works for every organization of its owner.
+    @Test(.withMockedEnvironment(), arguments: ["https://kura.acme.example", "http://tuist.cache.tuist.dev"])
+    func reapiCallsNeverSendTheCredentialToACacheTuistDoesNotOperate(cacheURL: String) async throws {
+        await #expect(throws: CacheCredentialError.untrustedCacheNode(URL(string: cacheURL)!)) {
+            try await reapiCredentialWithoutCacheToken(serverURL: "https://tuist.dev", cacheURL: cacheURL)
+        }
+    }
+
+    @Test(.withMockedEnvironment())
+    func reapiCallsSendTheCacheTokenToACacheTuistDoesNotOperate() async throws {
+        given(serverAuthenticationController).authenticationToken(serverURL: .any).willReturn(.project("ci-token"))
+        given(cacheTokenStore).cacheToken(authenticationURL: .any, fullHandle: .any).willReturn("cache-token")
+
+        let credential = try await subject.reapiCredential(
+            serverURL: Constants.URLs.production,
+            cacheURL: URL(string: "https://kura.acme.example")!,
+            fullHandle: "tuist/project",
+            networkTrusted: false
+        )
+
+        #expect(credential == "cache-token")
+    }
+
+    @Test(.withMockedEnvironment())
+    func reapiCallsSendTheCredentialToASelfHostedServersCache() async throws {
+        let credential = try await reapiCredentialWithoutCacheToken(
+            serverURL: "https://tuist.acme.example",
+            cacheURL: "https://cache.acme.example"
+        )
+
+        #expect(credential == "ci-token")
+    }
+
+    @Test(.withMockedEnvironment())
+    func reapiCallsSendTheCredentialToTheCacheTheBuildNames() async throws {
+        Environment.mocked?.variables["TUIST_CACHE_ENDPOINT"] = "http://kura.svc.cluster.local:4000"
+
+        let credential = try await reapiCredentialWithoutCacheToken(
+            serverURL: "https://tuist.dev",
+            cacheURL: "http://kura.svc.cluster.local:4000"
+        )
+
+        #expect(credential == "ci-token")
+    }
+
+    private func reapiCredentialWithoutCacheToken(serverURL: String, cacheURL: String) async throws -> String? {
+        given(serverAuthenticationController).authenticationToken(serverURL: .any).willReturn(.project("ci-token"))
+        given(cacheTokenStore).cacheToken(authenticationURL: .any, fullHandle: .any).willReturn(nil)
+        return try await subject.reapiCredential(
+            serverURL: URL(string: serverURL)!,
+            cacheURL: URL(string: cacheURL)!,
+            fullHandle: "tuist/project",
+            networkTrusted: false
+        )
     }
 }

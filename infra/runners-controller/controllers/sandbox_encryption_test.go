@@ -12,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 )
 
 const encryptionTestLabel = "tuist.dev/sandbox-data-encryption"
@@ -287,6 +289,28 @@ func TestPlanSandboxAllocation_MaintenanceReclaimsAgentDaemonOnly(t *testing.T) 
 	}
 	if node.Spec.Unschedulable {
 		t.Fatal("maintenance must not cordon the node")
+	}
+}
+
+// A large-shape host reclaims agent sandboxes like maintenance does, and
+// leaves a remote execution worker's grant alone.
+func TestPlanSandboxAllocation_LargeShapeHostReclaimsAgentDaemonOnly(t *testing.T) {
+	node := encryptionNode("a")
+	node.Labels[podtemplate.LargeShapeHostLabel] = "true"
+	node.Status.Allocatable = corev1.ResourceList{
+		corev1.ResourceMemory: resource.MustParse("100Gi"),
+		corev1.ResourceCPU:    resource.MustParse("32"),
+	}
+	fleet := &fleetAllocation{}
+	if !planSandboxAllocation(node, sandboxDaemon{name: "sandboxd-a", node: "a"}, nil, fleet).Reclaim {
+		t.Fatal("the agent daemon on a large-shape host should be reclaimed")
+	}
+	if planSandboxAllocation(node, sandboxDaemon{name: "re-a", node: "a", execution: true}, nil, fleet).Reclaim {
+		t.Fatal("the remote execution worker must keep its grant")
+	}
+	delete(node.Labels, podtemplate.LargeShapeHostLabel)
+	if planSandboxAllocation(node, sandboxDaemon{name: "sandboxd-a", node: "a"}, nil, fleet).Reclaim {
+		t.Fatal("an unlabelled host keeps its agent sandboxes")
 	}
 }
 

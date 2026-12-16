@@ -1,6 +1,7 @@
 package vsock
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"io"
@@ -101,6 +102,9 @@ func TestAgentCompat(t *testing.T) {
 			if pong.ProtocolVersion >= 2 {
 				checkPTY(ctx, t, c)
 			}
+			if pong.ProtocolVersion >= 3 {
+				checkConnect(ctx, t, c)
+			}
 		})
 	}
 }
@@ -137,5 +141,36 @@ func checkPTY(ctx context.Context, t *testing.T, c *Client) {
 			t.Fatalf("pty ended with frame %d %v after %q", header[0], payload, output.String())
 		}
 		return
+	}
+}
+
+// checkConnect forwards a guest loopback port: the agent runs on this host,
+// so its loopback is the test's.
+func checkConnect(ctx context.Context, t *testing.T, c *Client) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		server, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer server.Close()
+		line, _ := bufio.NewReader(server).ReadString('\n')
+		_, _ = io.WriteString(server, "echo:"+line)
+	}()
+	conn, err := c.Connect(ctx, l.Addr().(*net.TCPAddr).Port)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	if _, err := io.WriteString(conn, "ping\n"); err != nil {
+		t.Fatalf("connect write: %v", err)
+	}
+	if out, err := io.ReadAll(conn); err != nil || string(out) != "echo:ping\n" {
+		t.Fatalf("connect read %q, %v", out, err)
 	}
 }

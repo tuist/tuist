@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Ephemeral network-only data; never part of a saved inbox or scene restoration.
+/// The core keeps the last briefing per account; it is never part of scene restoration.
 struct HomeView: View {
     let client: AppClient
     var preview: String? = nil
@@ -14,18 +14,21 @@ struct HomeView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             #if os(iOS)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Text(timeline.date, format: .dateTime.weekday(.wide).month(.wide).day())
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    content(at: timeline.date)
+            GeometryReader { viewport in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        Text(timeline.date, format: .dateTime.weekday(.wide).month(.wide).day())
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        content(at: timeline.date)
+                    }
+                    // The full height lets empty states center in the space below the date.
+                    .frame(maxWidth: 680, minHeight: max(0, viewport.size.height - 30), alignment: .topLeading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.top, 6)
-                .padding(.bottom, 24)
-                .frame(maxWidth: .infinity)
             }
             #else
             VStack(spacing: 28) {
@@ -57,19 +60,26 @@ struct HomeView: View {
     @ViewBuilder private func content(at date: Date) -> some View {
         let current = scenePhase == .active && (preview == nil ? client.homeGeneration : generation) == client.view.generation
             ? data : nil
-        if current?["reason"] as? String == "sign_in_required" {
-            VStack(spacing: 0) {
-                ContentUnavailableView("Welcome back", systemImage: "person.crop.circle", description: Text("Sign in again to load Home."))
+        let reason = current?["reason"] as? String
+        if reason == "sign_in_required" {
+            ContentUnavailableView {
+                Label("Welcome Back", systemImage: "person.crop.circle")
+            } description: {
+                Text("Sign in again to load Home.")
+            } actions: {
                 Button("Sign In Again") {
                     guard preview == nil, let profile = client.view.active else { return }
                     Task { await client.signIn(server: profile.server, provider: "tuist") }
                 }.buttonStyle(.borderedProminent)
             }
-        } else if current?["status"] as? String == "unavailable" {
-            ContentUnavailableView("Briefing unavailable", systemImage: "doc.text", description: Text("Home is unavailable. You may need to connect your ChatGPT subscription in Profile."))
-        } else if let expiry = current?["expires_at_seconds"] as? Double, expiry > date.timeIntervalSince1970,
-                  let snapshot = current?["snapshot"] as? [String: Any],
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let snapshot = current?["snapshot"] as? [String: Any],
                   let briefing = snapshot["briefing"] as? [String: Any] {
+            if let note = staleNote(current, reason: reason, at: date) {
+                Label(note, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             let lead = briefing["lead"] as? [String: Any]
             let asks = briefing["asks"] as? [[String: Any]] ?? []
             let updates = briefing["updates"] as? [[String: Any]] ?? []
@@ -83,12 +93,12 @@ struct HomeView: View {
             #else
             if let lead { leadStory(lead) }
             #endif
-            if !asks.isEmpty { stories(asks, title: "Also needs you", quiet: false) }
-            if !updates.isEmpty { stories(updates, title: "Worth knowing", quiet: true) }
+            if !asks.isEmpty { stories(asks, title: "Also Needs You", quiet: false) }
+            if !updates.isEmpty { stories(updates, title: "Worth Knowing", quiet: true) }
             if lead == nil, asks.isEmpty, updates.isEmpty {
                 #if os(iOS)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("No highlights for now").font(.title2.weight(.semibold))
+                    Text("No Highlights for Now").font(.title2.weight(.semibold))
                     Text("Your threads may still need attention.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -98,12 +108,16 @@ struct HomeView: View {
                     RoundedRectangle(cornerRadius: 24).fill(Noora.primary.opacity(0.08))
                 }
                 #else
-                ContentUnavailableView("No highlights for now", systemImage: "leaf", description: Text("No highlights in this snapshot. Your threads may still need attention."))
+                ContentUnavailableView("No Highlights for Now", systemImage: "leaf", description: Text("No highlights in this snapshot. Your threads may still need attention."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 #endif
             }
+        } else if current?["status"] as? String == "unavailable" || reason != nil {
+            unavailable(reason)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if failed {
             reconnect
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             #if os(iOS)
             Text("Preparing your briefing…")
@@ -119,8 +133,47 @@ struct HomeView: View {
         }
     }
 
+    /// Why there is no briefing, with the way to fix it when the person can.
+    @ViewBuilder private func unavailable(_ reason: String?) -> some View {
+        switch reason {
+        case "chatgpt_not_connected", "chatgpt_reconnect":
+            let connect = reason == "chatgpt_not_connected"
+            ContentUnavailableView {
+                if connect {
+                    Label("Connect ChatGPT", systemImage: "link")
+                } else {
+                    Label("Reconnect ChatGPT", systemImage: "arrow.triangle.2.circlepath")
+                }
+            } description: {
+                Text(connect
+                     ? "Home uses your ChatGPT subscription to prepare your briefing. Connect it in Profile."
+                     : "Your ChatGPT connection stopped working. Reconnect it in Profile to get your briefing.")
+            } actions: {
+                Button("Open Profile") {
+                    guard preview == nil else { return }
+                    Task { await client.perform("navigate", ["url": "/profile"]) }
+                }.buttonStyle(.borderedProminent)
+            }
+        default:
+            ContentUnavailableView("Briefing Unavailable", systemImage: "doc.text", description: Text("Your briefing couldn’t be prepared. Luft will try again shortly."))
+        }
+    }
+
+    /// Why a briefing on screen may be out of date.
+    private func staleNote(_ data: [String: Any]?, reason: String?, at date: Date) -> LocalizedStringKey? {
+        switch reason {
+        case "chatgpt_not_connected": return "Connect ChatGPT in Profile to update this briefing."
+        case "chatgpt_reconnect": return "Reconnect ChatGPT in Profile to update this briefing."
+        case "generation_failed": return "This briefing couldn’t be updated. Luft will try again shortly."
+        default: break
+        }
+        guard data?["status"] as? String != "refreshing" else { return nil }
+        let expired = (data?["expires_at_seconds"] as? Double).map { $0 <= date.timeIntervalSince1970 } ?? false
+        return data?["stale"] as? Bool == true || expired ? "This briefing may be out of date. Luft will update it when it can." : nil
+    }
+
     private var reconnect: some View {
-        ContentUnavailableView("Let’s reconnect", systemImage: "wifi.slash", description: Text("Home will update when you’re connected again."))
+        ContentUnavailableView("Let’s Reconnect", systemImage: "wifi.slash", description: Text("Home will update when you’re connected again."))
     }
 
     /// Only the first fetch or an expired briefing needs a placeholder. Refreshes never replace content.
@@ -144,9 +197,7 @@ struct HomeView: View {
                 Spacer()
                 Image(systemName: "wind").font(.title2).foregroundStyle(Noora.primary).accessibilityHidden(true)
             }
-            Text("Your briefing")
-                .font(.largeTitle)
-                .accessibilityAddTraits(.isHeader)
+            // The toolbar already titles the page Home; a second large title would repeat it.
             Text("The threads worth picking up.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
@@ -154,9 +205,9 @@ struct HomeView: View {
 
     private func leadStory(_ row: [String: Any]) -> some View {
         let (label, symbol): (LocalizedStringKey, String) = switch row["lead_kind"] as? String {
-        case "decision": ("Review decision", "checkmark.circle")
+        case "decision": ("Review Decision", "checkmark.circle")
         case "blocker": ("Unblock", "link")
-        default: ("Start here", "wind")
+        default: ("Start Here", "wind")
         }
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
@@ -171,7 +222,7 @@ struct HomeView: View {
                 .font(.body).fixedSize(horizontal: false, vertical: true)
             Text(reason(row["reason"] as? String)).font(.caption).foregroundStyle(.secondary)
             Button { open(row) } label: {
-                Label("Open thread", systemImage: "arrow.right")
+                Label("Open Thread", systemImage: "arrow.right")
                     .frame(minHeight: 28)
             }
             .buttonStyle(.borderedProminent)
@@ -185,9 +236,9 @@ struct HomeView: View {
     #if os(iOS)
     private func featuredStory(_ row: [String: Any]) -> some View {
         let (label, symbol, tint): (LocalizedStringKey, String, Color) = switch row["lead_kind"] as? String {
-        case "decision": ("Review decision", "checkmark.circle", .blue)
-        case "blocker": ("Unblock", "link", .orange)
-        default: ("Start here", "wind", Noora.primary)
+        case "decision": ("Review Decision", "checkmark.circle", Noora.primary)
+        case "blocker": ("Unblock", "link", Noora.labelDestructive)
+        default: ("Start Here", "wind", Noora.primary)
         }
         return Button { open(row) } label: {
             VStack(alignment: .leading, spacing: 12) {
@@ -207,7 +258,7 @@ struct HomeView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Divider().padding(.top, 4)
                 HStack {
-                    Text("Open thread").font(.subheadline.weight(.semibold))
+                    Text("Open Thread").font(.subheadline.weight(.semibold))
                     Spacer(minLength: 12)
                     Image(systemName: "arrow.right")
                         .font(.subheadline.weight(.semibold))
@@ -272,7 +323,7 @@ struct HomeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Open thread")
+        .accessibilityHint("Opens the thread")
     }
 
     private func open(_ row: [String: Any]) {
@@ -292,14 +343,18 @@ struct HomeView: View {
             ["title": "Cache rollout update", "summary": "The team has narrowed down the remaining validation work in the conversation you joined.", "reason": "participation", "priority": "worth_knowing", "path": "/threads/00000000-0000-0000-0000-000000000002"]
         ]
         let rows = preview == "empty" || preview == "refreshing_empty" ? [] : preview == "updates" ? examples.filter { $0["priority"] as? String == "worth_knowing" } : examples
-        previewData = ["status": preview == "refreshing" || preview == "refreshing_empty" || preview == "generating" ? "refreshing" : preview == "unavailable" || preview == "sign_in" ? "unavailable" : "ready",
+        let unavailable = ["unavailable", "sign_in", "not_connected", "reconnect_empty"].contains(preview)
+        previewData = ["status": preview == "refreshing" || preview == "refreshing_empty" || preview == "generating" ? "refreshing" : unavailable ? "unavailable" : "ready",
                 "expires_at_seconds": expiry.timeIntervalSince1970,
                 "snapshot": ["generated_at": formatter.string(from: Date()), "items": rows,
                              "briefing": ["lead": rows.first(where: { $0["priority"] as? String == "needs_you" }) as Any,
                                           "asks": Array(rows.filter { $0["priority"] as? String == "needs_you" }.dropFirst()),
                                           "updates": rows.filter { $0["priority"] as? String == "worth_knowing" }]]]
         if preview == "sign_in" { previewData?["reason"] = "sign_in_required" }
-        if preview == "generating" { previewData?["snapshot"] = nil; previewData?["expires_at_seconds"] = nil }
+        if preview == "generating" || unavailable { previewData?["snapshot"] = nil; previewData?["expires_at_seconds"] = nil }
+        if preview == "not_connected" { previewData?["reason"] = "chatgpt_not_connected" }
+        if preview == "reconnect_empty" || preview == "reconnect" { previewData?["reason"] = "chatgpt_reconnect" }
+        if preview == "stale" { previewData?["stale"] = true }
         if preview == "decision" || preview == "blocker",
            var snapshot = previewData?["snapshot"] as? [String: Any],
            var briefing = snapshot["briefing"] as? [String: Any],

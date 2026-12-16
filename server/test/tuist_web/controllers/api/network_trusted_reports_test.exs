@@ -16,9 +16,11 @@ defmodule TuistWeb.API.NetworkTrustedReportsTest do
   alias TuistEx.Analytics.ExUnitFormatter
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.TestReports
   alias TuistWeb.Plugs.ReportPublishingPlug
 
   setup do
+    TestReports.stub_storage()
     user = AccountsFixtures.user_fixture(preload: [:account])
     stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn -> true end)
     %{user: user}
@@ -86,10 +88,12 @@ defmodule TuistWeb.API.NetworkTrustedReportsTest do
 
     for version <- [nil, "99.future"] do
       body = if version, do: Map.put(payload, :contract_version, version), else: Map.delete(payload, :contract_version)
+      # A Mix report is answered once stored; its job writes the run.
       response = conn |> publish(project, "/tests", body) |> json_response(200)
-      assert_network_actor(response)
+      TestReports.write_all()
       {:ok, test} = Tests.get_test(response["id"], preload: [:test_case_runs])
       assert test.submission_auth == "network_trusted"
+      assert test.claimed_actor_id == "developer-123"
       assert [run] = test.test_case_runs
       assert run.status == "success"
       assert run.actor_account_id == 0
@@ -181,11 +185,21 @@ defmodule TuistWeb.API.NetworkTrustedReportsTest do
         ]
       }
 
-      response = conn |> publish(project, "/tests", body) |> json_response(200)
+      response =
+        if system == :mix do
+          # Answered once stored, without the run's children; its job writes the run.
+          response = conn |> publish(project, "/tests", body) |> json_response(200)
+          TestReports.write_all()
+          response
+        else
+          response = conn |> publish(project, "/tests", body) |> json_response(200)
+          assert_network_actor(response)
+          assert [child_response] = response["test_case_runs"]
+          assert child_response["actor"] == response["actor"]
+          response
+        end
+
       refute response["id"] == client_id
-      assert_network_actor(response)
-      assert [child_response] = response["test_case_runs"]
-      assert child_response["actor"] == response["actor"]
       {:ok, test} = Tests.get_test(response["id"], preload: [:test_case_runs])
       assert test.account_id == 0
       assert test.actor_account_id == 0

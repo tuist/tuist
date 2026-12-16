@@ -355,6 +355,33 @@ defmodule Tuist.Runners.DispatchTest do
       assert Map.get(counts, "queued", 0) == 1
     end
 
+    test "stores when GitHub created the job, apart from when its webhook arrived" do
+      account = enabled_account()
+
+      installed_for(account)
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      workflow_job_id = System.unique_integer([:positive])
+
+      payload =
+        [owner: account.name, id: workflow_job_id, run_id: 7]
+        |> queued_payload()
+        |> put_in(["workflow_job", "created_at"], "2026-12-10T17:02:11Z")
+
+      assert {:ok, :queued} = Dispatch.handle_webhook(payload, 1)
+      :ok = perform_job(FlushJobTransitionEventsWorker, %{})
+
+      assert {:ok, job} = Jobs.get_for_account(account.id, workflow_job_id)
+      assert job.github_created_at == ~U[2026-12-10 17:02:11.000000Z]
+      assert DateTime.after?(job.enqueued_at, job.github_created_at)
+
+      assert [replicated] = Jobs.list_for_workflow_run(account.id, "#{account.name}/repo", 7)
+      assert replicated.github_created_at == ~U[2026-12-10 17:02:11.000000Z]
+    end
+
     test "returns an enqueue failure so the webhook worker retries it" do
       account = enabled_account()
 
@@ -1291,6 +1318,49 @@ defmodule Tuist.Runners.DispatchTest do
       rollout |> Ecto.Changeset.change(status: :aborted) |> Repo.update!()
       assert pool_of.(account) == "#{prefix}-ber1-bundle-26"
       assert pool_of.(other) == "#{prefix}-ber1-bundle-26"
+    end
+
+    test "a Linux runner image rollout routes its started waves to the shape's open candidate pool", %{account: account} do
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+      {:ok, _} = Profiles.create(account, %{name: "linux-rollout", platform: :linux, vcpus: 2, memory_gb: 8})
+      {:ok, _} = Profiles.create(other, %{name: "linux-rollout", platform: :linux, vcpus: 2, memory_gb: 8})
+
+      pool_of = fn owner ->
+        {:ok, %{pool_name: pool}} = Dispatch.resolve_dispatch_target(owner, ["tuist-linux-rollout"])
+        pool
+      end
+
+      line = pool_of.(account)
+      candidate = line <> "-candidate"
+
+      rollout =
+        Repo.insert!(%ImageRollout{
+          release: "0.84.0",
+          mode: :progressive,
+          platform: :linux,
+          wave_started_at: DateTime.truncate(DateTime.utc_now(), :second)
+        })
+
+      line_row =
+        Repo.insert!(%ImageRolloutLine{
+          runner_image_rollout_id: rollout.id,
+          line: "linux.2vcpu-8gb",
+          candidate_pool: candidate,
+          target_image: "ghcr.io/tuist/tuist-linux-runner@sha256:" <> String.duplicate("a", 64)
+        })
+
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: account.id, wave: 0})
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: other.id, wave: 1})
+
+      # Not opened yet: no candidate pool exists to route to.
+      assert pool_of.(account) == line
+
+      line_row
+      |> Ecto.Changeset.change(candidate_opened_at: DateTime.truncate(DateTime.utc_now(), :second))
+      |> Repo.update!()
+
+      assert pool_of.(account) == candidate
+      assert pool_of.(other) == line
     end
 
     test "without a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do

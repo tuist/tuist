@@ -213,6 +213,42 @@ defmodule Atlas.MCP.ProxyTest do
     assert message =~ "not available"
   end
 
+  # Upstream sessions belong to the Slack agent's shared operator, so no Slack
+  # speaker reaches an upstream, whatever their own scopes or tool groups.
+  test "gives Slack agent sessions no upstream tools and never contacts an upstream" do
+    reject(&Req.post/1)
+
+    for {config, tool} <- [
+          {proxy_config(), "grafana__query_prometheus"},
+          {atlas_identity_proxy_config(), "tuist__get_test_run"}
+        ],
+        assigns <- [
+          %{
+            audit_interface: "slack",
+            mcp_claims: %{
+              "slack_agent" => "systems_investigator",
+              "mcp_tool_groups" => ["observability"],
+              "slack_requester_scopes" => Atlas.Authorization.all_scopes()
+            }
+          },
+          %{mcp_claims: %{"slack_agent" => "systems_investigator", "mcp_tool_groups" => ["observability"]}},
+          %{audit_interface: "slack"}
+        ] do
+      stub(Config, :get, fn -> config end)
+      conn = %{assigns: Map.put(assigns, :current_user, %User{email: "pedro@tuist.dev"})}
+
+      assert Proxy.list_hoisted_tools(conn) == []
+
+      assert {:error, message} = Proxy.call_hoisted_tool(conn, tool, %{})
+      assert message =~ "not available"
+
+      [server, _tool] = String.split(tool, "__")
+      assert {:error, _message} = Proxy.call_hoisted_tool(conn, "#{server}__atlas_connection_status", %{})
+      assert {:error, _message} = Proxy.connection_status(conn, server)
+      assert {:error, _message} = Proxy.call_upstream_tool(server, conn, "anything", %{})
+    end
+  end
+
   test "keeps upstream observability tools available for restricted observability sessions" do
     conn = %{assigns: %{mcp_claims: %{"mcp_tool_groups" => ["observability"]}}}
 
@@ -443,7 +479,7 @@ defmodule Atlas.MCP.ProxyTest do
   end
 
   for {label, assigns} <- [
-        {"the Slack agent", %{audit_interface: "slack"}},
+        {"a worker", %{audit_interface: "worker"}},
         {"a caller that names no interface", %{}},
         {"an unknown interface", %{audit_interface: "email"}}
       ] do

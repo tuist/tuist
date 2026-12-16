@@ -19,6 +19,26 @@ sandboxPorts:
     certificateIssuer: letsencrypt-cloudflare
     originHostname: ports-origin.tuist.dev
 
+# `ssh tuist.run` (infra/sandbox-ssh), as on staging since 2026-12-08.
+# tuist.run's apex is a DNS-only CNAME to the origin below, kept by hand in
+# the tuist.run Cloudflare zone: the proxy does not carry SSH.
+sandboxSsh:
+  enabled: true
+  host: tuist.run
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: general
+  hostKeySecretName: tuist-sandbox-ssh-host-key
+  hostKeyGenerated: true
+  proxyProtocol: true
+  service:
+    annotations:
+      load-balancer.hetzner.cloud/name: tuist-production-sandbox-ssh
+      load-balancer.hetzner.cloud/location: fsn1
+      load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
+      load-balancer.hetzner.cloud/uses-proxyprotocol: "true"
+      external-dns.alpha.kubernetes.io/hostname: ssh-origin.tuist.dev
+      external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+
 dataNetworkPolicy:
   # Live on staging and canary since 2026-11-25 with no drops.
   enabled: true
@@ -91,6 +111,15 @@ server:
   # scripts/server-debian-suite-switch.sh tuist-k8s-production tuist bookworm
   image:
     debianSuite: trixie
+  # Two new pods at a time: at the autoscaler's 7 replicas, one at a time took
+  # about 2:50 of every deploy. Each pod holds TUIST_DATABASE_POOL_SIZE (15)
+  # direct connections, and terminating pods keep theirs for up to the 60 s
+  # grace period while maxSurge does not count them, so postgresql.cnpg
+  # max_connections budgets all 7 old and 7 new pools (helm:server-rollout).
+  strategy:
+    rollingUpdate:
+      maxSurge: 2
+      maxUnavailable: 0
   cacheS3:
     bucket: tuist-cas-production
     xcodeCacheBucket: tuist-xcode-cache-production
@@ -157,9 +186,20 @@ server:
       currentKeyId: k2026-11
     originAppKey:
       enabled: true
+    # LEGACY_BITRISE_ACCOUNTS/account_ids must exist in this env's vault
+    # before this deploys; remove after 2027-01-01.
+    legacyBitriseAccounts:
+      enabled: true
     # Only production: the Claude Console's federation trusts the
     # https://tuist.dev/oidc/claude-linked-billing issuer alone.
     claudeLinkedBilling:
+      enabled: true
+    # Sign in with ChatGPT (Zero to Bazel): off until OpenAI issues Tuist a
+    # client ID approved for ChatGPT plan usage, stored as CHATGPT/client_id.
+    chatgpt:
+      enabled: false
+    # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
+    zeroToBazelGithubApp:
       enabled: true
     apns:
       enabled: true
@@ -294,12 +334,14 @@ server:
     # TLS distribution, one step per deploy: off -> accept -> on -> only.
     # Back the same way. See "Encrypting internal links" in README.md.
     tls:
-      mode: "off"
+      mode: "on"
   # TLS for the internal API's in-cluster callers, one step per deploy:
   # off -> serve -> use. Back the same way. See "Encrypting internal links"
   # in README.md.
   internalTLS:
-    mode: "off"
+    mode: "serve"
+    # Callers stay on plaintext. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap production off`.
 
   extraEnv:
     # Selects the runtime deployment target (Tuist.Environment.env()). The
@@ -334,7 +376,7 @@ server:
     # Exposes the managed Kura regions in account settings. Regions now
     # reconcile inside this workload cluster; per-region Kura node pools
     # decide placement.
-    # ber1-runners is the rack sites' cache, one replica on ber1-store-a and
+    # ber1-runners is the rack sites' cache, one replica on alder-store-a and
     # one on larch-store-a; only the accounts the runner_site_cache flag
     # enables, and whose jobs run at a rack site, get a node there.
     # larch-runners and scw-fr-par-runners are retired (Tuist.Kura.Regions)
@@ -391,6 +433,12 @@ server:
     # fleet-wide misfire, to one day's worth of regions rather than all of them.
     - name: TUIST_KURA_PLACEMENT_AUTOMATIC_APPLIES_PER_DAY
       value: expand=all,correct=all,relocate=all,retire=25
+    # Every production Kura pod reads its tenant-bound credential
+    # (kuraController.managedCredentials), so the Kura endpoints stop honouring
+    # the deployment-wide one, which acts for any account (TUIST-X10-01).
+    # Roll back by removing this entry.
+    - name: TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED
+      value: "false"
     # Hand cluster-networked fleets the in-cluster cache endpoint. macOS
     # resolves to its rack site's private gateway (ber1-runners), and jobs
     # at no site fall back to the public cache. linux resolves through
@@ -428,23 +476,21 @@ server:
       value: tuist-server
     - name: TUIST_ATLAS_TOKEN_MAX_TTL_SECONDS
       value: "3600"
-    # The internal Atlas SQL runner drops to the least-privilege tuist_ops_ro role
-    # via `SET LOCAL ROLE`, so writes are blocked by role privileges, not only by
-    # the read-only transaction. The web -> tuist_ops_ro membership that permits
-    # the switch is reconciled by CNPG (`managed.roles[tuist_web].inRoles`).
-    - name: TUIST_ATLAS_DB_READONLY_ROLE
-      value: tuist_ops_ro
     - name: TUIST_ATLAS_TOKEN_JWKS
       value: >-
         {"keys":[{"use":"sig","kty":"RSA","kid":"RlVpaMmFrqqIHY46_HT42inm4mfvqBKfwLVJiPCcl7g","alg":"RS256","n":"urnlzTgGSYHPHyc-sjXI7lzdx3ChfMpqUMpwuj1vgBMywpvdjFEKZ-5xWBBfS_GIna4q--YBau4zo21xFw0Jd-Ye8l4daXozFTwB1oOv-xOoIL7YITR8dtXsXzqeGIKx1rt90jE2vgvYQDBnkIf9ohgDIApbLICYGSAko5MfdypYhiO52KOxum8nB5dwIaKhr2-DiLQtFQbl__c6Uk2dFpW0_5u4d-uO6yspp5iVo54sc7XIlFNxPBlx2uVQZe8tvTH9Ipc_sovDjMfoKH7g0fG14q6xQU5CkQD1pNS__6J3xFvFYQEp3wXu4i_Rin65EI9GvNKtbZkH-sQ5e8jzLw","e":"AQAB"}]}
 
   # At 5 the HPA sat at its maximum while CPU ran at ~135% of target, and the
-  # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). md-0 in
-  # infra/k8s/clusters/workloads/production/cluster.yaml is sized for 7.
+  # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). At 7 it
+  # sat at its maximum again with CPU at 104-139% of a 1 CPU request
+  # (2026-12-14). md-0 in infra/k8s/clusters/workloads/production/cluster.yaml
+  # is sized for 10 plus rollout surge and one lost node, but Postgres's
+  # max_connections (400) holds 8: a rollout can keep two web pools per
+  # replica open (infra/mise/tasks/helm/server-rollout.sh checks the budget).
   autoscaling:
     enabled: true
     minReplicas: 2
-    maxReplicas: 7
+    maxReplicas: 8
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: 80
 
@@ -492,12 +538,15 @@ server:
     enabled: true
 
   # Full prod resource envelope — sized against the ccx23 worker. Replicas
-  # use 1–1.3 cores, but 1500m left only one md-0 node with room for a
-  # rollout's new pod and production deploys stalled on "Insufficient cpu"
-  # (2026-12-03). Raise this only together with md-0 capacity.
+  # use 1.1–1.3 cores. At a 1000m request the scheduler placed one on a node
+  # whose real usage reached 98%, and its requests ran up to 18 times slower
+  # than the other replicas' (2026-12-14), so the request now covers real use.
+  # 1500m stalled deploys on "Insufficient cpu" with 11 md-0 nodes
+  # (2026-12-03); md-0 grew to 15 for it. Change this only together with
+  # md-0 capacity.
   resources:
     requests:
-      cpu: "1000m"
+      cpu: "1500m"
       memory: "2Gi"
     limits:
       cpu: "3000m"
@@ -584,6 +633,13 @@ kuraScheduler:
   assignPods: true
 
 kuraController:
+  # Count managed peer dials to non-public addresses outside the pod's own
+  # deployment (TUIST-X8-06, kura_peer_dial_refusals_total) before any
+  # environment enforces them. Pods adopt it on their next Kura image change.
+  peerDialPolicy: audit
+  # Tenant-bound Kura credentials (TUIST-X10-01), after staging and canary.
+  managedCredentials:
+    enabled: true
   # Off the processor pool, which has no memory to spare beside the processor.
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
@@ -667,20 +723,21 @@ kuraVolumesCSI:
   # gnbzx-gmn2k and gnbzx-d5ltg, us-central 9bg76-5kr98 and 9bg76-9rhgh, every
   # us-east host (converted 2026-11-11 to 11-13 through the landing box
   # 5764k-5p29k), every us-west host, the eu-east landing box nh9pb-7bnjr
-  # (lvm-v1 since 2026-11-13), and both ap-southeast hosts.
+  # (lvm-v1 since 2026-11-13), both ap-southeast hosts, and the racks' storage
+  # nodes alder-store-a and larch-store-a (pools prepared 2026-12-11 and 12-13).
   # Only accounts on the kura_thin_volumes flag move; listing a region changes
   # no other manifest.
-  thinRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast]
+  thinRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast, ber1-runners]
   # Every account in these regions is on thin. sa-west and us-central were
   # converted host by host (2026-11-09), us-east, us-west and ap-southeast the
   # same way (2026-11-13 and 11-14); eu-east is converting through its landing
   # box, and eu-west host by host through ndgzl (wise and bumble moved to
   # eu-east meanwhile). New instances land only on thin-ready nodes.
   #
-  # ber1-runners stays off thin until ber1-store-a is reinstalled lvm-v1. Its
-  # firmware has no network boot entry and no install stick is plugged in, so
-  # the reinstall needs someone at the rack first.
-  thinEnrolledRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast]
+  # ber1-runners has one storage node per site, so each site converts in place:
+  # mark its node tuist.dev/kura-lvm-migrate=in-place (not cordoned) after
+  # moving every primary to the other site (kura-controller/thin-migration.md).
+  thinEnrolledRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast, ber1-runners]
 
 # CloudNativePG cluster — production shape. 3 instances (primary + 2
 # sync replicas), 100Gi per instance. Each instance is a streaming
@@ -723,28 +780,42 @@ postgresql:
     # sizes that fit the instance.
     #   - shared_buffers ≈ 25% of memory limit (Postgres rule of thumb)
     #   - effective_cache_size ≈ 75% (planner hint; counts Linux page cache)
-    #   - work_mem sized so 200 connections × work_mem stays << memory
-    #     limit even when several sorts run concurrently (here 200 × 32 MB
-    #     = 6.4 GB max footprint, comfortably below 16 GB)
+    #   - work_mem is per sort/hash operation; max_connections below is an
+    #     admission ceiling for idle rollout pools, not a load target
+    #     (steady state is about 140 backends)
     #   - maintenance_work_mem bumped from the 64 MB default so VACUUM
     #     and index rebuilds aren't artificially slow
     #
-    # The web tier autoscales to 5 replicas, each holding a direct pool of
-    # TUIST_DATABASE_POOL_SIZE (15): 5 x 15 = 75, plus the processor, the
-    # migration job, and replication/monitoring/superuser overhead. The
-    # operator default max_connections of 100 is too tight for that at peak
-    # (and during a deploy surge). Raise it so the direct topology fits with
-    # headroom; ~200 connections cost ~2 GiB, well inside the 16Gi limit.
+    # One rollout of the web tier at its 7 autoscaled replicas can keep all
+    # old pools (TUIST_DATABASE_POOL_SIZE 15) open through their 60 s
+    # termination grace while all replacements connect: 2 x 7 x 15 = 210.
+    # Two overlapping PgBouncers x 3 db/user pairs x 20 = 120 more, plus 30
+    # for migrations, replication, monitoring and reserved slots: 360, plus
+    # 40 spare. At 200, every deploy on 2026-12-11 hit 53300. Same budget
+    # as canary; see "Canary rollout backend budget" in infra/cnpg/README.md.
     #
     # pg_stat_statements is preloaded for per-query latency observability:
     # queries grouped by parameterized fingerprint, with calls / mean /
     # stddev / max.
+    #
+    # Slow-statement logging traces single-row writes that stalled for
+    # 0.3-0.7 s (December 2026). With the extended protocol the logged
+    # duration excludes the commit, so a stall missing from the log was
+    # spent committing; the WAL timing in pg_stat_wal then shows whether
+    # the fsync or the standby wait took it. Bind values stay out of the
+    # log because rows such as sandbox commands hold customer content.
+    # All of these reload without a restart.
     parameters:
-      max_connections: "200"
+      max_connections: "400"
       shared_buffers: "4GB"
       effective_cache_size: "12GB"
       work_mem: "32MB"
       maintenance_work_mem: "512MB"
+      log_min_duration_statement: "250ms"
+      log_parameter_max_length: "0"
+      log_lock_waits: "on"
+      track_io_timing: "on"
+      track_wal_io_timing: "on"
     # `shared_preload_libraries` is a fixed parameter managed by the CNPG
     # operator and rejected by the admission webhook if listed under
     # `parameters` above — extra libs go in this list instead and the
@@ -763,13 +834,15 @@ postgresql:
       size: "250Gi"
     # Requests sized to fit three instances under hard pod anti-affinity
     # alongside the rest of the pool tenants; limits left generous so
-    # Postgres runtime peaks aren't capped by the scheduling budget.
+    # Postgres runtime peaks aren't capped by the scheduling budget. At
+    # 4 CPUs the primary, averaging 2, was throttled 15-17% of the time and
+    # single writes stalled for up to a second (December 2026).
     resources:
       requests:
         cpu: "1500m"
         memory: "6Gi"
       limits:
-        cpu: "4000m"
+        cpu: "8000m"
         memory: "16Gi"
     backup:
       destinationPath: s3://tuist-prod-pg-backups/
@@ -864,6 +937,15 @@ clickhouse:
       # between members wants.
       nodeSelector:
         node.cluster.x-k8s.io/pool: general
+      # Above the 100m default because a saturated node shares CPU by
+      # request: at 100m a member gets a fraction of what it uses beside the
+      # server and controllers on the general pool. The member holding the
+      # ClickHouse sessions uses 0.14 cores at the median and peaked at 0.5;
+      # starved of CPU, its request latency tripled and quorum inserts timed
+      # out. No CPU limit, which would throttle it instead.
+      resources:
+        requests:
+          cpu: 500m
     # Reachable over the tailnet as well as in-cluster, because the
     # xcresult-processor is not on the pod network: it runs in a Tart VM on
     # the macOS fleet, so the Service name every other writer resolves does
@@ -933,6 +1015,11 @@ registryCache:
     existingSecret: rustfs-docker-mirror
 
 processor:
+  # Doubled from the chart's 5 after the 2026-12-08 process_build backlog: one
+  # account's slow custom S3 bucket stalled downloads for up to 3 minutes and
+  # held most of the 10 slots while CPU sat at ~1.4 of 12 cores. A pod ran 20
+  # during that incident at ~2.5 GiB memory and ~300 MiB of /tmp.
+  queueConcurrency: 10
   extraEnv:
     # Must match the server's TUIST_DEPLOY_ENV above so the processor pod
     # runs as the same env (Tuist.Environment.env()) as the web tier.
@@ -940,6 +1027,11 @@ processor:
       value: prod
     - name: TUIST_OTEL_EXPORTER_OTLP_ENDPOINT
       value: http://k8s-monitoring-alloy-receiver.observability.svc.cluster.local:4317
+    # One Postgres connection per build slot (through the transaction-mode
+    # PgBouncer). Explicit so a deploy also replaces the 20 set by hand during
+    # that incident, which Helm otherwise leaves on the Deployment.
+    - name: TUIST_DATABASE_POOL_SIZE
+      value: "10"
   # The 24Gi ceiling this used to carry assumed each replica owned a whole
   # cpx51 (16 vCPU / ~30.6 GiB allocatable) minus kube-system overhead. That
   # assumption never held: the pool is pinned by nodeSelector but not tainted,
@@ -1505,13 +1597,13 @@ ovhFleets:
     # adopting it. Growing the fleet is `baremetal:prep-ovh` on each new box,
     # then this number.
     #
-    # Fifteen boxes carry the Linux runner fleet: 128 GB each is 32 slots at the
-    # chart's 1 vCPU / 4 GB slot size, so 480 in total. Slots and threads are 1:1
+    # Eighteen boxes carry the Linux runner fleet: 128 GB each is 32 slots at the
+    # chart's 1 vCPU / 4 GB slot size, so 576 in total. Slots and threads are 1:1
     # on this shape, so there is no oversubscription headroom to absorb a burst;
     # capacity grows by box count rather than by packing slots tighter. A box
     # seats at most one 16 vCPU Pod, so the box count is also the ceiling on
     # concurrent 16 vCPU jobs.
-    replicas: 15
+    replicas: 18
     # A fresh join installs this kubelet minor; from v1.36 the Kata host also
     # runs the pod-level resource managers. Keep it at or below the control
     # plane's version. OnDelete: the box only moves when its Machine is deleted
@@ -1562,9 +1654,9 @@ ovhFleets:
       item: OVH_FLEET_SSH
 
 # BER1 rack fleet: M5 Pro Mac minis (Z1UD001N2: 18-core CPU, 64 GB, 10GbE,
-# 2 TB) in three-up trays behind the rack's two edges, eight on each chain:
-# b01 to b06, b15 and b16 on chain B (ber1-tor-b and ber1-pdu-b), b07 to b14
-# on chain A (ber1-tor-a and ber1-pdu-a). Declared here because the rack
+# 2 TB) in three-up trays behind the rack's two edges: b01 to b06, b15, b16,
+# b20 and b21 on chain B (ber1-tor-b and ber1-pdu-b), b07 to b14 and b17 to
+# b19 on chain A (ber1-tor-a and ber1-pdu-a). Declared here because the rack
 # is in production (kubernetes.namespace in
 # infra/rack-switch-fleet/sites/ber1.json); no other env may declare it too.
 #
@@ -1593,15 +1685,16 @@ rackFleet:
   sshIngressAllowCIDRs:
     - 10.10.0.2/32
     - 10.10.0.3/32
-  # The storage nodes' Kura gateways on the machines segments: ber1-store-a's
+  # The storage nodes' Kura gateways on the machines segments: alder-store-a's
   # and larch-store-a's. One list for every rack host; a host has no route to
-  # the other site's.
+  # the other site's. 10.10.0.11 is retired ber1-store-a's; dropping it
+  # re-pushes every mini's config, so it goes with the next change that does.
   vmCacheGatewayCIDRs:
-    - 10.10.0.11/32
+    - 10.10.0.12/32
     - 10.20.0.11/32
   # The store of both sites' GitHub Actions cache: larch-store-a's RustFS
   # (infra/helm/shard-storage-rustfs, values-production-larch.yaml), which
-  # ber1's hosts reach through ber1-store-a's entrance and larch's below
+  # ber1's hosts reach through alder-store-a's entrance and larch's below
   # through their own.
   actionsCacheStore: https://s3-larch-via-ber1.tuist.dev/
   # The racks' VM image cache, on larch-store-a for both racks: its /data is
@@ -1609,12 +1702,13 @@ rackFleet:
   # 64 GiB cache there off: zot stages a whole image before writing it, so a
   # fetch needs about twice its size, plus the previous tag while it ages out).
   #
-  # Served at larch-store-a's tailnet address until the inter-site link routes
-  # the machines segments to each other: alder's minis have no route to
-  # 10.20.0.11 and accept no subnet routes, but reach a tailnet peer, which
-  # the tailnet policy grants them on tcp:5000 (infra/tailscale/acls.json).
-  # Their VMs are refused the tailnet range by the hosts' pf. Once the link
-  # carries 10.10.0.0/24 <-> 10.20.0.0/24, move it to 10.20.0.11.
+  # Served at larch-store-a's machines address, 10.20.0.11, to larch's minis
+  # only (`site: larch`); alder's minis pull from their own cache below. Until
+  # 2026-12-10 it was served at its tailnet address (100.66.71.20) to both
+  # racks, and a mini's tailscaled encrypts in userspace: on larch-runner-b02
+  # a pull at 220 MB/s held 3.3 host cores in tailscaled plus 1.4 in `tart
+  # pull`, and a sandbox guest's fork+exec took twice as long meanwhile. The
+  # machines segment is one hop (0.4 ms from b02) and costs the host nothing.
   #
   # Route hosts one deploy at a time in `routeHosts`, after the prewarm set has
   # synced; each one re-pushes that mini's launchd config. Taking a host out is
@@ -1628,19 +1722,22 @@ rackFleet:
   # host's digest request is stored untagged, and retention deletes it an hour
   # after it lands, pulled or not, so the next request fetches it again.
   #
-  # 4 TiB, from GHCR's manifests at runner-image@0.70.0 (1 TiB filled on
-  # 2026-11-27): the rack's 20 images (10 Xcodes on macOS 26 and 27, 58-76
-  # GB each) are 1,109 GB of distinct blobs; a release adds ~50-60 GB of
-  # runner overlays, kept a day after the rack's last pull. zot stages every
-  # fetch whole in `.sync` (it copies the blobs it already holds into the
-  # staging dir), the hosts ask for a release's 20 digests at once, and the
-  # prewarm's tag fetch of the same image is a separate fetch: ~1.4 TB of
-  # staging. That is ~2.7 TB at a release today. Through the Xcode bundle
-  # overlap, five bundles beside the per-Xcode images add an estimated
-  # ~0.55 TB stored and as much staging, ~3.8 TB at a release. Dropping the
-  # per-Xcode images once the bundles carry every account takes it back
-  # under 1.5 TB: then shrink it to 2048 (a new volume, filled again from
-  # ghcr.io). Memory
+  # 2 TiB per cache. zot stages every fetch whole in `.sync` (it copies the
+  # blobs it already holds into the staging dir), the hosts ask for a
+  # release's digests at once, and the prewarm's tag fetch of the same image
+  # is a separate fetch, so a release briefly needs the stored set plus about
+  # twice the images it fetches. Since early December the racks run only the
+  # bundles: at runner-image@0.86.3 the four bundles and their bases are
+  # 405 GiB of distinct blobs (zot reported 469 GB stored on larch-store-a on
+  # 2026-12-11), a release adds ~10 GiB of overlays, and the four bundle
+  # images are 436 GiB, so a release peaks near 1.3 TiB. The largest daily
+  # rise of larch-store-a's /data from 3 to 11 December, while its cache
+  # served both racks, was ~690 GiB, a cache peak near 1.1 TiB. It was 4 TiB
+  # while the rack also ran ten per-Xcode images (1,109 GB of distinct blobs
+  # at runner-image@0.70.0, ~3.8 TB at a release); a rack pool on per-Xcode
+  # images again needs that back. A full cache fails the fetch and the mini
+  # pulls from ghcr.io; the Rack image cache alert reports it. A new size is a
+  # new volume, filled again from ghcr.io. Memory
   # is larch-store-a's tight resource (12.2 GiB allocatable, ~10.5 GiB already
   # requested by Kura), so the limit is half the chart's default.
   imageCache:
@@ -1648,8 +1745,16 @@ rackFleet:
     routeHosts: ["*"]
     nodes:
       - name: larch-store-a
-        address: 100.66.71.20
-    sizeGi: 4096
+        address: 10.20.0.11
+        site: larch
+      # Alder's own cache, at alder-store-a's machines address, which only
+      # alder's minis reach, as larch's is only larch's: each rack pulls from
+      # its own cache, then ghcr.io. Not its tailnet address: that changes on
+      # every reinstall.
+      - name: alder-store-a
+        address: 10.10.0.12
+        site: ber1
+    sizeGi: 2048
     prewarm:
       - "bundle-27"
       - "bundle-27-macos-27"
@@ -1803,9 +1908,50 @@ rackFleet:
       power:
         pdu: ber1-pdu-b
         outlet: "8"
-      # No power cable yet, so it cannot boot. Unpark once it is cabled to
-      # outlet 8 and the outlet reads a load.
-      parked: true
+    # The five minis of 9 Dec 2026: b17 to b19 on chain A (ber1-tor-a ports
+    # 10-12, ber1-pdu-a outlets 16-18), b20 and b21 on chain B (ber1-tor-b
+    # ports 10-11, ber1-pdu-b outlets 16-17). b17 and b18 share b16's tray;
+    # b19 to b21 fill the new mount at about U25-U24.
+    - name: alder-runner-b17
+      serial: K1964297PF
+      address: 10.10.0.117
+      rack: prep
+      shelf: tray-b6
+      power:
+        pdu: ber1-pdu-a
+        outlet: "16"
+    - name: alder-runner-b18
+      serial: M400J5Q4L2
+      address: 10.10.0.118
+      rack: prep
+      shelf: tray-b6
+      power:
+        pdu: ber1-pdu-a
+        outlet: "17"
+    - name: alder-runner-b19
+      serial: KH716RDW7T
+      address: 10.10.0.119
+      rack: prep
+      shelf: tray-b7
+      power:
+        pdu: ber1-pdu-a
+        outlet: "18"
+    - name: alder-runner-b20
+      serial: D42FV6R9PL
+      address: 10.10.0.120
+      rack: prep
+      shelf: tray-b7
+      power:
+        pdu: ber1-pdu-b
+        outlet: "16"
+    - name: alder-runner-b21
+      serial: MXRT72CP27
+      address: 10.10.0.121
+      rack: prep
+      shelf: tray-b7
+      power:
+        pdu: ber1-pdu-b
+        outlet: "17"
     # larch's ten M5 Pro minis, five per chain: a01 to a05 on chain A
     # (larch-tor-a ports 1-5, larch-pdu-a outlets 1-5), b01 to b05 on chain B
     # (larch-tor-b and larch-pdu-b, the same ports and outlets). Serials are
@@ -1907,15 +2053,112 @@ rackFleet:
       power:
         pdu: larch-pdu-b
         outlet: "5"
+    # The ten minis of 9 Dec 2026, on the same scheme: a06 to a10 on
+    # larch-tor-a ports and larch-pdu-a outlets 6-10, b06 to b10 on chain B.
+    # a06 and b06 fill the free slots in mount-8 and mount-10; the rest go in
+    # the new mounts #11 to #13 under mount-10, at about U32 to U29.
+    - name: larch-runner-a06
+      site: larch
+      serial: JMHQJD4KW1
+      address: 10.20.0.106
+      rack: r1
+      shelf: mount-8
+      power:
+        pdu: larch-pdu-a
+        outlet: "6"
+    - name: larch-runner-a07
+      site: larch
+      serial: ML24F6002H
+      address: 10.20.0.107
+      rack: r1
+      shelf: mount-11
+      power:
+        pdu: larch-pdu-a
+        outlet: "7"
+    - name: larch-runner-a08
+      site: larch
+      serial: DMXY4V400R
+      address: 10.20.0.108
+      rack: r1
+      shelf: mount-11
+      power:
+        pdu: larch-pdu-a
+        outlet: "8"
+    - name: larch-runner-a09
+      site: larch
+      serial: M7H9WXJ7H7
+      address: 10.20.0.109
+      rack: r1
+      shelf: mount-11
+      power:
+        pdu: larch-pdu-a
+        outlet: "9"
+    - name: larch-runner-a10
+      site: larch
+      serial: FR7NXQ4GM7
+      address: 10.20.0.110
+      rack: r1
+      shelf: mount-12
+      power:
+        pdu: larch-pdu-a
+        outlet: "10"
+    - name: larch-runner-b06
+      site: larch
+      serial: MFWK4QX69F
+      address: 10.20.0.156
+      rack: r1
+      shelf: mount-10
+      power:
+        pdu: larch-pdu-b
+        outlet: "6"
+    - name: larch-runner-b07
+      site: larch
+      serial: J34KWNYVF1
+      address: 10.20.0.157
+      rack: r1
+      shelf: mount-12
+      power:
+        pdu: larch-pdu-b
+        outlet: "7"
+    - name: larch-runner-b08
+      site: larch
+      serial: HTMVK03CK0
+      address: 10.20.0.158
+      rack: r1
+      shelf: mount-12
+      power:
+        pdu: larch-pdu-b
+        outlet: "8"
+    - name: larch-runner-b09
+      site: larch
+      serial: F2PCQM5WHJ
+      address: 10.20.0.159
+      rack: r1
+      shelf: mount-13
+      power:
+        pdu: larch-pdu-b
+        outlet: "9"
+    - name: larch-runner-b10
+      site: larch
+      serial: F0G422YGH6
+      address: 10.20.0.160
+      rack: r1
+      shelf: mount-13
+      power:
+        pdu: larch-pdu-b
+        outlet: "10"
   machine:
     # Two 8 vCPU / 24 GB guests or one 16 vCPU / 48 GB guest (the rack's
-    # `guestShapes` below), both dimensions binding at the same count, and 2 of
-    # the 18 cores and 16 of the 64 GB left to the host. Apple's licence caps a
-    # host at two macOS guests. Benchmarked on ber1-runner-b01 in October 2026:
-    # two 8 vCPU guests built about 10% faster than two 6 vCPU guests and a host
-    # finished about 12% more builds an hour; a ninth vCPU per guest and more
-    # memory per vCPU changed nothing.
-    hostCPU: 16
+    # `guestShapes` below): memory and Apple's two-guest cap (`guestCapacity`,
+    # tart-kubelet's `tuist.dev/macos-vm`) bind those, with 16 of the 64 GB
+    # left to the host. The M5 Pro has 18 cores (6 at the top performance
+    # level, 12 below), all advertised: a guest's vCPUs are host threads macOS
+    # schedules on any core, so nothing reserves cores for the host. Two 9 vCPU
+    # guests (`guestShapes.8vcpu-24gb` below) take all 18, as Bitrise's M5 Pro
+    # Large does. Benchmarked on ber1-runner-b01 in October 2026: two 8 vCPU
+    # guests built about 10% faster than two 6 vCPU guests and a host finished
+    # about 12% more builds an hour.
+    hostCPU: 18
     hostMemoryMB: 49152
     guestCapacity: 2
     # guests x 2 + 1: a Pod stays bound to its Node after it finishes, so each
@@ -1975,7 +2218,8 @@ rackFleet:
   #
   # bundle-26 and bundle-27 also keep one runner each whatever their history.
   # `tuist-macos` resolves to 26.6 for the accounts created before 27.2
-  # became the catalog default, and a new account's first job lands on 27.2.
+  # became the catalog default, and a new account's first job lands on the
+  # default, 27.3 since 2026-12-14.
   #
   runners:
     enabled: true
@@ -1997,7 +2241,7 @@ rackFleet:
       maxLearnedWarmPoolFloor: 8
       maxReplicas: 82
     xcodeOverrides:
-      # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Every account's Tahoe
+      # The Tahoe Xcode 27 bundle (27.0 to 27.3). Every account's Tahoe
       # 27.0-27.2 profiles run on it since 2026-11-30, and those Xcodes have
       # no Tahoe image of their own. Its image ranks in the golden budget by demand
       # and staging places it only where it fits, so it keeps one runner, as
@@ -2038,10 +2282,15 @@ rackFleet:
       # takes Tahoe bundle-27's settings, not a lower floor, so an account
       # that moves to Golden Gate keeps the warm runners it had (Qonto's
       # fan-outs reached 14 at once).
+      # It keeps three, not one, because the learned spare drops to one an
+      # hour after the pool's last job (`LearnedSpare`): on 2026-12-13 it held
+      # 1 from 16:20, so a 3-job fan-out at 16:47 started one job in 2 s and
+      # booted two cold (32 and 33 s). Three covers small fan-outs on a quiet
+      # pool for two more idle 8 vCPU runners.
       "bundle-27-macos-27":
         autoscaling:
           enabled: true
-          minWarmPoolFloor: 1
+          minWarmPoolFloor: 3
           maxLearnedWarmPoolFloor: 16
           maxReplicas: 82
         shapes:
@@ -2056,11 +2305,21 @@ rackFleet:
       # one runner so a host keeps its ~200 GiB image: at floor 0 no host held it, and
       # tuist's first 11 jobs on 2026-12-01 waited 85 to 92 minutes for the
       # cold pull. Later jobs started in 1 to 5 s.
+      # It keeps ten idle while in use, not the six it learned, and learns up
+      # to sixteen, as bundle-27 does: on 2026-12-15 Zocdoc's unit and UI
+      # test shards arrived 5 to 10 at once, the pool sat at 0 to 4 idle from
+      # 17:21 to 17:55 UTC, and 120 of their 122 waits over 10 s came from
+      # booting VMs, not their concurrency limit (p90 54 s). The learned
+      # floor is the 14-day p90 burst of every account on the pool, so it
+      # trails a customer whose fan-outs just grew. The floor yields to every
+      # pool's queued jobs, and a quiet pool still drops to one an hour after
+      # its last job.
       "bundle-26":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 1
-          maxLearnedWarmPoolFloor: 8
+          maxLearnedWarmPoolFloor: 16
+          minLearnedWarmPoolFloor: 10
           maxReplicas: 82
     shapes:
       16vcpu-48gb:
@@ -2079,6 +2338,15 @@ rackFleet:
     # for every other shape. Needs a runner image whose dispatch-poll.sh
     # grows the APFS container at boot; older images ignore the space.
     guestShapes:
+      # Every 8 vCPU / 24 GB pool runs a 9 vCPU guest, billed and counted as
+      # 8 vCPU. Measured against 8 vCPU guests in December 2026: runnersbench's
+      # CI total 31.6 s against 33.1 s (6 reps each, alternating pools), and
+      # Tuist's own test cases 4.5% faster weighted by time across 179 cases,
+      # with build-heavy acceptance tests about 6% faster and single-threaded
+      # tests unchanged.
+      8vcpu-24gb:
+        vcpus: 9
+        memoryGb: 24
       16vcpu-48gb:
         vcpus: 16
         memoryGb: 48
@@ -2117,6 +2385,8 @@ rackFleet:
 rackLinuxFleet:
   enabled: true
   site: ber1
+  # Each site's edges take it one at a time, a minute apart.
+  edgeNetdevBudgetSites: [ber1, larch]
   sshExternalSecret:
     enabled: true
     item: BER1_FLEET_SSH
@@ -2124,6 +2394,11 @@ rackLinuxFleet:
     externalSecret:
       enabled: true
       item: TAILSCALE_RACK_NODES
+    # The releases the nodes ran before any pin (2026-12-04), the revert
+    # targets in infra/cluster-api-provider-tuist/AGENTS.md, and 1.106.4, the
+    # first release with post-quantum key exchange, which a node runs only
+    # once its RackLinuxMachine carries tuist.dev/tailscale-version=1.106.4.
+    allowedVersions: ["1.104.5", "1.104.7", "1.106.4"]
   amt:
     provisioningExternalSecret:
       enabled: true
@@ -2193,22 +2468,31 @@ rackLinuxFleet:
       bootMAC: "38:05:25:3a:de:d3"
       reinstallGeneration: 5
       amt: {activate: true}
-    # Single-homed to ber1-tor-a port 27, i226-LM on ber1-mgmt port 3. Its
-    # address is on the machines segment, beside the minis it serves; the
-    # edges' DHCP reserves it against its sfp28-1 MAC.
-    - uuid: 3a898800-6402-11f1-ab1d-b1bd5a0f6400
-      hostname: ber1-store-a
+    # alder-store-a, the ASUS RS521A that replaced ber1-store-a (primeLine
+    # B 10054287, S/N T9S0CG0002YY, BMC A0:AD:9F:26:84:87, acceptance report
+    # of 1 Dec 2026). Single-homed to ber1-tor-b port 27. ber1-store-a (the
+    # MS-01 on ber1-tor-a port 27, 10.10.0.11) left the fleet at the 10 Dec
+    # cutover and stays racked until a visit removes it. Declared
+    # without bootMAC so it announces its product and installs resident: / on
+    # the M.2, the Kioxia as /data. The data LV is 7T: it holds a 4 TiB VM image
+    # cache, the size of larch-store-a's, beside the ber1-runners claims,
+    # which stay on /data until both of the region's storage nodes are
+    # lvm-v1 and it enrolls in the Kura thin pool. The rest of the Kioxia,
+    # about 4.6 TiB, is that pool. At 5120G the cache and the claims did not
+    # fit together. Generation 1 is that reinstall, made before the node
+    # held any data.
+    - uuid: b0ee2f56-27c2-7696-bf02-a0ad9f268485
+      hostname: alder-store-a
       role: storage
-      bootMAC: "38:05:25:3a:de:67"
-      address: 10.10.0.11
+      tpmCheckCode: 4080-7b11-7c81-c0b9
+      address: 10.10.0.12
       # On the cluster's Cilium network at the site's address, so the
       # ber1-runners Kura region replicates pod to pod with the accounts' other
-      # regions. The rack's one public IPv4 fits one such host; store-b waits
-      # for the site's own range.
+      # regions. The rack's one public IPv4 fits one such host.
       publicAddress: 149.6.170.31
-      # Reinstalled so it registers with its pool and machines-address labels.
-      reinstallGeneration: 2
-      amt: {activate: true}
+      kuraStorageLayout: lvm-v1
+      kuraDataLVSize: 7T
+      reinstallGeneration: 1
     # Rack 2 (larch). The ASUS RS501A benched on 25 Oct 2026 (S/N
     # TAS0CG000177), which holds the production preinstall image (6 Nov
     # handover), racked on 11 Nov. Its check code is the SHA-256 of the TPM
@@ -2244,15 +2528,37 @@ rackLinuxFleet:
       # pod to pod with the one there and the accounts' other regions. larch's edges forward the
       # cluster ports on it to this host.
       publicAddress: 149.6.170.1
-      # Its next install is lvm-v1, for the larch-runners thin cutover: the
-      # data LV holds the 1 TiB VM image cache, the rack Macs' 3000G shard
-      # store (rustfs-larch), containerd's 64 GiB and the kubelet below the 85%
-      # eviction line, and the rest of the drive (~7.5 TB) becomes the Kura
-      # thin pool. Nothing happens until reinstallGeneration is raised, which
-      # is the cutover's first step; the reinstall empties the shard store, so
-      # plans stored there before it fail and new ones fall back meanwhile.
+      # lvm-v1, for the ber1-runners thin cutover: the data LV holds the
+      # 2 TiB VM image cache, the rack Macs' 3000G shard store
+      # (rustfs-larch), containerd's 64 GiB and the kubelet, about 4.9 TiB,
+      # which 6656G keeps below the 85% eviction line; the rest of the drive
+      # (about 5 TiB) becomes the Kura thin pool. At 5120G those sat at 96%.
+      # Generation 1 is that reinstall, netbooted from larch's boot server
+      # with larch's minis drained and every ber1-runners primary on
+      # alder-store-a. It empties /data: Kura's copies here refill from
+      # alder, the image cache from ghcr.io, and the shard store starts
+      # empty, so plans stored there before it fail and new ones fall back.
+      # Generation 1 came back on the old install (12 Dec): the firmware
+      # skipped a BootNext to the installer entry outside BootOrder.
+      # Generation 2 retries it with the entry first in BootOrder, and came
+      # back on the old install too: this firmware ignores a one-time boot
+      # set from the running system. Generation 3 goes through the BMC,
+      # which sets the one-time network boot with the host off.
+      # Generation 4 set the BMC's one-time boot to the boot MAC's PXE
+      # entry, and the firmware ignored that too (13 Dec). Generation 5 boots
+      # the installer partition through GRUB, which the firmware cannot skip.
+      # It did, but the partition's vendor-written installer predates forcing
+      # 25G on the N225P and never reached the network. Generation 6 boots
+      # it with today's resident seed.
+      # The BMC's address is the lease it holds in larch's provisioning
+      # range, on-link on the active edge, until larch.json reserves
+      # 192.168.60.23 for it; drop this entry then.
+      bmc:
+        address: 192.168.70.132
+        mac: "a0:ad:9f:25:c5:21"
       kuraStorageLayout: lvm-v1
-      kuraDataLVSize: 5120G
+      kuraDataLVSize: 6656G
+      reinstallGeneration: 6
   authorizedKeys:
     - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB/Y8pQ/HHZ1BKE+DILq/gE7cd8tSiGHcT8pj5wR2f4W marek@tuist.dev"
   preinstall:
@@ -2279,6 +2585,8 @@ rackLinuxFleet:
 # a single-host Scaleway BMC reboot or macOS upgrade doesn't take all
 # xcresult capacity offline.
 macosFleet:
+  # Reload kvm_amd with AVIC on each runner host as it drains.
+  kataAVIC: "on"
   # Two Kata runner boxes at a time for in-place host rollouts (kubelet config
   # re-push, devmapper conversion): 2 of 15 out is about 13% of capacity.
   linuxRolloutMaxDraining: 2
@@ -2447,7 +2755,7 @@ runnersFleet:
   pools:
     - name: ber1
       # Racked in BER1, so its jobs take the ber1-runners cache on
-      # ber1-store-a, beside the minis.
+      # alder-store-a, beside the minis.
       site: ber1
       platform: macos
       xcodeVersion: "bundle-27"
@@ -2527,6 +2835,9 @@ buildersFleet:
 sandboxes:
   # Deploy the daemon; account access is controlled by the `sandboxes` flag.
   enabled: true
+  # Linux port forwards and exposed ports through sandboxd's port relay.
+  portRelay:
+    enabled: true
   # Sandboxes are billed from general availability: Macs at $0.05 a running
   # minute, Linux on its rate card, sharing the runners' free minutes and
   # meters. Usage before this stays covered as early access.
@@ -2538,10 +2849,10 @@ sandboxes:
   # day that CI's warm runners were short of (November 2026).
   remoteExecutionFloorSlots: 10
   # While an account runs builds, raise the floor to what its builds ask for
-  # at once (Tuist.RemoteExecution.LearnedFloor), up to the ten workers'
-  # 6-slot ceilings (about 244 GiB). Queued CI jobs still outrank it, and the
-  # fleet had about 537 GiB free at its busiest in the week to 2026-11-27.
-  remoteExecutionMaxLearnedFloorSlots: 60
+  # at once (Tuist.RemoteExecution.LearnedFloor), up to the three pinned
+  # workers' 6-slot ceilings (infra/helm/remote-execution, sharedHosts).
+  # Queued CI jobs still outrank it.
+  remoteExecutionMaxLearnedFloorSlots: 18
   image:
     tag: "sha-1949e6dfc6f9"
   templateImage:
@@ -2552,6 +2863,10 @@ sandboxes:
   ciTemplate:
     enabled: true
     onDemand: true
+  # Android emulator hosts. Installed on demand by the node a host lands on;
+  # only accounts with the :android_emulators flag create them.
+  androidTemplate:
+    enabled: true
   nodePools:
     - runners-linux
   tolerations:
@@ -2619,7 +2934,12 @@ sandboxes:
   # kubelet evicts below 15% free, which left room for about five Orbs'
   # ceilings, not eight (evictions on 2026-11-30). The server also keeps that
   # 15% free at placement (Tuist.Sandboxes.Capacity).
-  diskGiB: 240
+  # 280 (230 GiB for sandboxes, six Orbs) since 2026-12-10, when every node
+  # running Orbs refused creates on this budget while they held 60-115 GiB of
+  # it: Orbs use about half their ceiling. /data's lowest free space over the
+  # week before was 20% (166 GiB), so one more ceiling keeps nodes above the
+  # kubelet's 15% line.
+  diskGiB: 280
   # Only nodes labeled tuist.dev/sandbox-data-encryption=true create the
   # LUKS volume; drain each one first (infra/sandboxd runbook). Sparse, so
   # sizeGB caps it rather than reserving it.
@@ -2647,38 +2967,49 @@ sandboxes:
     archiveStoreEgress: true
     rustfsNamespace: rustfs-production
   macos:
-    # Every Xcode is served from a bundle: the default 26.6 boots bundle-26,
-    # whose default it is, and the other Xcode 26 and 27 minors boot their
-    # bundle's templates. Both images rank first in the golden budget, so
-    # every rack host keeps them for sandboxes and CI alike.
-    xcodeVersions: []
-    bundles: ["bundle-27", "bundle-26"]
+    # Sandboxes serve every runner image (`runnersFleet` in
+    # values-managed-common.yaml): the default, Xcode 27.3 on macOS 27, boots
+    # bundle-27-macos-27, and every other Xcode the template of its bundle
+    # on the release asked for. The four images rank first in the golden
+    # budget, so every rack host keeps them for sandboxes and CI alike.
+    # The runners-controller converts the rack hosts to the encrypted
+    # sandbox store one at a time, emptiest first, without a cordon.
+    encryptedStore:
+      enabled: true
+      rollout:
+        enabled: true
     # Booted 8 vCPU sandbox VMs on the BER1 rack, where macOS sandboxes run.
     # A create of the same image and shape claims one in about 1.3 s instead
     # of the 14 to 19 s clone and boot. Each holds one of a rack host's two
     # 8 vCPU slots and gives it up to CI like an idle warm runner.
     #
-    # One pool per image (bundle-26, the default's, and bundle-27) and shape.
-    # On 2026-12-08 the one 8 GiB bundle-26 VM served 89 of the 14 days'
-    # 333 8 GiB template boots: every Xcode 27 create boots bundle-27, and 71
-    # 16 and 24 GiB boots had no pool. Each pool now learns its floor from its
-    # own boots: their burst (at most 2) while used in the last hour, one
-    # while used in the last day, none after a quiet day.
+    # One pool per image (the default's, bundle-27-macos-27, and bundle-26,
+    # the default until the runner catalog's became the sandboxes') and
+    # shape. Each pool learns its floor from its own boots: their burst (at
+    # most 8) while used in the last hour, one while used in the last day,
+    # none after a quiet day. The cap leaves the floor room to follow demand:
+    # at 2, MobileNext's bursts of 3 to 4 creates on `macos` 16 GiB in
+    # December 2026 booted 9 of their 35 creates cold. Idle warm VMs give
+    # their slot to queued CI jobs, so a higher floor does not starve CI.
+    # The default's pools keep one VM each while the
+    # creates that named no Xcode, which booted bundle-26 until then, teach
+    # them a floor of their own.
     warm:
       enabled: true
       fleetSelector: tuist-tuist-rack-fleet
-      bundles: ["bundle-27"]
+      bundles: ["bundle-26"]
       memoryMB: [8192, 16384, 24576]
       minWarmPoolFloor: 0
-      maxLearnedWarmPoolFloor: 2
-      maxReplicas: 2
+      defaultMinWarmPoolFloor: 1
+      maxLearnedWarmPoolFloor: 8
+      maxReplicas: 8
 
 # Account images: the no-exec OCI-to-ext4 builder (a non-root Kata Job) and
 # sandboxd installing converted images as `img-<sha256>` templates, qualified
 # end to end on staging and canary. Same builder digest as canary.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:baf7b5069d86307f9cffc67152ac2ae78d894a7f42beb8ae6dd5aec56a18a61d
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:789e9018c7ce66d2cc512676a38ae1d52a8d0bda95a875cfbc5fc8b1ddb91729
 
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
@@ -2910,9 +3241,37 @@ runnersFleetLinux:
       exclusiveCPUs: true
       # One core per vCPU: without it the 8 vCPUs ran on both threads of
       # 4 cores, which built Redis about 60% slower on the 4 vCPU shape.
-      guestVCPUs: 8
+      #
+      # 7 rather than 8, as 16vcpu-32gb runs 15: at 8 a runner requested 16
+      # of a RISE-L's 31 allocatable CPUs, so two never shared a host and a
+      # 16 vCPU runner never seated beside one. On 2026-12-10 this pool had
+      # no seat from 14:03 to 15:18 (113 jobs that day, 12 the day before).
+      # At 7 it requests 14, and two seat on one host.
+      guestVCPUs: 7
+      # Two per host only happens when the second lands beside the first and
+      # small runners leave that half free; by chance they rarely did. On
+      # 2026-12-14 Fitify's bursts of 10 to 21 jobs saw 11 Pods wait for a
+      # host and a queue p90 of 154 s. With pairing the 13 hosts this shape
+      # may use seat about 23 instead of about 13.
+      pairOnHost: true
+      # After its Pods have been refused for a minute, reserve a large-shape
+      # host whose only runner is an idle warm 16 vCPU one, while another
+      # stays warm beyond the 16 vCPU pools' queued jobs. Replaying
+      # 2026-12-11 to 12-16, customer jobs here waiting over a minute fell
+      # from 179 to 60, and 3 to 5 carousell 16 vCPU jobs waited longer.
+      borrowLargeShapeHosts: true
+      # Two protected warm runners (protectFloorFromSandboxes), so a burst's
+      # first jobs start warm instead of waiting for 14 free CPUs on a shared
+      # host. After the 2026-12-10 21:20 changes the scheduler refused this
+      # pool 84 times against 33 seats, and its queue p90 was 117 s while
+      # 16vcpu-32gb, 4vcpu-16gb and 2vcpu-8gb met 10 s. Sandboxes cannot
+      # reclaim them; together they hold 28 CPUs, about one host.
+      # Up to 6 learned spares while the pool is in use: paired, they hold
+      # 3 hosts, and cover most of Fitify's 10-job bursts warm.
       autoscaling:
-        maxLearnedWarmPoolFloor: 2
+        minWarmPoolFloor: 2
+        protectFloorFromSandboxes: true
+        maxLearnedWarmPoolFloor: 6
     # Exclusive CPUs since 2026-11-19, under kata-qemu-32g (5120Mi podFixed),
     # so each Pod reserves 37 GiB instead of 35.5 GiB.
     - vcpus: 16
@@ -2922,15 +3281,30 @@ runnersFleetLinux:
       # system. Needs cpu0-only reservedSystemCPUs (31 allocatable) on every
       # runner host.
       guestVCPUs: 15
+      # Shares the hosts labelled tuist.dev/large-shape-host=true with
+      # 16vcpu-64gb: no other pool or agent sandbox lands there, so either
+      # shape seats on any of them without a drain. Five hosts while the
+      # fleet has 17 (341 CPUs left for the rest, about the small pools'
+      # p95 plus sandboxes over the 7 days to 2026-12-10), six at 18.
+      largeShapeHosts: true
       # At 30 of a host's 31 CPUs a runner seats only on a host whose
-      # sandboxes request under one CPU, and sandbox growth reclaims idle
-      # runners, so on 2026-12-01 this shape had no seat for 17 minutes.
-      # Four protected warm runners (protectFloorFromSandboxes) hold four
-      # hosts whole: they cover the p95 of this pool's concurrency over the
-      # 14 days to 2026-12-01 (p95 4, p99 7, peak 14). Jobs past them wait
-      # for a host reservation.
+      # sandboxes request under one CPU. Three protected warm runners
+      # (protectFloorFromSandboxes), one per labelled host, cover this pool's
+      # p95 concurrency of 3 over the 7 days to 2026-12-10; jobs past them
+      # reserve hosts, up to three at once. With 16vcpu-64gb's two they fill
+      # the five labelled hosts, and protected floors stay on those hosts, so
+      # a floor no longer keeps small runners off a shared host. At 5 the two
+      # floors spilled onto shared hosts: from 10:34 to 15:00 on 2026-12-11
+      # they held about 2.3 of them while neither pool ran a job.
+      #
+      # The floor was 8 with dedicatedHosts 4 for a few hours on 2026-12-10.
+      # Their floor taints covered 8 to 10 of the 15 hosts while this pool ran
+      # 2 runners with an empty queue, and shut 16vcpu-64gb, 8vcpu-32gb and
+      # 4vcpu-16gb out for up to an hour. The taint keeps new sandboxes off a
+      # host but does not shrink those already there, so the hosts it held
+      # seated no 16 vCPU runner either.
       autoscaling:
-        minWarmPoolFloor: 4
+        minWarmPoolFloor: 3
         protectFloorFromSandboxes: true
         maxLearnedWarmPoolFloor: 2
     # Ceiling shape, production-only. On exclusive CPUs since 2026-11-19, under
@@ -2989,6 +3363,8 @@ runnersFleetLinux:
       memoryGb: 64
       exclusiveCPUs: true
       guestVCPUs: 15
+      # Shares the large-shape hosts with 16vcpu-32gb (see above).
+      largeShapeHosts: true
       # Two protected warm runners hold two hosts whole for this shape (see
       # 16vcpu-32gb above); its peak was 6 over the 14 days to 2026-12-01.
       # The learned floor above them yields to sandboxes.
@@ -3017,7 +3393,7 @@ redis:
   # only. Back the same way. See "Encrypting internal links" in README.md.
   embedded:
     tls:
-      mode: "off"
+      mode: "serve"
 
 ampOrbProvider:
   enabled: true

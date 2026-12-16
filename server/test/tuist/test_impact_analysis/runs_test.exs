@@ -11,6 +11,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
   alias Tuist.Shards
   alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Decision
+  alias Tuist.TestImpactAnalysis.DiffRecord
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
@@ -322,6 +323,16 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                Runs.create(project, params(%{head_sha: "unknown", changed_files_count: 5_001}))
     end
 
+    test "counts an inline diff's files whatever count the client claims", %{project: project} do
+      changed_files = for index <- 1..5_001, do: %{path: "Docs/#{index}.md", status: "A", blob: "d#{index}"}
+
+      assert {:ok, %{run: run, skipped_tests: nil}} =
+               Runs.create(project, params(%{changed_files: changed_files, changed_files_count: 1}))
+
+      assert {run.outcome, run.reason} == {"fallback", "diff_too_large"}
+      assert {:ok, %{changed_files_count: 5_001}} = Storage.get_diff(project.id, "c2", "c1")
+    end
+
     test "falls back when a tracked file changed, with the rule's trace", %{project: project} do
       changed_files = [%{path: "Package.resolved", status: "M", blob: "new"}]
 
@@ -536,6 +547,30 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
 
       assert Repo.all(from(b in Baseline, where: b.project_id == ^project.id and b.commit_sha == "c2")) == []
     end
+
+    test "a dirty run past 100 uncommitted files keeps the first 100 in path order and makes no baseline", %{
+      project: project,
+      account: account
+    } do
+      # Sent from Docs/101.md down: cutting in send order would drop Docs/1.md,
+      # cutting in path order drops Docs/99.md, which sorts last.
+      uncommitted =
+        for index <- 101..1//-1, do: %{path: "Docs/#{index}.md", status: "M", blob: "w#{index}", head_blob: "h#{index}"}
+
+      {:ok, %{run: impact_run}} =
+        Runs.create(project, params(%{head_sha: "c2", baseline_sha: nil, dirty: true, uncommitted_files: uncommitted}))
+
+      assert %{complete: false, files: files} = Storage.checkouts(project.id, [impact_run.id])[impact_run.id]
+      assert length(files) == 100
+      assert "Docs/1.md" in Enum.map(files, & &1.path)
+      refute "Docs/99.md" in Enum.map(files, & &1.path)
+      assert length(Storage.dirty_files(project.id, impact_run.id)) == 100
+
+      CoverageFixtures.seed_listing(account, "c2", @sources ++ ["Package.resolved"])
+      c1_run(project, account, %{git_commit_sha: "c2", git_dirty: true, test_impact_run_id: impact_run.id})
+
+      assert Repo.all(from(b in Baseline, where: b.project_id == ^project.id and b.commit_sha == "c2")) == []
+    end
   end
 
   describe "the checked-out commit's file changes" do
@@ -646,9 +681,45 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                read_diff(project, run)
     end
 
-    # Coverage carry reads the commit's blobs through the impact run. With no
-    # stored diff, a server diff's changed paths must come from Git file
-    # state, not fall back to the baseline runs' blobs.
+    # The server diff names no module for an added file, so a module none of
+    # whose known tests is selected is listed test by test, unsharded and in
+    # the catch-all shard: the tests the new file adds to it, which the server
+    # has never seen, run.
+    test "lists test by test a module with nothing selected, which may have gained a file", %{
+      project: project,
+      repository_id: repository_id
+    } do
+      stub(Tuist.Storage, :object_exists?, fn _key, _account -> false end)
+      stub(Tuist.Storage, :generate_download_url, fn _key, _account -> "https://download.example.com" end)
+
+      upload_c2(repository_id, [
+        %{path: "Sources/Math.swift", status: "M", git_blob_id: "new", mode: 0o100644},
+        %{path: "Tests/CoreTests/NewCoreTests.swift", status: "A", git_blob_id: "added", mode: 0o100644}
+      ])
+
+      assert {:ok, %{run: run, skipped_tests: skip}} = Runs.create(project, resolving())
+
+      assert run.server_diff
+      refute Enum.any?(selected(project, run), &(elem(&1, 0) == "CoreTests"))
+      assert %{module: "CoreTests", suite: "CoreSuite", name: "testCore()"} in skip
+      refute %{module: "CoreTests"} in skip
+
+      Shards.create_shard_plan(project, %{
+        reference: "server-diff",
+        granularity: "module",
+        modules: ["AppTests", "CoreTests"],
+        shard_total: 2,
+        test_impact_run_id: run.id
+      })
+
+      assert {:ok, catch_all} = Shards.get_shard(project, project.account, "server-diff", 1, suite_catch_all?: true)
+      assert %{module: "CoreTests", suite: "CoreSuite", name: "testCore()"} in catch_all.skipped_tests
+      refute %{module: "CoreTests"} in catch_all.skipped_tests
+    end
+
+    # Coverage carry reads the commit's blobs through the impact run: the
+    # server diff it stored, then, for a run recorded before such diffs were
+    # stored, Git file state, never the baseline runs' blobs alone.
     test "the checkout's blobs apply the server diff", %{project: project, repository_id: repository_id} do
       upload_c2(repository_id, [%{path: "Sources/Math.swift", status: "M", git_blob_id: "new", mode: 0o100644}])
       {:ok, %{run: run}} = Runs.create(project, resolving())
@@ -659,8 +730,12 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert blobs["Sources/Math.swift"] == "new"
       refute blobs["Sources/Sub.swift"] in [nil, "new"]
 
-      # Once Git no longer knows the commit's files, nothing is returned.
+      # The stored diff outlives the commit's file changes.
       stub(GitHistory, :changed_files, fn _repository_id, _from, _to -> :unknown end)
+      assert TestEvidence.checkout_blobs(project.id, run, ["Sources/Math.swift"]) == %{"Sources/Math.swift" => "new"}
+
+      # Without either, nothing is returned.
+      Repo.delete_all(from(d in DiffRecord, where: d.project_id == ^project.id))
       assert TestEvidence.checkout_blobs(project.id, run, ["Sources/Math.swift"]) == %{}
     end
 
@@ -815,7 +890,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
              ]
     end
 
-    test "plan as without a run when the run fell back", %{project: project} do
+    test "plan as without a selection when the run fell back, keeping the run", %{project: project} do
       {:ok, %{run: run}} = Runs.create(project, params(%{baseline_sha: nil}))
 
       %{plan: plan} =
@@ -827,8 +902,9 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
         })
 
       assert plan.granularity == "module"
-      assert plan.test_impact_run_id == nil
+      assert plan.test_impact_run_id == run.id
       assert {:ok, shard} = Shards.get_shard(project, project.account, "ref", 0)
+      assert shard.test_impact_run_id == run.id
       refute Map.has_key?(shard, :skipped_tests)
     end
   end
@@ -1105,6 +1181,16 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
 
   defp skip_list_of(project, run), do: Runs.skipped_tests(project.id, run.id)
 
+  describe "whole_modules?/1" do
+    test "skips a module whole unless the server took the diff, except on Mix" do
+      assert Runs.whole_modules?(%{build_system: "xcode", server_diff: false})
+      refute Runs.whole_modules?(%{build_system: "xcode", server_diff: true})
+      refute Runs.whole_modules?(%{build_system: "gradle", server_diff: true})
+      refute Runs.whole_modules?(%{build_system: "cargo", server_diff: true})
+      assert Runs.whole_modules?(%{build_system: "mix", server_diff: true})
+    end
+  end
+
   describe "skip_entries/2" do
     test "skips a module whole only when none of its tests is selected" do
       tests = [
@@ -1117,6 +1203,11 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert Runs.skip_entries(tests, MapSet.new(["a", "d"])) == [
                %{module: "A", suite: "S", name: "t2"},
                %{module: "B"}
+             ]
+
+      assert Runs.skip_entries(tests, MapSet.new(["a", "d"]), false) == [
+               %{module: "A", suite: "S", name: "t2"},
+               %{module: "B", suite: "S", name: "t1"}
              ]
     end
   end

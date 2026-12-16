@@ -135,6 +135,14 @@ spec:
           podSelector:
             matchLabels:
               {{- toYaml $ports.networkPolicy.relayPodLabels | nindent 14 }}
+    {{- if and .Values.sandboxes.enabled .Values.sandboxes.portRelay.enabled }}
+    # Linux: sandboxd's port relay, where the ticket opens the guest port.
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {tuist.dev/sandboxd: "true"}
+      ports: [{protocol: TCP, port: {{ .Values.sandboxes.portRelay.port }}}]
+    {{- end }}
 {{- if $ports.ingress.enabled }}
 {{- $secret := required "sandboxPorts.ingress.tlsSecretName is required" $ports.ingress.tlsSecretName }}
 ---

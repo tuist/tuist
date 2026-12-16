@@ -4,6 +4,7 @@ import Mockable
 import Path
 import TuistConfig
 import TuistCore
+import TuistCoverageMapping
 import TuistEnvironment
 import TuistLogging
 import TuistProcess
@@ -65,7 +66,8 @@ extension XcodeGraph.Platform {
 
 /// Collects which files each test executed (`TestCoverageEvidence`).
 ///
-/// Collected whenever the run uploads coverage (`UploadResultBundleService.uploadsCoverage`).
+/// Collected whenever the run uploads coverage (`UploadResultBundleService.uploadsCoverage`) scoped to tests
+/// (`records(config:)`).
 /// What an app a test or suite launched executed comes from the raw profiles Xcode writes per
 /// process (`TestTargetProcessCoverage`). Per-test and per-suite evidence needs
 /// the test targets to link the TestCoverageAttribution package
@@ -91,6 +93,19 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
     /// `TEST_RUNNER_` prefix.
     static let attributionDirectoryVariable = "TEST_COVERAGE_ATTRIBUTION_DIR"
 
+    /// `run`/`test` over `Tuist.swift`'s `.coverage(scope:)`, as `TUIST_COVERAGE_UPLOAD` is over `upload`.
+    static let scopeVariable = "TUIST_TEST_COVERAGE_SCOPE"
+
+    /// Whether the run records evidence: it uploads coverage scoped to tests, by the environment or `Tuist.swift`.
+    static func records(config: Tuist) -> Bool {
+        guard UploadResultBundleService.uploadsCoverage(config: config) else { return false }
+        switch Environment.current.variables[scopeVariable]?.lowercased() {
+        case "test": return true
+        case "run": return false
+        default: return config.testInsights.coverage.scope == .test
+        }
+    }
+
     private let fileSystem: FileSysteming
     private let commandRunner: CommandRunning
     private let xcResultService: XCResultServicing
@@ -106,7 +121,7 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
     }
 
     public func prepare(platform: TestCoverageEvidencePlatform?, config: Tuist) async -> TestCoverageEvidenceSession? {
-        guard UploadResultBundleService.uploadsCoverage(config: config) else { return nil }
+        guard Self.records(config: config) else { return nil }
         guard platform != nil else {
             Logger.current.debug("Coverage evidence is only collected on macOS and the iOS simulator")
             return nil
@@ -433,34 +448,11 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
             let text = try await commandRunner
                 .run(arguments: ["/usr/bin/xcrun", "llvm-profdata", "merge", "--text", profile.pathString, "-o", "-"])
                 .concatenatedString()
-            return Self.profileCounts(text: text)
+            return ProfileData.counts(text: text)
         } catch {
             Logger.current.debug("llvm-profdata could not read \(profile.pathString): \(error.localizedDescription)")
             return [:]
         }
-    }
-
-    /// A text profile lists each function as its name, `# Func Hash:` and the hash, `# Num
-    /// Counters:` and how many, `# Counter Values:` and one value per line.
-    static func profileCounts(text: String) -> [CoverageMapping.FunctionKey: [UInt64]] {
-        var result: [CoverageMapping.FunctionKey: [UInt64]] = [:]
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        var index = 0
-        while index + 5 < lines.count {
-            guard lines[index + 1].hasPrefix("# Func Hash:"), let hash = UInt64(lines[index + 2]),
-                  lines[index + 3].hasPrefix("# Num Counters:"), let count = Int(lines[index + 4]),
-                  index + 5 + count < lines.count
-            else {
-                index += 1
-                continue
-            }
-            let key = CoverageMapping.FunctionKey(
-                reference: CoverageObserverOutput.nameReference(String(lines[index])), hash: hash
-            )
-            result[key] = lines[(index + 6) ..< (index + 6 + count)].map { UInt64($0) ?? 0 }
-            index += 6 + count
-        }
-        return result
     }
 
     /// Xcode merges a run's profiles into `Build/ProfileData/<device>/Coverage.profdata`; the

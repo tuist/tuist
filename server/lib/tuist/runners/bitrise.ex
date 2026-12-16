@@ -37,6 +37,7 @@ defmodule Tuist.Runners.Bitrise do
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.JobReports
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.JobSteps
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RunnerSessions
@@ -351,13 +352,18 @@ defmodule Tuist.Runners.Bitrise do
     |> Enum.each(fn build ->
       case Client.get_build(connection, build.app_slug, build.build_slug) do
         {:ok, %{status: status} = remote} when status != 0 ->
-          complete(build, account.id, remote)
+          complete(connection, build, account.id, remote)
 
         {:ok, _still_running} ->
           :ok
 
         {:error, :not_found} ->
-          complete(build, account.id, %{status: 3, abort_reason: nil, started_on_worker_at: nil, finished_at: nil})
+          complete(connection, build, account.id, %{
+            status: 3,
+            abort_reason: nil,
+            started_on_worker_at: nil,
+            finished_at: nil
+          })
 
         {:error, reason} ->
           Logger.warning("runners: bitrise build read failed",
@@ -369,11 +375,18 @@ defmodule Tuist.Runners.Bitrise do
     end)
   end
 
-  defp complete(%Build{workflow_job_id: workflow_job_id, runner_name: runner_name}, account_id, remote) do
+  defp complete(
+         connection,
+         %Build{workflow_job_id: workflow_job_id, runner_name: runner_name} = build,
+         account_id,
+         remote
+       ) do
     conclusion = conclusion_for(remote)
     window = %{started_at: remote.started_on_worker_at, ended_at: remote.finished_at}
 
     with :ok <- record_window(runner_name, workflow_job_id, account_id, window) do
+      record_steps(connection, build, account_id, remote)
+
       Jobs.with_workflow_job_ordering_lock(workflow_job_id, fn ->
         if runner_name, do: Claims.complete_by_runner_name(runner_name, account_id, workflow_job_id)
 
@@ -385,6 +398,63 @@ defmodule Tuist.Runners.Bitrise do
       end)
     end
   end
+
+  # Steps come from Bitrise's step summary, read once as the build settles.
+  # They are best effort: a failed read only leaves the job without steps,
+  # so it never holds back completion or billing. A build that never ran
+  # (no worker start) has no summary to read.
+  defp record_steps(_connection, _build, _account_id, %{started_on_worker_at: nil}), do: :ok
+
+  defp record_steps(connection, %Build{workflow_job_id: workflow_job_id} = build, account_id, _remote) do
+    case Client.get_build_steps(connection, build.app_slug, build.build_slug) do
+      {:ok, steps} ->
+        steps
+        |> Enum.with_index(1)
+        |> Enum.map(fn {step, number} ->
+          {status, conclusion} = step_outcome(step.status)
+
+          %{
+            workflow_job_id: workflow_job_id,
+            account_id: account_id,
+            number: number,
+            name: step.name,
+            status: status,
+            conclusion: conclusion,
+            started_at: step.started_at,
+            completed_at: step.finished_at
+          }
+        end)
+        |> JobSteps.record()
+
+      {:error, reason} ->
+        Logger.warning("runners: bitrise step summary read failed",
+          build_slug: build.build_slug,
+          reason: inspect(reason)
+        )
+
+        :ok
+    end
+  rescue
+    exception ->
+      Logger.warning("runners: bitrise step write failed",
+        build_slug: build.build_slug,
+        reason: Exception.message(exception)
+      )
+
+      :ok
+  end
+
+  @doc """
+  A Bitrise step status as the `{status, conclusion}` pair GitHub's steps
+  carry, so step analytics read one vocabulary.
+  """
+  def step_outcome("success"), do: {"completed", "success"}
+  def step_outcome("failed_skippable"), do: {"completed", "success"}
+  def step_outcome(status) when status in ["failed", "preparation_failed"], do: {"completed", "failure"}
+  def step_outcome("skipped" <> _), do: {"completed", "skipped"}
+  def step_outcome("aborted" <> _), do: {"completed", "cancelled"}
+  def step_outcome("started"), do: {"in_progress", ""}
+  def step_outcome(_status), do: {"queued", ""}
 
   # The window is recorded nowhere else, so a failed write leaves the build
   # unsettled for the next pass instead of completing it unbilled.

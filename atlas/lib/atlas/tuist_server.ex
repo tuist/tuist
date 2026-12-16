@@ -171,6 +171,13 @@ defmodule Atlas.TuistServer do
     request(:get, "/api/internal/atlas/kura/rollout", params, opts)
   end
 
+  @doc "Read a runner image rollout (the platform's active one, else its latest, when `id` is nil) with its lines, waves and recent events."
+  def get_runner_image_rollout(id, platform, opts \\ [])
+      when (is_nil(id) or is_binary(id)) and platform in ["macos", "linux"] do
+    params = if id, do: [id: id, platform: platform], else: [platform: platform]
+    request(:get, "/api/internal/atlas/runners/image-rollout", [params: params], opts)
+  end
+
   @doc "Resume a paused Kura fleet rollout, provided it is still the pause the caller read (`expected_paused_at`)."
   def resume_kura_rollout(id, attrs, opts \\ []) when is_binary(id) and is_map(attrs) do
     request(:post, "/api/internal/atlas/kura/rollout/#{encode_segment(id)}/resume", [json: attrs, retry: false], opts)

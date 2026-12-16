@@ -6,10 +6,12 @@ defmodule Atlas.Moodboard.SafeHTTP do
   alias Mint.HTTP
 
   @max_bytes 2_000_000
+  @max_redirects 3
   @timeout 12_000
 
   @doc """
-  GETs a public HTTPS URL, following up to three redirects. Options:
+  GETs a public HTTPS URL, following up to three redirects. The response
+  carries the final `:url` and the number of `:redirects` followed. Options:
   `:max_bytes` (default 2 MB), `:timeout` in milliseconds (default 12 s), and
   `:media_bodies`, which reads image and video bodies instead of stopping at
   their headers as previews do.
@@ -20,7 +22,7 @@ defmodule Atlas.Moodboard.SafeHTTP do
       media_bodies: Keyword.get(opts, :media_bodies, false)
     }
 
-    fetch(url, 3, System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout, @timeout), limits)
+    fetch(url, @max_redirects, System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout, @timeout), limits)
   end
 
   # Reuse the address-pinned transport for signed webhooks rather than checking
@@ -81,7 +83,7 @@ defmodule Atlas.Moodboard.SafeHTTP do
           _ -> {:error, :redirect_rejected}
         end
       else
-        {:ok, Map.put(response, :url, url)}
+        {:ok, Map.merge(response, %{url: url, redirects: @max_redirects - redirects_left})}
       end
     else
       {:error, :unsafe_url} -> {:error, :unsafe_url}

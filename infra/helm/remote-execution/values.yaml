@@ -61,6 +61,11 @@ workers:
   # reports the rest as the sandboxes' budget) and also leaves 20% of the data
   # filesystem free. 0 disables it.
   blobCacheGiB: 20
+  # Run each action inside the guest agent, which already holds the CAS
+  # connection the VM prepared, instead of starting sbx-executor for it
+  # (infra/sandbox-image/remote-execution.md). Changing it rebuilds the
+  # workers' template snapshots.
+  embeddedExecutor: true
   # Firecracker in its own container, so the daemon restarts without its VMs
   # (infra/sandboxd/AGENTS.md, "Process model"). Turning it on, or changing
   # vmm.tag, changes the Pod layout: each worker must be drained and replaced

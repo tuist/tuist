@@ -198,6 +198,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTuistKuraRollout
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
   alias Atlas.MCP.Tools.GetTuistRunnerConcurrencyLimits
+  alias Atlas.MCP.Tools.GetTuistRunnerImageRollout
   alias Atlas.MCP.Tools.GetWebJourneys
   alias Atlas.MCP.Tools.GetWebTraffic
   alias Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEdit
@@ -396,7 +397,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.Users.BusinessProfile
 
   @name "atlas"
-  @version "0.3.0"
+  @version "0.4.0"
   @title "Atlas"
   @description "Tuist's source of truth for customer, commercial, contract, finance, email audience, and operational context."
   @instructions """
@@ -457,17 +458,20 @@ defmodule Atlas.MCP.Server do
 
   For outbound prospecting, Apollo is only a search provider and Atlas is the source of truth. Use `search_apollo_outreach` to discover people, `list_outreach_candidates` to review the Atlas-owned queue, and `enroll_outreach_candidate` or `reject_outreach_candidate` to make an explicit decision. Do not treat Apollo saved contacts as outreach state. Use `get_outreach_next_step` to read Atlas's guided suggestion. Use `generate_outreach_next_step` when the user asks for a fresh analysis. Only call `complete_outreach_next_step` after the user confirms the action happened, and use `dismiss_outreach_next_step` with specific feedback when the suggestion is not useful. Atlas never sends LinkedIn invitations or messages automatically.
 
-  For group email, Atlas owns subscribers, audiences, and delivery history. Use the email subscriber and audience tools to inspect or prepare recipients. Only call `send_email_broadcast` when the user explicitly asks to send or queue the broadcast, because it immediately snapshots current subscribed recipients and queues delivery.
+  For group email, Atlas owns subscribers, audiences, and delivery history. Use the email subscriber and audience tools to inspect or prepare recipients. Only call `send_email_broadcast` when the user explicitly asks to send or queue the broadcast: once the person approves that exact broadcast in Atlas, the repeated call snapshots current subscribed recipients and queues delivery.
 
-  For email to one person or to a few contacts at one organization, use `send_account_email` rather than building an audience. It addresses one primary recipient, either by `email` or through the account whose billing contact should receive it, and copies any other contacts through `cc_emails`, so several admins of one customer get a single email and thread rather than separate copies. It is the only correct path for transactional mail such as a billing, pricing, or contract notice: it adds no unsubscribe footer and does not skip a recipient who left a marketing audience. It also queues delivery immediately, so only call it when the user explicitly asks to send.
+  For email to one person or to a few contacts at one organization, use `send_account_email` rather than building an audience. It addresses one primary recipient, either by `email` or through the account whose billing contact should receive it, and copies any other contacts through `cc_emails`, so several admins of one customer get a single email and thread rather than separate copies. It is the only correct path for transactional mail such as a billing, pricing, or contract notice: it adds no unsubscribe footer and does not skip a recipient who left a marketing audience. Only call it when the user explicitly asks to send: every send needs the person's approval of that exact message in Atlas, and the repeated identical call then queues delivery. `reply_to_support_thread` works the same way.
 
   Use `list_briefs` and `get_brief` to understand leadership attention across domains. Treat brief items as suggested coordination moves, not authoritative facts; inspect their evidence classes. Use `act_on_brief_item` only when the user explicitly asks to own, acknowledge, resolve, rate, or suppress an item. Cross-domain claims require exact or explicitly verified links and at least two supporting domain records.
   """
 
-  # `outputSchema` and `structuredContent` were introduced in 2025-06-18. EMCP still
-  # answers `initialize` with 2025-03-26, so Atlas negotiates the version itself.
-  @latest_protocol_version "2025-06-18"
-  @supported_protocol_versions [@latest_protocol_version, "2025-03-26"]
+  # `2026-07-28` uses the stateless `server/discover` lifecycle via
+  # `Atlas.MCP.Transport.Stateless`. Legacy `initialize` clients negotiate
+  # against `@legacy_protocol_versions` (EMCP still answers `initialize` with
+  # `2025-03-26`, so Atlas overrides it).
+  @latest_protocol_version "2026-07-28"
+  @legacy_protocol_versions ["2025-06-18", "2025-03-26"]
+  @supported_protocol_versions [@latest_protocol_version | @legacy_protocol_versions]
   @contract_tools [
     GenerateEnterpriseContract,
     ListContractTemplates,
@@ -622,6 +626,24 @@ defmodule Atlas.MCP.Server do
     ListAccountLetters,
     CheckLetterDelivery
   ]
+  # Reads of production Tuist data through Atlas's service identity, which the
+  # Tuist server cannot attribute to a person. Raw SQL rows can include
+  # credentials, so these need their own scope, which the Member role leaves
+  # out, even on a personal MCP connection, where no tool group applies.
+  @tuist_database_tools [
+    QueryTuistPostgres,
+    ListTuistPostgresTables,
+    DescribeTuistPostgresTable,
+    QueryTuistClickhouse,
+    ListTuistClickhouseTables,
+    DescribeTuistClickhouseTable,
+    GetTuistKuraRollout,
+    GetTuistRunnerImageRollout,
+    GetTuistAcquisitionFunnel,
+    GetTuistActivationTimeline,
+    GetWebTraffic,
+    GetWebJourneys
+  ]
   @tuist_server_tools [
     QueryTuistPostgres,
     ListTuistPostgresTables,
@@ -643,6 +665,7 @@ defmodule Atlas.MCP.Server do
     TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
+    GetTuistRunnerImageRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
@@ -969,6 +992,7 @@ defmodule Atlas.MCP.Server do
     TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
+    GetTuistRunnerImageRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
@@ -1066,9 +1090,9 @@ defmodule Atlas.MCP.Server do
       module in @admin_tools -> ["admin:read"]
       module in @feature_flag_write_tools -> ["feature_flags:write"]
       module in @feature_flag_read_tools -> ["feature_flags:read"]
-      module in @error_alert_read_tools -> ["engineering:read"]
+      module in [GetErrorEventContexts | @error_alert_read_tools] -> ["engineering:read"]
       module in @error_alert_write_tools -> ["engineering:write"]
-      module == GetErrorEventContexts -> ["engineering:read"]
+      module in @tuist_database_tools -> ["tuist_data:read"]
       true -> []
     end
   end
@@ -1097,6 +1121,9 @@ defmodule Atlas.MCP.Server do
   @doc "MCP protocol revisions this server can speak, newest first."
   def supported_protocol_versions, do: @supported_protocol_versions
 
+  @doc "Legacy initialization-based MCP protocol revisions, newest first."
+  def legacy_protocol_versions, do: @legacy_protocol_versions
+
   @doc "Static Atlas tool modules, before per-caller filtering."
   def tool_modules, do: @static_tools
 
@@ -1107,13 +1134,32 @@ defmodule Atlas.MCP.Server do
     end
   end
 
+  def handle_message(_conn, %{"jsonrpc" => "2.0", "method" => "server/discover", "id" => id}) do
+    server = server()
+
+    result_response(id, %{
+      "supportedVersions" => @supported_protocol_versions,
+      "capabilities" => %{
+        "tools" => %{},
+        "prompts" => %{}
+      },
+      "instructions" => server.instructions
+    })
+  end
+
   def handle_message(conn, %{"jsonrpc" => "2.0", "method" => "tools/list", "id" => id}) do
     static_tools =
       @static_tools
       |> Enum.filter(&tool_allowed?(conn, &1))
       |> Enum.map(&Tool.descriptor/1)
+      |> Enum.sort_by(& &1["name"])
 
-    result_response(id, %{"tools" => static_tools ++ Proxy.list_hoisted_tools(conn)})
+    hoisted_tools =
+      conn
+      |> Proxy.list_hoisted_tools()
+      |> Enum.sort_by(& &1["name"])
+
+    result_response(id, %{"tools" => static_tools ++ hoisted_tools})
   end
 
   def handle_message(conn, %{"jsonrpc" => "2.0", "method" => "initialize", "id" => _id} = request) do
@@ -1155,12 +1201,13 @@ defmodule Atlas.MCP.Server do
     EMCP.Server.handle_message(server(), conn, request)
   end
 
-  # A client that asks for a revision we do not speak still gets a usable session on
-  # the newest one we do, which is what the specification prescribes for initialize.
+  # A legacy `initialize` client that asks for a revision we do not speak gets
+  # the newest legacy revision (`2025-06-18`), since `2026-07-28` removed the
+  # `initialize` handshake.
   defp negotiated_protocol_version(%{"params" => %{"protocolVersion" => requested}})
-       when requested in @supported_protocol_versions, do: requested
+       when requested in @legacy_protocol_versions, do: requested
 
-  defp negotiated_protocol_version(_request), do: @latest_protocol_version
+  defp negotiated_protocol_version(_request), do: hd(@legacy_protocol_versions)
 
   defp dispatch_tool_call(conn, request, id, name, arguments) do
     Audit.with_context(Audit.context_from_conn(conn), fn ->
@@ -1183,7 +1230,7 @@ defmodule Atlas.MCP.Server do
   defp tool_allowed?(conn, tool_module) do
     admin_tool_allowed?(conn, tool_module) and automation_tool_allowed?(conn, tool_module) and
       approval_tool_allowed?(conn, tool_module) and feature_flag_tool_allowed?(conn, tool_module) and
-      error_context_tool_allowed?(conn, tool_module) and error_alert_tool_allowed?(conn, tool_module) and
+      scoped_read_tool_allowed?(conn, tool_module) and error_alert_tool_allowed?(conn, tool_module) and
       personal_connection_tool_allowed?(conn, tool_module) and
       (not restricted_mcp_session?(conn) or tool_group(tool_module) in allowed_tool_groups(conn))
   end
@@ -1196,6 +1243,8 @@ defmodule Atlas.MCP.Server do
               SaveMyGmailAttachment,
               ListOVHInvoices,
               SaveOVHInvoice,
+              SetOVHServerDisplayName,
+              GetMCPConnectionStatus,
               ListOVHSupportTickets,
               GetOVHSupportTicket,
               CreateOVHSupportTicket,
@@ -1230,9 +1279,16 @@ defmodule Atlas.MCP.Server do
   defp personal_connection_tool_allowed?(conn, module) when module in @signal_tools,
     do: Automation.allowed_context?(conn, :get_signal)
 
+  # Nudges.send/claim authorize the actor themselves, which in Slack is the shared operator.
+  defp personal_connection_tool_allowed?(conn, module) when module in [SendNudge, ClaimNudge],
+    do: not Tool.shared_slack_session?(conn)
+
   defp personal_connection_tool_allowed?(_conn, _tool_module), do: true
 
-  defp approval_tool_allowed?(conn, ReviewHoliday), do: Atlas.TimeOff.can_approve?(Tool.current_user(conn))
+  # TimeOff checks self-approval against the actor, which in Slack is the shared operator.
+  defp approval_tool_allowed?(conn, ReviewHoliday),
+    do: not Tool.shared_slack_session?(conn) and Tool.has_scope?(conn, "time_off_approvals:write")
+
   defp approval_tool_allowed?(_conn, _module), do: true
 
   defp static_tool_allowed_by_name?(conn, name) do
@@ -1272,53 +1328,51 @@ defmodule Atlas.MCP.Server do
   defp tool_group(RequestHostSSH), do: "observability"
   defp tool_group(_tool_module), do: "default"
 
-  defp error_context_tool_allowed?(conn, GetErrorEventContexts),
-    do: Atlas.Users.has_scope?(Tool.current_user(conn), "engineering:read")
+  defp scoped_read_tool_allowed?(conn, GetErrorEventContexts), do: Tool.has_scope?(conn, "engineering:read")
 
-  defp error_context_tool_allowed?(_conn, _tool_module), do: true
+  defp scoped_read_tool_allowed?(conn, tool_module) when tool_module in @tuist_database_tools,
+    do: Tool.has_scope?(conn, "tuist_data:read")
+
+  defp scoped_read_tool_allowed?(_conn, _tool_module), do: true
 
   defp error_alert_tool_allowed?(conn, tool_module) when tool_module in @error_alert_read_tools,
-    do: Atlas.Users.has_scope?(Tool.current_user(conn), "engineering:read")
+    do: Tool.has_scope?(conn, "engineering:read")
 
   defp error_alert_tool_allowed?(conn, tool_module) when tool_module in @error_alert_write_tools do
     ErrorAlertRules.write_context_allowed?(conn) and
-      Atlas.Users.has_scope?(Tool.current_user(conn), "engineering:write")
+      Tool.has_scope?(conn, "engineering:write")
   end
 
   defp error_alert_tool_allowed?(_conn, _tool_module), do: true
 
   defp feature_flag_tool_allowed?(conn, tool_module) when tool_module in @feature_flag_read_tools do
     Atlas.TuistFeatureFlags.allowed_context?(conn) and
-      Atlas.Users.has_scope?(Tool.current_user(conn), "feature_flags:read")
+      Tool.has_scope?(conn, "feature_flags:read")
   end
 
   defp feature_flag_tool_allowed?(conn, tool_module) when tool_module in @feature_flag_write_tools do
     Atlas.TuistFeatureFlags.allowed_context?(conn) and
-      Atlas.Users.has_scope?(Tool.current_user(conn), "feature_flags:write")
+      Tool.has_scope?(conn, "feature_flags:write")
   end
 
   defp feature_flag_tool_allowed?(_conn, _tool_module), do: true
 
   defp admin_tool_allowed?(conn, tool_module) when tool_module in @admin_write_tools do
-    conn
-    |> Tool.current_user()
-    |> Atlas.Users.has_scope?("admin:write")
+    Tool.has_scope?(conn, "admin:write")
   end
 
   defp admin_tool_allowed?(conn, tool_module) when tool_module in @admin_tools do
-    conn
-    |> Tool.current_user()
-    |> Atlas.Users.has_scope?("admin:read")
+    Tool.has_scope?(conn, "admin:read")
   end
 
   defp admin_tool_allowed?(_conn, _tool_module), do: true
 
   defp automation_tool_allowed?(conn, tool_module) when tool_module in @automation_read_tools do
-    Atlas.Users.has_scope?(Tool.current_user(conn), "automation:read")
+    Automation.allowed_context?(conn, nil) and Tool.has_scope?(conn, "automation:read")
   end
 
   defp automation_tool_allowed?(conn, tool_module) when tool_module in @automation_write_tools do
-    Atlas.Users.has_scope?(Tool.current_user(conn), "automation:write")
+    Automation.allowed_context?(conn, nil) and Tool.has_scope?(conn, "automation:write")
   end
 
   defp automation_tool_allowed?(_conn, _tool_module), do: true

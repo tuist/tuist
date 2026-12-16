@@ -59,6 +59,7 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
         var changedFiles: [Operations.createTestImpactRun.Input.Body.jsonPayload.changed_filesPayloadPayload]?
         var changedFilesCount: Int?
         var dirty: Bool?
+        var resolveBaseline: Bool?
         switch request.basis {
         case let .baseline(sha, files, isDirty):
             baselineSHA = sha
@@ -77,7 +78,14 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
             }
         case let .fallback(reason):
             fallbackReason = reason.rawValue
+        case let .serverResolved(reason, isDirty):
+            // No diff: the server takes it from the commits' stored files and lays a dirty checkout's
+            // `uncommitted_files` over it.
+            resolveBaseline = true
+            fallbackReason = reason?.rawValue
+            dirty = isDirty ? true : nil
         }
+        if !request.uncommittedFiles.isEmpty { dirty = true }
         let skipped = Set(request.skippedModules)
         let modules = Set(request.modules).union(skipped).sorted().map {
             Operations.createTestImpactRun.Input.Body.jsonPayload.modulesPayloadPayload(name: $0, skipped: skipped.contains($0))
@@ -98,8 +106,12 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
             parent_shas: request.parentSHAs.isEmpty ? nil : request.parentSHAs,
             paths: request.paths.isEmpty ? nil : request.paths,
             platform: request.platform,
+            resolve_baseline: resolveBaseline,
             scope: request.scope,
             tracked_files: request.trackedFiles.isEmpty ? nil : request.trackedFiles,
+            uncommitted_files: request.uncommittedFiles.isEmpty ? nil : request.uncommittedFiles.map {
+                .init(blob: $0.blob, head_blob: $0.headBlob, path: $0.path, status: $0.status)
+            },
             xcode: hasScope ? .init(destination: request.destination, scheme: request.scheme, test_plan: request.testPlan) : nil
         )
     }
@@ -137,10 +149,9 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
             switch response.body {
             case let .json(error): return .failed(error.message)
             }
-        case let .notFound(response):
-            switch response.body {
-            case let .json(error): return .failed(error.message)
-            }
+        // The project exists, since the request was authorized for it: selection isn't enabled.
+        case .notFound:
+            return .notEnabled
         case let .tooManyRequests(response):
             switch response.body {
             case let .json(error): return .failed(error.message)

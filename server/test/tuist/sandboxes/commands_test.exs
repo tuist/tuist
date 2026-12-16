@@ -39,7 +39,8 @@ defmodule Tuist.Sandboxes.CommandsTest do
       account_id: sandbox.account_id,
       command: Keyword.get(attrs, :command, "true"),
       stdin: Keyword.get(attrs, :stdin, false),
-      deadline_at: DateTime.add(DateTime.utc_now(:second), 3600)
+      default_timeout: Keyword.get(attrs, :default_timeout, false),
+      deadline_at: Keyword.get(attrs, :deadline_at, DateTime.add(DateTime.utc_now(:second), 3600))
     })
   end
 
@@ -77,7 +78,11 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert %Sandbox{residency_work_id: "commands"} = Repo.reload!(sandbox)
 
       expect(Nodes, :call, started())
-      assert {:ok, %{id: second}} = Commands.start(Repo.reload!(sandbox), %{command: "tail -f log"})
+      assert {:ok, %{id: second}} = Commands.start(Repo.reload!(sandbox), %{command: "tail -f log", timeout_ms: 60_000})
+
+      # Only a command without its own timeout follows the sandbox's extensions.
+      assert %SandboxCommand{default_timeout: true} = Repo.get!(SandboxCommand, first)
+      assert %SandboxCommand{default_timeout: false} = Repo.get!(SandboxCommand, second)
 
       assert sandbox |> Commands.list() |> Enum.map(& &1.id) |> Enum.sort() == Enum.sort([first, second])
       enqueued = all_enqueued(worker: CommandWatchWorker)
@@ -243,6 +248,23 @@ defmodule Tuist.Sandboxes.CommandsTest do
 
       assert {:ok, %{status: "running", stdout: "h", stdout_offset: 101, stderr_offset: 7, complete: false}} =
                Commands.read(sandbox, command.id, stdout_offset: 100, stderr_offset: 7)
+    end
+
+    test "does not resume a sandbox that expired while a log stream followed it" do
+      past = DateTime.add(DateTime.utc_now(:second), -60)
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", expires_at: past)
+      command = running_command(sandbox)
+
+      # Expiry cancels the command and pauses the sandbox behind the stream's copy.
+      Repo.update!(Ecto.Changeset.change(command, status: :cancelled, finished_at: DateTime.utc_now(:second)))
+      Repo.update!(Ecto.Changeset.change(Repo.reload!(sandbox), state: :paused))
+
+      reject(&Nodes.call/4)
+
+      assert {:ok, %{status: "cancelled", complete: true, stdout_offset: 8}} =
+               Commands.read(sandbox, command.id, stdout_offset: 8)
+
+      assert %Sandbox{state: :paused} = Repo.reload!(sandbox)
     end
 
     test "keeps the residency until the last command ends" do
@@ -421,6 +443,102 @@ defmodule Tuist.Sandboxes.CommandsTest do
       File.write!(Path.join(dir, "struo-progress.jsonl"), "not json\n")
       assert {:ok, %{progress: nil}} = Commands.read(sandbox, command.id)
     end
+
+    @tag :tmp_dir
+    test "a start with wait_seconds answers a short command's output and exit in one guest call", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      calls = :counters.new(1, [])
+
+      # Runs the real start and read scripts, as the guest would.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, opts ->
+        :counters.add(calls, 1, 1)
+
+        {output, code} =
+          System.cmd("/bin/bash", ["-c", script], env: Map.merge(env, %{"HOME" => home, "TUIST_CWD" => home}))
+
+        opts[:on_stream].({:stdout, output})
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      assert {:ok, %{status: "exited", exit_code: 3, complete: true, stdout: "a\nb\n"} = command} =
+               Commands.start(sandbox, %{command: "echo a; sleep 0.3; echo b; exit 3", wait_seconds: 5})
+
+      assert :counters.get(calls, 1) == 1
+      assert %SandboxCommand{status: :exited, exit_code: 3} = Repo.get!(SandboxCommand, command.id)
+      # The start saw it end, so nothing needs to watch it.
+      assert [] = all_enqueued(worker: CommandWatchWorker)
+    end
+
+    @tag :tmp_dir
+    test "the guest stops a command at a timeout shorter than the watcher interval", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      marker = Path.join(home, "late")
+
+      # Runs the real start and read scripts, as the guest would. Like a macOS
+      # guest, it kills the exec's process group as soon as the exec returns,
+      # so a watchdog not yet in a session of its own dies with it.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, opts ->
+        out = Path.join(home, "exec.out")
+        code_file = Path.join(home, "exec.code")
+
+        System.cmd(
+          "setsid",
+          [
+            "--wait",
+            "/bin/bash",
+            "-c",
+            ~S|/bin/bash -c "$1" > "$2"; echo $? > "$3"; kill -KILL -- -$$|,
+            "_",
+            script,
+            out,
+            code_file
+          ],
+          env: Map.merge(env, %{"HOME" => home, "TUIST_CWD" => home})
+        )
+
+        opts[:on_stream].({:stdout, File.read!(out)})
+        {:ok, %{"exit_code" => code_file |> File.read!() |> String.trim() |> String.to_integer()}}
+      end)
+
+      {:ok, command} = Commands.start(sandbox, %{command: "echo started; sleep 2; touch #{marker}", timeout_ms: 300})
+
+      # The stub forwards only stdout, so the note is read from the guest's file.
+      assert {:ok, %{status: "timed_out", stdout: "started\n"}} = Commands.collect(sandbox, command.id, 5)
+      assert %SandboxCommand{status: :timed_out} = Repo.get!(SandboxCommand, command.id)
+      stderr = File.read!(Path.join(home, ".cache/tuist/commands/#{command.id}/stderr"))
+      assert stderr =~ "reached its timeout"
+      Process.sleep(2_500)
+      refute File.exists?(marker)
+    end
+
+    @tag :tmp_dir
+    test "collect/3 waits in one guest read for a command that printed before it exits", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      command = running_command(sandbox)
+      dir = Path.join(home, ".cache/tuist/commands/#{command.id}")
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "stdout"), "hi\n")
+      File.write!(Path.join(dir, "stderr"), "")
+      # A live process, so the command reads as running until its exit code lands.
+      File.write!(Path.join(dir, "pid"), System.pid())
+      reads = :counters.new(1, [])
+
+      # Runs the real read script against the command's directory.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, opts ->
+        :counters.add(reads, 1, 1)
+        {output, code} = System.cmd("/bin/bash", ["-c", script], env: Map.put(env, "HOME", home))
+        opts[:on_stream].({:stdout, output})
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      Task.start(fn ->
+        Process.sleep(300)
+        File.write!(Path.join(dir, "exit_code"), "0\n")
+      end)
+
+      assert {:ok, %{complete: true, stdout: "hi\n", exit_code: 0}} = Commands.collect(sandbox, command.id, 5)
+      assert :counters.get(reads, 1) == 1
+    end
   end
 
   test "pause_idle/2 leaves a sandbox with running commands up" do
@@ -533,6 +651,37 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert %Sandbox{state: :running, residency_work_id: "commands"} = Repo.reload!(sandbox)
     end
 
+    @tag :tmp_dir
+    test "on a host with exec holds, the exec carries the hold and the lease is ordered after it",
+         %{node: node, tmp_dir: home} do
+      sandbox = mac(state: :running, residency_work_id: "commands", last_active_at: DateTime.utc_now())
+      stub(Nodes, :lookup, fn "mac-a" -> {:ok, self(), Map.put(node, :exec_holds, true)} end)
+      before_ms = System.system_time(:millisecond)
+
+      # Runs the real start and read scripts, as the guest would.
+      expect(Nodes, :call, fn "mac-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env} = args, opts ->
+        send(self(), {:node_call, "exec", args})
+
+        {output, code} =
+          System.cmd("/bin/bash", ["-c", script], env: Map.merge(env, %{"HOME" => home, "TUIST_CWD" => home}))
+
+        opts[:on_stream].({:stdout, output})
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      expect(Nodes, :call, on_mac("hold_residency", {:ok, %{}}))
+
+      assert {:ok, %{status: "exited", exit_code: 0}} =
+               Commands.start(sandbox, %{command: "true", wait_seconds: 5, await_setup: false})
+
+      # No separate open hold: the exec took it, before the lease.
+      assert_received {:node_call, "exec", %{work_id: "commands", issued_at_ms: exec_at}}
+      assert_received {:node_call, "hold_residency", %{work_id: "commands", hold_ms: 720_000, issued_at_ms: lease_at}}
+      refute_received {:node_call, "hold_residency", _args}
+      assert before_ms <= exec_at and exec_at <= lease_at
+      assert [_lease_end] = all_enqueued(worker: EndLeaseWorker)
+    end
+
     test "ends the lease once the sandbox has been idle for its length, and keeps it otherwise" do
       busy = mac(state: :running, residency_work_id: "commands", last_active_at: DateTime.add(DateTime.utc_now(), -900))
       running_command(busy)
@@ -580,19 +729,30 @@ defmodule Tuist.Sandboxes.CommandsTest do
   end
 
   describe "CommandWatchWorker" do
-    test "kills a command still running past its deadline" do
+    test "kills a command still running past its deadline, with a note saying why" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "commands")
-      command = running_command(sandbox)
+      command = running_command(sandbox, deadline_at: DateTime.add(DateTime.utc_now(:second), -1))
 
       expect(Nodes, :call, guest_read("running - 0 0 -", ""))
 
-      expect(Nodes, :call, fn "node-a", "exec", %{env: %{"TUIST_REASON" => "timeout"}}, _opts ->
+      expect(Nodes, :call, fn "node-a", "exec", %{env: %{"TUIST_REASON" => "timeout", "TUIST_NOTE" => note}}, _opts ->
+        assert note =~ "reached its timeout"
         {:ok, %{"exit_code" => 0}}
       end)
 
-      args = %{sandbox_id: sandbox.id, command_id: command.id, deadline_ms: System.system_time(:millisecond) - 1}
+      # The job's own deadline predates a later extension; the row's wins.
+      args = %{sandbox_id: sandbox.id, command_id: command.id, deadline_ms: System.system_time(:millisecond) + 60_000}
       assert {:snooze, 5} = perform_job(CommandWatchWorker, args)
       assert %Sandbox{residency_work_id: "commands"} = Repo.reload!(sandbox)
+    end
+
+    test "leaves a command running whose deadline an extension moved past the job's" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "commands")
+      command = running_command(sandbox, deadline_at: DateTime.add(DateTime.utc_now(:second), 3600))
+      expect(Nodes, :call, guest_read("running - 0 0 -", ""))
+
+      args = %{sandbox_id: sandbox.id, command_id: command.id, deadline_ms: System.system_time(:millisecond) - 1}
+      assert {:snooze, 15} = perform_job(CommandWatchWorker, args)
     end
 
     test "records a command that is gone without a reader and gives the sandbox back" do

@@ -212,9 +212,12 @@ defmodule TuistEx.Analytics.Shards do
 
   A 503 means the server created no plan, as when it can't read the
   invocation's impact run yet, so that alone is asked again; replaying after
-  any other failure could create the plan twice.
+  any other failure could create the plan twice. A busy server can take
+  longer than the default 15 s to plan, so the plan is waited for 60 s.
   """
   def create_plan(reference, modules, concurrent, options) do
+    options = Keyword.put_new(options, :timeout, 60_000)
+
     body =
       %{
         reference: reference,

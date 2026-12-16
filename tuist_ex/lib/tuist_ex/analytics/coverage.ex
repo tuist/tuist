@@ -39,6 +39,52 @@ defmodule TuistEx.Analytics.Coverage do
 
   def requested?(test_args), do: "--cover" in test_args
 
+  @truthy ["1", "true", "TRUE", "yes", "YES"]
+  @falsy ["0", "false", "FALSE", "no", "NO"]
+
+  @doc """
+  The run's arguments with `--cover` added when the project turns coverage on
+  without it: `tuist: [coverage: [enabled: true]]`, which
+  `TUIST_TEST_COVERAGE` (`1`/`0`) overrides, as for the Gradle plugin. An
+  explicit `--cover` always measures.
+  """
+  def with_configured(test_args, config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    enabled? =
+      case environment.("TUIST_TEST_COVERAGE") do
+        value when value in @truthy -> true
+        value when value in @falsy -> false
+        _unset -> get_in(config, [:tuist, :coverage, :enabled]) == true
+      end
+
+    if enabled? and not requested?(test_args), do: test_args ++ ["--cover"], else: test_args
+  end
+
+  @doc """
+  What a run with coverage records: `:run`, the run's coverage alone, or
+  `:test`, also which lines each test executes, the evidence coverage-based
+  test selection reads, which runs test modules one at a time. Set with
+  `tuist: [coverage: [scope: :run | :test]]`; unset, it is `:test` for a
+  project with the coverage strategy (whether or not a run turns selection
+  off) and `:run` otherwise. `TUIST_TEST_COVERAGE_SCOPE` (`run`/`test`)
+  overrides both, so CI can record evidence on the default branch only.
+  """
+  def coverage_scope(config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    case environment.("TUIST_TEST_COVERAGE_SCOPE") do
+      value when value in ["test", "TEST"] ->
+        :test
+
+      value when value in ["run", "RUN"] ->
+        :run
+
+      _unset ->
+        case get_in(config, [:tuist, :coverage, :scope]) do
+          scope when scope in [:test, "test"] -> :test
+          scope when scope in [:run, "run"] -> :run
+          _unset -> if TuistEx.Analytics.TestSelection.configured?(config), do: :test, else: :run
+        end
+    end
+  end
+
   @doc """
   Whether the run's own arguments limit it to the tests they select:
   `--only`, `--failed`, `--stale`, `--name-pattern`, or explicit test files or

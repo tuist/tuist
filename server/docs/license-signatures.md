@@ -12,7 +12,8 @@ cover `"license/" <> enc`:
 
 Hybrid-aware servers trust only the ML-DSA-65 key pinned in
 `server/priv/license/atlas_mldsa65_verify_key.hex`; no setting adds another.
-The Ed25519 keys are unchanged.
+Release builds trust only the pinned Atlas and Keygen Ed25519 keys;
+`TUIST_LICENSE_VERIFY_KEY` adds one in dev and test builds only.
 
 ## What turns hybrid issuance on
 
@@ -84,7 +85,9 @@ file). Licenses outside the scope keep checking out as Ed25519-only.
    upgraded, a server release drops `base64+ed25519` from the default
    accepted algorithms. Until then a forged Ed25519 signature is still
    enough. Operators can require the hybrid format earlier with
-   `TUIST_LICENSE_ALGORITHMS=base64+ed25519+mldsa65`.
+   `TUIST_LICENSE_ALGORITHMS=base64+ed25519+mldsa65`. The variable only
+   narrows the release's default, so it cannot bring `base64+ed25519` back
+   once a release drops it.
 
 ## Applying a change, and the revert
 

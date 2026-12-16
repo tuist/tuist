@@ -140,7 +140,8 @@ defmodule Tuist.Tests.Coverage.Report do
 
   @doc """
   A test run's own coverage (`Tuist.Tests.Coverage.Query.test_run/1`), from
-  its totals in `coverage_runs`, or nil when it measured nothing.
+  its totals in the `coverage_reports` ledger, or nil when it measured
+  nothing.
   """
   def run_coverage(run, totals) do
     %{

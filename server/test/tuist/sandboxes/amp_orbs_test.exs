@@ -332,7 +332,9 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       sandbox_fixture(account: account, amp_orb_id: "amp-thread", platform: :darwin, node_name: "mac-a", node_uid: "uid")
 
     expect(Nodes, :call, fn "mac-a", "hold_residency", args, _opts ->
-      assert args == %{sandbox_id: sandbox.id, work_id: "amp:amp-thread", node_uid: "uid"}
+      assert %{issued_at_ms: issued_at_ms} = args
+      assert is_integer(issued_at_ms)
+      assert args == %{sandbox_id: sandbox.id, work_id: "amp:amp-thread", node_uid: "uid", issued_at_ms: issued_at_ms}
       {:ok, %{}}
     end)
 
@@ -430,7 +432,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
         platform: :darwin
       )
 
-    expect(Capacity, :place, fn %Sandbox{platform: :darwin}, filter ->
+    expect(Capacity, :place, fn %Sandbox{platform: :darwin}, filter, [disk_snapshot: _] ->
       assert filter.(%{name: "mac-a"})
       refute filter.(%{name: "mac-b"})
       {:ok, "mac-a"}
@@ -449,6 +451,34 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
 
     assert {:ok, %{state: :running, node_name: "mac-a"}} = AmpOrbs.dispatch(account, "amp-new", params)
     assert [%{boot_source: "disk_snapshot"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
+  end
+
+  # A warm VM of the snapshot's pool already booted it, so the warm learned
+  # floor must count the claim as warm, not as a cold clone.
+  test "a macOS Orb claiming a warm VM of its snapshot boots warm", %{account: account} do
+    snapshot =
+      disk_snapshot_fixture(
+        account: account,
+        amp_snapshot_id: "proj-1",
+        node_name: "mac-a",
+        template: "macos",
+        platform: :darwin
+      )
+
+    expect(Capacity, :place, fn %Sandbox{platform: :darwin}, _filter, [disk_snapshot: _] -> {:ok, "mac-a"} end)
+
+    expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: id}, _opts when id == snapshot.id ->
+      {:ok, %{"boot_ms" => 250, "warm" => true}}
+    end)
+
+    expect(Nodes, :call, fn "mac-a", "hold_residency", _args, _opts -> {:ok, %{}} end)
+    expect(Nodes, :call, fn "mac-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+    params =
+      Map.merge(spawn_params(), %{snapshot_id: "proj-1", platform: :darwin, template: "macos", vcpus: 8, memory_mb: 8192})
+
+    assert {:ok, %{state: :running}} = AmpOrbs.dispatch(account, "amp-new", params)
+    assert [%{boot_source: "warm"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
   end
 
   # Waiting for the snapshot's host could take as long as a CI job, so a
@@ -471,7 +501,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     params =
       Map.merge(spawn_params(), %{snapshot_id: "proj-1", platform: :darwin, template: "macos", vcpus: 8, memory_mb: 8192})
 
-    expect(Capacity, :place, fn %Sandbox{}, _held -> {:error, :no_capacity} end)
+    expect(Capacity, :place, fn %Sandbox{}, _held, [disk_snapshot: _] -> {:error, :no_capacity} end)
     expect(Capacity, :place, fn %Sandbox{} -> {:ok, "mac-b"} end)
 
     expect(Nodes, :call, fn "mac-b", "create", args, _opts ->
@@ -486,7 +516,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     assert [%{boot_source: "template_fallback"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
 
     # A clone the host fails keeps that host out of the template boot.
-    expect(Capacity, :place, fn %Sandbox{}, _held -> {:ok, "mac-a"} end)
+    expect(Capacity, :place, fn %Sandbox{}, _held, [disk_snapshot: _] -> {:ok, "mac-a"} end)
     expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: _}, _opts -> {:error, "clone failed"} end)
 
     expect(Capacity, :place, fn %Sandbox{node_name: nil}, filter ->
@@ -508,7 +538,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     # is back and deleted what the create left, rather than restoring the
     # archive elsewhere, which that create's reservation would refuse.
     expect(Nodes, :await_lookup, fn "mac-a", _wait_ms -> {:ok, self(), %{name: "mac-a"}} end)
-    expect(Capacity, :place, 2, fn %Sandbox{}, _held -> {:ok, "mac-a"} end)
+    expect(Capacity, :place, 2, fn %Sandbox{}, _held, [disk_snapshot: _] -> {:ok, "mac-a"} end)
     expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: _}, _opts -> {:error, :node_disconnected} end)
     expect(Nodes, :call, fn "mac-a", "delete", %{sandbox_id: _}, _opts -> {:ok, %{}} end)
     expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: _}, _opts -> {:ok, %{"boot_ms" => 19_000}} end)
@@ -630,6 +660,28 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
 
     assert {:error, :orb_bootstrap_failed} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
     assert Repo.reload!(sandbox).residency_work_id == nil
+  end
+
+  test "bootstrap waits longer while a warm restore's disks still stream", %{account: account} do
+    sandbox = sandbox_fixture(account: account, amp_orb_id: "amp-thread", node_name: "node-a")
+
+    sandbox
+    |> Ecto.Changeset.change(
+      archived_at: DateTime.truncate(DateTime.utc_now(), :second),
+      archive_memory: %{"lazy_disks" => true}
+    )
+    |> Repo.update!()
+
+    expect(Nodes, :call, fn "node-a", "exec", %{timeout_ms: 40_000}, _opts -> {:ok, %{"exit_code" => 0}} end)
+    assert {:ok, _sandbox} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
+
+    sandbox
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(archive_memory: %{"lazy_disks" => true, "loaded" => true})
+    |> Repo.update!()
+
+    expect(Nodes, :call, fn "node-a", "exec", %{timeout_ms: 15_000}, _opts -> {:ok, %{"exit_code" => 0}} end)
+    assert {:ok, _sandbox} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
   end
 
   test "CI admission refusal never starts bootstrap", %{account: account} do
@@ -767,6 +819,8 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
         {:ok, %{"disks_synced" => true}}
       end)
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+
       expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id, snapshot_id: snapshot_id}, _opts ->
         assert id == sandbox.id
         assert Repo.get!(DiskSnapshot, snapshot_id).state == :saving
@@ -822,6 +876,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_setup_read()
       expect_origin_read("https://github.com/acme/app.git")
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
 
       assert {:ok, _} = AmpOrbs.dispatch(account, "amp-first", %{operation: "pause", snapshot_id: "proj-1"})
@@ -879,6 +934,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_setup_read()
       expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
 
       expect(Nodes, :call, fn "node-b", "delete_disks", %{snapshot_id: id}, _opts ->
@@ -906,6 +962,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_setup_read()
       expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
 
       expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: id}, _opts ->
@@ -934,6 +991,8 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => false}} end)
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts ->
         {:error, "disks were not synced by the last pause"}
       end)
@@ -946,6 +1005,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       assert %Sandbox{state: :paused, residency_work_id: nil} = Repo.reload!(sandbox)
       assert Repo.all(DiskSnapshot) == []
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
       assert {:ok, %{state: :paused}} = AmpOrbs.dispatch(account, "amp-thread", params)
       assert [%DiskSnapshot{state: :ready, amp_snapshot_id: "proj-1"}] = Repo.all(DiskSnapshot)
@@ -961,6 +1021,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_setup_read()
       expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
 
       assert {:error, :snapshot_not_saved} =
                AmpOrbs.dispatch(account, "amp-thread", %{operation: "pause", snapshot_id: "proj-1"})
@@ -1140,6 +1201,42 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       sandbox = Repo.get_by!(Sandbox, amp_orb_id: "amp-new")
       assert [%{boot_source: "disk_snapshot_archive"}] = sandbox_events(sandbox, "started")
       assert_enqueued(worker: CopyDiskSnapshotWorker, args: %{disk_snapshot_id: snapshot.id})
+    end
+
+    test "an archive with lazy disks is created only on a node that restores them, from its tail",
+         %{account: account} do
+      archived_snapshot(account,
+        node_name: nil,
+        archive_tail: %{"tail_offset" => 700, "tail_sha256" => "tail", "lazy_disks" => true}
+      )
+
+      reject(&Capacity.place_on_node/2)
+
+      expect(Capacity, :place, fn _sandbox, node_filter ->
+        refute node_filter.(%{name: "node-old", lazy_disks: true})
+        assert node_filter.(%{name: "node-b", lazy_disks: true, lazy_disk_snapshots: true})
+        {:ok, "node-b"}
+      end)
+
+      expect(Storage, :generate_download_url, fn "snapshot-key", _actor, _opts -> "https://s3/snapshot" end)
+
+      expect(Nodes, :call, fn "node-b", "create", args, _opts ->
+        assert args.from_archive == %{
+                 url: "https://s3/snapshot",
+                 bytes: 2048,
+                 sha256: "cafe",
+                 tail_offset: 700,
+                 tail_sha256: "tail",
+                 lazy_disks: true
+               }
+
+        {:ok, %{"memory_pending" => true}}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+      assert {:ok, %{state: :running, node_name: "node-b"}} =
+               AmpOrbs.dispatch(account, "amp-new", Map.put(spawn_params(), :snapshot_id, "proj-1"))
     end
 
     test "an archived snapshot whose node copy is gone is created from its archive", %{account: account} do

@@ -395,6 +395,9 @@ spec:
             - --health-probe-bind-address=:8081
             - --watch-namespace={{ $namespace }}
             - --connectivity-diagnostics-prepare={{ $connectivityDiagnostics.prepare | default false }}
+            {{- with .Values.kuraController.peerDialPolicy }}
+            - --peer-dial-policy={{ . }}
+            {{- end }}
             - {{ printf "--connectivity-diagnostics-expires-at=%s" ($connectivityDiagnostics.expiresAt | default "") | quote }}
             {{- if $connectivityDiagnostics.existingSecret }}
             - "--connectivity-diagnostics-instances=$(KURA_CONNECTIVITY_DIAGNOSTICS_INSTANCES)"
@@ -412,6 +415,9 @@ spec:
             - --otlp-traces-endpoint={{ .Values.kuraController.telemetry.otlpTracesEndpoint }}
             {{- end }}
             - --deployment-environment={{ .Values.kuraController.telemetry.deploymentEnvironment | default "production" }}
+            {{- if .Values.kuraController.managedCredentials.enabled }}
+            - --managed-credentials=true
+            {{- end }}
             {{- if .Values.kuraController.privateReplication.enabled }}
             - --private-replication=true
             {{- end }}

@@ -51,7 +51,7 @@ on:
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
-      - server/lib/tuist_web/draining.ex
+      - server/lib/tuist/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
   pull_request:
@@ -79,7 +79,7 @@ on:
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
-      - server/lib/tuist_web/draining.ex
+      - server/lib/tuist/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
   merge_group: {}
@@ -161,6 +161,10 @@ jobs:
             exit 1
           fi
 
+      - name: Test Kura egress fence policy-map budget
+        run: |
+          mise use -g yq@4.52.5
+          python3 infra/helm/platform/test-kura-egress-fence-budget.py
       - name: Start production Alloy log pipeline
         run: |
           mise use -g yq@4.52.5
@@ -196,12 +200,18 @@ jobs:
         run: bash infra/helm/k8s-monitoring/test-runner-queue-time-alert.sh
       - name: Test runner 16 vCPU queue alert
         run: bash infra/helm/k8s-monitoring/test-runner-16vcpu-queue-alert.sh
+      - name: Test runner pool stalled alert
+        run: bash infra/helm/k8s-monitoring/test-runner-pool-stalled-alert.sh
       - name: Test Linux sandbox refusal alert
         run: bash infra/helm/k8s-monitoring/test-sandbox-refusal-alert.sh
+      - name: Test stranded Linux sandbox alert
+        run: bash infra/helm/k8s-monitoring/test-sandbox-stranded-alert.sh
       - name: Test remote execution alerts
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
       - name: Test threat indicator alerts
         run: python3 infra/helm/k8s-monitoring/test-threat-indicator-alerts.py
+      - name: Test nginx worker crash alert
+        run: python3 infra/helm/k8s-monitoring/test-ingress-nginx-worker-crash-alert.py
       - name: Test alert copies split across Pulse environments
         run: bash infra/helm/k8s-monitoring/test-pulse-environment-copies.sh
       - name: Test Kura thin pool alerts
@@ -352,6 +362,8 @@ jobs:
           bash infra/helm/pomerium/test-access-tiers.sh
       - name: Test sandbox HTTPS rollout gates and isolation
         run: python3 infra/helm/tuist/test-sandbox-ports.py
+      - name: Test macOS sandboxes boot the runner images and defaults
+        run: python3 infra/helm/tuist/test-macos-sandbox-images.py
       # A release a deploy waits on must not run pods on a rack node, or a dark
       # rack fails every deploy. See "Deploys and the rack's health" in
       # infra/rack-nodes/AGENTS.md.
@@ -417,12 +429,14 @@ jobs:
             kubeconform -strict -summary xcresult-processor.yaml
           done
       # The runner-nodes chart renders the tuist chart's DaemonSets on the Linux
-      # runner boxes, which the tuist release must then leave out: one owner
-      # each, and none in the release a deploy waits on.
+      # runner boxes and the Macs, which the tuist release must then leave out: one owner
+      # each, and none in the release a deploy waits on. The managed sandbox
+      # default is a macOS 27 image the Scaleway minis cannot run, so only the
+      # rack runs macOS sandboxd (`macos-sandboxes.yaml`).
       - name: kubeconform the runner-nodes chart
         run: |
           set -euo pipefail
-          want="tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
+          want="tuist-macos-sandboxd-rack tuist-tuist-kata-vcpu-pin tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
           for env in staging canary production; do
             values=(-f infra/helm/tuist/values-managed-common.yaml -f "infra/helm/tuist/values-managed-$env.yaml" -f infra/helm/tuist/values-ci.yaml)
             helm template tuist-runner-nodes infra/helm/runner-nodes --namespace tuist \

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -61,6 +62,8 @@ type lazyDisks struct {
 	// ended, after which err holds why it failed, if it did.
 	loaded, filled chan struct{}
 	err            error
+	// rootfsListed is the rootfs working set the archive named.
+	rootfsListed []int
 }
 
 type lazyDisk struct {
@@ -71,10 +74,10 @@ type lazyDisk struct {
 	mount  *lazydisk.Mount
 }
 
-// openLazyDisks prepares the disks of a restore from their indexes in the
-// jail root, each mounted over its path when mount is set. Their fill
-// starts with startFill.
-func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, workspaceGB, uid int, mount bool) (ld *lazyDisks, err error) {
+// openLazyDisks prepares the disks of a restore from their indexes in root,
+// a jail's or a disk snapshot copy's, each mounted over its path when mount
+// is set. Their fill starts with startFill.
+func (m *Manager) openLazyDisks(root string, src *protocol.ArchiveSource, workspaceGB, uid int, mount bool) (ld *lazyDisks, err error) {
 	ld = &lazyDisks{start: make(chan struct{}), loaded: make(chan struct{}), filled: make(chan struct{})}
 	defer func() {
 		if err != nil {
@@ -86,7 +89,7 @@ func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, worksp
 		return nil, err
 	}
 	for _, name := range lazyDiskNames {
-		indexPath := filepath.Join(sb.root, archive.DiskIndexName(name))
+		indexPath := filepath.Join(root, archive.DiskIndexName(name))
 		data, err := os.ReadFile(indexPath)
 		if err != nil {
 			return nil, err
@@ -107,7 +110,7 @@ func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, worksp
 		}
 		disk := &lazyDisk{name: name, remote: remote}
 		ld.disks = append(ld.disks, disk)
-		path := filepath.Join(sb.root, name)
+		path := filepath.Join(root, name)
 		if disk.file, err = os.OpenFile(path+lazyDiskSuffix, os.O_CREATE|os.O_EXCL|os.O_RDWR|syscall.O_NOFOLLOW, 0o600); err != nil {
 			return nil, err
 		}
@@ -222,6 +225,98 @@ func (ld *lazyDisks) close() {
 	}
 }
 
+// rootfsWorkingSetFile holds, in the jail, the rootfs chunks the guest
+// faulted on while its last restore from an archive attached, in the
+// format of workingSetFile, for the next archive to carry. Configure
+// waited on rootfs chunks for 84% of its time at the median after such a
+// restore (production, 2026-12-13): about 4 chunks, and up to 68 at p90.
+const rootfsWorkingSetFile = "/rootfs.archive.ws"
+
+// maxRootfsWorkingSet bounds that list: 256 MiB of 2 MiB chunks. The
+// prefetch shares the archive store with a restore's memory faults, which
+// every vCPU waits on, so it stays small and uses rootfsPrefetchWorkers.
+const (
+	maxRootfsWorkingSet   = 128
+	rootfsPrefetchWorkers = 2
+)
+
+func (ld *lazyDisks) disk(name string) *lazyDisk {
+	for _, disk := range ld.disks {
+		if disk.name == name {
+			return disk
+		}
+	}
+	return nil
+}
+
+// prefetchRootfs fetches the rootfs chunks an archive named ahead of the
+// fill, which waits for the memory.
+func (ld *lazyDisks) prefetchRootfs(chunks []int) {
+	chunks = chunks[:min(len(chunks), maxRootfsWorkingSet)]
+	ld.rootfsListed = chunks
+	if disk := ld.disk(firecracker.RootfsPath); disk != nil && len(chunks) > 0 {
+		go disk.image.Prefetch(chunks, rootfsPrefetchWorkers)
+	}
+}
+
+// rootfsWorkingSet is what this restore leaves for the next archive: the
+// rootfs chunks the guest faulted on, in order, then the listed ones the
+// prefetch fetched first, so each archive's list keeps what the previous
+// one named.
+func (ld *lazyDisks) rootfsWorkingSet() []int {
+	disk := ld.disk(firecracker.RootfsPath)
+	if disk == nil {
+		return nil
+	}
+	set := disk.image.Faults()
+	seen := make(map[int]bool, len(set))
+	for _, i := range set {
+		seen[i] = true
+	}
+	for _, i := range ld.rootfsListed {
+		if !seen[i] {
+			seen[i] = true
+			set = append(set, i)
+		}
+	}
+	return set[:min(len(set), maxRootfsWorkingSet)]
+}
+
+// faults counts, per disk, the chunks fetched for the guest's reads and
+// writes and how long those waited.
+func (ld *lazyDisks) faults() []diskFaults {
+	var out []diskFaults
+	for _, disk := range ld.disks {
+		_, faulted, _ := disk.image.Stats()
+		out = append(out, diskFaults{disk.name, faulted, disk.image.FaultWait()})
+	}
+	return out
+}
+
+type diskFaults struct {
+	name   string
+	chunks int64
+	waited time.Duration
+}
+
+// faultsSince logs what the guest faulted on each disk since before, as
+// <prefix>_<disk>_faults and <prefix>_<disk>_wait.
+func (ld *lazyDisks) faultsSince(prefix string, before []diskFaults) []any {
+	var out []any
+	for i, now := range ld.faults() {
+		key := prefix + "_" + strings.TrimSuffix(strings.TrimPrefix(now.name, "/"), ".ext4")
+		out = append(out, key+"_faults", now.chunks-before[i].chunks, key+"_wait", now.waited-before[i].waited)
+	}
+	return out
+}
+
+func (ld *lazyDisks) rootfsPrefetched() int64 {
+	if disk := ld.disk(firecracker.RootfsPath); disk != nil {
+		return disk.image.Prefetched()
+	}
+	return 0
+}
+
 func (ld *lazyDisks) stats() []any {
 	var out []any
 	for _, disk := range ld.disks {
@@ -231,11 +326,11 @@ func (ld *lazyDisks) stats() []any {
 	return out
 }
 
-// fillDisks fills a restore's disks before its VM starts, for a node that
-// cannot or should not mount them.
-func (m *Manager) fillDisks(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workspaceGB, uid int, log *slog.Logger) error {
+// fillDisks fills the disks of a restore before its VM starts, for a node
+// that cannot or should not mount them, or of a disk snapshot copy in root.
+func (m *Manager) fillDisks(ctx context.Context, root string, src *protocol.ArchiveSource, workspaceGB, uid int, log *slog.Logger) error {
 	start := time.Now()
-	ld, err := m.openLazyDisks(sb, src, workspaceGB, uid, false)
+	ld, err := m.openLazyDisks(root, src, workspaceGB, uid, false)
 	if err != nil {
 		return err
 	}
@@ -244,7 +339,7 @@ func (m *Manager) fillDisks(ctx context.Context, sb *Sandbox, src *protocol.Arch
 	if err := ld.wait(ctx); err != nil {
 		return fmt.Errorf("restoring the disks from the archive: %w", err)
 	}
-	if err := ld.install(sb.root); err != nil {
+	if err := ld.install(root); err != nil {
 		return err
 	}
 	log.Info("archived disks downloaded", "download", time.Since(start))

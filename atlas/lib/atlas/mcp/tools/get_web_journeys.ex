@@ -72,9 +72,11 @@ defmodule Atlas.MCP.Tools.GetWebJourneys do
       "visitor_days, single_page_visits), entry_pages (visits that started there and how many saw nothing else), pages " <>
       "(visits through each page and exits, the visits that ended there), transitions (page to next page) and paths " <>
       "(the first four pages of multi-page visits). Rankings list only groups of at least min_visits (5). Whole " <>
-      "visitor-days with an internal campaign, an entrance from a scraper or mirror site, or automated-looking views " <>
-      "(over 50, faster than one a second, or reloading) are left out and counted under excluded; bot filtering is " <>
-      "heuristic, and browsing agents can still pass. Journeys start when visitor hashes did (see get_web_traffic's " <>
+      "visitor-days with an internal campaign, an entrance from a scraper or mirror site, a view by a bot or agent " <>
+      "Cloudflare verified (bot), or automated-looking views (an entrance in an hour when one referring site sent at " <>
+      "least 100 entrances, 5 or more per visitor; over 50 views; faster than one a second; or reloading) are left out " <>
+      "and counted under excluded. Only the bot label is verified; the rest is heuristic, and unverified browsing " <>
+      "agents can still pass. Journeys start when visitor hashes did (see get_web_traffic's " <>
       "visitors_since). conversions are separate anonymous counts per page, by week (from/to widen the range to whole " <>
       "weeks): signup is a browser sign-up by the public page the visit left for the sign-up form (sign-ups from the " <>
       "CLI or direct links have no page and are not here), and talk_to_us is a click on a booking link by the page it " <>

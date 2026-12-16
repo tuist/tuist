@@ -112,7 +112,7 @@ The task reads the commit from the checkout's `HEAD`, the commit your tests ran 
 
 ### Which code each test ran {#per-test-evidence}
 
-For tests that run on the JUnit Platform (JUnit 5, or JUnit 4 through JUnit Vintage), the plugin also records which code each test ran, and what each test class ran outside its tests, such as in `@BeforeAll`. That is what lets Tuist carry forward the coverage of tests a run leaves out (see [Skipped tests](#skipped-tests)). Nothing needs to be added to your tests.
+For tests that run on the JUnit Platform (JUnit 5, or JUnit 4 through JUnit Vintage), a build with coverage scoped to tests (`coverage { scope = "test" }`, or `TUIST_TEST_COVERAGE_SCOPE=test`) also records which code each test ran, and what each test class ran outside its tests, such as in `@BeforeAll`. That is what lets Tuist carry forward the coverage of tests a run leaves out (see [Skipped tests](#skipped-tests)). Nothing needs to be added to your tests.
 
 This works when each test JVM runs one test at a time, which is how Gradle runs tests unless you turn on JUnit's parallel execution. Running test classes in several JVMs with `maxParallelForks` is fine. Tests that run at the same time in one JVM still count in the coverage, but not one by one.
 

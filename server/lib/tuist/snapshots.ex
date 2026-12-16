@@ -439,7 +439,7 @@ defmodule Tuist.Snapshots do
   def get_build_by_id(id) do
     with {:ok, _} <- Ecto.UUID.cast(id),
          %Build{} = build <- Repo.get(Build, id) do
-      {:ok, Repo.preload(build, project: :vcs_connection)}
+      {:ok, Repo.preload(build, project: [vcs_connection: :github_app_installation])}
     else
       _ -> {:error, :not_found}
     end

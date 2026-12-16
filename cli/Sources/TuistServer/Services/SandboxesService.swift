@@ -10,6 +10,7 @@ public typealias SandboxesPage = Operations.listSandboxes.Output.Ok.Body.jsonPay
 public typealias ServerSandbox = Components.Schemas.Sandbox
 public typealias ServerSandboxPlatform = Operations.createSandbox.Input.Body.jsonPayload.platformPayload
 public typealias SandboxAnalytics = Operations.getSandboxAnalytics.Output.Ok.Body.jsonPayload
+public typealias SandboxUsage = Operations.getSandboxUsage.Output.Ok.Body.jsonPayload
 public typealias ServerSandboxSettings = Components.Schemas.SandboxSettings
 /// A command as the server answers it. Starting one with `waitSeconds` also carries its output so far; the other
 /// answers leave those fields out.
@@ -30,6 +31,8 @@ public protocol SandboxesServicing: Sendable {
         accountHandle: String,
         serverURL: URL,
         search: String?,
+        name: String?,
+        labels: [String: String],
         status: String?,
         vcpus: Int?,
         sortBy: String?,
@@ -43,6 +46,8 @@ public protocol SandboxesServicing: Sendable {
     func unexposeSandboxPort(accountHandle: String, serverURL: URL, sandboxID: String, port: Int) async throws
     func getSandboxAnalytics(accountHandle: String, serverURL: URL, start: Date?, end: Date?) async throws
         -> SandboxAnalytics
+    /// What the account's sandboxes cost in the current billing period.
+    func getSandboxUsage(accountHandle: String, serverURL: URL) async throws -> SandboxUsage
     func getSandboxSettings(accountHandle: String, serverURL: URL) async throws -> ServerSandboxSettings
     /// Changes only the settings given.
     func updateSandboxSettings(
@@ -64,7 +69,10 @@ public protocol SandboxesServicing: Sendable {
         workspaceGB: Int?,
         guaranteedVCPUs: Double?,
         lifetimeSeconds: Int?,
-        repository: String?
+        repository: String?,
+        name: String?,
+        labels: [String: String],
+        snapshotID: String?
     ) async throws -> ServerSandbox
     /// Starts the sandbox's lifetime again from now, for `lifetimeSeconds` when given, else for its current lifetime.
     func extendSandbox(
@@ -210,6 +218,8 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         accountHandle: String,
         serverURL: URL,
         search: String?,
+        name: String?,
+        labels: [String: String],
         status: String?,
         vcpus: Int?,
         sortBy: String?,
@@ -221,6 +231,8 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
             try await Client.authenticated(serverURL: serverURL).listSandboxes(.init(
                 path: .init(account_handle: accountHandle),
                 query: .init(
+                    labels: labels.isEmpty ? nil : .init(additionalProperties: labels),
+                    name: name,
                     page: page,
                     page_size: pageSize,
                     search: search,
@@ -330,6 +342,20 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         }
     }
 
+    public func getSandboxUsage(accountHandle: String, serverURL: URL) async throws -> SandboxUsage {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).getSandboxUsage(.init(
+                path: .init(account_handle: accountHandle)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try value.body.json
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
     public func getSandboxSettings(accountHandle: String, serverURL: URL) async throws -> ServerSandboxSettings {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).getSandboxSettings(.init(
@@ -382,7 +408,10 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         workspaceGB: Int?,
         guaranteedVCPUs: Double?,
         lifetimeSeconds: Int?,
-        repository: String?
+        repository: String?,
+        name: String?,
+        labels: [String: String],
+        snapshotID: String?
     ) async throws -> ServerSandbox {
         typealias Body = Operations.createSandbox.Input.Body.jsonPayload
         let shapeVCPUs = try vcpus.map { try Body.vcpusPayload(rawValue: $0) ?? { throw SandboxesServiceError.invalidShape }() }
@@ -394,11 +423,14 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
                 path: .init(account_handle: accountHandle),
                 body: .json(.init(
                     guaranteed_vcpus: guaranteedVCPUs,
+                    labels: labels.isEmpty ? nil : .init(additionalProperties: labels),
                     lifetime_seconds: lifetimeSeconds,
                     memory_mb: shapeMemory,
+                    name: name,
                     os_version: osVersion,
                     platform: platform,
                     repository: repository,
+                    snapshot_id: snapshotID,
                     template: template,
                     vcpus: shapeVCPUs,
                     workspace_gb: workspaceGB,

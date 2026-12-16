@@ -56,7 +56,7 @@ Keep the hostname spelling consistent. For example, a login stored for `localhos
 
 For automated runners, follow the <.localized_link href="/guides/server/authentication#continuous-integration">continuous integration authentication guide</.localized_link> to configure authentication for your environment.
 
-On GitHub Actions, CircleCI, and Bitrise, the plugin authenticates with the CI provider's <.localized_link href="/guides/server/authentication#oidc-tokens">OpenID Connect token</.localized_link> on its own, so CI needs neither a `TUIST_TOKEN` secret nor the Tuist CLI. Connect the repository to your Tuist project and give the job an identity token. On GitHub Actions that is `permissions: id-token: write`:
+On GitHub Actions and CircleCI, and on Bitrise with a <.localized_link href="/guides/server/authentication#bitrise">trust policy</.localized_link> and `TUIST_OIDC_ACCOUNT`, the plugin authenticates with the CI provider's <.localized_link href="/guides/server/authentication#oidc-tokens">OpenID Connect token</.localized_link> on its own, so CI needs neither a `TUIST_TOKEN` secret nor the Tuist CLI. On GitHub Actions and CircleCI, connect the repository to your Tuist project and give the job an identity token. On GitHub Actions that is `permissions: id-token: write`:
 
 ```yaml
 jobs:

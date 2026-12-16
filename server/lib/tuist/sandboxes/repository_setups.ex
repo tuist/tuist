@@ -28,17 +28,21 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   created for the repository without naming an Xcode, a macOS or a template
   boots that pair, and so does a prebuild started without one
   (`ClaudeCodeSnapshots.mac_source/3`). Either can be left out: a missing
-  `xcode` is the default Xcode, a missing `os` whichever release the Xcode's
-  image runs. A pair the server does not serve refuses those creates and
+  `xcode` is the default Xcode, a missing `os` the default release when that
+  serves the Xcode, else `macos-26` (`Xcode.template_for/3`). A pair the server does not serve refuses those creates and
   prebuilds with the served ones, rather than booting another toolchain.
 
   The file holds the scripts and the toolchain only. How often the snapshot is rebuilt on its
   own is an account decision, since every build is billed as macOS sandbox
   minutes: a project connected to the repository sets it in its settings
   (`rebuild_interval_hours/2`), off unless set, so a committed `prebuild`
-  opts into its first build and nothing recurring.
+  opts into its first build and nothing recurring. No project connects to a
+  GitLab project, so its prebuilds run only when asked (CI) or when the
+  `prebuild` script changes.
 
-  The server reads the file through the account's GitHub installation and
+  The server reads the file through the account's GitHub installation, or
+  for a GitLab project through its GitLab connection's API token
+  (`Tuist.Sandboxes.Repositories`), and
   keeps what `prebuild` names as an agent environment of kind
   `:repository_setup` (`sync/2`), whose `macos_setup_script` is the command
   that runs it: the snapshots, their builds, their history and their refresh
@@ -49,8 +53,6 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
-  alias Tuist.GitHub.App
-  alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Projects
   alias Tuist.Repo
@@ -58,11 +60,15 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
-  alias Tuist.VCS
+  alias Tuist.Sandboxes.Repositories
 
   @config_path "tuist.toml"
   @script_path ~r"\A[A-Za-z0-9_.][A-Za-z0-9_./-]*\z"
   @config_ttl to_timeout(minute: 1)
+  # `[remote.linux]`'s runner profile name (`Tuist.Runners.Profile`) and JDK
+  # feature release.
+  @profile_name ~r"\A[a-z][a-z0-9-]{0,31}\z"
+  @java_version ~r"\A[1-9][0-9]?\z"
 
   @doc """
   The account's repositories with a committed `prebuild`, as the server
@@ -106,11 +112,12 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   end
 
   @doc """
-  The `[sandbox.macos]` setup of `repository` (its connected `owner/name`)
+  The `[sandbox.macos]` setup of `repository` (its connected `owner/name`,
+  or `<host>/<path>` on GitLab)
   on its default branch: `{:ok, %{prebuild: path | nil, boot: path | nil,
   xcode: version | nil, os: release | nil}}` (a `[sandbox.linux]` one has no
   `xcode` or `os`), `{:ok, nil}` when its `tuist.toml` has none, or
-  `{:error, reason}` when GitHub could not be read or the table is
+  `{:error, reason}` when the host could not be read or the table is
   malformed. Cached for a minute.
   """
   def config(%Account{id: account_id}, repository, platform \\ :macos) do
@@ -131,31 +138,15 @@ defmodule Tuist.Sandboxes.RepositorySetups do
     end
   end
 
-  # `path` at `reference` of the repository: `{:ok, content}`, `{:ok, nil}`
-  # when it is missing or a directory, or `{:error, :unavailable}`.
-  defp read_file(account_id, repository, path, reference) do
-    with {:ok, installation} <- VCS.get_github_app_installation_for_account(account_id),
-         {:ok, %{token: token}} <- App.get_installation_token(installation) do
-      case GitHubClient.get_repository_content(%{repository_full_handle: repository, token: token},
-             path: path,
-             reference: reference
-           ) do
-        {:ok, %{content: content}} when is_binary(content) -> {:ok, content}
-        {:ok, _directory} -> {:ok, nil}
-        {:error, :not_found} -> {:ok, nil}
-        {:error, _reason} -> {:error, :unavailable}
-      end
-    else
-      _ -> {:error, :unavailable}
-    end
-  end
+  defp read_file(account_id, repository, path, reference),
+    do: Repositories.read_file(account_id, repository, path, reference)
 
   @doc """
   Whether the `prebuild` script at `path` differs between `commit_sha` (what
   a snapshot was built from) and the default branch's head. The snapshot's
   key hashes the path, not the script, so an edited script needs this to be
   rebuilt. Only the named file is compared, not what it calls. Unreadable
-  GitHub answers false.
+  host answers false.
   """
   def prebuild_changed?(%Account{id: account_id}, repository, path, commit_sha)
       when is_binary(path) and is_binary(commit_sha) do
@@ -196,7 +187,39 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   # The `[sandbox.<platform>]` table of `content`: `:macos` (the default) or
   # `:linux`. A malformed table on either platform makes the file invalid for
   # both, so a typo never silently drops one platform's setup.
-  def parse(content, platform \\ :macos) when platform in [:macos, :linux] do
+  def parse(content, platform \\ :macos)
+
+  # What remote builds (`Tuist.Runners.RemoteBuilds`) read: the
+  # `[sandbox.macos]` setup merged with the `[remote.macos]` table, which
+  # names the `prepare` script (`boot` by default) and the CI cache volumes
+  # to attach read-only.
+  def parse(content, :remote) do
+    with {:ok, macos} <- parse(content, :macos),
+         {:ok, remote} <- remote_table(content, "macos"),
+         {:ok, prepare} <- script_path(remote["prepare"]),
+         {:ok, caches} <- remote_caches(remote["caches"]) do
+      macos = macos || %{prebuild: nil, boot: nil, xcode: nil, os: nil}
+      {:ok, Map.merge(macos, %{prepare: prepare || macos.boot, caches: caches})}
+    end
+  end
+
+  # What Gradle remote builds read: the `[sandbox.linux]` setup merged with
+  # the `[remote.linux]` table, which names the `prepare` script (`boot` by
+  # default), the CI cache volumes to attach read-only, the Linux runner
+  # `profile` to build on and the `java` feature release the job installs.
+  def parse(content, :remote_linux) do
+    with {:ok, linux} <- parse(content, :linux),
+         {:ok, remote} <- remote_table(content, "linux"),
+         {:ok, prepare} <- script_path(remote["prepare"]),
+         {:ok, caches} <- remote_caches(remote["caches"]),
+         {:ok, profile} <- version(remote["profile"], @profile_name),
+         {:ok, java} <- version(remote["java"], @java_version) do
+      linux = linux || %{prebuild: nil, boot: nil}
+      {:ok, Map.merge(linux, %{prepare: prepare || linux.boot, caches: caches, profile: profile, java: java})}
+    end
+  end
+
+  def parse(content, platform) when platform in [:macos, :linux] do
     with {:ok, sandbox} <- decode(content),
          {:ok, macos} <- scripts(sandbox["macos"]),
          {:ok, macos} <- toolchain(macos, sandbox["macos"]),
@@ -204,6 +227,66 @@ defmodule Tuist.Sandboxes.RepositorySetups do
       {:ok, if(platform == :linux, do: linux, else: macos)}
     end
   end
+
+  defp remote_table(content, platform) do
+    case Toml.decode(content) do
+      {:ok, %{"remote" => %{} = remote}} ->
+        case remote[platform] do
+          nil -> {:ok, %{}}
+          %{} = table -> {:ok, table}
+          _table -> {:error, :invalid_repository_config}
+        end
+
+      {:ok, %{"remote" => _remote}} ->
+        {:error, :invalid_repository_config}
+
+      {:ok, _config} ->
+        {:ok, %{}}
+
+      {:error, _reason} ->
+        {:error, :invalid_repository_config}
+    end
+  end
+
+  @max_remote_caches 16
+  @cache_size ~r"\A[1-9][0-9]{0,3}(gb|mb)\z"
+
+  # `[[remote.macos.caches]]` and `[[remote.linux.caches]]`: the keys CI's cache-volume steps use, each with
+  # the paths it holds, relative to the checkout or under `~/`. `tuist-`
+  # keys are Tuist's own volumes, which every remote build attaches.
+  defp remote_caches(nil), do: {:ok, []}
+
+  defp remote_caches(caches) when is_list(caches) and length(caches) <= @max_remote_caches do
+    caches
+    |> Enum.map(&remote_cache/1)
+    |> Enum.reduce_while({:ok, []}, fn
+      {:ok, cache}, {:ok, acc} -> {:cont, {:ok, acc ++ [cache]}}
+      error, _acc -> {:halt, error}
+    end)
+  end
+
+  defp remote_caches(_caches), do: {:error, :invalid_repository_config}
+
+  defp remote_cache(%{"key" => key, "paths" => [_ | _] = paths} = cache) when is_binary(key) do
+    size = cache["size"]
+
+    if Tuist.Runners.CacheVolumes.valid_key?(key) and not String.starts_with?(key, "tuist-") and
+         length(paths) <= 8 and Enum.all?(paths, &cache_path?/1) and
+         (is_nil(size) or (is_binary(size) and Regex.match?(@cache_size, size))),
+       do: {:ok, %{key: key, paths: paths, size: size}},
+       else: {:error, :invalid_repository_config}
+  end
+
+  defp remote_cache(_cache), do: {:error, :invalid_repository_config}
+
+  defp cache_path?(path) when is_binary(path) do
+    relative = String.replace_prefix(path, "~/", "")
+
+    relative != "" and not String.starts_with?(relative, "/") and byte_size(path) <= 255 and
+      not String.match?(path, ~r/[\x00-\x1f\x7f]/) and ".." not in Path.split(relative)
+  end
+
+  defp cache_path?(_path), do: false
 
   @xcode_version ~r"\A[0-9]+(\.[0-9]+){0,2}(-[a-z0-9]+)?\z"
   @os_version ~r"\Amacos-[0-9]+\z"
@@ -272,7 +355,7 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   with its snapshots when it does not. A changed `prebuild` makes the
   snapshots of the old one unused: the next Mac of each Xcode has its own
   built. The row also keeps the Xcode and macOS the macOS table pins
-  (`xcode_version`, `os_version`), which the refresh reads without GitHub.
+  (`xcode_version`, `os_version`), which the refresh reads without the host.
   Answers the row, or nil.
   """
   # `platform` (`:macos`, the default, or `:linux`) picks the table `config`

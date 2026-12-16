@@ -597,6 +597,54 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
              ] = automation.trigger_actions
     end
 
+    test "switches a Slack action to grouped delivery and edits its line template", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      alert =
+        AutomationsFixtures.automation_alert_fixture(
+          project: project,
+          trigger_actions: [%{"type" => "send_slack", "channel" => "C123", "channel_name" => "ios", "message" => "Flaky"}]
+        )
+
+      {:ok, lv, _html} = open(conn, organization, project)
+
+      html = render_hook(lv, "edit_automation", %{"id" => alert.id})
+      assert html =~ "One message per test as soon as it matches."
+      assert html =~ "create-automation-trigger-action-message-0"
+
+      html =
+        render_hook(lv, "update_create_automation_form_action_delivery", %{
+          "data" => "grouped",
+          "index" => "0",
+          "context" => "trigger"
+        })
+
+      assert html =~ "Waits 5 minutes"
+      refute html =~ "create-automation-trigger-action-message-0"
+      assert html =~ "create-automation-trigger-action-digest-message-0"
+
+      render_hook(lv, "update_create_automation_form_action_digest_message", %{
+        "value" => "{{test_case.name}} · {{event}}",
+        "index" => "0",
+        "context" => "trigger"
+      })
+
+      render_hook(lv, "save_automation", %{})
+
+      assert {:ok,
+              %{
+                trigger_actions: [
+                  %{
+                    "delivery" => "grouped",
+                    "channel" => "C123",
+                    "digest_message" => "{{test_case.name}} · {{event}}"
+                  }
+                ]
+              }} = Automations.get_alert(alert.id)
+    end
+
     test "deleting all trigger actions does not save (validation rejects empty list)", %{
       conn: conn,
       organization: organization,

@@ -136,6 +136,9 @@ on:
       macos_line_probes:
         description: JSON array of the macOS catalog lines this deploy moved to an image a host holds, for runner-image-line-probes.yml
         value: ${{ jobs.deploy.outputs.macos_line_probes }}
+      deployed:
+        description: Whether this call deployed; false when order_guard found a newer deploy already there
+        value: ${{ jobs.guard_production_source.outputs.proceed }}
     inputs:
       build_only:
         description: Build and publish only the server image, without deployment or cluster credentials
@@ -300,10 +303,21 @@ on:
         required: false
         type: boolean
         default: true
+      order_guard:
+        description: >-
+          Production cascade only, called inside its stage lock: touch the
+          cluster only when this environment's last deploy is an ancestor of
+          commit_sha (.github/scripts/cascade-order-guard.sh), so an older run
+          that reached the lock after a newer one does not roll it back.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   packages: write
+  # gh attestation verify in the deploy job.
+  attestations: read
 
 env:
   REGISTRY: ghcr.io
@@ -337,9 +351,14 @@ jobs:
     name: Guard production source
     runs-on: tuist-linux
     timeout-minutes: 5
+    # actions: read is for the order guard, which reads earlier cascade runs.
+    permissions:
+      actions: read
+      contents: read
     outputs:
       server-debian-suites: ${{ steps.server-suites.outputs.suites }}
       server-required-suites: ${{ steps.server-suites.outputs.required }}
+      proceed: ${{ steps.order.outputs.proceed || 'true' }}
     steps:
       # Build both Debian suites of the server image, so an operator can flip
       # a running environment to the other one without a deploy
@@ -409,11 +428,29 @@ jobs:
             "linux_runner_image_tag=$LINUX_RUNNER_IMAGE_TAG" \
             "runners_controller_image_tag=$RUNNERS_CONTROLLER_IMAGE_TAG" \
             "egress_tree_agent_image_tag=$EGRESS_TREE_AGENT_IMAGE_TAG"
+      # Runs here rather than in a job of its own in the cascade's stage, which
+      # cost one more runner start (about 40 seconds) inside each stage lock.
+      # Every job that touches the cluster requires proceed.
+      - name: Deploy only commits newer than the last
+        id: order
+        if: inputs.order_guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ env.DEPLOY_SHA }}
+          DEPLOY_JOB: Deploy to ${{ inputs.environment == 'production' && 'tuist' || format('tuist-{0}', inputs.environment) }}
+        run: bash .github/scripts/cascade-order-guard.sh "$DEPLOY_JOB"
 
   build-sandbox-template:
     name: Publish sandbox template
     needs: guard_production_source
     if: inputs.build_only != true && needs.guard_production_source.result == 'success' && inputs.image_tag == '' && inputs.sandbox_template_image_tag == ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/sandbox-image.yml
     with:
       commit_sha: ${{ inputs.commit_sha || github.sha }}
@@ -422,6 +459,11 @@ jobs:
     name: Publish sandboxd
     needs: guard_production_source
     if: inputs.build_only != true && needs.guard_production_source.result == 'success' && inputs.image_tag == '' && inputs.sandboxd_image_tag == ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/sandboxd-image.yml
     with:
       commit_sha: ${{ inputs.commit_sha || github.sha }}
@@ -477,13 +519,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # Historical deploy SHAs without the bridge keep the registry-only path.
+      # Main's own head only: this volume's contents are copied into _build and
+      # shipped, and `mix compile` reuses a restored BEAM without recompiling
+      # it when its Mix manifest still matches the checked-out source.
+      # Attaching it also lets the job save it, so neither a branch dispatch
+      # nor a run from main that names another commit_sha may attach it; those
+      # builds are cold. See .github/AGENTS.md "Server production deployment".
       - name: Restore production project builds
         id: project-volume
-        if: hashFiles('.github/scripts/server-docker-mix-cache.sh') != ''
+        if: github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && hashFiles('.github/scripts/server-docker-mix-cache.sh') != ''
         continue-on-error: true
         uses: tuist/cache-volume@v1
         with:
-          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v1
+          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v2
           path: ~/.cache/tuist-server-docker-mix
       - name: Prepare the production Mix build context
         id: project-cache
@@ -754,6 +802,7 @@ jobs:
         with:
           install_args: "rust bazel tuist"
           working_directory: kura
+          cache: "false"
       - name: Install C/C++ toolchain for -sys crates (rocksdb/aws-lc bindgen)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential clang cmake pkg-config
       # Remote cache is best-effort: auth/setup is continue-on-error and `.bazelrc`
@@ -829,7 +878,7 @@ jobs:
     name: Observability chart (${{ inputs.environment }})
     needs: [build, guard_production_source]
     # `build` is skipped when image_tag is supplied - keep running.
-    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_observability != false
+    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_observability != false
     runs-on: tuist-linux
     environment:
       name: server-k8s-${{ inputs.environment }}
@@ -849,7 +898,7 @@ jobs:
           cache: "false"
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
-          version: 2.31.1
+          version: 2.43.0
       - name: Load kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -905,7 +954,7 @@ jobs:
     # past runs without sharing a slot with the sibling install jobs.
     name: Tailscale operator chart (${{ inputs.environment }})
     needs: [build, guard_production_source]
-    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_tailscale_operator != false
+    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_tailscale_operator != false
     runs-on: tuist-linux
     environment:
       name: server-k8s-${{ inputs.environment }}
@@ -942,7 +991,7 @@ jobs:
       - if: steps.check-values.outputs.exists == 'true'
         uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
-          version: 2.31.1
+          version: 2.43.0
       - if: steps.check-values.outputs.exists == 'true'
         name: Load kubeconfig from 1Password
         env:
@@ -1019,7 +1068,7 @@ jobs:
     # past runs without sharing a slot with the sibling install jobs.
     name: Platform chart (${{ inputs.environment }})
     needs: [build, guard_production_source]
-    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_platform != false
+    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_platform != false
     runs-on: tuist-linux
     environment:
       name: server-k8s-${{ inputs.environment }}
@@ -1047,7 +1096,7 @@ jobs:
           cache: "false"
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
-          version: 2.31.1
+          version: 2.43.0
       - name: Load kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -1120,7 +1169,7 @@ jobs:
     # external-dns / ESO / metrics-server / cloudnative-pg so app-impacting
     # platform settings (including CNPG CRDs the Tuist chart consumes for
     # the in-cluster Postgres rollout) land before the app chart upgrade.
-    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.build-images.result == 'success' || needs.build-images.result == 'skipped') && (needs.build-sandbox-template.result == 'success' || needs.build-sandbox-template.result == 'skipped') && (needs.build-sandboxd.result == 'success' || needs.build-sandboxd.result == 'skipped') && (needs.build-kura-runtime.result == 'success' || needs.build-kura-runtime.result == 'skipped') && (needs.build-xcresult-processor-release.result == 'success' || needs.build-xcresult-processor-release.result == 'skipped') && (needs.observability-install.result == 'success' || (needs.observability-install.result == 'skipped' && inputs.install_observability == false)) && (needs.tailscale-operator-install.result == 'success' || (needs.tailscale-operator-install.result == 'skipped' && inputs.install_tailscale_operator == false)) && (needs.platform-install.result == 'success' || (needs.platform-install.result == 'skipped' && inputs.install_platform == false))
+    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.build-images.result == 'success' || needs.build-images.result == 'skipped') && (needs.build-sandbox-template.result == 'success' || needs.build-sandbox-template.result == 'skipped') && (needs.build-sandboxd.result == 'success' || needs.build-sandboxd.result == 'skipped') && (needs.build-kura-runtime.result == 'success' || needs.build-kura-runtime.result == 'skipped') && (needs.build-xcresult-processor-release.result == 'success' || needs.build-xcresult-processor-release.result == 'skipped') && (needs.observability-install.result == 'success' || (needs.observability-install.result == 'skipped' && inputs.install_observability == false)) && (needs.tailscale-operator-install.result == 'success' || (needs.tailscale-operator-install.result == 'skipped' && inputs.install_tailscale_operator == false)) && (needs.platform-install.result == 'success' || (needs.platform-install.result == 'skipped' && inputs.install_platform == false))
     runs-on: tuist-linux
     environment:
       name: server-k8s-${{ inputs.environment }}
@@ -1144,6 +1193,12 @@ jobs:
     timeout-minutes: 150
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
+      # Helm leaves client-go at its default 5 requests/s. The tuist release
+      # has ~425 objects and helm applies the ~210 custom resources after the
+      # Deployments, so the upgrade kept applying for ~55-95 s after the
+      # server finished rolling out.
+      HELM_QPS: "50"
+      HELM_BURST_LIMIT: "300"
       NAMESPACE: ${{ inputs.environment == 'production' && 'tuist' || format('tuist-{0}', inputs.environment) }}
       IMAGE_TAG: ${{ inputs.image_tag != '' && inputs.image_tag || needs.build.outputs.image_tag }}
       SERVER_IMAGE_TAG_INPUT: ${{ inputs.image_tag }}
@@ -1171,6 +1226,70 @@ jobs:
           # read every `<component>@<semver>` release tag.
           fetch-depth: 0
           filter: blob:none
+      # Every sandbox image this deploy rolls out must carry the build
+      # provenance attestation that sandbox-image.yml or sandboxd-image.yml
+      # signed when it pushed it, so an image pushed under the tag by anything
+      # else does not reach the nodes. Overlapping runs reuse a tag before the
+      # run that pushed it has signed it, hence the wait. A tag published
+      # before attestations existed (rollbacks to it) can be allowed in the
+      # SANDBOX_UNATTESTED_IMAGE_TAGS repository variable, space-separated,
+      # which only admins can set.
+      - name: Verify sandbox image provenance
+        if: env.SANDBOX_TEMPLATE_IMAGE_TAG != '' || env.SANDBOXD_IMAGE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNATTESTED_TAGS: ${{ vars.SANDBOX_UNATTESTED_IMAGE_TAGS }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          # Environments listed (space-separated) in this repository variable
+          # fail the deploy on a missing attestation; others only warn. Roll
+          # out canary, then production; clearing it reverts at once.
+          ENFORCE: ${{ contains(format(' {0} ', vars.SANDBOX_PROVENANCE_ENFORCE), format(' {0} ', inputs.environment)) }}
+        run: |
+          set -euo pipefail
+          level=$([ "$ENFORCE" = true ] && echo error || echo warning)
+          # Only an enforcing check waits for a late signature: tags published
+          # before attestations existed would hold every reporting deploy.
+          if [ "$ENFORCE" = true ]; then deadline=$((SECONDS + 300)); else deadline=$SECONDS; fi
+          # Production only accepts images signed by a run on main.
+          ref_args=()
+          if [ "$ENVIRONMENT" = production ]; then ref_args=(--source-ref refs/heads/main); fi
+          error_file=$(mktemp)
+          failed=0
+          verify() {
+            local image=ghcr.io/$1 workflow=$2 tag=$3
+            if [[ " ${UNATTESTED_TAGS:-} " == *" $tag "* ]]; then
+              echo "::warning::$image: provenance not checked, $tag is in SANDBOX_UNATTESTED_IMAGE_TAGS"
+              return 0
+            fi
+            until gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/$workflow" "${ref_args[@]}" >/dev/null 2>"$error_file"; do
+              if (( SECONDS >= deadline )); then
+                cat "$error_file" >&2
+                echo "::$level::$image has no build provenance attestation signed by $workflow"
+                failed=1
+                return 0
+              fi
+              sleep 20
+            done
+            echo "$image: provenance signed by $workflow"
+          }
+          if [ -n "$SANDBOX_TEMPLATE_IMAGE_TAG" ]; then
+            # The chart pulls the template and, under the same tag, the ci
+            # template and the Amp orb and Claude Code providers, and the
+            # android template where the environment enables it (tags
+            # published before it existed have none).
+            suffixes=("" -ci -provider -claude-code-provider)
+            if grep -A2 '^  androidTemplate:' "$HELM_CHART_PATH/values-managed-$ENVIRONMENT.yaml" 2>/dev/null | grep -q '^    enabled: true'; then
+              suffixes+=(-android)
+            fi
+            for suffix in "${suffixes[@]}"; do
+              verify "tuist/tuist-sandbox-template:$SANDBOX_TEMPLATE_IMAGE_TAG$suffix" sandbox-image.yml "$SANDBOX_TEMPLATE_IMAGE_TAG"
+            done
+          fi
+          if [ -n "$SANDBOXD_IMAGE_TAG" ]; then
+            verify "tuist/sandboxd:$SANDBOXD_IMAGE_TAG" sandboxd-image.yml "$SANDBOXD_IMAGE_TAG"
+          fi
+          if [ "$failed" = 1 ] && [ "$ENFORCE" = true ]; then exit 1; fi
       - name: Resolve fleet and runtime image versions from git tags
         # The version of each fleet/runtime image (xcresult-processor, CAPI
         # provider, runners-controller, egress-tree-agent, Kura runtime,
@@ -1335,7 +1454,7 @@ jobs:
         run: yq -i '.server.image.debianSuite = strenv(DEBIAN_SUITE)' "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
-          version: 2.31.1
+          version: 2.43.0
       - name: Load kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -1470,30 +1589,6 @@ jobs:
           fi
           echo "RUNNER_IMAGE_DIGESTS=$(jq -c .digests <<< "$gated")" >> "$GITHUB_ENV"
           echo "RUNNER_IMAGE_STACKED_DIGESTS=$(jq -c .stacked <<< "$gated")" >> "$GITHUB_ENV"
-      - name: Roll staged runner images out to flagged accounts first
-        # Production only: staging and canary move at once, and canary's
-        # runners acceptance qualifies the release. A line the deploy would
-        # move keeps its pools on the image they run, and the staged release
-        # image becomes the line's candidate pool, which only accounts on
-        # `runner_image_candidate_rollout` dispatch to. A deploy 30 minutes
-        # later promotes it (.github/scripts/runner-image-candidates.sh). A
-        # script that cannot read or write the cluster moves the pools as
-        # before, and a checkout predating it has none.
-        if: env.RUNNER_IMAGE_DIGESTS != '' && inputs.environment == 'production' && inputs.macos_runner_image_tag == ''
-        run: |
-          set -euo pipefail
-          script=.github/scripts/runner-image-candidates.sh
-          [ -x "$script" ] || exit 0
-          if ! out="$("$script" "$RUNNER_IMAGE_DIGESTS" "${RUNNER_IMAGE_STACKED_DIGESTS:-"{}"}")"; then
-            echo "::warning::Could not read or record runner image candidates; moving the pools to the release's images for every account."
-            exit 0
-          fi
-          {
-            echo "RUNNER_IMAGE_DIGESTS=$(jq -c .digests <<< "$out")"
-            echo "RUNNER_IMAGE_STACKED_DIGESTS=$(jq -c .stacked <<< "$out")"
-            echo "RUNNER_IMAGE_CANDIDATE_DIGESTS=$(jq -c .candidates <<< "$out")"
-            echo "RUNNER_IMAGE_CANDIDATE_STACKED_DIGESTS=$(jq -c .candidates_stacked <<< "$out")"
-          } >> "$GITHUB_ENV"
       - name: Render the server image pre-pull
         # The migration Job and every server Pod the rollout replaces one at a
         # time otherwise start by pulling the new image on their node (22-40s
@@ -1874,16 +1969,6 @@ jobs:
               echo "Pinning runnersFleet.runnerImageStackedDigests.$xcode=$digest"
             done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$RUNNER_IMAGE_STACKED_DIGESTS")
           fi
-          for map in CANDIDATE CANDIDATE_STACKED; do
-            var="RUNNER_IMAGE_${map}_DIGESTS"
-            [ -n "${!var:-}" ] || continue
-            key="runnerImageCandidateDigests"
-            [ "$map" = CANDIDATE ] || key="runnerImageCandidateStackedDigests"
-            while IFS=$'\t' read -r line digest; do
-              image_sets+=(--set-string "runnersFleet.${key}.${line//./\\.}=$digest")
-              echo "Pinning runnersFleet.${key}.$line=$digest"
-            done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "${!var}")
-          done
           if [ -n "${RUNNER_IMAGE_PREBOOTED_SIMULATORS:-}" ] && [ "$RUNNER_IMAGE_PREBOOTED_SIMULATORS" != '{}' ]; then
             image_sets+=(--set-json "runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS")
             echo "Setting runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS"

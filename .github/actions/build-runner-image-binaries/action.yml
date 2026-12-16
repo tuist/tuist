@@ -56,6 +56,21 @@ runs:
         mkdir -p build
         go build -trimpath -ldflags="-s -w" -o build/runner-shell-agent ./cmd/runner-shell-agent
 
+    # The simulator live view daemon (`/opt/simstream/simstream`, run by the
+    # server's view scripts in server/lib/tuist/sandboxes/devices.ex). It
+    # reaches SimulatorKit at runtime through the selected Xcode, so the
+    # builder's Xcode only needs to compile it.
+    - name: Build simstream
+      shell: bash
+      working-directory: infra/simstream
+      run: |
+        set -euo pipefail
+        swift test
+        swift build -c release --arch arm64
+        mkdir -p ../runner-image/build
+        install -m 0755 "$(swift build -c release --arch arm64 --show-bin-path)/simstream" ../runner-image/build/simstream
+        codesign --force --sign - --identifier dev.tuist.simstream --timestamp=none ../runner-image/build/simstream
+
     - name: Build cache volume client
       shell: bash
       working-directory: infra/linux-runner-image

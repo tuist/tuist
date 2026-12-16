@@ -48,7 +48,8 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         name: .long,
         help: """
         macOS: the macOS release to run, such as macos-26, next to --xcode: an Xcode can be served on more than one. \
-        Implies --platform macos. Defaults to the release the Xcode's image runs. A sandbox keeps its macOS.
+        Implies --platform macos. Defaults to the default release, as runner profiles do, when it serves the Xcode, else macos-26. \
+        A sandbox keeps its macOS.
         """
     )
     var os: String?
@@ -56,13 +57,40 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(
         name: .long,
         help: """
-        macOS: the github.com repository (owner/name) the sandbox is for, connected to one of the account's projects. \
+        macOS: the repository the sandbox is for: a github.com owner/name connected to one of the account's projects, \
+        a GitLab project as <host>/<path> read through the account's GitLab connection, or a clone URL of either. \
         When its tuist.toml names a [sandbox.macos] prebuild script, the sandbox boots from its ready snapshot: the \
         default branch cloned to ~/work/<name>, the script run there and its build products in place. \
         Without --xcode and --os, it boots the Xcode and macOS that table pins. Implies --platform macos.
         """
     )
     var repository: String?
+
+    @Option(
+        name: .long,
+        help: """
+        A name to find the sandbox by, such as with `tuist sandbox list --name` or `ssh <name>@tuist.run`: letters, \
+        digits, ., _ and -, starting with a letter or digit, at most 128 characters. No other sandbox of the account \
+        may hold it until that one is deleted. Defaults to a generated name such as brisk-otter.
+        """
+    )
+    var name: String?
+
+    @Option(
+        name: .customLong("label"),
+        help: "A label to filter sandboxes by, as key=value, such as --label thread=42. Repeat it for several (up to 32)."
+    )
+    var labels: [String] = []
+
+    @Option(
+        name: .long,
+        help: """
+        A snapshot ID (`tuist sandbox snapshots list`) to boot from instead of a template: the sandbox runs the \
+        snapshot's platform, image and workspace with the files it holds, and its processes start afresh. \
+        Leave out --platform, --xcode, --os, --repository, --template and --workspace-gb.
+        """
+    )
+    var snapshot: String?
 
     @Option(name: .long, help: "Template name. Defaults to the server's default template for the platform.")
     var template: String?
@@ -135,7 +163,30 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         platform ?? (xcode == nil && os == nil && repository == nil ? .linux : .macos)
     }
 
+    /// The platform to send: none for a snapshot, which fixes its own.
+    var serverPlatform: ServerSandboxPlatform? {
+        snapshot == nil ? resolvedPlatform.server : nil
+    }
+
+    /// The flags a snapshot fixes, which the server refuses next to `snapshot_id`.
+    var snapshotFixedFlags: [String] {
+        [
+            ("--platform", platform != nil), ("--xcode", xcode != nil), ("--os", os != nil),
+            ("--repository", repository != nil), ("--template", template != nil), ("--workspace-gb", workspaceGb != nil),
+        ].filter(\.1).map(\.0)
+    }
+
     public func validate() throws {
+        if let snapshot {
+            guard UUID(uuidString: snapshot) != nil else { throw ValidationError("--snapshot must be a snapshot UUID.") }
+            if let flag = snapshotFixedFlags.first {
+                throw ValidationError("The snapshot fixes the platform, image and workspace; drop \(flag).")
+            }
+            try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
+            _ = try SandboxLabels.parse(labels)
+            _ = try waitTimeoutSeconds
+            return
+        }
         if xcode != nil, platform == .linux {
             throw ValidationError("--xcode picks a macOS sandbox's Xcode; drop --platform linux.")
         }
@@ -162,6 +213,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             throw ValidationError("Workspace size must be 1–100 GB.")
         }
         try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
+        _ = try SandboxLabels.parse(labels)
         _ = try waitTimeoutSeconds
         if let guaranteedVCPUs {
             if platform != .linux {
@@ -176,7 +228,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     public func run() async throws {
         try await SandboxCommandService().create(
             options: options.values,
-            platform: resolvedPlatform.server,
+            platform: serverPlatform,
             template: template,
             xcodeVersion: xcode,
             osVersion: os,
@@ -186,6 +238,9 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             guaranteedVCPUs: guaranteedVCPUs,
             lifetimeMinutes: lifetimeMinutes,
             repository: repository,
+            name: name,
+            labels: try SandboxLabels.parse(labels),
+            snapshotID: snapshot,
             waitTimeout: try waitTimeoutSeconds
         )
     }

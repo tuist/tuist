@@ -220,7 +220,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
     # The production setup that exposed this failure took 10 minutes 48 seconds.
     inserted_at = DateTime.add(DateTime.utc_now(), -648, :second)
 
-    assert {:snooze, 60} =
+    assert {:snooze, 10} =
              perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id}, inserted_at: inserted_at)
 
     stub(Sandboxes, :exec_running, fn _, _, _ -> {:ok, %{exit_code: 0, stdout: "proof"}} end)
@@ -243,7 +243,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
       {:ok, "event"}
     end)
 
-    assert {:snooze, 60} =
+    assert {:snooze, 10} =
              perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id},
                inserted_at: DateTime.add(DateTime.utc_now(), -59, :minute)
              )
@@ -263,7 +263,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
     # The daemon starts pausing before the control plane updates the running row.
     for reason <- ["sandbox is being paused: #{sandbox.id}", "sandbox is not running: #{sandbox.id}"] do
       stub(Sandboxes, :exec_running, fn _, _, _ -> {:error, reason} end)
-      assert {:snooze, 60} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
+      assert {:snooze, 10} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
       assert is_nil(Repo.reload!(sandbox).amp_creator_user_id)
     end
 
@@ -283,7 +283,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
       {:error, "sandbox is being paused: #{sandbox.id}"}
     end)
 
-    assert {:snooze, 60} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
+    assert {:snooze, 10} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
     assert is_nil(Repo.reload!(sandbox).amp_creator_user_id)
 
     # The lifecycle completes a pause and resume between attribution attempts.
@@ -325,7 +325,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
       stub(Sandboxes, :exec_running, fn _, _, _ -> {:error, unquote(reason)} end)
 
       for _ <- 1..2 do
-        assert {:snooze, 60} =
+        assert {:snooze, 10} =
                  perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id}, inserted_at: inserted_at)
 
         assert %{amp_creator_user_id: nil, state: :running} = Repo.reload!(sandbox)
@@ -355,7 +355,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
         {:ok, "event"}
       end)
 
-      assert {:snooze, 60} =
+      assert {:snooze, 10} =
                perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id},
                  inserted_at: DateTime.add(DateTime.utc_now(), -59, :minute)
                )
@@ -380,12 +380,28 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
     end
   end
 
-  test "reports invalid proofs" do
+  test "reports an invalid proof once and stops, but retries proofs Amp's current keys may verify" do
     sandbox = sandbox_fixture(amp_orb_id: "amp-" <> Ecto.UUID.generate())
+    sandbox_id = sandbox.id
     stub(Sandboxes, :exec_running, fn _, _, _ -> {:ok, %{exit_code: 0, stdout: "untrusted proof"}} end)
     stub(OIDC, :amp_creator, fn _, _ -> {:error, :invalid_token} end)
-    assert {:error, :invalid_creator_proof} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
+
+    expect(Sentry, :capture_message, fn "Amp Orb creator proof was rejected", opts ->
+      assert opts[:extra] == %{sandbox_id: sandbox_id, reason: :invalid_creator_proof}
+      {:ok, "event"}
+    end)
+
+    assert {:cancel, :invalid_creator_proof} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
     assert is_nil(Repo.reload!(sandbox).amp_creator_user_id)
+
+    reject(&Sentry.capture_message/2)
+
+    for reason <- [:invalid_signature, :jwks_unavailable] do
+      stub(OIDC, :amp_creator, fn _, _ -> {:error, reason} end)
+
+      assert {:error, {:creator_unavailable, ^reason}} =
+               perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
+    end
   end
 
   test "does not trust another thread's proof and does not resume paused sandboxes" do
@@ -396,7 +412,8 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
       {:ok, %{user_id: "user_wrong", name: "wrong", thread_id: "T-" <> Ecto.UUID.generate()}}
     end)
 
-    assert {:error, :creator_thread_mismatch} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
+    stub(Sentry, :capture_message, fn _, _ -> {:ok, "event"} end)
+    assert {:cancel, :creator_thread_mismatch} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
     assert is_nil(Repo.reload!(sandbox).amp_creator_user_id)
 
     paused = sandbox_fixture(amp_orb_id: "amp-" <> Ecto.UUID.generate(), state: :paused)

@@ -22,7 +22,8 @@
 #     the baseline's tests in the requested modules (a changed resource no
 #     evidence includes selects nothing); a changed tracked file and a
 #     few others fall back; some runs are sharded, packed by duration, with a
-#     shard plan that points to the impact run;
+#     shard plan that points to the impact run; about a third of those test
+#     runs become local runs, so the page's environment filter has both;
 #   - impact runs are PostgreSQL rows (`Tuist.TestImpactAnalysis.RunRecord`),
 #     and a selected run stores its decision on its row as coverage-based
 #     test selection does (`Tuist.TestImpactAnalysis.Decision.encode_stored/2`):
@@ -40,12 +41,15 @@ import Ecto.Query
 alias Tuist.ClickHouseRepo
 alias Tuist.IngestRepo
 alias Tuist.Projects
+alias Tuist.Repo
 alias Tuist.Shards.ShardPlan
 alias Tuist.Shards.ShardPlanTestSuite
 alias Tuist.TestImpactAnalysis.Decision
+alias Tuist.TestImpactAnalysis.DiffRecord
 alias Tuist.TestImpactAnalysis.Run
 alias Tuist.TestImpactAnalysis.RunRecord
 alias Tuist.TestImpactAnalysis.Storage
+alias Tuist.Tests.CoverageReport
 
 defmodule TestSelectionSeed do
   @moduledoc false
@@ -126,26 +130,36 @@ end
 {:ok, project} = Projects.get_project_by_slug("tuist/tuist")
 now = NaiveDateTime.utc_now()
 
-Tuist.Repo.delete_all(from(r in RunRecord, where: r.project_id == ^project.id))
+Repo.delete_all(from(r in RunRecord, where: r.project_id == ^project.id))
+Repo.delete_all(from(d in DiffRecord, where: d.project_id == ^project.id))
 
-for table <- ~w(test_impact_diffs test_evidence_versions test_evidence_confirmations test_evidence_filesets) do
+for table <- ~w(test_evidence_versions test_evidence_confirmations test_evidence_filesets) do
   IngestRepo.query!("ALTER TABLE #{table} DELETE WHERE project_id = {project_id:Int64} SETTINGS mutations_sync = 2", %{
     "project_id" => project.id
   })
 end
 
 # Every commit a run measured coverage for, with its branch and first run.
+measured_shas =
+  from(r in CoverageReport,
+    where: r.project_id == ^project.id and r.git_commit_sha != "",
+    distinct: true,
+    select: r.git_commit_sha
+  )
+  |> Repo.all()
+  |> MapSet.new()
+
 commits =
   """
   SELECT t.git_commit_sha, any(t.git_branch), min(t.ran_at)
   FROM test_runs AS t
   WHERE t.project_id = {project_id:Int64} AND t.git_commit_sha != ''
-    AND t.git_commit_sha IN (SELECT git_commit_sha FROM coverage_runs WHERE project_id = {project_id:Int64})
     AND t.ran_at >= now() - INTERVAL 60 DAY
   GROUP BY t.git_commit_sha
   ORDER BY min(t.ran_at)
   """
   |> TestSelectionSeed.query(%{"project_id" => project.id})
+  |> Enum.filter(fn [sha | _] -> MapSet.member?(measured_shas, sha) end)
   |> Enum.map(fn [sha, branch, ran_at] -> %{sha: sha, branch: branch, ran_at: ran_at} end)
 
 main_commits = Enum.filter(commits, &(&1.branch == project.default_branch))
@@ -217,7 +231,7 @@ measured =
     where: c.project_id == ^project.id and c.complete,
     select: {c.git_commit_sha, c.partial_schemes}
   )
-  |> Tuist.Repo.all()
+  |> Repo.all()
   |> Map.new()
 
 baselines =
@@ -319,12 +333,12 @@ fallbacks = %{0 => "baseline_too_old", 1 => "history_unavailable", 2 => "diff_un
 
 # The baseline runs of a scheme, which a run that selects against it records.
 baseline_runs = fn sha, scheme ->
-  """
-  SELECT DISTINCT toString(test_run_id) FROM coverage_runs
-  WHERE project_id = {project_id:Int64} AND git_commit_sha = {sha:String} AND scheme = {scheme:String}
-  """
-  |> TestSelectionSeed.query(%{"project_id" => project.id, "sha" => sha, "scheme" => scheme})
-  |> Enum.map(&hd/1)
+  Repo.all(
+    from(r in CoverageReport,
+      where: r.project_id == ^project.id and r.git_commit_sha == ^sha and r.scheme == ^scheme,
+      select: r.test_run_id
+    )
+  )
 end
 
 # The baseline run's tests of a scheme: what a run that selects against it
@@ -334,13 +348,10 @@ baseline_tests = fn sha, scheme ->
   SELECT toString(assumeNotNull(c.test_case_id)), any(c.module_name), any(c.suite_name), any(c.name)
   FROM test_case_runs AS c
   WHERE c.project_id = {project_id:Int64} AND c.test_case_id IS NOT NULL
-    AND c.test_run_id IN (
-      SELECT test_run_id FROM coverage_runs
-      WHERE project_id = {project_id:Int64} AND git_commit_sha = {sha:String} AND scheme = {scheme:String}
-    )
+    AND c.test_run_id IN {run_ids:Array(UUID)}
   GROUP BY assumeNotNull(c.test_case_id)
   """
-  |> TestSelectionSeed.query(%{"project_id" => project.id, "sha" => sha, "scheme" => scheme})
+  |> TestSelectionSeed.query(%{"project_id" => project.id, "run_ids" => baseline_runs.(sha, scheme)})
   |> Enum.map(fn [id, module, suite, name] -> %{test_case_id: id, module: module, suite: suite, name: name} end)
 end
 
@@ -574,7 +585,7 @@ seeded
   run |> Storage.record(decision) |> Map.from_struct() |> Map.delete(:__meta__)
 end)
 |> Enum.chunk_every(500)
-|> Enum.each(&Tuist.Repo.insert_all(RunRecord, &1))
+|> Enum.each(&Repo.insert_all(RunRecord, &1))
 
 # The evidence of each baseline a selected run decided against: a version
 # and a passing confirmation per test with evidence there, with the files
@@ -704,6 +715,21 @@ IngestRepo.query!(
     "project_id" => project.id,
     "test_run_ids" => Enum.map(seeded, & &1.test_run_id),
     "run_ids" => Enum.map(seeded, & &1.run.id)
+  }
+)
+
+# Make about a third of those test runs local, as a developer's machine runs
+# selection too, so the Test Selection page's environment filter has both.
+IngestRepo.query!(
+  """
+  ALTER TABLE test_runs
+  UPDATE is_ci = false, ci_provider = NULL, ci_run_id = '', ci_project_handle = ''
+  WHERE project_id = {project_id:Int64} AND has({test_run_ids:Array(String)}, toString(id))
+  SETTINGS mutations_sync = 2
+  """,
+  %{
+    "project_id" => project.id,
+    "test_run_ids" => for(%{test_run_id: id} <- seeded, TestSelectionSeed.h({id, :local}, 3) == 0, do: id)
   }
 )
 

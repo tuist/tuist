@@ -671,8 +671,10 @@ defmodule Tuist.Runners.Catalog do
     end
   end
 
+  # A Linux runner image rollout's candidate pool runs its line's shape.
   defp linux_resources_for_fleet(fleet_name) do
-    resources = Enum.find(__MODULE__.linux_fleet_resources(), &(&1.fleet_name == fleet_name))
+    line_pool = String.replace_suffix(fleet_name, "-candidate", "")
+    resources = Enum.find(__MODULE__.linux_fleet_resources(), &(&1.fleet_name == line_pool))
 
     case resources do
       nil -> legacy_linux_resources(fleet_name)

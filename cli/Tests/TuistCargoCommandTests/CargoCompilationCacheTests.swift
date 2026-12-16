@@ -875,7 +875,11 @@ struct CargoCompilationCacheTests {
         let cache = try fixture.cache()
         try await cache.store(stdout: Data(), stderr: Data())
         let digest = REAPI.digest(Data("library".utf8))
-        try Data("corrupt".utf8).write(to: fixture.root.appendingPathComponent("cache/blobs/" + digest.hash))
+        let blob = fixture.root.appendingPathComponent("cache/blobs/" + digest.hash)
+        // Corrupted later, not within the tick it was stored in: a same-size rewrite then leaves its identity, and the
+        // record Tuist made when it stored the blob, unchanged.
+        try CargoInputHasher.settle(blob)
+        try Data("corrupt".utf8).write(to: blob)
         try fixture.removeOutputs()
         #expect(try await !cache.restore())
         #expect(!FileManager.default.fileExists(atPath: fixture.output.appendingPathComponent(fixture.invocation.files[0]).path))
@@ -1414,6 +1418,8 @@ struct CargoCompilationCacheTests {
             let bin = root.appendingPathComponent("later bin")
             try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
             try Data("int value(void) { return 42; }\n".utf8).write(to: root.appendingPathComponent("input.c"))
+            let token = root.appendingPathComponent("cache-token")
+            try Data("token".utf8).write(to: token)
             for name in ["cc", "clang"] {
                 let compiler = bin.appendingPathComponent(name)
                 try """
@@ -1435,7 +1441,7 @@ struct CargoCompilationCacheTests {
             let environment = try await CargoClangInvocation.configure(
                 environment: [
                     "PATH": "/usr/bin:/bin", "TUIST_CARGO_CACHE_DIR": cache.path,
-                    "TUIST_CARGO_CACHE_REMOTE_URL": "http://unused.invalid",
+                    "TUIST_CARGO_CACHE_REMOTE_URL": "http://unused.invalid", "TUIST_CARGO_CACHE_TOKEN_FILE": token.path,
                 ], directory: directory, process: CargoProcess(runner: CommandRunner())
             )
             let wrapper = cache.appendingPathComponent("wrappers/cc")

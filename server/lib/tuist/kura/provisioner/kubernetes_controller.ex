@@ -756,7 +756,7 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
 
   defp self_hosted_peers(account, %Regions{} = region, entitlements) do
     if self_hosted_peers_entitled?(region, entitlements) do
-      Mesh.self_hosted_peer_urls(account)
+      account |> Mesh.self_hosted_peer_urls() |> Mesh.dialable_from_managed()
     else
       []
     end

@@ -18,6 +18,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
@@ -31,6 +32,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
+  alias TuistWeb.SandboxNodeWebSock
 
   setup %{conn: conn} do
     stub(Environment, :tuist_hosted?, fn -> true end)
@@ -110,16 +112,30 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     stub(Sandboxes, :delete, fn sandbox -> Repo.delete(sandbox) end)
     ci = token_conn(account, ["account:sandboxes:write"])
+    Logger.put_module_level(Sandboxes, :info)
+
+    {response, log} =
+      with_log([level: :info], fn ->
+        ci
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+        |> json_response(:created)
+      end)
 
     assert %{"id" => id, "session" => id, "device_id" => ^udid, "state" => "ready", "sandbox_id" => sandbox_id} =
-             ci
-             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
-             |> json_response(:created)
+             response
+
+    assert log =~
+             "sandboxes: simulator #{id} (iPhone 18 Pro) created on #{sandbox_id} of account #{account.id} by account token (exchanged) of account #{account.id}"
 
     assert %{"simulators" => [%{"id" => ^id}]} =
              ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators") |> json_response(:ok)
 
-    assert ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> response(:no_content)
+    log =
+      capture_log([level: :info], fn ->
+        assert ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> response(:no_content)
+      end)
+
+    assert log =~ "sandboxes: simulator #{id} deleted of account #{account.id} by account token (exchanged)"
     refute Repo.get(Sandbox, sandbox_id)
 
     assert %{"code" => "not_found"} =
@@ -127,6 +143,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   end
 
   test "a cloud simulator's device actions reach only its own Mac, session and device", %{account: account} do
+    # Creator-only access leaves simulators' Macs, which no one creates, to the whole account.
+    account = account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
     udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
     devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
     image = Base.encode64("jpeg")
@@ -144,6 +162,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         cond do
           env["TUIST_INPUT"] -> udid
           env["TUIST_TARGET"] -> "390 844\n" <> image
+          env["TUIST_SINCE"] -> "0\nApp[42:1] launched\n"
+          env["TUIST_CRASH"] -> ~s({"app_name":"App"})
           true -> udid <> "\n" <> JSON.encode!(devices)
         end
 
@@ -179,6 +199,28 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/screenshot") |> json_response(:ok)
 
     assert_received {:exec, ^sandbox_id, %{"TUIST_SESSION" => ^id, "TUIST_TARGET" => "device"}}
+
+    assert %{"logs" => "App[42:1] launched\n", "truncated" => false, "since_seconds" => 30} =
+             ci
+             |> get(
+               ~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/logs?app_id=dev.tuist.App&since_seconds=30"
+             )
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id,
+                     %{
+                       "TUIST_SESSION" => ^id,
+                       "TUIST_DEVICE" => ^udid,
+                       "TUIST_APP_ID" => "dev.tuist.App",
+                       "TUIST_SINCE" => "30"
+                     }}
+
+    assert %{"name" => "App-2026-12-14-120000.ips", "report" => ~s({"app_name":"App"})} =
+             ci
+             |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/crashes/App-2026-12-14-120000.ips")
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_DEVICE" => ^udid, "TUIST_CRASH" => "App-2026-12-14-120000.ips"}}
 
     # The body cannot point the action at another session or Mac.
     ci
@@ -329,11 +371,19 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     end)
 
     ci = token_conn(account, ["account:sandboxes:write"])
+    Logger.put_module_level(Sandboxes, :info)
 
-    assert %{"repository" => "acme/app", "platform" => "darwin", "state" => "building"} =
-             ci
-             |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{repository: "acme/app"})
-             |> json_response(:created)
+    {response, log} =
+      with_log([level: :info], fn ->
+        ci
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{repository: "acme/app"})
+        |> json_response(:created)
+      end)
+
+    assert %{"id" => id, "repository" => "acme/app", "platform" => "darwin", "state" => "building"} = response
+
+    assert log =~
+             "sandboxes: prebuild #{id} of acme/app on darwin of account #{account.id} by account token (exchanged) of account #{account.id}"
 
     assert %{"code" => "prebuild_in_progress"} =
              ci
@@ -641,6 +691,133 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert response["message"] =~ "does not name a claude_code environment"
     end
 
+    test "connects a Gemini Managed Agents environment with environment_id and rejects invalid ids", %{
+      conn: conn,
+      account: account
+    } do
+      response =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          environment_id: "2d08f6d4-gemini-env",
+          environment_key: "ek_live_gemini_secret",
+          name: "Gemini Linux",
+          platform: "linux"
+        })
+        |> json_response(:created)
+
+      assert %{
+               "kind" => "gemini_managed_agents",
+               "environment_id" => "2d08f6d4-gemini-env",
+               "anthropic_environment_id" => "2d08f6d4-gemini-env",
+               "platform" => "linux",
+               "enabled" => true
+             } = response
+
+      refute Map.has_key?(response, "environment_key")
+      refute inspect(response) =~ "ek_live_gemini_secret"
+
+      invalid =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          environment_id: "environments/2d08f6d4",
+          environment_key: "ek_live_gemini_secret"
+        })
+        |> json_response(:bad_request)
+
+      assert invalid["message"] =~ "does not name a gemini_managed_agents environment"
+    end
+
+    test "provisions a Gemini Managed Agents environment in one step using a one-time gemini_api_key", %{
+      conn: conn,
+      account: account
+    } do
+      expect(Tuist.Sandboxes.Gemini.Client, :create_environment, fn "AIza_one_time" ->
+        {:ok, %{environment_id: "gem-auto-1", environment_key: "ek_auto_secret"}}
+      end)
+
+      body =
+        conn
+        |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          gemini_api_key: "AIza_one_time",
+          name: "Gemini One Step"
+        })
+        |> json_response(:created)
+
+      assert body["kind"] == "gemini_managed_agents"
+      assert body["environment_id"] == "gem-auto-1"
+      assert body["name"] == "Gemini One Step"
+      refute Map.has_key?(body, "environment_key")
+      refute Map.has_key?(body, "gemini_api_key")
+    end
+
+    test "does not call Google when local attributes are invalid alongside gemini_api_key", %{
+      conn: conn,
+      account: account
+    } do
+      reject(Tuist.Sandboxes.Gemini.Client, :create_environment, 1)
+
+      conn
+      |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+        kind: "gemini_managed_agents",
+        gemini_api_key: "AIza_never_called",
+        setup_script: "echo nope"
+      })
+      |> json_response(:bad_request)
+    end
+
+    test "returns a generic 502 message without leaking upstream details on Gemini provisioning failure", %{
+      conn: conn,
+      account: account
+    } do
+      expect(Tuist.Sandboxes.Gemini.Client, :create_environment, fn "AIza_boom" ->
+        {:error, {:http, 500, "internal upstream stack trace"}}
+      end)
+
+      body =
+        conn
+        |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          gemini_api_key: "AIza_boom"
+        })
+        |> json_response(:bad_gateway)
+
+      assert body["message"] == "Failed to create a Gemini self-hosted environment. Try again."
+      refute body["message"] =~ "stack trace"
+    end
+
+    test "a Claude Code environment selects and clears an account image", %{conn: conn, account: account} do
+      sha256 = String.duplicate("d4", 32)
+
+      {:ok, image} =
+        Tuist.Images.register(account, %{name: "ubuntu", source: "docker.io/library/ubuntu@sha256:#{sha256}"})
+
+      image =
+        image
+        |> Ecto.Changeset.change(state: "converted", build_id: Ecto.UUID.generate(), artifact: %{"sha256" => sha256})
+        |> Repo.update!()
+
+      assert %{"id" => id, "account_image_id" => image_id, "template" => template} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+                 kind: "claude_code",
+                 anthropic_environment_id: "ccpool_01image",
+                 environment_key: "sk-ant-cc-secret",
+                 account_image_id: image.id
+               })
+               |> json_response(:created)
+
+      assert image_id == image.id
+      assert template == "img-" <> sha256
+
+      assert %{"account_image_id" => nil, "template" => "default"} =
+               conn
+               |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{id}", %{account_image_id: nil})
+               |> json_response(:ok)
+    end
+
     test "rejects invalid params", %{conn: conn, account: account} do
       response =
         conn
@@ -798,12 +975,22 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       claude_code =
         agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01linux")
 
-      assert %{"setup_script" => "mise install\n"} =
-               conn
-               |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{claude_code.id}", %{
-                 setup_script: "mise install\n"
-               })
-               |> json_response(:ok)
+      Logger.put_module_level(Sandboxes, :info)
+
+      {response, log} =
+        with_log([level: :info], fn ->
+          conn
+          |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{claude_code.id}", %{
+            setup_script: "mise install\n"
+          })
+          |> json_response(:ok)
+        end)
+
+      assert %{"setup_script" => "mise install\n"} = response
+
+      # Logged with the script's hash, never its text: sha256("mise install\n").
+      assert log =~
+               "sandboxes: agent environment #{claude_code.id} setup_script sha256 d817e4ae63ff713bc03f0ba7965709d57e2ae4d84a71df7a9a1f5fdb9980e284 of account #{account.id} by user "
 
       managed_agents = agent_environment_fixture(account: account)
 
@@ -943,6 +1130,99 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
       conn |> delete(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> response(:no_content)
       assert Repo.get(Sandbox, id) == nil
+    end
+
+    test "creates a sandbox with a name and labels, finds it by them and keeps the name unique", %{
+      conn: conn,
+      account: account
+    } do
+      stub(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+      labels = %{"thread" => "f1c4f2a0-5b1e-4a43-9a7e-2f1c0e6a0b11", "team/app" => "ios"}
+
+      assert %{"id" => id, "name" => "agent-thread.1", "labels" => ^labels} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{name: "agent-thread.1", labels: labels})
+               |> json_response(:created)
+
+      # A sandbox of another name and labels, and one of another account with the same name.
+      sandbox_fixture(account: account, name: "other", labels: %{"thread" => "other"})
+      sandbox_fixture(name: "agent-thread.1")
+
+      assert %{"name" => "agent-thread.1", "labels" => ^labels} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> json_response(:ok)
+
+      for query <- [
+            "name=agent-thread.1",
+            "labels[thread]=f1c4f2a0-5b1e-4a43-9a7e-2f1c0e6a0b11",
+            "labels[thread]=f1c4f2a0-5b1e-4a43-9a7e-2f1c0e6a0b11&labels[team/app]=ios",
+            "search=thread.1"
+          ] do
+        assert %{"sandboxes" => [%{"id" => ^id}], "pagination_metadata" => %{"total_count" => 1}} =
+                 conn |> get("/api/accounts/#{account.name}/sandboxes?#{query}") |> json_response(:ok)
+      end
+
+      # Every label must match, and a name matches exactly.
+      for query <- ["labels[thread]=f1c4f2a0-5b1e-4a43-9a7e-2f1c0e6a0b11&labels[team/app]=android", "name=agent-thread"] do
+        assert %{"sandboxes" => []} =
+                 conn |> get("/api/accounts/#{account.name}/sandboxes?#{query}") |> json_response(:ok)
+      end
+
+      assert %{"code" => "name_taken", "message" => message} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{name: "agent-thread.1"})
+               |> json_response(:conflict)
+
+      assert message =~ id
+
+      for body <- [%{name: "-leading"}, %{name: "has space"}, %{labels: %{"-key" => "v"}}, %{labels: %{"k" => 1}}] do
+        assert %{"message" => _} =
+                 conn |> post(~p"/api/accounts/#{account.name}/sandboxes", body) |> json_response(:bad_request)
+      end
+
+      # A deleted sandbox gives its name back.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^id), set: [state: :deleted])
+
+      assert %{"name" => "agent-thread.1"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{name: "agent-thread.1"})
+               |> json_response(:created)
+    end
+
+    test "names a sandbox whose creator chose no name", %{conn: conn, account: account} do
+      stub(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+
+      names =
+        for _ <- 1..2 do
+          assert %{"id" => id, "name" => name} =
+                   conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{}) |> json_response(:created)
+
+          assert name =~ ~r/\A[a-z]+-[a-z]+\z/
+
+          assert %{"sandboxes" => [%{"id" => ^id}]} =
+                   conn |> get("/api/accounts/#{account.name}/sandboxes?name=#{name}") |> json_response(:ok)
+
+          name
+        end
+
+      assert names == Enum.uniq(names)
+    end
+
+    test "two sandboxes of an account cannot hold one name even when their creates race", %{account: account} do
+      sandbox_fixture(account: account, name: "taken")
+
+      assert {:error, %Ecto.Changeset{errors: [name: {"is taken", _}]}} =
+               %Sandbox{}
+               |> Sandbox.create_changeset(%{
+                 account_id: account.id,
+                 template: "default",
+                 vcpus: 2,
+                 memory_mb: 4096,
+                 workspace_gb: 10,
+                 name: "taken"
+               })
+               |> Repo.insert()
     end
 
     test "lists one filtered page with each sandbox's dashboard status", %{conn: conn, account: account} do
@@ -1095,19 +1375,63 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       # It placed again while it waited instead of answering the first refusal.
       assert_received :placed
       assert_received :placed
+      # The caller got no id, so a refused create leaves no failed sandbox behind.
+      assert Sandboxes.list_sandboxes(account) == []
+    end
+
+    test "answers fleet_busy and account_limit at once when the caller doesn't wait for capacity", %{
+      conn: conn,
+      account: account
+    } do
+      test_pid = self()
+
+      stub(Capacity, :place, fn _ ->
+        send(test_pid, :placed)
+        {:error, :no_capacity}
+      end)
+
+      busy = post(conn, ~p"/api/accounts/#{account.name}/sandboxes", %{wait_for_capacity: false})
+
+      assert %{"code" => "fleet_busy"} = json_response(busy, :service_unavailable)
+      assert_received :placed
+      refute_received :placed
+
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 1})
+
+      limited = post(conn, ~p"/api/accounts/#{account.name}/sandboxes", %{wait_for_capacity: false})
+
+      assert %{"code" => "account_limit"} = json_response(limited, :too_many_requests)
+      # Admitted once: a waiting create records a refusal for every 2-second retry.
+      assert [1] =
+               Repo.all(from(r in "sandbox_limit_refusals", where: r.account_id == ^account.id, select: r.refusals))
     end
 
     test "tells the account's limit apart from a busy fleet", %{conn: conn, account: account} do
-      {:ok, _} = Tuist.Sandboxes.Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 1})
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 1})
       reject(&Capacity.place/1)
 
       conn = post(conn, ~p"/api/accounts/#{account.name}/sandboxes", %{})
 
       assert %{"code" => "account_limit"} = json_response(conn, :too_many_requests)
-      assert get_resp_header(conn, "retry-after") == []
+      # The create already waited at the limit, so the CLI must report it instead of replaying it.
+      assert get_resp_header(conn, "retry-after") == ["300"]
     end
 
-    test "limits how fast an account creates sandboxes", %{conn: conn, account: account} do
+    test "does not rate-limit creates that succeed", %{conn: conn, account: account} do
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1000, sandbox_memory_gb_limit: 1000})
+      stub(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+      until_next_window = 60_000 - rem(System.system_time(:millisecond), 60_000)
+      if until_next_window < 10_000, do: Process.sleep(until_next_window + 50)
+
+      for _ <- 1..12 do
+        assert %{"id" => _} =
+                 conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{}) |> json_response(:created)
+      end
+    end
+
+    test "limits how often an account's creates are refused", %{conn: conn, account: account} do
       stub(Capacity, :place, fn _ -> {:error, :no_node} end)
 
       # The limit is a fixed one-minute window aligned to the clock, which a
@@ -1523,6 +1847,98 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       refute File.exists?(Path.join(home, ".cache"))
     end
 
+    # A node's connection as `TuistWeb.SandboxNodeWebSock` runs it, without
+    # the network: the process says hello, takes the commands `Nodes.call/4`
+    # routes to it and answers exec reads with `reads`, each a guest read's
+    # output or `{:drop, reads}`, which ends the connection the way a host
+    # agent restart does and connects again half a second later to answer
+    # `reads`.
+    defp node_connection(node_name, reads, test \\ self()) do
+      {:ok, pid} =
+        Task.start(fn ->
+          {:ok, state} = SandboxNodeWebSock.init(%{node_name: node_name})
+          hello = %{"type" => "hello", "node" => node_name, "templates" => [], "sandboxes" => []}
+          {:ok, state} = SandboxNodeWebSock.handle_in({JSON.encode!(hello), [opcode: :text]}, state)
+          serve_node(state, node_name, reads, test)
+        end)
+
+      pid
+    end
+
+    defp serve_node(state, node_name, reads, test) do
+      receive do
+        message ->
+          case SandboxNodeWebSock.handle_info(message, state) do
+            {:push, {:text, frame}, state} ->
+              %{"id" => id, "args" => args} = JSON.decode!(frame)
+              read? = Map.has_key?(args["env"] || %{}, "TUIST_STDOUT_OFFSET")
+
+              case reads do
+                [{:drop, next} | _rest] when read? ->
+                  SandboxNodeWebSock.terminate({:error, :closed}, state)
+                  send(test, {:node_dropped, args["env"]})
+                  Process.sleep(500)
+                  node_connection(node_name, next, test)
+
+                [output | rest] when read? ->
+                  send(test, {:node_read, args["env"]})
+                  stream = %{"type" => "stream", "id" => id, "stream" => "stdout", "data_b64" => Base.encode64(output)}
+                  {:ok, state} = SandboxNodeWebSock.handle_in({JSON.encode!(stream), [opcode: :text]}, state)
+                  serve_node(answer(state, id), node_name, rest, test)
+
+                _other ->
+                  serve_node(answer(state, id), node_name, reads, test)
+              end
+
+            {:stop, _reason, _close, state} ->
+              SandboxNodeWebSock.terminate(:normal, state)
+
+            {:ok, state} ->
+              serve_node(state, node_name, reads, test)
+          end
+      end
+    end
+
+    # Presence converges asynchronously.
+    defp eventually(fun, attempts \\ 50) do
+      cond do
+        fun.() -> true
+        attempts == 0 -> false
+        true -> Process.sleep(10) && eventually(fun, attempts - 1)
+      end
+    end
+
+    defp answer(state, id) do
+      result = %{"type" => "result", "id" => id, "ok" => true, "data" => %{"exit_code" => 0}}
+      {:ok, state} = SandboxNodeWebSock.handle_in({JSON.encode!(result), [opcode: :text]}, state)
+      state
+    end
+
+    test "keeps streaming across the node reconnecting", %{conn: conn, account: account} do
+      stub(Sandboxes, :reconcile_node_report, fn _node, _report -> :ok end)
+      node_name = "node-#{System.unique_integer([:positive])}"
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: node_name)
+      # The host agent restarts during the second read and connects again.
+      node_connection(node_name, ["running - 6 0 -\nhello\n", {:drop, ["exited 0 12 0 -\nworld\n"]}])
+      assert eventually(fn -> Nodes.connected?(node_name) end)
+
+      %{"id" => id} =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands", %{command: "sleep", args: ["600"]})
+        |> json_response(:accepted)
+
+      response = get(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands/#{id}/logs")
+
+      assert response.resp_body |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1) == [
+               %{"type" => "stdout", "data" => "hello\n", "offset" => 6},
+               %{"type" => "stdout", "data" => "world\n", "offset" => 12},
+               %{"type" => "exit", "status" => "exited", "exit_code" => 0}
+             ]
+
+      assert_received {:node_dropped, %{"TUIST_STDOUT_OFFSET" => "6"}}
+      assert_received {:node_read, %{"TUIST_STDOUT_OFFSET" => "6"}}
+    end
+
     test "ends the stream quietly when a later read fails after the client went away", %{conn: conn, account: account} do
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
       expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
@@ -1550,6 +1966,35 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn
       |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands/#{Ecto.UUID.generate()}/logs")
       |> json_response(:not_found)
+    end
+
+    test "reading, driving and uploading to a sandbox's commands log their caller", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      member = conn.assigns.current_user
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Nodes, :call, fn _node, _op, _args, _opts -> {:error, :not_connected} end)
+      Logger.put_module_level(Sandboxes, :info)
+      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+      command = Ecto.UUID.generate()
+
+      for {kind, method, path, body} <- [
+            {"list commands", :get, "commands", %{}},
+            {"show command", :get, "commands/#{command}", %{}},
+            {"stream command logs", :get, "commands/#{command}/logs", %{}},
+            {"write command stdin", :post, "commands/#{command}/stdin", %{data: Base.encode64("secret")}},
+            {"cancel command", :post, "commands/#{command}/cancel", %{}},
+            {"create upload", :post, "uploads", %{}}
+          ] do
+        log =
+          capture_log([level: :info], fn ->
+            conn
+            |> put_req_header("content-type", "application/json")
+            |> dispatch(@endpoint, method, "/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/#{path}", body)
+          end)
+
+        assert log =~ "sandboxes: #{kind} in #{sandbox.id} of account #{account.id} by user #{member.id}"
+        refute log =~ "secret"
+      end
     end
 
     # Every request that reaches inside a sandbox: runs a command in it,
@@ -1635,7 +2080,6 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     } do
       {_environment, [session, _orb]} = integration_sandboxes(account)
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
 
       expect(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-lc", "echo secret"]}, _opts ->
         {:ok, %{"exit_code" => 0}}
@@ -2031,7 +2475,6 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     setup do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
 
       admin = AccountsFixtures.user_fixture()
       organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
@@ -2064,7 +2507,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         [%{name: "mac-a", templates: [%{name: "macos", ready: true, tag: "sha-mac"}]}]
       end)
 
-      stub(Capacity, :place, fn sandbox, _filter ->
+      stub(Capacity, :place, fn sandbox, _filter, _opts ->
         sandbox |> Ecto.Changeset.change(node_name: "mac-a", node_uid: "node-uid", resident: true) |> Repo.update!()
         {:ok, "mac-a"}
       end)
@@ -2399,22 +2842,36 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800, "session" => session}}
       end)
 
-      opened =
-        conn
-        |> websocket()
-        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=new")
+      Logger.put_module_level(Sandboxes, :info)
+      # The first 16 hex digits of sha256(session), computed outside the code under test.
+      session_hash = "83422a41180c2a61"
+
+      {opened, log} =
+        with_log([level: :info], fn ->
+          conn
+          |> websocket()
+          |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=new")
+        end)
+
+      assert log =~ "port 3200 forward through node-a.tailscale-operator.svc.cluster.local:5910 (session #{session_hash})"
 
       assert opened.state == :upgraded
       assert get_resp_header(opened, "x-tuist-port-session") == [session]
       assert_received {:open_port, %{port: 3200, session: "new"}}
 
       # A resumed reverse connection names its session: the host knows the rest.
-      resumed =
-        conn
-        |> websocket()
-        |> get(
-          ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=#{session}&connection=#{String.duplicate("ab", 16)}"
-        )
+      {resumed, log} =
+        with_log([level: :info], fn ->
+          conn
+          |> websocket()
+          |> get(
+            ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=#{session}&connection=#{String.duplicate("ab", 16)}"
+          )
+        end)
+
+      # A resume is logged as one, linked to its session by the hash, never by the id itself.
+      assert log =~ "port 3200 forward resumed session #{session_hash} through"
+      refute log =~ session
 
       assert resumed.state == :upgraded
       assert_received {:open_port, %{port: 3200, session: ^session} = args}
@@ -2486,8 +2943,29 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert {:error, :ports_unsupported} = Sandboxes.open_port(sandbox, 3200)
     end
 
-    test "a Linux sandbox forwards no ports", %{conn: conn, account: account} do
+    test "a Linux sandbox forwards through the relay its node advertised", %{account: account} do
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{port_relay_endpoint: "10.0.0.7:7072"}} end)
+
+      expect(Nodes, :call, fn "node-a", "open_port", %{port: 3200, ticket_sha256: hash} = args, _opts ->
+        refute Map.has_key?(args, :session)
+        send(self(), {:hash, hash})
+        {:ok, %{}}
+      end)
+
+      assert {:ok, %{relay_host: "10.0.0.7", relay_port: 7072, ticket: ticket, session: nil}} =
+               Sandboxes.open_port(sandbox, 3200, resume: false, session: "new")
+
+      assert_received {:hash, hash}
+      assert hash == Base.encode16(:crypto.hash(:sha256, ticket), case: :lower)
+      # Linux keeps no sessions to resume.
+      assert {:error, :connection_gone} = Sandboxes.open_port(sandbox, 3200, session: String.duplicate("a", 32))
+    end
+
+    test "a Linux node without a port relay forwards no ports", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{}} end)
       reject(&Nodes.call/4)
 
       for action <- ["connect", "tunnel"] do
@@ -2509,6 +2987,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       tunnel = conn |> websocket() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/tunnel")
 
       assert tunnel.state == :upgraded
+      assert get_resp_header(tunnel, "x-tuist-tunnel-features") == ["early-data"]
     end
 
     test "a reverse forward opens the guest listener, then claims each announced connection", %{
@@ -2532,12 +3011,21 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert hash =~ ~r/^[0-9a-f]{64}$/
       refute Map.has_key?(args, :connection_id)
 
-      claim =
-        conn
-        |> websocket()
-        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/connect?connection=#{connection}")
+      Logger.put_module_level(Sandboxes, :info)
+
+      {claim, log} =
+        with_log([level: :info], fn ->
+          conn
+          |> websocket()
+          |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/connect?connection=#{connection}")
+        end)
 
       assert claim.state == :upgraded
+      # The first 16 hex digits of sha256(connection), computed outside the code under test.
+      assert log =~
+               "sandboxes: port 8443 reverse forward connection d2f9fa9d99bb30b2 claimed through node-a.tailscale-operator.svc.cluster.local:5910 in #{sandbox.id} of account #{account.id} by user"
+
+      refute log =~ connection
       assert_received {:open_reverse_port, %{port: 8443, connection_id: ^connection}}
     end
 
@@ -2583,6 +3071,422 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> websocket()
                |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect")
                |> json_response(:bad_request)
+    end
+  end
+
+  describe "snapshots" do
+    defp snapshot_node(name), do: %{name: name, disk: %{}, templates: [%{name: "default", ready: true, rootfs_bytes: 1}]}
+
+    setup do
+      # Snapshots are stored in the archive tier.
+      stub(Environment, :sandbox_archive_after_hours, fn -> 24 end)
+      stub(Nodes, :connected_nodes, fn -> [snapshot_node("node-a")] end)
+      stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
+      :ok
+    end
+
+    test "snapshots a running sandbox without stopping it, and creates sandboxes from the snapshot", %{
+      conn: conn,
+      user: user,
+      account: account
+    } do
+      source = sandbox_fixture(account: account, state: :running, node_name: "node-a", workspace_gb: 30)
+
+      # Paused for the save, which needs synced disks, and resumed right after.
+      expect(Nodes, :call, fn "node-a", "pause", %{sync_disks: true}, _opts -> {:ok, %{"disks_synced" => true}} end)
+
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+
+      expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == source.id ->
+        {:ok, %{"bytes" => 123}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "resume", %{sandbox_id: id}, _opts when id == source.id -> {:ok, %{}} end)
+      before = DateTime.truncate(DateTime.utc_now(), :second)
+
+      # Who took, booted and deleted a snapshot is logged: no row stores it.
+      for module <- [Sandboxes, Tuist.Sandboxes.Query] do
+        Logger.put_module_level(module, :info)
+        on_exit(fn -> Logger.delete_module_level(module) end)
+      end
+
+      log =
+        capture_log([level: :info], fn ->
+          send(
+            self(),
+            conn
+            |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{
+              name: "after setup",
+              expires_in_seconds: 3600
+            })
+            |> json_response(:created)
+          )
+        end)
+
+      # Only its node can restore it until the upload completes.
+      assert_received %{"id" => snapshot_id, "status" => "saving", "name" => "after setup", "expires_at" => expires_at} =
+                        created
+
+      assert log =~ "sandboxes: snapshot in #{source.id} of account #{account.id} by user #{user.id}"
+
+      assert created["sandbox_id"] == source.id
+      assert created["workspace_gb"] == 30
+      {:ok, expires_at, _} = DateTime.from_iso8601(expires_at)
+      assert DateTime.diff(expires_at, before) >= 3600
+      assert DateTime.diff(expires_at, DateTime.utc_now()) <= 3600
+      assert Repo.reload!(source).state == :running
+      # Uploaded to the archive like any disk snapshot.
+      assert [_] = all_enqueued(worker: Tuist.Sandboxes.Workers.ArchiveDiskSnapshotWorker)
+
+      assert %{"snapshots" => [%{"id" => ^snapshot_id}], "pagination_metadata" => %{"total_count" => 1}} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshots") |> json_response(:ok)
+
+      assert %{"id" => ^snapshot_id, "status" => "saving"} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}") |> json_response(:ok)
+
+      # Uploaded, any node can restore it.
+      DiskSnapshot
+      |> Repo.get!(snapshot_id)
+      |> Ecto.Changeset.change(archived_at: DateTime.utc_now(:second))
+      |> Repo.update!()
+
+      assert %{"id" => ^snapshot_id, "status" => "ready"} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}") |> json_response(:ok)
+
+      # The new sandbox clones the snapshot's disks and runs its workspace.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{from_disk_snapshot: ^snapshot_id, workspace_gb: 30}, _opts ->
+        {:ok, %{"template_tag" => "sha-abc"}}
+      end)
+
+      log =
+        capture_log([level: :info], fn ->
+          send(
+            self(),
+            conn
+            |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id, vcpus: 2, memory_mb: 4096})
+            |> json_response(:created)
+          )
+        end)
+
+      assert_received %{"id" => copy_id, "state" => "running", "workspace_gb" => 30}
+
+      assert log =~
+               "sandboxes: create from snapshot #{snapshot_id} of sandbox #{source.id} in #{copy_id} of account #{account.id} by user #{user.id}"
+
+      # The snapshot fixes the platform, image and workspace.
+      assert %{"code" => "invalid_input", "message" => message} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id, workspace_gb: 10})
+               |> json_response(:bad_request)
+
+      assert message =~ "`workspace_gb`"
+
+      expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: ^snapshot_id}, _opts -> {:ok, %{}} end)
+
+      assert capture_log([level: :info], fn ->
+               conn
+               |> delete(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}")
+               |> response(:no_content)
+             end) =~
+               "sandboxes: delete snapshot #{snapshot_id} of sandbox #{source.id} of account #{account.id} by user #{user.id}"
+
+      assert %{"code" => "not_found"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id})
+               |> json_response(:not_found)
+    end
+
+    test "frees disk on the source's node for a snapshot, and says so when the node has none", %{
+      conn: conn,
+      account: account
+    } do
+      source = sandbox_fixture(account: account, state: :running, node_name: "node-a", workspace_gb: 30)
+      node = snapshot_node("node-a")
+      # The source's disks and one snapshot of them fit, with a copy of
+      # another snapshot taking the rest until it is dropped.
+      budget =
+        Capacity.disk_ceiling_bytes(source, node) +
+          Capacity.disk_snapshot_ceiling_bytes(%{workspace_gb: 30, template: "default"}, node) + 1024 ** 3
+
+      stub(Nodes, :connected_nodes, fn -> [%{node | disk: %{budget_bytes: budget}}] end)
+      other = disk_snapshot_fixture(account: account, node_name: "node-b", workspace_gb: 10)
+      disk_snapshot_copy_fixture(other, node_name: "node-a", last_used_at: DateTime.add(DateTime.utc_now(), -7200))
+
+      stub(Nodes, :call, fn
+        "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}}
+        "node-a", "resume", _args, _opts -> {:ok, %{}}
+        "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == other.id -> {:ok, %{}}
+        "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}}
+        "node-a", "save_disks", _args, _opts -> {:ok, %{"bytes" => 123}}
+      end)
+
+      assert %{"status" => "saving"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:created)
+
+      # A second snapshot finds nothing left to drop: the error names the
+      # host's disk, not a busy fleet another host could serve.
+      assert %{"code" => "host_disk_full"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:service_unavailable)
+
+      assert Repo.reload!(source).state == :running
+      assert DiskSnapshots.count_user(account.id) == 1
+    end
+
+    test "reserves the disks the node measured for a snapshot, not their ceiling", %{conn: conn, account: account} do
+      source = sandbox_fixture(account: account, state: :running, node_name: "node-a", workspace_gb: 30)
+      node = snapshot_node("node-a")
+      measured = 2 * 1024 ** 3
+      # The source's disks fit with room for what a clone of them holds, far
+      # below a snapshot's 30 GiB workspace ceiling: on 2026-12-12 such a host
+      # answered `host_disk_full`.
+      budget = Capacity.disk_ceiling_bytes(source, node) + measured + 1024 ** 3
+      assert Capacity.disk_snapshot_ceiling_bytes(%{workspace_gb: 30, template: "default"}, node) > 10 * measured
+      node = %{node | disk: %{budget_bytes: budget}}
+      stub(Nodes, :connected_nodes, fn -> [node] end)
+      test_pid = self()
+
+      stub(Nodes, :call, fn
+        "node-a", "pause", _args, _opts ->
+          {:ok, %{"disks_synced" => true}}
+
+        "node-a", "resume", _args, _opts ->
+          {:ok, %{}}
+
+        "node-a", "status", _args, _opts ->
+          {:ok, %{"state" => "paused", "disks_bytes" => measured}}
+
+        "node-a", "save_disks", _args, _opts ->
+          send(test_pid, :saved)
+          {:ok, %{}}
+      end)
+
+      assert %{"id" => snapshot_id, "status" => "saving", "size_bytes" => ^measured} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:created)
+
+      assert_received :saved
+      assert Repo.get!(DiskSnapshot, snapshot_id).disk_bytes == measured
+      # The node now holds the snapshot at its measured disks, so a second
+      # one does not fit.
+      assert Capacity.reserved_disk_bytes(node) <= budget
+
+      assert %{"code" => "host_disk_full"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:service_unavailable)
+
+      # A daemon that does not measure them leaves the ceiling reserved.
+      Repo.delete_all(DiskSnapshot)
+
+      stub(Nodes, :call, fn
+        "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}}
+        "node-a", "resume", _args, _opts -> {:ok, %{}}
+        "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}}
+      end)
+
+      assert %{"code" => "host_disk_full"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:service_unavailable)
+    end
+
+    test "never answers a create from a snapshot with a sandbox booted from the template", %{
+      conn: conn,
+      account: account
+    } do
+      snapshot =
+        disk_snapshot_fixture(account: account, node_name: "node-a", expires_at: DateTime.add(DateTime.utc_now(), 3600))
+
+      # The only node holding it is full and it is not uploaded yet: before
+      # the fix, this booted the template on another node and answered 201.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:error, :no_capacity} end)
+      stub(Capacity, :place, fn _sandbox -> {:ok, "node-b"} end)
+      stub(Capacity, :place, fn _sandbox, _filter -> {:ok, "node-b"} end)
+      stub(Nodes, :call, fn node, op, _args, _opts -> flunk("unexpected #{op} on #{node}") end)
+
+      assert %{"code" => "snapshot_host_busy"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot.id})
+               |> json_response(:service_unavailable)
+
+      # The node takes it but the clone fails: the create fails too.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      stub(Nodes, :call, fn
+        "node-a", "create", %{from_disk_snapshot: _}, _opts -> {:error, "clone failed"}
+        "node-a", "delete", _args, _opts -> {:ok, %{}}
+      end)
+
+      assert %{"code" => "snapshot_restore_failed"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot.id})
+               |> json_response(:bad_gateway)
+
+      refute Repo.exists?(from(s in Sandbox, where: s.account_id == ^account.id and s.state == :running))
+    end
+
+    test "creating from a snapshot needs the cache access its source's commands could hold", %{
+      conn: conn,
+      account: account
+    } do
+      snapshot =
+        disk_snapshot_fixture(
+          account: account,
+          node_name: "node-a",
+          expires_at: DateTime.add(DateTime.utc_now(), 3600),
+          guest_grant: %{"scopes" => ["ci"], "all_projects" => true}
+        )
+
+      # One create in all: the refused one never reaches a node.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+      expect(Nodes, :call, fn "node-a", "create", %{from_disk_snapshot: _}, _opts -> {:ok, %{}} end)
+
+      assert %{"code" => "forbidden", "message" => message} =
+               account
+               |> token_conn(["account:sandboxes:write"])
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot.id})
+               |> json_response(:forbidden)
+
+      assert message =~ "cache access this credential lacks"
+
+      # The account's own administrator covers it.
+      assert %{"state" => "running"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot.id})
+               |> json_response(:created)
+
+      assert %Sandbox{guest_grant: %{"scopes" => ["ci"]}} =
+               Repo.one!(from(s in Sandbox, where: s.account_id == ^account.id))
+    end
+
+    test "refuses sandboxes an integration owns, and snapshots without an archive tier", %{
+      conn: conn,
+      account: account
+    } do
+      orb = sandbox_fixture(account: account, amp_orb_id: "amp-thread", node_name: "node-a")
+      reject(&Nodes.call/4)
+
+      assert %{"code" => "snapshot_not_supported"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{orb.id}/snapshots", %{})
+               |> json_response(:conflict)
+
+      stub(Environment, :sandbox_archive_after_hours, fn -> nil end)
+      plain = sandbox_fixture(account: account, node_name: "node-a")
+
+      assert %{"code" => "snapshots_unavailable"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{plain.id}/snapshots", %{})
+               |> json_response(:unprocessable_entity)
+    end
+  end
+
+  describe "usage" do
+    setup do
+      stub(DateTime, :utc_now, fn -> ~U[2026-10-20 00:00:00.000000Z] end)
+      stub(Tuist.Billing, :current_billing_period, fn _account -> nil end)
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-10-10 00:00:00Z] end)
+
+      # Runners spent 60 of the 100 free macOS minutes.
+      stub(Tuist.Runners.Billing, :compute_units_by_platform, fn _account_id, _from, _to ->
+        [%{platform: :macos, total_units: 60 * 60_000}]
+      end)
+
+      :ok
+    end
+
+    defp ran_mac(account, from, to) do
+      sandbox_id = Ecto.UUID.generate()
+
+      SandboxEvent.Buffer.insert_all(
+        for {event, at} <- [{"started", from}, {"paused", to}] do
+          %{
+            id: UUIDv7.generate(),
+            account_id: account.id,
+            sandbox_id: sandbox_id,
+            event: event,
+            source: "api",
+            vcpus: 8,
+            memory_mb: 8192,
+            workspace_gb: 10,
+            boot_source: "",
+            duration_ms: 0,
+            wait_ms: 0,
+            guaranteed_cpu_milli: 8000,
+            error_message: "",
+            node_name: "",
+            template: "",
+            repository: "",
+            platform: "darwin",
+            inserted_at: %{DateTime.to_naive(at) | microsecond: {0, 6}}
+          }
+        end
+      )
+    end
+
+    test "answers the current period's value, credits, billed amount, days and projection", %{
+      conn: conn,
+      account: account
+    } do
+      # Two hours before billing started ($6.00 of early access), one after:
+      # 40 free minutes are left, so 40 minutes ($2.00) are free and 20 ($1.00) billed.
+      ran_mac(account, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 12:00:00Z])
+      ran_mac(account, ~U[2026-10-12 10:00:00Z], ~U[2026-10-12 11:00:00Z])
+
+      assert conn |> get(~p"/api/accounts/#{account.name}/sandboxes/usage") |> json_response(:ok) == %{
+               "period" => %{"start" => "2026-10-01", "end" => "2026-11-01"},
+               "currency" => "USD",
+               "value_cents" => 900,
+               "billed_cents" => 100,
+               "macos" => %{
+                 "minutes" => 180,
+                 "previous_period_minutes" => 0,
+                 # 180 minutes in 19 of October's 31 days.
+                 "projected_minutes" => 293,
+                 "cents_per_minute" => 5,
+                 "value_cents" => 900,
+                 "early_access_credit_cents" => 600,
+                 "trial_credit_cents" => 0,
+                 "free_minutes_credit_cents" => 200,
+                 "billed_cents" => 100
+               },
+               "linux" => %{
+                 "vcpu_hours" => 0.0,
+                 "memory_gib_hours" => 0.0,
+                 "previous_period_vcpu_hours" => 0.0,
+                 "projected_vcpu_hours" => 0,
+                 "cents_per_vcpu_hour" => 4.8,
+                 "cents_per_gib_hour" => 0.6,
+                 "value_cents" => 0,
+                 "early_access_credit_cents" => 0,
+                 "trial_credit_cents" => 0,
+                 "free_minutes_credit_cents" => 0,
+                 "billed_cents" => 0
+               },
+               "days" => [
+                 %{"date" => "2026-10-05", "value_cents" => 600},
+                 %{"date" => "2026-10-12", "value_cents" => 300}
+               ]
+             }
+    end
+
+    test "is readable with account:sandboxes:write and not with other scopes", %{account: account} do
+      account
+      |> token_conn(["account:sandboxes:write"])
+      |> get(~p"/api/accounts/#{account.name}/sandboxes/usage")
+      |> json_response(:ok)
+
+      account
+      |> token_conn(["account:runners:read"])
+      |> get(~p"/api/accounts/#{account.name}/sandboxes/usage")
+      |> json_response(:forbidden)
     end
   end
 

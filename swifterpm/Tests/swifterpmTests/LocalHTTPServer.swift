@@ -47,6 +47,7 @@ final class LocalHTTPServer: Sendable {
     private struct State {
         var routes: [String: [Response]] = [:]
         var recordedPaths: [String] = []
+        var recordedAuthorizations: [String?] = []
         var stopped = false
     }
 
@@ -120,6 +121,11 @@ final class LocalHTTPServer: Sendable {
         state.withLock { $0.recordedPaths }
     }
 
+    /// The `Authorization` header of every request served so far, in order, `nil` when absent.
+    var requestedAuthorizations: [String?] {
+        state.withLock { $0.recordedAuthorizations }
+    }
+
     func start() {
         let thread = Thread { [self] in acceptLoop() }
         thread.stackSize = 512 * 1024
@@ -147,10 +153,11 @@ final class LocalHTTPServer: Sendable {
     }
 
     private func serve(connection: Int32) {
-        guard let path = readRequestPath(connection: connection) else { return }
+        guard let (path, authorization) = readRequest(connection: connection) else { return }
 
         let response = state.withLock { state -> Response in
             state.recordedPaths.append(path)
+            state.recordedAuthorizations.append(authorization)
             guard var queued = state.routes[path], !queued.isEmpty else {
                 return Response(statusCode: 404)
             }
@@ -164,16 +171,19 @@ final class LocalHTTPServer: Sendable {
 
     /// Routes are keyed on the path alone, so a redirect target carrying a query string
     /// still matches the route registered for its path.
-    private func readRequestPath(connection: Int32) -> String? {
+    private func readRequest(connection: Int32) -> (path: String, authorization: String?)? {
         var buffer = [UInt8](repeating: 0, count: 4096)
         let received = recv(connection, &buffer, buffer.count, 0)
         guard received > 0 else { return nil }
 
         let request = String(bytes: buffer[0 ..< received], encoding: .utf8) ?? ""
-        let requestLine = request.split(separator: "\r\n", maxSplits: 1).first ?? ""
-        let components = requestLine.split(separator: " ")
+        let lines = request.components(separatedBy: "\r\n")
+        let components = (lines.first ?? "").split(separator: " ")
         guard components.count >= 2 else { return nil }
-        return String(components[1].split(separator: "?", maxSplits: 1)[0])
+        let authorization = lines.dropFirst().first {
+            $0.lowercased().hasPrefix("authorization:")
+        }.map { String($0.dropFirst("authorization:".count)).trimmingCharacters(in: .whitespaces) }
+        return (String(components[1].split(separator: "?", maxSplits: 1)[0]), authorization)
     }
 
     private func write(response: Response, to connection: Int32) {

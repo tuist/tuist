@@ -318,15 +318,51 @@ function assertPublisher(name) {
   assert.equal(publisher.jobs.test.permissions, undefined);
   assert.equal(publisher.jobs.build.if, "github.event_name != 'pull_request'");
   assert.equal(publisher.jobs.build.permissions.packages, 'write');
-  assert.equal(publisher.jobs.build.needs, undefined, name);
+  // The tag resolves first so the publish lock can be keyed on it.
+  assert.equal(publisher.jobs.build.needs, 'version', name);
+  assert.equal(publisher.jobs.version.if, "github.event_name != 'pull_request'", name);
+  assert.match(publisher.jobs.build.concurrency.group, /-\$\{\{ needs\.version\.outputs\.published == 'true' && format\('reuse-\{0\}-\{1\}', github\.run_id, github\.run_attempt\) \|\| needs\.version\.outputs\.image_tag \}\}$/, name);
+  assert.equal(publisher.jobs.build.outputs.image_tag, '${{ needs.version.outputs.image_tag }}', name);
   assert.equal(publisher.on.workflow_call.outputs.image_tag.value, '${{ jobs.build.outputs.image_tag }}');
   const build = publisher.jobs.build.steps.find((s) => s.uses?.startsWith('docker/build-push-action@') && s.with.push === true);
   assert.equal(build.if, "steps.existing.outputs.exists != 'true'");
-  assert.equal(build.with.tags, '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}');
+  assert.equal(build.with.tags, '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}');
   for (const step of publisher.jobs.test.steps) {
     assert.notEqual(step.with?.push, true, `${name} test job must not publish`);
   }
 }
+
+test('publishers attest every image they push, and deploys verify the images they roll out', () => {
+  for (const [name, published] of [['sandbox-image.yml', 6], ['sandboxd-image.yml', 1]]) {
+    const publisher = workflow(name);
+    const pushes = publisher.jobs.build.steps.filter((s) => s.with?.push === true);
+    assert.equal(pushes.length, published, name);
+    const attest = publisher.jobs.attest;
+    assert.deepEqual(attest.needs, 'build');
+    assert.deepEqual(attest.permissions, { 'id-token': 'write', attestations: 'write' });
+    assert.equal(publisher.jobs.build.permissions['id-token'], undefined, `${name} build must not sign`);
+    const subjects = attest.steps.map((s) => s.with['subject-digest']);
+    for (const push of pushes) {
+      const output = Object.entries(publisher.jobs.build.outputs)
+        .find(([, value]) => value === `\${{ steps.${push.id}.outputs.digest }}`)?.[0];
+      assert.ok(output, `${name}: ${push.name ?? push.id} exposes its digest`);
+      assert.ok(subjects.includes(`\${{ needs.build.outputs.${output} }}`), `${name}: ${output} is attested`);
+    }
+  }
+  for (const [name, images] of [
+    ['server-deployment.yml', ['tuist-sandbox-template:', 'sandboxd:']],
+    ['remote-execution-deployment.yml', ['tuist-sandbox-template:', 'tuist-remote-execution:', 'sandboxd:']],
+  ]) {
+    const steps = workflow(name).jobs.deploy.steps;
+    const verify = steps.findIndex((s) => s.name === 'Verify sandbox image provenance');
+    const kubeconfig = steps.findIndex((s) => /kubeconfig/i.test(s.name ?? ''));
+    assert.ok(verify >= 0 && (kubeconfig < 0 || verify < kubeconfig), name);
+    for (const image of images) assert.match(steps[verify].run, new RegExp(`verify "tuist/${image}`), `${name} ${image}`);
+    assert.match(steps[verify].run, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/\$workflow"/);
+    assert.equal(steps[verify].env.ENFORCE,
+      "${{ contains(format(' {0} ', vars.SANDBOX_PROVENANCE_ENFORCE), format(' {0} ', inputs.environment)) }}", name);
+  }
+});
 
 test('the template publisher exercises a new guest before pushing it', () => {
   const steps = workflow('sandbox-image.yml').jobs.build.steps;
@@ -337,8 +373,9 @@ test('the template publisher exercises a new guest before pushing it', () => {
 });
 
 test('the daemon publisher tags what its version script names', () => {
-  const steps = workflow('sandboxd-image.yml').jobs.build.steps;
-  assert.match(steps.find((s) => s.id === 'version').run, /sandboxd-image-version\.sh/);
+  const publisher = workflow('sandboxd-image.yml');
+  const steps = publisher.jobs.build.steps;
+  assert.match(publisher.jobs.version.steps.find((s) => s.id === 'version').run, /sandboxd-image-version\.sh/);
   assert.match(steps.find((s) => s.id === 'existing').run, /sandbox-image-exists\.sh/);
 });
 

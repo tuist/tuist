@@ -358,6 +358,95 @@ the next step forward. By deploy:
 - Revert from `only`: `serve` admits plaintext again.
 - Revert from `serve`: `off`. Move clients back to `http://` first.
 
+### Kafka WAL TLS (`cluster.kafka.tls.mode`)
+
+The WAL's client traffic (metasrv, the datanodes and metasrv's `wait-for-wal`
+init container to the brokers) moves to TLS through
+`cluster.kafka.tls.mode.<environment>` in `values.yaml`, one step per deploy,
+staging first, then canary, then production. Every environment ships `off`,
+which renders byte-identical to the chart before this setting existed.
+
+| Mode | Brokers | WAL clients | Rolls |
+| --- | --- | --- | --- |
+| `off` | PLAINTEXT 9092 | 9092 | - |
+| `serve` | PLAINTEXT 9092 and SSL 9094 | 9092 | brokers, one at a time |
+| `use` | unchanged from `serve` | SSL 9094, verifying `ca.crt` of Secret `pulse-tls-ca` | metasrv, then datanodes (`pulse-datanode-rollout.sh`) |
+
+Back the same way: `use` -> `serve` moves the clients back to 9092,
+`serve` -> `off` removes the listener. The chart refuses `off` to `use` and
+back in one deploy, reading the live `pulse-kafka` StatefulSet's
+`tuist.dev/kafka-tls-mode` annotation.
+
+Inter-broker replication (PLAINTEXT 9092) and the KRaft controller quorum
+(9093) stay plaintext in both steps. Moving them is a separate later step:
+changing `inter.broker.listener.name` or the controller listener's protocol
+needs its own rolling restart in which brokers on both settings still reach
+each other, and reverting it is not a client-side switch. The `use` step keeps
+every revert to a client restart.
+
+cert-manager issues the broker certificate (Certificate `pulse-kafka-tls`,
+Secret `pulse-kafka-cert`) from the same CA as the frontends (`pulse-ca`),
+for `pulse-kafka-{0,1,2}.pulse-kafka.observability.svc[.cluster.local]` and
+the `pulse-kafka` Service names. Kafka 4.3.2 reads a PEM keystore
+(`ssl.keystore.type=PEM`) whose unencrypted key must be PKCS#8
+(`DefaultSslEngineFactory.PemStore` builds a `PKCS8EncodedKeySpec`), so the
+Certificate sets `privateKey.encoding: PKCS8`; the broker concatenates
+`tls.key` and `tls.crt` into `/tmp/kafka-tls/keystore.pem` at start. Brokers
+load it only at start. The certificate lasts a year and renews 90 days
+early; the renewal bumps the Certificate's `status.revision`, which the chart
+hashes into the brokers' `checksum/kafka-cert`, so the next deploy rolls them
+onto it. If no deploy will run before the old certificate expires, restart the
+brokers one at a time after the renewal (`kubectl -n observability delete pod
+pulse-kafka-<n>`, waiting until `kafka-topics.sh --describe
+--under-replicated-partitions` is empty before the next). The listener speaks
+TLS 1.3 only and does not ask clients for certificates.
+
+Post-quantum key exchange: Pulse's WAL client is rskafka on rustls 0.23 with
+aws-lc-rs. No crate in Pulse's graph enables rustls' `prefer-post-quantum`
+feature, so the client offers X25519 first and lists X25519MLKEM768 after the
+classical groups. The brokers run the Temurin 21.0.12 JRE of
+`apache/kafka:4.3.2`, whose TLS 1.3 has no ML-KEM hybrid groups (JEP 527 is in
+JDK 27 and 25.0.5; the 21 backport is 21.0.14), so the handshake negotiates
+X25519. Treat Kafka WAL TLS as classical-only until the broker image's JDK
+gains JEP 527.
+
+#### Reverting without a deploy
+
+ConfigMap `pulse-kafka-tls-override` (key `PULSE_KAFKA_TLS_CAP`, `serve` or
+`off`) caps the mode. The chart never renders it. The pods read it through
+`envFrom` when they start: in `use`, metasrv and the datanodes start on the
+plaintext `config.toml` the chart keeps beside `config-kafka-tls.toml`, and
+`wait-for-wal` uses 9092; with `off`, the brokers start without the SSL
+listener. The chart reads the cap with `lookup` and renders the capped mode, so
+every later deploy keeps the revert. The task sets the cap, restarts what it
+affects, and lowers the StatefulSet's annotation (`observability` write;
+canary and production need an elevation):
+
+```sh
+mise -C infra run k8s:pulse-kafka-tls-cap <env> serve  # WAL clients back to plaintext 9092; brokers keep 9094
+mise -C infra run k8s:pulse-kafka-tls-cap <env> off    # also restarts the brokers one at a time without 9094
+mise -C infra run k8s:pulse-kafka-tls-cap <env> clear  # deletes the cap once the values match it
+```
+
+`serve` restarts metasrv, then the datanodes through
+`pulse-datanode-rollout.sh` (regions move away first). `off` then deletes
+`pulse-kafka-2`, `-1`, `-0` in turn and waits until no partition is
+under-replicated before the next, because `min.insync.replicas=2` refuses
+writes while two brokers are behind. Before stepping forward again, lower
+`cluster.kafka.tls.mode` to the cap and `clear` it; the chart refuses `use`
+over a capped `off`.
+
+#### Risks
+
+- Each step restarts one tier. A broker restart moves its partition
+  leadership; Pulse writes retry against the new leader, and with replication
+  factor 3 and `min.insync.replicas=2` one broker down never refuses a write.
+  The StatefulSet's rolling update waits only for 9092 to accept connections,
+  not for the broker to rejoin every ISR, so watch under-replicated partitions
+  during the `serve` deploy.
+- In `use` the clients need Secret `pulse-tls-ca`; the pods wait for it
+  rather than starting without TLS.
+
 ## Errors
 
 Errors are Sentry events stored one row per event in `errors`. Pulse accepts

@@ -60,6 +60,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "volume-unmount" {
+		if err := volumeUnmount(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && (os.Args[1] == "mount-server" || os.Args[1] == "mount-worker") {
 		var err error
 		if os.Args[1] == "mount-worker" && (len(os.Args) == 2 || (len(os.Args) == 3 && os.Args[2] == "local")) {
@@ -115,6 +122,13 @@ func main() {
 		fmt.Println("Tuist Docker cache teardown: " + dockerTeardownLinux())
 		return
 	}
+	if opts.volumeTeardown {
+		// Never fails the teardown: without a report the host withholds the volumes.
+		if runtime.GOOS == "linux" {
+			fmt.Println("Tuist cache volume teardown: " + volumeTeardownLinux())
+		}
+		return
+	}
 	if opts.export {
 		// Never fails the teardown: without an export the host keeps its master.
 		if runtime.GOOS == "darwin" {
@@ -154,6 +168,7 @@ type options struct {
 	export         bool
 	docker         bool
 	dockerTeardown bool
+	volumeTeardown bool
 	key            string
 	targets        []string
 	size           int64
@@ -171,6 +186,7 @@ func parseArguments(args []string, output io.Writer) (options, error) {
 	export := flags.Bool("checkout-export", false, "Hand the host what the job's checkout added (after the job)")
 	docker := flags.Bool("docker", false, "Move dockerd onto the job's Docker cache volume (before the first step)")
 	dockerTeardown := flags.Bool("docker-teardown", false, "Clean and hand back the job's Docker cache volume (after the job)")
+	volumeTeardown := flags.Bool("volume-teardown", false, "Unmount and hand back the job's cache volumes (after the job)")
 	key := flags.String("key", "", "Stable cache name; change it to invalidate")
 	var targets paths
 	flags.Var(&targets, "path", "Directory to cache (repeatable, up to 16; relative to the working directory)")
@@ -199,6 +215,9 @@ func parseArguments(args []string, output io.Writer) (options, error) {
 	}
 	if *dockerTeardown {
 		return options{dockerTeardown: true}, nil
+	}
+	if *volumeTeardown {
+		return options{volumeTeardown: true}, nil
 	}
 	if *detach {
 		return options{detach: true}, nil
@@ -239,16 +258,16 @@ func attach(key string, targets []string, size int64) error {
 	if runtime.GOOS == "darwin" {
 		return attachMac(key, targets, root, size)
 	}
-	return attachUsing(key, targets, root, func() (string, string, bool, error) {
+	return attachUsing(key, targets, root, func() (volumeGrant, error) {
 		client, err := newCacheHTTPClient(30 * time.Second)
 		if err != nil {
-			return "", "", false, err
+			return volumeGrant{}, err
 		}
 		defer client.CloseIdleConnections()
 		return acquire(client, key, size)
 	}, bindDirectory)
 }
-func attachUsing(key string, targets []string, root string, getVolume func() (string, string, bool, error), mount func(string, string, string) error) error {
+func attachUsing(key string, targets []string, root string, getVolume func() (volumeGrant, error), mount func(string, string, string) error) error {
 	// Validate all paths before acquiring storage. Never replace existing content.
 	absolute := make([]string, len(targets))
 	for i, p := range targets {
@@ -278,7 +297,8 @@ func attachUsing(key string, targets []string, root string, getVolume func() (st
 			}
 		}
 	}
-	directory, lease, warm, err := getVolume()
+	granted, err := getVolume()
+	directory, lease, warm := granted.Directory, granted.ID, granted.Warm
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "::warning::Cache volume unavailable: %v\n", err)
 		return coldDirectories(absolute)
@@ -293,6 +313,15 @@ func attachUsing(key string, targets []string, root string, getVolume func() (st
 	proof, err := os.ReadFile(filepath.Join(base, ".tuist-volume"))
 	if err != nil || lease == "" || string(proof) != lease {
 		return coldDirectories(absolute)
+	}
+	// The host exposes a volume either mounted, or as an image the broker
+	// mounts in this VM and binds at base/volume.
+	socket := filepath.Join(filepath.Dir(root), ".tuist-cache-mount.sock")
+	sourcePrefix := directory
+	if guest, err := mountGuestVolume(socket, directory, base); err != nil {
+		return err
+	} else if guest {
+		base, sourcePrefix = filepath.Join(base, "volume"), filepath.Join(directory, "volume")
 	}
 	sourceNames, manifest := volumeLayout(base, targets)
 	for _, sourceName := range sourceNames {
@@ -313,11 +342,14 @@ func attachUsing(key string, targets []string, root string, getVolume func() (st
 		if err := os.MkdirAll(path, 0755); err != nil {
 			return err
 		}
-		if err := mount(filepath.Join(filepath.Dir(root), ".tuist-cache-mount.sock"), filepath.Join(directory, sourceName), path); err != nil {
+		if err := mount(socket, filepath.Join(sourcePrefix, sourceName), path); err != nil {
 			return err
 		}
 	}
 	fmt.Printf("Tuist cache volume attached (warm=%t)\n", warm)
+	if message := readOnlyMessage(granted.ReadOnlyReason); message != "" {
+		fmt.Println(message)
+	}
 	return writeOutput(warm)
 }
 
@@ -370,29 +402,65 @@ func emptyTarget(path string) error {
 	}
 	return nil
 }
-func acquire(client *http.Client, key string, size int64) (string, string, bool, error) {
+func acquire(client *http.Client, key string, size int64) (volumeGrant, error) {
 	endpoint := os.Getenv("TUIST_CACHE_VOLUME_URL")
 	if endpoint == "" {
-		return "", "", false, errors.New("cache volumes disabled")
+		return volumeGrant{}, errors.New("cache volumes disabled")
 	}
-	request := map[string]any{"pod_name": os.Getenv("TUIST_CACHE_VOLUME_POD"), "pod_uid": os.Getenv("TUIST_CACHE_VOLUME_UID"), "key": key, "architecture": runtime.GOARCH, "uid": os.Getuid()}
+	// The broker loop-mounts the volume in this VM: file metadata over
+	// virtio-fs made a warm Gradle cache's configuration several times slower.
+	request := map[string]any{"pod_name": os.Getenv("TUIST_CACHE_VOLUME_POD"), "pod_uid": os.Getenv("TUIST_CACHE_VOLUME_UID"), "key": key, "architecture": runtime.GOARCH, "uid": os.Getuid(), "mount": "guest"}
 	if size > 0 {
 		request["requested_volume_bytes"] = size
 	}
 	body, _ := json.Marshal(request)
 	req, err := http.NewRequest("POST", endpoint+"/acquire", bytes.NewReader(body))
 	if err != nil {
-		return "", "", false, cacheRequestError{err}
+		return volumeGrant{}, cacheRequestError{err}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	var result struct {
-		Directory string `json:"directory"`
-		ID        string `json:"id"`
-		Warm      bool   `json:"warm"`
-	}
+	var result volumeGrant
 	err = requestJSON(client, req, &result)
-	return result.Directory, result.ID, result.Warm, err
+	return result, err
 }
+
+// volumeGrant is the host's answer to an attach: the volume's directory, the
+// lease that proves it, whether it holds a saved copy, and, from servers that
+// say so, why this job reads it without saving.
+type volumeGrant struct {
+	Directory      string `json:"directory"`
+	ID             string `json:"id"`
+	Warm           bool   `json:"warm"`
+	ReadOnlyReason string `json:"read_only_reason"`
+}
+
+// readOnlyMessage explains a read-only attach in the job log, from the
+// server's reason code. Codes this client does not know are named as they
+// are when they are plain identifiers, and left out otherwise.
+func readOnlyMessage(reason string) string {
+	const prefix = "This job reads the cache volume but does not save it: "
+	explanations := map[string]string{
+		"trigger_job_build":    "the build was started by a trigger step. Only builds Buildkite creates from a webhook or a schedule save; schedule a build of the default branch, or run these steps in the webhook-built pipeline.",
+		"api_build":            "the build was created through the Buildkite API. Only builds Buildkite creates from a webhook or a schedule save.",
+		"ui_build":             "the build was started from the Buildkite dashboard. Only builds Buildkite creates from a webhook or a schedule save.",
+		"unknown_build_source": "Buildkite did not say how the build was created. Only builds Buildkite creates from a webhook or a schedule save.",
+		"tag":                  "builds of tags never save.",
+		"no_branch":            "the build names no branch.",
+		"fork_pull_request":    "the pull request comes from another repository.",
+		"runner_profile":       "the runner profile's cache settings do not let this branch save.",
+		"no_writer_branch":     "only branch builds and pull requests of the repository itself save.",
+	}
+	if explanation, ok := explanations[reason]; ok {
+		return prefix + explanation
+	}
+	if readOnlyReasonPattern.MatchString(reason) {
+		return prefix + reason + "."
+	}
+	return ""
+}
+
+var readOnlyReasonPattern = regexp.MustCompile(`^[a-z][a-z_]{0,63}$`)
+
 func requestJSON(client *http.Client, req *http.Request, result any) error {
 	response, err := client.Do(req)
 	if err != nil {

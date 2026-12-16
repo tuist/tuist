@@ -12,7 +12,7 @@ defmodule Tuist.Runners.ImageRolloutEvent do
 
   alias Tuist.Runners.ImageRollout
 
-  @actions ~w(created line_staged line_probed line_skipped wave_started wave_completed candidate_opened candidate_closed line_promoted paused resumed expedited aborted superseded completed)
+  @actions ~w(created line_staged line_probed line_skipped wave_started wave_completed candidate_opened candidate_closed line_promoted paused resumed expedited aborted superseded completed probe_waived watch_ended line_reverted line_regressed)
 
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "runner_image_rollout_events" do

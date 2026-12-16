@@ -1,5 +1,6 @@
 defmodule Tuist.TestImpactAnalysis.DecisionTest do
   use TuistTestSupport.Cases.DataCase, async: false
+  use Mimic
 
   alias Tuist.IngestRepo
   alias Tuist.Repo
@@ -160,6 +161,26 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
              "sum()" => {:selected, :no_evidence},
              "testCore()" => {:skipped, :unaffected}
            }
+  end
+
+  # Many CI jobs decide at once. A read ClickHouse kept running after the
+  # server stopped waiting would hold its CPU and slow every other query,
+  # such as shard planning's.
+  test "ClickHouse stops reading the baseline's blobs no later than the server stops waiting", %{project: project} do
+    test_pid = self()
+
+    stub(IngestRepo, :query!, fn sql, params, opts ->
+      if sql =~ "FROM coverage_run_files AS f", do: send(test_pid, {:blobs_read, opts})
+      call_original(IngestRepo, :query!, [sql, params, opts])
+    end)
+
+    {_run, result} = decide(project, "c2", [changed("Sources/Math.swift", "m2")])
+    assert by_name(result)["testAdd()"] == {:selected, :impacted}
+
+    assert_received {:blobs_read, opts}
+    max_execution_time = opts[:settings][:max_execution_time]
+    assert is_number(max_execution_time)
+    assert max_execution_time * 1_000 < Keyword.fetch!(opts, :timeout)
   end
 
   test "selects a changed test file's whole suite, and nothing for a file only an older client's target scope includes",

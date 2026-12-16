@@ -59,6 +59,18 @@ struct RunnerProfileCommandTests {
         #expect(command.platform == .macos)
         #expect(command.xcodeVersion == "26.5")
 
+        #expect(throws: (any Error).self) {
+            try RunnerProfileCreateCommand.parse([
+                "ci", "--platform", "macos", "--vcpus", "6", "--memory-gb", "14", "--xcode-version", "26.5", "--image", "img",
+            ])
+        }
+        let imaged = try RunnerProfileCreateCommand.parse([
+            "ci", "--platform", "linux", "--vcpus", "4", "--memory-gb", "16", "--image", "img",
+        ])
+        #expect(imaged.imageID == "img")
+        let reimaged = try RunnerProfileUpdateCommand.parse(["ci", "--image", "img"])
+        #expect(reimaged.changes == RunnerProfileChanges(accountImageID: "img"))
+
         #expect(throws: (any Error).self) { try RunnerProfileDeleteCommand.parse(["ci"]) }
         #expect(try RunnerProfileDeleteCommand.parse(["ci", "--yes"]).yes)
     }
@@ -121,6 +133,7 @@ struct RunnerProfileCommandTests {
             vcpus: .value(6),
             memoryGB: .value(14),
             xcodeVersion: .value("26.5"),
+            accountImageID: .value(nil),
             saveCacheFromAllBranches: .value(false),
             saveCacheFromDefaultBranch: .value(nil),
             saveCacheFromBranches: .value(["develop", "release/*"])
@@ -137,6 +150,7 @@ struct RunnerProfileCommandTests {
             vcpus: 6,
             memoryGB: 14,
             xcodeVersion: "26.5",
+            accountImageID: nil,
             saveCacheFromAllBranches: false,
             saveCacheFromDefaultBranch: nil,
             saveCacheFromBranches: ["develop", "release/*"],

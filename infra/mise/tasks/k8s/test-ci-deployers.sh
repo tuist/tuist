@@ -157,9 +157,11 @@ ci_identity() { client "$1" "github-actions:server-k8s-staging:$1.yml" github-ac
 declare -A scoped=(
   [pulse-deployment]=observability [pulse-metric-split]=observability [slack-deployment]=slack
   [noora-storybook-deployment]=noora [typesense-deployment]=typesense [mdm-deployment]=mdm
-  [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft)
+  [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft
+  [vm-registry-deployment]=vm-image-registry)
 for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment ci-deployers-apply; do ci_identity "$wf"; done
 ci_identity runner-image-base-announce
+ci_identity macos-xcode-image
 ci_identity runner-image-release
 ci_identity symptoms-deployment
 
@@ -185,6 +187,14 @@ check "base announcer: cannot create Pods" no "$(can "$wf" create pods -n tuist-
 check "base announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
 check "base announcer: cannot mint tokens" no "$(can "$wf" create serviceaccounts --subresource=token -n tuist-runners)"
 check "base announcer: cannot write RBAC" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n tuist-runners)"
+
+# A Layer 1 bundle build reads only the simulators CI uses on it.
+wf=macos-xcode-image
+check "image build: get the warm simulators" yes "$(can "$wf" get configmap/tuist-runner-warm-simulators -n tuist-runners)"
+check "image build: cannot change them" no "$(can "$wf" patch configmap/tuist-runner-warm-simulators -n tuist-runners)"
+check "image build: cannot read other ConfigMaps" no "$(can "$wf" get configmap/tuist-upcoming-runner-images -n tuist-runners)"
+check "image build: cannot list ConfigMaps" no "$(can "$wf" list configmaps -n tuist-runners)"
+check "image build: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
 
 # The release announces upcoming images and runs the staging gate, which
 # lists the announcement and golden-budget ConfigMaps in tuist-runners.
@@ -259,9 +269,10 @@ check "ci-deployers-apply: cluster-admin" yes "$(can ci-deployers-apply '*' '*')
 # --- Secrets: readable only where the namespace holds nothing else -------------------
 # observability also holds k8s-monitoring's Secrets (its Helm release state);
 # Pulse keeps its own release state in ConfigMaps and may only create Secrets.
+# The VM image registry does the same, so its deployer never reads the bucket key.
 for wf in "${!scoped[@]}"; do
   ns="${scoped[$wf]}"
-  if [[ "$ns" == observability ]]; then want=no; else want=yes; fi
+  if [[ "$ns" == observability || "$ns" == vm-image-registry ]]; then want=no; else want=yes; fi
   for verb in get list watch; do
     check "$wf: $verb Secrets in $ns" "$want" "$(can "$wf" "$verb" secrets -n "$ns")"
   done
@@ -299,6 +310,8 @@ es prefix.json slack slack-runtime "{$store,\"data\":[{\"secretKey\":\"a\",\"rem
 es pulse-own.json observability pulse-credentials "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"PULSE_TOKEN/password\"}}]}"
 es pulse-vault.json observability pulse-credentials "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
 es noora.json noora noora "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"SLACK_INVITATION_APP/x\"}}]}"
+es vmreg-own.json vm-image-registry vm-image-registry-s3 "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"VM_IMAGE_REGISTRY_S3\"}}]}"
+es vmreg-vault.json vm-image-registry vm-image-registry-s3 "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
 es server.json tuist-staging server "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
 check "slack-deployment: ExternalSecret of its own item" yes "$(admits slack-deployment "$work/own.json")"
 check "slack-deployment: ExternalSecret of the admin kubeconfig" no "$(admits slack-deployment "$work/kubeconfig.json")"
@@ -308,6 +321,8 @@ check "slack-deployment: ExternalSecret with a generator" no "$(admits slack-dep
 check "slack-deployment: ExternalSecret of an item sharing its prefix" no "$(admits slack-deployment "$work/prefix.json")"
 check "pulse-deployment: ExternalSecret of its own item" yes "$(admits pulse-deployment "$work/pulse-own.json")"
 check "pulse-deployment: ExternalSecret of the admin kubeconfig" no "$(admits pulse-deployment "$work/pulse-vault.json")"
+check "vm-registry-deployment: ExternalSecret of its own item" yes "$(admits vm-registry-deployment "$work/vmreg-own.json")"
+check "vm-registry-deployment: ExternalSecret of the admin kubeconfig" no "$(admits vm-registry-deployment "$work/vmreg-vault.json")"
 check "noora-storybook-deployment: any ExternalSecret" no "$(admits noora-storybook-deployment "$work/noora.json")"
 check "server-deployment: ExternalSecret is not limited" yes "$(admits server-deployment "$work/server.json")"
 

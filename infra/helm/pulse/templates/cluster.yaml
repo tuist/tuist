@@ -1,5 +1,6 @@
 {{- include "pulse.validate" . }}
 {{- if eq .Values.topology "cluster" }}
+{{- $kafkaTls := include "pulse.kafkaTlsMode" . }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -7,6 +8,10 @@ metadata:
 data:
   config.toml: |
     {{- include "pulse.metasrvConfig" . | nindent 4 }}
+  {{- if eq $kafkaTls "use" }}
+  config-kafka-tls.toml: |
+    {{- include "pulse.kafkaTlsClientConfig" (include "pulse.metasrvConfig" .) | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -15,6 +20,10 @@ metadata:
 data:
   config.toml: |
     {{- include "pulse.datanodeConfig" . | nindent 4 }}
+  {{- if eq $kafkaTls "use" }}
+  config-kafka-tls.toml: |
+    {{- include "pulse.kafkaTlsClientConfig" (include "pulse.datanodeConfig" .) | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -42,6 +51,10 @@ data:
     {{- include "pulse.kafkaServerProperties" . | nindent 4 }}
   log4j2.yaml: |
     {{- include "pulse.kafkaLog4j" . | nindent 4 }}
+  {{- if ne $kafkaTls "off" }}
+  ssl.properties: |
+    {{- include "pulse.kafkaSslProperties" . | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -144,6 +157,9 @@ spec:
     {{- else if eq $component "kafka" }}
     - {name: broker, port: 9092}
     - {name: controller, port: 9093}
+    {{- if ne $kafkaTls "off" }}
+    - {name: broker-tls, port: 9094}
+    {{- end }}
     {{- else }}
     - {name: grpc, port: 3001}
     {{- end }}
@@ -235,10 +251,22 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: pulse-kafka
+  {{- if ne $kafkaTls "off" }}
+  annotations:
+    # Read back by pulse.validate, which refuses a move of more than one step;
+    # mise run k8s:pulse-kafka-tls-cap lowers it with the cap.
+    tuist.dev/kafka-tls-mode: {{ $kafkaTls | quote }}
+  {{- end }}
 spec:
   serviceName: pulse-kafka
   replicas: 3
   podManagementPolicy: Parallel
+  # The readiness probe passes once 9092 accepts connections, before the
+  # broker is back in the ISR. Without a wait, a roll restarted the next
+  # broker while the previous one was still catching up, the WAL partitions
+  # fell below min.insync.replicas=2, and Pulse rejected writes for about
+  # 30 s (production, 2026-12-16). Catching up after a restart takes seconds.
+  minReadySeconds: 90
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Retain
     whenScaled: Retain
@@ -252,7 +280,15 @@ spec:
         app.kubernetes.io/instance: pulse
         app.kubernetes.io/component: kafka
       annotations:
+        {{- if eq $kafkaTls "off" }}
         checksum/config: {{ printf "%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) | sha256sum | trunc 16 }}
+        {{- else }}
+        checksum/config: {{ printf "%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) | sha256sum | trunc 16 }}
+        # Kafka loads its certificate only at start. A renewal bumps the
+        # Certificate's revision, so the next deploy rolls the brokers onto it.
+        {{- $cert := lookup "cert-manager.io/v1" "Certificate" .Release.Namespace "pulse-kafka-tls" }}
+        checksum/kafka-cert: {{ (dig "status" "revision" 1 ($cert | default dict)) | toString | quote }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -265,6 +301,7 @@ spec:
           image: {{ .Values.cluster.kafka.image | quote }}
           command: [sh, -ec]
           args:
+            {{- if eq $kafkaTls "off" }}
             - |
               config=/tmp/server.properties
               cp /etc/kafka-config/server.properties "$config"
@@ -272,6 +309,26 @@ spec:
                 "$POD_INDEX" "$POD_NAME" >> "$config"
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
               exec /opt/kafka/bin/kafka-server-start.sh "$config"
+            {{- else }}
+            # PULSE_KAFKA_TLS_CAP=off, from pulse-kafka-tls-override, starts
+            # the broker without its SSL listener.
+            - |
+              config=/tmp/server.properties
+              host="$POD_NAME.pulse-kafka.observability.svc.cluster.local"
+              cp /etc/kafka-config/server.properties "$config"
+              advertised="PLAINTEXT://$host:9092"
+              if [ "${PULSE_KAFKA_TLS_CAP:-}" != off ]; then
+                mkdir -p /tmp/kafka-tls
+                (umask 077; cat /etc/kafka-tls/tls.key /etc/kafka-tls/tls.crt > /tmp/kafka-tls/keystore.pem)
+                cat /etc/kafka-config/ssl.properties >> "$config"
+                advertised="$advertised,SSL://$host:9094"
+              fi
+              printf 'node.id=%s\nadvertised.listeners=%s\n' "$POD_INDEX" "$advertised" >> "$config"
+              /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
+              exec /opt/kafka/bin/kafka-server-start.sh "$config"
+          envFrom:
+            - configMapRef: {name: pulse-kafka-tls-override, optional: true}
+            {{- end }}
           env:
             - name: POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
@@ -286,6 +343,9 @@ spec:
           ports:
             - {name: broker, containerPort: 9092}
             - {name: controller, containerPort: 9093}
+            {{- if ne $kafkaTls "off" }}
+            - {name: broker-tls, containerPort: 9094}
+            {{- end }}
           securityContext:
             {{- include "pulse.containerSecurityContext" . | nindent 12 }}
           resources:
@@ -297,9 +357,22 @@ spec:
             - {name: data, mountPath: /var/lib/kafka/data}
             - {name: config, mountPath: /etc/kafka-config, readOnly: true}
             - {name: scratch, mountPath: /tmp}
+            {{- if ne $kafkaTls "off" }}
+            - {name: tls, mountPath: /etc/kafka-tls, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: pulse-kafka-config}
+        {{- if ne $kafkaTls "off" }}
+        - name: tls
+          secret:
+            secretName: pulse-kafka-cert
+            # The broker's own certificate and PKCS#8 key; not ca.crt.
+            items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
+            defaultMode: 0440
+            # The broker waits for cert-manager to issue it rather than failing.
+            optional: false
+        {{- end }}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
   volumeClaimTemplates:
@@ -330,7 +403,7 @@ spec:
         app.kubernetes.io/instance: pulse
         app.kubernetes.io/component: metasrv
       annotations:
-        checksum/config: {{ include "pulse.metasrvConfig" . | sha256sum | trunc 16 }}
+        checksum/config: {{ if ne $kafkaTls "use" }}{{ include "pulse.metasrvConfig" . | sha256sum | trunc 16 }}{{ else }}{{ include "pulse.kafkaTlsClientConfig" (include "pulse.metasrvConfig" .) | sha256sum | trunc 16 }}{{ end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -348,6 +421,7 @@ spec:
           image: {{ .Values.cluster.kafka.image | quote }}
           command: [sh, -ec]
           args:
+            {{- if ne $kafkaTls "use" }}
             - |
               servers={{ include "pulse.peers" (list "pulse-kafka" 9092) | replace "\"" "" | trimPrefix "[" | trimSuffix "]" | replace ", " "," }}
               until /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$servers" --list 2>/dev/null | grep -q '^{{ include "pulse.walTopicPrefix" . }}_' ||
@@ -355,6 +429,26 @@ spec:
                 echo 'Waiting for the WAL topics or all three Kafka brokers'
                 sleep 5
               done
+            {{- else }}
+            # SSL on 9094, verifying the brokers against the Pulse CA, unless
+            # PULSE_KAFKA_TLS_CAP (pulse-kafka-tls-override) is set.
+            - |
+              client=/tmp/kafka-client.properties
+              if [ -z "${PULSE_KAFKA_TLS_CAP:-}" ]; then
+                servers={{ include "pulse.peers" (list "pulse-kafka" 9094) | replace "\"" "" | trimPrefix "[" | trimSuffix "]" | replace ", " "," }}
+                printf 'security.protocol=SSL\nssl.truststore.type=PEM\nssl.truststore.location=%s\n' {{ include "pulse.kafkaCaPath" nil }} > "$client"
+              else
+                servers={{ include "pulse.peers" (list "pulse-kafka" 9092) | replace "\"" "" | trimPrefix "[" | trimSuffix "]" | replace ", " "," }}
+                printf 'security.protocol=PLAINTEXT\n' > "$client"
+              fi
+              until /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$servers" --command-config "$client" --list 2>/dev/null | grep -q '^{{ include "pulse.walTopicPrefix" . }}_' ||
+                [ "$(/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server "$servers" --command-config "$client" 2>/dev/null | grep -c ' (id: ')" -ge 3 ]; do
+                echo 'Waiting for the WAL topics or all three Kafka brokers'
+                sleep 5
+              done
+          envFrom:
+            - configMapRef: {name: pulse-kafka-tls-override, optional: true}
+            {{- end }}
           env:
             - {name: KAFKA_HEAP_OPTS, value: -Xmx128m}
             - {name: LOG_DIR, value: /tmp/logs}
@@ -365,10 +459,26 @@ spec:
             limits: {memory: 256Mi}
           volumeMounts:
             - {name: scratch, mountPath: /tmp}
+            {{- if eq $kafkaTls "use" }}
+            - {name: kafka-ca, mountPath: /etc/pulse/kafka-ca, readOnly: true}
+            {{- end }}
       containers:
         - name: metasrv
           image: {{ .Values.image | quote }}
+          {{- if ne $kafkaTls "use" }}
           args: [metasrv, start, --config-file, /etc/pulse/config/config.toml, --grpc-server-addr, "$(POD_IP):3002"]
+          {{- else }}
+          # The WAL over SSL (config-kafka-tls.toml), or over plaintext
+          # (config.toml) while pulse-kafka-tls-override sets PULSE_KAFKA_TLS_CAP.
+          command: [sh, -ec]
+          args:
+            - |
+              config=/etc/pulse/config/config-kafka-tls.toml
+              [ -z "${PULSE_KAFKA_TLS_CAP:-}" ] || config=/etc/pulse/config/config.toml
+              exec pulse metasrv start --config-file "$config" --grpc-server-addr "$POD_IP:3002"
+          envFrom:
+            - configMapRef: {name: pulse-kafka-tls-override, optional: true}
+          {{- end }}
           env:
             - name: POD_IP
               valueFrom: {fieldRef: {fieldPath: status.podIP}}
@@ -385,9 +495,15 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/pulse/config, readOnly: true}
             - {name: scratch, mountPath: /tmp}
+            {{- if eq $kafkaTls "use" }}
+            - {name: kafka-ca, mountPath: /etc/pulse/kafka-ca, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: pulse-metasrv-config}
+        {{- if eq $kafkaTls "use" }}
+        {{- include "pulse.kafkaCaVolume" . | nindent 8 }}
+        {{- end }}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
 ---
@@ -422,7 +538,7 @@ spec:
         app.kubernetes.io/instance: pulse
         app.kubernetes.io/component: datanode
       annotations:
-        checksum/config: {{ include "pulse.datanodeConfig" . | sha256sum | trunc 16 }}
+        checksum/config: {{ if ne $kafkaTls "use" }}{{ include "pulse.datanodeConfig" . | sha256sum | trunc 16 }}{{ else }}{{ include "pulse.kafkaTlsClientConfig" (include "pulse.datanodeConfig" .) | sha256sum | trunc 16 }}{{ end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -433,15 +549,28 @@ spec:
       containers:
         - name: datanode
           image: {{ .Values.image | quote }}
+          # Query spill files are deleted only when a query finishes, so a
+          # killed datanode leaves them on the data volume, outside the next
+          # process's spill quota. This volume is this datanode's alone.
+          command: [sh, -ec]
           args:
-            - datanode
-            - start
-            - --config-file
-            - /etc/pulse/config/config.toml
-            - --node-id
-            - $(POD_INDEX)
-            - --grpc-server-addr
-            - $(POD_NAME).pulse-datanode.observability.svc.cluster.local:3001
+            {{- if ne $kafkaTls "use" }}
+            - |
+              rm -rf /data/pulse/spill
+              exec pulse datanode start --config-file /etc/pulse/config/config.toml \
+                --node-id "$POD_INDEX" \
+                --grpc-server-addr "$POD_NAME.pulse-datanode.observability.svc.cluster.local:3001"
+            {{- else }}
+            # The WAL over SSL (config-kafka-tls.toml), or over plaintext
+            # (config.toml) while pulse-kafka-tls-override sets PULSE_KAFKA_TLS_CAP.
+            - |
+              rm -rf /data/pulse/spill
+              config=/etc/pulse/config/config-kafka-tls.toml
+              [ -z "${PULSE_KAFKA_TLS_CAP:-}" ] || config=/etc/pulse/config/config.toml
+              exec pulse datanode start --config-file "$config" \
+                --node-id "$POD_INDEX" \
+                --grpc-server-addr "$POD_NAME.pulse-datanode.observability.svc.cluster.local:3001"
+            {{- end }}
           env:
             - name: POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
@@ -450,6 +579,9 @@ spec:
           envFrom:
             - secretRef:
                 name: pulse-credentials
+            {{- if eq $kafkaTls "use" }}
+            - configMapRef: {name: pulse-kafka-tls-override, optional: true}
+            {{- end }}
           ports:
             - {name: grpc, containerPort: 3001}
             - {name: http, containerPort: 4000}
@@ -468,9 +600,15 @@ spec:
             - {name: data, mountPath: /data/pulse}
             - {name: config, mountPath: /etc/pulse/config, readOnly: true}
             - {name: scratch, mountPath: /tmp}
+            {{- if eq $kafkaTls "use" }}
+            - {name: kafka-ca, mountPath: /etc/pulse/kafka-ca, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: pulse-datanode-config}
+        {{- if eq $kafkaTls "use" }}
+        {{- include "pulse.kafkaCaVolume" . | nindent 8 }}
+        {{- end }}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
   volumeClaimTemplates:

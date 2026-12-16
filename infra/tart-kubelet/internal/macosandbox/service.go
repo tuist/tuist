@@ -89,7 +89,9 @@ type Service struct {
 // waiting for an image. Until then the old connection keeps the old control's
 // UID, which the new grant does not match, and serves existing sandboxes only.
 type serverConn struct {
-	stop     context.CancelFunc
+	stop context.CancelFunc
+	// idle returns once the connection handles no command.
+	idle     func(context.Context) error
 	control  string
 	retiring time.Time
 }
@@ -127,16 +129,41 @@ func (s *Service) expireConnection(now time.Time, haveControl bool) {
 }
 
 func (s *Service) closeConnection(reason string) {
-	if s.conn.stop == nil {
+	closeServerConn(s.conn, reason)
+	s.conn = serverConn{}
+}
+
+func closeServerConn(conn serverConn, reason string) {
+	if conn.stop == nil {
 		return
 	}
-	s.conn.stop()
+	conn.stop()
 	retiring := time.Duration(0)
-	if !s.conn.retiring.IsZero() {
-		retiring = time.Since(s.conn.retiring)
+	if !conn.retiring.IsZero() {
+		retiring = time.Since(conn.retiring)
 	}
-	slog.Info("closed the macOS sandbox server connection", "control", s.conn.control, "reason", reason, "retiring_for", retiring)
-	s.conn = serverConn{}
+	slog.Info("closed the macOS sandbox server connection", "control", conn.control, "reason", reason, "retiring_for", retiring)
+}
+
+// handoverDrain bounds how long a replaced connection keeps running the
+// commands it took: the server's longest exec (10 minutes) and its slack.
+const handoverDrain = 11 * time.Minute
+
+// handOver closes a replaced connection once it handles no command. Closing
+// it at once failed its commands with node_disconnected, such as a guest exec
+// or a command log read during a control Pod roll (2026-12-10).
+func handOver(conn serverConn, reason string) {
+	if conn.stop == nil {
+		return
+	}
+	if conn.idle != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), handoverDrain)
+		if err := conn.idle(ctx); err != nil {
+			slog.Warn("closing a replaced macOS sandbox server connection with commands running", "control", conn.control, "error", err)
+		}
+		cancel()
+	}
+	closeServerConn(conn, reason)
 }
 
 func (s *Service) NeedLeaderElection() bool { return false }
@@ -542,7 +569,9 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 			switch {
 			case tartRuntime == nil:
 				prepared[t.Template] = t.Image
-			case t.Image == configured[0].Image && served != "":
+			// The default keeps serving its previous image; a template sharing
+			// the new default image is ready only once the host holds it.
+			case served != "" && (t.Template == configured[0].Template || served == t.Image):
 				prepared[t.Template] = served
 			}
 			if tartRuntime != nil {
@@ -591,7 +620,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		client := server.New(server.Config{URL: cfg.URL, NodeName: s.Node, Token: func(ctx context.Context) (string, error) { return minter.Mint(ctx, control) }, ReportInterval: 5 * time.Second,
 			Hello: func() protocol.Hello {
 				snapshots := m.DiskSnapshots()
-				return protocol.Hello{Platform: "darwin", Archives: true, Generation: m.NodeUID, ControlUID: string(control.UID), Admission: s.grant(), Capacity: capacity, Disk: disk(snapshots), Templates: templates(), Sandboxes: m.Snapshot(), DiskSnapshots: snapshots}
+				return protocol.Hello{Platform: "darwin", Archives: true, ExecHolds: true, Generation: m.NodeUID, ControlUID: string(control.UID), Admission: s.grant(), Capacity: capacity, Disk: disk(snapshots), Templates: templates(), Sandboxes: m.Snapshot(), DiskSnapshots: snapshots}
 			},
 			Report: func() protocol.Report {
 				snapshots := m.DiskSnapshots()
@@ -601,13 +630,16 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		m.Gate.Lock()
 		m.Emit = client.Emit
 		m.Gate.Unlock()
-		s.closeConnection("control Pod " + string(control.UID) + " connects")
+		replaced := s.conn
 		connDone := make(chan struct{})
-		s.conn = serverConn{stop: func() { stopConn(); <-connDone }, control: string(control.UID)}
+		s.conn = serverConn{stop: func() { stopConn(); <-connDone }, idle: client.WaitIdle, control: string(control.UID)}
 		go func() {
 			defer close(connDone)
 			client.Run(connCtx)
 		}()
+		// The server sends new commands to the new connection once it says
+		// hello; the old one answers those it runs, then closes.
+		go handOver(replaced, "control Pod "+string(control.UID)+" connects")
 		if len(pending) > 0 {
 			work.Add(1)
 			go func() {
@@ -750,6 +782,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		NodeUID    string                  `json:"node_uid"`
 		WorkID     string                  `json:"work_id"`
 		HoldMs     int64                   `json:"hold_ms"`
+		IssuedAtMs int64                   `json:"issued_at_ms"`
 		Checkout   *protocol.CheckoutGrant `json:"checkout"`
 		SnapshotID string                  `json:"snapshot_id"`
 		PartSize   int64                   `json:"part_size"`
@@ -815,7 +848,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 			data, err = m.Archive(ctx, a)
 		}
 	case protocol.OpExec:
-		data, err = m.Exec(ctx, protocol.ExecArgs{SandboxID: args.SandboxID, Cmd: args.Cmd, Env: args.Env, Cwd: args.Cwd, TimeoutMs: args.TimeoutMs}, out)
+		data, err = m.Exec(ctx, protocol.ExecArgs{SandboxID: args.SandboxID, Cmd: args.Cmd, Env: args.Env, Cwd: args.Cwd, TimeoutMs: args.TimeoutMs, WorkID: args.WorkID, IssuedAtMs: args.IssuedAtMs}, out)
 	case protocol.OpStartWorker:
 		var status WorkerStatus
 		status, err = m.StartWorker(ctx, args.SandboxID, args.Env, args.Checkout)
@@ -823,7 +856,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 	case protocol.OpStopWorker:
 		_, err = m.Worker(ctx, args.SandboxID, "stop", nil)
 	case protocol.OpHoldResidency:
-		err = m.Hold(ctx, args.SandboxID, args.WorkID, time.Duration(args.HoldMs)*time.Millisecond)
+		err = m.HoldIssued(ctx, args.SandboxID, args.WorkID, time.Duration(args.HoldMs)*time.Millisecond, args.IssuedAtMs)
 	case protocol.OpReleaseResidency:
 		err = m.Release(args.SandboxID, args.WorkID)
 	case protocol.OpOpenPort:

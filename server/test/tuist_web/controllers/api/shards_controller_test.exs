@@ -137,6 +137,11 @@ defmodule TuistWeb.API.ShardsControllerTest do
 
       assert {:ok, %{test_impact_run_id: test_impact_run_id}} = Shards.get_shard_plan(response["id"])
       assert test_impact_run_id == run.id
+
+      # A suite shard names the run too: a Gradle shard has no test products
+      # to restore it from, so its report reads it from here.
+      shard = get_lagging_shard(conn, user, project, response["id"], 0, :reference, & &1, "github-123-impact")
+      assert shard["test_impact_run_id"] == run.id
     end
 
     test "answers a retryable 503 for an impact run it can't read, storing no plan", %{
@@ -159,7 +164,11 @@ defmodule TuistWeb.API.ShardsControllerTest do
       assert Repo.aggregate(from(r in RecentShardPlan, where: r.project_id == ^project.id), :count) == 0
     end
 
-    test "plans as without an impact run when the run fell back", %{conn: conn, user: user, project: project} do
+    test "plans as without a selection when the run fell back, keeping the run", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
       run = TestSelectionFixtures.run_fixture(project_id: project.id, outcome: "fallback", baseline_sha: nil)
 
       response =
@@ -168,11 +177,18 @@ defmodule TuistWeb.API.ShardsControllerTest do
         |> put_req_header("content-type", "application/json")
         |> post(
           ~p"/api/projects/#{project.account.name}/#{project.name}/tests/shards",
-          %{reference: "github-123-impact", modules: ["AppTests"], test_impact_run_id: run.id}
+          %{reference: "github-123-impact", modules: ["AppTests"], granularity: "suite", test_impact_run_id: run.id}
         )
         |> json_response(:ok)
 
-      assert {:ok, %{granularity: "module", test_impact_run_id: nil}} = Shards.get_shard_plan(response["id"])
+      assert {:ok, %{granularity: "suite", test_impact_run_id: test_impact_run_id}} =
+               Shards.get_shard_plan(response["id"])
+
+      assert test_impact_run_id == run.id
+
+      shard = get_lagging_shard(conn, user, project, response["id"], 0, :reference, & &1, "github-123-impact")
+      assert shard["test_impact_run_id"] == run.id
+      refute Map.has_key?(shard, "skipped_tests")
     end
 
     test "creates suite-granularity shard plan when the client does not enumerate suites", %{
@@ -1112,7 +1128,16 @@ defmodule TuistWeb.API.ShardsControllerTest do
     )
   end
 
-  defp get_lagging_shard(conn, user, project, plan_id, index, identifier, put_headers \\ & &1) do
+  defp get_lagging_shard(
+         conn,
+         user,
+         project,
+         plan_id,
+         index,
+         identifier,
+         put_headers \\ & &1,
+         reference \\ "github-456-1"
+       ) do
     stub(Tuist.Storage, :object_exists?, fn _key, _actor -> true end)
     stub(Tuist.Storage, :generate_download_url, fn key, _actor -> "https://storage/#{key}" end)
 
@@ -1121,7 +1146,7 @@ defmodule TuistWeb.API.ShardsControllerTest do
     conn
     |> Authentication.put_current_user(user)
     |> put_headers.()
-    |> get("/api/projects/#{project.account.name}/#{project.name}/tests/shards/github-456-1/#{index}#{query}")
+    |> get("/api/projects/#{project.account.name}/#{project.name}/tests/shards/#{reference}/#{index}#{query}")
     |> json_response(:ok)
   end
 end

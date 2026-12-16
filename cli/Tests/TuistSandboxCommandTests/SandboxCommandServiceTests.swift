@@ -23,6 +23,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     private let sandboxesService = MockSandboxesServicing()
     private let prebuildsService = MockPrebuildsServicing()
     private let simulatorsService = MockSimulatorsServicing()
+    private let snapshotsService = MockSandboxSnapshotsServicing()
 
     private func subject(
         fullHandle: String? = "resolved-account/project",
@@ -39,7 +40,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
                 serverEnvironmentService: serverEnvironmentService,
                 sandboxesService: sandboxesService,
                 simulatorsService: simulatorsService,
-                prebuildsService: prebuildsService
+                prebuildsService: prebuildsService,
+                snapshotsService: snapshotsService
             )
         }
         return SandboxCommandService(
@@ -73,12 +75,16 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     @Test(.withMockedEnvironment(), .withMockedNoora, arguments: [false, true])
     func exposesAMembersOnlyURLWithoutStartingAForward(json: Bool) async throws {
         let exposure = ServerSandboxPort(
-            id: Self.id, port: 3200, url: "https://preview.example.net/", visibility: "members"
+            access_token: "token", access_url: "https://preview.example.net/?tuist_port_token=token",
+            id: Self.id, port: 3200, url: "https://preview.example.net/", visibility: .members
         )
         given(sandboxesService).exposeSandboxPort(
             accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL),
             sandboxID: .value(Self.id), port: .value(3200)
         ).willReturn(exposure)
+        given(sandboxesService).getSandbox(
+            accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL), sandboxID: .value(Self.id)
+        ).willReturn(try Self.decode(Self.sandbox(status: "active")))
 
         try await subject().expose(options: Self.values(json: json), sandboxID: Self.id, port: 3200)
 
@@ -90,11 +96,28 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         }
     }
 
+    @Test(arguments: [
+        // Ten minutes before a two-hour lifetime ends.
+        (7200.0, 6600.0),
+        // Halfway through a five-minute one, so keep-alive extends every two and a half minutes, not continuously.
+        (300.0, 150.0),
+        // An ended lifetime is acted on at once.
+        (-30.0, 0.0),
+    ])
+    func actsOnALifetimeShortlyBeforeItEnds(remaining: Double, expected: Double) {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let wait = SandboxLifetime.secondsBeforeActing(expiresAt: now.addingTimeInterval(remaining), now: now)
+        #expect(wait == expected)
+    }
+
     @Test(.withMockedEnvironment(), .withMockedNoora)
     func listsAndRevokesExposedPorts() async throws {
         given(sandboxesService).listSandboxPorts(
             accountHandle: .value("other-account"), serverURL: .value(Self.serverURL), sandboxID: .value(Self.id)
-        ).willReturn(.init(ports: [.init(id: Self.id, port: 4000, url: "https://preview.example.net/", visibility: "members")]))
+        ).willReturn(.init(ports: [.init(
+            access_token: "token", access_url: "https://preview.example.net/?tuist_port_token=token",
+            id: Self.id, port: 4000, url: "https://preview.example.net/", visibility: .members
+        )]))
         given(sandboxesService).unexposeSandboxPort(
             accountHandle: .value("other-account"), serverURL: .value(Self.serverURL),
             sandboxID: .value(Self.id), port: .value(4000)
@@ -127,6 +150,34 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(try Data(contentsOf: URL(fileURLWithPath: out)) == Data([0xFF, 0xD8, 0xFF, 0x00]))
         #expect(ui().contains("393"))
         #expect(ui().contains("852"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func aPreviewLinkInstallsThatPreviewFromTheLinksServerAndAccount() async throws {
+        given(simulatorsService).installSimulatorApp(
+            accountHandle: .value("linked-account"),
+            serverURL: .value(URL(string: "https://canary.tuist.dev:8443")!),
+            simulatorID: .value(Self.id),
+            previewID: .value("01a241d9-94c8-718b-acc1-55f7b9d7700b"),
+            uploadID: .value(nil),
+            launch: .value(false)
+        ).willReturn(try Self.decode(#"{"app_id":"dev.tuist.app","device":"UDID","launched":false}"#))
+
+        try await subject(fullHandle: nil).installSimulatorApp(
+            options: Self.values(),
+            simulatorID: Self.id,
+            previewID: "https://canary.tuist.dev:8443/linked-account/app/previews/01a241d9-94c8-718b-acc1-55f7b9d7700b",
+            localPath: nil,
+            launch: false
+        )
+        #expect(ui().contains("Installed dev.tuist.app."))
+
+        let notAPreview = "https://tuist.dev/linked-account/app/bundles/01a241d9-94c8-718b-acc1-55f7b9d7700b"
+        await #expect(throws: SandboxCommandError.invalidPreviewURL(notAPreview)) {
+            try await subject().installSimulatorApp(
+                options: Self.values(), simulatorID: Self.id, previewID: notAPreview, localPath: nil, launch: false
+            )
+        }
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -176,6 +227,39 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(ui().contains("Launched dev.tuist.app."))
     }
 
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func anAndroidAPKIsUploadedAsItIs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let apk = directory.appendingPathComponent("app-debug.apk")
+        try Data("PK apk".utf8).write(to: apk)
+        given(simulatorsService).uploadSimulatorApp(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            simulatorID: .value(Self.id),
+            file: .value(apk)
+        ).willReturn("upload-1")
+        given(simulatorsService).installSimulatorApp(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            simulatorID: .value(Self.id),
+            previewID: .value(nil),
+            uploadID: .value("upload-1"),
+            launch: .value(false)
+        ).willReturn(try Self.decode(#"{"app_id":"dev.tuist.android","device":"emulator-5554","launched":false}"#))
+
+        try await subject().installSimulatorApp(
+            options: Self.values(),
+            simulatorID: Self.id,
+            previewID: nil,
+            localPath: apk.path,
+            launch: false
+        )
+
+        #expect(ui().contains("Installed dev.tuist.android."))
+    }
+
     @Test
     func simulatorTapTakesExactlyOneTarget() throws {
         #expect(throws: (any Error).self) { try SimulatorTapCommand.parse([Self.id, "--x", "10"]) }
@@ -194,6 +278,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             accountHandle: .value("resolved-account"),
             serverURL: .value(Self.serverURL),
             search: .value("orb"),
+            name: .value("thread-42"),
+            labels: .value(["team": "ios"]),
             status: .value("active"),
             vcpus: .value(4),
             sortBy: .value("last_active"),
@@ -205,6 +291,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         try await subject().list(
             options: Self.values(),
             search: "orb",
+            name: "thread-42",
+            labels: ["team": "ios"],
             status: "active",
             vcpus: 4,
             sortBy: "last_active",
@@ -215,7 +303,41 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
         // The table truncates cells to the terminal width, so check the rendered row instead of the table text.
         #expect(ui().contains("Never"))
-        #expect(Array(SandboxOutput.row(page.sandboxes[0]).prefix(5)) == [Self.id, "Active", "Linux", "4", "8 GB"])
+        #expect(Array(SandboxOutput.row(page.sandboxes[0]).prefix(6)) == [Self.id, "-", "Active", "Linux", "4", "8 GB"])
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func usageShowsTheValueCreditsAndBilledAmountOfThePlatformsThatRan() async throws {
+        given(sandboxesService).getSandboxUsage(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL)
+        ).willReturn(try Self.decode("""
+        {"period":{"start":"2026-10-01","end":"2026-11-01"},"currency":"USD","value_cents":900,"billed_cents":100,
+         "macos":{"minutes":180,"previous_period_minutes":0,"projected_minutes":293,"cents_per_minute":5,"value_cents":900,
+                  "early_access_credit_cents":600,"trial_credit_cents":0,"free_minutes_credit_cents":200,"billed_cents":100},
+         "linux":{"vcpu_hours":0,"memory_gib_hours":0,"previous_period_vcpu_hours":0,"projected_vcpu_hours":null,
+                  "cents_per_vcpu_hour":4.8,"cents_per_gib_hour":0.6,"value_cents":0,"early_access_credit_cents":0,
+                  "trial_credit_cents":0,"free_minutes_credit_cents":0,"billed_cents":0},
+         "days":[{"date":"2026-10-05","value_cents":600},{"date":"2026-10-12","value_cents":300}]}
+        """))
+
+        try await subject().usage(options: Self.values())
+
+        let lines = ui().components(separatedBy: "\n")
+        let line = { (prefix: String) in lines.first { $0.hasPrefix(prefix) } }
+        #expect(ui().contains("· resolved-account"))
+        #expect(ui().contains("Oct 1 – Oct 31, 2026"))
+        #expect(line("  macOS  180 min × $0.05/min")?.hasSuffix(" $9.00") == true)
+        #expect(line("  Usage value")?.hasSuffix(" $9.00") == true)
+        #expect(line("  Early access")?.hasSuffix(" −$6.00") == true)
+        #expect(line("  Free runner minutes")?.hasSuffix(" −$2.00") == true)
+        #expect(ui().contains("Billed this period"))
+        #expect(ui().contains("On track for about 293 minutes this period. Nothing ran last period."))
+        // Amounts share one right edge, and platforms and credits that are zero get no row.
+        #expect(Set(["  macOS", "  Usage value", "  Early access", "  Free runner minutes"].compactMap { line($0)?.count })
+            .count == 1)
+        #expect(line("  Linux") == nil)
+        #expect(line("  Covered by your trial") == nil)
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -318,7 +440,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         let created = Self.sandbox(status: "starting")
             .replacingOccurrences(
                 of: "\"vcpus\":4",
-                with: "\"vcpus\":16,\"guaranteed_vcpus\":2,\"lifetime_seconds\":1800,\"expires_at\":\"2026-11-01T10:30:00Z\""
+                with: "\"vcpus\":16,\"guaranteed_vcpus\":2,\"lifetime_seconds\":1800,\"expires_at\":\"2026-11-01T10:30:00Z\","
+                    + "\"name\":\"thread-42\",\"labels\":{\"thread\":\"42\",\"team\":\"ios\"}"
             )
         given(sandboxesService).createSandbox(
             accountHandle: .value("resolved-account"),
@@ -332,10 +455,16 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(2),
             lifetimeSeconds: .value(1800),
-            repository: .value(nil)
+            repository: .value(nil),
+            name: .value("thread-42"),
+            labels: .value(["team": "ios", "thread": "42"]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
-        let command = try SandboxCreateCommand.parse(["--guaranteed-vcpus", "2", "--lifetime-minutes", "30"])
+        let command = try SandboxCreateCommand.parse([
+            "--guaranteed-vcpus", "2", "--lifetime-minutes", "30",
+            "--name", "thread-42", "--label", "team=ios", "--label", "thread=42",
+        ])
         try await subject().create(
             options: Self.values(),
             platform: command.resolvedPlatform.server,
@@ -346,10 +475,14 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             memoryGB: command.memoryGB,
             workspaceGB: command.workspaceGb,
             guaranteedVCPUs: command.guaranteedVCPUs,
-            lifetimeMinutes: command.lifetimeMinutes
+            lifetimeMinutes: command.lifetimeMinutes,
+            name: command.name,
+            labels: try SandboxLabels.parse(command.labels)
         )
 
         #expect(ui().contains("Guaranteed: 2 vCPUs"))
+        #expect(ui().contains("Name: thread-42"))
+        #expect(ui().contains("Labels: team=ios, thread=42"))
         #expect(ui().contains("Lifetime: 30m, expires"))
         // The server takes 5 minutes to a day.
         #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--lifetime-minutes", "4"]) }
@@ -370,8 +503,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, osVersion: .any,
             vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            repository: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _ in
+            repository: .any, name: .any, labels: .any, snapshotID: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
             let attempt = clock.attempt()
             guard attempt < 100 else { throw SandboxesServiceError.unknownError(599) }
             clock.advance(25)
@@ -492,7 +625,10 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
-            repository: .value(nil)
+            repository: .value(nil),
+            name: .value(nil),
+            labels: .value([:]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--platform", "macos", "--vcpus", "8", "--memory-gb", "24"])
@@ -527,7 +663,10 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
-            repository: .value(nil)
+            repository: .value(nil),
+            name: .value(nil),
+            labels: .value([:]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--xcode", "26.1.1"])
@@ -562,7 +701,10 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
-            repository: .value(nil)
+            repository: .value(nil),
+            name: .value(nil),
+            labels: .value([:]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--xcode", "27.2", "--os", "macos-27"])
@@ -599,7 +741,10 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
-            repository: .value("acme/app")
+            repository: .value("acme/app"),
+            name: .value(nil),
+            labels: .value([:]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--repository", "acme/app"])
@@ -617,7 +762,11 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
         #expect(ui().contains("Platform: macOS"))
         #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--repository", "acme"]) }
-        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--repository", "https://github.com/acme/app"]) }
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--repository", "acme/my app"]) }
+        // GitLab paths and clone URLs pass through; the server resolves them.
+        #expect(try SandboxCreateCommand.parse(["--repository", "gitlab.com/group/sub/app"])
+            .repository == "gitlab.com/group/sub/app")
+        #expect(try SandboxCreateCommand.parse(["--repository", "https://github.com/acme/app"]).repository != nil)
         #expect(throws: (any Error).self) {
             try SandboxCreateCommand.parse(["--platform", "linux", "--repository", "acme/app"])
         }
@@ -671,6 +820,53 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(throws: (any Error).self) {
             try SandboxPrebuildsCreateCommand.parse(["acme/app", "--platform", "linux", "--os", "macos-26"])
         }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func snapshotsASandboxForTheHoursGivenAndCreatesASandboxFromIt() async throws {
+        let snapshotID = "6d1f0a2e-3c4b-4d5e-8f90-a1b2c3d4e5f6"
+        let snapshot = """
+        {"id":"\(snapshotID)","name":"seeded","sandbox_id":"\(Self.id)","platform":"darwin","template":"xcode-27.2",
+         "workspace_gb":30,"status":"ready","size_bytes":2048,"created_at":"2026-12-01T10:00:00Z",
+         "expires_at":"2026-12-01T13:00:00Z"}
+        """
+        given(snapshotsService).createSnapshot(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            sandboxID: .value(Self.id),
+            name: .value("seeded"),
+            expiresInSeconds: .value(3 * 3600)
+        ).willReturn(try Self.decode(snapshot))
+        // The snapshot fixes the platform, so a create from it sends none, not the Linux default.
+        given(sandboxesService).createSandbox(
+            accountHandle: .any, serverURL: .any, platform: .value(nil), template: .value(nil), xcodeVersion: .value(nil),
+            osVersion: .value(nil), vcpus: .any, memoryMB: .any, workspaceGB: .value(nil), guaranteedVCPUs: .any,
+            lifetimeSeconds: .any, repository: .value(nil), name: .any, labels: .any, snapshotID: .value(snapshotID)
+        ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
+
+        let snapshotCommand = try SandboxSnapshotsCreateCommand.parse([Self.id, "--name", "seeded", "--expires-in-hours", "3"])
+        try await subject().createSnapshot(
+            options: Self.values(),
+            sandboxID: snapshotCommand.sandbox.sandboxID,
+            name: snapshotCommand.name,
+            expiresInSeconds: snapshotCommand.expiresInHours.map { $0 * 3600 }
+        )
+        let create = try SandboxCreateCommand.parse(["--snapshot", snapshotID])
+        try await subject().create(
+            options: Self.values(),
+            platform: create.serverPlatform,
+            template: create.template,
+            vcpus: create.vcpus,
+            memoryGB: create.memoryGB,
+            workspaceGB: create.workspaceGb,
+            snapshotID: create.snapshot
+        )
+
+        #expect(ui().contains("Platform: macOS"))
+        #expect(ui().contains("tuist sandbox create --snapshot \(snapshotID)"))
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--snapshot", snapshotID, "--platform", "linux"]) }
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--snapshot", snapshotID, "--workspace-gb", "10"]) }
+        #expect(throws: (any Error).self) { try SandboxSnapshotsCreateCommand.parse([Self.id, "--expires-in-hours", "721"]) }
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -742,6 +938,18 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
         #expect(ui().contains("Extended sandbox \(Self.id) until"))
         #expect(throws: (any Error).self) { try SandboxExtendCommand.parse([Self.id, "--lifetime-minutes", "0"]) }
+    }
+
+    @Test
+    func sshConfigNeedsOpenSSHThatExpandsTokensInUser() throws {
+        #expect(SandboxSSHConfigCommand.openSSHMajorVersion("OpenSSH_10.0p2, LibreSSL 3.3.6") == 10)
+        #expect(SandboxSSHConfigCommand.openSSHMajorVersion("OpenSSH_9.9p2, LibreSSL 3.3.6") == 9)
+        #expect(SandboxSSHConfigCommand.openSSHMajorVersion("ssh: command not found") == nil)
+        #expect(
+            SandboxSSHConfigCommand.rule(host: "staging.tuist.run").contains(
+                "Host *.staging.tuist.run\n  HostName staging.tuist.run\n  User %n\n"
+            )
+        )
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

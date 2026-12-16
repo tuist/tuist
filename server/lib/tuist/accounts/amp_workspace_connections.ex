@@ -27,14 +27,15 @@ defmodule Tuist.Accounts.AmpWorkspaceConnections do
   @doc """
   The account a verified Amp orb exchanges into. A connection matches the
   orb's workspace and, when it names one, the orb's Amp project. Without an
-  account handle, exactly one account must match.
+  account handle, exactly one account must match. Returns the connection's
+  ID too, which the orb's token names.
   """
   def account_for_workspace(workspace_id, project_id, account_handle) do
     query =
       from connection in AmpWorkspaceConnection,
         join: account in assoc(connection, :account),
         where: connection.workspace_id == ^workspace_id,
-        select: account
+        select: {connection.id, account}
 
     query =
       if project_id,
@@ -45,8 +46,8 @@ defmodule Tuist.Accounts.AmpWorkspaceConnections do
 
     case Repo.all(query) do
       [] -> {:error, :amp_workspace_not_connected}
-      [account] -> {:ok, account}
-      accounts -> {:error, :ambiguous_amp_workspace, accounts |> Enum.map(& &1.name) |> Enum.sort()}
+      [{connection_id, account}] -> {:ok, account, connection_id}
+      rows -> {:error, :ambiguous_amp_workspace, rows |> Enum.map(&elem(&1, 1).name) |> Enum.sort()}
     end
   end
 end

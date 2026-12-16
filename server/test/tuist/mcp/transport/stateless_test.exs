@@ -30,7 +30,7 @@ defmodule Tuist.MCP.Transport.StatelessTest do
     {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
 
     results =
-      for protocol <- [@version, :auto] do
+      for protocol <- [@version, :auto, "2025-03-26"] do
         spec = %Condukt.MCP.Server{
           name: "tuist",
           protocol: protocol,
@@ -41,7 +41,7 @@ defmodule Tuist.MCP.Transport.StatelessTest do
         assert {:ok, client} = Client.start_link(spec)
 
         assert Client.server_info(client)["protocolVersion"] ==
-                 if(protocol == :auto, do: "2025-03-26", else: @version)
+                 if(protocol == "2025-03-26", do: "2025-03-26", else: @version)
 
         assert Enum.any?(Client.tools(client), &(&1["name"] == "get_bazel_integration_guide"))
         assert {:ok, text} = Client.call_tool(client, "get_bazel_integration_guide", %{})

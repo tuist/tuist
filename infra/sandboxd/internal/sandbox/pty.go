@@ -31,7 +31,9 @@ type PTYs struct {
 
 type ptyTicket struct {
 	sandboxID string
-	expires   time.Time
+	// port is the guest loopback port of a port relay ticket (ports.go).
+	port    int
+	expires time.Time
 }
 
 func NewPTYs() *PTYs {
@@ -39,11 +41,15 @@ func NewPTYs() *PTYs {
 }
 
 func (p *PTYs) admit(args protocol.OpenPTYArgs) error {
-	digest, err := hex.DecodeString(args.TicketSHA256)
-	expires := time.UnixMilli(args.ExpiresAtMs)
+	return p.admitTicket(args.SandboxID, args.TicketSHA256, args.ExpiresAtMs, 0)
+}
+
+func (p *PTYs) admitTicket(sandboxID, ticketSHA256 string, expiresAtMs int64, port int) error {
+	digest, err := hex.DecodeString(ticketSHA256)
+	expires := time.UnixMilli(expiresAtMs)
 	now := p.now()
-	if err != nil || len(digest) != sha256.Size || args.SandboxID == "" || !expires.After(now) || expires.Sub(now) > maxPTYTicketLife {
-		return errors.New("open_pty: invalid ticket")
+	if err != nil || len(digest) != sha256.Size || sandboxID == "" || !expires.After(now) || expires.Sub(now) > maxPTYTicketLife {
+		return errors.New("invalid ticket")
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -52,20 +58,25 @@ func (p *PTYs) admit(args protocol.OpenPTYArgs) error {
 			delete(p.tickets, key)
 		}
 	}
-	p.tickets[[sha256.Size]byte(digest)] = ptyTicket{sandboxID: args.SandboxID, expires: expires}
+	p.tickets[[sha256.Size]byte(digest)] = ptyTicket{sandboxID: sandboxID, port: port, expires: expires}
 	return nil
 }
 
 func (p *PTYs) take(ticket string) (string, bool) {
+	admitted, ok := p.takeTicket(ticket)
+	return admitted.sandboxID, ok
+}
+
+func (p *PTYs) takeTicket(ticket string) (ptyTicket, bool) {
 	digest := sha256.Sum256([]byte(ticket))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	admitted, ok := p.tickets[digest]
 	delete(p.tickets, digest)
 	if !ok || !admitted.expires.After(p.now()) {
-		return "", false
+		return ptyTicket{}, false
 	}
-	return admitted.sandboxID, true
+	return admitted, true
 }
 
 func (m *Manager) PTYs() *PTYs { return m.ptys }

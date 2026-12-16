@@ -3,6 +3,7 @@ import FileSystemTesting
 import Foundation
 import TestCoverageAttribution
 import Testing
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
 @Suite(.coverageAttribution)
@@ -289,8 +290,8 @@ struct CoverageMappingTests {
         1
 
         """
-        #expect(TestCoverageEvidenceService.profileCounts(text: text) == [
-            .init(reference: CoverageObserverOutput.nameReference("add"), hash: 11): [3, 1],
+        #expect(ProfileData.counts(text: text) == [
+            .init(reference: ProfileData.nameReference("add"), hash: 11): [3, 1],
         ])
     }
 }

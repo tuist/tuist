@@ -19,7 +19,6 @@ pub const ROUTES: &[&str] = &[
     "/dms/{id}",
     "/profile",
     "/profile/github",
-    "/ops",
 ];
 
 /// The tabs that hold a stack of one conversation, in catalog order.
@@ -40,8 +39,6 @@ pub enum Destination {
     /// Profile with Connect GitHub offered over it; the person confirms before the browser opens.
     ConnectGitHub,
     Home,
-    /// Collections and Releases.
-    Ops,
 }
 
 impl Destination {
@@ -57,7 +54,6 @@ impl Destination {
             Self::NewThread { dictate: true } => "/threads/new/dictation".into(),
             Self::Profile => "/profile".into(),
             Self::ConnectGitHub => "/profile/github".into(),
-            Self::Ops => "/ops".into(),
         }
     }
 
@@ -66,7 +62,6 @@ impl Destination {
             "/home" => return Ok(Self::Home),
             "/profile" => return Ok(Self::Profile),
             "/profile/github" => return Ok(Self::ConnectGitHub),
-            "/ops" => return Ok(Self::Ops),
             "/threads/new" => return Ok(Self::NewThread { dictate: false }),
             "/threads/new/dictation" => return Ok(Self::NewThread { dictate: true }),
             _ => {}
@@ -273,7 +268,6 @@ impl Navigation {
                 self.tab = "profile";
                 self.connect_github = true;
             }
-            Destination::Ops => self.tab = "ops",
             Destination::List(tab) => {
                 self.tab = tab;
                 *self.stack(tab) = None;
@@ -301,7 +295,7 @@ impl Navigation {
         if self.tab == "home" {
             return;
         }
-        let tab = if matches!(self.tab, "profile" | "ops") {
+        let tab = if self.tab == "profile" {
             "threads"
         } else {
             self.tab
@@ -313,7 +307,6 @@ impl Navigation {
         self.tab = match tab {
             "home" => "home",
             "profile" => "profile",
-            "ops" => "ops",
             _ => STACKS.into_iter().find(|t| *t == tab).ok_or(INVALID)?,
         };
         self.compose = None;
@@ -349,7 +342,6 @@ impl Navigation {
             "home" => "/home".into(),
             "profile" if self.connect_github => Destination::ConnectGitHub.path(),
             "profile" => "/profile".into(),
-            "ops" => "/ops".into(),
             _ if self.compose.is_some() => Destination::NewThread {
                 dictate: self.compose == Some("dictation"),
             }

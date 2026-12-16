@@ -4,18 +4,305 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.GitHub.Client
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.Dispatch
   alias Tuist.Runners.JobMetrics
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Runners.Secrets
+  alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Webhooks
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
 
   setup do
     user = AccountsFixtures.user_fixture(preload: [:account])
     %{user: user, account: user.account}
+  end
+
+  describe "POST /runners/remote-builds" do
+    test "queues a remote build of a project and returns its job", %{conn: conn, user: user, account: account} do
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "acme/app"]
+        )
+
+      stub(Allowance, :exhausted?, fn _ -> false end)
+      stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+      stub(Client, :get_repository, fn _, _ -> {:error, :unavailable} end)
+
+      stub(Dispatch, :resolve_dispatch_target, fn _, [label] ->
+        {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
+      end)
+
+      Tuist.Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "remote-macos",
+        platform: :macos,
+        vcpus: 6,
+        memory_gb: 14,
+        xcode_version: "27.1"
+      })
+
+      body = %{project: project.name, action: "build", scheme: "App", commit_sha: String.duplicate("a", 40)}
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/runners/remote-builds", body)
+        |> json_response(:created)
+
+      assert response["job_name"] == "build App"
+      assert response["repository"] == "acme/app"
+      assert response["platform"] == "macos"
+      # The CLI's generated client rejects fractional seconds.
+      assert response["enqueued_at"] =~ ~r/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
+
+      shown =
+        conn
+        |> Authentication.put_current_user(user)
+        |> get(~p"/api/accounts/#{account.name}/runners/remote-builds/#{response["workflow_job_id"]}")
+        |> json_response(:ok)
+
+      assert shown["project"] == "#{account.name}/#{project.name}"
+      assert shown["preview_id"] == nil
+
+      assert shown["job_url"] =~
+               "/#{account.name}/runners/runs/#{response["workflow_run_id"]}/jobs/#{response["workflow_job_id"]}"
+
+      conn
+      |> Authentication.put_current_user(user)
+      |> get(~p"/api/accounts/#{account.name}/runners/remote-builds/1")
+      |> json_response(:not_found)
+    end
+
+    test "reserves an upload for the working-tree patch", %{conn: conn, user: user, account: account} do
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> post(~p"/api/accounts/#{account.name}/runners/remote-builds/sources")
+        |> json_response(:created)
+
+      assert {:ok, _} = Ecto.UUID.cast(response["source_id"])
+      assert response["upload_url"] =~ "runner-remote-builds/#{account.id}/#{response["source_id"]}.patch"
+      assert response["bundle_upload_url"] =~ "runner-remote-builds/#{account.id}/#{response["source_id"]}.bundle"
+    end
+
+    test "a token restricted to one project cannot queue a build of another, and the build records who queued it", %{
+      conn: conn,
+      user: user,
+      account: account
+    } do
+      allowed =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])
+
+      other = ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/b"])
+      stub_remote_build_queue(account)
+
+      {:ok, {token, value}} =
+        Accounts.create_account_token(%{
+          account: account,
+          scopes: ["account:runners:write"],
+          name: "only-a",
+          project_ids: [allowed.id]
+        })
+
+      queue = fn conn, project ->
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+          project: project.name,
+          action: "build",
+          scheme: "App",
+          commit_sha: String.duplicate("a", 40)
+        })
+      end
+
+      token_conn = put_req_header(conn, "authorization", "Bearer #{value}")
+
+      assert token_conn |> queue.(other) |> json_response(:forbidden)
+      refute Tuist.Repo.get_by(RemoteBuild, project_id: other.id)
+
+      queued = token_conn |> queue.(allowed) |> json_response(:created)
+      by_token = Tuist.Repo.get!(RemoteBuild, queued["workflow_job_id"])
+      assert by_token.created_by_token_id == token.id
+      assert by_token.created_by_user_id == nil
+
+      queued = conn |> Authentication.put_current_user(user) |> queue.(other) |> json_response(:created)
+      by_user = Tuist.Repo.get!(RemoteBuild, queued["workflow_job_id"])
+      assert by_user.created_by_user_id == user.id
+      assert by_user.created_by_token_id == nil
+    end
+
+    test "a token issued to a member who doesn't administer the account cannot queue a build", %{conn: conn} do
+      admin = AccountsFixtures.user_fixture()
+      member = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      account = organization.account
+      :ok = Accounts.add_user_to_organization(member, organization, role: :user)
+
+      project =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])
+
+      stub_remote_build_queue(account)
+
+      queue = fn issuer ->
+        conn
+        |> assign(:current_subject, %AuthenticatedAccount{
+          account: account,
+          issued_by: issuer,
+          all_projects: true,
+          scopes: ["account:runners:write"]
+        })
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+          project: project.name,
+          action: "build",
+          scheme: "App",
+          commit_sha: String.duplicate("a", 40)
+        })
+      end
+
+      assert member |> queue.() |> json_response(:forbidden)
+      assert admin |> queue.() |> json_response(:created)
+    end
+
+    test "an agent's account:remote_builds:write token queues, follows and cancels remote builds, and administers nothing else",
+         %{conn: conn, account: account} do
+      project =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])
+
+      stub_remote_build_queue(account)
+
+      # What the OIDC exchange gives an Amp orb or a Claude Code session.
+      agent_conn =
+        assign(conn, :current_subject, %AuthenticatedAccount{
+          account: account,
+          all_projects: true,
+          scopes: ["ci", "account:sandboxes:write", "account:remote_builds:write"]
+        })
+
+      post_json = fn conn, path, body ->
+        conn |> put_req_header("content-type", "application/json") |> post(path, body)
+      end
+
+      %{"workflow_job_id" => job_id} =
+        agent_conn
+        |> post_json.(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+          project: project.name,
+          action: "build",
+          scheme: "App",
+          commit_sha: String.duplicate("a", 40)
+        })
+        |> json_response(:created)
+
+      assert agent_conn
+             |> post(~p"/api/accounts/#{account.name}/runners/remote-builds/sources")
+             |> json_response(:created)
+
+      assert agent_conn
+             |> get(~p"/api/accounts/#{account.name}/runners/remote-builds/#{job_id}")
+             |> json_response(:ok)
+
+      assert agent_conn |> get(~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/logs") |> json_response(:ok)
+
+      {:ok, plain_job, :created} =
+        Tuist.Runners.APIJobs.create_job(account, %{
+          profile: "remote-macos",
+          repository: "acme/a",
+          repository_url: "https://github.com/acme/a.git",
+          commit_sha: String.duplicate("b", 40),
+          name: "plain",
+          script: "true"
+        })
+
+      assert agent_conn
+             |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{plain_job.workflow_job_id}/cancel")
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> post_json.(~p"/api/accounts/#{account.name}/runners/jobs", %{
+               profile: "remote-macos",
+               repository: "acme/a",
+               repository_url: "https://github.com/acme/a.git",
+               commit_sha: String.duplicate("b", 40),
+               script: "true"
+             })
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> post_json.(~p"/api/accounts/#{account.name}/runners/profiles", %{
+               name: "agent",
+               platform: "linux",
+               vcpus: 4,
+               memory_gb: 16
+             })
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> put_req_header("content-type", "application/json")
+             |> put(~p"/api/accounts/#{account.name}/runners/secrets/TOKEN", %{value: "x"})
+             |> json_response(:forbidden)
+
+      assert %{"status" => _} =
+               agent_conn
+               |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/cancel")
+               |> json_response(:ok)
+    end
+
+    test "a public account's remote builds are readable by its members only", %{conn: conn, user: user, account: account} do
+      project =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])
+
+      stub_remote_build_queue(account)
+      {:ok, account} = Accounts.update_account_visibility(account, :public)
+      outsider = AccountsFixtures.user_fixture(preload: [:account])
+
+      %{"workflow_job_id" => job_id} =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+          project: project.name,
+          action: "build",
+          scheme: "App",
+          commit_sha: String.duplicate("a", 40)
+        })
+        |> json_response(:created)
+
+      paths = [
+        ~p"/api/accounts/#{account.name}/runners/remote-builds/#{job_id}",
+        ~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}",
+        ~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/steps",
+        ~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/logs"
+      ]
+
+      for path <- paths do
+        assert conn |> Authentication.put_current_user(outsider) |> get(path) |> json_response(:not_found)
+        assert conn |> Authentication.put_current_user(user) |> get(path) |> json_response(:ok)
+      end
+    end
+
+    test "answers 422 for a project without a connected repository", %{conn: conn, user: user, account: account} do
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+
+      conn
+      |> Authentication.put_current_user(user)
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+        project: project.name,
+        action: "build",
+        scheme: "App",
+        commit_sha: String.duplicate("a", 40)
+      })
+      |> json_response(:unprocessable_entity)
+    end
   end
 
   test "gets a runner job with what its machine stopped for running out of memory", %{
@@ -159,6 +446,58 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
     refute inspect(response) =~ "plaintext-signing-secret"
   end
 
+  test "creates, updates and deletes a webhook endpoint, returning a generated secret only once", %{
+    conn: conn,
+    user: user,
+    account: account
+  } do
+    conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+
+    created =
+      conn
+      |> post(~p"/api/accounts/#{account.name}/webhooks", %{
+        name: "Amp",
+        url: "https://ampcode.com/webhooks/example",
+        event_types: ["automation.triggered"]
+      })
+      |> json_response(:created)
+
+    %{"endpoint" => %{"id" => id}, "signing_secret" => "tuist_webhook_" <> _ = secret} = created
+    assert {:ok, %{signing_secret: ^secret}} = Webhooks.get_endpoint(id)
+
+    updated =
+      conn
+      |> put(~p"/api/accounts/#{account.name}/webhooks/#{id}", %{event_types: ["automation.recovered"]})
+      |> json_response(:ok)
+
+    assert updated["event_types"] == ["automation.recovered"]
+    refute inspect(updated) =~ secret
+
+    assert conn |> put(~p"/api/accounts/#{account.name}/webhooks/#{id}", %{url: "http://insecure"}) |> response(422)
+    assert conn |> delete(~p"/api/accounts/#{account.name}/webhooks/#{id}") |> response(204)
+    assert {:error, :not_found} = Webhooks.get_endpoint(id)
+  end
+
+  test "does not return a caller-supplied signing secret", %{conn: conn, user: user, account: account} do
+    secret = String.duplicate("s", 40)
+
+    created =
+      conn
+      |> Authentication.put_current_user(user)
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/accounts/#{account.name}/webhooks", %{
+        name: "Amp",
+        url: "https://ampcode.com/webhooks/example",
+        event_types: ["automation.triggered"],
+        signing_secret: secret
+      })
+      |> json_response(:created)
+
+    assert created["signing_secret"] == nil
+    refute inspect(created) =~ secret
+    assert {:ok, %{signing_secret: ^secret}} = Webhooks.get_endpoint(created["endpoint"]["id"])
+  end
+
   describe "API jobs" do
     setup %{account: account} do
       stub(Allowance, :exhausted?, fn _account -> false end)
@@ -245,6 +584,50 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
     end
   end
 
+  describe "build secrets" do
+    test "stores, lists without values, replaces and deletes a secret", %{conn: conn, user: user, account: account} do
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/accounts/#{account.name}/runners/secrets"
+
+      assert %{"name" => "NPM_TOKEN"} = conn |> put("#{path}/NPM_TOKEN", %{value: "first"}) |> json_response(:ok)
+      conn |> put("#{path}/NPM_TOKEN", %{value: "second"}) |> json_response(:ok)
+
+      assert %{"secrets" => [listed]} = conn |> get(path) |> json_response(:ok)
+      assert Map.keys(listed) == ["name", "updated_at"]
+      assert Secrets.values(account.id) == %{"NPM_TOKEN" => "second"}
+
+      conn |> delete("#{path}/NPM_TOKEN") |> response(:no_content)
+      conn |> delete("#{path}/NPM_TOKEN") |> json_response(:not_found)
+      assert %{"secrets" => []} = conn |> get(path) |> json_response(:ok)
+    end
+
+    test "refuses names that aren't variable names or that Tuist sets itself", %{
+      conn: conn,
+      user: user,
+      account: account
+    } do
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/accounts/#{account.name}/runners/secrets"
+
+      for name <- ["NPM-TOKEN", "1TOKEN", "TUIST_TOKEN", "tuist_url"] do
+        assert %{"message" => "name " <> _} = conn |> put("#{path}/#{name}", %{value: "x"}) |> json_response(422)
+      end
+    end
+
+    test "only the account's admins can write them", %{conn: conn, user: user} do
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      Accounts.add_user_to_organization(user, organization, role: :user)
+
+      conn
+      |> Authentication.put_current_user(user)
+      |> put_req_header("content-type", "application/json")
+      |> put(~p"/api/accounts/#{organization.account.name}/runners/secrets/NPM_TOKEN", %{value: "x"})
+      |> json_response(:forbidden)
+
+      assert Secrets.values(organization.account.id) == %{}
+    end
+  end
+
   describe "runner profiles" do
     setup %{user: user, account: account} do
       Tuist.Repo.insert!(%Profile{account_id: account.id, name: "ci", platform: :linux, vcpus: 7, memory_gb: 13})
@@ -318,7 +701,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
         |> json_response(:ok)
 
       assert %{"platform" => "linux", "vcpus" => 4, "memory_gb" => 8, "default" => false} in response["shapes"]
-      assert %{"xcode_version" => "27.2", "default" => true} in response["xcode_versions"]
+      assert %{"xcode_version" => "27.3", "default" => true} in response["xcode_versions"]
     end
 
     test "creates, resizes, and deletes a profile", %{conn: conn, user: user, account: account} do
@@ -454,6 +837,25 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       refute Profiles.get_by_name(account, "new")
       assert Profiles.get_by_name(account, "ci")
     end
+  end
+
+  defp stub_remote_build_queue(account) do
+    stub(Allowance, :exhausted?, fn _ -> false end)
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+    stub(Client, :get_repository, fn _, _ -> {:error, :unavailable} end)
+
+    stub(Dispatch, :resolve_dispatch_target, fn _, [label] ->
+      {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
+    end)
+
+    Tuist.Repo.insert!(%Profile{
+      account_id: account.id,
+      name: "remote-macos",
+      platform: :macos,
+      vcpus: 6,
+      memory_gb: 14,
+      xcode_version: "27.1"
+    })
   end
 
   defp oom_sample(timestamp, kill_count, process) do

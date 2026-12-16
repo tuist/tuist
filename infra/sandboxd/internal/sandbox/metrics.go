@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"slices"
 
@@ -133,6 +134,14 @@ func (m *Metrics) observe(op string, err error) {
 	// many archive restores ran, not how many pauses failed.
 	case errors.Is(err, ErrDisksLoading), errors.Is(err, ErrBusy), errors.Is(err, ErrPausing):
 		result = "refused"
+	// A resume or delete cancels an archive in flight, and so does the end of
+	// the connection that carried the command, which every server rollout
+	// causes. The server skips these and archives again later: counted as
+	// errors, they were all 22 archive errors logged from 2026-12-11 21:28
+	// to 12-12 08:18 UTC, and the error rate followed how many uploads each
+	// rollout caught, not how many uploads failed.
+	case errors.Is(err, ErrArchiveInterrupted), errors.Is(err, context.Canceled):
+		result = "cancelled"
 	default:
 		result = "error"
 	}

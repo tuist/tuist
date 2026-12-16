@@ -73,8 +73,6 @@ struct RecordContext {
     module: String,
 }
 
-mod releases;
-pub use releases::ReleaseReviews;
 mod reads;
 mod resources;
 
@@ -86,7 +84,6 @@ pub struct MobileClient {
     record_workspace: crate::workspace::Workspace,
     record_context: Option<RecordContext>,
     resources: resources::Resources,
-    releases: releases::Releases,
     vault: Vault,
     loaded: bool,
     dirty: bool,
@@ -333,21 +330,28 @@ impl MobileClient {
                 };
                 let server = server_url(&self.vault.profiles[index].server)?;
                 let handle = self.account(index).to_owned();
-                crate::home::call(
+                let now = now()?;
+                let answer = crate::home::call(
                     &server,
                     &handle,
                     op == "refresh_home",
-                    now()?,
+                    now,
                     &mut Authorized {
                         client: self,
                         index,
                         host,
                     },
-                )
+                );
+                // A refused session signs out meanwhile; never touch another profile's store.
+                if args["if_generation"].as_u64() != Some(self.vault.generation) {
+                    return answer;
+                }
+                match self.store(index, host) {
+                    Ok(store) => crate::home::remember(store, &handle, answer, now),
+                    Err(_) => answer,
+                }
             }
             "projects" => self.projects(host),
-            op @ ("releases" | "release_open" | "release_approve" | "release_merge"
-            | "release_activate" | "release_close") => self.release_operation(op, args, host),
             op @ ("record_open" | "record_query" | "record_action" | "record_retry"
             | "record_refresh" | "record_close") => self.record_operation(op, args, host),
             op if op.starts_with("native_record_") => self.native_record_operation(op, args, host),
@@ -599,7 +603,6 @@ impl MobileClient {
                 )
             }
             "presence_disconnect" => {
-                self.releases = Default::default();
                 self.presence.disconnect(&mut HostSocket { host });
                 Ok(Value::Null)
             }
@@ -674,7 +677,10 @@ impl MobileClient {
             | "start_chatgpt_login"
             | "poll_chatgpt_login"
             | "cancel_chatgpt_login"
-            | "disconnect_ai_subscription") => self.ai_subscriptions(op, args, host),
+            | "rename_ai_subscription"
+            | "disconnect_ai_subscription"
+            | "model_routing"
+            | "set_model_route") => self.ai_subscriptions(op, args, host),
             op @ ("github_connection" | "disconnect_github") => {
                 let index = self.profile(args)?;
                 let server = server_url(&self.vault.profiles[index].server)?;
@@ -1063,7 +1069,6 @@ impl MobileClient {
         self.prefetch.cancel();
         self.record_context = None;
         self.record_workspace = Default::default();
-        self.releases = Default::default();
         if resources::owner(&self.vault).is_some()
             && resources::owner(&self.vault) == resources::owner(&candidate)
         {
@@ -1590,12 +1595,18 @@ impl MobileClient {
         }
     }
 
-    /// The person's AI subscriptions (`crate::ai_subscriptions`) with the
-    /// selected settings profile's session (the active one by default).
+    /// The person's AI subscriptions (`crate::ai_subscriptions`) and model
+    /// routing (`crate::model_routing`) with the selected settings profile's
+    /// session (the active one by default).
     fn ai_subscriptions(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
         let index = self.profile(args)?;
         let server = server_url(&self.vault.profiles[index].server)?;
-        crate::ai_subscriptions::call(
+        let call = if op.contains("model_rout") {
+            crate::model_routing::call
+        } else {
+            crate::ai_subscriptions::call
+        };
+        call(
             &server,
             op,
             args,

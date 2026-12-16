@@ -55,7 +55,10 @@ that pool's intro secret.
   shared cache volumes. There is no fork detection: the agent takes any build of
   the pool, so a claim-time check could not cover the build that runs. The setup
   guide limits the integration to private repositories instead.
-- Logs are not ingested; the dashboard links to the Bitrise build.
+- Logs are not ingested; the dashboard links to the Bitrise build. Steps are:
+  settlement reads the build's step summary (`Client.get_build_steps/3`)
+  into `runner_job_steps`, best effort, so a failed read never holds back
+  completion or billing.
 - Pools should be dedicated to Tuist. Builds that a non-Tuist agent of the same
   pool takes leave a Tuist VM idle until the watchdog stops it.
 - Tests use synthetic tokens and stubbed `Client` calls. Never use a customer's

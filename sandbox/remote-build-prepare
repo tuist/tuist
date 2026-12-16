@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The [remote.macos] prepare in tuist.toml: Tuist runs it on the fresh macOS
+# runner of each remote build (`tuist xcodebuild build|test --remote`), before
+# it generates the workspace and builds. It installs only the pinned tuist;
+# sandbox/macos-boot, the default, installs every tool mise.toml pins, which
+# a build doesn't need and a runner doesn't have.
+# See https://docs.tuist.dev/en/guides/features/remote-builds/xcode#prepare
+set -euo pipefail
+mise trust --quiet mise.toml
+MISE_YES=1 mise install --quiet tuist
+# The same dev instance as CI (TUIST_DEV_INSTANCE=1), so the TUIST_* values
+# mise derives from it don't differ between runs and change the manifest
+# fingerprint `tuist install` keys its retained manifests on. The instance file
+# wins over the environment, and mise reads it when tuist next runs.
+printf 1 >"$(git rev-parse --path-format=absolute --git-path tuist-dev-instance)"

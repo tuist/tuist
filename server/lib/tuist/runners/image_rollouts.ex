@@ -1,31 +1,56 @@
 defmodule Tuist.Runners.ImageRollouts do
   @moduledoc """
-  Wave-based rollouts of macOS runner image releases, modelled on
+  Wave-based rollouts of runner image releases, macOS and Linux, modelled on
   `Tuist.Kura.Rollouts` and advanced every minute by
   `Tuist.Runners.Workers.ImageRolloutsWorker`.
 
   A rollout moves one `runner-image@<release>` across this environment's
-  catalog lines (`ImageRolloutLine`). Each line's hosts first stage the
-  target image on the line's candidate pool, and its probe runs there.
+  catalog lines, or one `linux-runner-image@<release>` across its Linux
+  shapes (`ImageRolloutLine`), and each platform has its own. Each line's
+  hosts first stage the target image (Linux hosts did so before the release
+  was reported), then its probe runs on the line's candidate pool. A Linux
+  candidate keeps no runner warm and starts Pods only while its line has no
+  queued job, and for routed customer jobs only while the line has no idle
+  runner either (`Tuist.Runners.scaling_signals_for_fleet/1`).
   The waves then move routing, not pool images: a wave that starts sends
   its accounts' jobs to every line's candidate pool, and only the rollout
   completing promotes the lines, moving their own pools to the target.
 
   Waves are frozen at creation, as Kura's are. Wave 0 holds the accounts
   on `runner_image_candidate_rollout` (Tuist's own); waves 1..3 split the
-  remaining macOS runner accounts 5% / 25% / rest by recent jobs ascending.
+  remaining accounts with jobs on the rollout's platform 5% / 25% / rest by
+  recent jobs ascending.
   Wave 0 starts once every line is staged and soaks 15 minutes; each later
   wave soaks 5. The soak clock runs only while the gate holds and resets
   on any blip; a wave that cannot soak within its deadline pauses the
   rollout.
 
-  The gate compares each line's candidate against its control: the same
-  routed accounts' jobs that the line's own runners took
-  (`ImageCandidates.outcomes/2`), since the line was staged. It mirrors
-  the deploy's `judge()` in `.github/scripts/runner-image-candidates.sh`.
+  The gate compares each line's candidate against its control: the routed
+  accounts' jobs on the line's own runners over the week before staging and
+  since (`ImageCandidates.outcomes/2`). A line regresses when its candidate
+  failed at least three jobs and an exact binomial test at the control's
+  rate puts that many failures under 1% likely. A line with fewer than
+  three candidate jobs or 30 control jobs passes on its soak alone unless
+  its candidate already failed three, and its `line_promoted` event says so
+  (`gate: soak_only`).
 
-  `:expedited` rollouts (everything outside production, and any rollout an
-  operator expedites) skip the waves and promote once every line is staged.
+  `:expedited` rollouts (a release dispatched with `skip_staging`, any
+  rollout an operator expedites, and everything outside production) skip the
+  waves. In production they still open every line's candidate pool and
+  promote only once every line's probe passed: a failed probe, or none within
+  the wave deadline, pauses the rollout. `expedite/4` with `waive_probes:
+  true` is the operator's override.
+
+  Promotion can still rest on the soak alone (`gate: soak_only`), so every
+  promoted line is watched for a day (`watch_status`): the jobs runners on the
+  target image ran since promotion, attributed by the image their session
+  recorded, are tested against the same accounts' jobs on the line the week
+  before staging, with the same binomial test at a stricter level, since it
+  is repeated every 15 minutes. A regressed line goes back to its baseline
+  when three quarters of its hosts still hold it (`reverted`), and idle Pods
+  still on the withdrawn image stop at their next poll
+  (`withdrawn_image?/1`); otherwise it stays (`regressed`) and an operator is
+  alerted. A newer rollout of the platform ends the watch.
   """
   import Ecto.Query
 
@@ -35,13 +60,16 @@ defmodule Tuist.Runners.ImageRollouts do
   alias Tuist.Runners.ImageRollout
   alias Tuist.Runners.ImageRolloutEvent
   alias Tuist.Runners.ImageRolloutLine
+  alias Tuist.Runners.ImageRollouts.Notifier
   alias Tuist.Runners.ImageRolloutWaveAssignment
+  alias Tuist.Runners.ImageStaging
   alias Tuist.Runners.LineImages
   alias Tuist.Runners.WorkflowJob
 
   require Logger
 
   @flag :runner_image_candidate_rollout
+  @platforms [:macos, :linux]
 
   @wave_one_fraction 0.05
   @wave_two_fraction 0.25
@@ -53,19 +81,28 @@ defmodule Tuist.Runners.ImageRollouts do
 
   @usage_window_days 7
 
-  # The deploy script's judge() thresholds.
-  @min_jobs 30
-  @min_excess_failures 5
-  @z 2.33
+  # A rollout's candidate runners run a line 2-4 jobs (0.86.3, 0.86.4), so
+  # the candidate is tested exactly against the control's rate rather than
+  # by a normal approximation; the control reaches back a week.
+  @min_failures 3
+  @min_control_jobs 30
+  @significance 0.01
+
+  # The post-promotion watch tests every 15 minutes for a day, 96 looks, so
+  # each look is held to 0.1% and needs 20 jobs on the target image.
+  @watch_seconds 24 * 60 * 60
+  @watch_interval_seconds 15 * 60
+  @watch_min_jobs 20
+  @watch_significance 0.001
 
   @system_actor "system"
 
   ## Lookups
 
-  @doc "The single non-terminal (running or paused) rollout, or nil."
-  def active_rollout do
+  @doc "The platform's single non-terminal (running or paused) rollout, or nil."
+  def active_rollout(platform \\ :macos) when platform in @platforms do
     ImageRollout
-    |> where([r], r.status in [:running, :paused])
+    |> where([r], r.platform == ^platform and r.status in [:running, :paused])
     |> Repo.one()
   end
 
@@ -94,8 +131,8 @@ defmodule Tuist.Runners.ImageRollouts do
   The wave the account was assigned in the active rollout, or nil when no
   rollout is active or the account has no assignment.
   """
-  def wave_for_account(account_id) do
-    case active_rollout() do
+  def wave_for_account(account_id, platform \\ :macos) do
+    case active_rollout(platform) do
       nil -> nil
       rollout -> assigned_wave(rollout, account_id)
     end
@@ -148,19 +185,22 @@ defmodule Tuist.Runners.ImageRollouts do
   @doc """
   Starts a rollout of `release` over `lines`, each a map with `:line`,
   `:candidate_pool`, `:target_image` and optionally `:baseline_image`.
-  Supersedes the active rollout, if any. Options: `:mode` (defaults to
-  `:progressive` in production and `:expedited` elsewhere) and `:actor`.
+  Supersedes the platform's active rollout, if any. Options: `:platform`
+  (`:macos` by default), `:mode` (defaults to `:progressive` in production
+  and `:expedited` elsewhere) and `:actor`.
   """
   def start_rollout(release, lines, opts \\ []) when is_binary(release) and is_list(lines) do
     actor = Keyword.get(opts, :actor, @system_actor)
     mode = Keyword.get_lazy(opts, :mode, &default_mode/0)
+    platform = Keyword.get(opts, :platform, :macos)
 
     Repo.transaction(fn ->
-      supersede_active(release, actor)
+      supersede_active(platform, release, actor)
 
-      with {:ok, rollout} <- %{release: release, mode: mode} |> ImageRollout.create_changeset() |> Repo.insert(),
+      with {:ok, rollout} <-
+             %{release: release, mode: mode, platform: platform} |> ImageRollout.create_changeset() |> Repo.insert(),
            :ok <- insert_lines(rollout, lines) do
-        assignments = if mode == :progressive, do: compute_wave_assignments(), else: []
+        assignments = if mode == :progressive, do: compute_wave_assignments(platform), else: []
         insert_wave_assignments(rollout, assignments)
 
         record_event(rollout, "created", actor, nil, %{
@@ -178,9 +218,9 @@ defmodule Tuist.Runners.ImageRollouts do
 
   defp default_mode, do: if(Environment.prod?(), do: :progressive, else: :expedited)
 
-  defp supersede_active(release, actor) do
+  defp supersede_active(platform, release, actor) do
     ImageRollout
-    |> where([r], r.status in [:running, :paused])
+    |> where([r], r.platform == ^platform and r.status in [:running, :paused])
     |> lock("FOR UPDATE")
     |> Repo.all()
     |> Enum.each(fn rollout ->
@@ -203,9 +243,9 @@ defmodule Tuist.Runners.ImageRollouts do
     end)
   end
 
-  defp compute_wave_assignments do
+  defp compute_wave_assignments(platform) do
     canary = MapSet.new(flagged_account_ids())
-    usage = recent_macos_jobs_by_account()
+    usage = recent_jobs_by_account(platform)
 
     rest =
       usage
@@ -244,11 +284,12 @@ defmodule Tuist.Runners.ImageRollouts do
     end
   end
 
-  defp recent_macos_jobs_by_account do
+  defp recent_jobs_by_account(platform) do
     since = DateTime.add(DateTime.utc_now(), -@usage_window_days * 24 * 60 * 60, :second)
+    platform = Atom.to_string(platform)
 
     WorkflowJob
-    |> where([j], j.platform == "macos" and j.enqueued_at >= ^since)
+    |> where([j], j.platform == ^platform and j.enqueued_at >= ^since)
     |> group_by([j], j.account_id)
     |> select([j], {j.account_id, count(j.workflow_job_id)})
     |> Repo.all()
@@ -323,12 +364,18 @@ defmodule Tuist.Runners.ImageRollouts do
 
   ## Advancing
 
-  @doc "Advances the active rollout one tick."
+  @doc "Advances each platform's active rollout one tick."
   def sync do
     close_drained_candidates()
+    Enum.each(@platforms, &sync_platform/1)
+    watch_promoted()
+  end
 
-    case active_rollout() do
+  defp sync_platform(platform) do
+    case active_rollout(platform) do
       %ImageRollout{status: :running} = rollout ->
+        record_staging(rollout)
+
         with_locked_rollout(rollout.id, fn
           %ImageRollout{status: :running} = rollout -> advance(rollout, active_lines(rollout))
           _rollout -> :ok
@@ -339,10 +386,24 @@ defmodule Tuist.Runners.ImageRollouts do
     end
   end
 
+  # Read outside the rollout's lock: each line lists the cluster's Nodes.
+  # The hour of staging counts from when the release was reported.
+  defp record_staging(rollout) do
+    for %ImageRolloutLine{staged_at: nil, skipped_reason: nil} = line <- lines(rollout),
+        ImageStaging.staged?(rollout.platform, line, rollout.inserted_at) do
+      record_staged(rollout, line.line)
+    end
+  end
+
   defp active_lines(rollout), do: rollout |> lines() |> Enum.filter(&is_nil(&1.skipped_reason))
 
   defp advance(%ImageRollout{mode: :expedited} = rollout, lines) do
-    if Enum.all?(lines, &(&1.staged_at != nil)), do: complete_rollout(rollout, lines), else: :ok
+    cond do
+      not Enum.all?(lines, &(&1.staged_at != nil)) -> :ok
+      not probes_required?() -> complete_rollout(rollout, lines)
+      open_candidates(rollout, lines) != :ok -> :ok
+      true -> advance_probed(rollout, lines)
+    end
   end
 
   # Wave 0 opens once every line's hosts hold the target and its candidate
@@ -385,6 +446,33 @@ defmodule Tuist.Runners.ImageRollouts do
         end
     end
   end
+
+  # An expedited rollout skips the waves, not the probes: on 15 Dec a
+  # `skip_staging` release could have shipped a broken image to every
+  # account with no check at all. Its candidate pools take only the probes'
+  # pinned jobs, since no wave routes an account to them.
+  defp advance_probed(rollout, lines) do
+    failed = Enum.find(lines, &(&1.probe_status == :failed))
+    pending = for %ImageRolloutLine{probe_status: :pending} = line <- lines, do: line.line
+    staged_at = lines |> Enum.map(& &1.staged_at) |> Enum.max(DateTime, fn -> now() end)
+
+    cond do
+      failed ->
+        pause_rollout(rollout, "probe_failed", %{line: failed.line, url: failed.probe_url})
+
+      pending == [] ->
+        complete_rollout(rollout, lines)
+
+      DateTime.diff(now(), staged_at, :second) >= @wave_deadline_seconds ->
+        pause_rollout(rollout, "probe_deadline_exceeded", %{lines: pending})
+
+      true ->
+        :ok
+    end
+  end
+
+  # Outside production no workflow probes a candidate.
+  defp probes_required?, do: Environment.prod?()
 
   defp soak_seconds(0), do: @canary_soak_seconds
   defp soak_seconds(_wave), do: @wave_soak_seconds
@@ -449,6 +537,15 @@ defmodule Tuist.Runners.ImageRollouts do
     end)
   end
 
+  # Whether the gate compared the line's jobs or let it through on its soak
+  # alone. Expedited rollouts have no gate.
+  defp promotion_evidence(%ImageRollout{mode: :expedited}, _line), do: %{}
+
+  defp promotion_evidence(_rollout, line) do
+    outcomes = ImageCandidates.outcomes(line.candidate_pool, line.staged_at)
+    Map.put(outcomes, :gate, if(comparable?(outcomes), do: "judged", else: "soak_only"))
+  end
+
   defp promote_lines(rollout, lines) do
     Enum.reduce_while(lines, :ok, fn
       %ImageRolloutLine{promoted_at: %DateTime{}}, :ok ->
@@ -457,8 +554,18 @@ defmodule Tuist.Runners.ImageRollouts do
       line, :ok ->
         case LineImages.promote(line.line, line.target_image) do
           :ok ->
-            line |> ImageRolloutLine.update_changeset(%{promoted_at: now()}) |> Repo.update!()
-            record_event(rollout, "line_promoted", @system_actor, nil, %{line: line.line, image: line.target_image})
+            line
+            |> ImageRolloutLine.update_changeset(%{promoted_at: now(), watch_status: :watching, watch_checked_at: nil})
+            |> Repo.update!()
+
+            record_event(
+              rollout,
+              "line_promoted",
+              @system_actor,
+              nil,
+              Map.merge(%{line: line.line, image: line.target_image}, promotion_evidence(rollout, line))
+            )
+
             {:cont, :ok}
 
           {:error, reason} ->
@@ -540,6 +647,7 @@ defmodule Tuist.Runners.ImageRollouts do
       |> Repo.update!()
 
     record_event(rollout, "paused", @system_actor, reason, Map.put(details, :wave, rollout.current_wave))
+    Notifier.notify(:paused, rollout, Map.put(details, :reason, reason))
   end
 
   # A regressed line pauses the rollout at once. Any other line that cannot
@@ -571,14 +679,14 @@ defmodule Tuist.Runners.ImageRollouts do
   # The deploy script's judge(), minus its longest-soak escape: here the
   # wave deadline pauses a line that cannot vouch for itself, and an
   # operator decides.
-  def judge(%{candidate: %{jobs: cj, failures: cf} = candidate, control: %{jobs: kj, failures: kf} = control}) do
+  def judge(%{candidate: %{jobs: cj, failures: cf} = candidate, control: %{jobs: kj, failures: kf} = control} = outcomes) do
     seen = %{candidate: candidate, control: control}
 
     cond do
-      cj < @min_jobs or kj < @min_jobs ->
-        if cf >= @min_excess_failures, do: {:unhealthy, :too_few_jobs_with_failures}, else: :healthy
+      not comparable?(outcomes) ->
+        if cf >= @min_failures, do: {:unhealthy, :too_few_jobs_with_failures}, else: :healthy
 
-      regressed?(cj, cf, kj, kf) ->
+      regressed?(cj, cf, kj, kf, @significance) ->
         {:regressed, seen}
 
       true ->
@@ -586,13 +694,171 @@ defmodule Tuist.Runners.ImageRollouts do
     end
   end
 
-  defp regressed?(cj, cf, kj, kf) do
-    control_rate = kf / kj
-    pooled = (cf + kf) / (cj + kj)
-    standard_error = :math.sqrt(max(pooled * (1 - pooled) * (1 / cj + 1 / kj), 0))
-    excess = cf - cj * control_rate
+  # Fewer candidate jobs than the failure floor cannot regress.
+  defp comparable?(%{candidate: %{jobs: cj}, control: %{jobs: kj}}), do: cj >= @min_failures and kj >= @min_control_jobs
 
-    cf / cj - control_rate > @z * standard_error and excess >= @min_excess_failures
+  defp regressed?(cj, cf, kj, kf, significance),
+    do: cf >= @min_failures and binomial_tail(cj, cf, (kf + 1) / (kj + 2)) < significance
+
+  @doc false
+  # The post-promotion watch's verdict: the promotion gate's test at the
+  # watch's level, once 20 jobs ran on the target.
+  def watch_regressed?(%{candidate: %{jobs: cj, failures: cf}, control: %{jobs: kj, failures: kf}}),
+    do: cj >= @watch_min_jobs and kj >= @min_control_jobs and regressed?(cj, cf, kj, kf, @watch_significance)
+
+  # P(X >= f) for X ~ Binomial(n, p): one minus the terms below f, each from
+  # the one before. The control's rate is smoothed (`(kf + 1) / (kj + 2)`)
+  # so a control without failures does not make any failure significant.
+  defp binomial_tail(n, f, p) do
+    {below, _term} =
+      Enum.reduce(0..(f - 1)//1, {0.0, :math.pow(1 - p, n)}, fn k, {sum, term} ->
+        {sum + term, term * (n - k) / (k + 1) * p / (1 - p)}
+      end)
+
+    1 - below
+  end
+
+  ## Post-promotion watch
+
+  @doc """
+  Whether a runner image was withdrawn: the post-promotion check, or an
+  operator, put the line that ran it back on its previous image. Dispatch
+  stops an idle Pod still on it at its next poll instead of at the
+  controller's roll pace.
+  """
+  def withdrawn_image?(image) when is_binary(image) do
+    ImageRolloutLine
+    |> where([l], l.target_image == ^image and l.watch_status == :reverted)
+    |> Repo.exists?()
+  end
+
+  @doc """
+  How many things about the platform's runner image rollouts need an
+  operator: a paused rollout, and lines of its newest rollout the watch
+  found regressed but could not revert. The attention alert reads it.
+  """
+  def attention(platform) when platform in @platforms do
+    paused = ImageRollout |> where([r], r.platform == ^platform and r.status == :paused) |> Repo.aggregate(:count)
+
+    newest =
+      ImageRollout
+      |> where([r], r.platform == ^platform and r.status != :aborted)
+      |> order_by([r], desc: r.inserted_at, desc: r.id)
+      |> limit(1)
+      |> select([r], r.id)
+
+    regressed =
+      ImageRolloutLine
+      |> where([l], l.watch_status == :regressed and l.runner_image_rollout_id in subquery(newest))
+      |> Repo.aggregate(:count)
+
+    paused + regressed
+  end
+
+  defp watch_promoted do
+    ImageRolloutLine
+    |> join(:inner, [l], r in ImageRollout, on: r.id == l.runner_image_rollout_id)
+    |> where([l], l.watch_status == :watching)
+    |> select([l, r], {r, l})
+    |> Repo.all()
+    |> Enum.each(fn {rollout, line} -> watch_line(rollout, line) end)
+  end
+
+  defp watch_line(rollout, line) do
+    cond do
+      superseded?(rollout) ->
+        end_watch(rollout, line, :cleared, %{reason: "superseded"})
+
+      line.watch_checked_at && DateTime.diff(now(), line.watch_checked_at, :second) < @watch_interval_seconds ->
+        :ok
+
+      true ->
+        outcomes =
+          ImageCandidates.promoted_outcomes(
+            line_pool(line),
+            line.baseline_image,
+            line.target_image,
+            line.staged_at || line.promoted_at,
+            line.promoted_at
+          )
+
+        cond do
+          watch_regressed?(outcomes) ->
+            withdraw(rollout, line, @system_actor, nil, outcomes, false)
+
+          DateTime.diff(now(), line.promoted_at, :second) >= @watch_seconds ->
+            end_watch(rollout, line, :cleared, outcomes)
+
+          true ->
+            line |> ImageRolloutLine.update_changeset(%{watch_checked_at: now()}) |> Repo.update!()
+        end
+    end
+  end
+
+  # A newer rollout of the platform judges its own lines against these
+  # images, and reverting under it would move its baselines.
+  defp superseded?(rollout) do
+    ImageRollout
+    |> where(
+      [r],
+      r.platform == ^rollout.platform and r.status != :aborted and r.inserted_at > ^rollout.inserted_at and
+        r.id != ^rollout.id
+    )
+    |> Repo.exists?()
+  end
+
+  defp line_pool(line), do: String.replace_suffix(line.candidate_pool, "-candidate", "")
+
+  defp end_watch(rollout, line, status, metadata) do
+    line
+    |> ImageRolloutLine.update_changeset(%{watch_status: status, watch_checked_at: now(), watch_ended_at: now()})
+    |> Repo.update!()
+
+    record_event(rollout, "watch_ended", @system_actor, nil, Map.merge(metadata, %{line: line.line, status: status}))
+  end
+
+  # Puts the line back on its baseline when its hosts still hold it (or the
+  # operator forces it, and jobs then wait on the pull), and otherwise
+  # leaves it on the target and alerts.
+  defp withdraw(rollout, line, actor, reason, outcomes, force) do
+    revertible? = is_binary(line.baseline_image) and (force or ImageStaging.baseline_cached?(rollout.platform, line))
+    metadata = Map.merge(outcomes || %{}, %{line: line.line, image: line.target_image, baseline: line.baseline_image})
+
+    if revertible? and LineImages.promote(line.line, line.baseline_image) == :ok do
+      line
+      |> ImageRolloutLine.update_changeset(%{watch_status: :reverted, watch_checked_at: now(), watch_ended_at: now()})
+      |> Repo.update!()
+
+      record_event(rollout, "line_reverted", actor, reason, metadata)
+      Notifier.notify(:reverted, rollout, metadata)
+      {:ok, :reverted}
+    else
+      line
+      |> ImageRolloutLine.update_changeset(%{watch_status: :regressed, watch_checked_at: now(), watch_ended_at: now()})
+      |> Repo.update!()
+
+      record_event(rollout, "line_regressed", actor, reason, metadata)
+      Notifier.notify(:regressed, rollout, metadata)
+      {:ok, :regressed}
+    end
+  end
+
+  @doc """
+  Puts a promoted line back on its baseline image by hand, as the watch does
+  for a regression. Without `force: true` the line stays when its hosts no
+  longer hold the baseline, since every job would then wait on a pull.
+  """
+  def revert_line(%ImageRollout{} = rollout, line_key, actor, reason, opts \\ []) when is_binary(actor) do
+    case Repo.get_by(ImageRolloutLine, runner_image_rollout_id: rollout.id, line: line_key) do
+      %ImageRolloutLine{promoted_at: %DateTime{}} = line ->
+        withdraw(rollout, line, actor, reason, nil, Keyword.get(opts, :force, false))
+
+      %ImageRolloutLine{} ->
+        {:error, :not_promoted}
+
+      nil ->
+        {:error, :unknown_line}
+    end
   end
 
   ## Operator verbs
@@ -651,10 +917,16 @@ defmodule Tuist.Runners.ImageRollouts do
     end)
   end
 
-  @doc "Skips the remaining waves: the next tick promotes every staged line."
-  def expedite(%ImageRollout{} = rollout, actor, reason) when is_binary(actor) do
+  @doc """
+  Skips the remaining waves: the next tick promotes every staged line whose
+  probe passed (in production). `waive_probes: true` passes the lines whose
+  probe is pending or failed, and records who did.
+  """
+  def expedite(%ImageRollout{} = rollout, actor, reason, opts \\ []) when is_binary(actor) do
     with_locked_rollout(rollout.id, fn
       %ImageRollout{status: status} = rollout when status in [:running, :paused] ->
+        if Keyword.get(opts, :waive_probes, false), do: waive_probes(rollout, actor, reason)
+
         rollout =
           rollout
           |> ImageRollout.update_changeset(%{
@@ -689,6 +961,13 @@ defmodule Tuist.Runners.ImageRollouts do
       rollout ->
         {:error, {:not_abortable, rollout.status}}
     end)
+  end
+
+  defp waive_probes(rollout, actor, reason) do
+    for %ImageRolloutLine{probe_status: status} = line <- lines(rollout), status != :passed do
+      line |> ImageRolloutLine.update_changeset(%{probe_status: :passed, probed_at: now()}) |> Repo.update!()
+      record_event(rollout, "probe_waived", actor, reason, %{line: line.line, was: status})
+    end
   end
 
   ## Helpers

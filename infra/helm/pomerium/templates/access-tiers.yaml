@@ -679,7 +679,10 @@ subjects:
 #     tuist.dev/os-update site requests; on a rack Linux machine, the
 #     tuist.dev/tailscale-version pin. Both pins are their host's no-deploy
 #     Tailscale revert. Patch only: the lender writes a lease's spec, and the
-#     operator makes and deletes both.
+#     operator makes and deletes both. RBAC cannot narrow a patch to metadata,
+#     so the write-tier fence (tuist-write-tier-rack-annotations) refuses any
+#     change beyond annotations, and the CAPI operator honours a rack Linux
+#     pin only from rackLinuxFleet.tailscale.allowedVersions.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

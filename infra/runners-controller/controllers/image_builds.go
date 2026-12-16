@@ -61,7 +61,7 @@ func (r *AutoscalerReconciler) imageBuilders(ctx context.Context, fleetSelector 
 		}
 		builder := imageBuilder{node: pod.Spec.NodeName}
 		if builder.node == "" {
-			if pod.Spec.NodeSelector[fleetNodePoolLabel] != fleetSelector || !rejectedForCapacity(pod, now) {
+			if pod.Spec.NodeSelector[fleetNodePoolLabel] != fleetSelector || !rejectedForCapacity(pod, now, preemptionWait) {
 				continue
 			}
 			builder.waiting = true
@@ -91,5 +91,5 @@ func imageBuildsPreemption(builders []imageBuilder) *preemptionPool {
 	if waiting == 0 || cost <= 0 {
 		return nil
 	}
-	return &preemptionPool{name: imageBuildsPoolName, cost: cost, queued: waiting, rejected: waiting}
+	return &preemptionPool{name: imageBuildsPoolName, cost: cost, queued: waiting, rejected: waiting, rejectedLong: waiting}
 }

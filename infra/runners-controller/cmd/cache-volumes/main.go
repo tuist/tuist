@@ -86,6 +86,10 @@ type request struct {
 	UID          int    `json:"uid"`
 	// RequestedVolumeBytes is forwarded only when valid; anything else is dropped.
 	RequestedVolumeBytes cachevolumes.RequestedSize `json:"requested_volume_bytes"`
+	// Mount is "guest" from a client that loop-mounts the volume's image in
+	// its VM itself (cachevolumes.MountGuest). Older clients bind directories
+	// of a volume the host mounted, so anything else keeps that.
+	Mount string `json:"mount"`
 }
 
 func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
@@ -161,10 +165,20 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 	if input.RequestedVolumeBytes > 0 {
 		fields["requested_volume_bytes"] = int64(input.RequestedVolumeBytes)
 	}
+	// The guest picks the mode, so each mode gets its own lineage: a guest
+	// writes its image at the block level, and the host kernel must never mount
+	// a master a guest wrote.
+	fields["mount"] = "host"
+	if input.Mount == cachevolumes.MountGuest {
+		fields["mount"] = cachevolumes.MountGuest
+	}
 	body, _ := json.Marshal(fields)
 	authorizing := time.Now()
 	identity, err := a.authorize(ctx, input.PodUID, start, body)
 	identity.ManagedKey = cachevolumes.ManagedKey(input.Key)
+	if input.Mount == cachevolumes.MountGuest && identity.Kind == "" && identity.Format == "" {
+		identity.Mount = cachevolumes.MountGuest
+	}
 	if err == nil {
 		subject = cachevolumes.SubjectOf(cachevolumes.Slot{Identity: identity, PodName: input.PodName})
 	}
@@ -197,7 +211,11 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"directory": identity.Scope, "warm": warm, "id": identity.ID})
+	response := map[string]any{"directory": identity.Scope, "warm": warm, "id": identity.ID}
+	if identity.ReadOnlyReason != "" {
+		response["read_only_reason"] = identity.ReadOnlyReason
+	}
+	json.NewEncoder(w).Encode(response)
 }
 func (a *agent) gone(name, uid string) (bool, error) {
 	if _, ok := a.goneUIDs.Load(uid); ok {

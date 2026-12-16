@@ -705,7 +705,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       }
 
       assert output({:selected, selection}) ==
-               "Tuist: coverage-based test selection: 0 of 6 tests selected, 6 skipped\n  Nothing selected in 2 modules: A, B\n"
+               "Tuist: coverage-based test selection: 0 of 6 tests selected, 6 skipped (TUIST_TEST_SELECTIVE_TESTING=0 runs every test)\n  Nothing selected in 2 modules: A, B\n"
     end
 
     test "prints why coverage wasn't applied, and warns only when a request failed" do

@@ -80,8 +80,10 @@ defmodule TuistWeb.RunnerJobReportsController do
         "finished_at": 1750684860
       }
 
-  Closes the lifecycle row, frees the account's concurrency slot and
-  records the billable window. A failed write is reported as 500 rather
+  Closes the lifecycle row and records the billable window. The job
+  sends this from inside its VM, so it is not proof the VM stopped: the
+  account's concurrency slot is freed, and the window's end settled,
+  when the Pod stops. A failed write is reported as 500 rather
   than swallowed: the window is recorded nowhere else, and the hook
   retries on a non-2xx.
   """

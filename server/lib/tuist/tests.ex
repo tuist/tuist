@@ -683,6 +683,7 @@ defmodule Tuist.Tests do
           Map.get(attrs, :run_destinations, [])
         )
 
+      Coverage.RunInputs.written(run_inputs, "test_module_runs", test_case_runs_at, length(test_modules))
       Coverage.RunInputs.written(run_inputs, "test_case_runs", test_case_runs_at, length(test_case_runs))
       run_test_followups(test, test_case_runs, shard_plan)
 
@@ -793,6 +794,11 @@ defmodule Tuist.Tests do
     Map.get(destination, key) || Map.get(destination, Atom.to_string(key))
   end
 
+  # The coverage paths the evidence is scoped by: the coverage block's, or,
+  # for a processed bundle whose coverage the client sent on its own request,
+  # the ones the processor read off the bundle's manifest.
+  defp evidence_paths(attrs), do: coverage_paths(Map.get(attrs, :coverage)) || Map.get(attrs, :coverage_paths)
+
   defp coverage_paths(%{} = coverage), do: Map.get(coverage, :paths) || Map.get(coverage, "paths")
   defp coverage_paths(_coverage), do: nil
 
@@ -828,7 +834,7 @@ defmodule Tuist.Tests do
 
     result =
       enrich(test, "coverage evidence", fn ->
-        Coverage.Evidence.record(test, evidence, shard_index, paths: coverage_paths(Map.get(attrs, :coverage)))
+        Coverage.Evidence.record(test, evidence, shard_index, paths: evidence_paths(attrs))
       end)
 
     Coverage.Evidence.stored(test.project_id, evidence, result)
@@ -940,7 +946,7 @@ defmodule Tuist.Tests do
 
     attrs =
       attrs
-      |> Map.drop([:coverage, :xcode_coverage, :coverage_evidence])
+      |> Map.drop([:coverage, :xcode_coverage, :coverage_evidence, :coverage_paths])
       |> Map.put(:coverage_enabled, false)
       |> Map.put(:coverage_evidence_status, "")
       |> TestReport.normalize_facts()
@@ -1103,6 +1109,7 @@ defmodule Tuist.Tests do
               )
             end
 
+          Coverage.RunInputs.written(run_inputs, "test_module_runs", test_case_runs_at, length(test_modules))
           Coverage.RunInputs.written(run_inputs, "test_case_runs", test_case_runs_at, length(test_case_runs))
 
           # Every shard carries its own errors, and only unattributed issues
@@ -1374,7 +1381,7 @@ defmodule Tuist.Tests do
   def create_test_cases(project_id, test_case_data_list, existing_test_cases, opts \\ []) do
     test_run_id = Keyword.get(opts, :test_run_id)
     is_ci = Keyword.get(opts, :is_ci, false)
-    record_durations = Keyword.get(opts, :record_durations, true)
+    record_zero_durations = Keyword.get(opts, :record_zero_durations, true)
     build_system = Keyword.get(opts, :build_system, "xcode")
     now = NaiveDateTime.utc_now()
 
@@ -1391,7 +1398,7 @@ defmodule Tuist.Tests do
         existing = Map.get(existing_data, id, %{recent_durations: []})
 
         new_durations =
-          if record_durations,
+          if record_zero_durations or data.duration > 0,
             do: Enum.take([data.duration | existing.recent_durations], 50),
             else: existing.recent_durations
 
@@ -2971,7 +2978,9 @@ defmodule Tuist.Tests do
           test_run_id: test.id,
           is_ci: test.is_ci,
           build_system: test.build_system,
-          record_durations: not (test.scheme == "cargo test" or String.starts_with?(test.scheme || "", "cargo test · "))
+          # Plain `cargo test` reports 0 for the tests a binary ran whole, which nothing timed.
+          record_zero_durations:
+            not (test.scheme == "cargo test" or String.starts_with?(test.scheme || "", "cargo test · "))
         )
       end
 

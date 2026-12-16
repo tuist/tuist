@@ -204,6 +204,12 @@ with new configuration (a Pod's environment cannot change).
   "GUESTS_REACH_SERVER" (.Values.sandboxes.networkPolicy.guestServerAccess | default false | toString)
   "JAILER_ENABLED" (.Values.sandboxes.jailer | toString)
   "LOG_LEVEL" (.Values.sandboxes.logLevel | toString) }}
+{{- if $encrypted }}
+{{- /* The encrypted volume is its own filesystem, sparse on /data, so the
+daemon also reports /data, which the kubelet evicts on and which the server's
+placement line reads (Tuist.Sandboxes.Capacity). */}}
+{{- $_ := set $config "HOST_DATA_DIR" "/host/data" }}
+{{- end }}
 {{- if $checkoutAgent }}
 {{- $_ := set $config "CHECKOUT_AGENT_URL" (printf "http://%s.%s.svc.cluster.local:8090" $checkoutAgentName $checkoutAgentNamespace) }}
 {{- if .Values.sandboxes.checkoutWorkspacesGiB }}
@@ -225,11 +231,18 @@ running daemons alone. */}}
 {{- $_ := set $config "TOOLS_PMEM" "true" }}
 {{- end }}
 {{- end }}
-{{- /* The ci template installed by sandboxd on the nodes that run it,
-instead of by the installer DaemonSet on every node. */}}
+{{- /* The ci and android templates installed by sandboxd on the nodes that
+run them, instead of by the installer DaemonSet on every node. */}}
+{{- $installable := list }}
 {{- if and .Values.sandboxes.ciTemplate.enabled .Values.sandboxes.ciTemplate.onDemand }}
+{{- $installable = append $installable (printf "ci:%s:%v" .Values.sandboxes.ciTemplate.tagSuffix .Values.sandboxes.ciTemplate.rootfsGiB) }}
+{{- end }}
+{{- if .Values.sandboxes.androidTemplate.enabled }}
+{{- $installable = append $installable (printf "android:%s:%v" .Values.sandboxes.androidTemplate.tagSuffix .Values.sandboxes.androidTemplate.rootfsGiB) }}
+{{- end }}
+{{- if $installable }}
 {{- $_ := set $config "TEMPLATE_IMAGE_REPOSITORY" (.Values.sandboxes.templateImage.repository | toString) }}
-{{- $_ := set $config "INSTALLABLE_TEMPLATES" (printf "ci:%s:%v" .Values.sandboxes.ciTemplate.tagSuffix .Values.sandboxes.ciTemplate.rootfsGiB) }}
+{{- $_ := set $config "INSTALLABLE_TEMPLATES" (join "," $installable) }}
 {{- end }}
 {{- if .Values.sandboxes.uffdResumes }}
 {{- $_ := set $config "UFFD_RESUMES" "true" }}
@@ -353,6 +366,14 @@ spec:
           operator: Exists
         - key: tuist.dev/floor-for
           operator: Exists
+        # The cache-volumes agent taints a host low on /data. The server stops
+        # placing sandboxes there and archives its paused ones, which needs the
+        # daemon. Without this, a Pod replaced while the host was held (a
+        # deploy, 2026-12-11 on xnmp9) left its sandboxes unreachable until
+        # the disk freed up, which nothing could do without the daemon.
+        - key: tuist.dev/disk-guard
+          operator: Exists
+          effect: NoSchedule
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -399,6 +420,17 @@ spec:
               valueFrom: {fieldRef: {fieldPath: metadata.uid}}
             - name: POD_NAMESPACE
               valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+          # KEY_TRANSPORT and KEY_TRANSPORT_PERCENT (infra/kura-volumes-csi/
+          # security/key-management.md) come only from this ConfigMap, which
+          # no chart renders: an operator creates or patches it with kubectl
+          # and a deploy never resets it. The init container reads it on the
+          # Pod's next start, so changing it never restarts a running
+          # sandbox. Without it the node keeps v2. Never set either name
+          # under env above: an explicit env entry beats envFrom.
+          envFrom:
+            - configMapRef:
+                name: sandboxd-key-transport
+                optional: true
           securityContext:
             # Loop devices, dm-crypt and a mount that propagates to the host.
             privileged: true
@@ -461,6 +493,11 @@ spec:
             - name: DIRECT_EXEC_ADDR
               value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
             {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            # Forwarded guest ports (open_port tickets).
+            - name: PORT_RELAY_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxes.portRelay.port }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -517,6 +554,10 @@ spec:
               value: {{ $config.CPU_CEILING_MILLI | quote }}
             - name: DISK_BUDGET_GIB
               value: {{ $config.DISK_BUDGET_GIB | quote }}
+            {{- if $config.HOST_DATA_DIR }}
+            - name: HOST_DATA_DIR
+              value: {{ $config.HOST_DATA_DIR | quote }}
+            {{- end }}
             # The guests reach the Tuist API through its public URL; the
             # in-cluster server (SERVER_URL's Service and its Pods' port) and
             # the archive store are the daemon's alone.
@@ -568,6 +609,11 @@ spec:
             - name: DIRECT_EXEC_ADDR
               value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
             {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            # Forwarded guest ports (open_port tickets).
+            - name: PORT_RELAY_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxes.portRelay.port }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -609,6 +655,10 @@ spec:
             - name: direct-exec
               containerPort: {{ .Values.sandboxSsh.ptyPort }}
             {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            - name: port-relay
+              containerPort: {{ .Values.sandboxes.portRelay.port }}
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: admin
               containerPort: {{ .Values.sandboxes.admin.port }}
@@ -627,6 +677,12 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data/sandboxes
+            {{- if $encrypted }}
+            # Only statfs'd, for HOST_DATA_DIR.
+            - name: host-data
+              mountPath: /host/data
+              readOnly: true
+            {{- end }}
             - name: kvm
               mountPath: /dev/kvm
             - name: tun
@@ -1111,6 +1167,27 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.sandboxSsh.ptyPort }}
+    {{- end }}
+    {{- if .Values.sandboxes.portRelay.enabled }}
+    # Port forwards: the server and the HTTPS ports gateway, to the relay only.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "server") | nindent 14 }}
+        {{- if .Values.sandboxPorts.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ports") | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandboxes.portRelay.port }}
     {{- end }}
     {{- if .Values.sandboxes.admin.enabled }}
     # Bring-up only: validation Jobs in this namespace labelled as admin

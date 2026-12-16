@@ -168,6 +168,16 @@ spec:
         - protocol: TCP
           port: 4000
     {{- end }}
+    {{- if and .Values.sandboxes.enabled .Values.sandboxes.portRelay.enabled }}
+    # Port forwards to Linux sandboxes: sandboxd's port relay.
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {tuist.dev/sandboxd: "true"}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandboxes.portRelay.port }}
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

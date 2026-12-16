@@ -44,11 +44,13 @@ func main() {
 	var otlpTracesEndpoint string
 	var deploymentEnvironment string
 	var privateReplication bool
+	var managedCredentials bool
 	var egressTreeNodePools string
 	var schedulerName string
 	var connectivityDiagnosticsInstances string
 	var connectivityDiagnosticsExpiresAt string
 	var connectivityDiagnosticsPrepare bool
+	var peerDialPolicy string
 	var serverCAConfigMap string
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
@@ -60,12 +62,15 @@ func main() {
 	flag.StringVar(&publicTLSDNSNames, "public-tls-dns-names", "", "Comma-separated names for the shared wildcard Certificate the controller maintains (e.g. *.kura.tuist.dev); leave empty to manage that Certificate elsewhere")
 	flag.StringVar(&otlpTracesEndpoint, "otlp-traces-endpoint", "", "Default OTLP traces endpoint injected into managed Kura pods when they do not set one explicitly")
 	flag.StringVar(&deploymentEnvironment, "deployment-environment", "production", "Deployment environment injected into managed Kura pods for OpenTelemetry and Sentry")
+	flag.BoolVar(&managedCredentials, "managed-credentials", false, "Give each Kura pod a tenant-bound control-plane credential instead of kura-shared-secrets (needs a server that verifies them)")
 	flag.BoolVar(&privateReplication, "private-replication", false, "Derive OVH peer topology from converged private host routes")
 	flag.StringVar(&egressTreeNodePools, "egress-tree-node-pools", "", "Comma-separated node pools the egress-tree agent shapes; their Kura pods drop the Cilium egress-bandwidth annotation")
 	flag.StringVar(&schedulerName, "scheduler-name", "", "Scheduler that new and re-imaged Kura pods ask for; empty keeps the default scheduler")
 	flag.StringVar(&connectivityDiagnosticsInstances, "connectivity-diagnostics-instances", "", "Comma-separated exact KuraInstance names enabling built-in connectivity telemetry in watch-namespace")
 	flag.StringVar(&connectivityDiagnosticsExpiresAt, "connectivity-diagnostics-expires-at", "", "Absolute RFC3339 expiry, at most 24 hours ahead; missing or invalid disables diagnostics")
 	flag.BoolVar(&connectivityDiagnosticsPrepare, "connectivity-diagnostics-prepare", false, "Prepare restart-free diagnostics on new StatefulSets and normal runtime image changes; requires the compatible controller rollback floor")
+
+	flag.StringVar(&peerDialPolicy, "peer-dial-policy", "", "KURA_PEER_DIAL_POLICY (audit or enforce) managed pods adopt on new StatefulSets and normal runtime image changes; empty leaves it off")
 
 	flag.StringVar(&serverCAConfigMap, "server-ca-configmap", "", "ConfigMap in watch-namespace with the server's internal CA (ca.crt), mounted by instances whose control-plane URL is https in the cluster")
 
@@ -78,6 +83,10 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	if !controllers.ValidPeerDialPolicy(peerDialPolicy) {
+		setupLog.Info("peer dial policy disabled: --peer-dial-policy must be empty, audit or enforce", "value", peerDialPolicy)
+		peerDialPolicy = ""
+	}
 	probeInstances := splitNames(connectivityDiagnosticsInstances)
 	probeExpiry, expiryErr := time.Parse(time.RFC3339, connectivityDiagnosticsExpiresAt)
 	if len(probeInstances) != 0 {
@@ -136,6 +145,7 @@ func main() {
 		OTLPTracesEndpoint:               otlpTracesEndpoint,
 		Environment:                      deploymentEnvironment,
 		PrivateReplication:               privateReplication,
+		ManagedCredentials:               managedCredentials,
 		EgressTreeNodePools:              splitNames(egressTreeNodePools),
 		SchedulerName:                    schedulerName,
 		MetricsClient:                    metricsClient,
@@ -144,6 +154,7 @@ func main() {
 		ConnectivityDiagnosticsInstances: probeInstances,
 		ConnectivityDiagnosticsExpiresAt: probeExpiry,
 		ConnectivityDiagnosticsPrepare:   connectivityDiagnosticsPrepare,
+		PeerDialPolicy:                   peerDialPolicy,
 		ServerCAConfigMap:                serverCAConfigMap,
 	}
 	if stableZone != "" {

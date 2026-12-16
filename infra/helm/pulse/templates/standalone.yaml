@@ -97,14 +97,16 @@ spec:
       annotations:
         {{- /* The checksum hashes every value, so the migration's own values
         would restart the pod that still serves; keep the live one until it
-        is removed. `tls` is left out: it only configures the cluster
-        topology's frontends, and each environment's step would otherwise
-        restart this one. */}}
+        is removed. `tls` and `cluster.kafka.tls` are left out: they only
+        configure the cluster topology's frontends and Kafka, and each
+        environment's step would otherwise restart this one. */}}
         {{- $live := lookup "apps/v1" "StatefulSet" .Release.Namespace "pulse" }}
         {{- if and .Values.migration.standalone $live }}
         checksum/config: {{ index $live.spec.template.metadata.annotations "checksum/config" | quote }}
         {{- else }}
-        checksum/config: {{ toJson (omit .Values "tls") | sha256sum }}
+        {{- $values := omit .Values "tls" | deepCopy }}
+        {{- $_ := unset $values.cluster.kafka "tls" }}
+        checksum/config: {{ toJson $values | sha256sum }}
         {{- end }}
     spec:
       automountServiceAccountToken: false

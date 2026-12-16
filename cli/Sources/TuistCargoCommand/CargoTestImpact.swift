@@ -1,6 +1,8 @@
 import Foundation
 import Path
 import TuistAlert
+import TuistCI
+import TuistEnvironment
 import TuistGit
 import TuistServer
 
@@ -9,8 +11,10 @@ import TuistServer
 /// the Xcode client's `TestImpactSelector`, against the same endpoints, as Mix's is.
 ///
 /// The project opts in with `[selective_testing] strategy = "coverage"` (in `tuist.toml`, or under
-/// `[workspace.metadata.tuist]` in `Cargo.toml`); a run selects only when it collects coverage, which keeps the
-/// evidence fresh, and never with `TUIST_TEST_SELECTIVE_TESTING=0`. Both run each test in a process of its own,
+/// `[workspace.metadata.tuist]` in `Cargo.toml`); every run selects, with or without coverage, never with
+/// `TUIST_TEST_SELECTIVE_TESTING=0`. Only a run with coverage scoped to tests (`[test_insights.coverage] scope = "test"`,
+/// `TUIST_TEST_COVERAGE_SCOPE`) records evidence, so others select from what such runs recorded. Both run each
+/// test in a process of its own,
 /// nextest itself and plain `cargo test` through Tuist's runner (`CargoTestRunner`), which reads the skip list from
 /// its plan file. Each records evidence and selects within its own scope, the scheme its runs report.
 ///
@@ -46,17 +50,39 @@ struct CargoTestImpact {
     var gitController = GitController()
     var resolveBaselineService = ResolveTestImpactBaselineService()
     var createRunService: CreateTestImpactRunServicing = CreateTestImpactRunService()
+    var gitHistoryService: GitHistoryServicing = GitHistoryService()
 
-    /// Whether the invocation selects: the project opts in, the run collects coverage, and the switch that turns
-    /// selective testing off for `tuist test` (`TUIST_TEST_SELECTIVE_TESTING`) isn't false. A shard plan's build
-    /// (`test-build`, or `test --no-run` with shard counts) collects no coverage itself, its shards do, so it selects
-    /// when the project uploads coverage.
+    /// Whether the invocation selects: the project opts in, the switch that turns selective testing off for
+    /// `tuist test` (`TUIST_TEST_SELECTIVE_TESTING`) isn't false, and the run is one that selects (`selectsHere`).
+    /// Coverage needn't be on.
     static func applies(_ context: CargoExecutionContext) -> Bool {
-        guard context.reporting.selectionTrackedFiles != nil,
-              !["0", "false", "no"].contains(context.environment["TUIST_TEST_SELECTIVE_TESTING"]?.lowercased() ?? "")
-        else { return false }
+        context.reporting.selectionTrackedFiles != nil
+            && !["0", "false", "no"].contains(context.environment["TUIST_TEST_SELECTIVE_TESTING"]?.lowercased() ?? "")
+            && selectsHere(
+                locally: context.reporting.selectsLocally,
+                isCI: CIController().ciInfo() != nil || Environment.current.isCI,
+                environment: context.environment
+            )
+    }
+
+    /// Whether selection runs where the invocation runs, as for `tuist test`: always on CI, and locally only with
+    /// `[selective_testing] local = true` or `TUIST_TEST_SELECTIVE_TESTING_LOCAL=1`; `0` turns local selection off.
+    static func selectsHere(locally: Bool, isCI: Bool, environment: [String: String]) -> Bool {
+        if isCI { return true }
+        switch environment["TUIST_TEST_SELECTIVE_TESTING_LOCAL"]?.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "1", "true", "yes": return true
+        case "0", "false", "no": return false
+        default: return locally
+        }
+    }
+
+    /// Whether the invocation's tests record evidence: each test process recorded under coverage. A shard plan's build
+    /// (`test-build`, or `test --no-run` with shard counts) collects no coverage itself; its shards do when the
+    /// project uploads coverage scoped to tests.
+    private var recordsEvidence: Bool {
         let plansShards = CargoInvocation(context.arguments).command == "test-build" || !context.shardOptions.isEmpty
-        return context.coverage != nil || (plansShards && context.reporting.uploadsCoverage)
+        if plansShards { return context.reporting.uploadsCoverage && context.reporting.recordsEvidence }
+        return context.coverage?.attributes == true
     }
 
     /// The scope a run's baselines must have: the scheme its test reports carry.
@@ -86,37 +112,31 @@ struct CargoTestImpact {
             warn("the checkout couldn't be read: \(error.localizedDescription)")
             return .none
         }
-        // The checkout's commit has to be in the server's graph for the baseline walk to start from it. The report
-        // publishes the same history again, which the process remembers, so nothing is sent twice.
-        _ = await GitHistoryService().publish(
+        // The checkout's commit has to be in the server's graph, and its files stored, for the server to resolve the
+        // baseline and diff. The process remembers what it sent, so the report sends nothing again.
+        _ = await gitHistoryService.sync(
             gitInfo: gitInfo, workingDirectory: repository, fullHandle: context.reporting.handle,
             serverURL: context.reporting.serverURL, coverage: true
         )
-        let limits = GitHistoryLimits(remoteAccess: GitHistoryService.remoteAccess(coverage: true))
-        var refs = [gitInfo.ref?.hasPrefix("refs/pull/") == true ? gitInfo.ref : nil, gitInfo.baseBranch ?? gitInfo.branch]
-            .compactMap { $0 }
+        let uncommittedFiles = await uncommittedFiles(repository: repository)
+        let filesStatus = await gitHistoryService.storeCommitFiles(
+            sha: checkout.sha, parentSHAs: checkout.parentSHAs, repositoryURL: gitInfo.remoteURLOrigin,
+            workingDirectory: repository, fullHandle: context.reporting.handle, serverURL: context.reporting.serverURL
+        )
         var ancestors: [String] = []
-        var baseline = await resolveBaseline(checkout: checkout, ancestors: ancestors, platform: platform)
-        if baseline == .unavailable(.historyUnknown) {
-            _ = await gitController.deepenShallowClone(workingDirectory: repository, refs: refs, limits: limits)
-            refs = []
-            ancestors = await gitController.ancestorSHAs(workingDirectory: repository, limit: Self.ancestorLimit)
-            baseline = await resolveBaseline(checkout: checkout, ancestors: ancestors, platform: platform)
-        }
         let basis: TestImpactRunRequest.Basis
-        switch baseline {
-        case .notEnabled:
-            return .none
-        case let .failed(message):
-            warn(message)
-            return .none
-        case let .unavailable(reason):
-            basis = .fallback(reason)
-        case let .baseline(sha, diffCached):
-            basis = await diffBasis(
-                baselineSHA: sha, diffCached: diffCached, repository: repository, refs: refs, limits: limits,
-                modules: modules
-            )
+        switch filesStatus {
+        case .stored:
+            basis = .serverResolved(fallbackReason: nil, dirty: !uncommittedFiles.isEmpty)
+        case .pending:
+            basis = .serverResolved(fallbackReason: .commitFilesPending, dirty: !uncommittedFiles.isEmpty)
+        case .failed:
+            basis = .serverResolved(fallbackReason: .commitFilesUnavailable, dirty: !uncommittedFiles.isEmpty)
+        case .unsupported:
+            guard let clientDiffed = await clientDiffedBasis(
+                gitInfo: gitInfo, checkout: checkout, repository: repository, platform: platform, modules: modules
+            ) else { return .none }
+            (basis, ancestors) = clientDiffed
         }
         let patterns = await scopePatterns(repository: repository)
         let request = TestImpactRunRequest(
@@ -134,7 +154,8 @@ struct CargoTestImpact {
             destination: nil,
             scope: scope,
             trackedFiles: patterns.trackedFiles,
-            paths: patterns.paths
+            paths: patterns.paths,
+            uncommittedFiles: uncommittedFiles
         )
         switch await createRunService.createTestImpactRun(
             fullHandle: context.reporting.handle, serverURL: context.reporting.serverURL, request: request
@@ -147,14 +168,26 @@ struct CargoTestImpact {
                     + (unselected.isEmpty ? "" : "\n  Nothing selected in \(unselected.count) test "
                         + (unselected.count == 1 ? "binary: " : "binaries: ")
                         + unselected.sorted().joined(separator: ", "))
+                    + (recordsEvidence ? "" : "\n  This run records no evidence (it needs coverage on and scoped to tests), "
+                        + "so the tests it passes are selected again until a run that records evidence passes them.")
             )
             return .selected(runID: selection.runID, skippedTests: selection.skippedTests)
         case let .fallback(runID, reason, matchedPath):
-            Self.print(
-                "Tuist: coverage-based test selection not applied: \(reason?.rawValue ?? "unknown")"
-                    + (matchedPath.map { " (\($0))" } ?? "") + ", so every test runs."
-            )
+            var dirtyPaths = uncommittedFiles.map(\.path)
+            if case let .baseline(_, changedFiles, _) = basis {
+                dirtyPaths += (changedFiles ?? []).filter(\.dirty).map(\.path)
+            }
+            dirtyPaths = Array(Set(dirtyPaths))
+            let dirty = dirtyPaths == [matchedPath].compactMap { $0 } ? nil : Self.dirtyDetail(dirtyPaths)
+            // A completion warning, as `tuist test` reports it: a dirty checkout that turns selection off is easy to
+            // miss above the test output.
+            let path = matchedPath.map { " (\($0))" } ?? ""
+            let uncommitted = dirty.map { " Uncommitted changes in the checkout: \($0)." } ?? ""
+            let message = "Coverage-based test selection not applied: \(reason?.rawValue ?? "unknown reason")\(path)."
+            AlertController.current.warning(.alert("\(message) Every test ran.\(uncommitted)"))
             return .fallback(runID: runID)
+        case .notEnabled:
+            return .none
         case let .failed(message):
             warn(message)
             return .none
@@ -170,6 +203,58 @@ struct CargoTestImpact {
             directory: context.directory
         )
         return version?.split(separator: "\n").first { $0.hasPrefix("host: ") }.map { String($0.dropFirst(6)) }
+    }
+
+    /// A dirty checkout's every uncommitted change to a tracked file, with its working-tree and HEAD blobs, sent
+    /// whatever the basis, fallbacks included, so the run can serve as a baseline.
+    private func uncommittedFiles(repository: AbsolutePath) async -> [TestImpactUncommittedFile] {
+        guard let dirty = try? await gitController.uncommittedTrackedFiles(workingDirectory: repository), !dirty.isEmpty,
+              let files = try? await gitController.uncommittedFiles(workingDirectory: repository)
+        else { return [] }
+        return files.map { TestImpactUncommittedFile(path: $0.path, status: $0.status, blob: $0.blobId, headBlob: $0.headBlobId) }
+    }
+
+    /// Against a server without commit files: the baseline request, then the client's own diff from it. Nil when
+    /// selection is off for the project or the request failed.
+    private func clientDiffedBasis(
+        gitInfo: GitInfo, checkout: GitCheckedOutCommit, repository: AbsolutePath, platform: String, modules: [String]
+    ) async -> (TestImpactRunRequest.Basis, [String])? {
+        let limits = GitHistoryLimits(remoteAccess: GitHistoryService.remoteAccess(coverage: true))
+        var refs = [gitInfo.ref?.hasPrefix("refs/pull/") == true ? gitInfo.ref : nil, gitInfo.baseBranch ?? gitInfo.branch]
+            .compactMap { $0 }
+        var ancestors: [String] = []
+        var baseline = await resolveBaseline(checkout: checkout, ancestors: ancestors, platform: platform)
+        if baseline == .unavailable(.historyUnknown) {
+            _ = await gitController.deepenShallowClone(workingDirectory: repository, refs: refs, limits: limits)
+            refs = []
+            ancestors = await gitController.ancestorSHAs(workingDirectory: repository, limit: Self.ancestorLimit)
+            baseline = await resolveBaseline(checkout: checkout, ancestors: ancestors, platform: platform)
+        }
+        switch baseline {
+        case .notEnabled:
+            return nil
+        case let .failed(message):
+            warn(message)
+            return nil
+        case let .unavailable(reason):
+            return (.fallback(reason), ancestors)
+        case let .baseline(sha, diffCached):
+            return (
+                await diffBasis(
+                    baselineSHA: sha, diffCached: diffCached, repository: repository, refs: refs, limits: limits,
+                    modules: modules
+                ),
+                ancestors
+            )
+        }
+    }
+
+    /// Up to five of the files that made the checkout dirty, so a CI log shows the cause.
+    static func dirtyDetail(_ paths: [String]) -> String? {
+        guard !paths.isEmpty else { return nil }
+        let shown = paths.sorted().prefix(5)
+        let rest = paths.count - shown.count
+        return shown.joined(separator: ", ") + (rest > 0 ? " and \(rest) more" : "")
     }
 
     private func resolveBaseline(

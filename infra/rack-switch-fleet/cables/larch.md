@@ -27,6 +27,11 @@ RackHost's, in the tuist chart's `rackFleet.hosts`.
 | larch-tor-a | 3 | larch-runner-a03 | en0 | copper | data | installed |
 | larch-tor-a | 4 | larch-runner-a04 | en0 | copper | data | installed |
 | larch-tor-a | 5 | larch-runner-a05 | en0 | copper | data | installed |
+| larch-tor-a | 6 | larch-runner-a06 | en0 | copper | data | installed |
+| larch-tor-a | 7 | larch-runner-a07 | en0 | copper | data | installed |
+| larch-tor-a | 8 | larch-runner-a08 | en0 | copper | data | installed |
+| larch-tor-a | 9 | larch-runner-a09 | en0 | copper | data | installed |
+| larch-tor-a | 10 | larch-runner-a10 | en0 | copper | data | installed |
 | larch-tor-a | 23 | larch-pdu-b | netpack | copper | management | installed |
 | larch-tor-a | 24 | larch-ats-b | netpack | copper | management | installed |
 | larch-tor-a | 25 | larch-tor-b |  | dac | isl | installed |
@@ -41,6 +46,11 @@ RackHost's, in the tuist chart's `rackFleet.hosts`.
 | larch-tor-b | 3 | larch-runner-b03 | en0 | copper | data | installed |
 | larch-tor-b | 4 | larch-runner-b04 | en0 | copper | data | installed |
 | larch-tor-b | 5 | larch-runner-b05 | en0 | copper | data | installed |
+| larch-tor-b | 6 | larch-runner-b06 | en0 | copper | data | installed |
+| larch-tor-b | 7 | larch-runner-b07 | en0 | copper | data | installed |
+| larch-tor-b | 8 | larch-runner-b08 | en0 | copper | data | installed |
+| larch-tor-b | 9 | larch-runner-b09 | en0 | copper | data | installed |
+| larch-tor-b | 10 | larch-runner-b10 | en0 | copper | data | installed |
 | larch-tor-b | 21 | larch-edge-a | bmc | copper | management | planned |
 | larch-tor-b | 22 | larch-store-a | bmc | copper | management | installed |
 | larch-tor-b | 23 | larch-pdu-a | netpack | copper | management | installed |

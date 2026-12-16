@@ -15,7 +15,7 @@ defmodule TuistEx.MixProject do
         # The tests serve fake caches; since 1.0 the server is its own package.
         {:grpc_server, "~> 1.1", only: :test},
         # Older Mint generators iterate atom-keyed maps and produce unstable BEAMs.
-        {:mint, ">= 1.10.2 and < 2.0.0"},
+        {:mint, ">= 1.12.0 and < 2.0.0"},
         {:quokka, "~> 2.13", only: [:dev, :test], runtime: false},
         {:mimic, "~> 2.0", only: :test},
         {:ex_doc, "~> 0.40", only: :dev, runtime: false}

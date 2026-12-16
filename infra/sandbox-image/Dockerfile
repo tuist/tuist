@@ -68,8 +68,8 @@ RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRR
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl unzip libssl3t64 libncurses6 libtinfo6 \
     && rm -rf /var/lib/apt/lists/*
-ARG ERLANG_VERSION=29.1.3
-ARG ERLANG_SHA256=1436e790ad4d3d0e8737c3f81010df48460be8bb981b24395ffdb50eb2bdf322
+ARG ERLANG_VERSION=29.2
+ARG ERLANG_SHA256=ae41f072f9a07336cdd921c8f53eb81c12ae8fc6d9140dd6c17703f2b51ca30b
 ARG ELIXIR_VERSION=1.20.5
 ARG ELIXIR_SHA256=f424d6f0bb710a1d4898f2645d8ad6cab3f5eab8d71848c0dda2579d3a8e8a06
 ARG HEX_VERSION=2.7.0
@@ -309,6 +309,58 @@ RUN locale-gen en_US.UTF-8 && update-locale LANG=C.UTF-8 \
 # sandboxd: interactive shells start in the workspace.
 case "$-" in *i*) cd /workspace 2>/dev/null ;; esac
 EOF
+# The `android` template's guest (GUEST_IMAGE=android): the default guest plus
+# an Android SDK under /opt/android with one x86_64 system image, for the
+# cloud Android emulators `Tuist.Sandboxes.Devices` drives. It boots the KVM
+# kernel (infra/sandbox-kvm-kernel), which sandbox-image.yml passes as
+# KERNEL_URL. Each package is a pinned zip checked by SHA-256 rather than an
+# sdkmanager install, which always takes the channel's newest revision; the
+# versions are the ones the staging proof ran (emulator 37.3.10, AOSP API 34,
+# 2026-12-14). The emulator zip carries no package.xml, which avdmanager needs
+# to see it installed, so one is written from its revision.
+FROM guest AS android
+ARG ANDROID_CMDLINE_TOOLS=commandlinetools-linux-17093898_latest.zip
+ARG ANDROID_CMDLINE_TOOLS_SHA256=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
+ARG ANDROID_PLATFORM_TOOLS=platform-tools_r37.0.3-linux.zip
+ARG ANDROID_PLATFORM_TOOLS_SHA256=214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1
+ARG ANDROID_EMULATOR=emulator-linux_x64-16970787.zip
+ARG ANDROID_EMULATOR_SHA256=a4405349d8a9c52136ab7861e5331dc40e85574bd91cb8889a298a2ff4c52e26
+ARG ANDROID_SYSTEM_IMAGE=sys-img/android/x86_64-34_r04.zip
+ARG ANDROID_SYSTEM_IMAGE_SHA256=b57f6386af25b0fe5488e77196b43c03778c6760e6f4311611d090391b9cb2b3
+ARG ANDROID_SYSTEM_IMAGE_PATH=system-images/android-34/default
+ENV ANDROID_HOME=/opt/android ANDROID_SDK_ROOT=/opt/android
+# Java for avdmanager and apkanalyzer; the rest are libraries the headless
+# emulator still links (the proof's list).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        openjdk-17-jre-headless libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxrender1 \
+        libpulse0 libnss3 libxkbcommon-x11-0 libxcb-cursor0 libasound2t64 libglu1-mesa \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; base=https://dl.google.com/android/repository; tmp="$(mktemp -d)"; \
+    fetch() { curl -fsSL --retry 3 -o "$tmp/pkg.zip" "$base/$1" && echo "$2  $tmp/pkg.zip" | sha256sum -c - >/dev/null; }; \
+    mkdir -p "$ANDROID_HOME/cmdline-tools" "$ANDROID_HOME/$ANDROID_SYSTEM_IMAGE_PATH"; \
+    fetch "$ANDROID_CMDLINE_TOOLS" "$ANDROID_CMDLINE_TOOLS_SHA256"; \
+    unzip -q "$tmp/pkg.zip" -d "$tmp" && mv "$tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"; \
+    fetch "$ANDROID_PLATFORM_TOOLS" "$ANDROID_PLATFORM_TOOLS_SHA256" && unzip -q "$tmp/pkg.zip" -d "$ANDROID_HOME"; \
+    fetch "$ANDROID_EMULATOR" "$ANDROID_EMULATOR_SHA256" && unzip -q "$tmp/pkg.zip" -d "$ANDROID_HOME"; \
+    fetch "$ANDROID_SYSTEM_IMAGE" "$ANDROID_SYSTEM_IMAGE_SHA256" && unzip -q "$tmp/pkg.zip" -d "$ANDROID_HOME/$ANDROID_SYSTEM_IMAGE_PATH"; \
+    rm -rf "$tmp"; \
+    revision="$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/emulator/source.properties")"; \
+    major="${revision%%.*}"; rest="${revision#*.}"; minor="${rest%%.*}"; micro="${rest#*.}"; \
+    printf '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><ns2:repository xmlns:ns2="http://schemas.android.com/repository/android/common/02" xmlns:ns5="http://schemas.android.com/repository/android/generic/02"><localPackage path="emulator" obsolete="false"><type-details xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="ns5:genericDetailsType"/><revision><major>%s</major><minor>%s</minor><micro>%s</micro></revision><display-name>Android Emulator</display-name></localPackage></ns2:repository>\n' \
+        "$major" "$minor" "$micro" > "$ANDROID_HOME/emulator/package.xml"; \
+    # The checks the device scripts rely on: an AVD on the image, apkanalyzer
+    # and adb run, then the AVD goes so the template holds none.
+    export ANDROID_AVD_HOME="$(mktemp -d)"; \
+    echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n check \
+        -k "$(printf '%s' "$ANDROID_SYSTEM_IMAGE_PATH/x86_64" | tr / ';')" -d pixel_7 >/dev/null; \
+    "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx check; \
+    "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --help >/dev/null 2>&1 || [ "$?" = 1 ]; \
+    "$ANDROID_HOME/platform-tools/adb" version >/dev/null; \
+    rm -rf "$ANDROID_AVD_HOME"; \
+    chown -R user:user "$ANDROID_HOME"; \
+    printf 'export ANDROID_HOME=/opt/android ANDROID_SDK_ROOT=/opt/android\nexport PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"\n' \
+        > /etc/profile.d/android.sh
+
 # The sandbox guest contract, added to whichever image GUEST_IMAGE names: the
 # guest binaries, and the accounts and tools sandboxd and the server rely on
 # (scripts/guest-contract.sh). No package manager runs here, so the same step

@@ -165,6 +165,35 @@ type RunnerPoolSpec struct {
 	// +optional
 	NestedVirtualization bool `json:"nestedVirtualization,omitempty"`
 
+	// LargeShapeHosts lets a Linux pool use the hosts labelled
+	// tuist.dev/large-shape-host=true, and prefer them. Pools without it
+	// never schedule there, and agent sandboxes are reclaimed from them, so
+	// those hosts stay free for shapes that need nearly a whole host (16
+	// vCPU on a RISE-L). Such a pool still runs on the rest of the fleet.
+	// +optional
+	LargeShapeHosts bool `json:"largeShapeHosts,omitempty"`
+
+	// BorrowLargeShapeHosts lets a Linux pool without largeShapeHosts
+	// reserve a large-shape host whose only runner is an idle warm one of a
+	// large shape, once its queued Pods have been refused for capacity for
+	// a minute. The reservation retires that runner and labels the host
+	// (podtemplate.LargeShapeLentLabel) so this pool's Pods may seat there
+	// until it releases. A host is lent only while another idle warm
+	// large-shape runner stays on the large-shape hosts beyond their own
+	// queued jobs.
+	// +optional
+	BorrowLargeShapeHosts bool `json:"borrowLargeShapeHosts,omitempty"`
+
+	// PairOnHost steers a Linux pool's Pods onto hosts that already run a
+	// Pod of the same shape, so a shape that takes half a host (8 vCPU on a
+	// RISE-L) fills hosts two at a time instead of leaving the other half to
+	// small runners. Other Linux pools prefer hosts without such a Pod. The
+	// match is by shape (CPU and memory), so a rollout's `-candidate` pool
+	// pairs with its line's pool. Preferences only: a Pod still lands
+	// wherever it fits.
+	// +optional
+	PairOnHost bool `json:"pairOnHost,omitempty"`
+
 	// ExclusiveCPUs gives each runner Pod whole physical cores to itself.
 	// The Pod carries one Guaranteed Pod-level budget (`spec.resources`,
 	// requests equal to limits at podCPUMilli and podMemoryMB) instead of
@@ -333,6 +362,17 @@ type RunnerPoolAutoscaling struct {
 	// runner seats. Warm runners above the floor stay reclaimable.
 	// +optional
 	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
+
+	// DedicatedHosts keeps this many Linux hosts for the pool against other
+	// pools' queued jobs. Hosts marked for its protected floor
+	// (ProtectFloorFromSandboxes) normally lose their taint when queued jobs
+	// need their CPU; up to DedicatedHosts less the hosts its runners
+	// already hold, busy or idle, keep it. Past that the floor yields as
+	// before, so a busy pool does not take ever more hosts. It acts only
+	// through the floor's hosts, so a pool with MinWarmPoolFloor 0 keeps
+	// none. 0, the default, lets every floor host yield.
+	// +optional
+	DedicatedHosts int32 `json:"dedicatedHosts,omitempty"`
 
 	// MaxReplicas is the hard ceiling on the autoscaler-driven
 	// `spec.replicas` value. 0 disables autoscaling-driven scale

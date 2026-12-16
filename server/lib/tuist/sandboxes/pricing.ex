@@ -28,7 +28,10 @@ defmodule Tuist.Sandboxes.Pricing do
   (`Tuist.Runners.Allowance.sandbox_charges/3`).
 
   Usage before `Tuist.Environment.sandboxes_billing_starts_at/0`, and all of
-  it while that is unset, is covered as early access.
+  it while that is unset, is covered as early access. So is the usage of
+  cloud simulators' and emulators' hosts (`Tuist.Sandboxes.Simulators`)
+  before `Tuist.Environment.simulators_billing_starts_at/0`, which is set
+  when they are generally available.
   """
   alias Tuist.Accounts.Account
   alias Tuist.Billing.UsagePricing
@@ -45,18 +48,21 @@ defmodule Tuist.Sandboxes.Pricing do
   def cents_per_macos_minute, do: @cents_per_macos_minute
 
   @doc "Whether sandbox usage is billed now."
-  def billing_started? do
-    case Tuist.Environment.sandboxes_billing_starts_at() do
-      nil -> false
-      starts_at -> not DateTime.after?(starts_at, DateTime.utc_now())
-    end
+  def billing_started?, do: started?(Tuist.Environment.sandboxes_billing_starts_at())
+
+  defp started?(nil), do: false
+  defp started?(starts_at), do: not DateTime.after?(starts_at, DateTime.utc_now())
+
+  @doc "Whether the hosts of cloud simulators and emulators are billed now."
+  def simulators_billing_started? do
+    billing_started?() and started?(Tuist.Environment.simulators_billing_starts_at())
   end
 
   @doc """
   The runner compute-unit milliseconds the account's billable sandbox usage
   in `[from, to)` adds to each runner meter, `%{macos: ms, linux: ms}`,
   without platforms that ran nothing. Usage before billing started adds
-  nothing.
+  nothing, and a simulator host's usage before simulators are billed.
 
   A Mac's milliseconds are macOS compute units as they are. A Linux
   sandbox's vCPU- and GiB-milliseconds are worth what that many Linux
@@ -68,7 +74,12 @@ defmodule Tuist.Sandboxes.Pricing do
     case billable_from(from) do
       %DateTime{} = billable_from ->
         if DateTime.before?(billable_from, to),
-          do: account_id |> Analytics.billable_usage(billable_from, to) |> units(),
+          do:
+            account_id
+            |> Analytics.billable_usage(billable_from, to,
+              simulators_from: Tuist.Environment.simulators_billing_starts_at()
+            )
+            |> units(),
           else: %{}
 
       nil ->

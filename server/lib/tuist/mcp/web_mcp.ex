@@ -233,10 +233,13 @@ defmodule Tuist.MCP.WebMCP do
       Tools.GetSandbox,
       Tools.ListSandboxPorts,
       Tools.GetSandboxAnalytics,
+      Tools.GetSandboxUsage,
       Tools.ListSimulators,
       Tools.GetSandboxSettings,
       Tools.ListPrebuilds,
-      Tools.GetPrebuild
+      Tools.GetPrebuild,
+      Tools.ListSandboxSnapshots,
+      Tools.GetSandboxSnapshot
     ]
 
   defp page_tools("account-tokens", _build_system), do: [Tools.ListAccountTokens, Tools.GetAccountToken]

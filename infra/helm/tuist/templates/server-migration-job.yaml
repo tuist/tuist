@@ -138,6 +138,8 @@ spec:
               value: {{ .Values.postgresql.cnpg.roles.swiftRegistrySync.name | quote }}
             - name: TUIST_DATABASE_GRAFANA_ROLE
               value: {{ .Values.postgresql.cnpg.roles.grafanaRo.name | quote }}
+            - name: TUIST_ATLAS_DB_READONLY_ROLE
+              value: {{ .Values.postgresql.cnpg.roles.opsRo.name | quote }}
             {{- end }}
             {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
             {{- end }}

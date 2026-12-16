@@ -24,7 +24,7 @@ A build system decides which actions need to run and how their dependencies fit 
 
 Start with a supported cache or reporting integration on existing machines, or evaluate one CI job directly on [Tuist Runners](/marketing-markdown/runners). Project optimization is not a prerequisite for compute. Investigate unnecessary invalidation, task inputs, test setup, and retries alongside either path; compare machine size, concurrency, locality, and total charges before expanding. These native integrations do not require moving CI to Tuist.
 
-Tuist Runners are available to every Tuist account. Linux and macOS [sandboxes for coding agents](/en/docs-markdown/guides/features/sandboxes) are a separate, invite-only offering.
+Tuist Runners and Linux and macOS [sandboxes for coding agents](/en/docs-markdown/guides/features/sandboxes) are available to every Tuist account. Runners execute CI jobs; sandboxes keep an agent's workspace between commands.
 
 ## Choose the existing build system
 

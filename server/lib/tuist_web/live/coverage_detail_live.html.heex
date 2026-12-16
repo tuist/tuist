@@ -61,7 +61,7 @@
 
   <.tab_menu_horizontal>
     <.tab_menu_horizontal_item
-      :for={tab <- tabs(@subject)}
+      :for={tab <- tabs(@subject, @summary)}
       selected={@tab == tab}
       label={tab_label(@selected_project, tab)}
       patch={
@@ -113,7 +113,11 @@
                 schemes: Enum.join(@summary.schemes, ", ")
               )
             }
-            value={"#{displayed_coverage(@summary)}%"}
+            value={
+              if Commits.incomplete?(@summary),
+                do: "≥ #{displayed_coverage(@summary)}%",
+                else: "#{displayed_coverage(@summary)}%"
+            }
           />
           <.widget
             id="widget-covered-lines"
@@ -135,6 +139,142 @@
             value={format_number(displayed_lines(@summary).executable_lines)}
           />
         </div>
+      </.card_section>
+    </.card>
+    <.card
+      :if={
+        @tab == "overview" and @subject.kind == :commit and
+          @tests.measured + @tests.carried + @tests.not_determined > 0
+      }
+      title={dgettext("dashboard_tests", "Tests")}
+      icon="subtask"
+      data-part="tests-card"
+    >
+      <.cache_breakdown
+        id="coverage-tests-breakdown-chart"
+        label={dgettext("dashboard_tests", "Tests:")}
+        segments={[
+          %{
+            name: dgettext("dashboard_tests", "Measured"),
+            count: @tests.measured,
+            color: "var:noora-chart-primary"
+          },
+          %{
+            name: dgettext("dashboard_tests", "Carried forward"),
+            count: @tests.carried,
+            color: "var:noora-chart-secondary"
+          },
+          %{
+            name: dgettext("dashboard_tests", "Not determined"),
+            count: @tests.not_determined,
+            color: "var:noora-chart-destructive",
+            url: gaps_href(assigns)
+          }
+        ]}
+      />
+      <.card_section
+        :if={
+          @tests.carried > 0 or @tests.not_determined > 0 or @tests.uncounted or
+            @summary.gap_files_count > 0
+        }
+        data-part="tests-notes-section"
+      >
+        <span :if={@tests.carried > 0} data-part="note">
+          {dngettext(
+            "dashboard_tests",
+            "The coverage of %{number} skipped test was carried forward from:",
+            "The coverage of %{number} skipped tests was carried forward from:",
+            @tests.carried,
+            number: format_count(@tests.carried)
+          )}
+          <span data-part="carried-from">
+            <.link_button
+              :for={sha <- @summary.carried_from}
+              label={short_sha(sha)}
+              navigate={commit_href(assigns, sha)}
+              variant="secondary"
+              size="small"
+              underline
+            />
+          </span>
+        </span>
+        <span :if={@tests.not_determined > 0} data-part="note">
+          {dngettext(
+            "dashboard_tests",
+            "The coverage of %{number} skipped test couldn't be determined.",
+            "The coverage of %{number} skipped tests couldn't be determined.",
+            @tests.not_determined,
+            number: format_count(@tests.not_determined)
+          )}
+          <.link_button
+            label={dgettext("dashboard_tests", "See why")}
+            patch={gaps_href(assigns)}
+            variant="secondary"
+            size="small"
+            underline
+          />
+        </span>
+        <span :if={@tests.uncounted} data-part="note">
+          {dgettext(
+            "dashboard_tests",
+            "Some skipped tests are in no count above, so the bar doesn't add up to the whole suite."
+          )}
+          <.link_button
+            label={dgettext("dashboard_tests", "See why")}
+            patch={gaps_href(assigns)}
+            variant="secondary"
+            size="small"
+            underline
+          />
+        </span>
+        <span :if={@summary.gap_files_count > 0} data-part="note">
+          {dngettext(
+            "dashboard_tests",
+            "%{number} file no run compiled couldn't be filled in.",
+            "%{number} files no run compiled couldn't be filled in.",
+            @summary.gap_files_count,
+            number: format_count(@summary.gap_files_count)
+          )}
+          <.link_button
+            label={dgettext("dashboard_tests", "See why")}
+            patch={gaps_href(assigns)}
+            variant="secondary"
+            size="small"
+            underline
+          />
+        </span>
+      </.card_section>
+    </.card>
+
+    <%!-- Gaps --%>
+    <.card
+      :if={@tab == "gaps"}
+      id="coverage-gaps"
+      title={dgettext("dashboard_tests", "Why the figure is a lower bound")}
+      icon="alert_triangle"
+    >
+      <.card_section>
+        <.alert
+          id="coverage-gaps-summary"
+          status="warning"
+          size="large"
+          title={gaps_summary_title(@summary)}
+          description={gaps_summary_description(@summary)}
+        />
+        <.alert
+          :for={{group, _reasons} <- @gap_groups}
+          id={"coverage-gap-#{group}"}
+          status="information"
+          type="secondary"
+          size="large"
+          title={gap_group_title(group)}
+        >
+          <div>{gap_group_description(group, @selected_project)}</div>
+          <div>
+            <strong>{dgettext("dashboard_tests", "What to do:")}</strong>
+            {gap_group_fix(group)}
+          </div>
+        </.alert>
       </.card_section>
     </.card>
 

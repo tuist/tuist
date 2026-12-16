@@ -45,7 +45,7 @@ spec:
     name: edge-canary-ecdsa-tls
   hosts: [canary.tuist.dev]
   bundleMethod: force
-  mode: read_only
+  mode: active
 ---
 apiVersion: cloudflare.tuist.dev/v1alpha1
 kind: CloudflareCustomCertificate
@@ -58,4 +58,4 @@ spec:
     name: edge-canary-rsa-tls
   hosts: [canary.tuist.dev]
   bundleMethod: force
-  mode: read_only
+  mode: active

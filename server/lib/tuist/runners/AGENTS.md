@@ -83,23 +83,63 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   on the image every account of the line can use. Removing the entry
   retires the pool and strands the jobs still queued on it, so turn the flag
   off and let them drain first, whether promoting or rolling back.
-  Production deploys set the maps themselves
-  (`.github/scripts/runner-image-candidates.sh`): a staged release image
-  becomes its line's candidate and is promoted by the first deploy 30 minutes
-  later, which `runner-image-release.yml` dispatches.
-- `ImageRollouts` is replacing that workflow logic with a Kura-style rollout
-  the server owns: one active rollout at a time, account waves frozen at
+  Nothing sets those maps anymore; the rollouts below create candidate pools
+  themselves.
+- `ImageRollouts` rolls each release out the way Kura rolls a tag: one active rollout per platform (`platform`
+  `:macos` for `runner-image`, `:linux` for `linux-runner-image`), account waves frozen at
   creation (wave 0 from the flag's actors, then 5% / 25% / rest by recent
   macOS jobs), 15/5-minute soaks, a 2-hour wave deadline that pauses, and
-  the deploy's `judge()` per line against its control. Keep its thresholds
-  equal to the script's while both exist. Dispatch routes a candidate pool
+  a `judge()` per line against its control: the routed accounts' jobs on
+  the line's own runners over the week before staging, since a rollout
+  routes too few jobs to compare against the line's share alone. A
+  candidate's few jobs are tested exactly (binomial, 1%) against the
+  control's rate, with a floor of three failures. A line without 3
+  candidate and 30 control jobs passes on its soak, and its
+  `line_promoted` event records `gate: soak_only`. Expedited rollouts
+  (`skip_staging`, an operator's `expedite/4`) skip the waves but, in
+  production, still open the candidates and promote only once every line's
+  probe passed; a failed probe or none within two hours pauses them, and
+  only `expedite/4` with `waive_probes: true` passes a line without one.
+  Every promoted line is then watched for a day: sessions record the image
+  their Pod ran (`runner_sessions.image`, read from the Pod at dispatch), and
+  every 15 minutes the line's jobs on the target image since promotion are
+  tested against the same accounts' jobs on the line the week before
+  staging (`ImageCandidates.promoted_outcomes/5`), with the same binomial
+  test at 0.1% and 20 jobs, since it looks 96 times. A regressed line is
+  re-pinned to its baseline when three quarters of its hosts still hold it
+  (`ImageStaging.baseline_cached?/2`), and dispatch then 410s idle Pods still
+  on the withdrawn image at their next poll instead of at the controller's
+  5% roll pace (`withdrawn_image?/1`); otherwise it stays and
+  `tuist_runners_image_rollout_attention` alerts. `revert_line/5` does the
+  same by hand (`force: true` re-pins without the baseline cached, so jobs
+  wait on a pull). Fast draining is only for a withdrawn image: draining
+  every promotion at once would boot the warm pools cold. A newer rollout
+  of the platform ends the watch. Dispatch routes a candidate pool
   by the newest rollout that owns it (`candidate_routing/2`: started waves
   only, nobody once it ended) and by the flag only before any rollout owns
   it. `ImageReleases` (`POST /api/internal/runners/image-releases`) starts
   one for `runner-image-release.yml` on main, proven by its GitHub OIDC
   token from the server's own `server-k8s-<env>` environment; a re-run with
-  the same images returns the existing rollout. The workflow does not call
-  it yet.
+  the same images returns the existing rollout. `ImageStaging` marks a line
+  staged from the Nodes' golden labels, leaving out hosts whose
+  `tuist.dev/budget-golden-*` labels (tart-kubelet) do not keep the target;
+  the line probes report to `.../image-releases/probes`.
+- Linux rollouts move one line per shape, the default Ubuntu release's pool
+  (`linux.<vcpus>vcpu-<gb>gb`); other releases and `-images` pools still move
+  with the deploy. `linux-runner-image-release.yml` reports them after its
+  stage job, so a Linux line counts as staged at once; its `probe` job then
+  dispatches `runner-image-line-probes.yml` with `platform=linux`, whose report
+  carries `"platform": "linux"`, and the gate is the macOS one. Linux hosts
+  have no spare seat at peak, so a Linux candidate keeps no runner warm
+  (`minWarmPoolFloor` 0, created with 0 replicas). Its scaling signals
+  (`Runners.scaling_signals_for_fleet/1`) report only pinned jobs (explicit
+  labels, such as the probe's), and nothing while a customer job waits on the
+  line, its own or routed to the candidate (the peak guard). The routed
+  customer jobs count in the line pool's queue instead, since its runners take
+  them, so the line's scale-up, preemption and reservations serve them. The controller sets
+  no Pod priority, so a Pod already asked for can still take a seat. Dispatch
+  routes a Linux profile to `<pool>-candidate` only while a rollout has it
+  open.
 - A rollout owns its pools through `LineImages`, not Helm. Reporting a
   release pins each line to its baseline in the `tuist-runner-line-images`
   ConfigMap, which the chart renders the line's pools on, so the deploy that
@@ -188,7 +228,10 @@ and tart-kubelet call it.
   `converted` or `expired` `Tuist.Images`) queues on its shape's shared
   `-images` pool (`Catalog.pool_name/1`), and the job row records the image's
   digest-pinned source in `runner_image`. Profiles may select one only while
-  Helm renders those pools (`TUIST_RUNNER_LINUX_IMAGE_POOLS`).
+  Helm renders those pools (`TUIST_RUNNER_LINUX_IMAGE_POOLS`) and, on canary
+  and production, the account has the `:account_images` flag
+  (`FeatureFlags.account_images_enabled?/1`), which also gates the image API
+  and MCP tools. Clearing an image is always allowed.
 - An `-images` Pod runs one job's image, so it claims only jobs whose
   `runner_image` equals its runner container's image, read from the Pod the
   controller created, never from the guest; an unreadable Pod takes nothing.

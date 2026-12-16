@@ -9,7 +9,8 @@ defmodule Tuist.Runners.ImageRolloutLine do
   waits for its hosts to stage `target_image` (`staged_at`), then for its
   probe on the rolled candidate pool (`probe_status`). A line that cannot be
   staged is `skipped_reason`ed out of the rollout instead of holding it, as
-  a Kura server on an operator image hold is.
+  a Kura server on an operator image hold is. Once promoted, the line is
+  watched for a day (`watch_status`).
   """
   use Ecto.Schema
 
@@ -31,6 +32,13 @@ defmodule Tuist.Runners.ImageRolloutLine do
     field :promoted_at, :utc_datetime
     field :candidate_opened_at, :utc_datetime
     field :candidate_closed_at, :utc_datetime
+    # The post-promotion check (`ImageRollouts`): nil before promotion,
+    # `watching` for a day after it, then `cleared`, or `reverted` (the
+    # line went back to `baseline_image`) or `regressed` (it could not, and
+    # an operator has to act).
+    field :watch_status, Ecto.Enum, values: [watching: 0, cleared: 1, regressed: 2, reverted: 3]
+    field :watch_checked_at, :utc_datetime
+    field :watch_ended_at, :utc_datetime
 
     belongs_to :rollout, ImageRollout, foreign_key: :runner_image_rollout_id, type: :binary_id
 
@@ -55,7 +63,10 @@ defmodule Tuist.Runners.ImageRolloutLine do
       :skipped_reason,
       :promoted_at,
       :candidate_opened_at,
-      :candidate_closed_at
+      :candidate_closed_at,
+      :watch_status,
+      :watch_checked_at,
+      :watch_ended_at
     ])
   end
 end

@@ -1,7 +1,10 @@
 # Luft brand
 
-A pen-written wind wave in black ink on white. Painter generated the mark in
-`wind-wave.png`. The marketing page is a full-viewport painting, connecting
+The native app icon, browser favicon, and X avatar use a carved alabaster
+four-point wind star over painted Botticelli seafoam teal in `wind-star.png`,
+generated with Painter to pair with the marketing page's *The Birth of Venus*.
+The inline monochrome sign-in mark and X header use the pen-written wind wave
+in `wind-wave.png`. The marketing page is a full-viewport painting, connecting
 Luft (air) to the west wind in Botticelli's *The Birth of Venus*.
 The line is **A new way to work is in the air**.
 

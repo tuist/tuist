@@ -1,0 +1,20 @@
+[scenario.memory-pressure]
+backend = "lean"
+include = [
+  "kura_laws::pressure::transition",
+  "kura_laws::splice_progress::bounded_count",
+  "kura_laws::splice_progress::apply_drain",
+  "kura_laws::range::resolve_suffix",
+  "kura_laws::range::resolve_bounds",
+  "kura_laws::charges::split",
+  "kura_laws::staging_plan::take_bytes",
+  "kura_laws::backfill::horizon_slot",
+  "kura_laws::backfill::capacity_complete",
+  "kura_laws::backfill_cursor::ascending_ceiling",
+  "kura_laws::backfill_cursor::before_cursor",
+  "kura_laws::file_range::bounds",
+  "kura_laws::file_range::chunk",
+  "kura_laws::backfill::lower_bound",
+  "kura_laws::action_cache_cascade::needs_read",
+  "kura_laws::action_cache_cascade::step",
+]

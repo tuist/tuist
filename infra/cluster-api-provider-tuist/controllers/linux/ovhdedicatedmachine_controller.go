@@ -129,6 +129,10 @@ type OVHDedicatedMachineReconciler struct {
 	// --kata-extra-enable-annotations (KataExtraEnableAnnotations on
 	// linuxCloudInitOptions).
 	KataExtraEnableAnnotations []string
+	// KataAVIC is the manager's --kata-avic (kata_avic.go).
+	KataAVIC string
+	// KataAVICRunScript is the test seam for the AVIC read and reload.
+	KataAVICRunScript func(context.Context, *infrav1.OVHDedicatedMachine, *corev1.Node, string) (string, error)
 	// HostSSHRunScript is the test seam for the host SSH repair.
 	HostSSHRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
 
@@ -428,6 +432,15 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 			} else if requeue {
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
 			}
+			// Like the KVM repair, a failure here does not stop the checks
+			// after it; the host keeps its slot and stays cordoned instead.
+			avicRecheck, avicErr := r.reconcileKataAVIC(ctx, machine, node)
+			if avicErr != nil {
+				logger.Error(avicErr, "kata AVIC reload failed; the host stays cordoned and holds its rollout slot")
+			}
+			if avicRecheck > 0 && (drainRecheck == 0 || avicRecheck < drainRecheck) {
+				drainRecheck = avicRecheck
+			}
 			if requeue, quotaErr := reconcileLinuxContainerdQuotaDrift(ctx, r.Client, r.CredentialsManager, machine, machine.Name, fleet, r.hostOptions(machine, node.Status.NodeInfo.KubeletVersion), node); quotaErr != nil {
 				logger.Error(quotaErr, "containerd quota lift failed; will retry")
 				return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
@@ -477,6 +490,7 @@ func (r *OVHDedicatedMachineReconciler) hostOptions(machine *infrav1.OVHDedicate
 		InstanceType:    ovhInstanceType,
 
 		KataExtraEnableAnnotations: r.KataExtraEnableAnnotations,
+		KataAVIC:                   r.KataAVIC,
 	}
 }
 

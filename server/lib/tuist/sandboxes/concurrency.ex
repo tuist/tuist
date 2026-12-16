@@ -27,9 +27,10 @@ defmodule Tuist.Sandboxes.Concurrency do
   Linux and macOS together (`sandbox_member_running_limit`, applied while
   `sandbox_member_limit_enabled`). A sandbox counts against its
   `created_by_user_id`, on create and on every resume, under the same
-  account lock. A sandbox no person can be named for (an account token
-  nobody signed in for, a Claude Code session, an Amp Orb before its creator
-  is captured) counts only against the account. Member refusals are not
+  account lock. Amp Orbs whose creator is not captured yet share one
+  member's limit. Any other sandbox no person can be named for (an account
+  token nobody signed in for, a Claude Code session, an Orb whose captured
+  creator is no member) counts only against the account. Member refusals are not
   recorded as demand: the account had room, so they must not grow its limits.
   """
   import Ecto.Changeset
@@ -37,8 +38,11 @@ defmodule Tuist.Sandboxes.Concurrency do
 
   alias Tuist.Accounts.Account
   alias Tuist.Repo
+  alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Sandbox
+
+  require Logger
 
   @fields [:sandbox_vcpus_limit, :sandbox_memory_gb_limit, :sandbox_macos_vcpus_limit]
   @busy_wait_ms 3_000
@@ -89,7 +93,24 @@ defmodule Tuist.Sandboxes.Concurrency do
       else: changeset
   end
 
-  def update_member_limits(account, attrs), do: account |> change_member_limits(attrs) |> Repo.update()
+  @doc """
+  Saves the per-member settings `actor` (whoever `Sandboxes.guest_actor/2`
+  names) changed and logs who changed what: no row records it, and
+  `sandbox_creator_only_access` decides who reaches inside sandboxes.
+  """
+  def update_member_limits(account, attrs, actor) do
+    changeset = change_member_limits(account, attrs)
+
+    with {:ok, updated} <- Repo.update(changeset) do
+      if changeset.changes != %{} do
+        Logger.info(
+          "sandboxes: settings of account #{account.id} changed (#{Enum.map_join(changeset.changes, ", ", fn {field, value} -> "#{field}: #{value}" end)}) by #{Sandboxes.guest_actor(actor, nil)}"
+        )
+      end
+
+      {:ok, updated}
+    end
+  end
 
   @doc """
   Raises `account`'s macOS sandbox limit to at least `plan`'s default. Never
@@ -248,6 +269,32 @@ defmodule Tuist.Sandboxes.Concurrency do
     if running + 1 > limit, do: {:error, :sandbox_member_concurrency_limit}, else: :ok
   end
 
+  # Amp names no creator at spawn, and an Orb proves its creator only about two
+  # minutes after admission (`CaptureAmpCreatorWorker`). Until then, Orbs whose
+  # creator is not known share one member's limit, so a thread that fans out
+  # Orbs cannot start more than the limit at once (2026-12-11: 45 did, past the
+  # cap, and filled the fleet). An Orb leaves the group once its creator is captured.
+  defp check_member_limits(
+         %Account{sandbox_member_limit_enabled: true, sandbox_member_running_limit: limit} = account,
+         %{amp_orb_id: orb_id} = requested,
+         nil
+       )
+       when is_integer(limit) and is_binary(orb_id) do
+    if is_nil(Map.get(requested, :amp_creator_user_id)) do
+      running =
+        Repo.aggregate(
+          from(s in running(account.id),
+            where: not is_nil(s.amp_orb_id) and is_nil(s.amp_creator_user_id) and is_nil(s.created_by_user_id)
+          ),
+          :count
+        )
+
+      if running + 1 > limit, do: {:error, :sandbox_member_concurrency_limit}, else: :ok
+    else
+      :ok
+    end
+  end
+
   defp check_member_limits(_account, _requested, _user_id), do: :ok
 
   defp over_macos?(used, requested, limit), do: used.vcpus + macos_vcpus(requested) > limit
@@ -263,7 +310,7 @@ defmodule Tuist.Sandboxes.Concurrency do
     from s in Sandbox,
       as: :sandbox,
       where: s.account_id == ^account_id and s.purpose == :agent and s.state in [:creating, :resuming, :running],
-      where: ^Tuist.Sandboxes.not_thread()
+      where: ^Sandboxes.not_thread()
   end
 
   @doc """
@@ -280,17 +327,29 @@ defmodule Tuist.Sandboxes.Concurrency do
     if Repo.in_transaction?() do
       admit_locked(account_id, requested, reserve)
     else
-      deadline = System.monotonic_time(:millisecond) + busy_wait_ms()
-      account_id |> admit_waiting(requested, reserve, deadline) |> recorded(account_id, requested)
+      fn -> admit_locked(account_id, requested, reserve) end |> retry_busy() |> recorded(account_id, requested)
     end
   end
 
-  defp admit_waiting(account_id, requested, reserve, deadline) do
-    case admit_locked(account_id, requested, reserve) do
+  @doc """
+  Runs `attempt` and, while it answers `:sandbox_account_busy`, runs it
+  again for up to #{@busy_wait_ms} ms, for a caller that admits inside a
+  transaction of its own, such as a resume under its node's lock: each
+  attempt must be a whole transaction, so nothing is held while it waits.
+  Inside a transaction it runs `attempt` once.
+  """
+  def retry_busy(attempt) do
+    if Repo.in_transaction?(),
+      do: attempt.(),
+      else: retry_busy(attempt, System.monotonic_time(:millisecond) + busy_wait_ms())
+  end
+
+  defp retry_busy(attempt, deadline) do
+    case attempt.() do
       {:error, :sandbox_account_busy} = busy ->
         if System.monotonic_time(:millisecond) + @busy_poll_ms < deadline do
           Process.sleep(@busy_poll_ms)
-          admit_waiting(account_id, requested, reserve, deadline)
+          retry_busy(attempt, deadline)
         else
           busy
         end

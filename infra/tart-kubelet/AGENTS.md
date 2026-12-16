@@ -21,6 +21,10 @@ workflow code runs in the guest. Never expose host credentials or masters.
   `--insecure`, and falls back to the image's own registry when the mirror is
   down, lacks the image or fails the pull. A mirror still fetching the image
   requeues the Pod (`ImageCacheSyncing`) for up to `--image-mirror-sync-timeout`.
+  Staging and following a stacked line whose base the host holds wait at most
+  5 minutes (`overlayPull`): the upstream pull is then only the overlay, and on
+  2026-12-08 hosts waited the full 30 on overlays the cache had queued behind a
+  new base.
   The golden keeps the Pod
   image's name and the GC keeps mirror-pulled OCI entries as their upstream's.
 - The Pod controller has one reconcile worker, so nothing slow may run inside
@@ -62,7 +66,11 @@ workflow code runs in the guest. Never expose host credentials or masters.
   them. Staging pulls what the top `budget` lines run next that the host lacks;
   the GC keeps their goldens, reaps the rest of the catalog's goldens and
   cached images unless a Pod on the Node runs them, and follows only releases
-  inside the budget. A pinned image keeps the retention above. Each Xcode's
+  inside the budget. Each staging pass also labels the Node
+  `tuist.dev/budget-golden-<hash>` for every image its kept lines run or run
+  next, so the server's runner image rollouts (`Tuist.Runners.ImageStaging`)
+  do not wait on a host for a line it will never stage. A pinned image keeps
+  the retention above. Each Xcode's
   image has its own base, about 73 GB on a rack host; a release of the same
   Xcode adds about 2 GB. Without a budget, staging and the GC keep the rules
   below. Evidence: from 2026-10-24 to 10-28 every rack runner Pod Pending for
@@ -172,8 +180,14 @@ workflow code runs in the guest. Never expose host credentials or masters.
   of 23 staged release 0.69.0's 27.2 image in 3.5 hours. An overlay that
   turns out to be a whole image still leaves about 11% free, above
   DiskPressure's 10%. Staging also skips an image the rack's image cache is
-  still fetching until the next pass. A Pod of another image that arrives
-  during a staged pull waits for it, since a host pulls one golden at a time,
+  still fetching until the next pass. A stacked runner image whose announced
+  base the host lacks is pulled right after that base, and waits while the
+  cache still fetches the base: pulled first, it comes whole through the
+  cache, and asking for it starts a second download of the base's layers
+  (release 0.86.5: about an hour per host against 10 minutes base-first).
+  While a staging pull runs, the Node carries `tuist.dev/staging-pull=true`,
+  and the operator holds host config pushes, which restart tart-kubelet.
+  A Pod of another image that arrives during a staged pull waits for it, since a host pulls one golden at a time,
   and a Pod of the same image waits on it at background priority. A pool moved before its hosts
   staged it (the timeout or a skip) is followed as above; a host that held
   neither image pulls on its first Pod.
@@ -320,8 +334,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   older master of the same lineage (reported as `mounted_generation`), or else an
   empty image marked `.cold` that reports a miss and is withheld from publication
   unless the report response pairs `seal` with `cold_publish: true` (the Store's
-  `publish` action); either way its base is queued. A superseded master used in the last day stays
-  until its successor is downloaded through the queue (`LocalImages.Replace`).
+  `publish` action); either way its base is queued. A superseded master stays until its successor is local,
+  and one used in the last day queues that successor (`LocalImages.Replace`).
   An unchanged branch of its own base reinstalls that master if admission
   evicted it during the job (see `runner-cache/AGENTS.md`).
   The host maximum is `--custom-cache-max-volume-gb` (100 GB by default, env
@@ -484,7 +498,9 @@ delete the host's legacy token Secret.
   the chart's policy checks). The CAPI provider's node access controller
   grants them when a Pod binds, so the first reconcile can see a 403: the Pod
   stays Pending `WaitingForNodeAccess` and is retried after 2 s, doubling up to
-  30 s while the 403 lasts. Never list or
+  30 s while the 403 lasts. The cache-volume agent's token is bound to the
+  host's own Node instead: the server grants a cache request only for the node
+  its token names. Never list or
   watch Secrets, and never read a Secret or ConfigMap a Pod does not name.
 - ConfigMaps tart-kubelet lists itself (golden budgets, upcoming runner
   images) must live in the runner namespace (`--custom-cache-namespace`), the

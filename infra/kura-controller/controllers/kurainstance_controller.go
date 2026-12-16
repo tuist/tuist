@@ -171,6 +171,10 @@ type KuraInstanceReconciler struct {
 	OTLPTracesEndpoint string
 	Environment        string
 	PrivateReplication bool
+	// ManagedCredentials gives each pod a tenant-bound control-plane
+	// credential and no reference to kura-shared-secrets (managed_credential.go).
+	// Off until every server replica, rollback targets included, verifies them.
+	ManagedCredentials bool
 	// EgressTreeNodePools are the node pools infra/egress-tree-agent shapes.
 	// Pods scheduled there drop the Cilium egress-bandwidth annotation; see
 	// configurePodEgressBandwidth.
@@ -192,6 +196,9 @@ type KuraInstanceReconciler struct {
 	ConnectivityDiagnosticsInstances []string
 	ConnectivityDiagnosticsExpiresAt time.Time
 	ConnectivityDiagnosticsPrepare   bool
+	// PeerDialPolicy is the KURA_PEER_DIAL_POLICY ("", audit or enforce)
+	// managed pods adopt on their next image change (TUIST-X8-06).
+	PeerDialPolicy string
 	// ServerCAConfigMap names the ConfigMap (key ca.crt) with the server's
 	// internal CA. Instances whose control-plane URL is https in the cluster
 	// mount it; empty leaves every instance on its system roots.
@@ -274,18 +281,21 @@ func (tlsPeerPathProber) Probe(ctx context.Context, address string, serverName s
 }
 
 type runtimeStatus struct {
-	ConnectionIncarnation      string `json:"connection_incarnation"`
-	invalidObservation         bool
-	Ready                      bool   `json:"ready"`
-	State                      string `json:"state"`
-	RingMembers                int    `json:"ring_members"`
-	RingFingerprint            string `json:"ring_fingerprint"`
-	WriterLockOwned            bool   `json:"writer_lock_owned"`
-	Generation                 uint64 `json:"generation"`
-	BackfillingPeers           int64  `json:"backfill_backfilling_peers"`
-	MemoryPressureState        int64  `json:"memory_pressure_state"`
-	FDTimeoutCount             uint64 `json:"fd_timeout_count"`
-	PeerConnectionFailureCount uint64 `json:"peer_connection_failure_count"`
+	ConnectionIncarnation string `json:"connection_incarnation"`
+	// DemotedConnectionRetirement reports a release that serves
+	// /_internal/connections/retire-demoted.
+	DemotedConnectionRetirement bool `json:"demoted_connection_retirement"`
+	invalidObservation          bool
+	Ready                       bool   `json:"ready"`
+	State                       string `json:"state"`
+	RingMembers                 int    `json:"ring_members"`
+	RingFingerprint             string `json:"ring_fingerprint"`
+	WriterLockOwned             bool   `json:"writer_lock_owned"`
+	Generation                  uint64 `json:"generation"`
+	BackfillingPeers            int64  `json:"backfill_backfilling_peers"`
+	MemoryPressureState         int64  `json:"memory_pressure_state"`
+	FDTimeoutCount              uint64 `json:"fd_timeout_count"`
+	PeerConnectionFailureCount  uint64 `json:"peer_connection_failure_count"`
 	// BackfillInitialCycle reports whether a pod's initial peer catch-up has
 	// settled. Primary selection deliberately does NOT consume it (see
 	// primaryPodHealth): a rolling deploy has to promote a caught-up standby
@@ -607,9 +617,13 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.reconcileGRPCIngress(ctx, instance, pods, r.retainedRuntimeStatuses(instance, pods), primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.markDemotedPrimary(ctx, instance, pods, primaryPod); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.reconcileService(ctx, instance, primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
+	demotionPending := r.retireDemotedPrimaryConnections(ctx, instance, pods, primaryPod, samples)
 	if err := r.reconcileGRPCService(ctx, instance, primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -799,8 +813,9 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	logger.Info("reconciled Kura instance", append([]any{"phase", rollout.phase, "readyReplicas", rollout.readyReplicas}, timings.logValues()...)...)
 	// A held rollout advances on runtime catch-up and endpoint changes, which
-	// raise no pod event, so it is polled rather than left to the resync.
-	if handoffRollout {
+	// raise no pod event, so it is polled rather than left to the resync. A
+	// demoted primary's retirement waits on the same endpoint change.
+	if handoffRollout || demotionPending {
 		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
 	}
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -3623,6 +3638,12 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 	if err != nil {
 		return err
 	}
+	useInstanceSecret := false
+	if r.ManagedCredentials {
+		if useInstanceSecret, err = r.reconcileManagedCredentials(ctx, instance); err != nil {
+			return err
+		}
+	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
 		existingVolumeClaimTemplates := sts.Spec.VolumeClaimTemplates
 		tolerations := nodeLocalTolerations(instance, sts)
@@ -3651,11 +3672,13 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		previousTemplate := sts.Spec.Template.DeepCopy()
 		sts.Spec.Template = podTemplate(instance, r.OTLPTracesEndpoint, r.Environment, sharedSecretsResourceVersion, binPackCeiling, gatewayGRPC, fastProbes)
 		applyOverrides(&sts.Spec.Template, overrides)
+		applyManagedCredentials(&sts.Spec.Template, instance, useInstanceSecret)
 		setKuraDiskReservation(&sts.Spec.Template.Spec, instance, disk)
 		sts.Spec.Template.Spec.SchedulerName = schedulerName
 		sts.Spec.Template.Spec.Tolerations = tolerations
 		configurePodEgressBandwidth(instance, &sts.Spec.Template, previousTemplate, r.EgressTreeNodePools)
 		r.configureConnectivityDiagnostics(instance, &sts.Spec.Template, previousTemplate)
+		r.configurePeerDialPolicy(instance, &sts.Spec.Template, previousTemplate)
 		r.configureServerCA(instance, &sts.Spec.Template)
 		if err := r.configurePrivateReplication(ctx, instance, &sts.Spec.Template, previousTemplate); err != nil {
 			return err

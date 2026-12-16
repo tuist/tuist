@@ -42,13 +42,26 @@
   CLI never sends them. Its errors are `SandboxesServiceError`s. Apps reach a
   simulator only from the caller's side: `install --preview` or a local .app
   (packed as a gzipped tar like `cp`) or .zip, uploaded through
-  `.../simulators/:id/uploads`, never a path on the Mac.
+  `.../simulators/:id/uploads`, never a path on the Mac. `--preview` (on
+  `install` and `create`) takes an ID or, like `tuist run`, a dashboard link,
+  whose host is the server and whose account applies unless `--account` is passed.
   The simulator ID is an optional first positional (`SimulatorID`) that falls
   back to `TUIST_SIMULATOR_ID`. A command's other positional (`install`'s app,
   `open-url`, `type`, `key`, `button`) is optional too and settled in
   `validate()` with `other = try simulator.resolve(other)`: a lone value that
   is not a UUID is that argument. So keep those arguments `String?` and parse
   them in `validate()`; a typed one would never receive a lone value.
+- `simulator open` (`SimulatorWindow`, macOS only) calls `openSimulatorView` and shows simstream's
+  WebSocket (`infra/simstream/README.md`) in an AppKit window: VideoToolbox decodes the H.264 into
+  IOSurfaces set as layer contents (AVSampleBufferDisplayLayer showed nothing for these untimed frames
+  on macOS 27), and mouse and keys go back as simstream's JSON input. `NSApplication.run()` runs inside
+  a main-actor job and so holds the main dispatch queue: deliver anything to the window through the
+  main run loop (`onMain`), never `DispatchQueue.main` or a `@MainActor` task. A dropped socket reopens
+  the view for a fresh access token, five times in a row at most. `--json` prints the view instead,
+  and is the only form off macOS. The window opens before the view does, with a spinner until the first
+  frame, and draws the device's frame from Xcode's DeviceKit chrome (`DeviceChrome`, read from the device
+  type's `capabilities.plist` and `chrome.json`), so a Mac without Xcode gets a plain rounded screen.
+  `simulator create --open` opens it after the create.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
@@ -59,6 +72,10 @@
   repository's `[sandbox.macos]` pins);
   `tuist_mac_start` passes the worktree's github.com `origin` and drops the flag
   for CLIs that predate it.
+- `snapshots` goes through `SandboxSnapshotsService` and mirrors the MCP
+  `*_sandbox_snapshot(s)` tools. `create --snapshot` sends no `platform` and
+  refuses the flags a snapshot fixes (`platform`, `xcode`, `os`, `repository`,
+  `template`, `workspace-gb`), as the server does.
 - `exec`, `sync`, `cp` and `screenshot` go through the commands API (`SandboxRemote`):
   a command starts detached and its ND-JSON log stream resumes from the last
   byte offsets after a drop, a 5xx or a mid-stream `error` line, giving up after
@@ -111,9 +128,10 @@
   its own WebSocket to `GET .../ports/:port/connect`, whose binary frames carry
   that connection. Reverse forwards claim their connections the same way. A
   stream, like a WebSocket, has no half close, so either side's end of stream
-  closes both. It refuses non-macOS sandboxes before
-  listening; the server answers `ports_unsupported` for them and for hosts
-  without a port relay. It runs until interrupted.
+  closes both. It refuses sandboxes other than macOS and
+  Linux before listening (reverse forwards: other than macOS); the server
+  answers `ports_unsupported` for them and for hosts and nodes without a port
+  relay. Linux has no resumable sessions, so its 101 names none. It runs until interrupted.
   `-R SANDBOX_PORT:HOST:PORT` forwards the other way, like `ssh -R`: one
   WebSocket to `.../ports/:port/listen` carries newline-delimited JSON
   (`listening`, then `connection` with an ID per guest connection), and each
@@ -125,6 +143,15 @@
   carry the host's records
   (`SandboxForwardRecord`, specified in tart-kubelet's `sessions.go`) and a
   dropped WebSocket, such as on a server deploy, is replaced with
+  `?session=<id>` for up to 55 s. On a tunnel whose 101 carries
+  `x-tuist-tunnel-features: early-data`, a new session's stream sends its
+  resume record and local bytes right after `O` (`"early": true`) instead of
+  waiting for `S` and the host's resume record, so a request costs one round
+  trip less; both sides start at offset 0. A host without sessions answers
+  `sessions_unsupported` and the stream opens again without early bytes. A
+  tunnel that drops before an early stream's answer ends that connection,
+  since its bytes may have reached the guest and it has no session to resume.
+  Otherwise a dropped WebSocket is replaced with
   `?session=<id>` for up to 55 s; `SandboxForwardSession` keeps the local bytes
   the sandbox has not acknowledged so nothing is lost or repeated. Without the
   header (an older server or host) the frames carry raw bytes as before.
@@ -159,3 +186,8 @@
   the paths go first, and each shard's URL goes on stdin as soon as it is
   uploaded, so the sandbox streams it into `tar` while the others are still
   being compressed or uploaded.
+- `ssh-config` only prints a `~/.ssh/config` rule (`Host *.<host>`, `HostName
+  <host>`, `User %n`) and needs no server: `%n` in `User` needs OpenSSH 10.0,
+  so it refuses an older local `ssh` instead of printing a rule that sends a
+  literal `%n`. The gateway (`infra/sandbox-ssh`, `targetOf`) strips
+  `.<host>` from the user.

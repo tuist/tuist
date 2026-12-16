@@ -20,6 +20,10 @@ defmodule Tuist.Marketing.Attribution do
       agent, only a daily visitor hash (`visitor_hash/4`) that changes every
       UTC day, so it counts pageviews, visits (entrances) and unique visitors
       per day, never unique people across days.
+    * `Tuist.Marketing.Attribution.AgentRead`: one anonymous ClickHouse row
+      per marketing or documentation page a Cloudflare-verified bot or agent
+      fetched, with its category and product name. These fetches run no
+      JavaScript, so the beacon never counts them.
     * `Tuist.Marketing.Attribution.SignupAttribution`: the first-touch
       campaign or referring site of a user who signed up in the browser,
       stored with the user and deleted with them.
@@ -34,12 +38,15 @@ defmodule Tuist.Marketing.Attribution do
   """
 
   alias Tuist.KeyValueStore
+  alias Tuist.Marketing.Attribution.AgentRead
   alias Tuist.Marketing.Attribution.Conversion
   alias Tuist.Marketing.Attribution.Landing
   alias Tuist.Marketing.Attribution.Pageview
   alias Tuist.Marketing.Attribution.SignupAttribution
 
   @non_human_user_agent ~r/bot|crawl|spider|slurp|preview|headless|fetch|ChatGPT-User|python|curl|wget/i
+
+  @agent_name ~r/(?<![A-Za-z0-9._-])([A-Za-z][A-Za-z0-9._-]{0,40}(?:[Bb]ot|-User|[Aa]gent|[Cc]rawler|[Ss]pider))(?=[\/;\s)]|$)/
 
   @campaign_params %{
     "utm_source" => :source,
@@ -236,11 +243,50 @@ defmodule Tuist.Marketing.Attribution do
       campaign: attribution[:campaign] || "",
       content: attribution[:content] || "",
       visitor_hash: to_string(view[:visitor_hash]),
+      bot_category: to_string(view[:bot_category]),
       inserted_at: NaiveDateTime.utc_now()
     })
 
     :ok
   end
+
+  @doc """
+  Counts a page of `site` a Cloudflare-verified bot or agent fetched:
+  `%{site, path, locale, category, user_agent}`. `category` is Cloudflare's
+  (`TuistWeb.RemoteIp.cloudflare_bot_category/1`), and only the bot's
+  product name is kept from `user_agent` (`agent_name/1`). Buffered into
+  ClickHouse; a path that is not a plain page is dropped.
+  """
+  def record_agent_read(%{site: site, path: path, category: category} = read)
+      when is_binary(site) and is_binary(path) and is_binary(category) do
+    if page_path?(path) do
+      AgentRead.Buffer.insert(%{
+        id: UUIDv7.generate(),
+        site: site,
+        path: path,
+        locale: read[:locale] || "",
+        category: category,
+        agent: agent_name(read[:user_agent]),
+        inserted_at: NaiveDateTime.utc_now()
+      })
+    end
+
+    :ok
+  end
+
+  @doc """
+  The product name a bot gives in its user agent, such as "ChatGPT-User",
+  "GPTBot" or "Googlebot": the first token naming a bot, user agent or
+  crawler. '' when there is none, so the full user agent is never stored.
+  """
+  def agent_name(user_agent) when is_binary(user_agent) do
+    case Regex.run(@agent_name, user_agent, capture: :all_but_first) do
+      [name] -> name
+      nil -> ""
+    end
+  end
+
+  def agent_name(_user_agent), do: ""
 
   @doc """
   Counts a step toward becoming a user on `site` by the page that led to it:

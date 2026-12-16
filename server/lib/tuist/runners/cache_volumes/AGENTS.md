@@ -61,13 +61,20 @@ these schemas persist volume identities and per-job uses.
   capacity so affinity never prefers a host that cannot fit a job's volumes.
 - A report's `mounted_generation` records the older saved generation a host
   mounted when the use's base was not local; only values below the base are kept.
-  Such uses may still publish (last publication wins). `older_copy?/1` drives the
-  "Older copy" dashboard badge and the API status description.
-- A cold report's `cold_reason` records why the host had no copy of a warm use's
-  volume (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
-  `evicted_<eviction reason>`). Only a known reason on a `warm: false` report of
-  a use with a base is kept, and the first one stays. `cold_reason_description/1`
-  adds it to the API status description.
+  On custom volumes, completion discards such uses so a newer head is never
+  replaced by content built on an older copy. Docker and checkout uses are
+  exempt: Docker merges with the head and a checkout publishes the host's
+  master. `older_copy?/1` also drives the "Older copy" dashboard badge and the
+  API status description.
+- A cold report's `cold_reason` records why the use started empty: a use
+  without a base gets `no_saved_copy`, whatever the host says; otherwise the
+  host's reason (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
+  `evicted_<eviction reason>`), kept only when known. A `deleted` report of a
+  use that never attached (a checkout the host could not give) keeps only an
+  explicit reason (`not_on_host`, `no_saved_copy` or `refused`) and leaves
+  `warm` unknown, since hosts end uses they served the same way. The first
+  reason stays. `cold_reason_description/1` adds it to the API status
+  description.
 - Increment generation under the volume row lock on deletion.
   Publication takes the same lock, so old clones cannot resurrect cleared data.
 - The live executed-job binding and `Identity` provider adapter determine scope
@@ -273,8 +280,12 @@ these schemas persist volume identities and per-job uses.
   (`/runners/cache-volumes/docker-seen`) inserts the row, with no use, when a job
   without a data root reports that it used Docker, and it binds through the open
   runner session whatever the job's status, since the report comes after the job.
-  Until then `allocate_docker/1` answers `{:error, :unseen}` (404). Publication
-  follows the profile's writer policy like any custom volume. A report for a
+  Until then `allocate_docker/1` answers `{:error, :unseen}` (404). Only `trusted`
+  (default-branch) jobs publish it, and only when their profile's writer policy
+  saves the default branch; every other job reads it. Never widen this to writer
+  branches: the job is root over the dockerd that writes the data root (it can
+  bind-mount `/var/lib/docker` into a container), so a job that publishes can
+  rewrite an image's layers under unchanged IDs and digests. A report for a
   `docker` use may carry `docker` (`images`, `build_cache_bytes`): the guest-written
   inventory is validated and stored on the use as `docker_images`, describes the
   volume page's Images tab on the dashboard (`Tuist.Runners.DockerCache`) and

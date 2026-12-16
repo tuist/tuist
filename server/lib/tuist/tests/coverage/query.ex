@@ -9,9 +9,6 @@ defmodule Tuist.Tests.Coverage.Query do
   `{:ok, data}` or `{:error, message}` when what it reads is not found.
   """
 
-  import Ecto.Query, only: [where: 3]
-
-  alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.Projects.Project
   alias Tuist.Tests.Coverage
@@ -222,15 +219,15 @@ defmodule Tuist.Tests.Coverage.Query do
 
   @doc """
   A test run's own coverage: whether it was set up to collect coverage,
-  whether its checkout had uncommitted changes, and the totals it measured (`Tuist.Tests.Coverage.run_totals_query/2`),
+  whether its checkout had uncommitted changes, and the totals it measured (`Tuist.Tests.Coverage.gathered_reports/2`),
   null when it measured nothing.
   """
   def test_run(%{id: id, project_id: project_id} = run) do
     totals =
-      project_id
-      |> Coverage.run_totals_query()
-      |> where([c], c.test_run_id == ^id)
-      |> ClickHouseRepo.one(settings: [select_sequential_consistency: 1])
+      case Coverage.gathered_reports(project_id, ids: [id]) do
+        [totals] -> totals
+        [] -> nil
+      end
 
     Report.run_coverage(run, totals)
   end

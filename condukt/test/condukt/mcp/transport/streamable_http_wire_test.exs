@@ -92,6 +92,10 @@ defmodule Condukt.MCP.Transport.StreamableHttpWireTest do
     reply(socket, id, %{"code" => -32_022, "message" => "Stateless only"}, 400, "error")
   end
 
+  defp handshake(socket, %{"method" => "server/discover", "id" => id}, :legacy) do
+    reply(socket, id, %{"code" => -32_601, "message" => "Method not found"}, 400, "error")
+  end
+
   defp handshake(socket, %{"method" => "server/discover", "id" => id}, _) do
     reply(socket, id, %{"supportedVersions" => [@version], "capabilities" => %{"tools" => %{}}})
   end

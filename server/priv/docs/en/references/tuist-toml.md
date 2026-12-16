@@ -30,7 +30,7 @@ The `[network]` table configures how Tuist makes outbound HTTP connections.
 
 ### Sandbox {#sandbox}
 
-The `[sandbox.macos]` table prepares the <.localized_link href="/guides/features/sandboxes#ready-macs">ready Macs</.localized_link> agents create for the repository. Tuist reads it from the `tuist.toml` at the root of the repository's default branch on GitHub, so it takes effect once merged.
+The `[sandbox.macos]` table prepares the <.localized_link href="/guides/features/sandboxes#ready-macs">ready Macs</.localized_link> agents create for the repository. Tuist reads it from the `tuist.toml` at the root of the repository's default branch on GitHub or GitLab, so it takes effect once merged.
 
 | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

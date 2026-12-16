@@ -17,6 +17,7 @@ defmodule Tuist.VCS do
   alias Tuist.ClickHouseCapabilities
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
+  alias Tuist.GitHub.App
   alias Tuist.GitHub.Client
   alias Tuist.Gradle
   alias Tuist.KeyValueStore
@@ -54,10 +55,9 @@ defmodule Tuist.VCS do
   # `list_github_app_installations_for_webhook/2` once before HMAC
   # verification, so memoising the result keeps that PG read off the
   # request path under burst load. The TTL is short enough that any
-  # install / uninstall / re-register flow heals within a minute,
-  # and the only field a stale entry could mis-serve (`webhook_secret`)
-  # is rotated through `replace_github_app_installation/2` whose flow
-  # already spans longer than the TTL.
+  # install / uninstall / re-register flow heals within a minute. A
+  # webhook secret rotated within the TTL is handled by the controller,
+  # which refreshes the entry when no cached secret verifies a delivery.
   @webhook_installations_cache_ttl_ms 60_000
 
   @doc """
@@ -262,8 +262,9 @@ defmodule Tuist.VCS do
   @doc """
   Returns the GitHub App credentials Tuist should use to act on behalf of
   a given installation: an installation that has its own credentials (via
-  the App manifest flow on GHES) wins, otherwise we fall back to the
-  globally-configured env vars (which target github.com).
+  the App manifest flow on GHES) wins, otherwise github.com installations
+  fall back to the globally-configured env vars. Installations on any
+  other host never get the global App's credentials.
 
   Returns `%{app_name, client_id, client_secret, private_key, webhook_secret, app_id}`
   or `nil` if neither source has usable credentials.
@@ -289,8 +290,12 @@ defmodule Tuist.VCS do
     }
   end
 
-  def github_app_credentials(_) do
-    if Environment.github_app_configured?() do
+  def github_app_credentials(installation) do
+    # Tuist's own App exists only on github.com. An installation on another
+    # host without a complete App of its own has no credentials: falling back
+    # would send a JWT signed with Tuist's key to that host.
+    if Environment.github_app_configured?() and
+         (is_nil(installation) or installation_api_url(installation) == api_url(:github, nil)) do
       %{
         app_name: Environment.github_app_name(),
         # github.com uses the app's client_id as the JWT issuer
@@ -1194,8 +1199,11 @@ defmodule Tuist.VCS do
   defp requested_base_link(%{requested_base_sha: sha}, args), do: commit_link(sha, args.git_remote_url_origin)
 
   # A base commit opens its coverage page, which is what the comparison read.
-  defp coverage_commit_link(sha, %{coverage_url: url, project: project}) when is_function(url, 1),
-    do: "[#{String.slice(sha, 0, 9)}](#{url.(%{project: project, sha: sha, pull_request_number: nil})})"
+  defp coverage_commit_link(sha, %{coverage_url: url, project: project} = args) when is_function(url, 1) do
+    if hex_sha?(sha),
+      do: "[#{String.slice(sha, 0, 9)}](#{url.(%{project: project, sha: sha, pull_request_number: nil})})",
+      else: commit_link(sha, args.git_remote_url_origin)
+  end
 
   defp coverage_commit_link(sha, args), do: commit_link(sha, args.git_remote_url_origin)
 
@@ -1316,6 +1324,22 @@ defmodule Tuist.VCS do
 
   defp escape_table_cell(text), do: String.replace(text, "|", "\\|")
 
+  # Uploaders choose test, scheme, module and suite names and failure messages
+  # and paths, and the comment goes out under the Tuist bot's name. A code span
+  # shows that text literally: no links, images, HTML, mentions or emphasis.
+  # Line breaks would end the span, so they become spaces. In a table cell, also
+  # pass the span through `escape_table_cell/1`, since GFM splits cells first.
+  defp code_span(text) when text in [nil, ""], do: ""
+
+  defp code_span(text) do
+    text = String.replace(text, ~r/\r\n|\r|\n/, " ")
+    fence = String.duplicate("`", longest_backtick_run([text]) + 1)
+
+    if String.starts_with?(text, ["`", " "]) or String.ends_with?(text, ["`", " "]),
+      do: "#{fence} #{text} #{fence}",
+      else: "#{fence}#{text}#{fence}"
+  end
+
   defp format_number(number) when is_integer(number) do
     number
     |> Integer.to_string()
@@ -1326,13 +1350,19 @@ defmodule Tuist.VCS do
 
   defp commit_link(nil, _git_remote_url_origin), do: ""
 
-  defp commit_link(git_commit_sha, nil), do: "`#{String.slice(git_commit_sha, 0, 9)}`"
+  # Uploads don't validate the SHA, so anything but hex is shown as literal text.
+  defp commit_link(git_commit_sha, git_remote_url_origin) do
+    short_sha = String.slice(git_commit_sha, 0, 9)
 
-  defp commit_link(git_commit_sha, "https://cursor.com/codebase/" <> _repository),
-    do: "`#{String.slice(git_commit_sha, 0, 9)}`"
+    cond do
+      not hex_sha?(git_commit_sha) -> escape_table_cell(code_span(short_sha))
+      is_nil(git_remote_url_origin) -> "`#{short_sha}`"
+      String.starts_with?(git_remote_url_origin, "https://cursor.com/codebase/") -> "`#{short_sha}`"
+      true -> "[#{short_sha}](#{git_remote_url_origin}/commit/#{git_commit_sha})"
+    end
+  end
 
-  defp commit_link(git_commit_sha, git_remote_url_origin),
-    do: "[#{String.slice(git_commit_sha, 0, 9)}](#{git_remote_url_origin}/commit/#{git_commit_sha})"
+  defp hex_sha?(sha), do: is_binary(sha) and Regex.match?(~r/\A[0-9a-f]*\z/i, sha)
 
   defp get_git_ref_pattern(git_ref) do
     case String.split(git_ref, "/") do
@@ -1486,7 +1516,7 @@ defmodule Tuist.VCS do
         [
           {"Scheme", true,
            fn {test_run, _metrics} ->
-             scheme = if test_run.scheme == "", do: "Unknown", else: test_run.scheme
+             scheme = if test_run.scheme == "", do: "Unknown", else: escape_table_cell(code_span(test_run.scheme))
              "[#{scheme}](#{test_run_url.(%{project: project, test_run: test_run})})"
            end},
           {"Status", true, fn {test_run, _metrics} -> get_test_run_status_text(test_run) end},
@@ -1520,7 +1550,7 @@ defmodule Tuist.VCS do
 
     links =
       Enum.map_join(test_runs, "<br/>", fn test_run ->
-        name = test_run_name(test_run)
+        name = escape_table_cell(test_run_name(test_run))
         "[#{name}](#{test_run_url.(%{project: project, test_run: test_run})})"
       end)
 
@@ -1529,9 +1559,9 @@ defmodule Tuist.VCS do
       "| #{links} | #{rollup_status_text(test_runs, counts)} | #{counts.passed} | #{counts.failed} | #{counts.skipped} | #{commit_link(latest.git_commit_sha, git_remote_url_origin)} |\n"
   end
 
-  defp test_run_name(%{build_system: "cargo", scheme: scheme}), do: Cargo.test_run_label(scheme)
+  defp test_run_name(%{build_system: "cargo", scheme: scheme}), do: code_span(Cargo.test_run_label(scheme))
   defp test_run_name(%{scheme: scheme}) when scheme in [nil, ""], do: "Unknown"
-  defp test_run_name(%{scheme: scheme}), do: scheme
+  defp test_run_name(%{scheme: scheme}), do: code_span(scheme)
 
   defp rollup_status_text(test_runs, counts) do
     statuses = Enum.map(test_runs, & &1.status)
@@ -1617,7 +1647,7 @@ defmodule Tuist.VCS do
         test_case_url = Environment.app_url(path: "/#{project.account.name}/#{project.name}/tests/test-cases/#{flaky_test.test_case_id}")
 
         """
-        | [#{flaky_test.name}](#{test_case_url}) | #{flaky_test.module_name} | #{flaky_test.suite_name} |
+        | [#{escape_table_cell(code_span(flaky_test.name))}](#{test_case_url}) | #{escape_table_cell(code_span(flaky_test.module_name))} | #{escape_table_cell(code_span(flaky_test.suite_name))} |
         """
       end)}#{more_tests_note}
       """
@@ -1714,14 +1744,14 @@ defmodule Tuist.VCS do
 
     subtitle =
       case {failed_test.module_name, failed_test.suite_name} do
-        {m, s} when m not in [nil, ""] and s not in [nil, ""] -> " · #{m} · #{s}"
-        {m, _} when m not in [nil, ""] -> " · #{m}"
+        {m, s} when m not in [nil, ""] and s not in [nil, ""] -> " · #{code_span(m)} · #{code_span(s)}"
+        {m, _} when m not in [nil, ""] -> " · #{code_span(m)}"
         _ -> ""
       end
 
     failure_detail = format_failure_detail(failed_test.failure, project, failed_test.git_commit_sha)
 
-    "- [**#{failed_test.name}**](#{test_case_url})#{subtitle}#{failure_detail}\n"
+    "- [**#{code_span(failed_test.name)}**](#{test_case_url})#{subtitle}#{failure_detail}\n"
   end
 
   @max_failure_message_length 160
@@ -1735,8 +1765,8 @@ defmodule Tuist.VCS do
     case {location, failure_message_lines(failure.message)} do
       {nil, []} -> ""
       {loc, []} -> "\\\n#{loc}"
-      {nil, [line]} -> "\\\n#{truncate_message(line)}"
-      {loc, [line]} -> "\\\n#{loc}: #{truncate_message(line)}"
+      {nil, [line]} -> "\\\n#{code_span(truncate_message(line))}"
+      {loc, [line]} -> "\\\n#{loc}: #{code_span(truncate_message(line))}"
       {nil, lines} -> "\n\n#{format_failure_code_block(lines)}"
       {loc, lines} -> "\\\n#{loc}\n\n#{format_failure_code_block(lines)}"
     end
@@ -1760,24 +1790,32 @@ defmodule Tuist.VCS do
     Enum.map_join([fence | shown_lines] ++ [fence], "\n", &"  #{&1}")
   end
 
-  defp code_fence(lines) do
-    longest_backtick_run =
-      lines
-      |> Enum.flat_map(&Regex.scan(~r/`+/, &1))
-      |> Enum.map(fn [run] -> String.length(run) end)
-      |> Enum.max(fn -> 0 end)
+  defp code_fence(lines), do: String.duplicate("`", max(3, longest_backtick_run(lines) + 1))
 
-    String.duplicate("`", max(3, longest_backtick_run + 1))
+  defp longest_backtick_run(lines) do
+    lines
+    |> Enum.flat_map(&Regex.scan(~r/`+/, &1))
+    |> Enum.map(fn [run] -> String.length(run) end)
+    |> Enum.max(fn -> 0 end)
   end
 
   defp format_failure_location(%{path: path} = failure, project, commit_sha) when path not in [nil, ""] do
     location_text = "#{path}:#{failure.line_number}"
     repo_handle = project.vcs_connection && project.vcs_connection.repository_full_handle
 
-    if repo_handle && project.vcs_connection.provider == :github && commit_sha not in [nil, ""] do
-      "[`#{location_text}`](https://github.com/#{repo_handle}/blob/#{commit_sha}/#{path}#L#{failure.line_number})"
+    # Both are uploaded: a non-hex SHA, a `..` segment or a leading `/` would
+    # take the link out of the repository.
+    linkable? =
+      commit_sha not in [nil, ""] and hex_sha?(commit_sha) and
+        not String.starts_with?(path, "/") and ".." not in String.split(path, "/")
+
+    if repo_handle && project.vcs_connection.provider == :github && linkable? do
+      # Percent-encoded, so a `)` or space in the uploaded path can't end the link.
+      url_path = URI.encode(path, &(&1 == ?/ or URI.char_unreserved?(&1)))
+
+      "[#{code_span(location_text)}](https://github.com/#{repo_handle}/blob/#{commit_sha}/#{url_path}#L#{failure.line_number})"
     else
-      "`#{location_text}`"
+      code_span(location_text)
     end
   end
 
@@ -2040,20 +2078,16 @@ defmodule Tuist.VCS do
   Both filters are optional. Pass `nil` for either to skip it. With
   both `nil`, returns `[]`.
 
-  The result is cached for #{@webhook_installations_cache_ttl_ms} ms
-  keyed by `(installation_id, app_id)`. Every inbound webhook hits
-  this path before HMAC verification, and the underlying table only
-  changes on App install / update / uninstall (rare relative to
-  webhook traffic), so memoising the lookup removes one Postgres
-  round-trip per webhook on the hot path. The TTL is the sole
-  invalidation mechanism: mutations don't bust the cache because
-  the only field a stale entry could mis-serve (`webhook_secret`)
-  rotates through a flow that takes longer than the TTL anyway.
+  Candidate discovery is cached for #{@webhook_installations_cache_ttl_ms} ms
+  keyed by `(installation_id, app_id)`. GHES credentials are reloaded by
+  primary key before returning: cached secrets must not bypass revocation.
+  github.com rows have no stored secrets and retain the cache-only hot path.
 
   ## Opts
 
   - `:cache` — Cachex instance to use. Defaults to `:tuist`; tests
     pass a per-case Cachex so state doesn't leak across runs.
+  - `:refresh` — drop cached discovery and read the candidate rows again.
   """
   def list_github_app_installations_for_webhook(installation_id, app_id, opts \\ []) do
     installation_id = maybe_to_string(installation_id)
@@ -2062,16 +2096,29 @@ defmodule Tuist.VCS do
     if installation_id == nil and app_id == nil do
       []
     else
-      KeyValueStore.get_or_update(
-        webhook_installations_cache_key(installation_id, app_id),
-        [cache: Keyword.get(opts, :cache, :tuist), ttl: @webhook_installations_cache_ttl_ms],
-        fn ->
-          case build_webhook_lookup_query(installation_id, app_id) do
-            nil -> []
-            query -> Repo.all(query)
+      cache_key = webhook_installations_cache_key(installation_id, app_id)
+      cache = Keyword.get(opts, :cache, :tuist)
+
+      if Keyword.get(opts, :refresh, false), do: KeyValueStore.invalidate(cache_key, cache: cache)
+
+      candidates =
+        KeyValueStore.get_or_update(
+          cache_key,
+          [cache: cache, ttl: @webhook_installations_cache_ttl_ms],
+          fn ->
+            case build_webhook_lookup_query(installation_id, app_id) do
+              nil -> []
+              query -> Repo.all(query)
+            end
           end
-        end
-      )
+        )
+
+      if Enum.any?(candidates, &is_binary(&1.webhook_secret)) do
+        ids = Enum.map(candidates, & &1.id)
+        Repo.all(from(i in GitHubAppInstallation, where: i.id in ^ids))
+      else
+        candidates
+      end
     end
   end
 
@@ -2106,6 +2153,137 @@ defmodule Tuist.VCS do
     |> Repo.update()
   end
 
+  @webhook_secret_overlap to_timeout(hour: 1)
+
+  @doc """
+  Replaces the private key of an installation registered through the GHES
+  manifest flow with `private_key` (PEM), after checking that GitHub accepts
+  it as the installation's App. GitHub Apps can hold several active keys, so
+  the organization generates the new key on its GitHub instance, stores it
+  here, and only then deletes the old one there; nothing breaks in between.
+  """
+  def rotate_github_app_private_key(%GitHubAppInstallation{} = installation, private_key) when is_binary(private_key) do
+    private_key = String.trim(private_key) <> "\n"
+
+    with :ok <- ensure_per_installation_credentials(installation),
+         :ok <- validate_rsa_private_key(private_key),
+         creds = %{github_app_credentials(installation) | private_key: private_key},
+         {:ok, _app} <- App.verify_credentials(creds, installation_api_url(installation)) do
+      installation
+      |> GitHubAppInstallation.credentials_changeset(%{private_key: private_key})
+      |> Repo.update()
+    end
+  end
+
+  @doc """
+  Generates a new webhook secret for an installation registered through the
+  GHES manifest flow and sets it on the GitHub App through its API. GitHub
+  signs with one secret at a time, so Tuist keeps accepting the replaced
+  secret for an hour to cover deliveries already signed with it. An unconfirmed
+  update remains pending and retries reuse its target. `revoke_previous: true`
+  rejects the old secret immediately, even when the GitHub update fails.
+  """
+  def rotate_github_app_webhook_secret(%GitHubAppInstallation{} = installation, opts \\ []) do
+    # Commit the target before sending it to GitHub. A timeout (or process
+    # crash) cannot tell us whether GitHub applied it; recovery must resend
+    # this same target, not roll back or generate another secret.
+    with {:ok, _} <-
+           Repo.transaction(fn ->
+             current = lock_github_app_installation(installation.id)
+
+             case ensure_per_installation_credentials(current) do
+               :ok -> :ok
+               {:error, reason} -> Repo.rollback(reason)
+             end
+
+             attrs =
+               if current.webhook_secret_rotation_pending do
+                 %{}
+               else
+                 %{
+                   webhook_secret: Base.encode16(:crypto.strong_rand_bytes(32), case: :lower),
+                   previous_webhook_secret: current.webhook_secret,
+                   previous_webhook_secret_expires_at:
+                     DateTime.utc_now()
+                     |> DateTime.add(@webhook_secret_overlap, :millisecond)
+                     |> DateTime.truncate(:second),
+                   webhook_secret_rotation_pending: true
+                 }
+               end
+
+             attrs =
+               if Keyword.get(opts, :revoke_previous, false),
+                 do: Map.merge(attrs, %{previous_webhook_secret: nil, previous_webhook_secret_expires_at: nil}),
+                 else: attrs
+
+             current |> GitHubAppInstallation.credentials_changeset(attrs) |> Repo.update!()
+           end) do
+      # Serialize API mutations across replicas, including retries from a
+      # stale browser. The pending state survives a failed transaction here.
+      Repo.transaction(fn ->
+        current = lock_github_app_installation(installation.id)
+
+        if current.webhook_secret_rotation_pending,
+          do: confirm_github_webhook_secret_rotation(current),
+          else: current
+      end)
+    end
+  end
+
+  # Must run inside the transaction that holds the installation's row lock.
+  defp confirm_github_webhook_secret_rotation(%GitHubAppInstallation{} = current) do
+    case App.update_webhook_secret(
+           github_app_credentials(current),
+           installation_api_url(current),
+           current.webhook_secret
+         ) do
+      :ok ->
+        current
+        |> GitHubAppInstallation.credentials_changeset(%{webhook_secret_rotation_pending: false})
+        |> Repo.update!()
+
+      {:error, _reason} ->
+        Repo.rollback(:webhook_rotation_unconfirmed)
+    end
+  end
+
+  def revoke_previous_github_app_webhook_secret(%GitHubAppInstallation{} = installation) do
+    Repo.transaction(fn ->
+      current = lock_github_app_installation(installation.id)
+
+      case ensure_per_installation_credentials(current) do
+        :ok -> :ok
+        {:error, reason} -> Repo.rollback(reason)
+      end
+
+      current
+      |> GitHubAppInstallation.credentials_changeset(%{
+        previous_webhook_secret: nil,
+        previous_webhook_secret_expires_at: nil
+      })
+      |> Repo.update!()
+    end)
+  end
+
+  defp lock_github_app_installation(id) do
+    Repo.one!(from(i in GitHubAppInstallation, where: i.id == ^id, lock: "FOR UPDATE"))
+  end
+
+  defp ensure_per_installation_credentials(installation) do
+    if GitHubAppInstallation.per_installation_credentials?(installation),
+      do: :ok,
+      else: {:error, :no_installation_credentials}
+  end
+
+  defp validate_rsa_private_key(pem) do
+    case JOSE.JWK.from_pem(pem) do
+      %JOSE.JWK{kty: {:jose_jwk_kty_rsa, _}} -> :ok
+      _ -> {:error, :invalid_private_key}
+    end
+  rescue
+    _ -> {:error, :invalid_private_key}
+  end
+
   @doc """
   Updates a GitHub app installation.
   """
@@ -2122,10 +2300,23 @@ defmodule Tuist.VCS do
   """
   def replace_github_app_installation(%GitHubAppInstallation{} = github_app_installation, attrs) do
     # The new row supersedes the old one; clear the prior installation_id
-    # since the customer has not yet installed the freshly registered App.
-    github_app_installation
-    |> GitHubAppInstallation.changeset(Map.merge(%{installation_id: nil, html_url: nil}, attrs))
-    |> Repo.update()
+    # and rotation state. Serialize with any in-flight credential mutation.
+    Repo.transaction(fn ->
+      current = lock_github_app_installation(github_app_installation.id)
+
+      current
+      |> GitHubAppInstallation.changeset(Map.merge(%{installation_id: nil, html_url: nil}, attrs))
+      |> Ecto.Changeset.change(%{
+        previous_webhook_secret: nil,
+        previous_webhook_secret_expires_at: nil,
+        webhook_secret_rotation_pending: false
+      })
+      |> Repo.update()
+      |> case do
+        {:ok, replacement} -> replacement
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
   end
 
   @doc """

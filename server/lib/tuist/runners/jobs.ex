@@ -52,6 +52,7 @@ defmodule Tuist.Runners.Jobs do
   alias Tuist.Runners.GitLab.Job, as: GitLabJob
   alias Tuist.Runners.Job
   alias Tuist.Runners.JobCompletion
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.WorkflowJob
@@ -740,9 +741,11 @@ defmodule Tuist.Runners.Jobs do
       workflow_name: fragment("argMax(?, ?)", j.workflow_name, j.updated_at),
       job_name: fragment("argMax(?, ?)", j.job_name, j.updated_at),
       enqueued_at: fragment("argMax(?, ?)", j.enqueued_at, j.updated_at),
+      github_created_at: fragment("argMax(?, ?)", j.github_created_at, j.updated_at),
       claimed_at: fragment("argMax(?, ?)", j.claimed_at, j.updated_at),
       started_at: fragment("argMax(?, ?)", j.started_at, j.updated_at),
       completed_at: fragment("argMax(?, ?)", j.completed_at, j.updated_at),
+      executor_claimed_at: fragment("argMax(?, ?)", j.executor_claimed_at, j.updated_at),
       requested_dispatch_label: fragment("argMax(?, ?)", j.requested_dispatch_label, j.updated_at)
     })
     |> order_by([j],
@@ -800,6 +803,7 @@ defmodule Tuist.Runners.Jobs do
       status: fragment("argMax(?, ?)", j.status, j.updated_at),
       conclusion: fragment("argMax(?, ?)", j.conclusion, j.updated_at),
       enqueued_at: fragment("argMax(?, ?)", j.enqueued_at, j.updated_at),
+      github_created_at: fragment("argMax(?, ?)", j.github_created_at, j.updated_at),
       claimed_at: fragment("argMax(?, ?)", j.claimed_at, j.updated_at),
       started_at: fragment("argMax(?, ?)", j.started_at, j.updated_at),
       completed_at: fragment("argMax(?, ?)", j.completed_at, j.updated_at),
@@ -990,6 +994,16 @@ defmodule Tuist.Runners.Jobs do
   """
   def queued_count_by_fleet_and_account(fleet_name) when is_binary(fleet_name) do
     WorkflowJobs.queued_count_by_fleet_and_account(fleet_name, queued_lookback_floor())
+  end
+
+  @doc "The fleet's queued jobs other pools' runners may take, by account (`WorkflowJobs.queued_routed_count_by_account/2`)."
+  def queued_routed_count_by_account(fleet_name) when is_binary(fleet_name) do
+    WorkflowJobs.queued_routed_count_by_account(fleet_name, queued_lookback_floor())
+  end
+
+  @doc "The fleet's queued jobs only its own runners may take (`WorkflowJobs.queued_pinned_count/2`)."
+  def queued_pinned_count(fleet_name) when is_binary(fleet_name) do
+    WorkflowJobs.queued_pinned_count(fleet_name, queued_lookback_floor())
   end
 
   @doc """
@@ -1489,7 +1503,10 @@ defmodule Tuist.Runners.Jobs do
     completed = %{row | status: WorkflowJobs.terminal_status(conclusion), conclusion: conclusion, completed_at: now}
 
     # Only the first completion notifies; the terminal guard makes the rest no-ops.
-    if row.status not in ["completed", "cancelled"], do: APIJobs.dispatch_event(completed, "runner_job.completed")
+    if row.status not in ["completed", "cancelled"] do
+      APIJobs.dispatch_event(completed, "runner_job.completed")
+      if row.provider == "api", do: RemoteBuilds.job_completed(row.workflow_job_id)
+    end
 
     {:ok, completed}
   end

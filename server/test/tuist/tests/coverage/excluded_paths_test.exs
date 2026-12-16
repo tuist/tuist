@@ -4,8 +4,12 @@ defmodule Tuist.Tests.Coverage.ExcludedPathsTest do
   alias Tuist.Projects.Project
   alias Tuist.Tests.Coverage.ExcludedPaths
 
-  defp excluded?(globs, path),
-    do: globs |> ExcludedPaths.pattern() |> ExcludedPaths.compile() |> ExcludedPaths.excluded?(path)
+  # The regular expression and the linear matcher must agree on every path.
+  defp excluded?(globs, path) do
+    excluded = globs |> ExcludedPaths.pattern() |> ExcludedPaths.compile() |> ExcludedPaths.excluded?(path)
+    assert ExcludedPaths.match?(ExcludedPaths.matcher(globs), path) == excluded, "#{inspect(globs)} on #{path}"
+    excluded
+  end
 
   describe "pattern/1" do
     test "matches whole repository-relative paths with Git's glob rules" do
@@ -36,6 +40,29 @@ defmodule Tuist.Tests.Coverage.ExcludedPathsTest do
     test "excludes nothing without globs" do
       assert ExcludedPaths.pattern([]) == nil
       refute excluded?([], "Derived/Sources/Bundle.swift")
+    end
+  end
+
+  describe "matcher/1" do
+    test "matches a client's globs without backtracking, where the regular expression reaches its match limit" do
+      # Each `**/` backtracks over every directory the ones before it took:
+      # 16 of them exhaust PCRE's match limit on an ordinary path.
+      globs = [String.duplicate("**/", 16) <> "D", String.duplicate("**/a/", 4) <> "b"]
+      path = "Modules/Dir1/Dir2/Dir3/Dir4/Dir5/Dir6/Dir7/File.swift"
+
+      assert_raise SystemLimitError, fn -> globs |> ExcludedPaths.pattern() |> Regex.compile!() |> Regex.match?(path) end
+
+      matcher = ExcludedPaths.matcher(globs)
+      refute ExcludedPaths.match?(matcher, path)
+      assert ExcludedPaths.match?(matcher, "Modules/Dir1/Dir2/D")
+      assert ExcludedPaths.match?(matcher, "D")
+      assert ExcludedPaths.match?(matcher, "a/x/a/y/a/a/b")
+      refute ExcludedPaths.match?(matcher, "a/x/a/y/a/b")
+    end
+
+    test "matches nothing without globs" do
+      assert ExcludedPaths.matcher([]) == nil
+      refute ExcludedPaths.match?(nil, "Sources/App.swift")
     end
   end
 

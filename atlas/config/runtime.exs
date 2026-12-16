@@ -472,13 +472,12 @@ config :atlas, :licenses,
   mldsa65_scope: System.get_env("ATLAS_LICENSE_MLDSA65_SCOPE")
 
 # Headless-browser pool for the `browse_url` MCP tool. Off by default; set
-# CHROME_PATH (typically baked into the Docker image) to enable.
+# CHROME_PATH (typically baked into the Docker image) to enable. Atlas.Browser
+# starts it behind its egress proxy, so do not configure :browse_chrome pools.
 if chrome_path = System.get_env("CHROME_PATH") do
-  config :browse_chrome,
-    default_pool: Atlas.BrowserPool,
-    pools: [
-      {Atlas.BrowserPool, [pool_size: positive_integer_env.("ATLAS_BROWSER_POOL_SIZE", 2), chrome_path: chrome_path]}
-    ]
+  config :atlas, Atlas.Browser,
+    chrome_path: chrome_path,
+    pool_size: positive_integer_env.("ATLAS_BROWSER_POOL_SIZE", 2)
 end
 
 tax_certificate_profile = Application.get_env(:atlas, :tax_certificate_profile, [])
@@ -810,8 +809,17 @@ case System.get_env("MCP_PROXY_SERVERS") do
             authorization_url: "https://mcp.cloudflare.com/authorize",
             token_url: "https://mcp.cloudflare.com/token",
             registration_url: "https://mcp.cloudflare.com/register",
+            # Cloudflare's metadata names the token endpoint for RFC 7009
+            # revocation; each grant revokes and deletes the session it used.
+            revocation_url: "https://mcp.cloudflare.com/token",
             scopes: cloudflare_token_scopes,
             max_scopes: cloudflare_token_scopes,
+            # account-api-tokens.write can update, roll or delete every account
+            # token, and Cloudflare's server always adds offline_access. Atlas
+            # keeps no refresh token, and a grant ends the session it used, so a
+            # connection lasts at most its access token's hour and the person
+            # connects again for each grant.
+            discard_refresh_token: true,
             allowed_user_emails: ["marek@tuist.dev", "pedro@tuist.dev"],
             tool_allowlist: ["whoami"]
           },
@@ -995,11 +1003,25 @@ if config_env() == :prod do
 
   host = System.get_env("PHX_HOST") || "example.com"
 
+  # With DATABASE_SSL_CA_CERT_FILE, TLS is on and the server's certificate must
+  # chain to that CA and name the host in DATABASE_URL (Postgrex's defaults).
+  # DATABASE_SSL alone encrypts without authenticating the server, so anyone on
+  # the path can complete the handshake and read the password.
+  database_ca_cert_file = System.get_env("DATABASE_SSL_CA_CERT_FILE", "")
+
   database_ssl_opts =
-    if System.get_env("DATABASE_SSL") in ~w(true 1) do
-      [ssl: true, ssl_opts: [verify: :verify_none]]
-    else
-      []
+    cond do
+      database_ca_cert_file != "" ->
+        File.regular?(database_ca_cert_file) ||
+          raise "DATABASE_SSL_CA_CERT_FILE must point to an existing PEM file with CA certificates, got: #{inspect(database_ca_cert_file)}"
+
+        [ssl: [cacertfile: database_ca_cert_file]]
+
+      System.get_env("DATABASE_SSL") in ~w(true 1) ->
+        [ssl: [verify: :verify_none]]
+
+      true ->
+        []
     end
 
   config :atlas, Atlas.Guardian,

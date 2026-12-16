@@ -10,3 +10,5 @@ kind: Kustomization
 resources:
   - issuer.yaml
   - staging.yaml
+  - canary.yaml
+  - production.yaml

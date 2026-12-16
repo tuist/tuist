@@ -302,6 +302,32 @@ func TestReportsListASandboxWhileItsCreateWaitsForCapacity(t *testing.T) {
 	}
 }
 
+// A create waits for CI outside the gate, so other work on the host, such
+// as a warm claim's residency hold, does not wait the up to 45 s with it
+// (2026-12-11, ber1 b11). Reconcile meanwhile leaves the create alone.
+func TestOtherWorkRunsWhileACreateWaitsForCapacity(t *testing.T) {
+	m, r, c, a := harness(t)
+	ctx := context.Background()
+	c.onReserve = func() {
+		done := make(chan error, 1)
+		go func() { done <- m.Reconcile(ctx) }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("reconcile during the reservation wait: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("reconcile waited on the create's reservation")
+		}
+	}
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if r.creates != 1 || len(m.Snapshot()) != 1 || m.Snapshot()[0].State != "running" {
+		t.Fatalf("create after a reconcile during its wait: creates=%d %+v", r.creates, m.Snapshot())
+	}
+}
+
 // The server places a create the host refused for capacity again after a
 // short wait, under the same sandbox id and often on the same host. Once CI
 // frees the slot, that create boots instead of failing as a duplicate.
@@ -416,6 +442,35 @@ func TestHoldsOnARunningVMNeedNoGrantAndExpire(t *testing.T) {
 	}
 	if r.states[a.SandboxID] != "evicted" || c.held[a.SandboxID] {
 		t.Fatal("an expired hold kept the VM past its idle grace")
+	}
+}
+
+func TestExecHoldsAndLateLeasesDoNotReplaceNewerHolds(t *testing.T) {
+	m, r, _, a := harness(t)
+	m.Grace = time.Nanosecond
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	// The exec carries the next command's open hold, decided at 2000; the
+	// previous command's lease, decided at 1000, arrives after it.
+	if _, err := m.Exec(ctx, protocol.ExecArgs{SandboxID: a.SandboxID, Cmd: []string{"true"}, WorkID: "commands", IssuedAtMs: 2000}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.HoldIssued(ctx, a.SandboxID, "commands", 50*time.Millisecond, 1000); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := m.Reconcile(ctx); err != nil || r.states[a.SandboxID] != "running" {
+		t.Fatal("a late lease turned the running command's open hold into one that expired", err)
+	}
+	// A newer lease does replace it.
+	if err := m.HoldIssued(ctx, a.SandboxID, "commands", 50*time.Millisecond, 3000); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := m.Reconcile(ctx); err != nil || r.states[a.SandboxID] != "evicted" {
+		t.Fatalf("a newer lease did not end on time: %v %s", err, r.states[a.SandboxID])
 	}
 }
 

@@ -282,7 +282,7 @@
         }
       }
 
-      /* Slack/GitHub ghost buttons, sized and styled by the ghost button
+      /* Discord/GitHub ghost buttons, sized and styled by the ghost button
          itself: a 16px icon in a 32px square, the height of the text
          buttons. */
       & > [data-part="icon"] {
@@ -480,7 +480,7 @@
       text-decoration: none;
     }
 
-    /* Top-level entries (Pricing, Blog, Slack, GitHub) share the
+    /* Top-level entries (Pricing, Blog, Discord, GitHub) share the
        section-heading treatment. */
     & > [data-part="item"] {
       color: var(--noora-surface-label-secondary);
@@ -1299,11 +1299,11 @@
   /* ── Resources ── */
   /* Figma: 2-column hairline grid of 90px rows (4 x 90 = the panel's 360px).
      Column flow: About/Public dashboard/Customers fill the left column's
-     first three rows, Slack/Newsletter/GitHub/Community forum the right
+     first three rows, Discord/Newsletter/GitHub/Community forum the right
      column. A spacer pinned to the left column's last row keeps
      auto-placement from spilling the right-column links into it; its top
      edge closes the grid under Customers. Children in DOM order: About,
-     Public dashboard, Customers, Slack, Newsletter, GitHub, Community
+     Public dashboard, Customers, Discord, Newsletter, GitHub, Community
      forum, spacer. */
   & > [data-part="panel"] > [data-dropdown="resources"] {
     display: grid;
@@ -1336,13 +1336,13 @@
         white-space: nowrap;
       }
 
-      /* Right column cells (Slack onwards) carry the vertical hairline. */
+      /* Right column cells (Discord onwards) carry the vertical hairline. */
       &:nth-child(n + 4) {
         border-inline-start: 1px solid var(--marketing-stroke-default);
       }
 
       /* Horizontal hairlines between rows: every cell below the first row
-         of its column, i.e. all but About (1st) and Slack (4th). */
+         of its column, i.e. all but About (1st) and Discord (4th). */
       &:not(:nth-child(1)):not(:nth-child(4)) {
         border-top: 1px solid var(--marketing-stroke-default);
       }

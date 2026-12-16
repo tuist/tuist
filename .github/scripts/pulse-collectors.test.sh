@@ -41,12 +41,16 @@ for environment in staging canary production; do
   done
   check_metrics "$scheme + \"://$host"
   # Each environment renders plaintext until its overlay sets
-  # pulseClient.scheme; https names the Pulse CA. Every collector that writes
-  # to Pulse declares the switch once and verifies against the CA it names.
-  expected='{"scheme": "http", "ca-secret": "pulse-dashboard-auth"}'
-  if [[ $(yq '.pulseClient.scheme // "http"' "$chart/values-$environment.yaml") == https ]]; then
-    expected='{"scheme": "https", "ca-secret": "pulse-tls-ca"}'
+  # pulseClient.scheme. https, or tlsCA ahead of the scheme switch, names the
+  # Pulse CA. Every collector that writes to Pulse declares the switch once and
+  # verifies against the CA it names.
+  values="$chart/values-$environment.yaml"
+  scheme_value=$(yq '.pulseClient.scheme // "http"' "$values")
+  ca_secret=pulse-dashboard-auth
+  if [[ $scheme_value == https || $(yq '.pulseClient.tlsCA // false' "$values") == true ]]; then
+    ca_secret=pulse-tls-ca
   fi
+  expected="{\"scheme\": \"$scheme_value\", \"ca-secret\": \"$ca_secret\"}"
   jq -e --argjson expected "$expected" '[.[] | select(.kind == "ConfigMap" and .metadata.name == "k8s-monitoring-pulse-client") | .data] ==
     [$expected]' "$tmp/rendered.json" > /dev/null
   for name in alloy-metrics alloy-control-plane alloy-logs alloy-singleton alloy-receiver; do

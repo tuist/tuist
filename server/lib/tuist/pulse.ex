@@ -38,6 +38,7 @@ defmodule Tuist.Pulse do
   """
 
   alias Tuist.Accounts
+  alias Tuist.Authorization.Access
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.KeyValueStore
@@ -66,7 +67,7 @@ defmodule Tuist.Pulse do
   def authorized?(nil, _account), do: false
 
   def authorized?(user, %{organization_id: organization_id} = account) when not is_nil(organization_id) do
-    available?(account) and Accounts.owns_account_or_is_member_of_account_organization?(user, account)
+    available?(account) and Access.member?(Access.for(user, account))
   end
 
   def authorized?(_user, _account), do: false

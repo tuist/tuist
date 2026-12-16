@@ -49,12 +49,6 @@ struct TestImpactSkipList: Equatable {
 
     var isEmpty: Bool { modules.isEmpty && tests.isEmpty }
 
-    /// The modules some of whose tests are skipped. A run doesn't execute all their tests, so their
-    /// selective-testing hashes can't be stored.
-    var narrowedModules: Set<String> {
-        Set(tests.compactMap { $0.split(separator: "/", maxSplits: 1).first.map(String.init) })
-    }
-
     /// The list as `RunMetadata` persists it: bare module names and `module/suite/name` lines.
     var identifiers: [String] { modules + tests }
 

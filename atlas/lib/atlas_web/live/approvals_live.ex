@@ -146,8 +146,8 @@ defmodule AtlasWeb.ApprovalsLive do
               <span data-part="subtitle">
                 {gettext(
                   "An agent asked to run this call as you. Approving lets the identical call run once. Requested %{requested}, expires %{expires}.",
-                  requested: Calendar.strftime(approval.inserted_at, "%H:%M UTC"),
-                  expires: Calendar.strftime(approval.expires_at, "%H:%M UTC")
+                  requested: Calendar.strftime(approval.inserted_at, "%b %-d, %H:%M UTC"),
+                  expires: Calendar.strftime(approval.expires_at, "%b %-d, %H:%M UTC")
                 )}
               </span>
             </div>

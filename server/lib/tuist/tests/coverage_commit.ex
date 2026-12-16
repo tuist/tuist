@@ -54,6 +54,11 @@ defmodule Tuist.Tests.CoverageCommit do
     field :gap_reasons, :integer, default: 0
     field :carried_from, {:array, :string}, default: []
     field :version, :integer, default: 1
+    # Where the commit's file deltas and targets were written, once every
+    # ClickHouse replica confirmed them (`Tuist.Tests.Coverage.Deltas`).
+    field :deltas_version, :integer
+    field :deltas_ref_id, :integer
+    field :deltas_position, :integer
     timestamps(type: :utc_datetime)
   end
 end

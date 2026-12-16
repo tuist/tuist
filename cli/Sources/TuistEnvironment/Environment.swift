@@ -30,6 +30,12 @@ public protocol Environmenting: Sendable {
     /// True if the program has been started to render the output as JSON.
     var isJSONOutput: Bool { get }
 
+    /// Returns true if standard output is connected to an interactive terminal.
+    var isStandardOutputInteractive: Bool { get }
+
+    /// Returns true if standard input is connected to an interactive terminal.
+    var isStandardInputInteractive: Bool { get }
+
     /// Returns the arguments that have been passed to the process.
     var arguments: [String] { get }
 
@@ -145,6 +151,15 @@ extension Environmenting {
         isVariableTruthy("AMP_ORB")
     }
 
+    /// The state directory of a Devin session Tuist runs on an outpost, which holds the session's OIDC token.
+    /// Devin's own machines name no outpost session.
+    public var devinOutpostStateDirectory: String? {
+        guard let session = variables["DEVIN_OUTPOST_SESSION_ID"], !session.isEmpty else { return nil }
+        return [variables["DEVIN_REMOTE_STATE_DIR"], variables["DEVIN_DIR"]]
+            .compactMap { $0 }
+            .first { !$0.isEmpty }
+    }
+
     public func isVariableFalsy(_ name: String) -> Bool {
         guard let value = variables[name] else { return false }
         return falsyValues.contains(value)
@@ -194,6 +209,17 @@ public struct Environment: Environmenting {
     /// The list is sourced from `Tuist.swift`'s `manifestEnvironment` and bound by the
     /// graph loader after the config has been loaded.
     @TaskLocal public static var additionalManifestEnvironmentKeys: [String] = []
+
+    /// Manifest loading variables that cache keys leave out: a Tuist sandbox sets them afresh for
+    /// every command, only on the Mac building a repository's disk snapshot, or per region (the
+    /// cache endpoint) and per run (verbose logging), so keying on them reused no manifest or
+    /// helpers module across commands or across the Macs that boot from one snapshot.
+    public static let perInvocationVariableKeys: Set<String> = [
+        "TUIST_COMMAND_ID", "TUIST_OIDC_TOKEN", "TUIST_SANDBOX_SNAPSHOT",
+        "TUIST_CACHE_ENDPOINT", "TUIST_CONFIG_VERBOSE",
+        // A remote build gets a new account token and presigned source URL for every job.
+        "TUIST_TOKEN", "TUIST_REMOTE_BUILD_SOURCE_URL",
+    ]
 
     public var processId: String
     public var variables: [String: String]
@@ -258,6 +284,11 @@ public struct Environment: Environmenting {
             return true
         }
         return false
+    }
+
+    /// Returns true if standard input is connected to an interactive terminal.
+    public var isStandardInputInteractive: Bool {
+        isatty(fileno(stdin)) != 0
     }
 
     public var isVerbose: Bool {

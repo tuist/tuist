@@ -161,7 +161,7 @@ defmodule Atlas.MCP.Tools.GetTuistActivationTimeline do
     sql = """
     SELECT event, toString(min(inserted_at), 'UTC') AS first_at
     FROM sandbox_events
-    WHERE account_id = {account_id:Int64} AND source = 'api'
+    WHERE account_id = {account_id:Int64} AND source IN ('api', 'simulator')
       AND event IN ('api_command_succeeded', 'simulator_app_launched')
       AND inserted_at >= {start_at:DateTime('UTC')} AND inserted_at < {end_at:DateTime('UTC')}
     GROUP BY event, toDate(inserted_at, 'UTC')

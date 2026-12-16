@@ -5,9 +5,9 @@ defmodule Tuist.Accounts.UserSSHKey do
   across users, so the first key an SSH client offers identifies who is
   connecting; the sandbox access rules then decide what they reach.
 
-  Adding or removing a key needs a fresh session, like a passkey, because a
-  key is a credential that runs commands in sandboxes, and both send a
-  security email.
+  Adding a key needs a fresh browser sign-in, like a passkey, because a key
+  is a credential that runs commands in sandboxes: no SSH session adds one.
+  Adding or removing a key sends a security email.
   """
   use Ecto.Schema
 
@@ -21,9 +21,12 @@ defmodule Tuist.Accounts.UserSSHKey do
   alias Tuist.Accounts.Workers.SecurityNotificationWorker
   alias Tuist.Repo
 
+  require Logger
+
   @max_keys 50
   @min_rsa_bits 2048
   @max_key_bytes 16_384
+  @max_name_length 100
 
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "user_ssh_keys" do
@@ -41,6 +44,7 @@ defmodule Tuist.Accounts.UserSSHKey do
   end
 
   def max_keys, do: @max_keys
+  def max_name_length, do: @max_name_length
 
   def list(user) do
     Repo.all(from key in __MODULE__, where: key.user_id == ^user.id, order_by: [asc: key.inserted_at])
@@ -55,32 +59,35 @@ defmodule Tuist.Accounts.UserSSHKey do
     transaction(fn ->
       UserMFA.lock_user(user.id)
 
-      cond do
-        not UserMFA.fresh_session?(session, user) ->
-          {:error, :reauthentication_required}
-
-        # A key acts for the user in every account they reach, like a CLI
-        # device code, so it needs the sign-in their organizations require.
-        Accounts.sso_requirement(user, session) != :ok or Accounts.mfa_requirement(user, session) != :ok ->
-          {:error, :sign_in_requirement}
-
-        true ->
-          insert(user, session, public_key, name)
+      with :ok <- check_sign_in(user, session) do
+        insert(user, session, public_key, name)
       end
     end)
   end
 
   @doc """
-  Adds `public_key` for `ssh-key add` in the `ssh tuist.run` lobby, where the
-  member signed in with `key`, one of theirs. The new key takes `key`'s
-  sign-in, so every connection checks it against the organizations' SSO and
-  two-factor rules exactly as it checks `key`: it reaches no more than `key`
-  does. Errors as `add/4`, without the fresh-session ones.
+  Whether `session` may add an SSH key for `user`: a fresh sign-in that meets
+  every organization's SSO and two-factor rules. A key acts for the user in
+  every account they reach, like a CLI device code.
   """
-  def add_from_key(%__MODULE__{user: %User{} = user} = key, public_key, name \\ nil) do
+  def check_sign_in(user, session) do
+    cond do
+      not UserMFA.fresh_session?(session, user) -> {:error, :reauthentication_required}
+      Accounts.sso_requirement(user, session) != :ok -> {:error, :sign_in_requirement}
+      Accounts.mfa_requirement(user, session) != :ok -> {:error, :sign_in_requirement}
+      true -> :ok
+    end
+  end
+
+  @doc """
+  Adds `public_key` with `sign_in`, a sign-in `check_sign_in/2` accepted when
+  the user approved it in the browser (`Tuist.Accounts.SSHKeyRequest`). Errors
+  as `add/4`, without the fresh-session ones.
+  """
+  def add_with_sign_in(%User{} = user, %UserToken{} = sign_in, public_key, name \\ nil) do
     transaction(fn ->
       UserMFA.lock_user(user.id)
-      insert(user, sign_in(key), public_key, name)
+      insert(user, sign_in, public_key, name)
     end)
   end
 
@@ -99,6 +106,7 @@ defmodule Tuist.Accounts.UserSSHKey do
       case key |> changeset(%{public_key: public_key, name: name}) |> Repo.insert() do
         {:ok, key} ->
           SecurityNotificationWorker.enqueue(user, :ssh_key_added)
+          Logger.info("ssh key added: user #{user.id}, key #{key.fingerprint}")
           {:ok, key}
 
         {:error, changeset} ->
@@ -116,6 +124,7 @@ defmodule Tuist.Accounts.UserSSHKey do
            %__MODULE__{} = key <- Repo.get_by(__MODULE__, id: id, user_id: user.id) || {:error, :not_found} do
         Repo.delete!(key)
         SecurityNotificationWorker.enqueue(user, :ssh_key_removed)
+        Logger.info("ssh key removed in the browser: user #{user.id}, key #{key.fingerprint}")
         {:ok, key}
       else
         :error -> {:error, :not_found}
@@ -138,6 +147,7 @@ defmodule Tuist.Accounts.UserSSHKey do
       [key] ->
         Repo.delete!(key)
         SecurityNotificationWorker.enqueue(user, :ssh_key_removed)
+        Logger.info("ssh key removed over ssh: user #{user.id}, key #{key.fingerprint}")
         {:ok, key}
 
       [] ->
@@ -183,7 +193,7 @@ defmodule Tuist.Accounts.UserSSHKey do
     |> validate_required([:public_key])
     |> validate_length(:public_key, max: @max_key_bytes)
     |> parse_public_key()
-    |> validate_length(:name, max: 100)
+    |> validate_length(:name, max: @max_name_length)
     |> unique_constraint(:fingerprint, error_key: :public_key, message: "is already registered")
   end
 

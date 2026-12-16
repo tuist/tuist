@@ -44,13 +44,14 @@ scenario() {
   mkdir -p "$state/bin"
   local want have
   want=$(template sha-new sha-vmm "${WANT_INIT:-}")
+  [ -z "${WANT_TOLERATIONS:-}" ] || want=$(jq -c --argjson t "$WANT_TOLERATIONS" '.spec.tolerations = $t' <<< "$want")
   have=$(template "$1" "$2" "${HAVE_INIT:-}")
   jq -n --argjson t "$want" '{metadata: {uid: "ds-uid"}, spec: {selector: {matchLabels: {"app.kubernetes.io/name": "sandboxd"}}, template: $t}}' > "$state/ds.json"
   jq -n --argjson old "$have" --argjson new "$want" '{items: [
     {metadata: {labels: {"controller-revision-hash": "old"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 1, data: {spec: {template: ($old + {"$patch": "replace"})}}},
     {metadata: {labels: {"controller-revision-hash": "new"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 2, data: {spec: {template: ($new + {"$patch": "replace"})}}}]}' > "$state/revisions.json"
   local hash=old
-  [ "$1" = sha-new ] && [ "$2" = sha-vmm ] && [ "${WANT_INIT:-}" = "${HAVE_INIT:-}" ] && hash=new
+  [ "$1" = sha-new ] && [ "$2" = sha-vmm ] && [ "${WANT_INIT:-}" = "${HAVE_INIT:-}" ] && [ -z "${WANT_TOLERATIONS:-}" ] && hash=new
   [ -n "${POD_IMAGE:-}" ] && have=$(jq -c --arg i "$POD_IMAGE" '.spec.containers[0].image = $i' <<< "$have")
   jq -n --argjson t "$have" --arg id "$old_id" --arg h "$hash" --arg iid "${IMAGE_ID-$repo@$digest}" '{items: [
     {metadata: {name: "sandboxd-x", labels: {"controller-revision-hash": $h}}, spec: ($t.spec + {nodeName: "node-1"}),
@@ -239,6 +240,14 @@ check "a new init container leaves the Pod running and only moves its revision" 
 WANT_INIT=sha-key2 HAVE_INIT=sha-key1 scenario sha-old sha-vmm yes
 check "an init container change with a daemon upgrade still upgrades in place" \
   '! grep -q "^delete" "$state/calls" && jq -e --arg i "$repo:sha-new" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_TOLERATIONS='[{"key":"tuist.dev/disk-guard","operator":"Exists","effect":"NoSchedule"}]' scenario sha-new sha-vmm yes
+check "a new NoSchedule toleration leaves the Pod running and only moves its revision" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+WANT_TOLERATIONS='[{"key":"tuist.dev/drain","operator":"Exists","effect":"NoExecute"}]' scenario sha-new sha-vmm yes
+check "a new NoExecute toleration still replaces the Pod" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
 
 WANT_INIT=sha-key scenario sha-new sha-oldvmm yes
 check "an init container change does not hide a vmm change" \

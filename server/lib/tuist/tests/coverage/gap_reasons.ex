@@ -83,7 +83,39 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     :run_data_unavailable
   ]
 
+  # What a reader can act on, in the order a commit's page lists them: each
+  # group shares one explanation and one fix.
+  @groups [
+    uninstrumented: [:uninstrumented_code],
+    caller_selected: [:caller_selected_tests],
+    no_evidence: [:collection_off, :not_linked, :no_evidence, :overlapped],
+    evidence_without_lines: [:evidence_without_lines],
+    evidence_expired: [:evidence_expired],
+    changed: [:executed_file_changed],
+    unidentified_tests: [:tracked_file_changed, :test_list_changed, :target_without_history],
+    unbuilt_files: [:unbuilt_file_changed, :unbuilt_file_uncarried],
+    no_history: [:no_ancestor, :listing_missing, :unbuilt_file_unknown],
+    test_failed: [:test_failed],
+    run_data: [:run_data_unavailable],
+    dirty: [:dirty_run_excluded]
+  ]
+
+  # A reason appended above must join a group, or the page would never say it.
+  if Enum.sort(Enum.flat_map(@groups, &elem(&1, 1))) != Enum.sort(@reasons),
+    do: raise(CompileError, description: "every gap reason must belong to exactly one group")
+
   @bits @reasons |> Enum.with_index() |> Map.new(fn {reason, index} -> {reason, 1 <<< index} end)
+
+  @doc """
+  The reasons grouped by what a reader can do about them, as
+  `[{group, reasons}]` in the order a commit's page lists them, only the
+  groups that occur.
+  """
+  def groups(reasons) do
+    for {group, members} <- @groups, present = Enum.filter(members, &(&1 in reasons)), present != [] do
+      {group, present}
+    end
+  end
 
   @doc "Every reason, in bit order."
   def all, do: @reasons

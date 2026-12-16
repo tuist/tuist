@@ -9,7 +9,7 @@ public struct LogoutCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "logout",
             _superCommandName: "auth",
-            abstract: "Removes an existing Tuist session."
+            abstract: "Remove the stored Tuist authentication session for the server."
         )
     }
 

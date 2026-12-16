@@ -21,7 +21,7 @@ struct PackageManifestEnvironmentTests {
             "TUIST_RUNNER_POD_NAME", "TUIST_RUNNER_POD_UID",
             "GITHUB_REF", "GITHUB_HEAD_REF", "GITHUB_BASE_REF", "GITHUB_SHA", "GITHUB_WORKFLOW_SHA",
             "GITHUB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL",
-            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL", "ACTIONS_RESULTS_URL", "SSH_AUTH_SOCK",
+            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL", "ACTIONS_RESULTS_URL", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
             "RUNNER_TEMP", "GITHUB_WORKSPACE", "GITHUB_EVENT_PATH",
             "MISE_GITHUB_TOKEN", "SHLVL", "_", "OLDPWD", "TUIST_CACHE_ENDPOINT", "TUIST_CACHE_MAX_BYTES",
         ]
@@ -65,6 +65,7 @@ struct PackageManifestEnvironmentTests {
     @Test func native_resolution_keeps_authentication_but_excludes_job_metadata() async {
         let credentials = [
             "SSH_AUTH_SOCK": "/agent.sock",
+            "SSH_AGENT_PID": "1618",
             "GITHUB_TOKEN": "git-token",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "oidc-token",
             "ACTIONS_ID_TOKEN_REQUEST_URL": "https://issuer.example/token",
@@ -94,8 +95,15 @@ struct PackageManifestEnvironmentTests {
             "TUIST_CACHE_SIGNING_GRANT": "grant",
             "TUIST_RUNNER_POD_NAME": "pod",
             "TUIST_RUNNER_POD_UID": "uid",
+            "TUIST_RUNNER_POOL": "tuist-tuist-runner-pool-macos-ber1-b27-macos-27-trial-9vcpu",
+            "TUIST_RUNNER_IMAGE": "ghcr.io/tuist/tuist-runner@sha256:cdec",
+            "TUIST_JOB_ID": "4000000000000098",
+            "TUIST_JOB_COMMIT_SHA": "2286e67c4e744dd854fe6896ed9be1b60fad44a7",
             "TUIST_COMMAND_ID": "command",
             "TUIST_OIDC_TOKEN": "sandbox-token",
+            "TUIST_TOKEN": "remote-build-token",
+            "TUIST_REMOTE_BUILD_SOURCE_URL": "https://storage.example/patch?signature=1",
+            "TUIST_REMOTE_BUILD_PROJECT": "tuist/tuist",
             "STRUO_PROGRESS": "/progress.jsonl",
             "ONCE_PROGRESS": "/progress.jsonl",
             "TUIST_SANDBOX_SNAPSHOT": "1",
@@ -109,6 +117,7 @@ struct PackageManifestEnvironmentTests {
             #expect(PackageManifestEnvironment.filtered(variables) == ["TUIST_EE": "1"])
             #expect(PackageManifestEnvironment.filtered(variables, forDependencyResolution: true) == [
                 "TUIST_EE": "1", "SSH_AUTH_SOCK": "/agent.sock", "TUIST_OIDC_TOKEN": "sandbox-token",
+                "TUIST_TOKEN": "remote-build-token",
             ])
         }
     }

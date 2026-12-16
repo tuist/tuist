@@ -6,10 +6,19 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMemberTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
   describe "add_organization_member" do
-    test "adds an existing user to an organization" do
+    test "adds a user who signed in through the organization's single sign-on" do
       creator = AccountsFixtures.user_fixture()
       member = AccountsFixtures.user_fixture()
-      organization = AccountsFixtures.organization_fixture(creator: creator)
+      sso_domain = "sso-#{TuistTestSupport.Utilities.unique_integer()}.example.com"
+
+      organization =
+        AccountsFixtures.organization_fixture(
+          creator: creator,
+          sso_provider: :google,
+          sso_organization_id: sso_domain
+        )
+
+      AccountsFixtures.oauth2_identity_fixture(user: member, provider: :google, provider_organization_id: sso_domain)
 
       conn = %Plug.Conn{assigns: %{current_user: creator}}
 
@@ -30,6 +39,40 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMemberTest do
 
       assert email == member.email
       assert organization_handle == organization.account.name
+      assert Accounts.get_user_role_in_organization(member, organization).name == "admin"
+    end
+
+    test "does not add a user outside the organization's single sign-on without their consent" do
+      creator = AccountsFixtures.user_fixture()
+      outsider = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: creator)
+
+      conn = %Plug.Conn{assigns: %{current_user: creator}}
+
+      registered =
+        AddOrganizationMember.call(conn, %{
+          "organization_handle" => organization.account.name,
+          "email" => outsider.email,
+          "role" => "admin"
+        })
+
+      unknown_email = AccountsFixtures.unique_user_email()
+
+      unknown =
+        AddOrganizationMember.call(conn, %{
+          "organization_handle" => organization.account.name,
+          "email" => unknown_email,
+          "role" => "admin"
+        })
+
+      assert Accounts.get_user_role_in_organization(outsider, organization) == nil
+      assert %{"isError" => true, "content" => [%{"text" => registered_text}]} = registered
+      assert %{"isError" => true, "content" => [%{"text" => unknown_text}]} = unknown
+      # A registered address and an unknown one get the same answer, so the
+      # tool reveals neither the user's id and handle nor which emails have
+      # Tuist accounts.
+      assert String.replace(registered_text, outsider.email, "EMAIL") ==
+               String.replace(unknown_text, unknown_email, "EMAIL")
     end
 
     test "updates the role of an existing organization member" do

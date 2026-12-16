@@ -159,6 +159,19 @@ ipv4OptionsTcpDrop:
 kuraGatewayNetworkPolicy:
   enabled: true
 
+# kura-spec98 runs the spec98 release's own controller and Kura pods; leaving
+# it out of `namespaces` would leave those pods unfenced.
+kuraEgressFence:
+  enabled: true
+  namespaces:
+    - kura
+    - kura-spec98
+  serverNamespace: tuist-staging
+  # After canary's soak; production follows after a weekday soak on canary.
+  # Staging's NodePort peer path (31992) sits inside the allowed range.
+  nodeAddresses:
+    restrict: true
+
 clusterPortsHostPolicy:
   enabled: true
 

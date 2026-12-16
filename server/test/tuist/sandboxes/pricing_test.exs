@@ -24,7 +24,7 @@ defmodule Tuist.Sandboxes.PricingTest do
   end
 
   # One run of a sandbox between `started` and `paused`.
-  defp ran(account, platform, {vcpus, memory_mb}, from, to, guaranteed_cpu_milli \\ nil) do
+  defp ran(account, platform, {vcpus, memory_mb}, from, to, source \\ "api") do
     sandbox_id = Ecto.UUID.generate()
 
     SandboxEvent.Buffer.insert_all(
@@ -34,18 +34,19 @@ defmodule Tuist.Sandboxes.PricingTest do
           account_id: account.id,
           sandbox_id: sandbox_id,
           event: event,
-          source: "api",
+          source: source,
           vcpus: vcpus,
           memory_mb: memory_mb,
           workspace_gb: 10,
           boot_source: "",
           duration_ms: 0,
           wait_ms: 0,
-          guaranteed_cpu_milli: guaranteed_cpu_milli || vcpus * 1000,
+          guaranteed_cpu_milli: vcpus * 1000,
           error_message: "",
           node_name: "",
           template: "",
           platform: platform,
+          repository: "",
           inserted_at: %{DateTime.to_naive(at) | microsecond: {0, 6}}
         }
       end
@@ -85,6 +86,18 @@ defmodule Tuist.Sandboxes.PricingTest do
 
       stub(Environment, :sandboxes_billing_starts_at, fn -> nil end)
       assert Pricing.metered_units(account.id, from, to) == %{}
+    end
+
+    test "counts a simulator host only once simulators are billed", %{account: account} do
+      ran(account, "darwin", {8, 24_576}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z], "simulator")
+      ran(account, "darwin", {8, 24_576}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z])
+      {from, to} = @period
+
+      stub(Environment, :simulators_billing_starts_at, fn -> nil end)
+      assert Pricing.metered_units(account.id, from, to) == %{macos: 60 * 60_000}
+
+      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-10-05 10:45:00Z] end)
+      assert Pricing.metered_units(account.id, from, to) == %{macos: 75 * 60_000}
     end
 
     test "rides on the runner meters' values", %{account: account} do
@@ -182,6 +195,14 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert {:error, :allowance_exhausted} = Sandboxes.create_sandbox(account, %{})
       assert Sandboxes.list_sandboxes(account) == []
       assert %{status: :forbidden, code: "allowance_exhausted"} = Query.error(:allowance_exhausted)
+    end
+
+    test "simulator hosts are not refused until simulators are billed", %{account: account} do
+      stub(Environment, :simulators_billing_starts_at, fn -> nil end)
+      stub(Capacity, :place, fn _sandbox -> {:error, :no_capacity} end)
+
+      assert {:error, :no_capacity} = Sandboxes.create_sandbox(account, %{}, simulator_host: true)
+      assert {:error, :allowance_exhausted} = Sandboxes.create_sandbox(account, %{})
     end
 
     test "sandbox usage before billing starts spends none of it", %{account: account} do

@@ -10,11 +10,13 @@ public struct SimulatorCommand: AsyncParsableCommand {
     public static var configuration: CommandConfiguration {
         CommandConfiguration(
             commandName: "simulator",
-            abstract: "Boot iOS simulators on your account's Tuist Macs and drive them from any machine.",
+            abstract: "Boot iOS simulators and Android emulators on your account's Tuist sandboxes and drive them from any machine.",
             discussion: """
-            Each simulator runs on one of the account's Macs, which up to 6 of its simulators share, and sees only its \
-            own device. Install an app from a Preview (`tuist share` of a build for `-sdk iphonesimulator`) or from a \
-            local .app with `install`, or pass --preview to `create`. A simulator unused for 15 minutes is deleted.
+            Each iOS simulator runs on one of the account's Macs, which up to 3 of its simulators share, and each Android \
+            emulator (`create --platform android`) on one of its Linux sandboxes, which up to 3 share; each sees only its \
+            own device. Install an app from a Preview (`tuist share` of a build for `-sdk iphonesimulator`, or of an \
+            APK) or from a local .app or .apk with `install`, or pass --preview to `create`. A simulator unused for 15 \
+            minutes is deleted.
 
             Commands take the simulator's ID first; set TUIST_SIMULATOR_ID to leave it out, as in \
             `tuist simulator tap --label Login`. An ID on the command line wins.
@@ -28,11 +30,15 @@ public struct SimulatorCommand: AsyncParsableCommand {
                 SimulatorOpenURLCommand.self,
                 SimulatorDescribeUICommand.self,
                 SimulatorScreenshotCommand.self,
+                SimulatorOpenCommand.self,
                 SimulatorTapCommand.self,
                 SimulatorSwipeCommand.self,
                 SimulatorTypeCommand.self,
                 SimulatorKeyCommand.self,
                 SimulatorButtonCommand.self,
+                SimulatorLogsCommand.self,
+                SimulatorCrashesCommand.self,
+                SimulatorRecordCommand.self,
             ]
         )
     }
@@ -88,16 +94,39 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "The device type's name, such as \"iPhone 17 Pro\".")
-    var device: String
+    enum Platform: String, ExpressibleByArgument, CaseIterable {
+        case ios, android
+    }
 
-    @Option(name: .long, help: "A Preview ID to install and launch once the simulator is booted.")
+    @Option(name: .long, help: "ios for an iOS simulator on a Mac, android for an Android emulator on a Linux sandbox.")
+    var platform: Platform = .ios
+
+    @Option(
+        name: .long,
+        help: "The device type's name, such as \"iPhone 18 Pro\" (the default), or for Android a hardware profile, such as pixel_7 (the default)."
+    )
+    var device: String?
+
+    @Option(name: .long, help: "A Preview's ID or link to install and launch once the simulator is booted.")
     var preview: String?
+
+    @Flag(name: .long, help: "Show the simulator in a window once it's booted, as `tuist simulator open` does (macOS only).")
+    var open = false
 
     public var jsonThroughNoora: Bool { true }
 
+    public func validate() throws {
+        if open, platform == .android { throw ValidationError("--open shows iOS simulators only.") }
+    }
+
     public func run() async throws {
-        try await SandboxCommandService().createSimulator(options: options.values, device: device, previewID: preview)
+        try await SandboxCommandService().createSimulator(
+            options: options.values,
+            platform: platform.rawValue,
+            device: device,
+            previewID: preview,
+            open: open
+        )
     }
 }
 
@@ -144,18 +173,18 @@ public struct SimulatorInstallCommand: AsyncParsableCommand, NooraReadyCommand {
         commandName: "install",
         abstract: "Install an app on the simulator from a Preview or from this machine.",
         discussion: """
-        Pass --preview with a Preview ID, whose iOS simulator build the simulator's Mac downloads, or the path of a \
-        simulator .app (or a .zip holding one) on this machine, which is uploaded first. Device builds and .ipa files \
-        do not run on a simulator.
+        Pass --preview with a Preview's ID or link, whose iOS simulator build (or, on an Android emulator, its APK) the \
+        simulator's host downloads, or the path of a simulator .app (or a .zip holding one) or an .apk on this machine, \
+        which is uploaded first. Device builds and .ipa files do not run on a simulator.
         """
     )
 
     @OptionGroup var simulator: SimulatorID
-    @Argument(help: "A simulator .app, or a .zip holding one, on this machine.", completion: .file())
+    @Argument(help: "A simulator .app, a .zip holding one, or an Android .apk, on this machine.", completion: .file())
     var app: String?
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "A Preview of one of the account's projects to install.")
+    @Option(name: .long, help: "The ID or link of a Preview of one of the account's projects to install.")
     var preview: String?
 
     @Flag(name: .long, help: "Launch the app once installed, restarting a running copy.")
@@ -284,6 +313,34 @@ public struct SimulatorScreenshotCommand: AsyncParsableCommand, NooraReadyComman
             simulatorID: simulator.id,
             localPath: out
         )
+    }
+}
+
+public struct SimulatorOpenCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "open",
+        abstract: "Show the simulator live in a window you can click, drag and type into (macOS).",
+        discussion: """
+        Clicks are touches and Option adds a second finger. Keys type on the simulator's hardware keyboard, Cmd+V \
+        pastes this Mac's clipboard, Cmd+Shift+H presses Home, Cmd+L or the frame's side button locks and Cmd+W \
+        closes the window. Watching keeps the simulator from being deleted as unused. With --json, prints the view's \
+        `websocket_url`, `access_token` and `stream_token` for another program instead of opening a window.
+        """
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public var jsonThroughNoora: Bool { true }
+
+    public func run() async throws {
+        try await SandboxCommandService().openSimulator(options: options.values, simulatorID: simulator.id)
     }
 }
 
@@ -457,6 +514,177 @@ public struct SimulatorButtonCommand: AsyncParsableCommand, NooraReadyCommand {
             simulatorID: simulator.id,
             input: .init(button: ServerSimulatorButton(rawValue: button.rawValue), input: .button),
             done: "Pressed \(button.rawValue)."
+        )
+    }
+}
+
+public struct SimulatorLogsCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "logs",
+        abstract: "Print an installed app's recent log lines.",
+        discussion: """
+        Reads only the app's own process, since the whole simulator logs tens of MB a second. Past about 900 KB the \
+        oldest lines are cut.
+        """
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: .long, help: "The app's bundle identifier, as `install` prints it.")
+    var appID: String
+
+    @Option(name: .long, help: "How many seconds back to read, 1-600. Defaults to 60.")
+    var since: Int?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        if let since, !(1 ... 600).contains(since) { throw ValidationError("--since must be between 1 and 600.") }
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().simulatorLogs(
+            options: options.values,
+            simulatorID: simulator.id,
+            appID: appID,
+            sinceSeconds: since
+        )
+    }
+}
+
+public struct SimulatorCrashesCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "crashes",
+        abstract: "List the simulator's crash reports, or print one with --name.",
+        discussion: "A report appears about 15 seconds after the crash. The report is the .ips JSON, with each thread's frames."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: .long, help: "A report's name, as the list prints it, to print the report.")
+    var name: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        if let name {
+            try await SandboxCommandService().simulatorCrash(options: options.values, simulatorID: simulator.id, name: name)
+        } else {
+            try await SandboxCommandService().simulatorCrashes(options: options.values, simulatorID: simulator.id)
+        }
+    }
+}
+
+public struct SimulatorRecordCommand: AsyncParsableCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "record",
+        abstract: "Record the simulator's screen.",
+        discussion: """
+        `tuist simulator record --out run.mp4` records until Ctrl+C or --duration, then saves the MP4. Agents, which \
+        keep driving the simulator while it records, use `record start` and `record stop` instead.
+        """,
+        subcommands: [SimulatorRecordForegroundCommand.self, SimulatorRecordStartCommand.self, SimulatorRecordStopCommand.self],
+        defaultSubcommand: SimulatorRecordForegroundCommand.self
+    )
+}
+
+/// `tuist simulator record`: start, wait for Ctrl+C or the duration, stop and save.
+public struct SimulatorRecordForegroundCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "foreground",
+        abstract: "Record until Ctrl+C or --duration, then save the MP4.",
+        shouldDisplay: false
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: [.customShort("o"), .long], help: "Where to write the MP4 on this machine, replacing what is there.")
+    var out: String
+
+    @Option(name: .long, help: "Stop after this many seconds, 1-300. Without it, recording runs until Ctrl+C or 5 minutes.")
+    var duration: Int?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        if let duration, !(1 ... 300).contains(duration) { throw ValidationError("--duration must be between 1 and 300.") }
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().recordSimulator(
+            options: options.values,
+            simulatorID: simulator.id,
+            localPath: out,
+            duration: duration
+        )
+    }
+}
+
+public struct SimulatorRecordStartCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "start",
+        abstract: "Start recording; it stops by itself after 5 minutes. A running recording is kept."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().startSimulatorRecording(options: options.values, simulatorID: simulator.id)
+    }
+}
+
+public struct SimulatorRecordStopCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "stop",
+        abstract: "Stop recording and save the MP4, or print a link to it without --out.",
+        discussion: "The link works for an hour."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: [.customShort("o"), .long], help: "Where to write the MP4 on this machine, replacing what is there.")
+    var out: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().stopSimulatorRecording(
+            options: options.values,
+            simulatorID: simulator.id,
+            localPath: out
         )
     }
 }

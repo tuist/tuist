@@ -239,7 +239,7 @@ your coverage, debugging and source-discovery tooling before adopting it. Cache
 keys still include complete upstream BEAM bytes, without stripping metadata.
 
 Compiler flags cannot make unordered compile-time generators reproducible. The
-SDK requires Mint 1.10.2 or later (including its security backports) because
+SDK requires Mint 1.12.0 or later, for its security fixes and because
 versions before 1.10 generate functions by
 iterating atom-keyed maps, producing different BEAMs across fresh VMs. This
 minimum fixes that generator, not every dependency or compiler pass: even with

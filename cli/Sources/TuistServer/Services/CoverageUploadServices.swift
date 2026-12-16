@@ -24,6 +24,10 @@ import TuistHTTP
         /// files the coverage was scoped to, which the server stores the run under. Empty is the
         /// whole repository.
         public let paths: [String]
+        /// The key the run's per-test evidence was uploaded under (`createCoverageUpload`'s
+        /// `evidence_storage_key`), sent in place of the evidence's paths and scopes; nil when the
+        /// evidence goes inline.
+        public var evidenceStorageKey: String?
 
         public init(
             tool: String,
@@ -31,7 +35,8 @@ import TuistHTTP
             files: [XcodeCoverageFile]? = nil,
             storageKey: String? = nil,
             platform: String? = nil,
-            paths: [String] = []
+            paths: [String] = [],
+            evidenceStorageKey: String? = nil
         ) {
             self.tool = tool
             self.partial = partial
@@ -39,6 +44,7 @@ import TuistHTTP
             self.storageKey = storageKey
             self.platform = platform
             self.paths = paths
+            self.evidenceStorageKey = evidenceStorageKey
         }
     }
 #endif
@@ -115,6 +121,14 @@ public protocol CreateCoverageUploadServicing {
         serverURL: URL,
         testRunId: String
     ) async throws -> (storageKey: String, uploadURL: URL)
+
+    /// Where to PUT the per-test coverage evidence of the run the client is about to create with
+    /// `testRunId`, as DEFLATE-compressed NDJSON; nil from a server that predates evidence uploads.
+    func createEvidenceUpload(
+        fullHandle: String,
+        serverURL: URL,
+        testRunId: String
+    ) async throws -> (storageKey: String, uploadURL: URL)?
 }
 
 public struct CreateCoverageUploadService: CreateCoverageUploadServicing {
@@ -129,6 +143,29 @@ public struct CreateCoverageUploadService: CreateCoverageUploadServicing {
         serverURL: URL,
         testRunId: String
     ) async throws -> (storageKey: String, uploadURL: URL) {
+        let upload = try await coverageUpload(fullHandle: fullHandle, serverURL: serverURL, testRunId: testRunId)
+        guard let url = URL(string: upload.upload_url) else {
+            throw CoverageUploadServiceError.invalidUploadURL(upload.upload_url)
+        }
+        return (storageKey: upload.storage_key, uploadURL: url)
+    }
+
+    public func createEvidenceUpload(
+        fullHandle: String,
+        serverURL: URL,
+        testRunId: String
+    ) async throws -> (storageKey: String, uploadURL: URL)? {
+        let upload = try await coverageUpload(fullHandle: fullHandle, serverURL: serverURL, testRunId: testRunId)
+        guard let key = upload.evidence_storage_key, let uploadURL = upload.evidence_upload_url else { return nil }
+        guard let url = URL(string: uploadURL) else { throw CoverageUploadServiceError.invalidUploadURL(uploadURL) }
+        return (storageKey: key, uploadURL: url)
+    }
+
+    private func coverageUpload(
+        fullHandle: String,
+        serverURL: URL,
+        testRunId: String
+    ) async throws -> Operations.createCoverageUpload.Output.Ok.Body.jsonPayload {
         let client = Client.authenticated(serverURL: serverURL)
         let handles = try fullHandleService.parse(fullHandle)
         let response = try await client.createCoverageUpload(
@@ -141,10 +178,7 @@ public struct CreateCoverageUploadService: CreateCoverageUploadServicing {
         case let .ok(okResponse):
             switch okResponse.body {
             case let .json(upload):
-                guard let url = URL(string: upload.upload_url) else {
-                    throw CoverageUploadServiceError.invalidUploadURL(upload.upload_url)
-                }
-                return (storageKey: upload.storage_key, uploadURL: url)
+                return upload
             }
         case let .notFound(notFound):
             switch notFound.body {

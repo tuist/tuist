@@ -95,16 +95,18 @@ defmodule Tuist.MixProject do
       # The WebSocket upgrade crash that originally held this at 1.19.2
       # (ArgumentError ":upgrade not a binary") came from the header validation
       # 1.19.3 added to `Plug.Conn.inform/3`, which rejected atom header keys.
-      # 1.19.4 fixed it by normalising the key, so 1.19.5 upgrades cleanly. The
+      # 1.19.4 fixed it by normalising the key, so later releases upgrade cleanly. The
       # pin stays because plug is otherwise an unconstrained transitive dep and
       # every `mix deps.get` re-resolves it to the latest, churning the lock and
-      # forcing full recompiles.
-      {:plug, "1.19.5", override: true},
+      # forcing full recompiles. 1.20.5 caps JSON decoding at about 2MB of dense
+      # JSON by default, so the endpoint's parser sets `:max_parse_heap_size`
+      # for the 50MB bodies it accepts.
+      {:plug, "1.20.5", override: true},
       {:credo, "== 1.7.19", only: [:dev, :test], runtime: false},
       {:sentry, "~> 11.0.4"},
       {:tower, "0.8.0"},
       {:tower_opentelemetry, "~> 0.2.0"},
-      {:hackney, "~> 4.5", override: true},
+      {:hackney, "~> 4.12", override: true},
       {:httpoison, "~> 3.0", override: true},
       {:castore, "~> 1.0.22"},
       {:certifi, "~> 2.18", override: true},
@@ -124,11 +126,11 @@ defmodule Tuist.MixProject do
       {:ueberauth, "~> 0.10.8"},
       {:ueberauth_github, "~> 0.8"},
       {:ueberauth_google, "~> 0.12"},
-      {:ueberauth_apple, "~> 0.6.2"},
+      {:ueberauth_apple, "~> 0.8.0"},
       {:req, "~> 0.6.2"},
       {:condukt, path: "../condukt", override: true},
       # Earlier ReqLLM releases use newer Finch APIs without declaring the dependency.
-      {:req_llm, "~> 1.26.0", override: true},
+      {:req_llm, "~> 1.29.0", override: true},
       {:telemetry_test, "~> 0.1.2"},
       {:saxy, "~> 1.6"},
       {:sweet_xml, "~> 0.7.4"},
@@ -285,13 +287,15 @@ defmodule Tuist.MixProject do
         "esbuild app",
         "esbuild marketing",
         "esbuild docs",
-        "esbuild apidocs"
+        "esbuild apidocs",
+        "esbuild zero_to_bazel"
       ],
       "assets.deploy": [
         "esbuild marketing --minify",
         "esbuild docs --minify",
         "esbuild app --minify",
         "esbuild apidocs --minify",
+        "esbuild zero_to_bazel --minify",
         "phx.digest"
       ]
     ]

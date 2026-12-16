@@ -32,7 +32,7 @@ defmodule Tuist.Runners.JobLogs do
   def append(lines) when is_list(lines) do
     now = DateTime.utc_now()
 
-    rows = Enum.map(lines, &Map.put(&1, :inserted_at, now))
+    rows = Enum.map(lines, &(&1 |> Map.put(:inserted_at, now) |> Map.put_new(:step_markers, [])))
     IngestRepo.insert_all(JobLog, rows)
     :ok
   end

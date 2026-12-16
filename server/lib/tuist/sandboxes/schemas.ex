@@ -25,7 +25,18 @@ defmodule Tuist.Sandboxes.Schemas do
       id: uuid(),
       port: %Schema{type: :integer, minimum: 1, maximum: 65_535},
       url: %Schema{type: :string},
-      visibility: %Schema{type: :string, description: "members: viewers sign in with guest access to this sandbox."}
+      visibility: %Schema{
+        type: :string,
+        enum: ["members", "public"],
+        description:
+          "members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL."
+      },
+      access_token: %Schema{
+        type: :string,
+        description:
+          "Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one."
+      },
+      access_url: %Schema{type: :string, description: "`url` with `access_token` as its query parameter."}
     })
   end
 
@@ -143,6 +154,13 @@ defmodule Tuist.Sandboxes.Schemas do
           description:
             "When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it."
         },
+        name: %Schema{
+          type: :string,
+          nullable: true,
+          description:
+            "The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted."
+        },
+        labels: %{labels() | description: "The labels its creator gave it. Empty when it has none."},
         error_message: %Schema{type: :string, nullable: true},
         inserted_at: %Schema{type: :string, format: "date-time"},
         updated_at: %Schema{type: :string, format: "date-time"}
@@ -186,6 +204,16 @@ defmodule Tuist.Sandboxes.Schemas do
 
     shape()
     |> Map.put(:lifetime_seconds, lifetime())
+    |> Map.put(:name, %{
+      name()
+      | description:
+          "A name to find the sandbox by: #{Sandbox.max_name_length()} characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life."
+    })
+    |> Map.put(:labels, %{
+      labels()
+      | description:
+          "Labels to filter the account's sandboxes by, such as `{\"thread\": \"...\"}`: at most #{Sandbox.max_labels()} keys of letters, digits, `.`, `_`, `/` and `-` (#{Sandbox.max_label_key_length()} characters at most, starting and ending with a letter or digit) to strings of at most #{Sandbox.max_label_value_length()} characters. A sandbox keeps its labels for life."
+    })
     |> Map.put(:guaranteed_vcpus, %Schema{
       type: :number,
       minimum: List.first(choices),
@@ -194,11 +222,47 @@ defmodule Tuist.Sandboxes.Schemas do
         "Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: #{Enum.join(choices, ", ")}. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life."
     })
     |> Map.put(:os_version, os_version())
+    |> Map.put(:snapshot_id, %Schema{
+      type: :string,
+      format: "uuid",
+      description:
+        "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+    })
     |> Map.put(:repository, %Schema{
       type: :string,
-      pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
+      minLength: 3,
+      maxLength: 500,
       description:
-        "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+        "The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+    })
+  end
+
+  @doc "A user snapshot of a sandbox's disks (`Query.snapshot/1`)."
+  def snapshot do
+    object("SandboxSnapshot", %{
+      id: uuid(),
+      name: %Schema{type: :string, nullable: true},
+      sandbox_id: %Schema{
+        type: :string,
+        format: "uuid",
+        nullable: true,
+        description: "The sandbox it was taken of; null once that sandbox is deleted."
+      },
+      platform: %Schema{type: :string, enum: ["linux", "darwin"]},
+      template: %Schema{type: :string, description: "The image its sandboxes run."},
+      workspace_gb: integer(),
+      status: %Schema{
+        type: :string,
+        description:
+          "`saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it."
+      },
+      size_bytes: %Schema{
+        type: :integer,
+        nullable: true,
+        description: "What it stores: the archive's size once uploaded, else what its host measured; null until known."
+      },
+      created_at: timestamp(),
+      expires_at: %Schema{type: :string, format: "date-time", description: "When it is deleted."}
     })
   end
 
@@ -209,9 +273,24 @@ defmodule Tuist.Sandboxes.Schemas do
       nullable: true,
       pattern: "^macos-[0-9]+$",
       description:
-        "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life."
+        "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life."
     }
   end
+
+  defp name,
+    do: %Schema{
+      type: :string,
+      minLength: 1,
+      maxLength: Sandbox.max_name_length(),
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    }
+
+  defp labels,
+    do: %Schema{
+      type: :object,
+      maxProperties: Sandbox.max_labels(),
+      additionalProperties: %Schema{type: :string, maxLength: Sandbox.max_label_value_length()}
+    }
 
   @doc "A sandbox lifetime in seconds, for create and extend."
   def lifetime do
@@ -283,12 +362,97 @@ defmodule Tuist.Sandboxes.Schemas do
   def response(:list_prebuilds),
     do: object("Prebuilds", %{prebuilds: array(prebuild()), pagination_metadata: pagination()})
 
+  def response(:list_snapshots),
+    do: object("SandboxSnapshots", %{snapshots: array(snapshot()), pagination_metadata: pagination()})
+
+  def response(action) when action in [:show_snapshot, :create_snapshot], do: snapshot()
+
+  def response(:delete_snapshot),
+    do: object("SandboxSnapshotDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
+
   def response(:show_prebuild), do: prebuild(true)
   def response(:create_prebuild), do: prebuild()
 
   def response(:simulators), do: object("Simulators", %{simulators: array(simulator())})
   def response(:create_simulator), do: simulator()
   def response(:install_simulator_app), do: simulator_installed()
+
+  def response(:simulator_logs),
+    do:
+      object("SimulatorLogs", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        app_id: %Schema{type: :string},
+        since_seconds: integer(),
+        truncated: %Schema{type: :boolean, description: "Whether the log was cut to its newest lines."},
+        logs: %Schema{type: :string, description: "The app's log lines in `log`'s compact style."}
+      })
+
+  def response(:open_simulator_view),
+    do:
+      object("SimulatorView", %{
+        simulator_id: uuid(),
+        url: %Schema{type: :string, description: "The view's HTTPS URL on the sandbox-ports domain."},
+        websocket_url: %Schema{
+          type: :string,
+          description:
+            "Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames and takes touch, key, button, text and paste messages as JSON."
+        },
+        access_token: %Schema{
+          type: :string,
+          description: "Admits the caller through the gateway while they keep access to the simulator. A secret."
+        },
+        stream_token: %Schema{type: :string, description: "The simulator's stream secret, the same for every viewer."}
+      })
+
+  def response(:simulator_crashes),
+    do:
+      object("SimulatorCrashes", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        crashes:
+          array(
+            object("SimulatorCrashReport", %{
+              name: %Schema{type: :string, description: "Pass it to read the report."},
+              app_name: %Schema{type: :string, nullable: true},
+              bundle_id: %Schema{type: :string, nullable: true},
+              timestamp: %Schema{
+                type: :string,
+                nullable: true,
+                description: "When the app crashed, as the report states it."
+              },
+              bug_type: %Schema{type: :string, nullable: true, description: "309 for a crash, 298 for a hang."}
+            })
+          )
+      })
+
+  def response(:simulator_crash),
+    do:
+      object("SimulatorCrash", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        name: %Schema{type: :string},
+        report: %Schema{
+          type: :string,
+          description:
+            "The .ips report: a JSON header line, then the JSON body with the exception and each thread's frames."
+        }
+      })
+
+  def response(:start_simulator_recording),
+    do:
+      object("SimulatorRecording", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        recording: boolean(),
+        max_seconds: %Schema{type: :integer, description: "The recording stops by itself after this many seconds."}
+      })
+
+  def response(:stop_simulator_recording),
+    do:
+      object("SimulatorRecorded", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        mime_type: %Schema{type: :string},
+        size_bytes: integer(),
+        url: %Schema{type: :string, description: "Where to download the recording until `expires_at`."},
+        expires_at: timestamp()
+      })
 
   def response(:delete_simulator),
     do: object("SimulatorDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
@@ -386,6 +550,66 @@ defmodule Tuist.Sandboxes.Schemas do
     })
   end
 
+  def response(:usage) do
+    cents = fn description -> %Schema{type: :integer, description: description} end
+
+    charges = %{
+      value_cents: cents.("What the platform's usage is worth at its rate, before credits."),
+      early_access_credit_cents: cents.("Usage from before sandbox billing started, covered as early access."),
+      trial_credit_cents: cents.("Usage a runner trial covered."),
+      free_minutes_credit_cents: cents.("Usage the free monthly runner minutes covered."),
+      billed_cents: cents.("What is billed: the value less the three credits.")
+    }
+
+    object("SandboxUsage", %{
+      period:
+        object("SandboxUsagePeriod", %{
+          start: %Schema{type: :string, format: "date", description: "The billing period's first day."},
+          end: %Schema{type: :string, format: "date", description: "The day after the billing period's last day."}
+        }),
+      currency: %Schema{type: :string, description: "The currency of every `_cents` amount, such as `USD`."},
+      value_cents: cents.("What both platforms' usage is worth, before credits."),
+      billed_cents: cents.("What both platforms bill this period."),
+      macos:
+        object(
+          "SandboxUsageMacOS",
+          Map.merge(charges, %{
+            minutes: %{integer() | description: "Minutes Macs ran this period."},
+            previous_period_minutes: %{integer() | description: "Minutes Macs ran in the period before."},
+            projected_minutes: %{
+              integer()
+              | nullable: true,
+                description: "Where the period lands at its rate so far; null before a tenth of it has passed."
+            },
+            cents_per_minute: %{number() | description: "What a Mac minute costs, whatever its shape."}
+          })
+        ),
+      linux:
+        object(
+          "SandboxUsageLinux",
+          Map.merge(charges, %{
+            vcpu_hours: %{number() | description: "vCPU-hours Linux sandboxes were billed for this period."},
+            memory_gib_hours: %{number() | description: "GiB-hours of memory Linux sandboxes were billed for."},
+            previous_period_vcpu_hours: %{number() | description: "vCPU-hours in the period before."},
+            projected_vcpu_hours: %{
+              integer()
+              | nullable: true,
+                description: "Where the period lands at its rate so far; null before a tenth of it has passed."
+            },
+            cents_per_vcpu_hour: number(),
+            cents_per_gib_hour: number()
+          })
+        ),
+      days:
+        array(
+          object("SandboxUsageDay", %{
+            date: %Schema{type: :string, format: "date"},
+            value_cents: cents.("What that day's usage is worth, before credits.")
+          })
+        )
+    })
+  end
+
   def device,
     do:
       object("SandboxDevice", %{
@@ -422,12 +646,15 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def simulator,
     do:
-      object("Simulator", %{
+      "Simulator"
+      |> object(%{
         id: %Schema{type: :string, format: "uuid"},
+        platform: %Schema{type: :string, description: "`ios` or `android`; an open string."},
         sandbox_id: %Schema{
           type: :string,
           format: "uuid",
-          description: "The account's Mac the simulator runs on. Pass it to the device tools with `session`."
+          description:
+            "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`."
         },
         session: %Schema{
           type: :string,
@@ -435,13 +662,20 @@ defmodule Tuist.Sandboxes.Schemas do
             "The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator."
         },
         device_type: %Schema{type: :string},
-        device_id: %Schema{type: :string, nullable: true, description: "The simulator's UDID once created."},
+        device_id: %Schema{
+          type: :string,
+          nullable: true,
+          description: "The simulator's UDID, or the emulator's adb serial, once created."
+        },
         runtime: %Schema{type: :string, nullable: true},
         state: %Schema{type: :string, description: "`creating` or `ready`; an open string."},
         last_active_at: timestamp(),
         inserted_at: timestamp()
       })
+      |> Map.update!(:required, &List.delete(&1, :platform))
 
+  # `platform` is optional, so newer clients read simulators from servers
+  # that predate Android.
   def inputs(action) do
     base = %{account_handle: %Schema{type: :string, minLength: 1}}
     base = if action in @device_actions, do: Map.put(base, :session, session_input()), else: base
@@ -530,7 +764,13 @@ defmodule Tuist.Sandboxes.Schemas do
         type: :string,
         minLength: 1,
         maxLength: 200,
-        description: "Text the sandbox ID, Amp Orb ID or Anthropic session ID contains."
+        description: "Text the sandbox ID, name, Amp Orb ID or Anthropic session ID contains."
+      },
+      name: %{name() | description: "Only the sandbox with this exact name."},
+      labels: %{
+        labels()
+        | description:
+            "Only sandboxes with every one of these labels, as `labels[key]=value` query parameters (an object in MCP)."
       },
       status: %Schema{type: :string, enum: @statuses},
       vcpus: %Schema{type: :integer, minimum: 1},
@@ -567,6 +807,8 @@ defmodule Tuist.Sandboxes.Schemas do
     %{start: timestamp(), end: timestamp()}
   end
 
+  defp fields(:usage), do: %{}
+
   defp fields(:create), do: create()
 
   defp fields(:extend) do
@@ -583,10 +825,54 @@ defmodule Tuist.Sandboxes.Schemas do
   defp fields(:simulators), do: %{}
 
   defp fields(:create_simulator) do
-    %{device: device_input("The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.")}
+    %{
+      platform: %Schema{
+        type: :string,
+        enum: ["ios", "android"],
+        description: "`ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator."
+      },
+      device:
+        device_input(
+          "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
+        )
+    }
   end
 
   defp fields(:delete_simulator), do: %{simulator_id: uuid()}
+
+  defp fields(:simulator_logs) do
+    %{
+      simulator_id: uuid(),
+      app_id: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 255,
+        description: "The bundle identifier of the installed app whose log to read."
+      },
+      since_seconds: %Schema{
+        type: :integer,
+        minimum: 1,
+        maximum: 600,
+        description: "How far back to read, in seconds. Defaults to 60."
+      }
+    }
+  end
+
+  defp fields(:simulator_crash) do
+    %{
+      simulator_id: uuid(),
+      name: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 255,
+        description: "The report's `name`, as the simulator's crash list gives it."
+      }
+    }
+  end
+
+  defp fields(action)
+       when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording, :open_simulator_view],
+       do: %{simulator_id: uuid()}
 
   defp fields(:install_simulator_app), do: Map.put(simulator_install().properties, :simulator_id, uuid())
 
@@ -769,6 +1055,25 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp fields(:show_prebuild), do: %{prebuild_id: %Schema{type: :string, format: "uuid"}}
 
+  defp fields(:list_snapshots), do: fields(:list_prebuilds)
+
+  defp fields(action) when action in [:show_snapshot, :delete_snapshot],
+    do: %{snapshot_id: %Schema{type: :string, format: "uuid"}}
+
+  defp fields(:create_snapshot) do
+    %{
+      sandbox_id: uuid(),
+      name: %Schema{type: :string, minLength: 1, maxLength: 255, description: "A label for the snapshot."},
+      expires_in_seconds: %Schema{
+        type: :integer,
+        minimum: 3600,
+        maximum: 30 * 86_400,
+        default: 7 * 86_400,
+        description: "How long the snapshot is kept, in seconds: a week by default, an hour to 30 days."
+      }
+    }
+  end
+
   defp fields(:create_prebuild) do
     %{
       repository: repository_input(),
@@ -787,12 +1092,26 @@ defmodule Tuist.Sandboxes.Schemas do
       os_version: %{
         os_version()
         | description:
-            "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on."
+            "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`."
       }
     }
   end
 
-  defp fields(action) when action in [:expose_port, :unexpose_port] do
+  defp fields(:expose_port) do
+    Map.merge(fields(:unexpose_port), %{
+      visibility: %Schema{
+        type: :string,
+        enum: ["members", "public"],
+        description: "`members` (the default for a new exposure) or `public`; omitted keeps the current one."
+      },
+      rotate_token: %Schema{
+        type: :boolean,
+        description: "Revoke every access token of the exposure and return a new one."
+      }
+    })
+  end
+
+  defp fields(:unexpose_port) do
     %{sandbox_id: uuid(), port: %Schema{type: :integer, minimum: 1, maximum: 65_535}}
   end
 
@@ -801,12 +1120,30 @@ defmodule Tuist.Sandboxes.Schemas do
   end
 
   defp required(action)
-       when action in [:list, :analytics, :create, :list_prebuilds, :simulators, :settings, :update_settings],
-       do: [:account_handle]
+       when action in [
+              :list,
+              :analytics,
+              :usage,
+              :create,
+              :list_prebuilds,
+              :list_snapshots,
+              :simulators,
+              :settings,
+              :update_settings
+            ], do: [:account_handle]
 
-  defp required(:create_simulator), do: [:account_handle, :device]
+  defp required(action) when action in [:show_snapshot, :delete_snapshot], do: [:account_handle, :snapshot_id]
+
+  defp required(:create_simulator), do: [:account_handle]
   defp required(:delete_simulator), do: [:account_handle, :simulator_id]
   defp required(:install_simulator_app), do: [:account_handle, :simulator_id]
+  defp required(:simulator_logs), do: [:account_handle, :simulator_id, :app_id]
+  defp required(:simulator_crash), do: [:account_handle, :simulator_id, :name]
+
+  defp required(action)
+       when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording, :open_simulator_view],
+       do: [:account_handle, :simulator_id]
+
   defp required(:show_prebuild), do: [:account_handle, :prebuild_id]
   defp required(:create_prebuild), do: [:account_handle, :repository]
 
@@ -828,8 +1165,12 @@ defmodule Tuist.Sandboxes.Schemas do
     schema.properties
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
-      location = if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id], do: :path, else: :query
-      {key, [in: location, type: type, required: key in schema.required]}
+      location =
+        if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id, :snapshot_id], do: :path, else: :query
+
+      parameter = [in: location, type: type, required: key in schema.required]
+      # An object in the query, such as `labels`, is sent as `labels[key]=value`.
+      if type.type == :object, do: {key, parameter ++ [style: :deepObject, explode: true]}, else: {key, parameter}
     end)
   end
 
@@ -875,8 +1216,10 @@ defmodule Tuist.Sandboxes.Schemas do
   defp repository_input,
     do: %Schema{
       type: :string,
-      pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
-      description: "The github.com repository (`owner/name`), connected to one of the account's projects."
+      minLength: 3,
+      maxLength: 500,
+      description:
+        "The repository: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too."
     }
 
   defp device_input(description), do: %Schema{type: :string, minLength: 1, maxLength: 200, description: description}

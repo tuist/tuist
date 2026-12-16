@@ -35,7 +35,8 @@ defmodule Mix.Tasks.Tuist.Test.Build do
       in `mix tuist.test`
     * `--cover` - instrument the build for native coverage once, so shards
       running `mix tuist.test --cover` don't each do it; see "Coverage" below.
-      Only a `--cover` plan selects tests, as only a `--cover` run does
+      A plan selects tests with or without it; only `--cover` shards record
+      evidence for later runs
     * `--scheme LABEL` - the execution variant the shards run as, which
       `mix tuist.test --scheme` also names: selection then decides from
       runs of the same variant
@@ -102,7 +103,7 @@ defmodule Mix.Tasks.Tuist.Test.Build do
     {options, compile_args} = Args.split(args, @switches)
     {upload?, compile_args} = pop_flag(compile_args, "--no-upload")
     {select?, compile_args} = pop_flag(compile_args, "--no-selective-testing")
-    cover? = "--cover" in compile_args
+    cover? = "--cover" in TuistEx.Analytics.Coverage.with_configured(compile_args)
     compile_args = List.delete(compile_args, "--cover")
     options = Keyword.put_new(options, :shard_max, 2)
     Application.put_env(:tuist_ex, :analytics_options, Keyword.take(options, [:url, :project]))

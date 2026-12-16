@@ -20,6 +20,7 @@ resources:
 # TLS to Pulse, off by default. When on, and the chart finds Pulse's serving
 # Certificate `pulse-tls` Ready (with `lookup`, so `helm template` and CI
 # render plaintext), both sources use https on the same port, verified
-# against `ca.crt` of that Certificate's Secret only. See "TLS to Pulse" in
-# README.md for the no-deploy revert.
+# against `ca.crt` of that Certificate's Secret only. Against a cluster where
+# it is not Ready the render fails. See "TLS to Pulse" in README.md for the
+# no-deploy revert.
 pulseTLS: true

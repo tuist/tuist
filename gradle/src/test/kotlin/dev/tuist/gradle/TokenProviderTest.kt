@@ -30,6 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TokenProviderTest {
@@ -249,7 +250,7 @@ class TokenProviderTest {
         val expiredToken = expiredJwt()
         val newToken = validJwt()
         val store = createCredentialStore()
-        writeCredentials(store, expiredToken, "refresh-token")
+        store.write(serverURL, Credentials(expiredToken, "refresh-token", origin = "https://tuist.dev:443"))
 
         val mockRefreshService = object : RefreshAuthTokenService() {
             override fun refreshTokens(serverURL: URI, refreshToken: String, timeoutMs: Long?): AuthenticationTokens {
@@ -263,6 +264,7 @@ class TokenProviderTest {
         val stored = store.read(serverURL)
         assertEquals(newToken, stored?.accessToken)
         assertEquals("new-refresh", stored?.refreshToken)
+        assertEquals("https://tuist.dev:443", stored?.origin)
     }
 
     @ParameterizedTest
@@ -300,15 +302,25 @@ class TokenProviderTest {
         assertFailsWith<TokenProvider.NotAuthenticatedException> { provider.getToken() }
     }
 
-    @Test
-    fun `expired token without refresh token throws NotAuthenticatedException`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `expired token without refresh token is not authenticated without taking the refresh lock`(forceRefresh: Boolean) {
         val store = createCredentialStore()
         writeCredentials(store, expiredJwt(), null)
-        val provider = createProvider(credentialStore = store)
+        val lockFile = File(tempDir, "refresh.lock")
+        val provider = TokenProvider(
+            serverURL = serverURL,
+            credentialStore = store,
+            envProvider = { null },
+            tokenCacheFactory = { CachedValueStore(lockFilePath = lockFile) }
+        )
 
         assertFailsWith<TokenProvider.NotAuthenticatedException> {
-            provider.getToken()
+            provider.getToken(forceRefresh = forceRefresh)
         }
+        // With nothing to refresh, the lock's JNA load (`ldconfig -p` on Linux) would discard the
+        // configuration cache of a build that looks up the build cache while it configures.
+        assertTrue(!lockFile.exists(), "An expired session without a refresh token took the refresh lock")
     }
 
     @Test
@@ -675,10 +687,47 @@ class TokenProviderTest {
     }
 
     @Test
+    fun `a throttled or failing GitHub Actions token service is retried`() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(MockResponse().setResponseCode(429))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"value":"github-identity"}"""))
+            server.enqueue(exchangeResponse("tuist-access"))
+            val provider = oidcProvider(
+                server,
+                mapOf(
+                    "GITHUB_ACTIONS" to "true",
+                    "ACTIONS_ID_TOKEN_REQUEST_URL" to server.url("/github/token").toString(),
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN" to "request-token"
+                )
+            )
+
+            assertEquals("tuist-access", provider.getToken())
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `a token that lives a minute or less is reused`() {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody(Gson().toJson(mapOf("access_token" to "short-lived", "expires_in" to 30)))
+            )
+            val provider = oidcProvider(server, mapOf("TUIST_OIDC_TOKEN" to "identity"))
+
+            assertEquals("short-lived", provider.getToken())
+            assertEquals("short-lived", provider.getToken())
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
     fun `each CI provider's identity is exchanged, and TUIST_OIDC_TOKEN wins over provider detection`() {
         val cases = listOf(
             mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN_V2" to "circle-v2", "CIRCLE_OIDC_TOKEN" to "circle-v1") to "circle-v2",
             mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN" to "circle-v1") to "circle-v1",
+            mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN_V2" to "", "CIRCLE_OIDC_TOKEN" to "circle-v1") to "circle-v1",
             mapOf("BITRISE_IO" to "true", "BITRISE_IDENTITY_TOKEN" to "bitrise-identity") to "bitrise-identity",
             mapOf("BITRISE_IO" to "true", "BITRISE_OIDC_ID_TOKEN" to "bitrise-oidc", "BITRISE_IDENTITY_TOKEN" to "bitrise-identity") to "bitrise-oidc",
             mapOf("GITHUB_ACTIONS" to "true", "TUIST_OIDC_TOKEN" to " supplied-identity\n") to "supplied-identity"
@@ -690,6 +739,40 @@ class TokenProviderTest {
                 assertEquals(mapOf("token" to identity), exchangeBody(server), "$env")
                 assertEquals(1, server.requestCount, "$env")
             }
+        }
+    }
+
+    @Test
+    fun `a Devin session on an outpost exchanges its session token with Devin, then with Tuist`() {
+        val stateDirectory = Files.createTempDirectory("devin-state").toFile()
+        File(stateDirectory, "oidc_token").writeText("devin-session-token\n")
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(200).setBody(Gson().toJson(mapOf("access_token" to "devin-for-tuist"))))
+            server.enqueue(exchangeResponse("tuist-access"))
+            val env = mapOf(
+                "DEVIN_OUTPOST_SESSION_ID" to "devin-abc",
+                "DEVIN_REMOTE_STATE_DIR" to stateDirectory.path,
+                "DEVIN_OIDC_EXCHANGE_URL" to server.url("/devin/oidc/token").toString()
+            )
+
+            assertEquals("tuist-access", oidcProvider(server, env).getToken())
+
+            val devinRequest = server.takeRequest()
+            assertEquals("/devin/oidc/token", devinRequest.path)
+            val form = devinRequest.body.readUtf8().split("&").associate {
+                val (key, value) = it.split("=", limit = 2)
+                key to java.net.URLDecoder.decode(value, Charsets.UTF_8)
+            }
+            assertEquals("devin-session-token", form["subject_token"])
+            assertEquals("tuist", form["audience"])
+            assertEquals("urn:ietf:params:oauth:grant-type:token-exchange", form["grant_type"])
+            assertEquals(mapOf("token" to "devin-for-tuist"), exchangeBody(server))
+        }
+        // Devin's own machines name no outpost session: there, a Devin directory is no identity for Tuist.
+        MockWebServer().use { server ->
+            val env = mapOf("DEVIN_REMOTE_STATE_DIR" to stateDirectory.path)
+            assertNull(oidcProvider(server, env).getOptionalToken())
+            assertEquals(0, server.requestCount)
         }
     }
 
@@ -788,9 +871,12 @@ class TokenProviderTest {
         val env = mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN" to "circle-identity")
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(403).setBody("""{"message":"No repository-linked projects"}"""))
-            val error = assertFailsWith<OIDCAuthenticationException> { oidcProvider(server, env).getToken() }
+            val provider = oidcProvider(server, env)
+            val error = assertFailsWith<OIDCAuthenticationException> { provider.getToken() }
             assertTrue(error.message!!.contains("HTTP 403"))
             assertTrue(error.message!!.contains("No repository-linked projects"))
+            // The refusal holds for the rest of the build, a 401's forced refresh included.
+            assertSame(error, assertFailsWith<OIDCAuthenticationException> { provider.getToken(forceRefresh = true) })
             assertEquals(1, server.requestCount)
         }
         MockWebServer().use { server ->
@@ -804,8 +890,13 @@ class TokenProviderTest {
     @Test
     fun `an empty supplied identity fails instead of falling back to absence`() {
         MockWebServer().use { server ->
-            val provider = oidcProvider(server, mapOf("TUIST_OIDC_TOKEN" to "  "))
-            assertFailsWith<OIDCAuthenticationException> { provider.getOptionalToken() }
+            for (env in listOf(
+                mapOf("TUIST_OIDC_TOKEN" to "  "),
+                mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN" to " "),
+                mapOf("BITRISE_IO" to "true", "BITRISE_OIDC_ID_TOKEN" to "")
+            )) {
+                assertFailsWith<OIDCAuthenticationException>("$env") { oidcProvider(server, env).getOptionalToken() }
+            }
             assertEquals(0, server.requestCount)
         }
     }

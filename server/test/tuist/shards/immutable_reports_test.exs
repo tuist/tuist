@@ -59,10 +59,7 @@ defmodule Tuist.Shards.ImmutableReportsTest do
                project_id: project.id
              })
 
-    assert {:ok, %{rows: [[0]]}} =
-             ClickHouseRepo.query("SELECT count() FROM coverage_runs WHERE project_id = {project_id:Int64}", %{
-               project_id: project.id
-             })
+    assert Tuist.Repo.get_by(Tuist.Tests.CoverageReport, project_id: project.id) == nil
 
     assert :skipped = Coverage.publish(run, %{}, 0, 1)
     assert :skipped = Coverage.enqueue_publish(run, %{storage_key: "ignored"}, 0, 1)
