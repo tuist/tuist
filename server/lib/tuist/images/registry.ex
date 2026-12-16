@@ -14,7 +14,7 @@ defmodule Tuist.Images.Registry do
 
   @issuer "tuist"
   @pull_ttl 300
-  @repository ~r{\Aaccounts/[1-9][0-9]*/[1-9][0-9]*\z}
+  @repository ~r/\Aaccounts\/[1-9][0-9]*\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/
 
   def host, do: Environment.account_image_registry_host()
 
@@ -35,7 +35,7 @@ defmodule Tuist.Images.Registry do
   @doc """
   Exchanges the fleet pull password for a pull-only token over the requested
   `scope` strings (`repository:<name>:<actions>`). Push, delete and catalog
-  scopes, and repositories outside `accounts/<id>/<id>`, are dropped rather
+  scopes, and repositories outside `accounts/<account id>/<image id>`, are dropped rather
   than refused, as the registry token protocol expects.
   """
   def pull_token(password, scopes) do

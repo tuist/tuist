@@ -24,8 +24,8 @@ defmodule TuistWeb.API.ImagesRegistryTokenControllerTest do
 
   test "trades the fleet password for pull-only access to account image repositories", %{conn: conn, cert: cert} do
     query =
-      "service=images.example.com&scope=repository:accounts/1/2:pull,push" <>
-        "&scope=repository:accounts/3/4:pull+repository:library/alpine:pull+repository:accounts/5/6:push" <>
+      "service=images.example.com&scope=repository:accounts/1/0190a8a4-7c1e-7b2a-9f00-1a2b3c4d5e6f:pull,push" <>
+        "&scope=repository:accounts/3/0190a8a4-7c1e-7b2a-9f00-6f5e4d3c2b1a:pull+repository:accounts/3/4:pull+repository:library/alpine:pull+repository:accounts/5/0190a8a4-7c1e-7b2a-9f00-000000000000:push" <>
         "&scope=registry:catalog:*"
 
     body = conn |> token_conn("fleet-secret", query) |> json_response(200)
@@ -41,8 +41,12 @@ defmodule TuistWeb.API.ImagesRegistryTokenControllerTest do
     assert claims["exp"] - claims["iat"] == body["expires_in"]
 
     assert claims["access"] == [
-             %{"type" => "repository", "name" => "accounts/1/2", "actions" => ["pull"]},
-             %{"type" => "repository", "name" => "accounts/3/4", "actions" => ["pull"]}
+             %{
+               "type" => "repository",
+               "name" => "accounts/1/0190a8a4-7c1e-7b2a-9f00-1a2b3c4d5e6f",
+               "actions" => ["pull"]
+             },
+             %{"type" => "repository", "name" => "accounts/3/0190a8a4-7c1e-7b2a-9f00-6f5e4d3c2b1a", "actions" => ["pull"]}
            ]
   end
 
