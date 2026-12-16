@@ -144,6 +144,17 @@ func TestExecutedActionPhasesAreAttributed(t *testing.T) {
 	if n := testutil.CollectAndCount(m.phases); n != 3 {
 		t.Fatalf("%d phase series; the reversed output upload must not be recorded", n)
 	}
+
+	// The executor's usage splits the execution into CPU and cold disk reads.
+	out.Reset()
+	usage, _ := structpb.NewStruct(map[string]any{"kind": "tuist.usage", "cpu_ms": 900, "wall_ms": 1200, "disk_read_ms": 280, "disk_read_bytes": 48 << 20, "major_faults": 3100})
+	usageAny, _ := anypb.New(usage)
+	m.observePhases("acme/app", &re.ExecutedActionMetadata{
+		ExecutionStartTimestamp: at(0), ExecutionCompletedTimestamp: at(1.2), AuxiliaryMetadata: []*anypb.Any{usageAny},
+	}, nil)
+	if got, want := strings.TrimSpace(out.String()), "execution=1.2s cpu=900ms disk_read=280ms/48MiB major_faults=3100"; !strings.HasSuffix(got, want) {
+		t.Fatalf("phase line %q; want it to end with %q", got, want)
+	}
 }
 
 func TestPhaseLogIncludesCASReadsOnlyForSlowInputFetches(t *testing.T) {

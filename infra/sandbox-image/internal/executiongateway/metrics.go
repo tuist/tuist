@@ -9,6 +9,7 @@ import (
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/prometheus/client_golang/prometheus"
+	worker "github.com/tuist/tuist/infra/sandbox-image/internal/reapi"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -121,10 +122,23 @@ func (m *metrics) observePhases(project string, md *re.ExecutedActionMetadata, q
 		return
 	}
 	line += formatQueueWaits(queueWaits)
+	line += formatUsage(md)
 	if slowInputs {
 		line += casReads(md)
 	}
 	log.Print("action phases: project=" + project + line)
+}
+
+// formatUsage is the command's CPU and cold disk reads, from the usage the
+// executor reported, so an execution phase can be split into computing and
+// waiting for inputs the VM read for the first time.
+func formatUsage(md *re.ExecutedActionMetadata) string {
+	u, ok := worker.ReadUsage(md)
+	if !ok {
+		return ""
+	}
+	return " cpu=" + strconv.FormatInt(u.CPUMs, 10) + "ms disk_read=" + strconv.FormatInt(u.DiskReadMs, 10) +
+		"ms/" + strconv.FormatInt(u.DiskReadBytes>>20, 10) + "MiB major_faults=" + strconv.FormatInt(u.MajorFaults, 10)
 }
 
 // slowInputFetch is the input-fetch duration from which the phase log line

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"syscall"
@@ -76,7 +77,7 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	defer cancel()
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+token, "x-tuist-account-handle", r.Account))
 	w := worker.Worker{CAS: worker.NewCAS(conn, r.Instance), Root: actionRoot, Image: r.Image, MemoryGB: r.MemoryGB, Credential: &syscall.Credential{Uid: actionUID, Gid: actionUID}, Start: startWithoutNewPrivileges,
-		Meter: &worker.CgroupMeter{Root: "/sys/fs/cgroup", Name: "action", VCPUs: runtime.NumCPU()}}
+		Meter: &worker.CgroupMeter{Root: "/sys/fs/cgroup", Name: "action", VCPUs: runtime.NumCPU(), Disk: worker.DiskStat(filepath.Dir(actionRoot))}}
 	// A missing input is read once more on a new connection to the endpoint,
 	// which reaches the cache's current primary (see worker.CAS.Reconnect).
 	var fresh *grpc.ClientConn
