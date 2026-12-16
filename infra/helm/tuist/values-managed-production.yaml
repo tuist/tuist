@@ -3408,10 +3408,11 @@ ampOrbProvider:
   url: https://tuist.dev
 
 # TLS to production's Pulse, which serves it (infra/helm/pulse tls.mode serve,
-# 130f8e0630). One client per deploy; registry and kura follow. See
+# 130f8e0630). One client per deploy; kura follows. See
 # "Pulse (`pulseTLS`)" in README.md for the no-deploy reverts.
 pulseTLS:
   server: true
+  registry: true
 
 # A copy of every error from the server (web, processor and registry sync
 # pods), the registry and Kura to Pulse,
