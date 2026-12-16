@@ -32,6 +32,103 @@ struct XcodeBuildControllerTests {
         )
     }
 
+    @Test(.withMockedEnvironment())
+    func run_uses_xcrun_by_default() async throws {
+        // Given
+        let command = ["/usr/bin/xcrun", "xcodebuild", "build"]
+        commandRunner.succeedCommand(command)
+
+        // When
+        try await subject.run(arguments: ["build"])
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func run_uses_custom_xcodebuild_path() async throws {
+        // Given
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let path = directory.appending(component: "custom xcodebuild")
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: commandRunner, xcodebuildPath: path)
+        let command = [path.pathString, "build"]
+        commandRunner.succeedCommand(command)
+
+        // When
+        try await subject.run(arguments: ["build"])
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func show_build_settings_uses_xcrun_by_default() async throws {
+        // Given
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let target = XcodeBuildTarget.workspace(directory.appending(component: "App.xcworkspace"))
+        let command = [
+            "/usr/bin/xcrun", "xcodebuild", "archive", "-showBuildSettings", "-skipUnavailableActions",
+            "-configuration", "Debug", "-scheme", "App",
+        ] + target.xcodebuildArguments
+        commandRunner.succeedCommand(command)
+
+        // When
+        _ = try await subject.showBuildSettings(target, scheme: "App", configuration: "Debug", derivedDataPath: nil)
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func show_build_settings_uses_custom_xcodebuild_path() async throws {
+        // Given
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let path = directory.appending(component: "custom xcodebuild")
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: commandRunner, xcodebuildPath: path)
+        let target = XcodeBuildTarget.workspace(directory.appending(component: "App.xcworkspace"))
+        let command = [
+            path.pathString, "archive", "-showBuildSettings", "-skipUnavailableActions",
+            "-configuration", "Debug", "-scheme", "App",
+        ] + target.xcodebuildArguments
+        commandRunner.succeedCommand(command)
+
+        // When
+        _ = try await subject.showBuildSettings(target, scheme: "App", configuration: "Debug", derivedDataPath: nil)
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test
+    func version_uses_xcodebuild_when_path_is_nil() async throws {
+        // Given
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: commandRunner, xcodebuildPath: nil)
+        let command = ["xcodebuild", "-version"]
+        commandRunner.succeedCommand(command, output: "Xcode 16.0.0")
+
+        // When
+        _ = try await subject.version()
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.inTemporaryDirectory)
+    func version_uses_custom_xcodebuild_path() async throws {
+        // Given
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let path = directory.appending(component: "custom xcodebuild")
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: commandRunner, xcodebuildPath: path)
+        let command = [path.pathString, "-version"]
+        commandRunner.succeedCommand(command, output: "Xcode 16.0.0")
+
+        // When
+        _ = try await subject.version()
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
     func build_without_device_id() async throws {
         // Given

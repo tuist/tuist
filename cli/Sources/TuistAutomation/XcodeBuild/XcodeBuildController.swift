@@ -22,22 +22,30 @@ public struct XcodeBuildController: XcodeBuildControlling {
     private let formatter: Formatting
     private let simulatorController: SimulatorController
     private let commandRunner: CommandRunning
+    private let xcodebuildPath: AbsolutePath?
     private static let showBuildSettingsTimeout: Duration = .seconds(60)
 
-    public init() {
+    private var xcodebuildCommand: [String] {
+        xcodebuildPath.map { [$0.pathString] } ?? ["/usr/bin/xcrun", "xcodebuild"]
+    }
+
+    public init(xcodebuildPath: AbsolutePath? = nil) {
         self.init(
             formatter: Formatter(),
-            commandRunner: CommandRunner()
+            commandRunner: CommandRunner(),
+            xcodebuildPath: xcodebuildPath
         )
     }
 
     init(
         formatter: Formatting,
-        commandRunner: CommandRunning
+        commandRunner: CommandRunning,
+        xcodebuildPath: AbsolutePath? = nil
     ) {
         self.formatter = formatter
         self.simulatorController = SimulatorController()
         self.commandRunner = commandRunner
+        self.xcodebuildPath = xcodebuildPath
     }
 
     public func build(
@@ -254,7 +262,7 @@ public struct XcodeBuildController: XcodeBuildControlling {
         configuration: String,
         derivedDataPath: AbsolutePath?
     ) async throws -> [String: XcodeBuildSettings] {
-        var command = ["/usr/bin/xcrun", "xcodebuild", "archive", "-showBuildSettings", "-skipUnavailableActions"]
+        var command = xcodebuildCommand + ["archive", "-showBuildSettings", "-skipUnavailableActions"]
 
         // Configuration
         command.append(contentsOf: ["-configuration", configuration])
@@ -340,7 +348,7 @@ public struct XcodeBuildController: XcodeBuildControlling {
             }
         }
         
-        let command = ["/usr/bin/xcrun", "xcodebuild"] + arguments
+        let command = xcodebuildCommand + arguments
         
         logger.debug("Running xcodebuild command: \(command.joined(separator: " "))")
 
@@ -362,7 +370,7 @@ public struct XcodeBuildController: XcodeBuildControlling {
     
     public func version() async throws -> Version? {
         let output = try await commandRunner
-            .run(arguments: ["xcodebuild", "-version"])
+            .run(arguments: [xcodebuildPath?.pathString ?? "xcodebuild", "-version"])
             .concatenatedString()
        let components = output
             .components(separatedBy: .whitespacesAndNewlines)
