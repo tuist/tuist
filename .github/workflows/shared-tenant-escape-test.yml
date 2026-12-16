@@ -70,7 +70,7 @@ jobs:
       # started with `sudo -n`, so sudo is probed first. The scripts travel as
       # an argument, not as another --dir share, which the escape test would count.
       - name: Install the shared-tenant prototype
-        timeout-minutes: 15
+        timeout-minutes: 40
         run: |
           set -euo pipefail
           guest() { # seconds, command
@@ -86,7 +86,11 @@ jobs:
           payload="$(tar -C infra/runner-image -czf - shared-tenants | base64 | tr -d '\n')"
           guest 60 "echo '${payload}' | /usr/bin/base64 -D > /tmp/shared-tenants.tgz && ls -l /tmp/shared-tenants.tgz"
           guest 60 'sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xzf /tmp/shared-tenants.tgz && rm -f /tmp/shared-tenants.tgz && sudo -n chown -R root:wheel /opt/tuist/shared-tenants && ls /opt/tuist/shared-tenants'
-          guest 300 'sudo -n /opt/tuist/shared-tenants/tenants.sh harden'
+          # harden passed 300 s on the bundle image (run 49834300811); its two
+          # `find /` passes walk three Xcodes and their runtimes. Traced, with
+          # the log's own timestamps, so a slow pass and a stuck command look
+          # different.
+          guest 1800 'sudo -n /bin/bash -x /opt/tuist/shared-tenants/tenants.sh harden'
           guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sleep 3 && sudo -n pfctl -a tuist-tenants -s rules | head -5'
 
       - name: Run the escape test
