@@ -33,6 +33,7 @@ defmodule Tuist.RunnersTest do
   alias Tuist.Runners.VolumeHeads
   alias Tuist.Runners.VolumeMasterOrphans
   alias Tuist.Runners.Workers.AbortVolumeMasterUploadWorker
+  alias Tuist.Runners.Workers.ConcurrencySizingWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterOrphanWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterWorker
   alias Tuist.Runners.WorkflowJob
@@ -1576,6 +1577,11 @@ defmodule Tuist.RunnersTest do
       end)
 
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", pod_name)
+
+      assert_enqueued(
+        worker: ConcurrencySizingWorker,
+        args: %{"account_id" => capped_account.id, "platform" => "linux"}
+      )
     end
 
     test "skips a busy account without consuming the lost-race retry budget" do

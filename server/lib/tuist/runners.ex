@@ -119,6 +119,7 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
+  alias Tuist.Runners.ConcurrencySizing
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.GitLab
   alias Tuist.Runners.ImageRollouts
@@ -1351,6 +1352,7 @@ defmodule Tuist.Runners do
       reason: inspect({:concurrency_limit_reached, details})
     )
 
+    ConcurrencySizing.request(candidate.account_id, details.platform)
     retry_claim_and_serve(context, :account)
   end
 

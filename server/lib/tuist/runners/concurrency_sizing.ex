@@ -5,8 +5,9 @@ defmodule Tuist.Runners.ConcurrencySizing do
   Recurring sizing uses the second-highest daily peak in fourteen completed UTC
   days, with 25% or one observed machine of headroom. The queue path asks for
   room for every recent, valid queued job once one of them is blocked by
-  current claims. Neither path consumes the asynchronous ClickHouse replica or
-  bypasses normal admission.
+  current claims. It runs for every account on a cron, and for one account
+  shortly after admission refuses its claim (`request/2`). Neither path
+  consumes the asynchronous ClickHouse replica or bypasses normal admission.
 
   Below the platform's fast-growth threshold an account grows straight to its
   demand, up to that threshold, at most once an hour: a jump there is small
@@ -23,6 +24,7 @@ defmodule Tuist.Runners.ConcurrencySizing do
   alias Tuist.Accounts.Account
   alias Tuist.Billing
   alias Tuist.Environment
+  alias Tuist.KeyValueStore
   alias Tuist.Repo
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Concurrency
@@ -31,6 +33,8 @@ defmodule Tuist.Runners.ConcurrencySizing do
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
 
+  require Logger
+
   # macOS: 48 standard guests, about half the 44-host fleet's slots.
   @ceilings %{linux: %{vcpus: 256, memory_gb: 1024}, macos: %{vcpus: 384, memory_gb: 1152}}
   @quanta %{linux: %{vcpus: 4, memory_gb: 8}, macos: %{vcpus: 8, memory_gb: 24}}
@@ -38,6 +42,43 @@ defmodule Tuist.Runners.ConcurrencySizing do
   # an hour: twelve baseline macOS guests, and half the Linux ceiling.
   @fast_growth %{linux: %{vcpus: 128, memory_gb: 512}, macos: %{vcpus: 96, memory_gb: 288}}
   @hourly_budget 5
+  # A queued job counts as blocked once it has waited this long, so a seat
+  # freeing within a runner boot does not grow the limit. A refusal
+  # schedules its account's sizing this long after it.
+  @blocked_after_seconds 15
+
+  @doc """
+  Schedules queue sizing for one account/platform after admission refused
+  its claim for the limit. Every waiting runner retries its claim, so this
+  runs on the claim path many times a second: each node enqueues at most
+  once per interval, and Oban keeps one pending job per account/platform.
+  """
+  def request(account_id, platform) when is_integer(account_id) and platform in [:linux, :macos] do
+    KeyValueStore.get_or_update(
+      [__MODULE__, :requested, account_id, platform],
+      [ttl: to_timeout(second: @blocked_after_seconds)],
+      fn ->
+        %{"account_id" => account_id, "platform" => Atom.to_string(platform)}
+        |> Tuist.Runners.Workers.ConcurrencySizingWorker.new(schedule_in: @blocked_after_seconds)
+        |> Oban.insert()
+        |> case do
+          {:ok, _job} ->
+            :ok
+
+          # The cron sweep still sizes the account; never fail the claim path.
+          {:error, reason} ->
+            Logger.warning("runners: could not schedule concurrency sizing",
+              account_id: account_id,
+              reason: inspect(reason)
+            )
+
+            :error
+        end
+      end
+    )
+
+    :ok
+  end
 
   @doc """
   Evaluates active accounts. A daily sweep and queue sweep share a persisted
@@ -156,7 +197,8 @@ defmodule Tuist.Runners.ConcurrencySizing do
       |> where([j], j.account_id == ^account_id and j.platform == ^platform_name and j.status == "queued")
       |> where(
         [j],
-        j.enqueued_at >= ^DateTime.add(now, -3600, :second) and j.enqueued_at <= ^DateTime.add(now, -60, :second)
+        j.enqueued_at >= ^DateTime.add(now, -3600, :second) and
+          j.enqueued_at <= ^DateTime.add(now, -@blocked_after_seconds, :second)
       )
       |> Repo.all()
       |> Enum.map(&%{vcpus: &1.vcpus, memory_gb: &1.memory_gb})

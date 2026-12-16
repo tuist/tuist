@@ -14,6 +14,7 @@ defmodule Tuist.Runners.ConcurrencySizingTest do
   alias Tuist.Runners.ConcurrencyHistory
   alias Tuist.Runners.ConcurrencySizing
   alias Tuist.Runners.RunnerSession
+  alias Tuist.Runners.Workers.ConcurrencySizingWorker
   alias Tuist.Runners.WorkflowJobs
 
   setup :set_mimic_from_context
@@ -95,6 +96,26 @@ defmodule Tuist.Runners.ConcurrencySizingTest do
     ])
 
     assert {:ok, :unchanged} = ConcurrencySizing.grow(account, :macos, :queue, now)
+  end
+
+  test "a refused claim sizes its account once its job has waited 15 seconds", %{account: account, now: now} do
+    fill_macos(account)
+    job_id = queue(account, now)
+
+    Repo.query!("UPDATE runner_workflow_jobs SET enqueued_at = $1 WHERE workflow_job_id = $2", [
+      DateTime.add(now, -20, :second),
+      job_id
+    ])
+
+    assert :ok = ConcurrencySizing.request(account.id, :macos)
+    assert :ok = ConcurrencySizing.request(account.id, :macos)
+    assert [%{args: args, scheduled_at: scheduled_at}] = all_enqueued(worker: ConcurrencySizingWorker)
+    assert args == %{"account_id" => account.id, "platform" => "macos"}
+    assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 10..15
+
+    # The held job plus 25% headroom: 56/168 → 70/210, rounded to whole guests.
+    assert :ok = perform_job(ConcurrencySizingWorker, args)
+    assert Concurrency.limits_for(account, :macos) == %{vcpus: 72, memory_gb: 216}
   end
 
   test "recurring sizing ignores a single spike and separates CPU from memory", %{account: account, now: now} do
