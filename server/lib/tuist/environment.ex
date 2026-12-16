@@ -1570,6 +1570,24 @@ defmodule Tuist.Environment do
     github_app_client_id(secrets) != nil and github_app_client_secret(secrets) != nil
   end
 
+  def github_app_webhook_rotation do
+    {System.get_env("TUIST_GITHUB_APP_WEBHOOK_ADDITIONAL_SECRET"),
+     System.get_env("TUIST_GITHUB_APP_WEBHOOK_ADDITIONAL_SECRET_EXPIRES_AT")}
+  end
+
+  def github_app_webhook_secrets(now \\ DateTime.utc_now()) do
+    additional =
+      with {secret, expiry} when is_binary(secret) and is_binary(expiry) <- __MODULE__.github_app_webhook_rotation(),
+           {:ok, expires_at, _} <- DateTime.from_iso8601(expiry),
+           :gt <- DateTime.compare(expires_at, now) do
+        [secret]
+      else
+        _ -> []
+      end
+
+    Enum.filter([__MODULE__.github_app_webhook_secret() | additional], &(is_binary(&1) and &1 != ""))
+  end
+
   # The GitHub App used for VCS integration shares its client id/secret with
   # GitHub sign-in, so configuring VCS otherwise forces GitHub onto the login
   # page. This lever lets a self-hosted operator keep the App while turning the

@@ -18,9 +18,9 @@ defmodule TuistWeb.GitHubAppManifestController do
 
   2. `callback/2` — public endpoint GHES redirects the customer back to
      with a temporary `code`. We exchange the code for the App's
-     permanent credentials (app_id, client_id, client_secret, private_key,
-     webhook_secret) and persist them in a pending `GitHubAppInstallation`
-     row keyed on `account_id`. The customer is then redirected to the
+     permanent credentials (app_id, client_id, private_key, webhook_secret;
+     the unused OAuth client_secret is discarded) and persist them in a
+     pending `GitHubAppInstallation` row keyed on `account_id`. The customer is then redirected to the
      App's install URL on the GHES instance.
 
   After install, GitHub fires the existing `/integrations/github/setup`
@@ -158,14 +158,15 @@ defmodule TuistWeb.GitHubAppManifestController do
       setup_url: setup_url,
       setup_on_update: true,
       public: false,
+      # Only what Tuist uses on GitHub Enterprise Server: PR comments and
+      # head SHAs (pull_requests), bundle-size check runs (checks), and the
+      # check_run event for their actions. GitHub adds metadata itself.
       default_permissions: %{
-        contents: "read",
-        issues: "write",
         pull_requests: "write",
         checks: "write",
         metadata: "read"
       },
-      default_events: ["check_run", "pull_request", "issue_comment"]
+      default_events: ["check_run"]
     }
   end
 
@@ -419,7 +420,9 @@ defmodule TuistWeb.GitHubAppManifestController do
       app_id: to_string(app["id"]),
       app_slug: app["slug"],
       client_id: app["client_id"],
-      client_secret: app["client_secret"],
+      # The App's OAuth client secret is deliberately not stored (and cleared
+      # on a replaced pending row): Tuist only authenticates as the App.
+      client_secret: nil,
       private_key: app["pem"],
       webhook_secret: app["webhook_secret"]
     }

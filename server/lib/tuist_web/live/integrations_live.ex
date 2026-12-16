@@ -67,6 +67,7 @@ defmodule TuistWeb.IntegrationsLive do
       |> assign(github_client_url_error: nil)
       |> assign(github_api_url: if(github_installation, do: github_installation.api_url || "", else: ""))
       |> assign(github_api_url_error: nil)
+      |> assign(github_private_key_error: nil, github_credentials_flash: nil)
       |> assign(github_app_owner: "")
       |> assign(github_app_owner_error: nil)
       |> assign(show_github_enterprise_input: default_to_enterprise?)
@@ -554,6 +555,82 @@ defmodule TuistWeb.IntegrationsLive do
       _ ->
         {:noreply,
          put_flash(socket, :error, dgettext("dashboard_integrations", "GitHub Enterprise integration not found."))}
+    end
+  end
+
+  @impl true
+  def handle_event("close-" <> id, _params, socket)
+      when id in ["github-private-key-modal", "github-webhook-secret-modal", "github-webhook-revoke-modal"] do
+    {:noreply, socket |> assign(github_private_key_error: nil) |> push_event("close-modal", %{id: id})}
+  end
+
+  @impl true
+  def handle_event("rotate-github-private-key", %{"private_key" => private_key}, socket) do
+    with {:ok, installation} <- authorized_enterprise_installation(socket),
+         {:ok, updated} <- VCS.rotate_github_app_private_key(installation, private_key) do
+      {:noreply,
+       socket
+       |> push_event("close-modal", %{id: "github-private-key-modal"})
+       |> assign(
+         github_app_installation: updated,
+         github_private_key_error: nil,
+         github_credentials_flash:
+           {"success",
+            dgettext(
+              "dashboard_integrations",
+              "Private key updated. You can now delete the old key in the App's settings on GitHub."
+            )}
+       )}
+    else
+      {:error, reason} ->
+        {:noreply,
+         assign(socket, github_private_key_error: github_private_key_error(reason), github_credentials_flash: nil)}
+    end
+  end
+
+  @impl true
+  def handle_event("rotate-github-webhook-secret", params, socket) do
+    with {:ok, installation} <- authorized_enterprise_installation(socket),
+         {:ok, updated} <- rotate_webhook_secret(installation, params) do
+      {:noreply,
+       socket
+       |> push_event("close-modal", %{id: "github-webhook-secret-modal"})
+       |> push_event("close-modal", %{id: "github-webhook-revoke-modal"})
+       |> assign(
+         github_app_installation: updated,
+         github_private_key_error: nil,
+         github_credentials_flash:
+           {"success",
+            if(params["mode"] == "retire",
+              do: dgettext("dashboard_integrations", "Previous webhook secret revoked."),
+              else: dgettext("dashboard_integrations", "Webhook secret rotated.")
+            )}
+       )}
+    else
+      {:error, _reason} ->
+        installation =
+          case authorized_enterprise_installation(socket) do
+            {:ok, installation} -> installation
+            _ -> socket.assigns.github_app_installation
+          end
+
+        {:noreply,
+         socket
+         |> push_event("close-modal", %{id: "github-webhook-secret-modal"})
+         |> assign(
+           github_app_installation: installation,
+           github_private_key_error: nil,
+           github_credentials_flash:
+             if(installation && installation.webhook_secret_rotation_pending,
+               do: nil,
+               else:
+                 {"error",
+                  dgettext(
+                    "dashboard_integrations",
+                    "Could not update webhook credentials. Refresh the page and try again."
+                  )}
+             )
+         )}
     end
   end
 
@@ -1357,4 +1434,52 @@ defmodule TuistWeb.IntegrationsLive do
     |> Enum.filter(& &1.vcs_connection)
     |> Enum.map(& &1.vcs_connection)
   end
+
+  defp rotate_webhook_secret(installation, %{"mode" => "retire"}) do
+    VCS.revoke_previous_github_app_webhook_secret(installation)
+  end
+
+  defp rotate_webhook_secret(installation, params) do
+    VCS.rotate_github_app_webhook_secret(installation,
+      revoke_previous: params["revoke_previous"] == "true" or params["mode"] == "emergency"
+    )
+  end
+
+  defp authorized_enterprise_installation(socket) do
+    account = socket.assigns.selected_account
+
+    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+      raise UnauthorizedError,
+            dgettext("dashboard_integrations", "You are not authorized to perform this action.")
+    end
+
+    case VCS.get_github_app_installation_for_account(account.id) do
+      {:ok, installation} ->
+        if GitHubAppInstallation.per_installation_credentials?(installation),
+          do: {:ok, installation},
+          else: {:error, :no_installation_credentials}
+
+      {:error, _} ->
+        {:error, :no_installation_credentials}
+    end
+  end
+
+  defp github_private_key_error(:invalid_private_key),
+    do: dgettext("dashboard_integrations", "Paste the complete PEM file, including its BEGIN and END lines.")
+
+  defp github_private_key_error(:app_mismatch),
+    do: dgettext("dashboard_integrations", "This key belongs to a different GitHub App.")
+
+  defp github_private_key_error(:unauthorized),
+    do: dgettext("dashboard_integrations", "GitHub did not accept this key for the App.")
+
+  defp github_private_key_error(:no_installation_credentials),
+    do: dgettext("dashboard_integrations", "GitHub Enterprise integration not found.")
+
+  defp github_private_key_error(_),
+    do:
+      dgettext(
+        "dashboard_integrations",
+        "Tuist could not reach your GitHub API URL to check the key. The current key was kept."
+      )
 end

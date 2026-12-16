@@ -959,12 +959,123 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       assert conn.assigns[:github_installation].id == row_b.id
     end
 
+    test "accepts the secret a rotation replaced until its overlap ends", %{conn: conn} do
+      stub(Tuist.Environment, :github_app_webhook_secret, fn -> "env-secret" end)
+
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "888",
+          client_id: "Iv1.x",
+          private_key: "pem",
+          webhook_secret: "new-secret"
+        )
+
+      raw_body = ~s({"installation":{"id":"#{installation.installation_id}"}})
+
+      installation
+      |> GitHubAppInstallation.credentials_changeset(%{
+        previous_webhook_secret: "old-secret",
+        previous_webhook_secret_expires_at: DateTime.add(DateTime.utc_now(), 30, :minute)
+      })
+      |> Repo.update!()
+
+      signed = put_signed_body(conn, raw_body, "old-secret")
+      assert {:ok, "old-secret", signed} = GitHubController.resolve_webhook_secret(signed)
+      assert signed.assigns[:github_installation].id == installation.id
+
+      expired =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "890",
+          client_id: "Iv1.x",
+          private_key: "pem",
+          webhook_secret: "new-secret"
+        )
+
+      expired
+      |> GitHubAppInstallation.credentials_changeset(%{
+        previous_webhook_secret: "old-secret",
+        previous_webhook_secret_expires_at: DateTime.add(DateTime.utc_now(), -1, :minute)
+      })
+      |> Repo.update!()
+
+      expired_body = ~s({"installation":{"id":"#{expired.installation_id}"}})
+
+      assert GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), expired_body, "old-secret")) ==
+               "env-secret"
+    end
+
+    test "verifies a delivery signed with a secret rotated after the lookup was cached", %{conn: conn} do
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "889",
+          client_id: "Iv1.x",
+          private_key: "pem",
+          webhook_secret: "before-rotation"
+        )
+
+      raw_body = ~s({"installation":{"id":"#{installation.installation_id}"}})
+
+      assert {:ok, "before-rotation", _} =
+               GitHubController.resolve_webhook_secret(put_signed_body(conn, raw_body, "before-rotation"))
+
+      # Another replica rotates the secret; this one still has the old row cached.
+      installation
+      |> GitHubAppInstallation.credentials_changeset(%{webhook_secret: "after-rotation"})
+      |> Repo.update!()
+
+      assert {:ok, "after-rotation", _} =
+               GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), raw_body, "after-rotation"))
+    end
+
     test "falls back to the env-var secret when no row matches", %{conn: conn} do
       stub(Tuist.Environment, :github_app_webhook_secret, fn -> "env-secret" end)
 
       conn = %{conn | body_params: %{"installation" => %{"id" => 4242}}}
 
       assert GitHubController.resolve_webhook_secret(conn) == "env-secret"
+    end
+
+    test "rejects a revoked secret despite a warm lookup cache", %{conn: conn} do
+      stub(Tuist.Environment, :github_app_webhook_secret, fn -> "global" end)
+
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "891",
+          private_key: "pem",
+          webhook_secret: "revoked"
+        )
+
+      raw_body = ~s({"installation":{"id":"#{installation.installation_id}"}})
+      assert {:ok, "revoked", _} = GitHubController.resolve_webhook_secret(put_signed_body(conn, raw_body, "revoked"))
+
+      installation
+      |> GitHubAppInstallation.credentials_changeset(%{webhook_secret: "replacement"})
+      |> Repo.update!()
+
+      assert GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), raw_body, "revoked")) == "global"
+
+      assert post_signed_webhook(recycle(conn), "ping", JSON.decode!(raw_body), "revoked").status == 403
+
+      assert {:ok, "replacement", _} =
+               GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), raw_body, "replacement"))
+    end
+
+    test "accepts the staged global secret only before its shared deadline", %{conn: conn} do
+      stub(Tuist.Environment, :github_app_webhook_secret, fn -> "primary" end)
+
+      stub(Tuist.Environment, :github_app_webhook_rotation, fn ->
+        {"staged", DateTime.to_iso8601(DateTime.add(DateTime.utc_now(), 60, :second))}
+      end)
+
+      raw_body = ~s({"installation":{"id":424242}})
+      assert GitHubController.resolve_webhook_secret(put_signed_body(conn, raw_body, "staged")) == "staged"
+      stub(Tuist.Environment, :github_app_webhook_rotation, fn -> {"staged", "2000-01-01T00:00:00Z"} end)
+      assert GitHubController.resolve_webhook_secret(put_signed_body(recycle(conn), raw_body, "staged")) == "primary"
+      assert post_signed_webhook(recycle(conn), "ping", JSON.decode!(raw_body), "staged").status == 403
     end
 
     test "falls back to the env-var secret for github.com installations whose row carries no per-installation secret",

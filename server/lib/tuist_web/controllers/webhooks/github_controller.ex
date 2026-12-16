@@ -12,6 +12,7 @@ defmodule TuistWeb.Webhooks.GitHubController do
   alias Tuist.Runners.WorkflowRuns
   alias Tuist.Snapshots
   alias Tuist.VCS
+  alias Tuist.VCS.GitHubAppInstallation
 
   require Logger
 
@@ -54,14 +55,21 @@ defmodule TuistWeb.Webhooks.GitHubController do
     app_id = app_id_from_request(conn, body)
 
     case find_matching_installation(conn, installation_id, app_id) do
-      {:ok, installation} ->
-        {:ok, installation.webhook_secret, assign(conn, :github_installation, installation)}
+      {:ok, installation, secret} ->
+        {:ok, secret, assign(conn, :github_installation, installation)}
 
       :error ->
         # No per-installation row matches. Fall back to the env var so
         # github.com webhooks (and any unsigned-by-us deliveries) still
         # get HMAC-checked.
-        Environment.github_app_webhook_secret()
+        raw_body = conn.assigns[:raw_body] |> List.wrap() |> IO.iodata_to_binary()
+        signature = conn |> get_req_header("x-hub-signature-256") |> List.first()
+
+        Enum.find(
+          Environment.github_app_webhook_secrets(),
+          Environment.github_app_webhook_secret(),
+          &webhook_signature_matches?(raw_body, &1, signature)
+        )
     end
   end
 
@@ -71,16 +79,25 @@ defmodule TuistWeb.Webhooks.GitHubController do
     raw_body = conn.assigns[:raw_body] |> List.wrap() |> IO.iodata_to_binary()
     signature = conn |> get_req_header("x-hub-signature-256") |> List.first()
 
-    candidates =
-      VCS.list_github_app_installations_for_webhook(
-        installation_id && to_string(installation_id),
-        app_id && to_string(app_id)
-      )
+    installation_id = installation_id && to_string(installation_id)
+    app_id = app_id && to_string(app_id)
+    # The context reloads GHES credentials by primary key so cached candidate
+    # discovery cannot bypass emergency revocation on another replica.
+    candidates = VCS.list_github_app_installations_for_webhook(installation_id, app_id)
 
+    match_signature(candidates, raw_body, signature)
+  end
+
+  # Each row accepts its current webhook secret and, for an hour after a
+  # rotation, the one it replaced.
+  defp match_signature(candidates, raw_body, signature) do
     Enum.find_value(candidates, :error, fn installation ->
-      if is_binary(installation.webhook_secret) and
-           webhook_signature_matches?(raw_body, installation.webhook_secret, signature) do
-        {:ok, installation}
+      installation
+      |> GitHubAppInstallation.accepted_webhook_secrets()
+      |> Enum.find(&webhook_signature_matches?(raw_body, &1, signature))
+      |> case do
+        nil -> nil
+        secret -> {:ok, installation, secret}
       end
     end)
   end
@@ -492,7 +509,7 @@ defmodule TuistWeb.Webhooks.GitHubController do
   # `resolve_webhook_secret/1` assigns the row whose own secret verified the
   # delivery; with none assigned, the Tuist App's secret did, which signs for
   # exactly the installations that have no secret of their own.
-  defp signed_by_installation?(conn, %VCS.GitHubAppInstallation{} = installation) do
+  defp signed_by_installation?(conn, %GitHubAppInstallation{} = installation) do
     case conn.assigns[:github_installation] do
       nil -> is_nil(installation.webhook_secret)
       signer -> signer.id == installation.id

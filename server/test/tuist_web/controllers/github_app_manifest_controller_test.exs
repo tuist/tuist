@@ -32,6 +32,18 @@ defmodule TuistWeb.GitHubAppManifestControllerTest do
       assert body =~ "#{ghes_url}/settings/apps/new"
       assert body =~ "name=\"manifest\""
       assert body =~ "document.getElementById('manifest-form').submit()"
+
+      [manifest_json] = body |> Floki.parse_document!() |> Floki.attribute("input[name=manifest]", "value")
+      manifest = JSON.decode!(manifest_json)
+
+      # Only what Tuist uses on GHES; issues and contents were never needed.
+      assert manifest["default_permissions"] == %{
+               "pull_requests" => "write",
+               "checks" => "write",
+               "metadata" => "read"
+             }
+
+      assert manifest["default_events"] == ["check_run"]
     end
 
     test "renders an organization-owned manifest registration form when the state carries a GitHub owner", %{conn: conn} do
@@ -149,7 +161,8 @@ defmodule TuistWeb.GitHubAppManifestControllerTest do
       assert installation.app_id == "42"
       assert installation.app_slug == "tuist-on-ghes"
       assert installation.client_id == "Iv1.abc"
-      assert installation.client_secret == "shhh"
+      # Tuist never uses the App's OAuth client secret, so it is not stored.
+      assert is_nil(installation.client_secret)
       assert installation.private_key =~ "BEGIN RSA"
       assert installation.webhook_secret == "wh-secret"
       assert is_nil(installation.installation_id)

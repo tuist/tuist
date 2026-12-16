@@ -5439,4 +5439,161 @@ defmodule Tuist.VCSTest do
       end
     end
   end
+
+  describe "rotate_github_app_private_key/2" do
+    setup do
+      {_, old_pem} = {:rsa, 1024} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_pem()
+      {_, new_pem} = {:rsa, 1024} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_pem()
+
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "555",
+          client_id: "Iv1.x",
+          private_key: old_pem,
+          webhook_secret: "hook"
+        )
+
+      %{installation: installation, new_pem: new_pem}
+    end
+
+    test "stores a key GitHub accepts as the installation's App", %{installation: installation, new_pem: new_pem} do
+      stored_pem = String.trim(new_pem) <> "\n"
+
+      expect(GitHub.App, :verify_credentials, fn creds, "https://github.example.com/api/v3" ->
+        assert creds.private_key == stored_pem
+        assert creds.app_id == "555"
+        {:ok, %{"id" => 555}}
+      end)
+
+      assert {:ok, _} = VCS.rotate_github_app_private_key(installation, "  " <> new_pem <> "\n\n")
+      assert Repo.reload!(installation).private_key == stored_pem
+    end
+
+    test "keeps the current key when GitHub rejects the new one", %{installation: installation, new_pem: new_pem} do
+      expect(GitHub.App, :verify_credentials, fn _, _ -> {:error, :app_mismatch} end)
+
+      assert {:error, :app_mismatch} = VCS.rotate_github_app_private_key(installation, new_pem)
+      assert Repo.reload!(installation).private_key == installation.private_key
+    end
+
+    test "rejects text that is not an RSA private key without calling GitHub", %{installation: installation} do
+      reject(&GitHub.App.verify_credentials/2)
+
+      assert {:error, :invalid_private_key} = VCS.rotate_github_app_private_key(installation, "not a key")
+    end
+
+    test "refuses installations that use the env-configured github.com App" do
+      installation = VCSFixtures.github_app_installation_fixture()
+
+      assert {:error, :no_installation_credentials} = VCS.rotate_github_app_private_key(installation, "pem")
+    end
+  end
+
+  describe "rotate_github_app_webhook_secret/1" do
+    setup do
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "555",
+          client_id: "Iv1.x",
+          private_key: "pem",
+          webhook_secret: "old-secret"
+        )
+
+      %{installation: installation}
+    end
+
+    test "sets a new secret on GitHub and keeps accepting the old one for an hour", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn creds, "https://github.example.com/api/v3", secret ->
+        assert creds.app_id == "555"
+        # The new secret is stored before GitHub starts signing with it.
+        assert Repo.reload!(installation).webhook_secret == secret
+        :ok
+      end)
+
+      assert {:ok, rotated} = VCS.rotate_github_app_webhook_secret(installation)
+
+      stored = Repo.reload!(installation)
+      assert byte_size(stored.webhook_secret) == 64
+      refute stored.webhook_secret == "old-secret"
+      assert stored.previous_webhook_secret == "old-secret"
+      assert rotated.webhook_secret == stored.webhook_secret
+
+      in_59_minutes = DateTime.add(DateTime.utc_now(), 59, :minute)
+      in_61_minutes = DateTime.add(DateTime.utc_now(), 61, :minute)
+
+      assert GitHubAppInstallation.accepted_webhook_secrets(stored, in_59_minutes) == [
+               stored.webhook_secret,
+               "old-secret"
+             ]
+
+      assert GitHubAppInstallation.accepted_webhook_secrets(stored, in_61_minutes) == [stored.webhook_secret]
+    end
+
+    test "persists an unconfirmed target and retries it even from a stale installation", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn _, _, _ -> {:error, {:unexpected_status, 404}} end)
+
+      assert {:error, :webhook_rotation_unconfirmed} = VCS.rotate_github_app_webhook_secret(installation)
+
+      stored = Repo.reload!(installation)
+      refute stored.webhook_secret == "old-secret"
+      assert stored.previous_webhook_secret == "old-secret"
+      assert stored.webhook_secret_rotation_pending
+
+      expect(GitHub.App, :update_webhook_secret, fn _, _, secret ->
+        assert secret == stored.webhook_secret
+        :ok
+      end)
+
+      assert {:ok, recovered} = VCS.rotate_github_app_webhook_secret(installation)
+      refute recovered.webhook_secret_rotation_pending
+      assert recovered.previous_webhook_secret_expires_at == stored.previous_webhook_secret_expires_at
+    end
+
+    test "emergency revocation survives a failed update and a normal retry", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn _, _, secret ->
+        assert GitHubAppInstallation.accepted_webhook_secrets(Repo.reload!(installation)) == [secret]
+        {:error, :timeout}
+      end)
+
+      assert {:error, :webhook_rotation_unconfirmed} =
+               VCS.rotate_github_app_webhook_secret(installation, revoke_previous: true)
+
+      pending = Repo.reload!(installation)
+      assert is_nil(pending.previous_webhook_secret)
+
+      expect(GitHub.App, :update_webhook_secret, fn _, _, secret ->
+        assert secret == pending.webhook_secret
+        :ok
+      end)
+
+      assert {:ok, recovered} = VCS.rotate_github_app_webhook_secret(installation)
+      assert GitHubAppInstallation.accepted_webhook_secrets(recovered) == [pending.webhook_secret]
+    end
+
+    test "an existing overlap can be retired without changing the target", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn _, _, _ -> :ok end)
+      assert {:ok, rotated} = VCS.rotate_github_app_webhook_secret(installation)
+      assert {:ok, revoked} = VCS.revoke_previous_github_app_webhook_secret(installation)
+      assert GitHubAppInstallation.accepted_webhook_secrets(revoked) == [rotated.webhook_secret]
+    end
+
+    test "registering a replacement App clears the old App's pending rotation and overlap", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn _, _, _ -> {:error, :timeout} end)
+      assert {:error, :webhook_rotation_unconfirmed} = VCS.rotate_github_app_webhook_secret(installation)
+
+      assert {:ok, replacement} =
+               VCS.replace_github_app_installation(installation, %{
+                 app_id: "556",
+                 private_key: "replacement-pem",
+                 webhook_secret: "replacement-app-secret"
+               })
+
+      refute replacement.webhook_secret_rotation_pending
+      assert is_nil(replacement.installation_id)
+      assert is_nil(replacement.previous_webhook_secret)
+      assert GitHubAppInstallation.accepted_webhook_secrets(replacement) == ["replacement-app-secret"]
+    end
+  end
 end

@@ -89,8 +89,11 @@ defmodule Tuist.GitHub.App do
     ttl = to_timeout(minute: 10)
     identity = if row_id, do: "installation:#{row_id}", else: "app:#{creds.app_id}"
 
+    # The key fingerprint keeps tokens minted with a rotated-out private key
+    # from being served after the switch, on every replica and in Redis,
+    # without an invalidation broadcast.
     case KeyValueStore.get_or_update(
-           [__MODULE__, "installation_token", identity, api_url, installation_id],
+           [__MODULE__, "installation_token", identity, key_fingerprint(creds.private_key), api_url, installation_id],
            [
              cache: get_cache(opts),
              ttl: Keyword.get(opts, :ttl, ttl)
@@ -149,6 +152,63 @@ defmodule Tuist.GitHub.App do
         refresh_installation_id_for_org(owner, expires_in: to_timeout(minute: 10))
       end
     )
+  end
+
+  @doc """
+  Checks that `creds` authenticate as their App by reading `GET /app` with an
+  App JWT. Returns `{:ok, app}` when GitHub accepts the key and the App it
+  names has `creds.app_id`; used to validate a new private key before Tuist
+  stores it.
+  """
+  def verify_credentials(creds, api_url) do
+    case app_request(:get, "/app", creds, api_url, []) do
+      {:ok, %Req.Response{status: 200, body: %{"id" => id} = app}} ->
+        if to_string(id) == to_string(creds.app_id), do: {:ok, app}, else: {:error, :app_mismatch}
+
+      {:ok, %Req.Response{status: status}} when status in [401, 403] ->
+        {:error, :unauthorized}
+
+      {:ok, %Req.Response{status: status}} ->
+        {:error, {:unexpected_status, status}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Sets the secret GitHub signs this App's webhook deliveries with, through
+  `PATCH /app/hook/config`. The change applies to deliveries GitHub sends
+  from then on.
+  """
+  def update_webhook_secret(creds, api_url, secret) when is_binary(secret) do
+    case app_request(:patch, "/app/hook/config", creds, api_url, json: %{secret: secret}) do
+      {:ok, %Req.Response{status: 200}} -> :ok
+      {:ok, %Req.Response{status: status}} -> {:error, {:unexpected_status, status}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp app_request(method, path, creds, api_url, extra_opts) do
+    headers = [
+      {"Accept", "application/vnd.github+json"},
+      {"Authorization", "Bearer #{generate_app_jwt(creds, [])}"},
+      {"X-GitHub-Api-Version", "2022-11-28"}
+    ]
+
+    with {:ok, pinned_url, ssrf_opts} <- pin_for_request(api_url <> path, api_url) do
+      retry_opts = if method == :patch, do: [retry: false, receive_timeout: 5_000], else: Retry.retry_options()
+      req_opts = [method: method, url: pinned_url, headers: headers] ++ extra_opts ++ ssrf_opts ++ retry_opts
+
+      case Req.request(req_opts) do
+        {:ok, %Req.Response{} = response} -> {:ok, response}
+        {:error, _error} -> {:error, :github_api_unavailable}
+      end
+    end
+  end
+
+  defp key_fingerprint(private_key) when is_binary(private_key) do
+    :sha256 |> :crypto.hash(private_key) |> binary_part(0, 12) |> Base.encode16(case: :lower)
   end
 
   def clear_token(opts \\ []) do

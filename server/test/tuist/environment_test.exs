@@ -12,6 +12,19 @@ defmodule Tuist.EnvironmentTest do
     assert Environment.linux_sandbox_node_service_accounts() == ["tuist-sandboxd", "workers"]
   end
 
+  test "webhook overlap uses an absolute deadline and fails closed on invalid configuration" do
+    now = ~U[2026-12-01 12:00:00Z]
+    stub(Environment, :github_app_webhook_secret, fn -> "primary" end)
+    stub(Environment, :github_app_webhook_rotation, fn -> {"additional", "2026-12-01T12:01:00Z"} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary", "additional"]
+    assert Environment.github_app_webhook_secrets(DateTime.add(now, 60, :second)) == ["primary"]
+    assert Environment.github_app_webhook_secrets(DateTime.add(now, 61, :second)) == ["primary"]
+    stub(Environment, :github_app_webhook_rotation, fn -> {"additional", "invalid"} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary"]
+    stub(Environment, :github_app_webhook_rotation, fn -> {nil, nil} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary"]
+  end
+
   test "handle policies exempt app only for projects and preserve migration reservations" do
     account_handles = Environment.blocked_account_handles()
 
