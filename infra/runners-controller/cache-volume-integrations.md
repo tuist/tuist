@@ -62,10 +62,12 @@ The [Bitrise step](../../ci/cache-volume/bitrise/README.md) passes one `--path` 
 nonblank line of its `paths` input in one client call and validates every input
 first. The Linux image writes the three pod-local routing variables into the
 job env file the build start hook reads (`~/.bitrise/tuist-runner-job.env`),
-because what the Bitrise agent passes through to a build is not documented; the
-step exports only those three from it, as data, when the build's environment
-lacks them. `run-job.sh` runs the volume teardown after the agent exits, as for
-every provider.
+as a fallback: the Bitrise agent does pass the pod's environment through to the
+build (seen on 0.47.2 in production on 2026-12-16), but Bitrise doesn't document
+it. The step exports only those three from the file, as data, when the build's
+environment lacks them. The Bitrise CLI copies `git::` step references with
+`rsync`, which the image carries from 0.48.2. `run-job.sh` runs the volume
+teardown after the agent exits, as for every provider.
 
 The [GitLab include and example](../../ci/cache-volume/gitlab/README.md) compose
 an attachment snippet into `before_script` without replacing other setup.
@@ -233,15 +235,18 @@ branches, clear during a job, and delayed cleanup. Validate local filesystem pro
 local-image/Kata mount propagation and capacity failure behavior. Keep the feature
 disabled until those checks pass; the live fleet must pass the local-image rollout gates.
 
-Bitrise is enabled wherever the fleet enables cache volumes, though it has passed
-only local suites. Still run the packaged step on a Linux pool through cold
-and warm builds on different hosts, a failed and an aborted build, a pull request
-build, and clearing the volume during a build. A build on a host without the
-volume's head restores it from object storage, which for multi-gigabyte volumes
-such as Android system images can approach downloading them from the vendor.
+Bitrise passed production validation on 2026-12-16, using a Tuist-owned
+workspace with a 5 GB Android SDK volume: cold and warm builds, failed and
+aborted builds, PR and tag builds (read-only), and clearing during a successful
+build all behaved as described above. A successful build saved about three
+minutes after it ended, once the poll recorded it. A build on a host without a
+copy starts empty (`not_on_host`, or `downloading` while a prefetch is in
+flight) and doesn't restore from object storage, so the host hit rate decides
+whether a build is warm: 1–4 s against 32–46 s to download the same SDK.
 Bitrise volumes group by the app title for prefetch placement (`VolumePlacement`,
 half again the week's peak concurrency, at least two hosts) and dispatch affinity
 (`VolumeAffinities`), but Bitrise hands an agent any build of its pool, so
 affinity only helps when the builds of a burst attach the same volumes. Measure
 the host hit rate of a burst of concurrent builds against the fleet's host count
-before promising a setup time.
+before promising a setup time. A burst of five on 2026-12-16, before
+`7108ff0822` deployed, was warm on 2 of 5 builds.

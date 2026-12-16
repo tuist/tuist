@@ -32,12 +32,37 @@ restore another cache, such as Bitrise's own key-based cache steps, into the
 same directories. Bitrise expands environment variables in inputs, so
 `$HOME/.gradle/caches` works.
 
+Mount the directory a tool installs into, not the directories it creates
+inside it. Each path is a mount point, and a tool that unpacks into a temporary
+directory and renames it into place fails on one ("Device or resource busy").
+The Android SDK manager does this, so give it an SDK root of its own and mount
+that root:
+
+```yaml
+- git::https://github.com/tuist/cache-volume-bitrise.git@v1:
+    title: Android SDK cache volume
+    inputs:
+      - key: android-sdk
+      - paths: $HOME/android-sdk
+      - size: 20gb
+- script@1:
+    inputs:
+      - content: |-
+          sdkmanager --sdk_root="$HOME/android-sdk" emulator \
+            "system-images;android-34;google_apis;x86_64"
+```
+
 A key is a stable volume name, not a content hash: don't include lockfile,
 tool-version or commit hashes. Each build starts from the latest saved contents
 and your tools update them; a new key starts empty. Volumes are scoped to your
 Tuist account and the Bitrise app, so every workflow of the app that uses a key
 shares it. Concurrent builds get private copies, and the last saved copy wins.
 Idle volumes expire after seven days without a build.
+
+Saved contents live on a few Tuist hosts, which download each new save in the
+background. A build that lands on a host without a copy starts with an empty
+volume and doesn't save, so the first builds after a save, and builds in a
+burst, can still start cold.
 
 A successful branch build saves its changes after the build ends, narrowed by
 the runner profile's **Save cache from** setting. Bitrise does not tell Tuist
