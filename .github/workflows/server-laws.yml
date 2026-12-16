@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - atlas/lib/atlas/engineering/errors/**
       - server/**
       - tuist_common/**
       - tuist_ex/**
@@ -16,6 +17,7 @@ on:
       - .github/workflows/server-laws.yml
   pull_request:
     paths:
+      - atlas/lib/atlas/engineering/errors/**
       - server/**
       - tuist_common/**
       - tuist_ex/**

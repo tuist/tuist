@@ -5,9 +5,8 @@ defmodule Tuist.Runners.AdmissionLawsTest do
   alias Tuist.Runners.Concurrency
 
   laws "runner admission" do
-    # Resource access is on maps, and validation traverses a literal list.
+    # Validation traverses a literal list.
     # Successful proofs must show these unsupported paths are unreachable.
-    cutoff(&:elixir_erl_pass.no_parens_remote/2)
     cutoff(&Enumerable.reduce/3)
     cutoff(&Enum.predicate_range/5)
 
@@ -23,7 +22,7 @@ defmodule Tuist.Runners.AdmissionLawsTest do
       requires:
         is_integer(used_cpu) and is_integer(used_memory) and is_integer(limit_cpu) and
           is_integer(limit_memory) and is_integer(requested_cpu) and is_integer(requested_memory),
-      expects:
+      ensures:
         Concurrency.fits?(
           %{vcpus: used_cpu, memory_gb: used_memory},
           %{vcpus: limit_cpu, memory_gb: limit_memory},
@@ -55,7 +54,7 @@ defmodule Tuist.Runners.AdmissionLawsTest do
 
     law(noninteger_resources(value),
       requires: not is_integer(value),
-      expects:
+      ensures:
         Concurrency.fits?(%{vcpus: value, memory_gb: 3}, %{vcpus: 8, memory_gb: 16}, %{
           vcpus: 2,
           memory_gb: 5
