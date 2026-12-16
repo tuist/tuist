@@ -38,8 +38,12 @@ storage:
   delete:
     enabled: {{ eq .role "write" }}
   maintenance:
+    # distribution refuses to start with purging on unless all four are set.
     uploadpurging:
       enabled: {{ eq .role "write" }}
+      age: 168h
+      interval: 24h
+      dryrun: false
     readonly:
       enabled: {{ eq .role "read" }}
 http:

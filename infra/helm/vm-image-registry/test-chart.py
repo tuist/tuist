@@ -36,6 +36,11 @@ class ChartTests(unittest.TestCase):
         self.assertTrue(config["storage"]["maintenance"]["readonly"]["enabled"])
         self.assertFalse(config["storage"]["delete"]["enabled"])
         self.assertFalse(config["storage"]["redirect"]["disable"])
+        # distribution panics at start when purging is on without these.
+        write = yaml.safe_load(find(docs, "ConfigMap", "vm-image-registry-write")["data"]["config.yml"])
+        purging = write["storage"]["maintenance"]["uploadpurging"]
+        self.assertTrue(purging["enabled"])
+        self.assertLessEqual({"age", "interval", "dryrun"}, purging.keys())
 
     def test_write_instance_admits_only_labelled_writers(self):
         policy = find(render(), "NetworkPolicy", "vm-image-registry-write")
