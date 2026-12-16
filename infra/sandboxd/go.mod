@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/infra/sandboxd
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/bazelbuild/remote-apis v0.0.0-20261020142950-c2c07e3d718d

@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/grafana-datasource
 
-go 1.26.10
+go 1.26.12
 
 godebug default=go1.26
 

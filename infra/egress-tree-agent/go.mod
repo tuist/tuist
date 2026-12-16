@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/infra/egress-tree-agent
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/cilium/ebpf v0.22.0

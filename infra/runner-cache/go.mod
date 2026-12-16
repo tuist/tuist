@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/infra/runner-cache
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/klauspost/compress v1.20.2

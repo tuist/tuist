@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/infra/sandbox-ports
 
-go 1.26.10
+go 1.26.12
 
 require golang.org/x/net v0.60.0
 

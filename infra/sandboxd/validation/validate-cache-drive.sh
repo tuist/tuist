@@ -25,7 +25,7 @@ work=$(mktemp -d "${RUNNER_TEMP:?}/cache-drive.XXXXXX")
 evidence="$RUNNER_TEMP/cache-drive-evidence"
 mkdir -p "$evidence" "$work/data" "$work/cache-mnt"
 daemon="cache-drive-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:-1}"
-go_version=1.26.10
+go_version=1.26.12
 go_url="https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
 loop=''
 cleanup() {

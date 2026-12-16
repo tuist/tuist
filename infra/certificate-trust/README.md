@@ -53,11 +53,11 @@ and release detection; sharing these tools alone does not change any client.
 
 ## Independent qualification
 
-From this directory, with Go 1.26.10, OpenSSL and JDK 21 on PATH:
+From this directory, with Go 1.26.12, OpenSSL and JDK 21 on PATH:
 
 ```sh
-GOWORK=off GOTOOLCHAIN=local TRUST_EXPECTED_GO_SDK=go1.26.10 go test -count=1 ./...
-GOWORK=off GOTOOLCHAIN=local TRUST_EXPECTED_GO_SDK=go1.26.10 go run .
+GOWORK=off GOTOOLCHAIN=local TRUST_EXPECTED_GO_SDK=go1.26.12 go test -count=1 ./...
+GOWORK=off GOTOOLCHAIN=local TRUST_EXPECTED_GO_SDK=go1.26.12 go run .
 bash -n pem-store.sh && bash -n java-store.sh
 ```
 
@@ -75,7 +75,7 @@ checks belong with those integrations as they land. They are not replaced by
 skips or passing placeholders here. Product/runtime/artifact qualification and
 owner-approved release/rollout remain separate gates.
 
-The infrastructure SDK integration requires Go 1.26.10 in the root workspace
+The infrastructure SDK integration requires Go 1.26.12 in the root workspace
 and every independently built infrastructure module, including the nested
 GitLab executor and macOS host payloads. It retains `godebug default=go1.25`
 (`go1.23` for kube-impersonator) to avoid changing unrelated runtime defaults.
@@ -86,9 +86,9 @@ Linux tests and Darwin cross-compilation do not qualify nil-root native trust.
 Existing artifacts must be rebuilt; no image or host rollout follows from a
 module directive alone.
 
-First-party Docker compiler stages select Go 1.26.10 alongside these module
+First-party Docker compiler stages select Go 1.26.12 alongside these module
 floors; otherwise `GOTOOLCHAIN=local` in older builder images refuses to build.
-Alpine builders use the available `1.26.10-alpine3.23` tag independently of the
+Alpine builders use the available `1.26.12-alpine3.24` tag independently of the
 unchanged runtime Alpine version. The CAPI provider pins only its first-party
 compiler stages here, leaving its third-party payload stages unchanged. These
 compiler selections do not filter OS stores or add build contexts; those image

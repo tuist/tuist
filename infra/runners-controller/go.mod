@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/infra/runners-controller
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/containerd/nri v0.12.5
