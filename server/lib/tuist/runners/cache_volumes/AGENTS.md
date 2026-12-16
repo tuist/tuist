@@ -44,18 +44,21 @@ these schemas persist volume identities and per-job uses.
   names the volumes "Xcode cache" and "Module cache". There is no built-in
   per-account cache volume: HEADs, orphans and `runner-volume-masters` objects
   belong to custom volumes only.
-- `recent_job_volumes/3` predicts a queued job's custom volumes for dispatch
+- `recent_job_volume_ids/3` predicts a queued job's custom volumes for dispatch
   affinity and for the macOS Pod placement preferences in the scaling signals:
   the volumes jobs of the same repository, workflow name and job name attached
   since a cutoff, and `[]` for a job of the repository that completed in that
   time without attaching any; dispatch predicts a job with neither (a new or
-  renamed workflow or job) to attach every volume of the repository. Each
-  volume comes with the cache disk room a host reserves for it (what it
+  renamed workflow or job) to attach every volume of the repository.
+  `volume_predictions/1` gives each live volume its saved head's generation and
+  the cache disk room a host reserves for it (what it
   is expected to write, as runner-cache's `Identity.ExpectedBytes` computes it
   from the capacity and the saved head's size, or the checkout growth
   reservation; keep the two in step). It starts from the account's
-  volumes so the uses `(volume_id, inserted_at)` index applies;
-  `VolumeAffinities` caches it per account and repository.
+  volumes so the uses `(volume_id, inserted_at)` index applies.
+  `VolumeAffinities` caches both per account and repository: the history,
+  which joins a week of uses to their jobs, for 15 minutes, and the volumes'
+  heads, which steering compares with what nodes hold, for one minute.
   `allocated_reserved_bytes/2` is the same room for the volumes running jobs
   already allocated, which `VolumeAffinities` subtracts from a host's advertised
   capacity so affinity never prefers a host that cannot fit a job's volumes.

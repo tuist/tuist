@@ -85,8 +85,13 @@ defmodule Tuist.Runners.VolumeAffinities do
   @fleet_label "tuist.dev/fleet"
 
   # Which custom volumes a job attaches is only known from history, and a
-  # workflow's volumes change on the order of commits, not polls.
+  # workflow's volumes change on the order of commits, not polls. Reading a
+  # week of it joins every use to its job (0.3 s and 2 GB of buffer reads for
+  # the busiest repository, December 2026), so it is read every 15 minutes;
+  # each volume's saved HEAD, which steering compares with what nodes hold,
+  # is re-read every minute.
   @custom_volume_history to_timeout(week: 1)
+  @custom_volume_history_ttl to_timeout(minute: 15)
   @custom_volume_prediction_ttl to_timeout(minute: 1)
 
   # A node advertises on a 30s heartbeat and masters change on the order of a
@@ -472,23 +477,31 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   defp predicted_volumes(%{account_id: account_id, repository: repository} = candidate)
        when is_integer(account_id) and is_binary(repository) do
-    volumes =
+    history =
       KeyValueStore.get_or_update(
-        [:runner_custom_volume_predictions, account_id, repository],
-        [ttl: @custom_volume_prediction_ttl],
+        [:runner_custom_volume_history, account_id, repository],
+        [ttl: @custom_volume_history_ttl],
         fn ->
           since = DateTime.add(DateTime.utc_now(), -@custom_volume_history, :millisecond)
-          CacheVolumes.recent_job_volumes(account_id, repository, since)
+          CacheVolumes.recent_job_volume_ids(account_id, repository, since)
         end
+      )
+
+    all_ids = history |> Map.values() |> List.flatten() |> Enum.uniq()
+
+    volumes =
+      KeyValueStore.get_or_update(
+        [:runner_custom_volume_states, account_id, repository],
+        [ttl: @custom_volume_prediction_ttl],
+        fn -> CacheVolumes.volume_predictions(all_ids) end
       )
 
     # A workflow or job seen for the first time (new, renamed, a new matrix
     # entry) has no history of its own: predict what the repository's jobs
     # attached, or none of its jobs would be steered to a holder.
-    case Map.fetch(volumes, {Map.get(candidate, :workflow_name), Map.get(candidate, :job_name)}) do
-      {:ok, predicted} -> predicted
-      :error -> volumes |> Map.values() |> List.flatten() |> Enum.uniq_by(& &1.id)
-    end
+    history
+    |> Map.get({Map.get(candidate, :workflow_name), Map.get(candidate, :job_name)}, all_ids)
+    |> Enum.flat_map(&List.wrap(Map.get(volumes, &1)))
   end
 
   defp predicted_volumes(_candidate), do: []

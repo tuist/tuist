@@ -1360,59 +1360,74 @@ defmodule Tuist.Runners.CacheVolumes do
   defp saved_volume_bytes(key, saved_head), do: (saved_head && saved_head.volume_bytes) || default_volume_bytes(key)
 
   @doc """
-  The custom volumes that jobs of `repository` attached since `since`, keyed by
-  the `{workflow_name, job_name}` of the job. A job attaches its volumes at
-  runtime, so this history is how dispatch predicts the volumes a queued job
-  will attach. Each is `%{id, scope, generation, reserved_bytes}`: the volume,
-  its lineage scope, the generation of its saved HEAD (`nil` when it has none),
-  and the cache disk room a host reserves when a job attaches it. A job of the
-  repository that completed since `since` without attaching any is keyed to
-  `[]`, so dispatch can tell it from a job it has no history of.
+  The IDs of the custom volumes that jobs of `repository` attached since
+  `since`, keyed by the `{workflow_name, job_name}` of the job. A job attaches
+  its volumes at runtime, so this history is how dispatch predicts the volumes
+  a queued job will attach. A job of the repository that completed since
+  `since` without attaching any is keyed to `[]`, so dispatch can tell it from
+  a job it has no history of. A week of history joins every use to its job
+  (about 0.3 s for the busiest repository), so callers cache it far longer
+  than `volume_predictions/1`.
   """
-  def recent_job_volumes(account_id, repository, %DateTime{} = since)
+  def recent_job_volume_ids(account_id, repository, %DateTime{} = since)
       when is_integer(account_id) and is_binary(repository) do
-    from(j in WorkflowJob,
-      where:
-        j.account_id == ^account_id and j.repository == ^repository and j.status == "completed" and
-          j.enqueued_at >= ^since,
-      distinct: true,
-      select: {{j.workflow_name, j.job_name}, []}
-    )
-    |> Repo.all()
-    |> Map.new()
-    |> Map.merge(attached_job_volumes(account_id, repository, since))
+    completed =
+      from(j in WorkflowJob,
+        where:
+          j.account_id == ^account_id and j.repository == ^repository and j.status == "completed" and
+            j.enqueued_at >= ^since,
+        distinct: true,
+        select: {{j.workflow_name, j.job_name}, []}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    attached =
+      from(v in Volume,
+        join: u in Usage,
+        on: u.volume_id == v.id,
+        join: j in WorkflowJob,
+        on: j.workflow_job_id == u.workflow_job_id and j.account_id == v.account_id,
+        where:
+          v.account_id == ^account_id and v.repository == ^repository and is_nil(v.deleted_at) and
+            u.inserted_at >= ^since,
+        distinct: true,
+        select: {j.workflow_name, j.job_name, v.id}
+      )
+      |> Repo.all()
+      |> Enum.group_by(fn {workflow_name, job_name, _id} -> {workflow_name, job_name} end, &elem(&1, 2))
+
+    Map.merge(completed, attached)
   end
 
-  def recent_job_volumes(_account_id, _repository, _since), do: %{}
+  def recent_job_volume_ids(_account_id, _repository, _since), do: %{}
 
-  defp attached_job_volumes(account_id, repository, since) do
+  @doc """
+  What dispatch predicts for each live volume of `volume_ids`, keyed by ID:
+  `%{id, scope, generation, reserved_bytes}`, the volume, its lineage scope,
+  the generation of its saved HEAD (`nil` when it has none), and the cache
+  disk room a host reserves when a job attaches it. A deleted volume is left
+  out.
+  """
+  def volume_predictions([]), do: %{}
+
+  def volume_predictions(volume_ids) when is_list(volume_ids) do
     from(v in Volume,
-      join: u in Usage,
-      on: u.volume_id == v.id,
-      join: j in WorkflowJob,
-      on: j.workflow_job_id == u.workflow_job_id and j.account_id == v.account_id,
       left_join: head in Usage,
       on: head.id == v.head_id,
-      where:
-        v.account_id == ^account_id and v.repository == ^repository and is_nil(v.deleted_at) and
-          u.inserted_at >= ^since,
-      distinct: true,
-      select: {j.workflow_name, j.job_name, v, head.volume_bytes, head.size_bytes, head.published_generation}
+      where: v.id in ^volume_ids and is_nil(v.deleted_at),
+      select: {v, head.volume_bytes, head.size_bytes, head.published_generation}
     )
     |> Repo.all()
-    |> Enum.group_by(
-      fn {workflow_name, job_name, _volume, _head_volume_bytes, _head_size_bytes, _head_generation} ->
-        {workflow_name, job_name}
-      end,
-      fn {_workflow_name, _job_name, volume, head_volume_bytes, head_size_bytes, head_generation} ->
-        %{
-          id: volume.id,
-          scope: scope(volume),
-          generation: head_generation,
-          reserved_bytes: reserved_bytes(volume.key, next_volume_bytes(volume, head_volume_bytes), head_size_bytes)
-        }
-      end
-    )
+    |> Map.new(fn {volume, head_volume_bytes, head_size_bytes, head_generation} ->
+      {volume.id,
+       %{
+         id: volume.id,
+         scope: scope(volume),
+         generation: head_generation,
+         reserved_bytes: reserved_bytes(volume.key, next_volume_bytes(volume, head_volume_bytes), head_size_bytes)
+       }}
+    end)
   end
 
   @doc """
