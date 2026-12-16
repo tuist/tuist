@@ -145,6 +145,18 @@
               <dd title={@simulator.id}>{@simulator.id}</dd>
             </div>
             <div>
+              <dt>{dgettext("dashboard_sandboxes", "Created by")}</dt>
+              <dd id="simulator-creator">
+                <.badge
+                  label={@creator.name || dgettext("dashboard", "Unknown")}
+                  icon={if @creator.kind == :user, do: "user", else: nil}
+                  color={if @creator.kind == :user, do: "primary", else: "neutral"}
+                  style="light-fill"
+                  size="small"
+                />
+              </dd>
+            </div>
+            <div>
               <dt>{dgettext("dashboard_sandboxes", "Device")}</dt>
               <dd>{@simulator.device_type}</dd>
             </div>
@@ -173,6 +185,10 @@
               <dd title={time(@simulator.last_active_at)}>
                 {relative_time(@simulator.last_active_at)}
               </dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Deleted if unused")}</dt>
+              <dd>{time(Simulators.idle_deletion_at(@simulator))}</dd>
             </div>
           </dl>
         </.card_section>

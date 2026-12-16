@@ -23,6 +23,11 @@ defmodule Tuist.Sandboxes.Simulator do
     # (`Tuist.Sandboxes.Simulators.view/2`).
     field :view_port, :integer
 
+    # Who created it, as `Tuist.Sandboxes.Sandbox` records it: a user, or an
+    # account token that names nobody. Neither decides access.
+    belongs_to :created_by_user, Tuist.Accounts.User
+    field :created_by_account_token_id, Ecto.UUID
+
     belongs_to :account, Tuist.Accounts.Account
     belongs_to :sandbox, Tuist.Sandboxes.Sandbox, type: :binary_id
 

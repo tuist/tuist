@@ -20,6 +20,8 @@ defmodule Tuist.Sandboxes.Simulators do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.User
   alias Tuist.Accounts.UserToken
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
@@ -112,6 +114,40 @@ defmodule Tuist.Sandboxes.Simulators do
       end
     end
   end
+
+  @doc """
+  Who created the simulator, for display: `%{name: name, kind: kind}`, where
+  `kind` is `:user` (the user's account handle), `:token` (an account
+  token's name, which names nobody) or `:unknown` (created before creators
+  were recorded, or by a deleted user or token, or another identity).
+  """
+  def creator(%Simulator{created_by_user_id: user_id}) when not is_nil(user_id) do
+    query =
+      from(u in User,
+        join: a in Account,
+        on: a.user_id == u.id,
+        where: u.id == ^user_id and u.active == true and is_nil(u.disabled_at),
+        select: a.name
+      )
+
+    case Repo.one(query) do
+      nil -> %{name: nil, kind: :unknown}
+      name -> %{name: name, kind: :user}
+    end
+  end
+
+  def creator(%Simulator{created_by_account_token_id: token_id, account_id: account_id}) when not is_nil(token_id) do
+    case Repo.one(from(t in AccountToken, where: t.id == ^token_id and t.account_id == ^account_id, select: t.name)) do
+      nil -> %{name: nil, kind: :unknown}
+      name -> %{name: name, kind: :token}
+    end
+  end
+
+  def creator(%Simulator{}), do: %{name: nil, kind: :unknown}
+
+  @doc "When the simulator is deleted if nothing uses it before then (`reap/0`)."
+  def idle_deletion_at(%Simulator{last_active_at: last_active_at}),
+    do: DateTime.add(last_active_at, @idle_seconds, :second)
 
   @doc "The account's simulators, newest first."
   def list(%Account{id: account_id}) do
@@ -485,7 +521,9 @@ defmodule Tuist.Sandboxes.Simulators do
   # Takes a slot on a host of the account and platform that has one, else
   # boots a new host and takes a slot there.
   defp reserve(account, platform, device_type, opts) do
-    case take_slot(account, platform, device_type, nil) do
+    creator = Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id])
+
+    case take_slot(account, platform, device_type, creator, nil) do
       {:ok, simulator} ->
         {:ok, simulator}
 
@@ -494,7 +532,7 @@ defmodule Tuist.Sandboxes.Simulators do
         wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
 
         with {:ok, host} <- Sandboxes.create_sandbox(account, attrs, capacity_wait_ms: wait, simulator_host: true) do
-          take_slot(account, platform, device_type, host)
+          take_slot(account, platform, device_type, creator, host)
         end
     end
   end
@@ -502,20 +540,25 @@ defmodule Tuist.Sandboxes.Simulators do
   defp host_shape(:ios), do: @host_shape
   defp host_shape(:android), do: Map.put(@android_host_shape, :template, Devices.android_template())
 
-  defp take_slot(%Account{id: account_id}, platform, device_type, new_host) do
+  defp take_slot(%Account{id: account_id}, platform, device_type, creator, new_host) do
     Repo.transaction(fn ->
       Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, account_id])
 
       host_id = (new_host && new_host.id) || host_with_slot(account_id, platform)
       if is_nil(host_id), do: Repo.rollback(:no_slot)
 
-      Repo.insert!(%Simulator{
-        account_id: account_id,
-        sandbox_id: host_id,
-        platform: platform,
-        device_type: device_type,
-        last_active_at: now()
-      })
+      Repo.insert!(
+        struct!(
+          %Simulator{
+            account_id: account_id,
+            sandbox_id: host_id,
+            platform: platform,
+            device_type: device_type,
+            last_active_at: now()
+          },
+          creator
+        )
+      )
     end)
   end
 

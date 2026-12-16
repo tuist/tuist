@@ -967,7 +967,11 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create_simulator(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
-    case :create_simulator |> Query.run(account, string_keys(body)) |> audit(conn, :create_simulator, account) do
+    created_by = TuistWeb.Authentication.authenticated_subject(conn)
+
+    case :create_simulator
+         |> Query.run(account, string_keys(body), created_by)
+         |> audit(conn, :create_simulator, account) do
       {:ok, simulator} -> conn |> put_status(:created) |> json(simulator)
       error -> respond(conn, error)
     end

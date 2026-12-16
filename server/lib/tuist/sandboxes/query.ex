@@ -180,12 +180,7 @@ defmodule Tuist.Sandboxes.Query do
   # `device_id`.
   def run(:simulators, account, _params), do: {:ok, %{simulators: account |> Simulators.list() |> Enum.map(&simulator/1)}}
 
-  def run(:create_simulator, account, params) do
-    with {:ok, platform} <- simulator_platform(params["platform"]),
-         {:ok, created} <-
-           Simulators.create(account, params["device"], platform: platform, capacity_wait_ms: capacity_wait_ms()),
-         do: {:ok, simulator(created)}
-  end
+  def run(:create_simulator, account, params), do: run(:create_simulator, account, params, nil)
 
   def run(:delete_simulator, account, params) do
     with {:ok, found} <- Simulators.get(account, params["simulator_id"]),
@@ -449,6 +444,19 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   # `viewer` gets the view's access token, as `Ports.serialize/2` says.
+  # `created_by` is recorded as the creator the simulator's page shows.
+  def run(:create_simulator, account, params, created_by) do
+    with {:ok, platform} <- simulator_platform(params["platform"]),
+         {:ok, created} <-
+           Simulators.create(account, params["device"],
+             platform: platform,
+             capacity_wait_ms: capacity_wait_ms(),
+             created_by_user_id: creator_user_id(created_by),
+             created_by_account_token_id: creator_token_id(created_by)
+           ),
+         do: {:ok, simulator(created)}
+  end
+
   def run({:simulator, :view}, account, params, viewer) do
     with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.view(found, viewer)
   end

@@ -4,6 +4,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.ClickHouseRepo
   alias Tuist.Repo
   alias Tuist.Sandboxes
@@ -64,6 +65,24 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert Enum.all?(simulators, &(&1.state == :ready and is_binary(&1.device_id)))
     refute others.sandbox_id in Enum.map(simulators, & &1.sandbox_id)
     assert Repo.get!(Sandbox, others.sandbox_id).account_id == other.id
+  end
+
+  test "records who created a simulator: a user, or an account token that names nobody" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    account = user.account
+
+    {:ok, by_user} = Query.run(:create_simulator, account, %{"device" => "iPhone 18 Pro"}, user)
+    assert Simulators.creator(Repo.get!(Simulator, by_user.id)) == %{name: account.name, kind: :user}
+
+    {:ok, {token, _}} =
+      Tuist.Accounts.create_account_token(%{account: account, scopes: ["account:sandboxes:write"], name: "ci-bot"})
+
+    subject = %AuthenticatedAccount{account: account, scopes: token.scopes, token_id: token.id}
+    {:ok, by_token} = Query.run(:create_simulator, account, %{"device" => "iPhone 18 Pro"}, subject)
+    assert Simulators.creator(Repo.get!(Simulator, by_token.id)) == %{name: "ci-bot", kind: :token}
+
+    {:ok, unknown} = Simulators.create(account, "iPhone 18 Pro")
+    assert Simulators.creator(unknown) == %{name: nil, kind: :unknown}
   end
 
   test "a Mac goes with its last simulator" do
@@ -267,7 +286,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(account_id: account.id)
 
-    subject = %Tuist.Accounts.AuthenticatedAccount{
+    subject = %AuthenticatedAccount{
       account: account,
       scopes: ["project:previews:read"],
       all_projects: true

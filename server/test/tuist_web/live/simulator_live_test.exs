@@ -80,6 +80,12 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "#simulator-logs", "hello from the app")
   end
 
+  test "shows who created the simulator", %{conn: conn, user: user, account: account, simulator: simulator} do
+    simulator |> Ecto.Changeset.change(created_by_user_id: user.id) |> Repo.update!()
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert has_element?(view, "#simulator-creator", Repo.preload(user, :account).account.name)
+  end
+
   test "another account's simulator is not found", %{conn: conn, account: account} do
     other = AccountsFixtures.account_fixture()
     host = SandboxesFixtures.sandbox_fixture(account: other, platform: :darwin)

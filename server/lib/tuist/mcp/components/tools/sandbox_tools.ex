@@ -121,6 +121,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     )
   end
 
+  defp run(:create_simulator, account, args, conn) do
+    Query.run(:create_simulator, account, args, MCPTool.authenticated_subject(conn.assigns))
+  end
+
   defp run(:install_simulator_app, account, args, conn) do
     Query.run({:simulator, :install}, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
