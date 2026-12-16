@@ -137,6 +137,7 @@ defmodule Tuist.Sandboxes.Devices do
   # still finds one. Prints the new UDID, then the set's devices.
   # `src`: the shut-down device named `$TUIST_DEVICE` in the default set to
   # clone, warm first, then newest runtime, never one `create_device` made.
+  # `pick_order` set to `newest` puts the newest runtime first instead.
   @pick_source """
   mkdir -p "$HOME/.tuist" && touch "$created" || exit 1
   devices="$HOME/Library/Developer/CoreSimulator/Devices"
@@ -147,7 +148,7 @@ defmodule Tuist.Sandboxes.Devices do
       kb="$(du -sk "$devices/$udid/data" 2>/dev/null | cut -f1)"
       if [ "${kb:-0}" -gt 512000 ]; then warm=1; else warm=0; fi
       echo "$warm $runtime $udid"
-    done | sort -k1,1nr -k2,2Vr | head -1 | cut -d' ' -f3)"
+    done | if [ "${pick_order:-}" = newest ]; then sort -k2,2Vr -k1,1nr; else sort -k1,1nr -k2,2Vr; fi | head -1 | cut -d' ' -f3)"
   """
 
   @create_script @prelude <>
@@ -533,6 +534,13 @@ defmodule Tuist.Sandboxes.Devices do
                             TUIST_DEVICE="$(printf '%s\\n' "$available" | sed -nE 's/^ +(iPhone ([0-9]+) Pro) \\([0-9A-F-]{36}\\).*/\\2|\\1/p' | sort -t'|' -k1,1rn | head -1 | cut -d'|' -f2)"
                             [ -n "$TUIST_DEVICE" ] || TUIST_DEVICE="$(printf '%s\\n' "$available" | sed -nE 's/^ +(iPhone[^(]*[^ (]) \\([0-9A-F-]{36}\\).*/\\1/p' | head -1)"
                             [ -n "$TUIST_DEVICE" ] || exit #{@device_not_found}
+                            # The session booted one itself, so a second would only load the Mac.
+                            printf '%s\\n' "$available" | grep -F "    $TUIST_DEVICE (" | grep -q '(Booted)' && exit 0
+                            # The device a `name=` xcodebuild destination resolves to: the newest
+                            # runtime, warm or not. Booting the image's warm iOS 27.2 device
+                            # while xcodebuild used 27.3 left the session a cold simulator and
+                            # then two running (measured, 2026-12-16).
+                            pick_order=newest
                             #{@pick_source}
                             [ -n "$src" ] || exit #{@device_not_found}
                             overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$src"
