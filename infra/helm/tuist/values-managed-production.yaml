@@ -805,6 +805,12 @@ postgresql:
     # the fsync or the standby wait took it. Bind values stay out of the
     # log because rows such as sandbox commands hold customer content.
     # All of these reload without a restart.
+    #
+    # The primary flushes WAL about 170 times a second at 4-5 ms each on its
+    # network volume, busy 56-83% of the time, so commits queue in waves
+    # that finish together after up to 1.5 s (December 2026). Group commit
+    # makes a committing backend wait 0.2 ms while at least 5 transactions
+    # are open, so concurrent commits share one flush. Also reload-only.
     parameters:
       max_connections: "400"
       shared_buffers: "4GB"
@@ -816,6 +822,8 @@ postgresql:
       log_lock_waits: "on"
       track_io_timing: "on"
       track_wal_io_timing: "on"
+      commit_delay: "200"
+      commit_siblings: "5"
     # `shared_preload_libraries` is a fixed parameter managed by the CNPG
     # operator and rejected by the admission webhook if listed under
     # `parameters` above — extra libs go in this list instead and the
