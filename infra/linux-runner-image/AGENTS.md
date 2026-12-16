@@ -315,7 +315,9 @@ The release pipeline mirrors the macOS runner image release
 (`runner-image-release.yml`) but runs on a standard cloud Linux runner (no
 Tart / GUI session needed). Steady-state: `feat(linux-runner-image)` /
 `fix(linux-runner-image)` conventional commits on `main` trigger
-`.github/workflows/linux-runner-image-release.yml`, which builds and pushes
+`.github/workflows/linux-runner-image-release.yml` (`docs`, `refactor`,
+`perf`, `style`, `test` and `revert` release too; `chore` and `ci` never
+do, so never use them for a change the fleet needs), which builds and pushes
 `ghcr.io/tuist/tuist-linux-runner:<semver>` + `:latest`, tags
 `linux-runner-image@<semver>`, stages the image on canary and production hosts
 (`linux-runner-image-stage.sh`, up to an hour, like macOS's announce job),
