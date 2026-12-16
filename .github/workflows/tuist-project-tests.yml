@@ -355,12 +355,10 @@ jobs:
         uses: tuist/install@v1
         with:
           cache-key: app-macos-workspace-app-test
-      # `-parallel-testing-enabled NO` overrides the scheme's per-target setting, so the Swift
-      # Testing suites' `.coverageAttribution` trait records each test on its own: tests that
-      # overlap in one process get no evidence. Xcode has no option that serializes Swift Testing
-      # while XCTest stays parallel.
+      # Parallel: the Swift Testing suites' `.coverageAttribution` trait runs them one at a time
+      # only while a run records per-test coverage evidence, so XCTest stays parallel.
       - name: Run tests
-        run: tuist test TuistApp ${SELECTIVE_TESTING:+"$SELECTIVE_TESTING"} -- -retry-tests-on-failure -test-iterations 4 -parallel-testing-enabled NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+        run: tuist test TuistApp ${SELECTIVE_TESTING:+"$SELECTIVE_TESTING"} -- -retry-tests-on-failure -test-iterations 4 -parallel-testing-enabled YES CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
       # Renders the iOS app's SwiftUI previews (tuist/snapshots) and uploads them to Tuist
       # Snapshots, which `tuist test` does by itself in CI. Main's runs are the baseline; on a
       # pull request, changed previews fail this step until they are approved on the
