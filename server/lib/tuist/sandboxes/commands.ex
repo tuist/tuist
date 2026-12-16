@@ -66,6 +66,7 @@ defmodule Tuist.Sandboxes.Commands do
   # A start this slow logs how long each of its steps took.
   @slow_start_ms 500
   @steps {__MODULE__, :steps}
+  @db {__MODULE__, :db}
   @env_name ~r/\A[A-Za-z_][A-Za-z0-9_]*\z/
 
   # How long a start with a wait blocks on the command's exit before the
@@ -335,6 +336,7 @@ defmodule Tuist.Sandboxes.Commands do
          {:ok, id} <- command_id(Map.get(params, :id)) do
       started = System.monotonic_time(:millisecond)
       Process.put(@steps, [])
+      Process.put(@db, {0, 0})
 
       # A request sent again with the same `id`, such as after a gateway
       # error hid the answer, gets the command the first one started.
@@ -348,20 +350,48 @@ defmodule Tuist.Sandboxes.Commands do
             start_admitted(sandbox, id || Ecto.UUID.generate(), params, script, env, deadline)
         end
 
+      Process.delete(@db)
       log_slow_start(sandbox, started, Process.delete(@steps))
       result
     end
   end
 
-  # Times one step of a start, for `log_slow_start/3`.
+  # Times one step of a start, for `log_slow_start/3`, with the time its
+  # queries waited for a connection and spent in the database.
   defp step(name, fun) do
     started = System.monotonic_time(:millisecond)
+    db_before = Process.get(@db, {0, 0})
     result = fun.()
 
-    with steps when is_list(steps) <- Process.get(@steps),
-         do: Process.put(@steps, [{name, System.monotonic_time(:millisecond) - started} | steps])
+    with steps when is_list(steps) <- Process.get(@steps) do
+      {queue, query} = Process.get(@db, {0, 0})
+      {queue_before, query_before} = db_before
+      db = {ms(queue - queue_before), ms(query - query_before)}
+      Process.put(@steps, [{name, System.monotonic_time(:millisecond) - started, db} | steps])
+    end
 
     result
+  end
+
+  defp ms(native), do: System.convert_time_unit(native, :native, :millisecond)
+
+  @doc false
+  # Attached to `[:tuist, :repo, :query]` at boot. Queries run in the caller's
+  # process, so a start being timed sums its own queries' times.
+  def handle_query(_event, measurements, _metadata, _config) do
+    with {queue, query} <- Process.get(@db) do
+      Process.put(
+        @db,
+        {queue + (measurements[:queue_time] || 0),
+         query + (measurements[:query_time] || 0) + (measurements[:decode_time] || 0)}
+      )
+    end
+
+    :ok
+  end
+
+  def attach_query_timing do
+    :telemetry.attach({__MODULE__, :query_timing}, [:tuist, :repo, :query], &__MODULE__.handle_query/4, nil)
   end
 
   # Slow starts showed up only as a total in the ingress logs (Sydney,
@@ -370,7 +400,7 @@ defmodule Tuist.Sandboxes.Commands do
     duration_ms = System.monotonic_time(:millisecond) - started
 
     if duration_ms >= @slow_start_ms do
-      steps = steps |> Enum.reverse() |> Enum.map_join(" ", fn {name, ms} -> "#{name}_ms=#{ms}" end)
+      steps = steps |> Enum.reverse() |> Enum.map_join(" ", &format_step/1)
 
       Logger.info("sandboxes: slow command start #{steps}",
         sandbox_id: sandbox.id,
@@ -379,6 +409,11 @@ defmodule Tuist.Sandboxes.Commands do
       )
     end
   end
+
+  # A step's queue and database time show only when it waited on either, so
+  # a slow insert reads as pool wait, database time, or time outside both.
+  defp format_step({name, ms, {0, 0}}), do: "#{name}_ms=#{ms}"
+  defp format_step({name, ms, {queue, query}}), do: "#{name}_ms=#{ms} #{name}_queue_ms=#{queue} #{name}_db_ms=#{query}"
 
   defp host_poll_ms, do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:host_poll_ms, @host_poll_ms)
 
