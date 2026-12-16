@@ -33,6 +33,7 @@ defmodule Tuist.Shards do
   @timing_quantile 0.90
   @min_parallelism_factor 0.5
   @max_parallelism_factor 16.0
+  @max_suite_parallelism_factor 256.0
   @concurrency_shard_runs 50
   @parallelism_module_runs 20
   @nested_jvm_class_regex ~r/^(?<class>[\p{L}_][\p{L}\p{N}_.]*)\$[\p{L}\p{N}_$]+$/u
@@ -1138,6 +1139,12 @@ defmodule Tuist.Shards do
   # serial and priced as if they took the sum. History is the only source that sees both. A module
   # that runs its suites one after another measures about 1 and keeps its durations, or a little
   # more when its wall clock carries setup its suites don't report.
+  #
+  # Nothing floors a module's price at its longest planned suite. Suite durations aren't spans of the
+  # module's wall clock: Swift Testing reports suites that run longer than the whole module (in one
+  # project, in 28 of 73 modules), so such a floor priced highly concurrent modules several times
+  # above what their shard spends on them. A module's wall clock tracks its summed suite durations
+  # divided by its concurrency, for the whole inventory and for part of it alike.
   defp scale_by_module_parallelism(units_with_durations, _project, "module"), do: units_with_durations
 
   defp scale_by_module_parallelism(units_with_durations, project, "suite") do
@@ -1147,7 +1154,6 @@ defmodule Tuist.Shards do
       units_by_module
       |> Map.keys()
       |> then(&fetch_module_parallelism(project, &1))
-      |> Map.new(fn {module, factor} -> {module, cap_factor(factor, Map.fetch!(units_by_module, module))} end)
 
     Enum.map(units_with_durations, fn {name, duration} ->
       case Map.get(factors, suite_module(name)) do
@@ -1157,22 +1163,6 @@ defmodule Tuist.Shards do
     end)
   end
 
-  # Concurrency is measured over a module's whole suite set, but a plan can hold only part of it,
-  # and the suites that are missing are no longer there to overlap with. One suite of a four-way
-  # parallel module still takes that suite in full, so a shard's cost for a module can never fall
-  # below its longest planned suite. Capping the divisor at the planned set's own spread enforces
-  # that bound while leaving a complete inventory on the measured factor.
-  defp cap_factor(factor, units) do
-    durations = Enum.map(units, fn {_name, duration} -> duration end)
-    longest = Enum.max(durations)
-
-    if longest > 0 do
-      min(factor, Enum.sum(durations) / longest)
-    else
-      factor
-    end
-  end
-
   # Concurrency is measured per module run as its suites' total duration over its own wall clock,
   # then taken as the median across the module's latest runs so a single anomalous run cannot move
   # it. Only the latest runs count because the measurement is all that says whether a module runs
@@ -1180,7 +1170,8 @@ defmodule Tuist.Shards do
   # summed durations again once half of them are serial, rather than once half of the lookback
   # window is. A run with one suite carries no concurrency signal, and the ratio is clamped because a
   # module row whose duration was recorded inconsistently with its suites' would otherwise scale that
-  # module to near zero.
+  # module to near zero. The upper bound is high because real modules reach it: Swift Testing modules
+  # measure over 200x, and pricing them at 16x left their shards idle.
   #
   # Both tables are `ReplacingMergeTree(inserted_at)` keyed on the row id, so a rewritten row (the
   # `is_flaky` update path) leaves a second physical copy behind until the parts merge. Summing and
@@ -1235,7 +1226,7 @@ defmodule Tuist.Shards do
     {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
 
     Map.new(rows, fn [name, factor] ->
-      {name, factor |> max(@min_parallelism_factor) |> min(@max_parallelism_factor)}
+      {name, factor |> max(@min_parallelism_factor) |> min(@max_suite_parallelism_factor)}
     end)
   end
 
@@ -1244,8 +1235,8 @@ defmodule Tuist.Shards do
   # each other and the `async: false` ones one by one after them, so summing durations prices a serial
   # module at a fraction of what it costs its shard. The split is the same as for suites: the client
   # declares which modules run concurrently (`concurrent_modules`, read from the source it is about to
-  # run) and history answers how many run at once. `BinPacker.pack_concurrent/3` then packs them, its
-  # floor of a shard's longest concurrent module playing the role `cap_factor/2` plays for suites.
+  # run) and history answers how many run at once. `BinPacker.pack_concurrent/3` then packs them,
+  # never pricing a shard below its longest concurrent module.
   # Without a declaration or a measurement the plan sums durations.
   defp module_concurrency(project, params, "module", modules) do
     if MapSet.size(declared_concurrent_modules(params)) > 0, do: fetch_module_concurrency(project, modules)

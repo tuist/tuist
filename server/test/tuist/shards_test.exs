@@ -971,7 +971,7 @@ defmodule Tuist.ShardsTest do
       assert Map.values(planned_suite_durations(result.plan)) == List.duplicate(20_000, 4)
     end
 
-    test "prices a partial suite inventory by what the plan actually holds" do
+    test "prices a module at its measured wall clock even when one suite reports longer" do
       project = ProjectsFixtures.project_fixture()
 
       RunsFixtures.test_fixture(
@@ -982,11 +982,11 @@ defmodule Tuist.ShardsTest do
           %{
             name: "ParallelTests",
             status: "success",
-            duration: 20_000,
+            duration: 10_000,
             test_cases: [],
             test_suites:
               Enum.map(1..4, fn index ->
-                %{name: "Suite#{index}", status: "success", duration: 20_000}
+                %{name: "Suite#{index}", status: "success", duration: 40_000}
               end)
           }
         ]
@@ -994,32 +994,18 @@ defmodule Tuist.ShardsTest do
 
       RunsFixtures.optimize_test_runs()
 
-      # The module runs four suites concurrently in 20s, so history measures a factor of 4. A plan
-      # holding one of them still has to wait for that suite in full: the other three are not there
-      # to overlap with, so it cannot be priced at a quarter.
-      single =
+      # Swift Testing reports suite durations that are not spans of the module's wall clock: here each
+      # suite reports 40s in a module that took 10s. The module costs its shard 10s, so its suites are
+      # priced at a sixteenth, not floored at the longest suite's 40s.
+      result =
         Shards.create_shard_plan(project, %{
-          reference: "partial-one",
-          test_suites: ["ParallelTests/Suite1"],
+          reference: "longer-than-module",
+          test_suites: Enum.map(1..4, fn index -> "ParallelTests/Suite#{index}" end),
           granularity: "suite",
           shard_total: 1
         })
 
-      assert planned_suite_durations(single.plan) == %{"ParallelTests/Suite1" => 20_000}
-
-      # Two of the four overlap with each other and nothing else, so together they cost one suite.
-      pair =
-        Shards.create_shard_plan(project, %{
-          reference: "partial-two",
-          test_suites: ["ParallelTests/Suite1", "ParallelTests/Suite2"],
-          granularity: "suite",
-          shard_total: 1
-        })
-
-      assert planned_suite_durations(pair.plan) == %{
-               "ParallelTests/Suite1" => 10_000,
-               "ParallelTests/Suite2" => 10_000
-             }
+      assert Map.values(planned_suite_durations(result.plan)) == List.duplicate(2_500, 4)
     end
 
     test "measures concurrency from deduplicated rows" do
@@ -1149,9 +1135,9 @@ defmodule Tuist.ShardsTest do
       result = Shards.create_shard_plan(project, params)
       durations = planned_suite_durations(result.plan)
 
-      # The raw ratio is 8000x. Twenty planned suites leave the per-plan cap at 20, so the clamp is
-      # what holds the divisor at 16 rather than pricing the module at nothing.
-      assert Map.values(durations) == List.duplicate(2_500, 20)
+      # The raw ratio is 8000x. The clamp holds the divisor at 256 rather than pricing the module at
+      # nothing.
+      assert Map.values(durations) == List.duplicate(156, 20)
     end
 
     test "leaves module granularity timing untouched" do
