@@ -95,6 +95,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       image_tag: ${{ steps.version.outputs.image_tag }}
+      published: ${{ steps.published.outputs.published }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -108,6 +109,21 @@ jobs:
           set -euo pipefail
           image_tag=$(bash .github/scripts/sandboxd-image-version.sh)
           echo "image_tag=$image_tag" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Tells the build job whether it needs the tag's lock at all.
+      - name: Check published daemon
+        id: published
+        env:
+          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          published=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG")
+          echo "published=$published" >> "$GITHUB_OUTPUT"
 
   build:
     if: github.event_name != 'pull_request'
@@ -119,11 +135,15 @@ jobs:
     # overwrite it; the second run finds it published and reuses it. Keyed
     # on the tag so a run whose tag is already published does not wait
     # behind another tag's 17-31 minute build (2026-12-15: 15-38 minutes).
+    # A run whose images are all published already takes a lock of its own:
+    # runs needing a just-rebuilt tag waited 5-12 minutes in its line only to
+    # reuse it (2026-12-15). Published tags never change, so skipping the
+    # line cannot overwrite one; the build steps still check each image.
     # Every waiting run keeps its place: with GitHub's default single pending
     # slot a third run cancelled the second's publish, and that run then
     # skipped canary (2026-12-11, run 48842754018).
     concurrency:
-      group: sandboxd-publish-${{ needs.version.outputs.image_tag }}
+      group: sandboxd-publish-${{ needs.version.outputs.published == 'true' && format('reuse-{0}-{1}', github.run_id, github.run_attempt) || needs.version.outputs.image_tag }}
       cancel-in-progress: false
       queue: max
     outputs:

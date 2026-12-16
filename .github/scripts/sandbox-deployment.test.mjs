@@ -321,7 +321,7 @@ function assertPublisher(name) {
   // The tag resolves first so the publish lock can be keyed on it.
   assert.equal(publisher.jobs.build.needs, 'version', name);
   assert.equal(publisher.jobs.version.if, "github.event_name != 'pull_request'", name);
-  assert.match(publisher.jobs.build.concurrency.group, /-\$\{\{ needs\.version\.outputs\.image_tag \}\}$/, name);
+  assert.match(publisher.jobs.build.concurrency.group, /-\$\{\{ needs\.version\.outputs\.published == 'true' && format\('reuse-\{0\}-\{1\}', github\.run_id, github\.run_attempt\) \|\| needs\.version\.outputs\.image_tag \}\}$/, name);
   assert.equal(publisher.jobs.build.outputs.image_tag, '${{ needs.version.outputs.image_tag }}', name);
   assert.equal(publisher.on.workflow_call.outputs.image_tag.value, '${{ jobs.build.outputs.image_tag }}');
   const build = publisher.jobs.build.steps.find((s) => s.uses?.startsWith('docker/build-push-action@') && s.with.push === true);
