@@ -101,7 +101,7 @@ func TestKataKVMWaitsForTheVerifiedRuntime(t *testing.T) {
 
 func TestKataKVMCurrentProofNeedsNoRepair(t *testing.T) {
 	h := kvmReadyHarness(t)
-	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode(), nil), true); err != nil {
+	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode(), nil, ""), true); err != nil {
 		t.Fatal(err)
 	}
 	requeue, err := h.reconcileKVM(t)
@@ -115,7 +115,7 @@ func TestKataKVMCurrentProofNeedsNoRepair(t *testing.T) {
 
 func TestKataKVMUnavailableHostIsNotRetried(t *testing.T) {
 	h := kvmReadyHarness(t)
-	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode(), nil)+":unavailable", false); err != nil {
+	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode(), nil, "")+":unavailable", false); err != nil {
 		t.Fatal(err)
 	}
 	requeue, err := h.reconcileKVM(t)
@@ -189,7 +189,7 @@ func TestKataKVMExtraAnnotations(t *testing.T) {
 		t.Fatalf("drop-in lacks the extra annotations:\n%s", extra)
 	}
 	node := &corev1.Node{Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{BootID: "b"}}}
-	if kataKVMRevision(node, nil) == kataKVMRevision(node, []string{"default_memory"}) {
+	if kataKVMRevision(node, nil, "") == kataKVMRevision(node, []string{"default_memory"}, "") {
 		t.Fatal("changing the extra annotations does not re-run the repair")
 	}
 }

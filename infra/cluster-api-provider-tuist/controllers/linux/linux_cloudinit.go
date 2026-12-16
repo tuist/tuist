@@ -77,6 +77,9 @@ type linuxCloudInitOptions struct {
 	// set, beyond the nested-virtualization drop-in's base list
 	// (kataKVMDropInContent). Empty everywhere but staging.
 	KataExtraEnableAnnotations []string
+	// KataAVIC is the manager's --kata-avic: KataAVICOn, KataAVICOff or
+	// empty (kata_avic.go).
+	KataAVIC string
 
 	// BootstrapUser is the OS login user the install lands on. Empty (the
 	// Instance default) means the bootstrap runs directly as root with no

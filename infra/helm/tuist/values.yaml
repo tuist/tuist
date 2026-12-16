@@ -2805,6 +2805,11 @@ macosFleet:
   # (it waits out the box's exclusive-CPU runners, whose cores a kubelet
   # restart leaks) and the devmapper rootfs conversion share these slots.
   linuxRolloutMaxDraining: 1
+  # AVIC on the Kata runner hosts' kvm_amd (AMD only). on or off reloads it on
+  # every host that differs, one drained host per rollout slot above; empty
+  # reloads nothing and gives held slots back, which pauses a rollout. off
+  # rolls it back. See controllers/linux/kata_avic.go in the CAPI provider.
+  kataAVIC: ""
   # Extra Kata hypervisor annotations runner Pods may set (such as
   # default_memory), added to the nested-virtualization drop-in on every Kata
   # host. Empty: Pods may set only the kernel and its parameters.

@@ -278,7 +278,7 @@ func rolloutSlotsTaken(ctx context.Context, reader client.Reader) (int, error) {
 	}
 	taken := 0
 	for i := range nodes.Items {
-		for _, key := range []string{kataBlockRootfsConvertingAnnotation, kubeletConfigDrainingAnnotation} {
+		for _, key := range rolloutSlotAnnotations {
 			if nodes.Items[i].Annotations[key] != "" {
 				taken++
 			}

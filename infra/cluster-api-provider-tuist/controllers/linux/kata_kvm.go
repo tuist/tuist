@@ -81,8 +81,12 @@ enable_annotations = [` + strings.Join(quoted, ", ") + `]
 // kataKVMSetup installs the kernel and the drop-in. It is
 // idempotent and touches no running VM: Kata reads the configuration when it
 // creates a sandbox, and the kernel file is only ever read at VM boot.
-func kataKVMSetup(sudo string, extraAnnotations []string) string {
+func kataKVMSetup(sudo string, extraAnnotations []string, avic string) string {
 	name := kataKVMKernelName()
+	avicOption := "1"
+	if avic == KataAVICOff {
+		avicOption = "0"
+	}
 	return fmt.Sprintf(`%[1]sbash -s <<'TUIST_KATA_KVM_ROOT'
 set -euo pipefail
 kernel=%[2]s/%[3]s.container
@@ -97,15 +101,16 @@ if [ ! -f "$kernel" ]; then
 fi
 ln -sfn "$kernel" %[6]s
 # AVIC lets the CPU deliver interrupts between a guest's vCPUs without a VM
-# exit. kvm_amd reads it when it loads, so it applies from the next boot.
+# exit. kvm_amd reads it when it loads: from the next boot, or from the
+# rolling reload of a drained host (kata_avic.go).
 if [ -d /sys/module/kvm_amd ]; then
-  echo 'options kvm_amd avic=1' > /etc/modprobe.d/tuist-kvm-amd.conf
+  echo 'options kvm_amd avic=%[9]s' > /etc/modprobe.d/tuist-kvm-amd.conf
 fi
 install -d "$(dirname %[7]s)"
 cat > %[7]s <<'TUIST_KATA_KVM_DROPIN'
 %[8]sTUIST_KATA_KVM_DROPIN
 TUIST_KATA_KVM_ROOT
-`, sudo, kataKVMKernelDir, name, kataKVMKernelURL(name), kataKVMKernelURL(name+".sha256"), kataKVMKernelLink, kataKVMDropIn, kataKVMDropInContent(extraAnnotations))
+`, sudo, kataKVMKernelDir, name, kataKVMKernelURL(name), kataKVMKernelURL(name+".sha256"), kataKVMKernelLink, kataKVMDropIn, kataKVMDropInContent(extraAnnotations), avicOption)
 }
 
 // renderKataKVMRepairScript installs, then proves, nested virtualization on
@@ -113,7 +118,7 @@ TUIST_KATA_KVM_ROOT
 // KVM refuses nesting; any other exit 0 is the proof the label stands on.
 func renderKataKVMRepairScript(opts linuxCloudInitOptions) string {
 	sudo, _ := escalation(opts.BootstrapUser)
-	return "#!/usr/bin/env bash\nset -euo pipefail\n" + kataKVMSetup(sudo, opts.KataExtraEnableAnnotations) + fmt.Sprintf(`nested=$(cat /sys/module/kvm_amd/parameters/nested 2>/dev/null || cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || echo absent)
+	return "#!/usr/bin/env bash\nset -euo pipefail\n" + kataKVMSetup(sudo, opts.KataExtraEnableAnnotations, opts.KataAVIC) + fmt.Sprintf(`nested=$(cat /sys/module/kvm_amd/parameters/nested 2>/dev/null || cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || echo absent)
 case "$nested" in
   1|Y) ;;
   *) echo "%[1]s (host KVM nested=$nested)"; exit 0 ;;
@@ -126,9 +131,10 @@ grep -q '"kernel"' %[3]s
 
 // Per boot: nesting is a module parameter the host can come back from a
 // reboot without.
-// The extra annotations are in it, so changing them re-runs the repair.
-func kataKVMRevision(node *corev1.Node, extraAnnotations []string) string {
-	return fmt.Sprintf("%x:%s", sha256.Sum256([]byte(kataKVMSetup("", extraAnnotations)+kataKVMUnavailableMarker)), node.Status.NodeInfo.BootID)
+// The extra annotations and the AVIC mode are in it, so changing them re-runs
+// the repair.
+func kataKVMRevision(node *corev1.Node, extraAnnotations []string, avic string) string {
+	return fmt.Sprintf("%x:%s", sha256.Sum256([]byte(kataKVMSetup("", extraAnnotations, avic)+kataKVMUnavailableMarker)), node.Status.NodeInfo.BootID)
 }
 
 func setKataKVMNodeState(ctx context.Context, c client.Client, node *corev1.Node, revision string, available bool) error {
@@ -183,7 +189,7 @@ func reconcileLinuxKataKVM(
 		return false, nil
 	}
 
-	revision := kataKVMRevision(node, opts.KataExtraEnableAnnotations)
+	revision := kataKVMRevision(node, opts.KataExtraEnableAnnotations, opts.KataAVIC)
 	switch node.Annotations[kataKVMAnnotation] {
 	case revision:
 		if node.Labels[kataKVMNodeLabel] == "true" {

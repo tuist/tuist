@@ -952,6 +952,12 @@ spec:
             - --linux-node-certificates
             {{- end }}
             - --linux-rollout-max-draining={{ .Values.macosFleet.linuxRolloutMaxDraining | default 1 }}
+            {{- with .Values.macosFleet.kataAVIC }}
+            {{- if not (has . (list "on" "off")) }}
+            {{- fail "macosFleet.kataAVIC must be on, off or empty" }}
+            {{- end }}
+            - --kata-avic={{ . }}
+            {{- end }}
             {{- with .Values.macosFleet.kataExtraEnableAnnotations }}
             - --kata-extra-enable-annotations={{ join "," . }}
             {{- end }}

@@ -144,6 +144,7 @@ func main() {
 		ovhPoolPrepInterval          time.Duration
 		linuxRolloutMaxDraining      int
 		kataExtraEnableAnnotations   string
+		kataAVIC                     string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -608,6 +609,11 @@ func main() {
 	flag.StringVar(&kataExtraEnableAnnotations, "kata-extra-enable-annotations", "",
 		"Comma-separated Kata hypervisor annotations (such as default_memory) Kata "+
 			"runner Pods may set, added to the nested-virtualization drop-in's list. Empty by default.")
+
+	flag.StringVar(&kataAVIC, "kata-avic", "",
+		"AVIC on the Kata runner hosts' kvm_amd: on or off reloads it on each host that differs, "+
+			"drained in the rollout slots --linux-rollout-max-draining bounds; empty reloads nothing "+
+			"and gives slots back, which pauses a rollout.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -1237,6 +1243,7 @@ func main() {
 			// conversion (rolloutSlotsTaken).
 			KataBlockRootfsMaxConverting: linuxRolloutMaxDraining,
 			KataExtraEnableAnnotations:   parseCommaList(kataExtraEnableAnnotations),
+			KataAVIC:                     kataAVIC,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup OVHDedicatedMachineReconciler")
 			os.Exit(1)
