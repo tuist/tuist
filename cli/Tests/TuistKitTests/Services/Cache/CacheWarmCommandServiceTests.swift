@@ -782,6 +782,32 @@
                 .called(2)
         }
 
+        @Test(.inTemporaryDirectory, arguments: ["Debug", "Release"])
+        func run_omitsToolchainRunpathsOnlyForReleaseDeviceSlices(configuration: String) async throws {
+            stubFrameworkBuilds()
+            stubXCFrameworkCreation()
+
+            try await run(
+                noUpload: true,
+                configuration: configuration,
+                schemes: [.test(name: "Binaries-Cache-iOS")],
+                targetProduct: .framework,
+                projectSettings: .test(defaultSettings: .recommended)
+            )
+
+            verify(xcodeBuildController)
+                .build(
+                    .any, scheme: .any, destination: .any, rosetta: .any, derivedDataPath: .any, clean: .any,
+                    arguments: .matching { arguments in
+                        let isDevice = arguments.contains(.destination("generic/platform=iOS"))
+                        let omitsRunpaths = arguments.contains(.xcarg("TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_build", ""))
+                        return omitsRunpaths == (isDevice && configuration == "Release")
+                    },
+                    passthroughXcodeBuildArguments: .any
+                )
+                .called(2)
+        }
+
         @Test(.inTemporaryDirectory) func run_bundlesDSYMsIntoXCFrameworks_whenWarmingAReleaseConfiguration() async throws {
             stubFrameworkBuilds()
             stubXCFrameworkCreation()
