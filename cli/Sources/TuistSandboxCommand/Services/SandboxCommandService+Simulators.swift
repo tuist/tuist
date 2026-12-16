@@ -29,7 +29,7 @@ extension SandboxCommandService {
         previewID: String? = nil
     ) async throws {
         let (accountHandle, serverURL, previewID) = try await resolve(options, preview: previewID)
-        let booting = platform == "android" ? "an Android emulator" : "a \(device ?? "simulator")"
+        let booting = platform == "android" ? "an Android emulator" : device ?? "a simulator"
         let simulator = try await step("Booting \(booting)...", done: "Simulator booted", options: options) {
             try await simulatorsService.createSimulator(
                 accountHandle: accountHandle,
