@@ -6,15 +6,22 @@ defmodule Tuist.Runners.LineImages do
   A rollout opens a line's candidate pool by copying the line's own
   default-shape pool (`open_candidate/2`): same labels, fleet, shape and
   scaling, on the release's image, named `<pool>-candidate` with the
-  `-candidate` dispatch label, at most one warm runner and no learned floor,
-  as the chart rendered candidates. It is labelled
+  `-candidate` dispatch label, no warm runner and no learned floor. It is
+  labelled
   `tuist.dev/managed-by: server` and carries no Helm ownership, so no deploy
   adopts or deletes it; `close_candidate/1` deletes it once no job is in
   flight on it.
 
+  A candidate keeps no warm runner and starts with none: it scales only for
+  its own queued jobs, and the line's own runners take the customer jobs
+  routed to it (`Catalog.claimable_fleet_names/1`), so a cold candidate makes
+  no customer wait. A macOS candidate's warm runner held a rack slot through
+  the day: on 2026-12-16 the three open candidates held about 3 of the 76
+  slots at peak, for 57 customer jobs in the week, while the busy bundle
+  pools booted cold.
+
   A Linux line is one shape's pool of the default Ubuntu release,
-  `linux.<shape>` (`linux.4vcpu-16gb`). Its candidate keeps no warm runner
-  and starts with none: it scales only for its own queued jobs, within the
+  `linux.<shape>` (`linux.4vcpu-16gb`). Its candidate scales within the
   limits `Tuist.Runners.scaling_signals_for_fleet/1` puts on it.
 
   The `tuist-runner-line-images` ConfigMap holds each line's image under
@@ -72,17 +79,12 @@ defmodule Tuist.Runners.LineImages do
         "tuist.dev/runner-image-candidate" => "true"
       })
 
-    # Linux hosts have no spare seat at peak, so a Linux candidate keeps none
-    # warm and boots none on creation.
-    linux? = spec["os"] == "linux"
-    warm = if linux?, do: 0, else: 1
-
     autoscaling =
       case spec["autoscaling"] do
         %{} = autoscaling ->
           autoscaling
           |> Map.drop(["maxLearnedWarmPoolFloor", "minLearnedWarmPoolFloor"])
-          |> Map.put("minWarmPoolFloor", min(autoscaling["minWarmPoolFloor"] || 1, warm))
+          |> Map.put("minWarmPoolFloor", 0)
           |> Map.put("holdRecentPeak", false)
 
         _ ->
@@ -93,7 +95,7 @@ defmodule Tuist.Runners.LineImages do
       spec
       |> Map.merge(%{"image" => image, "dispatchLabel" => (spec["dispatchLabel"] || "") <> @candidate_suffix})
       |> then(&if(autoscaling, do: Map.put(&1, "autoscaling", autoscaling), else: &1))
-      |> then(&if(linux?, do: Map.put(&1, "replicas", 0), else: &1))
+      |> Map.put("replicas", 0)
 
     %{
       "apiVersion" => "tuist.dev/v1alpha1",

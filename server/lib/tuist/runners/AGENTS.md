@@ -78,7 +78,7 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   Claims record the claiming pool, so attribute a job's outcome
   to an image by its claim, not its `fleet_name`
   (`ImageCandidates.outcomes/2`, the deploy's promotion gate). The candidate
-  learns no warm floor and holds at most one warm runner: its jobs count
+  learns no warm floor and keeps no warm runner: its jobs count
   toward the line's learned floor (`LearnedWarmFloors`), so warm seats stay
   on the image every account of the line can use. Removing the entry
   retires the pool and strands the jobs still queued on it, so turn the flag

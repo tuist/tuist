@@ -36,7 +36,7 @@ defmodule Tuist.Runners.LineImagesTest do
     )
   end
 
-  test "a candidate copies its line's pool on the new image, with at most one warm runner and no Helm ownership" do
+  test "a candidate copies its line's pool on the new image, with no warm runner and no Helm ownership" do
     line_pool =
       pool(
         "pool-bundle-27",
@@ -63,7 +63,8 @@ defmodule Tuist.Runners.LineImagesTest do
     assert labels["tuist.dev/runner-image-candidate"] == "true"
     refute Map.has_key?(labels, "app.kubernetes.io/managed-by")
     refute Map.has_key?(labels, "tuist.dev/macos-sandbox-template")
-    assert scaling == %{"minWarmPoolFloor" => 1, "holdRecentPeak" => false}
+    assert scaling == %{"minWarmPoolFloor" => 0, "holdRecentPeak" => false}
+    assert manifest["spec"]["replicas"] == 0
   end
 
   test "promoting records the image, then moves every shape of the line and no other pool" do
