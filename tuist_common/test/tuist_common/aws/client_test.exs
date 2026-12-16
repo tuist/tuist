@@ -1,5 +1,5 @@
 defmodule TuistCommon.AWS.ClientTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
   use Mimic
 
   alias TuistCommon.AWS.Client

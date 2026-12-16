@@ -317,7 +317,7 @@ defmodule TuistCommon.GitHubTest do
         handler_id,
         GitHub.rate_limit_event_name(),
         fn _event, measurements, metadata, _config ->
-          send(test_pid, {:rate_limit, measurements, metadata})
+          if self() == test_pid, do: send(test_pid, {:rate_limit, measurements, metadata})
         end,
         nil
       )
