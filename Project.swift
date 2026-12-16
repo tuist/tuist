@@ -62,14 +62,15 @@ func acceptanceTestsEnvironmentVariables() -> [String: EnvironmentVariable] {
     ]
 }
 
-// Their Swift Testing suites carry `.coverageAttribution`, so each test records its own coverage
-// evidence for test selection, which needs tests that don't overlap in one process.
+// Parallel: their Swift Testing suites carry `.coverageAttribution`, which runs them one at a time
+// only while a run records per-test coverage evidence, so XCTest and runs that don't record stay
+// parallel.
 func tuistTestUnitTargets() -> [TestableTarget] {
     var unitTestTargets: [TestableTarget] = Module.allCases.flatMap(\.unitTestTargets).map {
-        .testableTarget(target: .target($0.name), parallelization: .disabled)
+        .testableTarget(target: .target($0.name), parallelization: .enabled)
     }
     if Module.includeEE() {
-        unitTestTargets.append(.testableTarget(target: .target("TuistCacheEETests"), parallelization: .disabled))
+        unitTestTargets.append(.testableTarget(target: .target("TuistCacheEETests"), parallelization: .enabled))
     }
     return unitTestTargets
 }
