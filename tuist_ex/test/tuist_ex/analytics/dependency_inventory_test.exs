@@ -26,10 +26,19 @@ defmodule TuistEx.Analytics.DependencyInventoryTest do
              version: 1,
              scope: "mix:dev:host",
              dependencies: [
-               %{namespace: "hex", name: "ecto", version: "1.2"},
+               %{namespace: "hex.other", name: "ecto", version: "1.2"},
                %{namespace: "git", name: "custom", version: "", revision: "abc123"}
              ]
            }
+  end
+
+  test "distinguishes alternate Hex repositories without sending their names" do
+    deps =
+      for repo <- ["hexpm", "hexpm:private"],
+          do: %{hex(:ecto) | opts: [lock: {:hex, :ecto, "1.2", nil, [], [], repo}]}
+
+    assert [%{namespace: "hex.public"}, %{namespace: "hex.other"}] =
+             DependencyInventory.snapshot(deps, "mix:dev:host").dependencies
   end
 
   test "bounds both the distinct count and the entire encoded request" do

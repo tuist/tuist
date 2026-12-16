@@ -581,7 +581,9 @@ extension CargoReporting {
                         let commit = source[source.index(after: hash)...]
                         if [40, 64].contains(commit.count), commit.allSatisfy(\.isHexDigit) { revision = String(commit) }
                     }
-                    inventory.add(name: package.name, version: package.version, revision: revision)
+                    let cratesIO = source == "registry+https://github.com/rust-lang/crates.io-index" ||
+                        source == "sparse+https://index.crates.io/"
+                    inventory.add(name: package.name, version: package.version, revision: revision, publicRegistry: cratesIO)
                 }
                 return inventory
             }

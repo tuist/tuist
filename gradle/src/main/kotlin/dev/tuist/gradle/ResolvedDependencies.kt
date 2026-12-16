@@ -13,6 +13,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.internal.artifacts.configurations.ResolveConfigurationDependenciesBuildOperationType
 import org.gradle.api.logging.Logging
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 /** A partial snapshot of graphs Gradle actually resolved, never the declarations or artifact files. */
@@ -25,6 +26,12 @@ internal class ResolvedDependencies {
         if (details !is ResolveConfigurationDependenciesBuildOperationType.Details || details.isScriptConfiguration ||
             result !is ResolveConfigurationDependenciesBuildOperationType.Result || rows.size >= MAX_ROWS) return
 
+        val publicIds = repositoryMetadata {
+            details.repositories.orEmpty().groupBy { it.id }.filterValues { matches ->
+                val repo = matches.singleOrNull() ?: return@filterValues false
+                repo.type == "MAVEN" && isPublicMavenRepository(repo.properties)
+            }.keys
+        }.orEmpty()
         val queue = ArrayDeque<ResolvedComponentResult>()
         val visited = mutableSetOf<ComponentIdentifier>()
         queue.add(result.rootComponent)
@@ -34,18 +41,39 @@ internal class ResolvedDependencies {
                 val component = edge.selected
                 val id = component.id
                 if (!visited.add(id)) continue
-                if (id is ModuleComponentIdentifier) add(id.group, id.module, id.version)
+                if (id is ModuleComponentIdentifier) {
+                    val isPublic = publicIds.isNotEmpty() && repositoryMetadata { result.getRepositoryId(component) } in publicIds
+                    add(id.group, id.module, id.version, isPublic)
+                }
                 if (rows.size >= MAX_ROWS || visited.size >= MAX_ROWS) return
                 queue.add(component)
             }
         }
     }
 
-    internal fun add(group: String, module: String, version: String) {
+    // Keep the module in the snapshot when Gradle cannot provide internal repository details.
+    private inline fun <T> repositoryMetadata(read: () -> T): T? = try {
+        read()
+    } catch (_: LinkageError) {
+        null
+    } catch (_: Exception) {
+        null
+    }
+
+    internal fun isPublicMavenRepository(properties: Map<String, *>): Boolean {
+        // A separate artifact repository can supply different bytes for the same coordinates.
+        val artifacts = properties["ARTIFACT_URLS"] as? Collection<*> ?: return false
+        val url = properties["URL"] as? URI ?: return false
+        return artifacts.isEmpty() && properties["AUTHENTICATED"] == false &&
+            url.toString().removeSuffix("/") in PUBLIC_MAVEN_URLS
+    }
+
+    internal fun add(group: String, module: String, version: String, isPublic: Boolean = false) {
         if (rows.size >= MAX_ROWS || !valid(group) || !valid(module) || !valid(version)) return
         val name = "$group:$module"
         if (name.toByteArray().size > 512) return
-        val row = gson.toJson(mapOf("namespace" to "maven", "name" to name, "version" to version))
+        val namespace = if (isPublic) "maven.public" else "maven"
+        val row = gson.toJson(mapOf("namespace" to namespace, "name" to name, "version" to version))
         val size = row.toByteArray().size + if (rows.isEmpty()) 0 else 1
         if (bytes + size <= 1024 * 1024 && rows.add(row)) bytes += size
     }
@@ -101,6 +129,12 @@ internal class ResolvedDependencies {
     }
 
     private companion object {
+        val PUBLIC_MAVEN_URLS = setOf(
+            "https://repo.maven.apache.org/maven2",
+            "https://repo1.maven.org/maven2",
+            "https://maven.google.com",
+            "https://dl.google.com/dl/android/maven2"
+        )
         const val MAX_ROWS = 5000
         const val PREFIX = """{"version":1,"scope":"resolved-configurations","dependencies":["""
         const val SUFFIX = "]}"

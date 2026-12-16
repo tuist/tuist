@@ -34,7 +34,7 @@ defmodule TuistEx.Analytics.HTTPTest do
     assert_received {:inventory, :put, put, body, ^headers}
     assert put == base <> "/mix/build-id"
     assert %{version: 1, scope: "mix:test:host", dependencies: rows} = body
-    assert Enum.any?(rows, &match?(%{namespace: "hex", name: "mimic"}, &1))
+    assert Enum.any?(rows, &match?(%{namespace: "hex.public", name: "mimic"}, &1))
     refute Enum.any?(rows, &(&1.name == "ex_doc"))
     refute_received {:inventory, _, _, _, _}
   end

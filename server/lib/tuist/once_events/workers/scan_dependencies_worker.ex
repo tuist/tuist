@@ -8,6 +8,7 @@ defmodule Tuist.OnceEvents.Workers.ScanDependenciesWorker do
 
   import Ecto.Query
 
+  alias Tuist.AdvisoryIndex
   alias Tuist.MCP.Events.Publisher
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.DependencyScan
@@ -86,19 +87,16 @@ defmodule Tuist.OnceEvents.Workers.ScanDependenciesWorker do
     query = from s in DependencyScan, where: s.id == ^scan.id and s.next_scan_at == ^scan.next_scan_at
     added = Map.keys(advisories) -- Enum.map(scan.advisories, & &1["id"])
 
-    if added == [] do
-      if match?({1, _}, Repo.update_all(query, set: changes)), do: {project_id, run_id}
-    else
-      {:ok, updated_run} =
-        Repo.transaction(fn ->
-          if match?({1, _}, Repo.update_all(query, set: changes)) do
-            publish_advisories(project_id, run_id, scan.coordinate, added)
-            {project_id, run_id}
-          end
-        end)
+    {:ok, updated_run} =
+      Repo.transaction(fn ->
+        if match?({1, _}, Repo.update_all(query, set: changes)) do
+          if status == :ok, do: AdvisoryIndex.store(scan.coordinate, changes[:advisories], now)
+          if added != [], do: publish_advisories(project_id, run_id, scan.coordinate, added)
+          {project_id, run_id}
+        end
+      end)
 
-      updated_run
-    end
+    updated_run
   end
 
   defp publish_advisories(project_id, run_id, coordinate, added) do

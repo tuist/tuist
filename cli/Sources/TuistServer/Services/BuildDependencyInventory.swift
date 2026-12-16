@@ -44,10 +44,14 @@ public struct BuildDependencyInventory: Sendable {
         }
     }
 
-    public mutating func add(name: String, version: String, revision: String? = nil) {
+    public mutating func add(name: String, version: String, revision: String? = nil, publicRegistry: Bool = false) {
+        add(name: name, version: version, revision: revision, namespace: source.rawValue + (publicRegistry ? ".public" : ".other"))
+    }
+
+    mutating func add(name: String, version: String, revision: String?, namespace: String) {
         guard seen.count < 5000, Self.identifier(name), version.isEmpty || Self.identifier(version),
               revision.map(Self.identifier) ?? true, !version.isEmpty || revision != nil else { return }
-        var row = ["namespace": source.rawValue, "name": name, "version": version]
+        var row = ["namespace": namespace, "name": name, "version": version]
         row["revision"] = revision
         guard !seen.contains(row), let data = try? JSONEncoder().encode(row),
               prefix.count + data.count + (seen.isEmpty ? 2 : 3) <= 1024 * 1024 else { return }

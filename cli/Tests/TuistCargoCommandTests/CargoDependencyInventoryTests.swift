@@ -26,13 +26,18 @@ struct CargoDependencyInventoryTests {
         name = "bar"
         version = "1.0.0"
         source = "registry+https://private"
+        [[package]]
+        name = "bar"
+        version = "1.0.0"
+        source = "registry+https://github.com/rust-lang/crates.io-index"
         """.utf8).write(to: root.appendingPathComponent("Cargo.lock"))
         let inventory = try #require(CargoReporting.dependencies(from: root.appendingPathComponent("member")))
         let data = try #require(inventory.body)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(json["dependencies"] as? [[String: String]] == [
-            ["namespace": "cargo", "name": "foo", "version": "1.2.0", "revision": revision],
-            ["namespace": "cargo", "name": "bar", "version": "1.0.0"],
+            ["namespace": "cargo.other", "name": "foo", "version": "1.2.0", "revision": revision],
+            ["namespace": "cargo.other", "name": "bar", "version": "1.0.0"],
+            ["namespace": "cargo.public", "name": "bar", "version": "1.0.0"],
         ])
     }
 }

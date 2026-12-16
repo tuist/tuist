@@ -50,9 +50,11 @@ defmodule TuistEx.Analytics.DependencyInventory do
       {Hex.SCM, lock} when tuple_size(lock) >= 3 and elem(lock, 0) == :hex ->
         name = to_string(elem(lock, 1))
         version = elem(lock, 2)
+        repo = if tuple_size(lock) >= 7, do: elem(lock, 6), else: opts[:repo]
+        namespace = if repo == "hexpm", do: "hex.public", else: "hex.other"
 
         if identifier?(name) and identifier?(version),
-          do: %{namespace: "hex", name: name, version: version}
+          do: %{namespace: namespace, name: name, version: version}
 
       {Mix.SCM.Git, {:git, _url, revision, _options}} ->
         name = Atom.to_string(app)

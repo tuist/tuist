@@ -4,6 +4,7 @@ defmodule Tuist.OnceEvents.ScanDependenciesWorkerTest do
 
   import Ecto.Query
 
+  alias Tuist.AdvisoryIndex
   alias Tuist.MCP.Events.Subscription
   alias Tuist.MCP.Events.Workers.FanoutWorker
   alias Tuist.OnceEvents
@@ -101,6 +102,11 @@ defmodule Tuist.OnceEvents.ScanDependenciesWorkerTest do
     assert %{status: "succeeded", advisories: []} = Repo.reload!(no_matches)
     assert %{status: "failed", advisories: []} = Repo.reload!(invalid)
 
+    complete = AdvisoryIndex.key("npm", "safe-widget", "1.0.0")
+    partial = AdvisoryIndex.key("npm", "public-widget", "1.0.0")
+    failed = AdvisoryIndex.key("npm", "invalid-response", "1.0.0")
+    assert AdvisoryIndex.fetch([complete, partial, failed]) == %{complete => []}
+
     make_due(positive)
     stub(Req, :post, fn _, _ -> {:error, %Req.TransportError{reason: :timeout}} end)
     assert :ok = ScanDependenciesWorker.perform(%Oban.Job{})
@@ -110,6 +116,21 @@ defmodule Tuist.OnceEvents.ScanDependenciesWorkerTest do
     stub(Req, :post, fn _, opts -> reply(opts, %{}) end)
     assert :ok = ScanDependenciesWorker.perform(%Oban.Job{})
     assert %{status: "succeeded", advisories: []} = Repo.reload!(positive)
+  end
+
+  test "a superseded run result never reaches the shared index" do
+    project = ProjectsFixtures.project_fixture()
+    {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: UUIDv7.generate()})
+    scan = pending_scan(run, "superseded")
+
+    stub(Req, :post, fn _, opts ->
+      Repo.delete!(scan)
+      reply(opts, %{})
+    end)
+
+    assert :ok = ScanDependenciesWorker.perform(%Oban.Job{})
+    assert AdvisoryIndex.fetch([AdvisoryIndex.key("npm", "superseded", "1.0.0")]) == %{}
+    refute Repo.reload(scan)
   end
 
   defp pending_scan(run, name) do

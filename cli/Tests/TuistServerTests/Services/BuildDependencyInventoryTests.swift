@@ -25,13 +25,19 @@ struct BuildDependencyInventoryTests {
         try FileManager.default.createDirectory(at: pins.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"pins":[{"identity":"foo","location":"https://private","state":{"version":"1.2"}}]}"#.utf8).write(to: pins)
         try Data("""
-        {"object":{"pins":[{"package":"foo","state":{"version":"1.2"}},
+        {"object":{"pins":[{"package":"foo","repositoryURL":"https://private","state":{"version":"1.2"}},
+        {"package":"example","repositoryURL":"git@github.com:Org/Example.git","state":{"version":"1.0.0"}},
+        {"package":"example","repositoryURL":"https://github.com/org/example","state":{"version":"1.0.0"}},
         {"package":"bar","state":{"branch":"private/name","revision":"abc"}},
         {"package":"/private/path","state":{"version":"2"}}]}}
         """.utf8).write(to: root.appendingPathComponent("Package.resolved"))
         let inventory = BuildDependencyInventory.swiftPM(workspace: workspace)
         #expect(try rows(inventory) == [
-            ["namespace": "swiftpm", "name": "foo", "version": "1.2"],
+            ["namespace": "swiftpm.other", "name": "foo", "version": "1.2"],
+            [
+                "namespace": "swiftpm.github:c7092b128ef18910da5a1eace9015bdc75953afed4e402e6603c624a59b85c6d",
+                "name": "example", "version": "1.0.0",
+            ],
             ["namespace": "swiftpm", "name": "bar", "version": "", "revision": "abc"],
         ])
     }
@@ -41,9 +47,13 @@ struct BuildDependencyInventoryTests {
         let lock = URL(fileURLWithPath: directory.pathString).appendingPathComponent("MODULE.bazel.lock")
         try Data("""
         {"registryFileHashes":{"https://private/modules/foo/1/MODULE.bazel":"hash",
+        "https://bcr.bazel.build/modules/foo/2/source.json":"hash",
         "https://private/modules/foo/2/source.json":"hash","https://private/modules/bar/1/source.json":"not found"}}
         """.utf8).write(to: lock)
-        #expect(try rows(.bzlmod(lockfile: lock)) == [["namespace": "bzlmod", "name": "foo", "version": "2"]])
+        #expect(try rows(.bzlmod(lockfile: lock)) == [
+            ["namespace": "bzlmod.public", "name": "foo", "version": "2"],
+            ["namespace": "bzlmod.other", "name": "foo", "version": "2"],
+        ])
     }
 
     @Test(arguments: [true, false]) func waitsForMatchingBazelReportBeforeDiscovery(accepted: Bool) async throws {

@@ -23,6 +23,7 @@ defmodule TuistWeb.BazelInvocationLive do
   alias Tuist.Utilities.DateFormatter
   alias Tuist.Utilities.ThroughputFormatter
   alias TuistWeb.BuildTimelineLoader
+  alias TuistWeb.Components.BuildDependencies
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Utilities.Query
@@ -51,6 +52,7 @@ defmodule TuistWeb.BazelInvocationLive do
          socket
          |> assign(:selected_project, project)
          |> assign(:invocation, invocation)
+         |> BuildDependencies.assign_snapshot("bazel", invocation)
          |> assign(
            :failure_category,
            Tuist.BuildMetrics.failure_category(invocation.project_id, "bazel", invocation.invocation_id)
@@ -822,6 +824,11 @@ defmodule TuistWeb.BazelInvocationLive do
         <TuistWeb.Components.BuildMetadata.environment_metadata
           values={@invocation.custom_values || %{}}
           fields={[{dgettext("dashboard_projects", "Bazel version"), @invocation.bazel_version}]}
+        />
+        <BuildDependencies.overview
+          :if={@dependency_snapshot}
+          snapshot={@dependency_snapshot}
+          query={@uri.query}
         />
       </div>
       <div :if={@selected_tab == "cache"} data-part="tab-panel">

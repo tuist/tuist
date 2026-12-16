@@ -913,6 +913,7 @@ base_queues = [
   devin: 10,
   default: 10,
   dependency_scans: 1,
+  release_index: 3,
   alert_evaluations: 1,
   alert_evaluation_batches: 1,
   automation_notifications: 5,

@@ -5,6 +5,16 @@ defmodule TuistCommon.GitHubTest do
   alias TuistCommon.GitHub
 
   describe "list_tags/3" do
+    test "commit metadata is opt-in and uses the same response" do
+      stub(Req, :request, fn _ ->
+        {:ok,
+         %Req.Response{status: 200, body: [%{"name" => "v1", "commit" => %{"sha" => "abc"}}]}}
+      end)
+
+      assert {:ok, ["v1"]} = GitHub.list_tags("owner/repo", nil)
+      assert {:ok, [{"v1", "abc"}]} = GitHub.list_tags("owner/repo", nil, with_commit: true)
+    end
+
     test "returns tags from a repository" do
       stub(Req, :request, fn opts ->
         assert opts[:url] == "https://api.github.com/repos/tuist/tuist/tags?per_page=100"

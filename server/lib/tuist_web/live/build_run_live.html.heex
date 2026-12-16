@@ -345,6 +345,11 @@
            Tuist.Apple.devices()[@run.model_identifier] || @run.model_identifier}
         ]}
       />
+      <BuildDependencies.overview
+        :if={@dependency_snapshot}
+        snapshot={@dependency_snapshot}
+        query={@uri.query}
+      />
       <.ci_context_card
         :if={@ci_context}
         context={@ci_context}

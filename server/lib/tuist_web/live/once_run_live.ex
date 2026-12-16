@@ -16,6 +16,7 @@ defmodule TuistWeb.OnceRunLive do
   alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.Utilities.ByteFormatter
   alias Tuist.Utilities.DateFormatter
+  alias TuistWeb.Components.BuildDependencies
 
   @page_size 50
   @refresh_interval_ms 1_000
@@ -69,6 +70,7 @@ defmodule TuistWeb.OnceRunLive do
     cache_view cache_search cache_page cache_outcome cache_sort_by cache_sort_order
     filter_scope_op filter_scope_val filter_namespace_op filter_namespace_val
     filter_license_op filter_license_val filter_vulnerabilities_op filter_vulnerabilities_val
+    filter_freshness_op filter_freshness_val
   )
 
   @dependency_sort_fields ~w(name scope version license vulnerabilities scanned_at)
@@ -183,8 +185,8 @@ defmodule TuistWeb.OnceRunLive do
     schedule_refresh(socket)
   end
 
-  def handle_info({:dependency_inventory_updated, _}, %{assigns: %{live_action: :dependencies}} = socket),
-    do: schedule_refresh(socket)
+  def handle_info({:dependency_inventory_updated, _}, %{assigns: %{live_action: action}} = socket)
+      when action in [:dependencies, :overview], do: schedule_refresh(socket)
 
   def handle_info(:refresh, socket) do
     run = OnceEvents.get_run(socket.assigns.selected_project.id, socket.assigns.run.run_id)
@@ -208,7 +210,13 @@ defmodule TuistWeb.OnceRunLive do
   # Switching tabs is a patch, which runs `handle_params/3` and loads the other.
   defp load_tab(%{assigns: %{live_action: :cache}} = socket), do: load_cache(socket)
   defp load_tab(%{assigns: %{live_action: :dependencies}} = socket), do: load_dependencies(socket)
-  defp load_tab(socket), do: socket |> assign_filters(define_filters()) |> load_actions()
+
+  defp load_tab(socket) do
+    socket
+    |> assign(:dependency_summary, DependencyInventory.summary(socket.assigns.run))
+    |> assign_filters(define_filters())
+    |> load_actions()
+  end
 
   defp assign_filters(socket, filters) do
     assign(socket,
@@ -453,6 +461,14 @@ defmodule TuistWeb.OnceRunLive do
           {dgettext("dashboard_projects", "Struo version"), @run.once_version},
           {dgettext("dashboard_projects", "Host"), @run.host_class}
         ]} />
+
+        <BuildDependencies.dependency_summary
+          :if={@dependency_summary.total > 0}
+          summary={@dependency_summary}
+          path={@run_path <> "/dependencies"}
+          outdated_path={@run_path <> "/dependencies?filter_freshness_op=%3D%3D&filter_freshness_val=outdated"}
+          affected_path={@run_path <> "/dependencies?filter_vulnerabilities_op=%3D%3D&filter_vulnerabilities_val=known"}
+        />
 
         <.card
           title={dgettext("dashboard_projects", "Actions")}
@@ -1337,6 +1353,12 @@ defmodule TuistWeb.OnceRunLive do
           </:col>
           <:col
             :let={dependency}
+            label={dgettext("dashboard_projects", "Latest at build time")}
+          >
+            <BuildDependencies.latest_cell dependency={dependency} />
+          </:col>
+          <:col
+            :let={dependency}
             label={dgettext("dashboard_projects", "License")}
             patch={column_patch(assigns, "license")}
             sort_order={@sort_by == "license" && @sort_order}
@@ -1447,6 +1469,20 @@ defmodule TuistWeb.OnceRunLive do
     scope_filter ++
       [
         %Filter.Filter{
+          id: "freshness",
+          field: :freshness,
+          display_name: dgettext("dashboard_projects", "Freshness"),
+          type: :option,
+          searchable: false,
+          operator: :==,
+          options: ~w(outdated current unknown),
+          options_display_names: %{
+            "outdated" => dgettext("dashboard_projects", "Outdated"),
+            "current" => BuildDependencies.update_label("current"),
+            "unknown" => dgettext("dashboard_projects", "Unknown")
+          }
+        },
+        %Filter.Filter{
           id: "namespace",
           field: :namespace,
           display_name: dgettext("dashboard_projects", "Namespace"),
@@ -1495,36 +1531,10 @@ defmodule TuistWeb.OnceRunLive do
           <dd><code dir="ltr">{@dependency.revision}</code></dd>
         </div>
       </dl>
-      <.hint_text
+      <BuildDependencies.advisories
         :if={has_advisories?(@dependency)}
-        label={dgettext("dashboard_projects", "OSV matches do not establish exploitability.")}
+        advisories={@dependency.scan.advisories}
       />
-      <.alert
-        :for={advisory <- if(has_advisories?(@dependency), do: @dependency.scan.advisories, else: [])}
-        title={advisory["id"]}
-        description={advisory["summary"]}
-        status="default"
-        type="secondary"
-        size="large"
-        show_icon={false}
-      >
-        <:action>
-          <.link_button
-            label={dgettext("dashboard_projects", "View on OSV")}
-            href={"https://osv.dev/vulnerability/" <> URI.encode(advisory["id"], &URI.char_unreserved?/1)}
-            target="_blank"
-            rel="noopener noreferrer"
-            size="medium"
-          >
-            <:icon_right><.external_link /></:icon_right>
-          </.link_button>
-        </:action>
-        <div :if={advisory["fixed_versions"] != []}>
-          {dgettext("dashboard_projects", "Fixed versions listed by OSV: %{versions}",
-            versions: Enum.join(advisory["fixed_versions"], ", ")
-          )}
-        </div>
-      </.alert>
     </div>
     """
   end

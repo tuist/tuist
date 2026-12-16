@@ -8,6 +8,9 @@ defmodule Tuist.OnceEvents.Dependency do
     field :namespace, :string
     field :name, :string
     field :version, :string
+    field :latest_version, :string
+    field :update_kind, :string
+    field :freshness_retry_at, :utc_datetime
     field :source_id, :binary
     field :revision, :string
     field :osv, :map

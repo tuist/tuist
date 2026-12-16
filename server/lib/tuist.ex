@@ -166,6 +166,7 @@ defmodule Tuist do
       OnceEvents.Action,
       OnceEvents.DependencyInventory,
       Dependencies,
+      Dependencies.Health,
       OnceEvents.TestCaseRun,
       OnceEvents.TestSuiteRun,
       OnceEvents.Query,

@@ -30,6 +30,7 @@ defmodule TuistWeb.BuildRunLive do
   alias Tuist.Runners.JobSteps
   alias Tuist.Tests
   alias Tuist.Xcode
+  alias TuistWeb.Components.BuildDependencies
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.RunnerJobLive
@@ -82,6 +83,7 @@ defmodule TuistWeb.BuildRunLive do
     socket =
       socket
       |> assign(:run, run)
+      |> BuildDependencies.assign_snapshot("xcode", run)
       |> assign(:failure_category, Tuist.BuildMetrics.failure_category(run.project_id, "xcode", run.id))
       |> assign(:timeline, AsyncResult.loading())
       |> assign(:timeline_version, 0)
@@ -254,6 +256,7 @@ defmodule TuistWeb.BuildRunLive do
       {:noreply,
        socket
        |> assign(:run, run)
+       |> BuildDependencies.assign_snapshot("xcode", run)
        |> assign(:failure_category, Tuist.BuildMetrics.failure_category(run.project_id, "xcode", run.id))
        |> assign(:machine_metrics, run.machine_metrics)
        |> assign_build_data(run)

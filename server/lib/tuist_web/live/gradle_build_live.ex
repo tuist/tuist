@@ -15,6 +15,7 @@ defmodule TuistWeb.GradleBuildLive do
   alias Tuist.Utilities.DateFormatter
   alias Tuist.Utilities.ThroughputFormatter
   alias TuistWeb.BuildTimelineLoader
+  alias TuistWeb.Components.BuildDependencies
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.TestRunLive
@@ -77,6 +78,7 @@ defmodule TuistWeb.GradleBuildLive do
     socket
     |> assign(:cache_work_avoided, Tuist.BuildMetrics.cache_work_avoided(build))
     |> assign(:build, build)
+    |> BuildDependencies.assign_snapshot("gradle", build)
     |> assign(:failure_category, Tuist.BuildMetrics.failure_category(build.project_id, "gradle", build.id))
     |> assign(:test_run, test_run)
     |> assign(:build_started_at, build_started_at)

@@ -13,7 +13,7 @@ defmodule Tuist.OnceEvents.DependencyInventory do
   alias Tuist.OnceEvents.Run
   alias Tuist.Repo
 
-  @resolver_families ~w(cargo.v1 javascript.v1 gradle.v1 mix.v1 swiftpm.v1 go.v1 zig.v1)
+  @resolver_families ~w(cargo.v1 javascript.v1 gradle.v1 mix.v1 swiftpm.v1 go.v1 zig.v1 bazel.v1)
   @osv_ecosystems ~w(crates.io npm Maven Hex Go)
   @limit 50
   @max_event_bytes 512 * 1024
@@ -115,9 +115,11 @@ defmodule Tuist.OnceEvents.DependencyInventory do
   defp same_metadata?(first, second), do: first.osv == second.osv and first.declared_license == second.declared_license
 
   defp dependency_row(scope, dependency) do
-    %{namespace: namespace, name: name, version: version, source_id: source_id, revision: revision, osv: osv} = dependency
+    %{namespace: namespace, name: name, version: version, revision: revision, osv: osv} = dependency
+    source_id = dependency.source_id
 
-    if text?(namespace) and text?(name) and text?(version, true) and text?(revision, true) and byte_size(source_id) == 32 do
+    if byte_size(source_id) == 32 and text?(namespace) and text?(name) and text?(version, true) and
+         text?(revision, true) do
       id = stable_id([scope.id, namespace, name, version, source_id, revision])
       coordinate = coordinate(osv)
 
@@ -224,6 +226,24 @@ defmodule Tuist.OnceEvents.DependencyInventory do
     |> page(page)
   end
 
+  def summary(%Run{id: run_id}) do
+    Repo.one(
+      from d in Dependency,
+        join: s in assoc(d, :scope),
+        left_join: scan in assoc(d, :scan),
+        where: s.once_run_id == ^run_id,
+        select: %{
+          total: count(),
+          checked: filter(count(), d.update_kind in ~w(current major minor patch)),
+          major: filter(count(), d.update_kind == "major"),
+          minor: filter(count(), d.update_kind == "minor"),
+          patch: filter(count(), d.update_kind == "patch"),
+          affected: filter(count(), fragment("cardinality(?) > 0", scan.advisories)),
+          scanned: filter(count(), scan.status == "succeeded")
+        }
+    )
+  end
+
   def table(%Run{id: run_id}, opts) do
     query =
       from d in Dependency,
@@ -283,6 +303,17 @@ defmodule Tuist.OnceEvents.DependencyInventory do
   defp column("version"), do: dynamic([d], d.version)
   defp column("license"), do: dynamic([d], fragment("?->>'declaration'", d.declared_license))
   defp column("scanned_at"), do: dynamic([_, _, scan], scan.scanned_at)
+
+  defp column("freshness") do
+    dynamic(
+      [d],
+      fragment(
+        "CASE WHEN ? IN ('major','minor','patch') THEN 'outdated' WHEN ? = 'current' THEN 'current' ELSE 'unknown' END",
+        d.update_kind,
+        d.update_kind
+      )
+    )
+  end
 
   defp column("vulnerabilities") do
     dynamic(

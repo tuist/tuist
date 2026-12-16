@@ -43,7 +43,9 @@ defmodule TuistWeb.OnceRunLiveTest do
     path: path,
     run: run
   } do
-    {:ok, view, _html} = live(conn, path <> "/dependencies")
+    {:ok, view, _html} = live(conn, path)
+    refute has_element?(view, "#dependency-summary")
+    render_patch(view, path <> "/dependencies")
     assert has_element?(view, "#dependency-inventory", "No dependency inventory is available")
 
     dependencies =
@@ -97,6 +99,25 @@ defmodule TuistWeb.OnceRunLiveTest do
     ])
 
     save_scan(rows, "checked-widget", "succeeded", [])
+
+    rows
+    |> Enum.find(&(&1.name == "checked-widget"))
+    |> Ecto.Changeset.change(
+      update_kind: "minor",
+      latest_version: "1.10.0",
+      freshness_retry_at: DateTime.utc_now(:second)
+    )
+    |> Repo.update!()
+
+    render_patch(view, path)
+    assert has_element?(view, "#dependency-summary", "Outdated")
+    refute has_element?(view, "#dependency-summary", "awaiting refresh")
+    assert has_element?(view, "#dependency-summary", "1 affected dependency")
+    view |> element("#dependency-summary a", "1 of 1") |> render_click()
+    assert has_element?(view, "#dependency-inventory", "1.10.0")
+    assert has_element?(view, "#dependency-inventory", "Minor update")
+    refute has_element?(view, "#dependency-inventory", "private-widget")
+    refute has_element?(view, "#dependency-inventory", "affected-widget")
 
     render_patch(view, path <> "/dependencies?scope_page=2")
     refute has_element?(view, "#build-dependency-scopes")

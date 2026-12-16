@@ -55,6 +55,10 @@ defmodule Tuist.Dependencies do
     Repo.one(from i in @table, where: ^Map.to_list(key), select: i.inventory)
   end
 
+  def snapshot(project_id, system, id) do
+    fetch(%{project_id: project_id, build_system: system, build_id: normalize(system, id)})
+  end
+
   def list(project_id, system, id, page) do
     {status, rows} = read(project_id, system, normalize(system, id), (page - 1) * @page_size)
 
@@ -90,7 +94,7 @@ defmodule Tuist.Dependencies do
   end
 
   defp read(project_id, system, id, offset) do
-    case fetch(%{project_id: project_id, build_system: system, build_id: id}) do
+    case snapshot(project_id, system, id) do
       nil ->
         {"not_reported", []}
 
