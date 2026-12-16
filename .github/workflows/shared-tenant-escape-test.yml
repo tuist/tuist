@@ -55,8 +55,10 @@ jobs:
           mkdir -p "$env_dir"
           echo "TUIST_SANDBOX=1" > "$env_dir/tuist.env"
           tart run --no-graphics --dir "env:${env_dir}:ro" "$VM_NAME" > "$RUNNER_TEMP/escape-test-vm.log" 2>&1 &
+          run_pid=$!
           for _ in $(seq 1 60); do
             tart exec "$VM_NAME" /usr/bin/true 2>/dev/null && break
+            kill -0 "$run_pid" 2>/dev/null || { echo "::error::the VM exited while booting"; cat "$RUNNER_TEMP/escape-test-vm.log"; exit 1; }
             sleep 5
           done
           tart exec "$VM_NAME" /usr/bin/sw_vers

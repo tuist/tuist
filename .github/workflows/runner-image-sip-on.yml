@@ -88,7 +88,10 @@ jobs:
         run: |
           set -euo pipefail
           tart delete "$VM_NAME" 2>/dev/null || true
-          time tart clone "$SOURCE" "$VM_NAME"
+          # Stacked, so the VM is an overlay on the release's disk and the push
+          # uploads only what enabling SIP changes. A plain clone pulled and
+          # flattened the whole 150 GB image (run 49796034247).
+          time tart clone --stacked "$SOURCE" "$VM_NAME" || { tart delete "$VM_NAME" 2>/dev/null || true; time tart clone "$SOURCE" "$VM_NAME"; }
 
       - name: Enable SIP
         working-directory: infra/runner-image
@@ -96,18 +99,24 @@ jobs:
           packer init enable-sip.pkr.hcl
           packer build -var "vm_name=${VM_NAME}" enable-sip.pkr.hcl
 
-      # A throwaway clone, so the pushed image does not carry this boot.
-      # dispatch-poll.sh halts a runner VM without a dispatch token, so read
-      # the status as soon as the guest answers.
+      # A throwaway clone, so the pushed image does not carry this boot. Its
+      # env share sets TUIST_SANDBOX=1: without one, dispatch-poll.sh halts the
+      # VM for want of a dispatch token, which beat the first answer on the
+      # released bundle image (run 49796034247).
       - name: Check SIP is on
         run: |
           set -euo pipefail
           tart clone "$VM_NAME" "$CHECK_NAME"
-          tart run --no-graphics "$CHECK_NAME" > /tmp/sip-check.log 2>&1 &
+          env_dir="$RUNNER_TEMP/sip-check-env"
+          mkdir -p "$env_dir"
+          echo "TUIST_SANDBOX=1" > "$env_dir/tuist.env"
+          tart run --no-graphics --dir "env:${env_dir}:ro" "$CHECK_NAME" > /tmp/sip-check.log 2>&1 &
+          run_pid=$!
           status=""
           for _ in $(seq 1 60); do
             status="$(tart exec "$CHECK_NAME" /usr/bin/csrutil status 2>/dev/null || true)"
             [ -n "$status" ] && break
+            kill -0 "$run_pid" 2>/dev/null || { echo "the check VM exited before answering"; break; }
             sleep 5
           done
           tart stop "$CHECK_NAME" 2>/dev/null || true
