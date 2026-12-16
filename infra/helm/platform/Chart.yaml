@@ -89,7 +89,7 @@ dependencies:
   # registry is the same publisher and the same chart versions with no
   # redirect and no dependency on that domain.
   - name: cloudnative-pg
-    version: 0.28.3
+    version: 0.30.0
     repository: oci://ghcr.io/cloudnative-pg/charts
     condition: cloudnative-pg.enabled
   - name: plugin-barman-cloud
