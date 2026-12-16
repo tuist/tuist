@@ -2232,6 +2232,17 @@ k8s-monitoring:
           metrics_path = "/metrics"
           scrape_interval = "60s"
           scrape_timeout = "10s"
+          {{- if hasKey .Values.destinations "pulse-client" }}
+          // The same scheme and CA as the Pulse writers (pulse-client). Targets
+          // are pod IPs, which the certificate does not name, so verify it
+          // against the Service name instead. Management's standalone Pulse
+          // has no pulse-client and serves plaintext.
+          scheme = coalesce(remote.kubernetes.configmap.pulse_client.data["scheme-override"], remote.kubernetes.configmap.pulse_client.data["scheme"])
+          tls_config {
+            ca_pem = convert.nonsensitive(coalesce(remote.kubernetes.secret.pulse_tls_ca.data["ca.crt"], ""))
+            server_name = "pulse.observability.svc"
+          }
+          {{- end }}
 
           clustering {
             enabled = true
