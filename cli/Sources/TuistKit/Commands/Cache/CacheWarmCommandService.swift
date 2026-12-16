@@ -90,9 +90,12 @@ import XcodeGraph
         /// A configuration may turn debug symbols off, commonly for dependencies. A static archive has no dSYM, so it
         /// would carry nothing to record and admission would skip it; the cached product keeps them regardless.
         private static let debugSymbols = XcodeBuildArgument.xcarg("GCC_GENERATE_DEBUGGING_SYMBOLS", "YES")
-        /// Release device and Catalyst slices are built with ACTION=build but can be embedded in an archive
-        /// without relinking. Clear only the toolchain runpaths added by PackageInfoMapper.
-        private static let omitToolchainRunpaths = XcodeBuildArgument.xcarg("TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_build", "")
+        /// Device and Catalyst slices are built with ACTION=build but can be embedded in an archive without
+        /// relinking. Clear only the toolchain runpaths added by PackageInfoMapper.
+        private static let omitToolchainRunpaths = XcodeBuildArgument.xcarg(
+            "\(SwiftBackDeploymentLibrariesProvider.runpathsSettingPrefix)_build",
+            ""
+        )
 
         private let configLoader: ConfigLoading
         private let manifestLoader: ManifestLoading
@@ -1263,8 +1266,12 @@ import XcodeGraph
             ] + (isReleaseConfiguration ? [
                 .xcarg("GCC_INSTRUMENT_PROGRAM_FLOW_ARCS", "NO"),
                 .xcarg("CLANG_ENABLE_CODE_COVERAGE", "NO"),
-                Self.omitToolchainRunpaths,
             ] : [])
+            // A toolchain path on the build machine never resolves on a device, so only Mac slices, which local
+            // tests may load, keep it outside Release.
+            if isReleaseConfiguration || platform != .macOS {
+                deviceArguments.append(Self.omitToolchainRunpaths)
+            }
             if platform == .macOS {
                 deviceArguments.append(contentsOf: [
                     .xcarg("ONLY_ACTIVE_ARCH", "NO"),
