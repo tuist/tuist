@@ -792,10 +792,11 @@ device: it deletes the device's LaunchServices database
 (`data/var/db/lsd`) and boots it once as runner. Layer 1's boot left that
 database and SpringBoard's preferences naming app containers under
 admin's device set, which the move leaves dangling. A boot does not
-rebuild the database by itself, so such a device booted in 58 s instead
-of 3 s, and each clone xcodebuild makes for parallel testing copied the
-dead paths (bundle-26, 2026-12-16). The step fails the build if either
-file still names admin's device set.
+rebuild the database by itself, and each clone xcodebuild makes for
+parallel testing copied the dead paths (bundle-26, 2026-12-16). Packer's
+shell runs as admin, which cannot list runner's home, so the step reaches
+the devices only through sudo. It fails the build if either file still
+names admin's device set.
 
 ### Stacked images
 
