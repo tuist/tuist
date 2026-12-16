@@ -2349,6 +2349,25 @@ defmodule Tuist.RunnersTest do
       assert %{queued: 0} = Runners.scaling_signals_for_fleet(candidate)
     end
 
+    # 2026-12-16: the `tuist` account's own CI held its Linux headroom, the
+    # candidate reported nothing, and preemption retired the probe's runner.
+    test "a Linux candidate reports a probe its account has no headroom for as withheld" do
+      account = account_fixture()
+      candidate = "tuist-runner-pool-linux-4vcpu-16gb-candidate"
+      resources = %{platform: :linux, vcpus: 4, memory_gb: 16}
+      headroom = Concurrency.headroom_jobs(account.id, resources)
+
+      for i <- 0..headroom do
+        queue_job(account, 93_000 + i, candidate, resources, "shape-linux-4vcpu-16gb-candidate")
+      end
+
+      assert %{queued: ^headroom, withheld: 1} = Runners.scaling_signals_for_fleet(candidate)
+
+      # A customer job waiting on the line still holds every probe back.
+      queue_job(account, 93_900, "tuist-runner-pool-linux-4vcpu-16gb", resources, Profile.prefix() <> "linux")
+      assert %{queued: 0, withheld: 0} = Runners.scaling_signals_for_fleet(candidate)
+    end
+
     test "reports full queue depth while the account has headroom" do
       account = account_fixture()
       fleet = "macos-signal-headroom"

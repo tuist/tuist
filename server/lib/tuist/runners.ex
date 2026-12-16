@@ -773,19 +773,30 @@ defmodule Tuist.Runners do
   # both pools reporting nothing queued. Nothing keeps the candidate warm. The
   # controller sets no Pod priority, so a Pod it already asked for can still
   # take a seat before the guard turns.
+  #
+  # A probe its account has no headroom for (the `tuist` account's own CI at
+  # its Linux limit) is reported withheld, not dropped: the allocator funds
+  # one withheld contender, so the candidate keeps the runner that will take
+  # the probe once headroom returns. Reported as nothing, the runner was
+  # surplus and preemption retired it (2026-12-16 14:20, after which the
+  # probe never found a host again).
   defp linux_candidate_signals(%{fleet: fleet} = signals) do
     with true <- String.ends_with?(fleet, "-candidate"),
          :linux <- Catalog.fleet_platform(fleet) do
       line_pool = String.replace_suffix(fleet, "-candidate", "")
 
-      demand =
-        if signals.queued == 0 or line_queued?(line_pool) or routed_queued?(fleet),
-          do: 0,
-          else: min(Jobs.queued_pinned_count(fleet), signals.queued)
+      {demand, withheld} =
+        if signals.queued + signals.withheld == 0 or line_queued?(line_pool) or routed_queued?(fleet) do
+          {0, 0}
+        else
+          pinned = Jobs.queued_pinned_count(fleet)
+          demand = min(pinned, signals.queued)
+          {demand, min(pinned - demand, signals.withheld)}
+        end
 
       Map.merge(signals, %{
         queued: demand,
-        withheld: 0,
+        withheld: withheld,
         p95_concurrent_last_hour: 0,
         learned_warm_floor: 0,
         cold_jobs: 0,
