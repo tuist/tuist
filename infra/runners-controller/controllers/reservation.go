@@ -205,7 +205,14 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		return err
 	}
 
-	if starvedFor < preemptionWait || isRunnerImageCandidate(pool) {
+	// A macOS candidate takes no host: its customers' jobs also run on the
+	// line's warm runners, and on 2026-12-03 its reservations cut the line
+	// to one. A Linux candidate's Pods serve only the line probe, which
+	// pins the candidate's label and which nothing else can run: the server
+	// reports its pinned jobs alone, and none while a customer job waits on
+	// the line (`linux_candidate_signals/1`). Without a host the probe waited
+	// 45 minutes on a full fleet on 2026-12-16 and failed the rollout's line.
+	if starvedFor < preemptionWait || (isRunnerImageCandidate(pool) && pool.Spec.OS != "linux") {
 		return nil
 	}
 	backed := r.reservationBacked(ctx, pool, pods)

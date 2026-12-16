@@ -2546,6 +2546,26 @@ func TestReservation_RunnerImageCandidateTakesNoHost(t *testing.T) {
 	}
 }
 
+// A Linux candidate's only Pods are the line probe's, which no other pool
+// can run, so a full fleet reserves a host for it (2026-12-16).
+func TestReservation_LinuxRunnerImageCandidateReservesForItsProbe(t *testing.T) {
+	pool := linuxLargePool()
+	pool.Name += "-candidate"
+	pool.Labels = map[string]string{runnerImageCandidateLabel: "true"}
+	starved := pendingPod("probe-0", pool.Name, 5*time.Minute)
+	r := reservationReconciler(pool, linuxSmallPool(), ax162Node("bm-0"), ax162Node("bm-1"), starved,
+		placedPod("small-0", linuxSmallPoolName, "bm-0", "acme"),
+		placedPod("small-1", linuxSmallPoolName, "bm-1", "acme"),
+		placedPod("small-2", linuxSmallPoolName, "bm-1", "acme"),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+	if !isReserved(nodeByName(t, r, "bm-0")) {
+		t.Fatal("bm-0 was not reserved for the Linux candidate's probe")
+	}
+}
+
 func largeShapeRiseLNode(name string) *corev1.Node {
 	node := riseLNode(name)
 	node.Labels[podtemplate.LargeShapeHostLabel] = "true"

@@ -205,11 +205,16 @@ cancellable and leaves the reserve intact. See
 
   A runner image candidate pool (`tuist.dev/runner-image-candidate=true`, the
   chart's `…-candidate` pools) scales like any pool, but it never counts as
-  starved for preemption and takes no host reservation, so it never evicts or
-  holds seats its line's runners need. Its jobs also run on the line's own
-  warm runners (the server's `Catalog.claimable_fleet_names/1`), so a cold
-  candidate never makes a job wait. On 2026-12-03 its preemption and
-  reservations cut its line from about 20 warm runners to 1.
+  starved for preemption, and a macOS one takes no host reservation, so it
+  never evicts or holds seats its line's runners need. Its customers' jobs
+  also run on the line's own warm runners (the server's
+  `Catalog.claimable_fleet_names/1`), so a cold candidate never makes them
+  wait. On 2026-12-03 its preemption and reservations cut its line from
+  about 20 warm runners to 1. A Linux candidate does reserve a host: the
+  server asks it only for the line probe's pinned jobs, which no other pool
+  can run, and nothing while a customer job waits on the line, so without a
+  reservation the probe waits for a free host on a full fleet (45 minutes
+  on 2026-12-16, failing the line).
 
   Bytes are fleet-wide, like the allocator's budget, so on its own the
   plan can free two small seats on different hosts for a guest that needs
