@@ -787,6 +787,16 @@ rendered still shows, and UI tests, system alerts and screenshots
 behaved the same. Only warmed devices have a store, so devices a job
 creates keep PosterBoard.
 
+After the build's reboot, with runner logged in, it re-homes each warmed
+device: it deletes the device's LaunchServices database
+(`data/var/db/lsd`) and boots it once as runner. Layer 1's boot left that
+database and SpringBoard's preferences naming app containers under
+admin's device set, which the move leaves dangling. A boot does not
+rebuild the database by itself, so such a device booted in 58 s instead
+of 3 s, and each clone xcodebuild makes for parallel testing copied the
+dead paths (bundle-26, 2026-12-16). The step fails the build if either
+file still names admin's device set.
+
 ### Stacked images
 
 Every release also publishes each profile as a Tart stacked image,

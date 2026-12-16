@@ -1213,6 +1213,30 @@ build {
     ]
   }
 
+  # Re-home the warmed simulators. Layer 1 warmed them as admin, so their
+  # LaunchServices database and SpringBoard preferences name app containers
+  # under /Users/admin/Library/Developer/CoreSimulator, which the move above
+  # left dangling. A boot keeps the stale database: such a device booted in
+  # 58 s instead of 3 s, and every clone xcodebuild makes for parallel testing
+  # copies the dead paths. Since bundle-26 shipped warmed devices, about 1 job
+  # in 8 parallel-testing on one had its "Clone 2" test runner launch refused by
+  # SBMainWorkspace, which no job on the cold image saw (2026-12-16). Deleting
+  # the database and booting each device once as runner, in runner's desktop
+  # session, rebuilds both with runner's paths; sandboxes drop the database
+  # per clone for the same reason (Tuist.Sandboxes.Devices).
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "DEVICES=/Users/runner/Library/Developer/CoreSimulator/Devices",
+      "[ -d $DEVICES ] || { echo 'no runner device set; nothing to re-home'; exit 0; }",
+      "uid=$(id -u runner); sim() { sudo launchctl asuser $uid sudo -u runner -H xcrun simctl \"$@\"; }",
+      "simcpu() { ps -A -o %cpu=,comm= | awk '/CoreSimulator/ {s+=$1} END {printf \"%d\", s}'; }",
+      "stale() { sudo grep -rlas /Users/admin/Library/Developer/CoreSimulator \"$1/data/var/db/lsd\" \"$1/data/Library/Preferences/com.apple.springboard.plist\" 2>/dev/null || true; }",
+      "for device in $DEVICES/*; do [ -d \"$device/data\" ] || continue; [ \"$(sudo du -sk \"$device/data\" | cut -f1)\" -gt 512000 ] || continue; [ -n \"$(stale \"$device\")\" ] || continue; udid=$(basename \"$device\"); sudo rm -rf \"$device/data/var/db/lsd\"; t0=$(date +%s); sim bootstatus $udid -b >/dev/null; t1=$(date +%s); quiet=0; i=0; while [ $quiet -lt 3 ] && [ $i -lt 60 ]; do sleep 5; i=$((i + 1)); if [ \"$(simcpu)\" -lt 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi; done; sim shutdown $udid; left=$(stale \"$device\"); [ -z \"$left\" ] || { echo \"re-home: $udid still names admin's device set in: $left\" >&2; exit 1; }; echo \"re-home: $udid booted as runner in $((t1 - t0)) s, settled in $(($(date +%s) - t1)) s\"; done",
+      "sim shutdown all 2>/dev/null || true"
+    ]
+  }
+
   provisioner "file" {
     source      = "${path.root}/setup-assistant_test.sh"
     destination = "/tmp/setup-assistant_test.sh"
