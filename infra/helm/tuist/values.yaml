@@ -4555,11 +4555,19 @@ postgresql:
       # and canary; production may want a topology-aware class if we
       # ever add multi-AZ awareness.
       storageClass: ""
+    # Seconds a stopping instance waits for clients to disconnect before
+    # a fast shutdown. Every switchover stops the old primary, and the
+    # web tier's long-lived pools never disconnect on their own, so any
+    # wait only stretches the window in which writes fail.
+    smartShutdownTimeout: 0
     # A separate PVC for pg_wal (`spec.walStorage`), so WAL flushes stop
     # queueing behind data-file reads and writes on one volume. Empty: WAL
     # stays in PGDATA. Adding it rolls every instance (replicas first, then
     # a switchover) and CNPG cannot remove it again, only resize it. If it
     # fills up, Postgres stops: size it for hours of WAL at peak.
+    # `scw-local-nvme` (local-path) puts it on the node's own disk, which
+    # syncs in about 0.3 ms against 1.4-2.6 ms for an hcloud volume, but
+    # pins the instance to its node and enforces no size on Hetzner nodes.
     walStorage:
       size: ""
       storageClass: ""

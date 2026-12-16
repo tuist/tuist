@@ -45,6 +45,7 @@ spec:
   imageName: {{ include "tuist.cnpgImage" . }}
   primaryUpdateStrategy: unsupervised
   primaryUpdateMethod: {{ .Values.postgresql.cnpg.primaryUpdateMethod | default "switchover" }}
+  smartShutdownTimeout: {{ .Values.postgresql.cnpg.smartShutdownTimeout }}
   {{- with .Values.postgresql.cnpg.resourcesUpdateStrategy }}
   # `inPlace` (CloudNativePG 1.31+) resizes running pods for a CPU or memory
   # change instead of rolling them with a switchover.

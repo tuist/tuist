@@ -844,6 +844,16 @@ postgresql:
       # during large background operations (REINDEX, VACUUM FULL, bulk
       # imports) without bumping pvc size mid-flight.
       size: "250Gi"
+    # WAL on the node's local disk: an hcloud volume's fdatasync floor is
+    # 1.4-2.6 ms and the production primary flushed about 200 times a
+    # second at 3.5 ms, busy about 68% of the time, so commits queued in
+    # waves of up to 1.5 s (December 2026). Local disk syncs in about
+    # 0.3 ms. It pins each instance to its node: a replaced node means
+    # re-cloning that instance (delete its two PVCs and its pod).
+    # local-path enforces no size here; the WAL stays a few GB.
+    walStorage:
+      size: "50Gi"
+      storageClass: "scw-local-nvme"
     # Requests sized to fit three instances under hard pod anti-affinity
     # alongside the rest of the pool tenants; limits left generous so
     # Postgres runtime peaks aren't capped by the scheduling budget. At
