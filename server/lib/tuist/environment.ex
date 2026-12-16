@@ -2748,6 +2748,12 @@ defmodule Tuist.Environment do
   # builder that is waiting for a seat.
   def account_image_builder_fleet, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILDER_FLEET", "runners-linux")
 
+  # The private registry for images Tuist builds (Tuist.Images.Registry).
+  def account_image_registry_host, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_HOST")
+  def account_image_registry_signing_key, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_SIGNING_KEY")
+  def account_image_registry_signing_cert, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_SIGNING_CERT")
+  def account_image_registry_pull_password, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_PULL_PASSWORD")
+
   # Set by the chart when it renders each Linux shape's shared `-images`
   # RunnerPool, so profiles can select account images only where a pool runs them.
   def runner_linux_image_pools?, do: System.get_env("TUIST_RUNNER_LINUX_IMAGE_POOLS") == "1"

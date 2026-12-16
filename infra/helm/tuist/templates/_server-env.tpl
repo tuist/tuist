@@ -92,6 +92,21 @@ environment.
               value: {{ .Values.accountImages.builderImage | quote }}
             - name: TUIST_ACCOUNT_IMAGE_BUILDER_FLEET
               value: {{ include "tuist.runnersFleetLinuxName" . | quote }}
+            {{- if .Values.accountImages.registry.enabled }}
+            {{- $registrySecret := .Values.accountImages.registry.auth.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "account-image-registry")) }}
+            - name: TUIST_ACCOUNT_IMAGE_REGISTRY_HOST
+              value: {{ .Values.accountImages.registry.host | quote }}
+            {{- range list "signing-key" "signing-cert" "pull-password" }}
+            - name: TUIST_ACCOUNT_IMAGE_REGISTRY_{{ . | upper | replace "-" "_" }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $registrySecret }}
+                  key: {{ . }}
+                  # Without it the server still runs; registry pushes and
+                  # pulls are refused instead.
+                  optional: true
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
             {{- if .Values.server.atlasSupportIngest.enabled }}

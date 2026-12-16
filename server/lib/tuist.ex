@@ -68,6 +68,7 @@ defmodule Tuist do
       # among them. They must only depend on core and utility modules.
       Images,
       Images.Builds,
+      Images.Registry,
       Bundles,
       Snapshots,
       Snapshots.Build,

@@ -1,0 +1,271 @@
+{{- if and .Values.accountImages.enabled .Values.accountImages.registry.enabled }}
+{{- $r := .Values.accountImages.registry }}
+{{- $host := required "accountImages.registry.host is required when the registry is enabled" $r.host }}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "account-image-registry") }}
+{{- $runnersNamespace := .Values.runnersFleet.namespace | default "tuist-runners" }}
+{{- $authSecret := $r.auth.existingSecret | default $name }}
+{{- if and $r.auth.existingSecret (not $r.auth.existingPullSecret) }}
+{{- fail "accountImages.registry.auth.existingSecret also needs auth.existingPullSecret in the runners namespace" }}
+{{- end }}
+# Private registry for images Tuist builds for accounts. Runner nodes pull
+# them by digest like any public source; the converter pushes each one with a
+# token scoped to that image's repository. The Tuist server signs every token
+# (REGISTRY_AUTH_TOKEN_REALM); this registry only verifies them against
+# signing-cert, so it holds no credentials of its own.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: account-image-registry
+spec:
+  replicas: {{ $r.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tuist.componentLabels" (dict "root" . "component" "account-image-registry") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tuist.componentLabels" (dict "root" . "component" "account-image-registry") | nindent 8 }}
+        {{- with .Values.global.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+{{ include "tuist.podScheduling" . | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry
+          image: "{{ $r.image.repository }}:{{ $r.image.tag }}"
+          imagePullPolicy: {{ $r.image.pullPolicy }}
+          ports:
+            - name: registry
+              containerPort: 5000
+          env:
+            - name: REGISTRY_HTTP_ADDR
+              value: ":5000"
+            - name: REGISTRY_LOG_LEVEL
+              value: {{ $r.logLevel | quote }}
+            - name: REGISTRY_AUTH
+              value: token
+            - name: REGISTRY_AUTH_TOKEN_REALM
+              value: {{ printf "%s/api/images/registry/token" (trimSuffix "/" .Values.server.appUrl) | quote }}
+            - name: REGISTRY_AUTH_TOKEN_SERVICE
+              value: {{ $host | quote }}
+            - name: REGISTRY_AUTH_TOKEN_ISSUER
+              value: tuist
+            - name: REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE
+              value: /etc/registry-auth/signing-cert
+            # Manifests and layers stay until the server deletes them, so a
+            # runner never finds an image it was told to pull gone.
+            - name: REGISTRY_STORAGE_DELETE_ENABLED
+              value: "true"
+            {{- with $r.httpSecret }}
+            - name: REGISTRY_HTTP_SECRET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- include "tuist.registryStorageEnv" (dict "root" . "s3" $r.s3) | nindent 12 }}
+          volumeMounts:
+            - name: auth
+              mountPath: /etc/registry-auth
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: registry
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: registry
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            {{- toYaml $r.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: auth
+          secret:
+            secretName: {{ $authSecret }}
+            items:
+              - key: signing-cert
+                path: signing-cert
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: account-image-registry
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tuist.componentLabels" (dict "root" . "component" "account-image-registry") | nindent 4 }}
+  ports:
+    - name: registry
+      port: 5000
+      targetPort: registry
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: account-image-registry
+  annotations:
+    # Layers stream through unbuffered and unbounded; the registry and its
+    # object store enforce sizes, and pushes need a token for one repository.
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
+    {{- with $r.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- with $r.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- if $r.ingress.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ $r.ingress.tlsSecretName | quote }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port:
+                  number: 5000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: account-image-registry
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tuist.componentLabels" (dict "root" . "component" "account-image-registry") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $r.networkPolicy.ingressControllerNamespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $r.networkPolicy.ingressControllerPodLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: registry
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $r.networkPolicy.dnsNamespace | quote }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- if eq .Values.objectStorage.mode "embedded" }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "object-storage") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: api
+    {{- else }}
+    # External object storage only. The registry calls nothing else.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+{{- if not $r.auth.existingSecret }}
+{{- /*
+Generated on first install and read back on every upgrade, like the internal
+TLS CA: regenerating would invalidate the pull password runner nodes hold and
+every push token in flight. Rotate by deleting both Secrets and redeploying.
+*/}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name }}
+{{- $auth := dict }}
+{{- if $existing }}
+  {{- range $key := list "signing-key" "signing-cert" "pull-password" }}
+    {{- $value := get ($existing.data | default dict) $key }}
+    {{- if not $value }}
+      {{- fail (printf "The %s Secret is missing %s. Restore it, or delete it and its pull Secret to rotate." $name $key) }}
+    {{- end }}
+    {{- $_ := set $auth $key ($value | b64dec) }}
+  {{- end }}
+{{- else }}
+  {{- $key := genPrivateKey "ecdsa" }}
+  {{- $cert := genSelfSignedCertWithKey "tuist-account-image-registry" nil nil 3650 $key }}
+  {{- $auth = dict "signing-key" $key "signing-cert" $cert.Cert "pull-password" (randAlphaNum 48) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: account-image-registry
+type: Opaque
+stringData:
+  {{- range $key, $value := $auth }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+---
+# The fleet pull credential, for kubelet on runner nodes. Runner Pods name it
+# in imagePullSecrets; their containers never see it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-pull
+  namespace: {{ $runnersNamespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: account-image-registry
+type: kubernetes.io/dockerconfigjson
+stringData:
+  .dockerconfigjson: {{ dict "auths" (dict $host (dict "auth" (printf "fleet:%s" (get $auth "pull-password") | b64enc))) | toJson | quote }}
+{{- end }}
+{{- end }}

@@ -1604,6 +1604,12 @@ defmodule TuistWeb.Router do
     post "/auth/device_codes", AuthController, :create_device_code
   end
 
+  scope "/api/images/registry", TuistWeb.API do
+    pipe_through [:non_authenticated_api]
+
+    get "/token", ImagesRegistryTokenController, :show
+  end
+
   scope "/api/remote-execution", TuistWeb do
     pipe_through [:non_authenticated_api]
 

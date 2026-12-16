@@ -3214,6 +3214,56 @@ accountImages:
   # Digest of sandbox-image's imagebuild target, never a guest/template image.
   # Empty disables new admissions while keeping cleanup permissions and policies.
   builderImage: ""
+  # Private OCI registry for the images Tuist builds for accounts, so runner
+  # nodes can pull them like any public source. The Tuist server is its token
+  # issuer: each conversion gets a push token for its own repository, and
+  # runner nodes pull with one fleet credential the server trades for
+  # pull-only tokens. Nothing else can read or write it.
+  registry:
+    enabled: false
+    # Public hostname containerd on runner nodes pulls from. DNS-only (not
+    # proxied): pushes carry whole layers and pulls redirect to object storage.
+    host: ""
+    image:
+      repository: public.ecr.aws/docker/library/registry
+      tag: "3"
+      pullPolicy: IfNotPresent
+    replicaCount: 1
+    logLevel: info
+    # Shared across replicas so upload state validates on any of them.
+    httpSecret: ""
+    s3:
+      bucket: ""
+      rootDirectory: account-images
+      endpoint: ""
+      region: ""
+      existingSecret: ""
+    ingress:
+      className: nginx
+      tlsSecretName: ""
+      annotations: {}
+    networkPolicy:
+      ingressControllerNamespace: platform
+      ingressControllerPodLabels:
+        app.kubernetes.io/name: ingress-nginx
+        app.kubernetes.io/component: controller
+      dnsNamespace: kube-system
+    # Token signing material and the fleet pull password. The chart generates
+    # them on first install and keeps them; existingSecret names an
+    # operator-managed Secret instead, with keys signing-key (PEM ECDSA
+    # private key), signing-cert (its self-signed PEM certificate) and
+    # pull-password.
+    auth:
+      existingSecret: ""
+      # dockerconfigjson Secret in the runners namespace holding
+      # fleet:<pull-password> for the host, required with existingSecret.
+      existingPullSecret: ""
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
 
 # Firecracker microVM sandboxes for coding-agent sessions (Claude Managed
 # Agents self-hosted environments). A privileged `sandboxd` DaemonSet on the
