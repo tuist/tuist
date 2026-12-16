@@ -767,11 +767,14 @@ postgresql:
         tags: tag:tuist-k8s-staging
     storage:
       size: "10Gi"
-    # Trial of a dedicated WAL volume before canary and production: the
-    # production primary's WAL flushes (3-5 ms) queue behind data I/O on
-    # its one hcloud volume, whose idle fdatasync floor is about 2 ms.
+    # Trial of WAL on the node's local disk before canary and production:
+    # the production primary's WAL flushes take 3-5 ms on its hcloud volume,
+    # whose idle fdatasync floor is about 2 ms; the node's disk syncs in
+    # 0.33 ms. local-path pins each instance to its node and enforces no
+    # size, so a lost node means re-cloning that instance from the others.
     walStorage:
       size: "10Gi"
+      storageClass: "scw-local-nvme"
     resources:
       requests:
         cpu: "500m"
