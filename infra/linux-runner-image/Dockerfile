@@ -30,7 +30,7 @@ ARG RUNNER_ARCH=x64
 # bump has to carry it: the archive is checked before it is unpacked.
 ARG RUNNER_SHA256=70920811a4f8ad4328818682bca5c6469c1c942fab52448868071d0063816613
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473 AS runner-shell-agent-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS runner-shell-agent-builder
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -52,7 +52,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/tuist-node-shim ./cmd/tuist-node-shim
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473 AS gitlab-runner-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS gitlab-runner-builder
 WORKDIR /src
 COPY gitlab-runner/go.mod gitlab-runner/go.sum ./
 RUN go mod download
@@ -65,7 +65,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/tuist-gitlab-runner .
 
 # Executor for runner jobs created through the Tuist API. Stdlib only.
-FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473 AS job-runner-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS job-runner-builder
 WORKDIR /src
 COPY job-runner/go.mod ./
 COPY job-runner/*.go ./

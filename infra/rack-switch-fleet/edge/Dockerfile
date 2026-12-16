@@ -7,7 +7,7 @@
 # (infra/cluster-api-provider-tuist/cmd/rack-boot).
 ARG ALPINE_VERSION=3.22
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS tor-console
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS tor-console
 ENV GOTOOLCHAIN=local
 ARG TARGETOS
 ARG TARGETARCH

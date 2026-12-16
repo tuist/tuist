@@ -11,7 +11,7 @@ ARG ALPINE_VERSION=3.22
 ARG FIRECRACKER_VERSION=v1.16.2
 ARG FIRECRACKER_SHA256=32e3cdcd4081f91fe2b024a266f57dcb3b4e5fec5033e0cb22467ad7f7820bda
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
 
 # go.mod replaces ../runner-cache: pkg/archive shares its sparse extent
 # walker and internal/checkout calls its checkout agent API.

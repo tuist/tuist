@@ -9,7 +9,7 @@ ARG ALPINE_VERSION=3.22
 FROM scratch AS certificate-trust
 COPY infra/certificate-trust/pem-store.sh infra/certificate-trust/policy.json /
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
 ENV GOTOOLCHAIN=local
 
 WORKDIR /src/runners-controller

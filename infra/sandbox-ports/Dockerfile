@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
 WORKDIR /src
 COPY infra/sandbox-ports/go.mod infra/sandbox-ports/go.sum ./
 RUN go mod download

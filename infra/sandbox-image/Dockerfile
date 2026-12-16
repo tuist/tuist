@@ -101,7 +101,7 @@ RUN set -eu; \
     elixir --version; HEX_OFFLINE=true mix hex.info; /opt/mix/rebar3 version; \
     rm -rf /tmp/otp.tar.gz /tmp/elixir.zip /tmp/hex.ez /tmp/hex.tar.gz /tmp/hex /tmp/rebar.tar.gz /tmp/rebar
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
 # sbx-worker's checkout tests build and export real repositories, and its
 # session setup tests run scripts with the guest's /bin/bash.
 RUN apk add --no-cache git bash

@@ -83,7 +83,7 @@ ARG OPENSSH_NOBLE_SOURCE=1:10.2p1-2ubuntu3.8
 ARG OPENSSH_NOBLE_REBUILD=~24.04.1tuist1
 ARG OPENSSH_NOBLE_SOURCE_SHA256S="5f83862e65677da1dcb509642feb14a55da88544283949a70d46eb1e2aef2d3d:openssh_10.2p1-2ubuntu3.8.dsc ccc42c0419937959263fa1dbd16dafc18c56b984c03562d2937ce56a60f798b2:openssh_10.2p1.orig.tar.gz 1ba81d3dc8061d6b128847030be6ce420230f81e74a9d7ababf7516a97073f51:openssh_10.2p1-2ubuntu3.8.debian.tar.xz"
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS manager-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS manager-builder
 
 # The operator's go.mod has `replace ../macos-host-bootstrap`, so both
 # modules land under /src for the build to resolve. We do not COPY
@@ -111,7 +111,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/rack-node-linux-amd64 ./cmd/rack-node
 
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS sandbox-tools-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS sandbox-tools-builder
 WORKDIR /src/sandbox-image
 COPY infra/sandbox-image ./
 RUN --mount=type=cache,target=/root/.cache/go-build \
@@ -119,7 +119,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/sbx-macos ./cmd/sbx-macos && \
     CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/sbx-worker ./cmd/sbx-worker
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS kubelet-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS kubelet-builder
 
 WORKDIR /src/tart-kubelet
 COPY infra/runner-cache /src/runner-cache
@@ -140,7 +140,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -o /out/tart-kubelet-darwin-arm64 ./cmd/tart-kubelet
 
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS log-shipper-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS log-shipper-builder
 
 WORKDIR /src
 COPY infra/macos-log-shipper ./
@@ -162,7 +162,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -o /out/tuist-log-shipper-darwin-arm64 ./cmd/tuist-log-shipper
 
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS host-sensors-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS host-sensors-builder
 
 WORKDIR /src
 COPY infra/macos-host-sensors ./
@@ -206,7 +206,7 @@ RUN set -eu; \
     test -s "${TART_DEFAULT_VERSION}/tart.tar.gz"
 
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS tailscale-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS tailscale-builder
 
 # Tailscale's open-source `tailscaled` variant — what Tailscale's own
 # docs designate as the headless-server path on macOS (see
