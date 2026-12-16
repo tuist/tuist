@@ -62,8 +62,10 @@ defmodule Tuist.Sandboxes.Simulators do
   # (2026-12-14) one idle API 34 emulator held 3.6 GiB and two took 4.4 GiB
   # of a 4 vCPU / 8 GiB sandbox, so three share 8 vCPU / 16 GiB. Each
   # emulator's AVD keeps a 6 GB data partition and needs 7.2 GB free to
-  # start, so the workspace holds three.
-  @android_host_shape %{platform: :linux, vcpus: 8, memory_mb: 16_384, workspace_gb: 40}
+  # start, so 24 GB holds three. A larger workspace only raised the host's
+  # disk ceiling: production (2026-12-16) refused a 40 GB one on every node
+  # for disk while it still placed Orbs.
+  @android_host_shape %{platform: :linux, vcpus: 8, memory_mb: 16_384, workspace_gb: 24}
   @default_device %{ios: "iPhone 18 Pro", android: "pixel_7"}
   @host_states [:creating, :running, :resuming, :paused]
   # Every create looks for a host under this lock, so two creates do not
