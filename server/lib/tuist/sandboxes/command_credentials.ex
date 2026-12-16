@@ -28,8 +28,9 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   as a signed-in session's and Xcode reuses what the build compiled, and the
   compilation cache's publications reach the remote cache before the build
   saves its disks: a Mac booted from the snapshot can only fetch an object
-  its store lacks from there. The build removes the session the CLI stored
-  before its disks are saved.
+  its store lacks from there. An Orb prebuild's build (Linux) gets the same
+  grant. Both builds remove the session the CLI stored before their disks
+  are saved: the token it holds outlives the build's command.
 
   A Mac created for a repository (`Sandbox.repository`) starts the command
   that signs its compilation cache proxy in (`Devices.boot_in_background/2`)

@@ -643,6 +643,21 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     build =
       Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :linux and d.id != ^agent_build.id))
 
+    # The prebuild signs in with the CI preset on the account's cache, and,
+    # since any member's sandbox boots from its disks, the build removes the
+    # session the CLI stored before saving them.
+    node_calls()
+    assert {:snooze, 30} = advance(build)
+    assert {:exec, start} = List.keyfind(node_calls(), :exec, 0)
+    command = start.env["TUIST_COMMAND"]
+    assert command =~ "'/workspace/amp/repo' 'https://github.com/acme/app'"
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _account -> true end)
+    assert {:ok, %{sandbox_command: claims}} = CommandCredentials.claims(start.env["TUIST_OIDC_TOKEN"])
+    assert {:ok, _account, %{"all_projects" => true, "scopes" => ["ci"]}} = CommandCredentials.account_grant(claims)
+
+    assert command =~
+             ~r/sh "\$script" \|\| status=\$\?\n.*rm -rf "\$\{XDG_CONFIG_HOME:-\$HOME\/.config\}\/tuist\/credentials"/s
+
     snapshot =
       build
       |> Ecto.Changeset.change(state: :ready, node_name: "node-a", template_tag: "sha-new", commit_sha: "c1")

@@ -34,7 +34,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   signed-in session's does, the session's build reuses the snapshot's, and
   the compilation cache publishes what the build compiled;
   the build deletes the session the CLI stored from it before the disks are
-  saved.
+  saved. An Orb prebuild's script gets the same grant, and its build deletes
+  that session too: any member's Linux sandbox for the repository boots from
+  its disks.
 
   A Linux environment's `macos_setup_script` prepares the Macs its sessions
   create with the `create_sandbox` MCP tool (`Tuist.Sandboxes.Query`) for a
@@ -95,7 +97,11 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
   # Clones beside the final path as the runner's user, so a clone cut short
   # never looks like the runner's repository, then drops the token and runs
-  # the script.
+  # the script. An Orb prebuild's script gets the CI preset on the account's
+  # cache, and any member's Linux sandbox for the repository boots from its
+  # disks (`Tuist.Sandboxes.Query`), so the build then deletes the session the
+  # CLI stored from it, whose token outlives the build, as a Mac build does.
+  # A cleanup that fails fails the build, which saves nothing.
   @build_script """
   set -eu
   path=$1 url=$2 script=$3
@@ -106,7 +112,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   mv "$path.sbx-clone" "$path"
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
   cd "$path"
-  exec runuser -u #{@user} -- /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script"
+  status=0
+  runuser -u #{@user} -- /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script" || status=$?
+  runuser -u #{@user} -- /bin/bash -l -c 'rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/tuist/credentials"'
+  exit "$status"
   """
 
   # A macOS guest runs every command as the runner's user already, in a
