@@ -41,9 +41,8 @@ TCP and UDP.
 Measured 2026-12-14 on a production macOS sandbox (macOS 27.2.1, Xcode 27.2,
 iOS 27.2, SIP off). Everything passed except:
 
-- **SIP is off in the runner image.** The shared variant needs a base built
-  without `macos-golden-gate-base/disable-sip.pkr.hcl`. Nothing here has been
-  run with SIP on yet.
+- **SIP is off in the runner image.** The `-sip-on` tags derived by
+  `runner-image-sip-on.yml` fix this (see below).
 - **The host's virtio-fs shares are reachable.** `/Volumes/My Shared Files`
   shows `sandbox-checkout` as `777` and `sandbox-tools` as readable. A shared VM
   must boot without the checkout share, which tart-kubelet has to change.
@@ -54,3 +53,20 @@ Reported, not failures: every user's process arguments are visible (macOS has no
 `hidepid`), 19 setuid binaries are installed outside `/System`, and Developer
 mode is on. A second tenant's simulator boots in 24 to 86 s because the tenant
 has no login session.
+
+### With SIP on (2026-12-16, partial)
+
+Image `tuist-runner:macos-bundle-27-macos-27-0.90.1-stacked-sip-on`, run
+[49863491240](https://github.com/tuist/tuist/actions/runs/49863491240).
+`harden` finishes in about 2.5 min, but with SIP on these writes don't fail,
+they block, so `bounded` gave up on each after 10 s:
+
+- `launchctl config user umask 077`
+- writing `/usr/lib/cron/cron.allow` and `/usr/lib/cron/at.allow`
+
+The escape test passed SIP enabled, every group check, `sudo -n` and `su`, then
+hung on the next check, a tenant running `crontab -`, until the 25 min limit.
+So no file, process, network or simulator check has run with SIP on yet. The
+crontab hang is in the same `/usr/lib/cron` path as the blocked `cron.allow`
+write. Why writes there block instead of failing is unverified.
+
