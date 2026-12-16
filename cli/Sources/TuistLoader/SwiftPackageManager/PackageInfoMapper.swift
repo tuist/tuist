@@ -2691,7 +2691,7 @@ extension ProjectDescription.Settings {
         // Only define the build action's paths so archives don't embed a host-specific LC_RPATH that can fail Gatekeeper.
         let backDeploymentPaths = try await SwiftBackDeploymentLibrariesProvider.current.runpathSearchPaths()
         if !backDeploymentPaths.isEmpty {
-            let key = "TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS"
+            let key = SwiftBackDeploymentLibrariesProvider.runpathsSettingPrefix
             settingsDictionary["\(key)_build"] = .array(backDeploymentPaths)
             settingsDictionary.appendArraySetting(
                 key: "LD_RUNPATH_SEARCH_PATHS",

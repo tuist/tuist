@@ -29,6 +29,10 @@ public protocol SwiftBackDeploymentLibrariesProviding: Sendable {
 public final class SwiftBackDeploymentLibrariesProvider: SwiftBackDeploymentLibrariesProviding, Sendable {
     @TaskLocal public static var current: SwiftBackDeploymentLibrariesProviding = SwiftBackDeploymentLibrariesProvider()
 
+    /// Package targets hold the runpaths in `<prefix>_build` and reference `$(<prefix>_$(ACTION))`, so archives,
+    /// whose actions aren't `build`, don't embed the build machine's toolchain path.
+    public static let runpathsSettingPrefix = "TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS"
+
     private static let compatibilitySpanDylib = "libswiftCompatibilitySpan.dylib"
     /// The versioned segment Apple's toolchains ship the Span back-deployment dylibs under. It is a
     /// Swift ABI marker that stays constant across compiler releases (6.3.x still uses `swift-6.2`),
