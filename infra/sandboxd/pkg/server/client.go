@@ -250,19 +250,24 @@ func (c *Client) session(parent context.Context) error {
 	}
 	conn.SetReadLimit(readLimit)
 
-	c.mu.Lock()
-	c.conn = conn
-	c.connected = true
-	c.mu.Unlock()
-
+	// The hello is the connection's first frame. Until it is out, results go
+	// on the previous connection, whose socket holds their commands: a
+	// handed-over pause that finished while the hello measured the disks
+	// answered ahead of it, the new socket did not know the node hands over
+	// yet and dropped the result, and the caller waited out its 120 s
+	// (production, 2026-12-15).
 	hello := c.cfg.Hello()
 	hello.Type = protocol.FrameHello
 	hello.Node = c.cfg.NodeName
 	hello.Handover = true
-	if err := c.send(ctx, hello); err != nil {
-		c.closeConn(conn)
+	if err := write(ctx, conn, hello); err != nil {
+		conn.CloseNow()
 		return fmt.Errorf("sending hello: %w", err)
 	}
+	c.mu.Lock()
+	c.conn = conn
+	c.connected = true
+	c.mu.Unlock()
 	c.cfg.Log.Info("connected to server", "url", c.url(), "sandboxes", len(hello.Sandboxes), "templates", len(hello.Templates))
 
 	var cmds sync.WaitGroup
@@ -319,18 +324,22 @@ func (c *Client) closeConn(conn *websocket.Conn) {
 }
 
 // send serializes writes across the command goroutines. Frames go out on
-// the newest connection, so a handed-over command answers on the one that
-// replaced its own.
+// the newest connection that sent its hello, so a handed-over command
+// answers on the one that replaced its own.
 func (c *Client) send(ctx context.Context, frame any) error {
-	data, err := json.Marshal(frame)
-	if err != nil {
-		return err
-	}
 	c.mu.Lock()
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil {
 		return errNotConnected
+	}
+	return write(ctx, conn, frame)
+}
+
+func write(ctx context.Context, conn *websocket.Conn, frame any) error {
+	data, err := json.Marshal(frame)
+	if err != nil {
+		return err
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()

@@ -323,13 +323,26 @@ func TestClientHandsOverCommandsToANewConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := make(chan struct{})
+	// a-c2 finishes while the new connection's hello is being measured.
+	measuring := make(chan struct{})
+	hellos := 0
 	cancelled := make(chan string, 2)
 	c := New(Config{
 		URL: srv.URL, NodeName: "node-a", TokenPath: tokenPath,
-		Hello: func() protocol.Hello { return protocol.Hello{} },
+		Hello: func() protocol.Hello {
+			if hellos++; hellos == 2 {
+				close(measuring)
+				time.Sleep(100 * time.Millisecond)
+			}
+			return protocol.Hello{}
+		},
 		Handler: func(ctx context.Context, cmd protocol.Command, _ func(protocol.Stream)) protocol.Result {
+			wait := release
+			if cmd.ID == "a-c2" {
+				wait = measuring
+			}
 			select {
-			case <-release:
+			case <-wait:
 				return protocol.OKResult(cmd.ID, nil)
 			case <-ctx.Done():
 				cancelled <- cmd.ID
@@ -347,11 +360,17 @@ func TestClientHandsOverCommandsToANewConnection(t *testing.T) {
 		t.Fatalf("hello %+v does not offer handover", hello)
 	}
 	s1.send(t, protocol.Command{Type: protocol.FrameCommand, ID: "a-c1", Op: "archive", Args: json.RawMessage(`{}`)})
+	s1.send(t, protocol.Command{Type: protocol.FrameCommand, ID: "a-c2", Op: "pause", Args: json.RawMessage(`{}`)})
 	s1.send(t, protocol.Reconnect{Type: protocol.FrameReconnect})
 
 	s2 := <-fs.sessions
-	if _, ok := s2.next(t).(*protocol.Hello); !ok {
-		t.Fatal("expected hello on the new connection")
+	// The new socket learns from the hello that the node hands over; a
+	// result ahead of it would be dropped as an unknown command.
+	if frame, ok := s2.next(t).(*protocol.Hello); !ok {
+		t.Fatalf("first frame on the new connection %+v, want hello", frame)
+	}
+	if result, ok := s1.next(t).(*protocol.Result); !ok || result.ID != "a-c2" {
+		t.Fatalf("result on the old connection %+v, want a-c2", result)
 	}
 	// The old connection stays open until the server closes it.
 	select {

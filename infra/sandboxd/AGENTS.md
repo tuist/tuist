@@ -700,7 +700,10 @@ times a day) sends `{"type":"reconnect"}` to nodes whose `hello` set
 `"handover":true`, and its connect endpoint answers 503 from then on. The
 node dials a new connection at once, keeping the old one open and
 reading; the old connection's commands keep running, and every frame,
-their results included, goes out on the newest connection. The server
+their results included, goes out on the newest connection once its
+`hello` is out. The `hello` is a connection's first frame: the server
+learns from it that the node hands over, and dropped a result that came
+ahead of it as an unknown command. The server
 moves the old socket's pending commands to the new one and then closes
 the old connection, which the node otherwise closes after 2 minutes. A
 result with no connection open (between the old closing and the new
