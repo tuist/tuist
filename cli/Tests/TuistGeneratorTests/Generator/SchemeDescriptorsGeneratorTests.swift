@@ -2782,7 +2782,11 @@ struct SchemeDescriptorsGeneratorTestPlanTests {
         let plan = TestPlan(
             path: planPath,
             testTargets: [
-                TestableTarget(target: TargetReference(projectPath: projectPath, name: "AppTests")),
+                TestableTarget(
+                    target: TargetReference(projectPath: projectPath, name: "AppTests"),
+                    selectedTags: [".contract"],
+                    skippedTags: [".slow"]
+                ),
             ],
             isDefault: true,
             kind: .generated,
@@ -2819,6 +2823,8 @@ struct SchemeDescriptorsGeneratorTestPlanTests {
         let descriptor = try #require(testPlanDescriptors.first)
         #expect(descriptor.path == planPath)
         #expect(descriptor.testTargets.map(\.pbxTarget.name) == ["AppTests"])
+        #expect(descriptor.testTargets.first?.selectedTags == [".contract"])
+        #expect(descriptor.testTargets.first?.skippedTags == [".slow"])
         #expect(descriptor.language == "en")
         #expect(descriptor.region == "US")
     }
