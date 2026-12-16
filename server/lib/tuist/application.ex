@@ -32,6 +32,7 @@ defmodule Tuist.Application do
   alias Tuist.Marketing.Attribution.Pageview, as: MarketingPageview
   alias Tuist.RemoteExecution.Action, as: RemoteExecutionAction
   alias Tuist.RemoteExecution.UsageEvent, as: RemoteExecutionUsageEvent
+  alias Tuist.Sandboxes.Commands, as: SandboxCommands
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.UsageEvent, as: SandboxUsageEvent
   alias Tuist.Telemetry.QueryErrorContext
@@ -95,6 +96,7 @@ defmodule Tuist.Application do
     TuistCommon.ObanTelemetry.attach()
     TransportLogger.attach(:tuist)
     QueryErrorContext.attach()
+    SandboxCommands.attach_query_timing()
     Tuist.Repo.PromExPlugin.attach()
     Tuist.ClickHouseRepo.PromExPlugin.attach()
 
