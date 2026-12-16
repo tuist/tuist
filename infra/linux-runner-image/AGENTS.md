@@ -471,6 +471,9 @@ Pass an explicit job-local `--plugins-path` when starting Buildkite: the
 standalone binary has no packaged configuration supplying that directory, and
 plugin preparation fails before pre-command hooks without it.
 GitLab forwards the same three routing variables through RunnerSettings.
+Bitrise gets them in the job env file the build start hook reads
+(`~/.bitrise/tuist-runner-job.env`), from which the `ci/cache-volume/bitrise`
+step takes them, since the agent's passthrough to builds is not documented.
 Neither path receives node-agent or object-storage credentials or decides publication.
 
 Cache paths are real bind mounts, including in ordinary Docker job containers.

@@ -447,6 +447,7 @@ func readOnlyMessage(reason string) string {
 		"tag":                  "builds of tags never save.",
 		"no_branch":            "the build names no branch.",
 		"fork_pull_request":    "the pull request comes from another repository.",
+		"pull_request":         "pull request builds never save; builds of the branch do.",
 		"runner_profile":       "the runner profile's cache settings do not let this branch save.",
 		"no_writer_branch":     "only branch builds and pull requests of the repository itself save.",
 	}

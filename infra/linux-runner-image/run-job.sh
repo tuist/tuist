@@ -257,6 +257,13 @@ AGENT_CONFIG
       printf 'TUIST_RUNNER_REPORT_URL=%s\n' "${TUIST_RUNNER_REPORT_URL:-}"
       printf 'TUIST_RUNNER_JOB_STARTED_MARKER=%s\n' "${BITRISE_JOB_STARTED_MARKER}"
       printf 'TUIST_RUNNER_WATCHDOG_PID_FILE=%s\n' "${BITRISE_WATCHDOG_PID_FILE}"
+      # Pod-local cache volume routing for the cache-volume step, which reads
+      # it from here when the agent did not pass it through to the build.
+      for volume_var in TUIST_CACHE_VOLUME_URL TUIST_CACHE_VOLUME_POD TUIST_CACHE_VOLUME_UID; do
+        if [ -n "${!volume_var:-}" ]; then
+          printf '%s=%s\n' "${volume_var}" "${!volume_var}"
+        fi
+      done
     } >"${BITRISE_HOME}/tuist-runner-job.env"
   ) || echo "$(date -u +%FT%TZ) run-job: failed to stage the bitrise job env; the build will run unattributed"
   unset TUIST_RUNNER_REPORT_TOKEN

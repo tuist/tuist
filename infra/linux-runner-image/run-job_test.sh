@@ -281,6 +281,27 @@ test "${provider_rc}" = 7
 printf -- '--docker-teardown after\n--volume-teardown after\n' | cmp - "${teardown}/calls"
 echo "ok: a job with cache volumes routed hands them back after its Docker cache"
 
+# A Bitrise build gets the routing in the job env file its step reads, since
+# what the agent passes through to a build is not documented.
+rm -f "${teardown}"/jit/* "${teardown}/calls" "${teardown}/done" "${teardown}/.bitrise/tuist-runner-job.env"
+stage_bitrise
+set +e
+(cd / && env -i PATH=/usr/bin:/bin HOME="${teardown}" TUIST_AGENT_ROOT="${teardown}" \
+  TUIST_RUNNER_JIT_PATH="${teardown}/jit/jit" TUIST_RUNNER_STATE_DIR="${teardown}/bk" \
+  TUIST_RUNNER_SHELL_WORKDIR="${teardown}/work" TMPDIR="${teardown}" \
+  TUIST_CACHE_VOLUME_URL=http://127.0.0.1:1 TUIST_CACHE_VOLUME_POD=pod-1 TUIST_CACHE_VOLUME_UID=uid-1 \
+  TEARDOWN_CALLS="${teardown}/calls" EXECUTOR_DONE="${teardown}/done" EXECUTOR_EXIT=7 \
+  bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1)
+provider_rc=$?
+set -e
+test "${provider_rc}" = 7
+printf -- '--volume-teardown after\n' | cmp - "${teardown}/calls"
+grep -Fx 'TUIST_CACHE_VOLUME_URL=http://127.0.0.1:1' "${teardown}/.bitrise/tuist-runner-job.env" >/dev/null
+grep -Fx 'TUIST_CACHE_VOLUME_POD=pod-1' "${teardown}/.bitrise/tuist-runner-job.env" >/dev/null
+grep -Fx 'TUIST_CACHE_VOLUME_UID=uid-1' "${teardown}/.bitrise/tuist-runner-job.env" >/dev/null
+rm -f /tmp/tuist-bitrise-agent.log /tmp/tuist-runner-job-started /tmp/tuist-runner-watchdog.pid
+echo "ok: a Bitrise build's job env file carries the cache volume routing and the build hands its volumes back"
+
 # Pod deletion's SIGTERM reaches the executor, the teardown waits for it to
 # finish cancelling instead of racing it, and its own exit code is kept.
 for provider in api gitlab buildkite bitrise; do
