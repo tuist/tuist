@@ -322,19 +322,24 @@ Profile routes to yet.
 
 ## Warmed simulators
 
-A bundle run with `warm_simulators` boots the iOS simulators customer
-jobs use most once, waits for the guest's first-boot work to settle,
-and shuts them down (`warm-simulators.sh`). They ship shut down, so an
-unused one costs only disk, and a job's first boot of one is a warm
-boot. It is opt-in: single-Xcode images, betas and the
-xcresult-processor base are not warmed.
+Every bundle run boots the newest runtime's iPhones and the iOS
+simulators customer jobs use most once, waits for the guest's first-boot
+work to settle, and shuts them down (`warm-simulators.sh`). They ship
+shut down, so an unused one costs only disk, and a job's first boot of
+one is a warm boot. `warm_simulators` defaults on and is the opt-out;
+single-Xcode images, betas and the xcresult-processor base are never
+warmed. It used to be opt-in, set on a bundle's last link, and Xcode 27.3
+joined bundle-27 without it: sessions booted iOS 27.3 cold and ran their
+first tests at a load of 170 for about five minutes (2026-12-16).
 
 - **Set.** From usage: the server ranks the iOS simulators CI used on
   each bundle's pools over the last 14 days (`Tuist.Runners.WarmSimulators`,
   daily) into production's `tuist-runner-warm-simulators` ConfigMap, one
-  key per bundle tag. A warming run reads its bundle's list (the
-  `warm-set` job) and warms it most-used first, then the default rule's
-  devices, up to six devices (three on bundle-26, whose disk budget is
+  key per bundle tag. A warming run warms the default rule's devices on
+  the newest iOS runtime first (a runtime that just joined has no usage,
+  and it is what `name=` destinations and repository Macs boot), then
+  its bundle's list (the `warm-set` job) most-used first, then the rest
+  of the default rule's devices, up to six devices (three on bundle-26, whose disk budget is
   tighter), skipping any the image lacks. Without usage, or when the read
   fails, it warms the default rule: on each iOS runtime of the newest
   major, the highest `iPhone <N> Pro` and `iPhone <N>`, and a
@@ -357,17 +362,14 @@ xcresult-processor base are not warmed.
   moves them into runner's, where they still boot warm after the clone's
   new serial (experiment branch `exp/simulator-warm-overlay`).
 
-Set `warm_simulators` on a bundle's last link, after which no Xcode
-joins it: warming covers only the runtimes installed so far. To warm a
-bundle that exists, rebuild it in one run with the flag:
+Each link warms the runtimes installed so far; devices an earlier link
+warmed are skipped. To warm a bundle that exists, rebuild it in one run:
 
 ```
 gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-27 \
-  -f bundle_first=true -f xcode_version="27.0 27.1 27.2" \
-  -f warm_simulators=true
+  -f bundle_first=true -f xcode_version="27.0 27.1 27.2 27.3"
 gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-26 \
-  -f bundle_first=true -f xcode_version="26.0.1 26.1.1 26.3 26.5 26.6" \
-  -f warm_simulators=true
+  -f bundle_first=true -f xcode_version="26.0.1 26.1.1 26.3 26.5 26.6"
 ```
 
 ## Promoting a new Xcode to customer runners

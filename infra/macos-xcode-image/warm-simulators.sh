@@ -10,11 +10,12 @@
 #
 # - WARM_DEVICES, when set, is the whole set, and a device the image lacks
 #   fails the build.
-# - Otherwise WARM_USAGE, the devices CI used on this bundle most-used first
-#   (the server's `tuist-runner-warm-simulators` ConfigMap, see
-#   Tuist.Runners.WarmSimulators), then the default rule's devices, warming the
-#   first WARM_LIMIT (0: all) the image holds. Devices the image lacks are
-#   skipped, so a list from usage never fails the build.
+# - Otherwise the default rule's devices on the newest iOS runtime, then
+#   WARM_USAGE, the devices CI used on this bundle most-used first (the
+#   server's `tuist-runner-warm-simulators` ConfigMap, see
+#   Tuist.Runners.WarmSimulators), then the rest of the default rule's devices,
+#   warming the first WARM_LIMIT (0: all) the image holds. Devices the image
+#   lacks are skipped, so a list from usage never fails the build.
 #
 # The default rule: on each iOS runtime of the newest iOS major in the image,
 # the default-created device named `iPhone <N> Pro` with the highest N, and the
@@ -39,18 +40,28 @@ if [ -n "${WARM_DEVICES:-}" ]; then
   strict=true LIMIT=0
 else
   strict=false
-  WARM_DEVICES="${WARM_USAGE:-}
-$(echo "$list" | $JQ -r '
+  # Each default device, tagged 1 when its runtime is the image's newest iOS
+  # (the one a `name=` destination and a sandbox's boot resolve to).
+  defaults=$(echo "$list" | $JQ -r '
+    def ver: capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | (.a | tonumber) * 1000 + (.b | tonumber);
     .devices | to_entries
     | map(select(.key | test("SimRuntime\\.iOS-[0-9]+-")))
     | (map(.key | capture("iOS-(?<m>[0-9]+)-").m | tonumber) | max) as $major
-    | map(select(.key | test("SimRuntime\\.iOS-\($major)-")))[]
-    | .key as $rt | .value as $devs
-    | if ($devs | length) == 1 then "\($rt)|\($devs[0].name)"
+    | map(select(.key | test("SimRuntime\\.iOS-\($major)-")))
+    | (map(.key | ver) | max) as $newest
+    | .[]
+    | .key as $rt | .value as $devs | (if ($rt | ver) == $newest then 1 else 0 end) as $n
+    | if ($devs | length) == 1 then "\($n)\t\($rt)|\($devs[0].name)"
       else
-        ([$devs[] | select(.name | test("^iPhone [0-9]+ Pro$"))] | max_by(.name | capture("(?<n>[0-9]+)").n | tonumber) | select(. != null) | "\($rt)|\(.name)"),
-        ([$devs[] | select(.name | test("^iPhone [0-9]+$"))] | max_by(.name | capture("(?<n>[0-9]+)").n | tonumber) | select(. != null) | "\($rt)|\(.name)")
-      end')"
+        ([$devs[] | select(.name | test("^iPhone [0-9]+ Pro$"))] | max_by(.name | capture("(?<n>[0-9]+)").n | tonumber) | select(. != null) | "\($n)\t\($rt)|\(.name)"),
+        ([$devs[] | select(.name | test("^iPhone [0-9]+$"))] | max_by(.name | capture("(?<n>[0-9]+)").n | tonumber) | select(. != null) | "\($n)\t\($rt)|\(.name)")
+      end')
+  # The newest runtime's devices go first, ahead of usage: a runtime that just
+  # joined the bundle has no usage yet, so the usage list filled the limit with
+  # older runtimes' devices and left it cold (iOS 27.3 on bundle-27, 2026-12).
+  WARM_DEVICES="$(printf '%s\n' "$defaults" | awk -F'\t' '$1 == 1 {print $2}')
+${WARM_USAGE:-}
+$(printf '%s\n' "$defaults" | awk -F'\t' '$1 == 0 {print $2}')"
 fi
 WARM_DEVICES=$(printf '%s' "$WARM_DEVICES" | tr ';' '\n')
 [ -n "$(printf '%s' "$WARM_DEVICES" | tr -d '[:space:]')" ] || { echo 'warm-simulators: no iOS simulators to warm' >&2; exit 1; }

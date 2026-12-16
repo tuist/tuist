@@ -111,7 +111,7 @@ variable "memory_gb" {
 variable "warm_simulators" {
   type        = bool
   default     = false
-  description = "Boot the most-used iOS simulators once and shut them down (warm-simulators.sh). Opt-in: macos-xcode-image.yml sets it, with 8 vCPU, only for a bundle run that asks for it."
+  description = "Boot the newest runtime's iPhones and the most-used iOS simulators once and shut them down (warm-simulators.sh). macos-xcode-image.yml sets it, with 8 vCPU, on every bundle run unless warm_simulators is turned off."
 }
 
 variable "warm_simulator_devices" {

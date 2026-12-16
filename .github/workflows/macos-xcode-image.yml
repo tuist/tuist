@@ -86,10 +86,10 @@ on:
         type: boolean
         default: false
       warm_simulators:
-        description: "Bundle runs only: after installing the Xcodes, boot the most-used iOS simulators once and shut them down (warm-simulators.sh), on an 8 vCPU builder VM. Set it on a bundle's last link."
+        description: "Bundle runs: after installing the Xcodes, boot the newest runtime's iPhones and the most-used iOS simulators once and shut them down (warm-simulators.sh), on an 8 vCPU builder VM. On by default so an Xcode added to a bundle never ships its runtime cold; single-Xcode runs ignore it."
         required: false
         type: boolean
-        default: false
+        default: true
       warm_simulator_devices:
         description: "With warm_simulators: the devices to warm instead of the ones CI uses on the bundle (the warm-set job) and warm-simulators.sh's default set, as `<runtime>|<device>` separated by `;` (e.g. `iOS-26-5|iPhone 17 Pro;iOS-26-5|iPhone 17`). Each warmed device takes about 2 GB of the runner's disk budget."
         required: false
@@ -151,7 +151,7 @@ jobs:
   # warm-simulators.sh falls back to its default rule.
   warm-set:
     needs: route
-    if: inputs.warm_simulators && inputs.warm_simulator_devices == '' && github.ref == 'refs/heads/main'
+    if: inputs.warm_simulators && inputs.bundle_tag != '' && inputs.warm_simulator_devices == '' && github.ref == 'refs/heads/main'
     # GitHub-hosted on purpose: our runner fleet also runs customer jobs,
     # whose host could ask for this job's OIDC token.
     runs-on: ubuntu-latest
@@ -410,10 +410,12 @@ jobs:
                    echo "::error::bundle_tag needs base_image set to the bundle so far (ghcr.io/tuist/...), or bundle_first for its first Xcode"; exit 1
                  fi ;;
             esac
-          elif [ "$WARM_SIMULATORS" = true ]; then
-            echo "::error::warm_simulators is for bundle runs (bundle_tag set) only"; exit 1
           elif [ "$(echo $XCODE_VERSION | wc -w)" -ne 1 ]; then
             echo "::error::Only a bundle run (bundle_tag set) takes several Xcode versions, not '${XCODE_VERSION}'"; exit 1
+          else
+            # Single-Xcode images, betas and the xcresult-processor base are
+            # never warmed; warm_simulators defaults on for bundles only.
+            WARM_SIMULATORS=false
           fi
           bundle_var=false
           if [ -n "$BUNDLE_TAG" ] && [ "$BUNDLE_FIRST" != true ]; then bundle_var=true; fi
