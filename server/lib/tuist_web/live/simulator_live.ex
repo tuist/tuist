@@ -36,6 +36,7 @@ defmodule TuistWeb.SimulatorLive do
         head_title:
           "#{simulator.device_type} · #{dgettext("dashboard_sandboxes", "Simulators")} · #{account.name} · Tuist",
         simulator: simulator,
+        creator: Simulators.creator(simulator),
         state: :starting,
         log_app_id: "",
         logs: nil,

@@ -20,6 +20,8 @@ defmodule Tuist.Sandboxes.Simulators do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.User
   alias Tuist.Accounts.UserToken
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
@@ -108,12 +110,12 @@ defmodule Tuist.Sandboxes.Simulators do
 
     with :ok <- platform_enabled(account, platform) do
       simulator =
-        Repo.insert!(%Simulator{
-          account_id: account.id,
-          platform: platform,
-          device_type: device_type,
-          last_active_at: now()
-        })
+        Repo.insert!(
+          struct!(
+            %Simulator{account_id: account.id, platform: platform, device_type: device_type, last_active_at: now()},
+            Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id])
+          )
+        )
 
       task = Task.Supervisor.async_nolink(Tuist.Sandboxes.Tasks, fn -> boot(account, simulator, opts) end)
 
@@ -161,6 +163,41 @@ defmodule Tuist.Sandboxes.Simulators do
 
     if host = host_id && Repo.get(Sandbox, host_id), do: delete_empty_host(host)
   end
+
+
+  @doc """
+  Who created the simulator, for display: `%{name: name, kind: kind}`, where
+  `kind` is `:user` (the user's account handle), `:token` (an account
+  token's name, which names nobody) or `:unknown` (created before creators
+  were recorded, or by a deleted user or token, or another identity).
+  """
+  def creator(%Simulator{created_by_user_id: user_id}) when not is_nil(user_id) do
+    query =
+      from(u in User,
+        join: a in Account,
+        on: a.user_id == u.id,
+        where: u.id == ^user_id and u.active == true and is_nil(u.disabled_at),
+        select: a.name
+      )
+
+    case Repo.one(query) do
+      nil -> %{name: nil, kind: :unknown}
+      name -> %{name: name, kind: :user}
+    end
+  end
+
+  def creator(%Simulator{created_by_account_token_id: token_id, account_id: account_id}) when not is_nil(token_id) do
+    case Repo.one(from(t in AccountToken, where: t.id == ^token_id and t.account_id == ^account_id, select: t.name)) do
+      nil -> %{name: nil, kind: :unknown}
+      name -> %{name: name, kind: :token}
+    end
+  end
+
+  def creator(%Simulator{}), do: %{name: nil, kind: :unknown}
+
+  @doc "When the simulator is deleted if nothing uses it before then (`reap/0`)."
+  def idle_deletion_at(%Simulator{last_active_at: last_active_at}),
+    do: DateTime.add(last_active_at, @idle_seconds, :second)
 
   @doc "The account's simulators, newest first."
   def list(%Account{id: account_id}) do
