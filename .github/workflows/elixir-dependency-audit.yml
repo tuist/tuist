@@ -3,7 +3,8 @@ name: Elixir Dependency Audit
 # Checks every tracked mix.lock against OSV advisories, including git-pinned
 # dependencies, which `mix hex.audit` and OSV scanners skip. It runs on changes
 # to lockfiles and daily, so advisories published after a lockfile last
-# changed fail main and alert Slack through notify-failure.yml. Accept a finding
+# changed fail main, and notify-failure.yml sends the failure to the Amp CI
+# failure listener. Accept a finding
 # by adding it to .github/elixir-audit-ignore with a reason.
 
 on:

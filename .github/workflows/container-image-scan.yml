@@ -13,8 +13,8 @@ name: Container Image Scan
 #
 # The scan does not gate the deploy: it runs after it, only reads images
 # from ghcr.io, and an upstream CVE never blocks a hotfix. It fails on fixable HIGH and CRITICAL findings that
-# `.trivyignore` does not explain, which alerts Slack through
-# notify-failure.yml. Every finding lands in the repository's Security tab
+# `.trivyignore` does not explain, which notify-failure.yml sends to the Amp
+# CI failure listener. Every finding lands in the repository's Security tab
 # (Code scanning, one category per image) and the full JSON report is kept
 # as an artifact. Triage follows the handbook's vulnerability scanning
 # policy: rebuild or upgrade, or add the CVE to `.trivyignore` with a reason.

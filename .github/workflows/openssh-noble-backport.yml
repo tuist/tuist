@@ -4,7 +4,7 @@ name: OpenSSH Noble Backport
 # (OPENSSH_NOBLE_SOURCE in infra/cluster-api-provider-tuist/Dockerfile), and
 # hosts on it take no OpenSSH updates from apt. Fails when resolute-security
 # has a newer openssh than the Dockerfile pins, printing the pins for the
-# bump; notify-failure.yml posts it to Slack.
+# bump; notify-failure.yml sends it to the Amp CI failure listener.
 
 on:
   schedule:
