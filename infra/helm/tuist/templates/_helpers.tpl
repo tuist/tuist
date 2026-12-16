@@ -2579,10 +2579,6 @@ their own images and pools for everyone else.
 {{- if include "tuist.macosRunnerCandidateImage" (dict "root" $ "xcodeVersion" $key) -}}
 {{- $pools = append $pools (dict "name" (printf "%s-%s-%s-candidate" $prefix $site $xcodeTag) "site" $site "fleet" $fleet) -}}
 {{- end -}}
-{{- /* A line's shape trial (`rackFleet.runners.trialPools`), which `Catalog.trial_pool_name/1` finds here. */ -}}
-{{- with get ($runners.trialPools | default dict) $key -}}
-{{- $pools = append $pools (dict "name" (printf "%s-%s-%s-trial-%dvcpu" $prefix $site $xcodeTag (int .vcpus)) "site" $site "fleet" $fleet) -}}
-{{- end -}}
 {{- range $shape := ($.Values.runnersFleet.shapes | default list) -}}
 {{- if not $shape.default -}}
 {{- $shapeKey := printf "%dvcpu-%dgb" (int $shape.vcpus) (int $shape.memoryGb) -}}

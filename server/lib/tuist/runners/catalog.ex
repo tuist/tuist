@@ -40,9 +40,6 @@ defmodule Tuist.Runners.Catalog do
   @macos_unsuffixed_os_version "macos-26"
   @macos_release_names %{26 => "Tahoe", 27 => "Golden Gate"}
 
-  # A line's shape trial pool is `<pool>-trial-<n>vcpu`; see `trial_pool_name/1`.
-  @trial_infix "-trial-"
-
   @doc """
   True when `platform` is a known runner platform and `vcpus`/`memory_gb`
   are positive integers. Shared by the billing and session-tracking paths
@@ -561,34 +558,15 @@ defmodule Tuist.Runners.Catalog do
   def candidate_pool_name(_pool), do: nil
 
   @doc """
-  The shape trial rack pool of `pool`, `<pool>-trial-<n>vcpu`, when the
-  environment declares one (`TUIST_RUNNERS_SITE_POOLS`, from
-  `rackFleet.runners.trialPools`), else `nil`. It runs the line's image and
-  default shape on a bigger guest. It is not an image candidate: image
-  rollouts, their probes and their gate key on `-candidate` only.
-  """
-  def trial_pool_name(pool) when is_binary(pool) do
-    prefix = pool <> @trial_infix
-
-    Tuist.Environment.runners_site_pools()
-    |> Map.keys()
-    |> Enum.filter(&String.starts_with?(&1, prefix))
-    |> Enum.min(fn -> nil end)
-  end
-
-  def trial_pool_name(_pool), do: nil
-
-  @doc """
   The pools whose queued jobs a runner of `fleet_name` takes: its own, and,
-  for a line's own pool, its candidate's and its trial pool's. Jobs routed to
-  either then run on whichever pool has a runner free first, so trying a
-  release or a shape never makes a job wait for that pool's runner while its
-  line has a warm one. Explicit `shape-macos-…` pool labels stay pinned to
-  their requested pool; the queue query excludes them when claiming another
-  pool's jobs.
+  for a line's own pool, its candidate pool's. Jobs routed to a candidate then
+  run on whichever image has a runner free first, so trying a release never
+  makes a job wait for a candidate runner while its line has a warm one.
+  Explicit `shape-macos-…` pool labels stay pinned to their requested pool;
+  the queue query excludes them when claiming another pool's jobs.
   """
   def claimable_fleet_names(fleet_name) when is_binary(fleet_name) do
-    [fleet_name | List.wrap(candidate_pool_name(fleet_name))] ++ List.wrap(trial_pool_name(fleet_name))
+    [fleet_name | List.wrap(candidate_pool_name(fleet_name))]
   end
 
   @doc """

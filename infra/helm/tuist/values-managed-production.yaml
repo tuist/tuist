@@ -2136,21 +2136,13 @@ rackFleet:
         outlet: "10"
   machine:
     # Two 8 vCPU / 24 GB guests or one 16 vCPU / 48 GB guest (the rack's
-    # `guestShapes` below): memory and Apple's two-guest cap (`guestCapacity`,
-    # tart-kubelet's `tuist.dev/macos-vm`) bind those, with 16 of the 64 GB
-    # left to the host. The M5 Pro has 18 cores (6 at the top performance
-    # level, 12 below), all advertised: a guest's vCPUs are host threads macOS
-    # schedules on any core, so nothing ever reserved cores for the host, and
-    # with 8 vCPU guests the 2 unclaimed cores still absorb its work. The 18
-    # let a 9 vCPU guest (`trialPools` below) sit beside an 8 or a 9.
-    # Benchmarked on ber1-runner-b01 in October 2026: two 8 vCPU guests built
-    # about 10% faster than two 6 vCPU guests and a host finished about 12%
-    # more builds an hour; a ninth vCPU per guest and more memory per vCPU
-    # changed nothing for builds. On 2026-12-15 runnersbench's CI total ran
-    # 30.4 s on a 9 vCPU guest against 32.0 s on 8 with the host idle, and
-    # 35.7 s against 37.1 s with 9 or 8 busy threads standing in for the other
-    # guest.
-    hostCPU: 18
+    # `guestShapes` below), both dimensions binding at the same count, and 2 of
+    # the 18 cores and 16 of the 64 GB left to the host. Apple's licence caps a
+    # host at two macOS guests. Benchmarked on ber1-runner-b01 in October 2026:
+    # two 8 vCPU guests built about 10% faster than two 6 vCPU guests and a host
+    # finished about 12% more builds an hour; a ninth vCPU per guest and more
+    # memory per vCPU changed nothing.
+    hostCPU: 16
     hostMemoryMB: 49152
     guestCapacity: 2
     # guests x 2 + 1: a Pod stays bound to its Node after it finishes, so each
@@ -2334,22 +2326,6 @@ rackFleet:
         vcpus: 16
         memoryGb: 48
         diskGb: 400
-    # A 9 vCPU guest for the Golden Gate line's 8 vCPU / 24 GB jobs, for the
-    # accounts on `runner_shape_trial` (Tuist's own to start), billed as 8 vCPU.
-    # A busy trial runner holds the slot the same job would have held on the
-    # line. The trial adds at most one warm runner on top of the line's,
-    # funded after pools with cold jobs, and idle it yields to any pool's
-    # queued job like other warm capacity. The line's pool claims and counts
-    # its jobs too, so they wait no longer than they did on the line. Over the
-    # 7 days to 2026-12-15 running macOS jobs peaked at 56 of the rack's 76
-    # guest slots (p99 39).
-    trialPools:
-      "bundle-27-macos-27":
-        vcpus: 9
-        memoryGb: 24
-        autoscaling:
-          minWarmPoolFloor: 1
-          maxReplicas: 4
   # The fleet's sites other than ber1 (`site`). While a site's runners are off,
   # its minis register with their own fleet, tuist-tuist-rack-fleet-<site>, and
   # run nothing. Turning them on moves the minis onto the rack fleet, so the

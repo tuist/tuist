@@ -773,7 +773,7 @@ defmodule Tuist.Runners.Dispatch do
   # that pool.
   defp profile_pool_name(account, %{platform: :macos} = profile) do
     pool = bundle_pool_name(account, profile) || Catalog.site_pool_name(profile)
-    candidate_pool_name(account, pool) || trial_pool_name(account, pool) || pool || Catalog.pool_name(profile)
+    candidate_pool_name(account, pool) || pool || Catalog.pool_name(profile)
   end
 
   # A Linux shape's pool has a candidate only while a Linux runner image
@@ -803,22 +803,6 @@ defmodule Tuist.Runners.Dispatch do
     with candidate when is_binary(candidate) <- Catalog.candidate_pool_name(pool),
          true <- candidate_routed?(account, candidate) do
       candidate
-    else
-      _ -> nil
-    end
-  end
-
-  # A line can run a shape trial on its default shape, `<pool>-trial-<n>vcpu`
-  # (`rackFleet.runners.trialPools`): the line's image on a bigger guest. The
-  # accounts on `runner_shape_trial` queue there, after any image candidate
-  # their rollout wave routes them to. The job keeps the profile's shape, so
-  # billing and concurrency limits do not change. The line's own pool also
-  # takes the trial's queued jobs and counts them as its demand, so a routed
-  # job never waits for a trial runner.
-  defp trial_pool_name(account, pool) do
-    with trial when is_binary(trial) <- Catalog.trial_pool_name(pool),
-         true <- FeatureFlags.runner_shape_trial_enabled?(account) do
-      trial
     else
       _ -> nil
     end

@@ -818,18 +818,6 @@ defmodule Tuist.Runners do
     end
   end
 
-  # The jobs routed to a line pool's shape trial pool, by account. The line's
-  # runners take them too, so they are also the line's demand: the line scales
-  # for them as it did before they were routed, and a routed job waits no
-  # longer than it would have on the line. The trial pool counts them as well,
-  # capped by its `maxReplicas`. Empty for a pool without a trial.
-  defp routed_to_trial(fleet_name) do
-    case Catalog.trial_pool_name(fleet_name) do
-      nil -> %{}
-      trial -> Jobs.queued_routed_count_by_account(trial)
-    end
-  end
-
   # An image pool's runner Pods each run one job's image, so the controller
   # creates them per image: the dispatchable queued jobs counted by image,
   # oldest first, each account up to its headroom and all of them up to the
@@ -968,12 +956,10 @@ defmodule Tuist.Runners do
   # capped in that case, so nothing is withheld.
   defp dispatchable_queued_count(fleet_name) do
     queued_by_account =
-      Enum.reduce(
-        [routed_to_candidate(fleet_name), routed_to_trial(fleet_name)],
+      Map.merge(
         Jobs.queued_count_by_fleet_and_account(fleet_name),
-        fn routed, acc ->
-          Map.merge(acc, routed, fn _account_id, own, extra -> own + extra end)
-        end
+        routed_to_candidate(fleet_name),
+        fn _account_id, own, routed -> own + routed end
       )
 
     raw = queued_by_account |> Map.values() |> Enum.sum()

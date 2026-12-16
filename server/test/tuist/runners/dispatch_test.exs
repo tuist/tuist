@@ -1248,52 +1248,6 @@ defmodule Tuist.Runners.DispatchTest do
       assert own == "#{prefix}-ber1-26-6"
     end
 
-    test "a line's shape trial pool takes only accounts on the shape trial flag, and the line claims its jobs", %{
-      account: account,
-      prefix: prefix
-    } do
-      other = AccountsFixtures.organization_fixture(preload: [:account]).account
-      line = "#{prefix}-ber1-bundle-26"
-      trial = "#{line}-trial-9vcpu"
-
-      for owner <- [account, other] do
-        Repo.insert!(%Profile{
-          account_id: owner.id,
-          name: "bundled",
-          platform: :macos,
-          xcode_version: "26.4.1",
-          vcpus: Catalog.default_shape(:macos).vcpus,
-          memory_gb: Catalog.default_shape(:macos).memory_gb
-        })
-      end
-
-      stub(Environment, :runner_macos_bundles, fn ->
-        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.4.1"]}]
-      end)
-
-      stub(Environment, :runners_site_pools, fn ->
-        %{
-          line => %{site: "ber1", platform: :macos},
-          trial => %{site: "ber1", platform: :macos}
-        }
-      end)
-
-      stub(FunWithFlags, :enabled?, fn
-        :runner_shape_trial, [for: %{id: id}] -> id == account.id
-        _, _ -> false
-      end)
-
-      assert {:ok, %{pool_name: ^trial} = target} = Dispatch.resolve_dispatch_target(account, ["tuist-bundled"])
-      # The job keeps the profile's shape, so billing and limits stay the same.
-      assert target.vcpus == Catalog.default_shape(:macos).vcpus
-
-      assert {:ok, %{pool_name: ^line}} = Dispatch.resolve_dispatch_target(other, ["tuist-bundled"])
-
-      # The line's runners take the trial's queued jobs; the trial is not an image candidate.
-      assert Catalog.claimable_fleet_names(line) == [line, trial]
-      assert Catalog.candidate_pool_name(line) == nil
-    end
-
     test "a runner image rollout that owns the candidate pool routes it by wave instead of the flag", %{
       account: account,
       prefix: prefix

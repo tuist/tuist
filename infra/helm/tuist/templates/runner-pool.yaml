@@ -262,7 +262,7 @@ recorded, billed and counted against concurrency limits at the shape the
 profile names, while its Pods are sized to the guest. A guest smaller than its
 shape fails the render, since a job would get less than its profile names.
 */}}
-{{- $placements = append $placements (dict "fleet" (include "tuist.rackFleetName" .) "site" .Values.rackFleet.site "overrides" ($rackRunners.xcodeOverrides | default dict) "autoscaling" $rackRunners.autoscaling "rollout" $rackRunners.rollout "shapes" $rackShapes "guestShapes" ($rackRunners.guestShapes | default dict) "trialPools" ($rackRunners.trialPools | default dict) "stacked" ($rackRunners.stackedImages | default false)) }}
+{{- $placements = append $placements (dict "fleet" (include "tuist.rackFleetName" .) "site" .Values.rackFleet.site "overrides" ($rackRunners.xcodeOverrides | default dict) "autoscaling" $rackRunners.autoscaling "rollout" $rackRunners.rollout "shapes" $rackShapes "guestShapes" ($rackRunners.guestShapes | default dict) "stacked" ($rackRunners.stackedImages | default false)) }}
 {{- end }}
 {{- /*
 The pools of the images macOS sandbox templates are cloned from
@@ -390,33 +390,6 @@ for a candidate runner while the line has a warm one.
 {{- end }}
 {{- $variants = append $variants (dict "name" $candidatePoolName "image" . "dispatchLabel" (printf "shape-macos-%s%s-candidate" $sitePart $xcodeTag) "candidate" true) }}
 {{- end }}
-{{- /*
-A line in `rackFleet.runners.trialPools` renders a shape trial beside its own
-pool, `…-<line>-trial-<n>vcpu`: the line's image, labels and default shape on a
-bigger guest (`vcpus`, `memoryGb`, at least the line's guest). Only accounts on
-`runner_shape_trial` dispatch to it, their jobs keep the profile's shape for
-billing and limits, and the line's own pool also claims and counts them
-(`Tuist.Runners.Catalog.claimable_fleet_names/1`), so a routed job never waits
-for a trial runner. It is not an image candidate: it carries
-`tuist.dev/shape-trial`, never `tuist.dev/runner-image-candidate`, and its name
-never ends in `-candidate`, so rollouts, their probes and their gate pass it
-by, while promoting the line moves its image with the line's other pools. It
-learns no warm floor and keeps at most one runner warm, funded after pools with
-cold jobs (`AllocateCompute`), and `maxReplicas` caps it.
-*/}}
-{{- with get ($placement.trialPools | default dict) $xcodeVersion }}
-{{- $trialVcpus := int (required (printf "rackFleet.runners.trialPools.%s.vcpus required" $xcodeVersion) .vcpus) }}
-{{- $trialMemoryGb := int (.memoryGb | default (div (int $guestMem) 1024)) }}
-{{- if or (le (mul $trialVcpus 1000) (int $guestCPU)) (lt (mul $trialMemoryGb 1024) (int $guestMem)) }}
-{{- fail (printf "rackFleet.runners.trialPools.%s must be a bigger guest than the line's %d milli / %d MB" $xcodeVersion (int $guestCPU) (int $guestMem)) }}
-{{- end }}
-{{- $trialSuffix := printf "trial-%dvcpu" $trialVcpus }}
-{{- $managedTrialPoolName := printf "tuist-tuist-runner-pool-macos-%s%s-%s" $sitePart $xcodeTag $trialSuffix }}
-{{- if gt (len $managedTrialPoolName) 63 }}
-{{- fail (printf "macOS pool %s is %d characters, over the 63 a label value takes; shorten its Xcode or bundle key" $managedTrialPoolName (len $managedTrialPoolName)) }}
-{{- end }}
-{{- $variants = append $variants (dict "name" (printf "%s-%s" $poolName $trialSuffix) "image" $poolImage "dispatchLabel" (printf "shape-macos-%s%s-%s" $sitePart $xcodeTag $trialSuffix) "candidate" false "trial" true "guestCPU" (mul $trialVcpus 1000) "guestMem" (mul $trialMemoryGb 1024) "autoscaling" (.autoscaling | default dict)) }}
-{{- end }}
 {{- end }}
 {{- range $variant := $variants }}
 ---
@@ -433,9 +406,6 @@ metadata:
     {{- if $variant.candidate }}
     tuist.dev/runner-image-candidate: "true"
     {{- end }}
-    {{- if $variant.trial }}
-    tuist.dev/shape-trial: "true"
-    {{- end }}
     {{- if $bundle }}
     tuist.dev/xcode-bundle: {{ $xcodeVersion | quote }}
     {{- if gt $pullGiB 0 }}
@@ -451,15 +421,13 @@ metadata:
     tuist.dev/shape-vcpus: {{ div $defaultCPU 1000 | quote }}
     tuist.dev/shape-memory-gb: {{ div $defaultMem 1024 | quote }}
     tuist.dev/shape-default: "true"
-    {{- $variantGuestCPU := int ($variant.guestCPU | default $guestCPU) }}
-    {{- $variantGuestMem := int ($variant.guestMem | default $guestMem) }}
-    {{- if or (ne $variantGuestCPU (int $podCPU)) (ne $variantGuestMem (int $podMem)) }}
-    tuist.dev/guest-shape: {{ printf "%dvcpu-%dgb" (div $variantGuestCPU 1000) (div $variantGuestMem 1024) | quote }}
+    {{- if or (ne (int $guestCPU) (int $podCPU)) (ne (int $guestMem) (int $podMem)) }}
+    tuist.dev/guest-shape: {{ printf "%dvcpu-%dgb" (div (int $guestCPU) 1000) (div (int $guestMem) 1024) | quote }}
     {{- end }}
     {{- if $xcode.default }}
     tuist.dev/xcode-default: "true"
     {{- end }}
-    {{- if and (has $xcodeVersion $sandboxXcodeVersions) (not $variant.candidate) (not $variant.trial) }}
+    {{- if and (has $xcodeVersion $sandboxXcodeVersions) (not $variant.candidate) }}
     tuist.dev/macos-sandbox-template: "true"
     {{- end }}
     {{- with $site }}
@@ -476,23 +444,13 @@ spec:
     {{- range $runnerLabels }}
     - {{ . | quote }}
     {{- end }}
-  podCPUMilli: {{ $variant.guestCPU | default $guestCPU }}
-  podMemoryMB: {{ $variant.guestMem | default $guestMem }}
+  podCPUMilli: {{ $guestCPU }}
+  podMemoryMB: {{ $guestMem }}
   {{- $idleTimeout := dig "idleTimeoutSeconds" ($.Values.runnersFleet.idleTimeoutSeconds | default 0) $override }}
   {{- if gt (int $idleTimeout) 0 }}
   idleTimeoutSeconds: {{ $idleTimeout }}
   {{- end }}
-  {{- if $variant.trial }}
-  {{- /* The trial's own block, never the line's: the line keeps its floors and
-  learned seats, and the trial adds at most one warm runner on top, which
-  yields to any pool's queued job like other warm capacity. */}}
-  autoscaling:
-    enabled: {{ dig "enabled" true $variant.autoscaling }}
-    minWarmPoolFloor: {{ min 1 (dig "minWarmPoolFloor" 0 $variant.autoscaling) }}
-    holdRecentPeak: false
-    maxReplicas: {{ required (printf "rackFleet.runners.trialPools.%s.autoscaling.maxReplicas required: the trial's runner cap" $xcodeVersion) (dig "maxReplicas" nil $variant.autoscaling) }}
-    scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $variant.autoscaling }}
-  {{- else if $autoscaling }}
+  {{- if $autoscaling }}
   autoscaling:
     enabled: {{ dig "enabled" false $autoscaling }}
     {{- if $variant.candidate }}

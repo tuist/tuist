@@ -41,9 +41,6 @@ defmodule Tuist.Runners.LearnedWarmFloors do
   release then sit on the image every account of the line can use, instead
   of holding seats only those accounts' jobs reach (on 2026-12-05 the
   Golden Gate candidate held 7 idle runners for one account's 54 jobs).
-  A line's shape trial pool (`<pool>-trial-<n>vcpu`) learns nothing either,
-  for the same reason, so routing an account there leaves the line's learned
-  floor as it was.
 
   One query computes every pool. Each replica caches the result for ten
   minutes, so the autoscaler's polls never reach ClickHouse.
@@ -112,7 +109,7 @@ defmodule Tuist.Runners.LearnedWarmFloors do
     query = """
     WITH jobs AS (
       SELECT
-        replaceRegexpOne(argMax(fleet_name, updated_at), '-(candidate|trial-[0-9]+vcpu)$', '') AS fleet,
+        replaceRegexpOne(argMax(fleet_name, updated_at), '-candidate$', '') AS fleet,
         argMax(account_id, updated_at) AS account,
         argMax(enqueued_at, updated_at) AS enqueued,
         argMax(conclusion, updated_at) AS final_conclusion

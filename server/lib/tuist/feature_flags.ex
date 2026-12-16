@@ -378,20 +378,6 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether the account's macOS profiles on a line with a shape trial pool
-  (`<pool>-trial-<n>vcpu`, `rackFleet.runners.trialPools`) run there, on a
-  bigger guest billed as the profile's shape, instead of the line's own pool.
-  Lines without a trial pool are unaffected.
-  """
-  def runner_shape_trial_enabled?(account, flags \\ nil) do
-    Observability.feature_flag_evaluated(
-      :runner_shape_trial,
-      account,
-      flag_enabled?(:runner_shape_trial, account, flags)
-    )
-  end
-
-  @doc """
   Whether a verified GitHub Actions OIDC token binds the account's runner
   session to the job it names (`Tuist.Runners.ExecutionTokens.prove/1`).
   Production requires the `:runner_oidc_execution` flag for the account during
