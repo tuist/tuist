@@ -797,12 +797,25 @@ postgresql:
     # pg_stat_statements is preloaded for per-query latency observability:
     # queries grouped by parameterized fingerprint, with calls / mean /
     # stddev / max.
+    #
+    # Slow-statement logging traces single-row writes that stalled for
+    # 0.3-0.7 s (December 2026). With the extended protocol the logged
+    # duration excludes the commit, so a stall missing from the log was
+    # spent committing; the WAL timing in pg_stat_wal then shows whether
+    # the fsync or the standby wait took it. Bind values stay out of the
+    # log because rows such as sandbox commands hold customer content.
+    # All of these reload without a restart.
     parameters:
       max_connections: "400"
       shared_buffers: "4GB"
       effective_cache_size: "12GB"
       work_mem: "32MB"
       maintenance_work_mem: "512MB"
+      log_min_duration_statement: "250ms"
+      log_parameter_max_length: "0"
+      log_lock_waits: "on"
+      track_io_timing: "on"
+      track_wal_io_timing: "on"
     # `shared_preload_libraries` is a fixed parameter managed by the CNPG
     # operator and rejected by the admission webhook if listed under
     # `parameters` above — extra libs go in this list instead and the
