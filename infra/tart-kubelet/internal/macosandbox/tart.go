@@ -969,14 +969,22 @@ type guestReply struct {
 // from the share's is replaced. The stamp is read with the shell's own
 // builtins and copied last, so a call forks nothing before sudo and a copy
 // cut short is replaced on the next call.
+//
+// When the share cannot be read, the bridge runs the copy already on the
+// guest's disk, the one this sandbox ran before it paused, and a failed
+// update falls back to it too. Copying whenever the stamp was unreadable
+// made a share the guest could not read exit every call 1 before the bridge
+// started, which is what restored checkpoints showed: every ping failed in
+// 30 to 50 ms until "guest returned no completion proof" (9 sandboxes on
+// 2026-12-01..16).
 const guestBridge = `set -eu
 s="/Volumes/My Shared Files/sandbox-tools"
 l=/usr/local/libexec/tuist-sandbox
 v=; c=
 read -r v 2>/dev/null <"$s/version" || :
 read -r c 2>/dev/null <"$l/version" || :
-if [ -z "$v" ] || [ "$v" != "$c" ]; then
-	/usr/bin/sudo -n /bin/sh -c 'set -eu; /bin/mkdir -p "$2"; for f in sbx-macos sbx-worker version; do /bin/cp -X "$1/$f" "$2/.$f.$$"; /bin/chmod 0755 "$2/.$f.$$"; /bin/mv -f "$2/.$f.$$" "$2/$f"; done' sh "$s" "$l"
+if { [ -n "$v" ] && [ "$v" != "$c" ]; } || [ ! -x "$l/sbx-macos" ]; then
+	/usr/bin/sudo -n /bin/sh -c 'set -eu; /bin/mkdir -p "$2"; for f in sbx-macos sbx-worker version; do /bin/cp -X "$1/$f" "$2/.$f.$$"; /bin/chmod 0755 "$2/.$f.$$"; /bin/mv -f "$2/.$f.$$" "$2/$f"; done' sh "$s" "$l" || [ -x "$l/sbx-macos" ]
 fi
 exec /usr/bin/sudo -n -H -u runner /usr/bin/env PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin "$l/sbx-macos"`
 
@@ -996,6 +1004,11 @@ func (t *TartRuntime) guest(ctx context.Context, r *Record, request any, out fun
 		return result, err
 	}
 	// Do not include guest output or command credentials in host errors.
+	// Commands' output and credentials travel on stdout; stderr carries only
+	// what Tart, the shell, sudo and cp say about a bridge that never
+	// started, so its tail names the step that failed.
+	var stderr guestStderr
+	cmd.Stderr = &stderr
 	if err = cmd.Start(); err != nil {
 		return result, err
 	}
@@ -1029,8 +1042,24 @@ func (t *TartRuntime) guest(ctx context.Context, r *Record, request any, out fun
 	waitErr := cmd.Wait()
 	if result.Type == "" && err == nil {
 		err = errors.New("guest returned no completion proof")
+		if tail := strings.TrimSpace(string(stderr)); tail != "" {
+			err = fmt.Errorf("%w: %s", err, tail)
+		}
 	}
 	return result, errors.Join(err, waitErr)
+}
+
+// guestStderr keeps the last guestStderrBytes written to it.
+type guestStderr []byte
+
+const guestStderrBytes = 1024
+
+func (g *guestStderr) Write(p []byte) (int, error) {
+	*g = append(*g, p...)
+	if over := len(*g) - guestStderrBytes; over > 0 {
+		*g = (*g)[over:]
+	}
+	return len(p), nil
 }
 func (t *TartRuntime) Exec(ctx context.Context, r *Record, a protocol.ExecArgs, out func(protocol.Stream)) (protocol.ExecResult, error) {
 	timeout := a.TimeoutMs
