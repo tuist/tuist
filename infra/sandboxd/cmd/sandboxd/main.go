@@ -622,6 +622,28 @@ func main() {
 		return store.Get(templateName, manager.DefaultTemplateTag())
 	})
 
+	disk := diskusage.Accounter{
+		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
+		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), HostDataDir: os.Getenv("HOST_DATA_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
+	}
+	diskReport := func() protocol.DiskReport {
+		report, err := disk.Report()
+		if err != nil {
+			logger.Warn("measuring disk usage", "error", err)
+		}
+		metrics.DiskSandboxesBytes.Set(float64(report.SandboxesBytes))
+		metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
+		return report
+	}
+	// Measure before /metrics serves: the first report to the server comes
+	// a report interval after connecting, and until then every restart
+	// exported 0 bytes available (production, 2026-12-15). The hello's
+	// report walks the jails moments later; free space is one statfs.
+	if _, available, err := diskusage.Filesystem(dataDir); err == nil {
+		metrics.DiskAvailableBytes.Set(float64(available))
+	}
+	metrics.MemoryUsedBytes.Set(float64(hostinfo.MemoryUsed()))
+
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -674,17 +696,6 @@ func main() {
 		}()
 	}
 
-	disk := diskusage.Accounter{
-		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
-		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), HostDataDir: os.Getenv("HOST_DATA_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
-	}
-	diskReport := func() protocol.DiskReport {
-		report, err := disk.Report()
-		if err != nil {
-			logger.Warn("measuring disk usage", "error", err)
-		}
-		return report
-	}
 	// Each sandbox carries its jail's share of the disk report. The list is
 	// taken before the measurement, so a sandbox listed as paused was
 	// measured after its pause wrote its memory image.
@@ -731,8 +742,6 @@ func main() {
 				sandboxes := manager.List()
 				report := diskReport()
 				metrics.MemoryUsedBytes.Set(float64(used))
-				metrics.DiskSandboxesBytes.Set(float64(report.SandboxesBytes))
-				metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
 				metrics.ObserveVMs(sandboxes)
 				out := protocol.Report{Capacity: hostinfo.Capacity(), Sandboxes: withDisk(sandboxes, report), DiskSnapshots: manager.DiskSnapshots(), Memory: protocol.MemoryReport{UsedBytes: used}, Disk: report}
 				// Installs add templates between hellos.
