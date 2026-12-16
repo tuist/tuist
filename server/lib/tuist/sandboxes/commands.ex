@@ -902,14 +902,7 @@ defmodule Tuist.Sandboxes.Commands do
     # The watcher and a reader can both see the same exit with a stale running row.
     case Repo.update_all(query, set: [status: status, exit_code: exit_code, finished_at: now, updated_at: now]) do
       {1, [updated]} ->
-        after_record(sandbox, fn ->
-          if updated.track_activation and status == :exited and exit_code == 0 do
-            step(:activation, fn -> record_api_success(sandbox) end)
-          end
-
-          step(:release, fn -> release_if_idle(sandbox) end)
-        end)
-
+        after_record(sandbox, fn -> activate_and_release(sandbox, updated) end)
         updated
 
       {0, []} ->
@@ -929,6 +922,14 @@ defmodule Tuist.Sandboxes.Commands do
   end
 
   defp after_record(_sandbox, fun), do: fun.()
+
+  defp activate_and_release(sandbox, %SandboxCommand{} = command) do
+    if command.track_activation and command.status == :exited and command.exit_code == 0 do
+      step(:activation, fn -> record_api_success(sandbox) end)
+    end
+
+    step(:release, fn -> release_if_idle(sandbox) end)
+  end
 
   @doc "Records a successful explicit API execution on a plain sandbox."
   def record_api_success(%Sandbox{} = sandbox) do
