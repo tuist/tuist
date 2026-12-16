@@ -144,8 +144,9 @@ The workload collectors reach Pulse over `http` or `https` on the same port, as 
 Per environment, staging first, then canary, then production, each its own deploy:
 
 1. The `pulse` release serves TLS beside plaintext (`tls.mode.<env>: serve`, see [its README](../pulse/README.md#tls-tlsmode)).
-2. Set `pulseClient.scheme: https` in `values-<env>.yaml`. `pulse-readiness.sh` refuses this until Certificate `pulse-tls-ca` is Ready, because Alloy fails its whole config load on a missing Secret.
-3. Once every other Pulse client is on TLS too, the `pulse` release moves to `only`.
+2. Set `pulseClient.tlsCA: true` in `values-<env>.yaml`. The writers stay on `http`, but Alloy loads `pulse-tls-ca` now. Changing the scheme and the CA Secret in one deploy let the writers send over https for up to a minute before Alloy's Secret watch caught up, and they dropped those batches (`x509: certificate signed by unknown authority`, canary).
+3. Set `pulseClient.scheme: https` in `values-<env>.yaml`. `pulse-readiness.sh` refuses this, and `tlsCA`, until Certificate `pulse-tls-ca` is Ready, because Alloy fails its whole config load on a missing Secret.
+4. Once every other Pulse client is on TLS too, the `pulse` release moves to `only`.
 
 To fall back to plaintext without a deploy, add a `scheme-override` key, which the chart never renders. Helm keeps it across later deploys, so it holds until removed (`observability` write; canary and production need an elevation):
 

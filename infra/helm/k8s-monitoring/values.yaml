@@ -37,6 +37,9 @@ hcloudLoadBalancerExporter:
 # README.md, "Pulse TLS", for the order and the no-deploy revert.
 pulseClient:
   scheme: http
+  # Load the Pulse CA (Secret pulse-tls-ca) while the scheme is still http.
+  # Set it, in its own deploy, before moving an environment to https.
+  tlsCA: false
 
 # Upstream grafana/k8s-monitoring chart values. Everything under this key
 # is passed verbatim to the subchart — see

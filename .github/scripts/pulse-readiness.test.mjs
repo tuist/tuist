@@ -117,6 +117,16 @@ console.log(JSON.stringify(value));
       OBSERVABILITY_NAMESPACE:'observability', OBSERVABILITY_CHART_PATH:'infra/helm/k8s-monitoring'}});
     assert.notEqual(unready.status, 0, unready.stdout + unready.stderr);
     assert.match(unready.stdout + unready.stderr, /Pulse CA is not ready/);
+    // So does one that loads the CA ahead of https (tlsCA), but plain http does not.
+    const caChart = join(work, 'ca-chart');
+    execFileSync('mkdir', ['-p', caChart]);
+    for (const [values, waits] of [['pulseClient:\n  scheme: http\n  tlsCA: true\n', true], ['pulseClient:\n  scheme: http\n', false]]) {
+      writeFileSync(join(caChart, 'values-staging.yaml'), values);
+      const result = spawnSync('bash', ['-c', step], {encoding:'utf8', env:{...process.env,
+        PATH:`${work}:${process.env.PATH}`, SCENARIO:'standalone', CA_UNREADY:'1', DEPLOY_ENV:'staging',
+        OBSERVABILITY_NAMESPACE:'observability', OBSERVABILITY_CHART_PATH:caChart}});
+      assert.equal(result.status !== 0, waits, values + result.stdout + result.stderr);
+    }
     // Collectors that write to Pulse need its ingest login before Helm runs.
     const chart = join(work, 'chart');
     execFileSync('mkdir', ['-p', chart]);

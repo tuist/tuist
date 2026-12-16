@@ -23,4 +23,9 @@ data:
   # The Secret whose `ca.crt` the writers verify Pulse against. Over http
   # nothing is verified, so it names the ingest login, which always exists;
   # pulse-tls-ca exists only once the Pulse release serves TLS.
-  ca-secret: {{ ternary "pulse-tls-ca" "pulse-dashboard-auth" (eq $scheme "https") | quote }}
+  # `pulseClient.tlsCA` names pulse-tls-ca while the scheme is still http, so
+  # Alloy has loaded the CA before a later deploy switches to https. Changing
+  # both at once let writers send over https for up to a minute before the
+  # CA Secret watch caught up, and they dropped those batches (x509 unknown
+  # authority, canary 2026-12-06).
+  ca-secret: {{ ternary "pulse-tls-ca" "pulse-dashboard-auth" (or (eq $scheme "https") .Values.pulseClient.tlsCA) | quote }}
