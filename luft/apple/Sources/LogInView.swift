@@ -14,14 +14,13 @@ struct LogInView: View {
                     welcome
                     providers
                 }
-                .frame(maxWidth: 360)
+                .frame(maxWidth: Self.columnWidth)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 24)
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .disabled(client.signingIn)
         .background(Noora.backgroundPrimary.ignoresSafeArea())
         .sheet(isPresented: $selfHosted) {
             SelfHostedSignInSheet(server: $server) { url in
@@ -32,29 +31,44 @@ struct LogInView: View {
     }
 
     private var welcome: some View {
-        VStack(spacing: 10) {
-            Image("LuftWindMark")
-                .renderingMode(.template)
+        VStack(spacing: 8) {
+            Image("LuftIcon")
                 .resizable()
-                .scaledToFit()
-                .frame(width: 92, height: 40)
-                .foregroundStyle(Noora.labelPrimary)
+                .frame(width: 64, height: 64)
+                .padding(.bottom, 8)
                 .accessibilityHidden(true)
-            Text(verbatim: "Luft")
-                .font(.largeTitle.bold())
+            Text("Welcome to Luft")
+                .font(.title.weight(.semibold))
                 .foregroundStyle(Noora.labelPrimary)
                 .accessibilityAddTraits(.isHeader)
-            Text("A new way to work is in the air.")
-                .font(.body)
-                .foregroundStyle(Noora.labelSecondary)
             Text("Sign in to start threads and follow their work across your devices.")
-                .font(.subheadline)
                 .foregroundStyle(Noora.labelSecondary)
         }
         .multilineTextAlignment(.center)
     }
 
     private var providers: some View {
+        VStack(spacing: 10) {
+            buttons
+                .disabled(client.signingIn)
+            if client.signingIn {
+                // The browser sheet can be dismissed or lost behind other windows; never leave sign-in stuck.
+                Button("Cancel Sign-In") { Task { await client.cancelSignIn() } }
+                    .buttonStyle(.plain)
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: Self.labelHeight)
+                    .foregroundStyle(Noora.labelSecondary)
+            } else {
+                selfHostedButton
+            }
+        }
+        #if os(macOS)
+        .controlSize(.large)
+        #endif
+        .multilineTextAlignment(.center)
+    }
+
+    @ViewBuilder private var buttons: some View {
         VStack(spacing: 10) {
             Button {
                 signIn(server: "https://luft.work", provider: "tuist")
@@ -71,20 +85,32 @@ struct LogInView: View {
             }
             provider("Sign in with Google", icon: "GoogleLogo", id: "google")
             provider("Sign in with GitHub", icon: "GitHubLogo", id: "github")
-            Button {
-                server = client.view.profiles.map(\.server).last { !$0.hasPrefix("https://luft.work") } ?? ""
-                selfHosted = true
-            } label: {
-                Label("Sign In to a Self-Hosted Server…", systemImage: "server.rack")
-                    .font(.subheadline.weight(.medium))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Noora.labelSecondary)
         }
-        .multilineTextAlignment(.center)
     }
+
+    private var selfHostedButton: some View {
+        Button {
+            server = client.view.profiles.map(\.server).last { !$0.hasPrefix("https://luft.work") } ?? ""
+            selfHosted = true
+        } label: {
+            Label("Sign In to a Self-Hosted Server…", systemImage: "server.rack")
+                .font(.subheadline.weight(.medium))
+                .frame(minHeight: Self.labelHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Noora.labelSecondary)
+    }
+
+    #if os(macOS)
+        /// macOS sign-in windows use standard large push buttons in a narrow column.
+        static let columnWidth: CGFloat = 280
+        static let labelHeight: CGFloat? = nil
+    #else
+        /// iOS keeps 44-point touch targets.
+        static let columnWidth: CGFloat = 360
+        static let labelHeight: CGFloat? = 44
+    #endif
 
     private func provider(_ title: LocalizedStringKey, icon: String, id: String) -> some View {
         Button {
@@ -101,7 +127,7 @@ struct LogInView: View {
         let busy = client.signingIn && provider == id
         return label()
             .opacity(busy ? 0 : 1)
-            .overlay { if busy { ProgressView().tint(tint) } }
+            .overlay { if busy { ProgressView().controlSize(.small).tint(tint) } }
     }
 
     private func providerLabel(_ title: LocalizedStringKey, icon: String) -> some View {
@@ -115,7 +141,7 @@ struct LogInView: View {
             Text(title)
                 .font(.body.weight(.medium))
         }
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .frame(maxWidth: .infinity, minHeight: Self.labelHeight)
     }
 
     private func signIn(server: String, provider: String) {
@@ -132,9 +158,14 @@ private struct AppleSignInButton: View {
     let signingIn: Bool
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
-    /// As tall as the other providers' buttons: their 44-point label plus the button style's padding.
-    @ScaledMetric(relativeTo: .body) private var scaledHeight: CGFloat = 56
-    private var height: CGFloat { max(56, scaledHeight) }
+    #if os(macOS)
+        /// As tall as a large push button, which puts the title at the body font's 13 points.
+        private let height: CGFloat = 30
+    #else
+        /// As tall as the other providers' buttons: their 44-point label plus the button style's padding.
+        @ScaledMetric(relativeTo: .body) private var scaledHeight: CGFloat = 56
+        private var height: CGFloat { max(56, scaledHeight) }
+    #endif
 
     var body: some View {
         let foreground: Color = colorScheme == .dark ? .black : .white
@@ -150,7 +181,7 @@ private struct AppleSignInButton: View {
             .font(.system(size: (height * 0.43).rounded(), weight: .medium))
             .padding(.horizontal, height * 0.3)
             .opacity(signingIn ? 0 : 1)
-            .overlay { if signingIn { ProgressView().tint(foreground) } }
+            .overlay { if signingIn { ProgressView().controlSize(.small).tint(foreground) } }
             .frame(maxWidth: .infinity, minHeight: height)
             .foregroundStyle(foreground)
             .background(colorScheme == .dark ? Color.white : Color.black, in: shape)
@@ -160,12 +191,14 @@ private struct AppleSignInButton: View {
         .accessibilityLabel("Sign in with Apple")
     }
 
-    /// The other providers' corners: capsules on iOS 26's glass buttons, rounded rectangles elsewhere.
+    /// The other providers' corners: capsules on the 26 releases' glass buttons, rounded rectangles before.
     private var shape: AnyShape {
-        #if os(iOS)
-            if #available(iOS 26, *) { return AnyShape(Capsule()) }
+        if #available(iOS 26, macOS 26, *) { return AnyShape(Capsule()) }
+        #if os(macOS)
+            return AnyShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        #else
+            return AnyShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         #endif
-        return AnyShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 

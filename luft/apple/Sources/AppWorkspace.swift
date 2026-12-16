@@ -10,9 +10,6 @@ struct AppWorkspace: View {
     /// would make the tab view render the old tab for a frame.
     @State private var tab = AppNavigation.Tab.home
     @ObservedObject private var shortcuts = ShortcutInbox.shared
-    /// Whether Start conversation shows. `ThreadsView` decides from the core's `navigation.compose`;
-    /// the sheet lives here so rebuilding the signed-in views for a new generation keeps it and its draft.
-    @State private var startingConversation = false
     /// Whether workspace search shows: the ⌘K palette over the Mac's window, the sidebar's search on iOS.
     @State private var showingPalette = false
     /// The lists' data, kept while their tabs come and go.
@@ -63,14 +60,8 @@ struct AppWorkspace: View {
                 } detail: {
                     detailColumn
                 }
-                #if os(macOS)
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Jump To…", systemImage: "magnifyingglass") { showingPalette.toggle() }
-                            .help("Jump to a thread, lounge or DM (⌘K)")
-                    }
-                }
-                #endif
+                // On the Mac, Jump To lives in the View menu (⌘K); the toolbar keeps one
+                // search field, the open list's.
                 .id(client.view.generation)
             }
         }
@@ -223,21 +214,6 @@ struct AppWorkspace: View {
                 }
             #endif
         }
-        .sheet(isPresented: $startingConversation, onDismiss: {
-            // Cancel and swipe-down leave the core's Start conversation route.
-            if client.view.navigation.compose != nil {
-                Task { await client.perform("navigation_back") }
-            }
-        }) {
-            NavigationStack {
-                StartConversationView(
-                    client: client, input: client.view.navigation.compose == "dictation" ? .voice : .text
-                )
-            }
-            #if os(iOS)
-            .presentationDetents([.medium, .large])
-            #endif
-        }
         .sheet(isPresented: Binding(
             get: { addingProfile && !showingProfile },
             set: { addingProfile = $0 }
@@ -284,6 +260,12 @@ struct AppWorkspace: View {
     /// The workspace's sections. Account switching sits in the Mac's footer menu and the
     /// iOS navigation title's menu.
     private var sidebar: some View {
+        sidebarList
+            // On the sidebar because the body is at the type checker's limit; it shows whenever signed in.
+            .focusedSceneValue(\.newThread, newThreadAction)
+    }
+
+    private var sidebarList: some View {
         List(selection: Binding<AppNavigation.Tab?>(
             get: {
                 #if os(iOS)
@@ -398,18 +380,11 @@ struct AppWorkspace: View {
         Group {
             switch tab {
             case .threads:
-                #if os(macOS)
-                    ThreadsView(
-                        client: client, starting: $startingConversation,
-                        inbox: inboxes.threads(client.view.generation), selection: selection
-                    )
-                #else
-                    // iOS shows a new chat in the detail instead of the Start conversation sheet.
-                    ThreadsView(
-                        client: client, starting: .constant(false),
-                        inbox: inboxes.threads(client.view.generation), selection: selection
-                    )
-                #endif
+                // A new thread opens in the detail column, as a new conversation does in Messages.
+                ThreadsView(
+                    client: client, starting: .constant(false),
+                    inbox: inboxes.threads(client.view.generation), selection: selection
+                )
             case .lounges, .dms:
                 LoungesView(
                     client: client, tab: tab.rawValue,
@@ -496,7 +471,13 @@ struct AppWorkspace: View {
                     )
                 }
             #else
-                ContentUnavailableView("No Thread Selected", systemImage: "bubble.left.and.bubble.right")
+                if let compose = client.view.navigation.compose {
+                    NavigationStack {
+                        StartConversationView(client: client, input: compose == "dictation" ? .voice : .text)
+                    }
+                } else {
+                    ContentUnavailableView("No Thread Selected", systemImage: "bubble.left.and.bubble.right")
+                }
             #endif
         } else {
             ContentUnavailableView("No Conversation Selected", systemImage: "bubble.left.and.text.bubble.right")
@@ -682,6 +663,14 @@ struct AppWorkspace: View {
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 640)
         #endif
+    }
+
+    /// ⌘N from sections with nothing of their own to compose, such as Home.
+    private var newThreadAction: ComposeAction? {
+        guard client.view.active != nil else { return nil }
+        return ComposeAction(title: "New Thread") {
+            Task { await client.perform("navigate", ["url": "/threads/new"]) }
+        }
     }
 
     /// The organization the active profile works in, when it isn't the personal account.
@@ -1179,11 +1168,13 @@ struct AppPreferencesSections: View {
     private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
     var body: some View {
-        Section {
-            ThemePicker()
-        } footer: {
-            Text("Themes follow the system appearance.")
-        }
+        #if os(iOS)
+            Section {
+                ThemePicker()
+            } footer: {
+                Text("Themes follow the system appearance.")
+            }
+        #endif
         if client.view.active != nil, PushNotifications.environment != nil {
             NotificationsSection(client: client)
         }

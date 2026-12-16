@@ -58,6 +58,8 @@ struct ThreadsView: View {
     /// Collapsed on iPhone, picking a row pushes the thread.
     var selection: Binding<String?> = .constant(nil)
     @State private var showingArchived = false
+    /// The IDs the search field matched, or nil when it's empty.
+    @State private var matches: Set<String>?
 
     private var threads: [AppThread] {
         inbox.threads
@@ -138,6 +140,7 @@ struct ThreadsView: View {
         // View ▸ Show Archived Threads.
         .focusedSceneValue(\.showArchivedThreads, available ? $showingArchived : nil)
         .refreshable { await reload() }
+        .listSearch(client, kind: "thread", matches: $matches)
         .task { await snoozeChoices.follow(client) }
         // Dialog buttons take the presenting view's tint; the choices read as plain text.
         .background {
@@ -326,7 +329,7 @@ struct ThreadsView: View {
     }
 
     private var visible: [AppThread] {
-        threads.filter { ($0.section == "archived") == showingArchived }
+        threads.filter { ($0.section == "archived") == showingArchived && matches?.contains($0.id) != false }
     }
 
     @ViewBuilder private func section(_ title: LocalizedStringKey, _ values: [AppThread]) -> some View {
@@ -421,9 +424,17 @@ struct ThreadsView: View {
     }
 
     private func row(_ thread: AppThread) -> some View {
-        let detail = [thread.repository, thread.snooze?.label ?? statusLabel(thread.state)]
+        // A working thread always says so, even before the core reports its state.
+        let status = thread.snooze?.label ?? statusLabel(thread.state)
+            ?? (thread.working ? String(localized: "Running") : nil)
+        let detail = [thread.repository, status]
             .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
-        return HStack(alignment: .center, spacing: 12) {
+        #if os(macOS)
+            let alignment = VerticalAlignment.firstTextBaseline
+        #else
+            let alignment = VerticalAlignment.center
+        #endif
+        return HStack(alignment: alignment, spacing: 12) {
             Group {
                 if thread.working, thread.section == "in_progress" {
                     WorkingIndicator()
@@ -438,6 +449,10 @@ struct ThreadsView: View {
                 }
             }
             .accessibilityHidden(true)
+            #if os(macOS)
+            // Centered on the title's line, as Mail's status icons are, whatever the row's height.
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            #endif
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: thread.title ?? thread.goal ?? "").font(.body.weight(.medium))
                 // Titles wrap at accessibility sizes instead of hiding behind an ellipsis.

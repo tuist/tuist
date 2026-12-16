@@ -499,23 +499,6 @@
 
         private var form: some View {
             Form {
-                Section {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: "desktopcomputer")
-                            .font(.title2)
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .background(.blue.gradient, in: RoundedRectangle(cornerRadius: 9))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Runner").font(.headline)
-                            Text("Run threads on this Mac, and start and follow them from Luft on any of your devices.")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .id("header")
-                }
-
                 if let report = runner.report {
                     service(report)
                     if let problem = report.configError {
@@ -623,7 +606,10 @@
                             }
                     }
                 }
+            } footer: {
+                Text("Run threads on this Mac, and start and follow them from Luft on any of your devices.")
             }
+            .id("header")
         }
 
         // MARK: Connection

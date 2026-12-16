@@ -52,13 +52,15 @@ struct ReplyComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let promptClient, !recording {
-                SavedPromptPickerButton(client: promptClient, text: $reply) {
-                    focus?.wrappedValue = true
+            #if os(iOS)
+                if let promptClient, !recording {
+                    SavedPromptPickerButton(client: promptClient, text: $reply) {
+                        focus?.wrappedValue = true
+                    }
+                    .disabled(sending)
+                    .padding(.bottom, 4)
                 }
-                .disabled(sending)
-                .padding(.bottom, 4)
-            }
+            #endif
             if let attachments, !attachments.wrappedValue.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -158,6 +160,7 @@ struct ReplyComposer: View {
                 .menuIndicator(.hidden)
                 .frame(width: field, height: field)
                 .tint(Noora.labelPrimary)
+                .interactiveGlass(in: Circle())
                 #else
                 .menuStyle(.button)
                 .glassButtonStyle()
@@ -169,6 +172,19 @@ struct ReplyComposer: View {
                 .accessibilityLabel("Add attachments")
                 .disabled(sending || importing || attachments.wrappedValue.count >= 4)
             }
+            #if os(macOS)
+                // Saved prompts sit beside attachments as one more menu, like Messages' apps button.
+                if let promptClient, !recording {
+                    SavedPromptPickerButton(client: promptClient, text: $reply) {
+                        focus?.wrappedValue = true
+                    }
+                    .frame(width: field, height: field)
+                    .tint(Noora.labelPrimary)
+                    .foregroundStyle(Noora.labelPrimary)
+                    .interactiveGlass(in: Circle())
+                    .disabled(sending)
+                }
+            #endif
             HStack(alignment: .bottom, spacing: 4) {
                 Group {
                     if voice.phase == .requesting {
@@ -273,7 +289,7 @@ struct ReplyComposer: View {
             #endif
         }
         #if os(macOS)
-        .buttonStyle(.borderedProminent)
+        .prominentGlassButtonStyle()
         .buttonBorderShape(.circle)
         .controlSize(.large)
         #else

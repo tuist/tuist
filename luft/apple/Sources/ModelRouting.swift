@@ -228,11 +228,19 @@ private struct ModelRouteDetails: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 4) {
+                    #if os(macOS)
+                        // macOS draws the pop-up indicator itself.
                         Text(verbatim: choices.first { $0.id == selected }?.label ?? "")
-                        Image(systemName: "chevron.up.chevron.down").imageScale(.small)
-                    }
+                    #else
+                        HStack(spacing: 4) {
+                            Text(verbatim: choices.first { $0.id == selected }?.label ?? "")
+                            Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                        }
+                    #endif
                 }
+                #if os(macOS)
+                .frame(width: Self.popUpWidth)
+                #endif
                 .accessibilityValue(Text(verbatim: choices.first { $0.id == selected }?.label ?? ""))
             }
             .disabled(saving)
@@ -243,7 +251,13 @@ private struct ModelRouteDetails: View {
                 }
             }
             .pickerStyle(.menu)
+            #if os(macOS)
+            .frame(width: Self.popUpWidth)
+            #endif
             .disabled(saving)
         }
     }
+
+    /// One width for the three pop-ups, so the column reads as one.
+    private static let popUpWidth: CGFloat = 220
 }

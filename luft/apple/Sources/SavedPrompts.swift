@@ -540,6 +540,37 @@ struct SavedPromptActions: View {
     let library: () -> Void
 
     var body: some View {
+        #if os(macOS)
+            Menu {
+                if let ship = prompts.first(where: { $0.name == "ship" }) {
+                    Button(action: { select("ship") }) {
+                        Label { Text(verbatim: ship.title) } icon: { Image(systemName: "paperplane") }
+                    }
+                    Divider()
+                }
+                ForEach(prompts.filter { $0.name != "ship" }) { prompt in
+                    Button { select(prompt.name) } label: {
+                        Text(verbatim: prompt.title)
+                        Text(verbatim: "/\(prompt.name)")
+                    }
+                }
+                Divider()
+                Button("Saved Prompts…", systemImage: "text.badge.star", action: library)
+            } label: {
+                Image(systemName: "text.badge.star").symbolRenderingMode(.monochrome).font(.body.weight(.medium))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Insert a saved prompt")
+            .accessibilityLabel("Choose a saved prompt")
+            .accessibilityIdentifier("pick-saved-prompt")
+        #else
+            chips
+        #endif
+    }
+
+    private var chips: some View {
         HStack(spacing: 0) {
             Button { select("ship") } label: {
                 HStack(spacing: 8) {

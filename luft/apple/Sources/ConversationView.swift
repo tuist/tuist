@@ -320,7 +320,7 @@ struct StartConversationView: View {
                     MessageRow(message: message) { _ in }
                     OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
                 } else {
-                    Image("TuistRoundedIcon").resizable().frame(width: 56, height: 56).accessibilityHidden(true)
+                    Image("LuftIcon").resizable().frame(width: 56, height: 56).accessibilityHidden(true)
                     Text("Big things start here").font(.title2.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
                     Text("Ask a question, explore an idea, or solve a problem with Tuist.")
                         .multilineTextAlignment(.center)
@@ -367,13 +367,10 @@ struct StartConversationView: View {
             }
         }
     #else
-        /// A macOS sheet has no title bar, so the title leads its content and its
-        /// buttons sit at the bottom trailing edge, like Mail's and Calendar's sheets.
+        /// A new conversation in the detail column, as in Messages: what to write about above,
+        /// the composer at the bottom like a thread's, and Run on in the toolbar.
         private var layout: some View {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(outgoing == nil ? "New Thread" : "Thread")
-                    .font(.headline)
-                    .padding([.horizontal, .top], 20)
+            Group {
                 if let outgoing, let message = outgoing.decode(AppMessage.self) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -383,32 +380,49 @@ struct StartConversationView: View {
                         .padding()
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                } else {
+                    ContentUnavailableView {
+                        Label("New Thread", systemImage: "square.and.pencil")
+                    } description: {
+                        Text("Ask a question, explore an idea, or solve a problem with Tuist.")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Noora.backgroundPrimary)
+            .bottomGlassBar {
+                VStack(alignment: .leading, spacing: 6) {
                     if let error {
-                        Text(verbatim: error).font(.caption).foregroundStyle(Noora.labelDestructive).padding(.horizontal)
+                        Text(verbatim: error).font(.caption).foregroundStyle(Noora.labelDestructive)
+                            .padding(.horizontal, 12)
+                    } else if mentionHint {
+                        Text("Type @ to loop someone in.").font(.caption).foregroundStyle(Noora.labelSecondary)
+                            .padding(.horizontal, 12)
                     }
                     ReplyComposer(
-                        reply: $content, disabled: true, sending: starting, voice: voice, mentions: mentions,
-                        focus: $focused, attachments: $attachments
-                    ) {}
-                    .padding()
-                } else {
-                    composeForm
+                        reply: $content, disabled: outgoing != nil, sending: starting, voice: voice, mentions: mentions,
+                        placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments,
+                        promptClient: client
+                    ) { request = Task { await start() } }
                 }
-                HStack {
-                    if starting { ProgressView().controlSize(.small) }
-                    Spacer()
-                    Button("Cancel", action: cancel)
-                        .keyboardShortcut(.cancelAction)
-                        .disabled(starting)
-                }
-                .padding([.horizontal, .bottom], 20)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
             }
-            .frame(width: outgoing == nil ? 480 : 640, height: outgoing == nil ? 380 : 520)
-            .background(Noora.backgroundPrimary)
-            // A typed draft survives an accidental dismissal; Cancel asks before discarding it.
-            .interactiveDismissDisabled(starting || hasDraft)
+            .navigationTitle("New Thread")
+            .toolbar {
+                if !runners.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Picker("Run on", selection: $runner) { runnerOptions }
+                            .pickerStyle(.menu)
+                            .disabled(starting || outgoing != nil || voice.busy)
+                            .help("Where the thread runs")
+                    }
+                }
+            }
+            // Escape leaves, asking first when that would lose a typed draft.
+            .onExitCommand(perform: cancel)
             .confirmationDialog("Discard this draft?", isPresented: $confirmingDiscard) {
-                Button("Discard Draft", role: .destructive) { dismiss() }
+                Button("Discard Draft", role: .destructive) { leave() }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Your message hasn’t been sent.")
@@ -421,28 +435,13 @@ struct StartConversationView: View {
         }
 
         private func cancel() {
-            if hasDraft, outgoing == nil { confirmingDiscard = true } else { dismiss() }
+            guard !starting, outgoing == nil else { return }
+            if hasDraft { confirmingDiscard = true } else { leave() }
         }
 
-        private var composeForm: some View {
-            Form {
-                Section {
-                    ReplyComposer(
-                        reply: $content, disabled: outgoing != nil, sending: starting, voice: voice, mentions: mentions,
-                        placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments, promptClient: client
-                    ) { request = Task { await start() } }
-                } footer: {
-                    if mentionHint { Text("Type @ to loop someone in.") }
-                }
-                if !runners.isEmpty {
-                    Picker("Run on", selection: $runner) { runnerOptions }
-                        .disabled(starting || voice.busy)
-                }
-                if let error {
-                    Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
-                }
-            }
-            .formStyle(.grouped)
+        /// Leaves the core's Start conversation route, which closes this view.
+        private func leave() {
+            Task { await client.perform("navigation_back") }
         }
     #endif
 
@@ -746,9 +745,11 @@ struct ConversationView: View {
                     }
                 #endif
                 HStack(spacing: 8) {
-                    if !sending, !voice.busy, !messages.contains(where: { $0.decision?.status == "pending" }) {
-                        SavedPromptPickerButton(client: client, text: $reply) { replyFocused = true }
-                    }
+                    #if os(iOS)
+                        if !sending, !voice.busy, !messages.contains(where: { $0.decision?.status == "pending" }) {
+                            SavedPromptPickerButton(client: client, text: $reply) { replyFocused = true }
+                        }
+                    #endif
                     if reply.isEmpty, !sending, !voice.busy, let suggestions = thread?.suggestions, !suggestions.isEmpty {
                         SuggestedReplies(suggestions: suggestions, icons: thread?.suggestion_icons ?? [:]) { suggestion in
                             reply = suggestion
@@ -772,7 +773,7 @@ struct ConversationView: View {
                 if let outgoing {
                     OutgoingMessageStatus(failed: outgoing.failed) { Task { await send(retry: true) } }
                 }
-                ReplyComposer(reply: $reply, disabled: outgoing != nil || thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments) {
+                ReplyComposer(reply: $reply, disabled: outgoing != nil || thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments, promptClient: macPromptClient) {
                     Task { await send() }
                 }
             }
@@ -947,6 +948,15 @@ struct ConversationView: View {
     }
 
     /// Lists the person's earlier messages to jump back to.
+    /// On the Mac, saved prompts are a menu in the composer's row, beside attachments.
+    private var macPromptClient: AppClient? {
+        #if os(macOS)
+            messages.contains(where: { $0.decision?.status == "pending" }) ? nil : client
+        #else
+            nil
+        #endif
+    }
+
     private var promptsButton: some View {
         Button { showingPrompts = true } label: {
             Label("Prompts", systemImage: "list.bullet")
@@ -1443,6 +1453,93 @@ struct ToolCallRow: View {
 
     private var running: Bool { tool.toolStatus == "running" }
 
+    #if os(macOS)
+        /// A disclosure row, as in Xcode's and Finder's outlines: no card, the output in a
+        /// quiet code box when opened, and Show More and Raw Result as small links.
+        var body: some View {
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .opacity(running ? 0 : 1)
+                            .frame(width: 12)
+                        if running {
+                            ProgressView().controlSize(.mini)
+                        } else if !receiptDetails {
+                            Image(systemName: "terminal").foregroundStyle(.secondary).accessibilityHidden(true)
+                        }
+                        if receiptDetails {
+                            Text("Tool details").foregroundStyle(.secondary)
+                        } else {
+                            Text(verbatim: tool.toolName ?? String(localized: "Tool")).fontWeight(.medium)
+                            Text(running ? LocalizedStringKey("Running") : LocalizedStringKey("Done"))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .font(.callout)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(running)
+                .accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
+                if let build = tool.build {
+                    BuildProgressView(build: build).padding(.leading, 18)
+                }
+                if expanded {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let cases = tool.toolResult?.testCases {
+                            Text("\(cases.count) test cases").font(.caption).foregroundStyle(.secondary)
+                            ForEach(Array((showAll ? cases : Array(cases.prefix(3))).enumerated()), id: \.offset) { _, item in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: item.name).font(.callout.weight(.medium))
+                                    if let suite = item.suite { Text(verbatim: suite).font(.caption).foregroundStyle(.secondary) }
+                                    if let module = item.module { Text(verbatim: module).font(.caption).foregroundStyle(.secondary) }
+                                    HStack {
+                                        if item.flaky == true { Text("Flaky").foregroundStyle(Noora.labelDestructive) }
+                                        if let state = item.state { Text(verbatim: state).foregroundStyle(.secondary) }
+                                    }.font(.caption)
+                                }
+                            }
+                        } else {
+                            Text(verbatim: showAll ? (tool.toolResult?.text ?? tool.content) : (tool.toolResult?.preview ?? tool.content))
+                                .font(.callout.monospaced())
+                                .textSelection(.enabled)
+                                .lineLimit(showAll ? nil : 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        HStack(spacing: 16) {
+                            Button(showAll ? LocalizedStringKey("Show Less") : LocalizedStringKey("Show More")) { showAll.toggle() }
+                            Button(showRaw ? LocalizedStringKey("Hide Raw Result") : LocalizedStringKey("Show Raw Result")) { showRaw.toggle() }
+                            if showRaw {
+                                ShareLink(item: tool.content) { Text("Share Raw Result") }
+                            }
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        if showRaw {
+                            ScrollView([.horizontal, .vertical]) {
+                                Text(verbatim: tool.toolResult?.raw ?? tool.content)
+                                    .font(.caption.monospaced()).textSelection(.enabled)
+                                    .fixedSize(horizontal: true, vertical: true).padding(8)
+                            }
+                            .frame(height: 200)
+                            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                    .padding(.leading, 18)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { expanded.toggle() } label: {
@@ -1528,6 +1625,7 @@ struct ToolCallRow: View {
         .background(Noora.backgroundSecondary, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Noora.border, lineWidth: 1))
     }
+    #endif
 
     private var moreButton: some View {
         Button(showAll ? LocalizedStringKey("Show less") : LocalizedStringKey("Show more")) { showAll.toggle() }
@@ -1592,6 +1690,39 @@ private struct PlanView: View {
     let progress: AppProgress
 
     var body: some View {
+        #if os(macOS)
+            // A system group box, as in Settings panes; checked steps just dim, as in Reminders.
+            GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: Double(progress.completed), total: Double(max(progress.total, 1)))
+                        .controlSize(.small)
+                    ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
+                        HStack(spacing: 6) {
+                            icon(step.status).frame(width: 16)
+                            Text(verbatim: step.title)
+                                .foregroundStyle(step.status == "completed" ? .secondary : .primary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityValue(Text(label(step.status)))
+                    }
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
+            } label: {
+                HStack {
+                    Text("Plan")
+                    Spacer()
+                    Text("\(progress.completed) of \(progress.total) done").foregroundStyle(.secondary).monospacedDigit()
+                }
+                .font(.callout.weight(.medium))
+            }
+        #else
+            card
+        #endif
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Plan").font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)

@@ -1,17 +1,17 @@
 {
   "images" : [
     {
-      "filename" : "TuistRoundedIcon.png",
+      "filename" : "LuftIcon.png",
       "idiom" : "universal",
       "scale" : "1x"
     },
     {
-      "filename" : "TuistRoundedIcon@2x.png",
+      "filename" : "LuftIcon@2x.png",
       "idiom" : "universal",
       "scale" : "2x"
     },
     {
-      "filename" : "TuistRoundedIcon@3x.png",
+      "filename" : "LuftIcon@3x.png",
       "idiom" : "universal",
       "scale" : "3x"
     }

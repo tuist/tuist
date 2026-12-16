@@ -730,7 +730,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.START })
         column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         column.addView(ImageView(this).apply {
-            setImageResource(R.drawable.tuist_rounded_icon)
+            setImageResource(R.drawable.app_icon)
             contentDescription = getString(R.string.app_name)
         }, LinearLayout.LayoutParams(dp(80), dp(80)).apply { topMargin = dp(32); bottomMargin = dp(32) })
         column.addView(TextView(this).apply {

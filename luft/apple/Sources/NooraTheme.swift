@@ -52,10 +52,17 @@ final class Themes {
 
     /// The chosen theme, or the default when a saved one no longer exists.
     var selected: Theme {
-        all.first { $0.id == selectedID } ?? all[0]
+        #if os(macOS)
+            // Mac apps don't theme their own windows, so the Mac keeps the default palette
+            // and has no picker to change it back.
+            all.first { $0.id == defaultID } ?? all[0]
+        #else
+            all.first { $0.id == selectedID } ?? all[0]
+        #endif
     }
 
     private let catalog: [Theme]
+    private let defaultID: String
     /// The theme a thread's agent made with `set_theme` (`id` `custom`); it
     /// stays on this device and in Profile as Custom.
     private var custom: Theme?
@@ -71,7 +78,8 @@ final class Themes {
             id: "noora", name: "Tuist", appearance: nil, light: [:], dark: [:], contrastLight: [:], contrastDark: [:], card: [:]
         )] : themes
         custom = UserDefaults.standard.dictionary(forKey: Self.customKey).map(Self.theme)
-        selectedID = UserDefaults.standard.string(forKey: Self.key) ?? catalog?["default"] as? String ?? "noora"
+        defaultID = catalog?["default"] as? String ?? "noora"
+        selectedID = UserDefaults.standard.string(forKey: Self.key) ?? defaultID
     }
 
     /// Applies and selects a custom theme the core built from the agent's
@@ -108,8 +116,14 @@ enum Noora {
     static var labelSecondary: Color { color("surface-label-secondary") }
     static var labelDestructive: Color { color("surface-label-destructive") }
     static var border: Color { color("surface-border-primary") }
-    static var primary: Color { color("button-primary-background") }
-    static var primaryLabel: Color { color("button-primary-label") }
+    #if os(macOS)
+        // Mac apps follow the accent chosen in System Settings, as Mail and Notes do.
+        static var primary: Color { .accentColor }
+        static var primaryLabel: Color { .white }
+    #else
+        static var primary: Color { color("button-primary-background") }
+        static var primaryLabel: Color { color("button-primary-label") }
+    #endif
     static var neutralHover: Color { color("button-neutral-background-hover") }
 
     private static func color(_ name: String) -> Color {

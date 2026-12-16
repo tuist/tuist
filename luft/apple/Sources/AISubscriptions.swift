@@ -159,22 +159,27 @@ struct AISubscriptionsSection: View {
         if let busy, available.contains(busy) {
             LabeledContent("Add Subscription") { ProgressView() }
         } else {
-            Menu {
-                ForEach(available, id: \.self) { provider in
-                    Button("\(AISubscription.type(provider))…") { Task { await connect(provider) } }
-                }
-            } label: {
-                #if os(iOS)
+            #if os(iOS)
+                Menu {
+                    ForEach(available, id: \.self) { provider in
+                        Button("\(AISubscription.type(provider))…") { Task { await connect(provider) } }
+                    }
+                } label: {
                     // The whole row opens the menu, like a button row does.
                     Text("Add Subscription")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect)
-                #else
-                    Text("Add Subscription")
-                #endif
-            }
-            #if os(macOS)
-            .fixedSize()
+                }
+            #else
+                // Trailing push buttons, like Add Account… in System Settings ▸ Internet Accounts.
+                // A grouped form draws a Menu as a borderless pop-up row, so each provider
+                // gets its own button.
+                HStack {
+                    Spacer()
+                    ForEach(available, id: \.self) { provider in
+                        Button("Add \(AISubscription.type(provider))…") { Task { await connect(provider) } }
+                    }
+                }
             #endif
         }
     }
@@ -457,20 +462,39 @@ private struct ChatGPTLoginSheet: View {
     var body: some View {
         Group {
             #if os(macOS)
-                // A macOS sheet titles itself in its content and keeps its buttons at the bottom.
-                VStack(alignment: .leading, spacing: 0) {
+                // A macOS dialog: title, what to do, the code, then Cancel and the default action.
+                VStack(alignment: .leading, spacing: 16) {
                     Text("Connect ChatGPT")
                         .font(.headline)
-                        .padding([.horizontal, .top], 20)
-                    form.formStyle(.grouped)
+                    Text("Open OpenAI, sign in with your ChatGPT account and enter this code. Luft connects as soon as you approve it.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        code
+                        copyButton
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help(copied ? "Copied" : "Copy Code")
+                    }
+                    .frame(maxWidth: .infinity)
+                    if let error {
+                        Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
+                    } else {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Waiting for approval…").foregroundStyle(.secondary)
+                        }
+                    }
                     HStack {
                         Spacer()
                         Button("Cancel", action: cancel)
                             .keyboardShortcut(.cancelAction)
+                        Button("Open OpenAI…") { openURL(login.verificationURL) }
+                            .keyboardShortcut(.defaultAction)
                     }
-                    .padding([.horizontal, .bottom], 20)
                 }
-                .frame(width: 460)
+                .padding(20)
+                .frame(width: 420)
                 .fixedSize(horizontal: false, vertical: true)
             #else
                 NavigationStack {
@@ -489,27 +513,8 @@ private struct ChatGPTLoginSheet: View {
     private var form: some View {
         Form {
             Section {
-                Text(verbatim: login.userCode)
-                    .font(.system(.title, design: .monospaced).weight(.semibold))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity)
-                Button {
-                    copy(login.userCode)
-                    copied = true
-                } label: {
-                    if copied {
-                        Label("Copied", systemImage: "checkmark")
-                    } else {
-                        Label("Copy Code", systemImage: "doc.on.doc")
-                    }
-                }
-                .sensoryFeedback(.success, trigger: copied) { _, copied in copied }
-                // Back to Copy Code a moment later, so copying again shows again.
-                .task(id: copied) {
-                    guard copied else { return }
-                    try? await Task.sleep(for: .seconds(2))
-                    copied = false
-                }
+                code.frame(maxWidth: .infinity)
+                copyButton
                 Button("Open OpenAI") { openURL(login.verificationURL) }
             } footer: {
                 Text(
@@ -524,6 +529,32 @@ private struct ChatGPTLoginSheet: View {
                     LabeledContent("Waiting for Approval") { ProgressView().controlSize(.small) }
                 }
             }
+        }
+    }
+
+    private var code: some View {
+        Text(verbatim: login.userCode)
+            .font(.system(.title, design: .monospaced).weight(.semibold))
+            .textSelection(.enabled)
+    }
+
+    private var copyButton: some View {
+        Button {
+            copy(login.userCode)
+            copied = true
+        } label: {
+            if copied {
+                Label("Copied", systemImage: "checkmark")
+            } else {
+                Label("Copy Code", systemImage: "doc.on.doc")
+            }
+        }
+        .sensoryFeedback(.success, trigger: copied) { _, copied in copied }
+        // Back to Copy Code a moment later, so copying again shows again.
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
         }
     }
 

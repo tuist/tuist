@@ -5,6 +5,7 @@ import SwiftUI
 struct WorkspaceCommands: Commands {
     @FocusedValue(\.selectTab) private var selectTab
     @FocusedValue(\.compose) private var compose
+    @FocusedValue(\.newThread) private var newThread
     @FocusedValue(\.commandPalette) private var commandPalette
     @FocusedBinding(\.showArchivedThreads) private var showArchivedThreads
     @Environment(\.openWindow) private var openWindow
@@ -18,9 +19,11 @@ struct WorkspaceCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             // ⌘N starts a thread, or a lounge or message in those lists, as in Mail and Messages.
-            Button(compose?.title ?? "New Thread") { compose?.perform() }
+            // Elsewhere, such as Home, it opens a new thread.
+            let action = compose ?? newThread
+            Button(action?.title ?? "New Thread") { action?.perform() }
                 .keyboardShortcut("n")
-                .disabled(compose == nil)
+                .disabled(action == nil)
             if supportsMultipleWindows {
                 Button("New Window") { openWindow(id: WorkspaceCommands.window) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
@@ -136,6 +139,10 @@ private struct ComposeKey: FocusedValueKey {
     typealias Value = ComposeAction
 }
 
+private struct NewThreadKey: FocusedValueKey {
+    typealias Value = ComposeAction
+}
+
 private struct AccountMenuKey: FocusedValueKey {
     typealias Value = AccountMenuAction
 }
@@ -153,6 +160,12 @@ extension FocusedValues {
     var compose: ComposeAction? {
         get { self[ComposeKey.self] }
         set { self[ComposeKey.self] = newValue }
+    }
+
+    /// New Thread from anywhere in a signed-in window, for ⌘N where the open section has nothing to compose.
+    var newThread: ComposeAction? {
+        get { self[NewThreadKey.self] }
+        set { self[NewThreadKey.self] = newValue }
     }
 
     var accountMenu: AccountMenuAction? {

@@ -13,7 +13,7 @@ icon_source = icon_source.resize((1024, 1024), Image.Resampling.LANCZOS)
 web = Path("../luft-server/priv/static/brand")
 web.mkdir(parents=True, exist_ok=True)
 
-# Separate ink from paper for the monochrome wind-wave mark used on sign-in and headers.
+# Separate ink from paper for the monochrome wind-wave mark used on the X header and web.
 wave_source = Image.open("brand/wind-wave.png").convert("RGB")
 wave_source = wave_source.resize((1024, 1024), Image.Resampling.LANCZOS)
 alpha = ImageOps.invert(wave_source.convert("L")).point(lambda value: 0 if value < 12 else value)
@@ -21,9 +21,6 @@ ink = Image.new("RGBA", wave_source.size, (25, 25, 25, 255))
 ink.putalpha(alpha)
 ink = ink.crop(alpha.getbbox())
 ink.save(web / "wind-wave.webp", lossless=True, method=6)
-ink.resize((276, round(276 * ink.height / ink.width)), Image.Resampling.LANCZOS).save(
-    "apple/Resources/Assets.xcassets/LuftWindMark.imageset/wind-mark.png", optimize=True
-)
 
 wave_tile = Image.new("RGB", (1024, 1024), "white")
 mark = ink.resize((800, round(800 * ink.height / ink.width)), Image.Resampling.LANCZOS)
@@ -56,6 +53,11 @@ rounded = icon_source.convert("RGBA")
 rounded.putalpha(mask)
 for path in ["android/res/drawable-nodpi/app_icon.png", "gpui/resources/rounded-icon.png"]:
     rounded.resize((192, 192), Image.Resampling.LANCZOS).save(path, optimize=True)
+# The Apple apps show the icon in their sign-in and empty states at 64pt.
+for suffix, size in [("", 64), ("@2x", 128), ("@3x", 192)]:
+    rounded.resize((size, size), Image.Resampling.LANCZOS).save(
+        f"apple/Resources/Assets.xcassets/LuftIcon.imageset/LuftIcon{suffix}.png", optimize=True
+    )
 
 # An 824pt body on Apple's 1024pt grid keeps the Dock size consistent.
 desktop = Image.new("RGBA", (1024, 1024))

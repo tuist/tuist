@@ -195,7 +195,9 @@ struct HomeView: View {
                 Text(date, format: .dateTime.weekday(.wide).month(.wide).day())
                     .font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
-                Image(systemName: "wind").font(.title2).foregroundStyle(Noora.primary).accessibilityHidden(true)
+                #if os(iOS)
+                    Image(systemName: "wind").font(.title2).foregroundStyle(Noora.primary).accessibilityHidden(true)
+                #endif
             }
             // The toolbar already titles the page Home; a second large title would repeat it.
             Text("The threads worth picking up.")

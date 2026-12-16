@@ -82,6 +82,8 @@ struct LoungesView: View {
     /// Collapsed on iPhone, picking a row pushes the conversation.
     var selection: Binding<String?> = .constant(nil)
     @State private var creating = false
+    /// The IDs the search field matched, or nil when it's empty.
+    @State private var matches: Set<String>?
 
     private var page: LoungesPage? { inbox.page }
     private var error: String? { inbox.error }
@@ -89,7 +91,9 @@ struct LoungesView: View {
     private var directs: Bool { tab == "dms" }
     private var title: LocalizedStringKey { directs ? "DMs" : "Lounges" }
     private var createLabel: LocalizedStringKey { directs ? "New Message" : "New Lounge" }
-    private var rows: [AppLounge] { directs ? page?.directs ?? [] : page?.lounges ?? [] }
+    private var rows: [AppLounge] {
+        (directs ? page?.directs ?? [] : page?.lounges ?? []).filter { matches?.contains($0.id) != false }
+    }
 
     var body: some View {
         list
@@ -124,6 +128,7 @@ struct LoungesView: View {
             #endif
         }
         .refreshable { await load() }
+        .listSearch(client, kind: directs ? "dm" : "lounge", matches: $matches)
         // ⌘N in the menu bar; both lists stay mounted, so only the open tab offers it.
         .focusedSceneValue(\.compose, page?.available == true && client.view.navigation.tab.rawValue == tab
             ? ComposeAction(title: createLabel) { creating = true } : nil)
@@ -354,9 +359,11 @@ struct LoungeConversationView: View {
                         LoungeMessageRow(message: message, continued: continues(index))
                             .id(message.id)
                     }
-                    if let error {
-                        Text(verbatim: error).font(.callout).foregroundStyle(Noora.labelDestructive)
-                    }
+                    #if os(iOS)
+                        if let error {
+                            Text(verbatim: error).font(.callout).foregroundStyle(Noora.labelDestructive)
+                        }
+                    #endif
                     Color.clear.frame(height: 1).id("latest")
                         .onAppear { atLatest = true }
                         .onDisappear { atLatest = false }
@@ -375,10 +382,28 @@ struct LoungeConversationView: View {
             }
         }
         .background(Noora.backgroundPrimary)
-        .overlay { if lounge == nil, error == nil { ProgressView() } }
+        .overlay {
+            if lounge == nil, error == nil {
+                ProgressView()
+            } else if lounge == nil, let error {
+                #if os(macOS)
+                    ContentUnavailableView {
+                        Label("Can’t Load Conversation", systemImage: "exclamationmark.bubble")
+                    } description: {
+                        Text(verbatim: error)
+                    } actions: {
+                        Button("Try Again") { Task { await refresh() } }
+                    }
+                #endif
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 if !inviting.isEmpty, let lounge { inviteBanner(lounge) }
+                #if os(macOS)
+                    // A failed send has its own Retry Sending; this covers refreshes and earlier pages.
+                    if lounge != nil, let error, outgoing?.failed != true { errorBanner(error) }
+                #endif
                 if let outgoing {
                     OutgoingMessageStatus(failed: outgoing.failed) { Task { await send(retry: true) } }
                 }
@@ -394,6 +419,24 @@ struct LoungeConversationView: View {
         .navigationTitle(Text(verbatim: lounge?.title ?? listedTitle ?? ""))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+        #else
+            // The split view's window title is the list's, so the conversation names itself here.
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text(verbatim: lounge?.title ?? listedTitle ?? "").font(.headline).lineLimit(1)
+                        if let topic = lounge?.topic, !topic.isEmpty {
+                            Text(verbatim: topic).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        } else if let count = lounge?.members.count, count > 0 {
+                            Text("\(count) members").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: 360)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+                .sharedBackgroundHidden()
+            }
         #endif
             // Only while someone can see it: a conversation left open behind
             // other apps must not mark new messages read.
@@ -465,16 +508,43 @@ struct LoungeConversationView: View {
     /// Polls while the conversation is on screen; people write at any time.
     private func follow() async {
         while !Task.isCancelled {
-            do {
-                show(try await client.lounge("lounge", ["id": id]))
-                error = nil
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
-            }
+            await refresh()
             try? await Task.sleep(for: .seconds(3))
         }
     }
+
+    private func refresh() async {
+        do {
+            show(try await client.lounge("lounge", ["id": id]))
+            error = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    #if os(macOS)
+        /// A failure that leaves the conversation readable: a quiet banner above the composer, as
+        /// Mail shows above a message list, instead of red text in the transcript.
+        private func errorBanner(_ error: String) -> some View {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text(verbatim: error)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("Try Again") { Task { await refresh() } }
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .interactiveGlass(in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityElement(children: .contain)
+        }
+    #endif
 
     /// Shows a newer latest page and marks it read.
     private func show(_ latest: AppLounge) {

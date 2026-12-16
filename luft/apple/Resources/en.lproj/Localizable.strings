@@ -5,7 +5,8 @@
 "Checking for available capacity." = "Checking for available capacity.";
 "Your message is saved. Workspace capacity is temporarily unavailable." = "Your message is saved. Workspace capacity is temporarily unavailable.";
 "Retry your saved request without sending another message" = "Retry your saved request without sending another message";
-"A new way to work is in the air." = "A new way to work is in the air.";
+"Welcome to Luft" = "Welcome to Luft";
+"Cancel Sign-In" = "Cancel Sign-In";
 "Sign in with Tuist" = "Sign in with Tuist";
 "Sign in with Apple" = "Sign in with Apple";
 "Sign in with Google" = "Sign in with Google";
@@ -187,6 +188,7 @@
 "%lld unread" = "%lld unread";
 "Online" = "Online";
 "Try Again" = "Try Again";
+"Can’t Load Conversation" = "Can’t Load Conversation";
 "Load Earlier Messages" = "Load Earlier Messages";
 "Loading Earlier Messages…" = "Loading Earlier Messages…";
 "New Conversation" = "New Conversation";
@@ -370,6 +372,7 @@
 "Copy Code" = "Copy Code";
 "Copied" = "Copied";
 "Open OpenAI" = "Open OpenAI";
+"Open OpenAI…" = "Open OpenAI…";
 "Open OpenAI, sign in with your ChatGPT account and enter this code. Luft connects as soon as you approve it." = "Open OpenAI, sign in with your ChatGPT account and enter this code. Luft connects as soon as you approve it.";
 "Waiting for approval" = "Waiting for approval";
 "The sign-in expired or was refused. Cancel and connect again." = "The sign-in expired or was refused. Cancel and connect again.";
@@ -690,10 +693,12 @@
 "Run Here" = "Run Here";
 "Shown in place of %@ so you can tell your subscriptions apart." = "Shown in place of %@ so you can tell your subscriptions apart.";
 "%@…" = "%@…";
+"Add %@…" = "Add %@…";
 "%@ Connected" = "%@ Connected";
 "Not Connected" = "Not Connected";
 "Subscription Token" = "Subscription Token";
 "Waiting for Approval" = "Waiting for Approval";
+"Waiting for approval…" = "Waiting for approval…";
 "Add Server…" = "Add Server…";
 "Details…" = "Details…";
 "Details for %@" = "Details for %@";
@@ -712,6 +717,7 @@
 "Command Name" = "Command Name";
 /* HIG conversation */
 "New Thread" = "New Thread";
+"Where the thread runs" = "Where the thread runs";
 "Show Prompts" = "Show Prompts";
 "Show Thread Details" = "Show Thread Details";
 "Thread Details" = "Thread Details";
@@ -786,3 +792,11 @@
 "Subscription disconnected" = "Subscription disconnected";
 "Subscription" = "Subscription";
 "Reasoning Effort" = "Reasoning Effort";
+"Show Less" = "Show Less";
+"Show More" = "Show More";
+"Hide Raw Result" = "Hide Raw Result";
+"Show Raw Result" = "Show Raw Result";
+"Share Raw Result" = "Share Raw Result";
+"Saved Prompts…" = "Saved Prompts…";
+"Insert a saved prompt" = "Insert a saved prompt";
+"%lld members" = "%lld members";
