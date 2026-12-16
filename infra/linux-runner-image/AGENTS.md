@@ -218,8 +218,13 @@ a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
   a variable pointing at an NDK that is not installed fails deep
   inside CMake instead of failing fast.
   Resolved in the `android-sdk` builder stage (sdkmanager needs a
-  JVM) so no JDK lands in the final image — workflow steps get
-  theirs from mise.
+  JVM); the final image's JDK comes from apt instead (below).
+- JDK 21 (`openjdk-21-jdk-headless`, `JAVA_HOME` and
+  `JAVA_HOME_21_X64`) and, on 24.04, `/etc/pip.conf` with
+  `break-system-packages = true`, both as GitHub's hosted Ubuntu image
+  ships them. Only the default JDK major: other majors come from mise or
+  `actions/setup-java` in the job. The Java trust store is built from the
+  filtered system bundle and checked by `java-store.sh` at build.
 
 No `inject-env.sh`, no launchd plist, no VM-halt trap — kubelet
 projects env + SA token natively, container exit IS the
