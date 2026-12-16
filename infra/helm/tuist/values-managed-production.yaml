@@ -831,7 +831,7 @@ postgresql:
     sharedPreloadLibraries:
       - pg_stat_statements
     # Expose pg_stat_statements as query-latency metrics. The library above
-    # is loaded; create the extension once via infra/cnpg/pg-stat-statements.sql.
+    # is loaded; the chart's `Database` resource creates the extension.
     # Powers the dashboard's read/write query-latency panels.
     queryStats:
       enabled: true
