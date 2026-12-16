@@ -1226,7 +1226,9 @@ build {
   # per clone for the same reason (Tuist.Sandboxes.Devices). Packer's shell
   # runs as admin, which cannot list runner's home, so every path test and the
   # device loop go through sudo; without it the step found no devices and
-  # skipped itself (release 0.91.1).
+  # skipped itself (release 0.91.1). The boot and the settle wait are bounded
+  # by wall-clock time: on a macOS 27 guest each settle round took 25 to 66 s,
+  # so a 60-round cap held the build for over an hour (release 0.91.2 attempt).
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
@@ -1235,7 +1237,7 @@ build {
       "uid=$(id -u runner); sim() { sudo launchctl asuser $uid sudo -u runner -H xcrun simctl \"$@\"; }",
       "simcpu() { ps -A -o %cpu=,comm= | awk '/CoreSimulator/ {s+=$1} END {printf \"%d\", s}'; }",
       "stale() { sudo grep -rlas /Users/admin/Library/Developer/CoreSimulator \"$1/data/var/db/lsd\" \"$1/data/Library/Preferences/com.apple.springboard.plist\" 2>/dev/null || true; }",
-      "rehomed=0; for device in $(sudo find $DEVICES -mindepth 1 -maxdepth 1 -type d); do sudo test -d \"$device/data\" || continue; [ \"$(sudo du -sk \"$device/data\" | cut -f1)\" -gt 512000 ] || continue; [ -n \"$(stale \"$device\")\" ] || continue; udid=$(basename \"$device\"); sudo rm -rf \"$device/data/var/db/lsd\"; t0=$(date +%s); sim bootstatus $udid -b >/dev/null; t1=$(date +%s); quiet=0; i=0; while [ $quiet -lt 3 ] && [ $i -lt 60 ]; do sleep 5; i=$((i + 1)); if [ \"$(simcpu)\" -lt 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi; done; sim shutdown $udid; left=$(stale \"$device\"); [ -z \"$left\" ] || { echo \"re-home: $udid still names admin's device set in: $left\" >&2; exit 1; }; echo \"re-home: $udid booted as runner in $((t1 - t0)) s, settled in $(($(date +%s) - t1)) s\"; rehomed=$((rehomed + 1)); done",
+      "rehomed=0; for device in $(sudo find $DEVICES -mindepth 1 -maxdepth 1 -type d); do sudo test -d \"$device/data\" || continue; [ \"$(sudo du -sk \"$device/data\" | cut -f1)\" -gt 512000 ] || continue; [ -n \"$(stale \"$device\")\" ] || continue; udid=$(basename \"$device\"); sudo rm -rf \"$device/data/var/db/lsd\"; t0=$(date +%s); sim bootstatus $udid -b >/dev/null & boot=$!; while kill -0 $boot 2>/dev/null && [ $(($(date +%s) - t0)) -lt 300 ]; do sleep 2; done; if kill -0 $boot 2>/dev/null; then kill $boot; sim shutdown $udid || true; echo \"re-home: $udid did not finish booting within 300 s\" >&2; exit 1; fi; wait $boot; t1=$(date +%s); quiet=0; while [ $quiet -lt 3 ] && [ $(($(date +%s) - t1)) -lt 180 ]; do sleep 5; if [ \"$(simcpu)\" -lt 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi; done; [ $quiet -ge 3 ] || echo \"re-home: $udid still busy after 180 s; shutting it down anyway\"; sim shutdown $udid; left=$(stale \"$device\"); [ -z \"$left\" ] || { echo \"re-home: $udid still names admin's device set in: $left\" >&2; exit 1; }; echo \"re-home: $udid booted as runner in $((t1 - t0)) s, settled in $(($(date +%s) - t1)) s\"; rehomed=$((rehomed + 1)); done",
       "for device in $(sudo find $DEVICES -mindepth 1 -maxdepth 1 -type d); do sudo test -d \"$device/data/var/db/lsd\" || continue; left=$(stale \"$device\"); [ -z \"$left\" ] || { echo \"re-home: $(basename \"$device\") still names admin's device set in: $left\" >&2; exit 1; }; done",
       "echo \"re-home: $rehomed warmed devices re-homed\"",
       "sim shutdown all 2>/dev/null || true"
