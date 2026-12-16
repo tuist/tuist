@@ -89,6 +89,12 @@ const (
 	// reclaim) keep running on it. An operator sets it by hand.
 	LargeShapeHostLabel = "tuist.dev/large-shape-host"
 
+	// LargeShapeLentLabel is on a large-shape host while a pool with
+	// spec.borrowLargeShapeHosts holds its reservation. Its value is the
+	// pool's ReservationValue, and that pool's Pods may seat there. The
+	// reservation taint alone cannot say so: node affinity matches labels.
+	LargeShapeLentLabel = "tuist.dev/large-shape-lent-to"
+
 	// RemoteExecutionHostLabel marks a Linux host that runs a remote
 	// execution worker (the remote-execution chart's sharedHosts selector).
 	// Pools with spec.largeShapeHosts never seat there: a whole-host runner
@@ -1190,9 +1196,15 @@ func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 			}
 		} else {
 			large.Operator = corev1.NodeSelectorOpNotIn
-			affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{
-				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{large}}},
+			terms := []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{large}}}
+			if pool.Spec.BorrowLargeShapeHosts {
+				// Terms are ORed: a large-shape host while it is lent to
+				// this pool.
+				terms = append(terms, corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{
+					Key: LargeShapeLentLabel, Operator: corev1.NodeSelectorOpIn, Values: []string{ReservationValue(pool.Name)},
+				}}})
 			}
+			affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{NodeSelectorTerms: terms}
 		}
 		return affinity
 	}

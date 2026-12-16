@@ -270,7 +270,11 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		return nil
 	}
 
-	decision, err := r.pickReservationTarget(ctx, pool, fresh, pods, now, backed)
+	// A borrowing pool may take a large-shape host once its Pods have been
+	// refused as long as a large-shape runner waits before it yields
+	// (largeSparePreemptionWait): that runner needs a whole host to come back.
+	lend := pool.Spec.BorrowLargeShapeHosts && backed && starvedFor >= largeSparePreemptionWait
+	decision, err := r.pickReservationTarget(ctx, pool, fresh, pods, now, backed, lend)
 	if err != nil {
 		return err
 	}
@@ -307,9 +311,9 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 	logger.Info("reserving node to fit a starved runner", append([]any{
 		"node", target.Name, "pool", pool.Name,
 		"pod", unplacedPodName(pods), "starvedFor", starvedFor.String(),
-		"backed", backed, "clearsAtOnce", clearsAtOnce,
+		"backed", backed, "clearsAtOnce", clearsAtOnce, "lent", decision.lent,
 	}, decision.logFields...)...)
-	return r.reserveNode(ctx, target, value, now)
+	return r.reserveNode(ctx, target, value, now, decision.lent)
 }
 
 // reconcileHeldReservation decides one host the pool holds: release it once
@@ -769,7 +773,10 @@ func shapeSeatableOnFleet(nodes []corev1.Node, shape podShape) bool {
 type reservationDecision struct {
 	node         *corev1.Node
 	clearsAtOnce bool
-	logFields    []any
+	// lent marks a large-shape host reserved for a borrowing pool
+	// (spec.borrowLargeShapeHosts).
+	lent      bool
+	logFields []any
 }
 
 // pickReservationTarget chooses the host to drain: one that could seat
@@ -792,6 +799,10 @@ type reservationDecision struct {
 // wander between reconciles. The decision also records whether the chosen
 // host clears at once (or, on Linux, fits beside retained Pods after idle
 // runners retire), plus the alternatives for reservation-time logging.
+//
+// With `lend`, a borrowing pool may also take a large-shape host that clears
+// at once and lendableLargeShapeHosts allows, after every host of its own
+// that clears at once.
 func (r *RunnerPoolReconciler) pickReservationTarget(
 	ctx context.Context,
 	pool *tuistv1.RunnerPool,
@@ -799,6 +810,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	pods []corev1.Pod,
 	now time.Time,
 	backed bool,
+	lend bool,
 ) (*reservationDecision, error) {
 	shape := podShape{cpuMilli: pool.Spec.PodCPUMilli, memoryMB: pool.Spec.PodMemoryMB}
 	if shape.cpuMilli <= 0 || shape.memoryMB <= 0 {
@@ -947,6 +959,16 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		return false
 	}
 
+	var lendable map[string]bool
+	if lend {
+		if lendable, err = r.lendableLargeShapeHosts(ctx, pool, nodes, fleetPods, now); err != nil {
+			return nil, err
+		}
+	}
+	borrowed := func(node *corev1.Node) bool {
+		return !pool.Spec.LargeShapeHosts && isLargeShapeHost(node)
+	}
+
 	candidates := make([]*corev1.Node, 0, len(nodes))
 	excluded := make(map[string]string, len(nodes))
 	// A warm spare of a large-shape pool reserves only within the group.
@@ -957,8 +979,14 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 			excluded[node.Name] = reason
 			continue
 		}
-		if !warmMayUseNode(pool, node, group) {
+		if !warmMayUseNode(pool, node, group) && !(borrowed(node) && lendable[node.Name]) {
 			excluded[node.Name] = "host_group"
+			continue
+		}
+		// A lent host retires idle runners only, so a large-shape job
+		// running there is never waited out.
+		if borrowed(node) && !clearsAtOnce(node) {
+			excluded[node.Name] = "large_shape_busy"
 			continue
 		}
 		if isReserved(node) {
@@ -1028,6 +1056,11 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		clearsA, clearsB := clearsAtOnce(candidates[a]), clearsAtOnce(candidates[b])
 		if clearsA != clearsB {
 			return clearsA
+		}
+		// Borrow a large-shape host only when none of the pool's own clears
+		// at once: lending costs a large shape a warm runner.
+		if borrowedA, borrowedB := borrowed(candidates[a]), borrowed(candidates[b]); borrowedA != borrowedB {
+			return borrowedB
 		}
 		// A host whose agent sandboxes may be in a turn ranks below one that
 		// only has jobs to wait out: on 2026-12-10 from 11:42 to 12:00 the
@@ -1101,7 +1134,82 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		log.FromContext(ctx).V(1).Info("no eligible reservation target", append([]any{"pool", pool.Name}, fields...)...)
 		return nil, nil
 	}
-	return &reservationDecision{node: candidates[0], clearsAtOnce: clearsAtOnce(candidates[0]), logFields: fields}, nil
+	return &reservationDecision{node: candidates[0], clearsAtOnce: clearsAtOnce(candidates[0]), lent: borrowed(candidates[0]), logFields: fields}, nil
+}
+
+// lendableLargeShapeHosts returns the large-shape hosts a borrowing pool may
+// reserve: those whose lending still leaves one idle warm large-shape runner
+// on another large-shape host once the large shapes' own queued jobs take
+// theirs. A large-shape runner needs a whole host to come back, so without
+// this reserve the next 16 vCPU job boots cold behind the borrower's jobs.
+// Replaying 2026-12-11 to 12-16, lending with one warm runner kept cut
+// customer 8vcpu-32gb waits over a minute from 179 to 60 and delayed 3 to 5
+// 16 vCPU jobs; without the reserve it delayed 9. Unknown demand lends
+// nothing.
+func (r *RunnerPoolReconciler) lendableLargeShapeHosts(
+	ctx context.Context,
+	pool *tuistv1.RunnerPool,
+	nodes []corev1.Node,
+	fleetPods []corev1.Pod,
+	now time.Time,
+) (map[string]bool, error) {
+	var pools tuistv1.RunnerPoolList
+	if err := r.List(ctx, &pools, client.InNamespace(pool.Namespace)); err != nil {
+		return nil, fmt.Errorf("list runner pools for large-shape lending: %w", err)
+	}
+	large := map[string]*tuistv1.RunnerPool{}
+	for i := range pools.Items {
+		sibling := &pools.Items[i]
+		if sibling.Spec.LargeShapeHosts && sibling.Spec.OS == pool.Spec.OS && sibling.Spec.FleetSelector == pool.Spec.FleetSelector && sibling.DeletionTimestamp.IsZero() {
+			large[sibling.Name] = sibling
+		}
+	}
+	hosts := map[string]bool{}
+	for i := range nodes {
+		if isLargeShapeHost(&nodes[i]) {
+			hosts[nodes[i].Name] = true
+		}
+	}
+
+	warm := map[string]int64{}
+	var total int64
+	for i := range fleetPods {
+		pod := &fleetPods[i]
+		owner := large[pod.Labels["tuist.dev/runner-pool"]]
+		if owner == nil || pod.Namespace != pool.Namespace {
+			continue
+		}
+		if !hosts[pod.Spec.NodeName] || !isAlive(pod) || !isIdle(pod) || seatInFlight(pod, now) {
+			continue
+		}
+		if _, marked := preemptionMark(pod, now); marked || isStaleRunner(pod, owner) || !isWarmCapacity(pod, owner) {
+			continue
+		}
+		warm[pod.Spec.NodeName]++
+		total++
+	}
+	// Every queued large-shape job takes a warm runner, its own pool's idle
+	// ones included, so they come off the reserve whole.
+	if r.SignalsClient == nil {
+		return nil, nil
+	}
+	var queued int64
+	for name := range large {
+		signals, err := r.SignalsClient.Signals(ctx, name)
+		if err != nil {
+			log.FromContext(ctx).Info("large-shape demand unknown; lending no host", "pool", name, "error", err.Error())
+			return nil, nil
+		}
+		queued += int64(max(signals.Queued, 0))
+	}
+
+	lendable := map[string]bool{}
+	for host := range hosts {
+		if total-warm[host]-queued >= 1 {
+			lendable[host] = true
+		}
+	}
+	return lendable, nil
 }
 
 // reservationVolumeHolders keeps queued and speculative demand distinct.
@@ -1432,6 +1540,7 @@ func (r *RunnerPoolReconciler) reserveNode(
 	node *corev1.Node,
 	value string,
 	now time.Time,
+	lent bool,
 ) error {
 	sandboxAllocationMu.Lock()
 	defer sandboxAllocationMu.Unlock()
@@ -1486,6 +1595,12 @@ func (r *RunnerPoolReconciler) reserveNode(
 			patched.Annotations = map[string]string{}
 		}
 		patched.Annotations[reservationAtAnnotation] = now.UTC().Format(time.RFC3339)
+		if lent {
+			if patched.Labels == nil {
+				patched.Labels = map[string]string{}
+			}
+			patched.Labels[podtemplate.LargeShapeLentLabel] = value
+		}
 		return r.Patch(ctx, patched, optimisticPatch(current))
 	})
 	if err != nil {
@@ -1513,6 +1628,7 @@ func (r *RunnerPoolReconciler) releaseReservation(
 	}
 	patched.Spec.Taints = taints
 	delete(patched.Annotations, reservationAtAnnotation)
+	delete(patched.Labels, podtemplate.LargeShapeLentLabel)
 	if !cooldownUntil.IsZero() {
 		if patched.Annotations == nil {
 			patched.Annotations = map[string]string{}

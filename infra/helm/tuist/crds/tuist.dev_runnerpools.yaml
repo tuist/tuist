@@ -162,6 +162,16 @@ spec:
                     reclaimed from those hosts, so they stay free for shapes
                     that need nearly a whole host. The pool still runs on the
                     rest of the fleet.
+                borrowLargeShapeHosts:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only, for pools without largeShapeHosts. After its
+                    queued Pods have been refused for capacity for a minute,
+                    the pool may reserve a large-shape host whose only runner
+                    is an idle warm large-shape one, while another such
+                    runner stays warm beyond the large shapes' queued jobs.
+                    Its Pods seat there until the reservation releases.
                 pairOnHost:
                   type: boolean
                   default: false

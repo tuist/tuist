@@ -119,6 +119,18 @@ cancellable and leaves the reserve intact. See
   - Fund each warm tier whole in `cold_jobs` (the pool's jobs of the last two weeks that arrived within 30 s of another, which one warm runner does not cover), `hours_with_jobs`, `status.lastDemandAt`, then name order. Concentrating bursts deliberately favors the pools whose fan-outs a floor serves over equal warm shares. Withheld-only queues retain one tier-1 contender but do not earn active burst priority or recent-use status on that basis alone.
   - Split only speculative p95 headroom proportionally to cost; grant whole Pods left by rounding to the largest targets, then by name (`grantRemainder`). Do not raise learned caps to hide an unfunded warm budget.
 
+  **Borrowing large-shape hosts** (`spec.borrowLargeShapeHosts`). A Linux
+  pool without `largeShapeHosts` whose Pods the scheduler has refused for
+  `largeSparePreemptionWait` may take the fleet reservation on a large-shape
+  host that clears at once, after any of its own hosts that do
+  (`pickReservationTarget`). `lendableLargeShapeHosts` allows a host only
+  while another idle warm large-shape runner stays on the large-shape hosts
+  beyond the large pools' queued jobs; unknown demand lends nothing. The
+  reservation retires the idle runner and labels the host
+  `tuist.dev/large-shape-lent-to=<pool>`, which the borrower's required node
+  affinity accepts; release drops the label. Running large-shape jobs are
+  never waited out.
+
   **Cross-pool preemption** (`controllers/preemption.go`). The cooldown
   damps a pool's own oscillation, but it must not hold idle runners
   while a sibling's queued jobs cannot be placed. When a pool is inside

@@ -3245,6 +3245,12 @@ runnersFleetLinux:
       # host and a queue p90 of 154 s. With pairing the 13 hosts this shape
       # may use seat about 23 instead of about 13.
       pairOnHost: true
+      # After its Pods have been refused for a minute, reserve a large-shape
+      # host whose only runner is an idle warm 16 vCPU one, while another
+      # stays warm beyond the 16 vCPU pools' queued jobs. Replaying
+      # 2026-12-11 to 12-16, customer jobs here waiting over a minute fell
+      # from 179 to 60, and 3 to 5 carousell 16 vCPU jobs waited longer.
+      borrowLargeShapeHosts: true
       # Two protected warm runners (protectFloorFromSandboxes), so a burst's
       # first jobs start warm instead of waiting for 14 free CPUs on a shared
       # host. After the 2026-12-10 21:20 changes the scheduler refused this

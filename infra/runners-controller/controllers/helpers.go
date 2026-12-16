@@ -69,7 +69,8 @@ func isRemoteExecutionHost(node *corev1.Node) bool {
 
 // poolMayUseNode reports whether the pool's Pods can schedule on the node as
 // far as the host-group labels go: only pools with spec.largeShapeHosts may
-// use a large-shape host, and those pools never use a remote execution host.
+// use a large-shape host, apart from one lent to a borrowing pool
+// (lentToPool), and those pools never use a remote execution host.
 func poolMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
 	if pool.Spec.OS != "linux" {
 		return true
@@ -77,7 +78,13 @@ func poolMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
 	if pool.Spec.LargeShapeHosts {
 		return !isRemoteExecutionHost(node)
 	}
-	return !isLargeShapeHost(node)
+	return !isLargeShapeHost(node) || lentToPool(pool, node)
+}
+
+// lentToPool reports whether a large-shape host is lent to the pool
+// (spec.borrowLargeShapeHosts, podtemplate.LargeShapeLentLabel).
+func lentToPool(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
+	return pool.Spec.BorrowLargeShapeHosts && node.Labels[podtemplate.LargeShapeLentLabel] == podtemplate.ReservationValue(pool.Name)
 }
 
 // warmMayUseNode narrows poolMayUseNode for a large-shape pool's warm

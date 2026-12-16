@@ -999,6 +999,9 @@ spec:
   {{- if dig "largeShapeHosts" false $shape }}
   largeShapeHosts: true
   {{- end }}
+  {{- if dig "borrowLargeShapeHosts" false $shape }}
+  borrowLargeShapeHosts: true
+  {{- end }}
   {{- if dig "pairOnHost" false $shape }}
   pairOnHost: true
   {{- end }}

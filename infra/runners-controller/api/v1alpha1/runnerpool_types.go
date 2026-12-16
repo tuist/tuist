@@ -173,6 +173,17 @@ type RunnerPoolSpec struct {
 	// +optional
 	LargeShapeHosts bool `json:"largeShapeHosts,omitempty"`
 
+	// BorrowLargeShapeHosts lets a Linux pool without largeShapeHosts
+	// reserve a large-shape host whose only runner is an idle warm one of a
+	// large shape, once its queued Pods have been refused for capacity for
+	// a minute. The reservation retires that runner and labels the host
+	// (podtemplate.LargeShapeLentLabel) so this pool's Pods may seat there
+	// until it releases. A host is lent only while another idle warm
+	// large-shape runner stays on the large-shape hosts beyond their own
+	// queued jobs.
+	// +optional
+	BorrowLargeShapeHosts bool `json:"borrowLargeShapeHosts,omitempty"`
+
 	// PairOnHost steers a Linux pool's Pods onto hosts that already run a
 	// Pod of the same shape, so a shape that takes half a host (8 vCPU on a
 	// RISE-L) fills hosts two at a time instead of leaving the other half to

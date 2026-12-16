@@ -216,7 +216,7 @@ func TestReservation_ReservesANodeThatChangedSinceItWasRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := r.reserveNode(context.Background(), stale, "pool-a", reservationNow); err != nil {
+	if err := r.reserveNode(context.Background(), stale, "pool-a", reservationNow, false); err != nil {
 		t.Fatalf("reserve from a stale read: %v", err)
 	}
 	got := nodeByName(t, r, "node-a")
@@ -2543,5 +2543,91 @@ func TestReservation_RunnerImageCandidateTakesNoHost(t *testing.T) {
 		if isReserved(nodeByName(t, r, name)) {
 			t.Fatalf("%s was reserved for a candidate pool", name)
 		}
+	}
+}
+
+func largeShapeRiseLNode(name string) *corev1.Node {
+	node := riseLNode(name)
+	node.Labels[podtemplate.LargeShapeHostLabel] = "true"
+	return node
+}
+
+// An 8vcpu-32gb pool starved for a minute borrows a large-shape host held
+// only by an idle warm 16 vCPU runner, while another warm 16 vCPU runner
+// stays for the large shapes' own jobs. Replaying 2026-12-11 to 12-16 this
+// cut customer 8vcpu-32gb waits over a minute from 179 to 60.
+func TestReservation_BorrowsALargeShapeHostKeepingOneWarmRunner(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		starvedFor  time.Duration
+		largeQueued int32
+		busyBig1    bool
+		want        string
+	}{
+		{name: "two warm, none queued", starvedFor: 5 * time.Minute, want: "big-0"},
+		{name: "last warm runner", starvedFor: 5 * time.Minute, busyBig1: true},
+		{name: "large shape has a queued job", starvedFor: 5 * time.Minute, largeQueued: 1},
+		{name: "refused for under a minute", starvedFor: 45 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			borrower := starvedSince(&tuistv1.RunnerPool{
+				ObjectMeta: metav1.ObjectMeta{Name: "runner-pool-linux-8vcpu-32gb", Namespace: "runners"},
+				Spec: tuistv1.RunnerPoolSpec{
+					OS: "linux", FleetSelector: linuxReservationFleet,
+					PodCPUMilli: 14000, PodMemoryMB: 37 * 1024, BorrowLargeShapeHosts: true,
+				},
+			}, tc.starvedFor)
+			large := linuxLargePool()
+			large.Spec.LargeShapeHosts = true
+			large.Spec.PodCPUMilli = 30000
+			starved := pendingPod("borrower-0", borrower.Name, tc.starvedFor)
+
+			warm := func(name, node string) *corev1.Pod {
+				pod := warmLinuxRunnerPod(name, large.Spec.Image, large.Name, "")
+				pod.Namespace = "runners"
+				pod.Spec.NodeName = node
+				return pod
+			}
+			second := warm("large-warm-1", "big-1")
+			if tc.busyBig1 {
+				second.Labels["tuist.dev/runner-pool-owner"] = "acme"
+			}
+			r := reservationReconciler(borrower, large, linuxSmallPool(), starved,
+				largeShapeRiseLNode("big-0"), largeShapeRiseLNode("big-1"), warm("large-warm-0", "big-0"), second)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				queued := int32(2)
+				if req.URL.Query().Get("fleet") == large.Name {
+					queued = tc.largeQueued
+				}
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: queued})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+
+			if err := r.reconcileReservation(context.Background(), borrower, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+			for _, name := range []string{"big-0", "big-1"} {
+				node := nodeByName(t, r, name)
+				lent := node.Labels[podtemplate.LargeShapeLentLabel] == podtemplate.ReservationValue(borrower.Name)
+				if want := name == tc.want; isReserved(node) != want || lent != want {
+					t.Fatalf("%s reserved = %v, lent = %v, want %v", name, isReserved(node), lent, want)
+				}
+			}
+			if tc.want == "" {
+				return
+			}
+			if err := r.releaseReservation(context.Background(), nodeByName(t, r, tc.want), time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := nodeByName(t, r, tc.want).Labels[podtemplate.LargeShapeLentLabel]; ok {
+				t.Fatal("release left the host lent")
+			}
+		})
 	}
 }

@@ -2052,6 +2052,18 @@ func TestLargeShapeHostsKeepSmallPoolsOff(t *testing.T) {
 		t.Fatalf("small pool required %+v, want %s NotIn", exprs, LargeShapeHostLabel)
 	}
 
+	// A borrowing pool may also seat on a large-shape host lent to it.
+	borrower := basePool("linux")
+	borrower.Spec.BorrowLargeShapeHosts = true
+	required = build(t, borrower).Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+	if required == nil || len(required.NodeSelectorTerms) != 2 {
+		t.Fatalf("borrowing pool required affinity = %+v, want two terms", required)
+	}
+	if exprs := required.NodeSelectorTerms[1].MatchExpressions; len(exprs) != 1 || exprs[0].Key != LargeShapeLentLabel ||
+		exprs[0].Operator != corev1.NodeSelectorOpIn || len(exprs[0].Values) != 1 || exprs[0].Values[0] != ReservationValue(borrower.Name) {
+		t.Fatalf("borrowing pool's second term %+v, want %s In [%s]", exprs, LargeShapeLentLabel, ReservationValue(borrower.Name))
+	}
+
 	pool := basePool("linux")
 	pool.Spec.LargeShapeHosts = true
 	large := build(t, pool).Spec.Affinity.NodeAffinity

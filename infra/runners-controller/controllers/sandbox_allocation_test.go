@@ -234,7 +234,7 @@ func TestReservationRevokesBeforeTaintAndFailsClosed(t *testing.T) {
 			signals := sandboxAllocationClient(t)
 			signals.BaseURL = server.URL
 			r := &RunnerPoolReconciler{Client: c, APIReader: c, SandboxesNamespace: "tuist-sandboxes", SignalsClient: signals}
-			err := r.reserveNode(context.Background(), node, "ci", time.Now())
+			err := r.reserveNode(context.Background(), node, "ci", time.Now(), false)
 			if !called.Load() || (err == nil) != (status == http.StatusNoContent) {
 				t.Fatalf("called=%v err=%v", called.Load(), err)
 			}
@@ -272,7 +272,7 @@ func TestReservationRevokesARemoteExecutionWorkerUnderItsOwnName(t *testing.T) {
 	signals := sandboxAllocationClient(t)
 	signals.BaseURL = server.URL
 	r := &RunnerPoolReconciler{Client: c, APIReader: c, SandboxesNamespace: "tuist-sandboxes", SignalsClient: signals}
-	if err := r.reserveNode(context.Background(), node, "ci", time.Now()); err != nil {
+	if err := r.reserveNode(context.Background(), node, "ci", time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	if len(revoked) != 2 || revoked["node-a"] != "daemon" || revoked["node-a.remote-execution"] != "worker" {
