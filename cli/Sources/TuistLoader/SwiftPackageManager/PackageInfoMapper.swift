@@ -1336,8 +1336,13 @@ public struct PackageInfoMapper: PackageInfoMapping {
         // These need to be mapped in `OTHER_SWIFT_FLAGS` using the `-module-alias` build flag.
         var dependencyModuleAliases: [String: String] = [:]
 
+        var traitConditions: Set<String> = []
+        resolveTraits(enabledTraits, packageTraits: packageTraits, into: &traitConditions)
+        let resolvedTraits = enabledTraits.union(traitConditions)
+
         if target.type.supportsDependencies {
             let linkerDependencies: [ProjectDescription.TargetDependency] = target.settings.compactMap { setting in
+                guard setting.tool == .linker, setting.isEnabled(by: resolvedTraits) else { return nil }
                 do {
                     let condition = try ProjectDescription.PlatformCondition.from(setting.condition)
 
@@ -1470,8 +1475,8 @@ public struct PackageInfoMapper: PackageInfoMapping {
             baseSettings: baseSettings,
             targetSettings: targetSettings[target.name],
             dependencyModuleAliases: dependencyModuleAliases,
-            packageTraits: packageTraits,
-            enabledTraits: enabledTraits,
+            traitConditions: traitConditions,
+            enabledTraits: resolvedTraits,
             prebuilts: targetPrebuilts,
             prebuiltPlatforms: prebuiltPlatforms
         )
@@ -2660,7 +2665,7 @@ extension ProjectDescription.Settings {
         baseSettings: XcodeGraph.Settings,
         targetSettings: XcodeGraph.Settings?,
         dependencyModuleAliases: [String: String],
-        packageTraits: [PackageTrait],
+        traitConditions: Set<String>,
         enabledTraits: Set<String>,
         prebuilts: [SwiftPackageManagerPrebuilt],
         prebuiltPlatforms: PrebuiltPlatforms?
@@ -2680,7 +2685,8 @@ extension ProjectDescription.Settings {
         let mapper = SettingsMapper(
             headerSearchPaths: dependencyHeaderSearchPaths,
             mainRelativePath: mainRelativePath,
-            settings: settings
+            settings: settings,
+            enabledTraits: enabledTraits
         )
 
         var settingsDictionary: XcodeGraph.SettingsDictionary = [
@@ -2698,17 +2704,6 @@ extension ProjectDescription.Settings {
                 values: ["$(\(key)_$(ACTION))"],
                 includeInherited: true
             )
-        }
-
-        if !enabledTraits.isEmpty {
-            var traitConditions: Set<String> = []
-
-            resolveTraits(enabledTraits, packageTraits: packageTraits, into: &traitConditions)
-
-            if !traitConditions.isEmpty {
-                settingsDictionary["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] =
-                    .array(["$(inherited)"] + traitConditions.sorted())
-            }
         }
 
         // Force enable testing search paths
@@ -2738,6 +2733,13 @@ extension ProjectDescription.Settings {
 
         let resolvedSettings = try mapper.mapSettings()
         settingsDictionary.merge(resolvedSettings) { $1 }
+
+        // Appended after the target's own Swift defines so that neither replaces the other.
+        settingsDictionary.appendArraySetting(
+            key: "SWIFT_ACTIVE_COMPILATION_CONDITIONS",
+            values: traitConditions.sorted(),
+            includeInherited: true
+        )
 
         if moduleName != productName {
             settingsDictionary["PRODUCT_MODULE_NAME"] = .string(moduleName)
