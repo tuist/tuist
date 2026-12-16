@@ -323,7 +323,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     account = user.account
     {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
     {:ok, second} = Simulators.create(account, "iPhone 18")
-    {:ok, _third} = Simulators.create(account, "iPhone 18")
+    {:ok, third} = Simulators.create(account, "iPhone 18")
     test_pid = self()
 
     stub(Commands, :start, fn sandbox, params ->
@@ -337,14 +337,19 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert {host_id, token, env["TUIST_DEVICE"], env["TUIST_SESSION"]} ==
              {first.sandbox_id, view.stream_token, first.device_id, first.id}
 
-    # Three simulators share the Mac's encoder, so each encodes at half size.
-    assert env["TUIST_VIEW_SCALE"] == "0.5"
+    # Simulators nobody watches encode nothing, so the first view on a Mac
+    # holding three encodes at full size.
+    assert {env["TUIST_VIEW_SCALE"], env["TUIST_VIEW_BITRATE"]} == {"1", "12"}
     assert view.websocket_url =~ ~r{^wss://[0-9a-f-]+\.ports\.example\.net/$}
 
     assert {:ok, second_view} = Query.run({:simulator, :view}, account, %{"simulator_id" => second.id}, user)
-    assert_received {:serve, _, %{"TUIST_VIEW_PORT" => "3301"}}
+    assert_received {:serve, _, %{"TUIST_VIEW_PORT" => "3301", "TUIST_VIEW_SCALE" => "1"}}
     refute second_view.stream_token == view.stream_token
     refute second_view.url == view.url
+
+    # With two views watched, a third shares the encoder at half size.
+    assert {:ok, _} = Query.run({:simulator, :view}, account, %{"simulator_id" => third.id}, user)
+    assert_received {:serve, _, %{"TUIST_VIEW_PORT" => "3302", "TUIST_VIEW_SCALE" => "0.5", "TUIST_VIEW_BITRATE" => "6"}}
 
     # Reopening a serving view keeps its port, URL and stream token.
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)

@@ -1748,7 +1748,11 @@ socket, the poller and the caller share a replica:
   from the simulator's ID, besides the gateway's access token, and exits 5
   minutes after its last viewer. The gateway's checks of an open view count
   as activity (`touch_view/1`), and deleting the simulator unexposes the port.
-  A Mac without simstream answers `view_unavailable`.
+  A Mac without simstream answers `view_unavailable`. A view encodes at full
+  resolution and 12 Mbit/s, and at half and 6 Mbit/s only while two other
+  views on its Mac were active in the last 5 minutes, since six full-size
+  streams saturate the Mac's encoder. Reopening a view that already serves
+  skips the wait exec.
 
 ## Related Context
 

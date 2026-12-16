@@ -72,6 +72,7 @@ defmodule Tuist.Sandboxes.Simulators do
   @capacity_wait_ms 25_000
   # The Mac ports simulators' live views serve on, one each.
   @view_ports 3300..3399
+  @view_watched_seconds 300
 
   def max_per_host(platform \\ :ios), do: Map.fetch!(@max_per_host, platform)
   def default_device(platform), do: Map.fetch!(@default_device, platform)
@@ -211,7 +212,7 @@ defmodule Tuist.Sandboxes.Simulators do
             session: simulator.id,
             port: simulator.view_port,
             token: view_token(simulator),
-            scale: view_scale(host)
+            encoding: view_encoding(host, simulator)
           )
         end)
 
@@ -233,9 +234,25 @@ defmodule Tuist.Sandboxes.Simulators do
 
   # Six native-resolution streams saturate the Mac's shared hardware encoder
   # (8.8 fps each), six half-size ones hold 59 fps (measured, 2026-12-14), so
-  # a Mac holding more than two simulators encodes at half size.
-  defp view_scale(%Sandbox{id: host_id}) do
-    if Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^host_id), :count) > 2, do: 0.5, else: 1
+  # a view encodes at half size only when more than two simulators on the Mac
+  # are watched. A simulator that merely exists encodes nothing: counting
+  # every simulator halved the first view on a Mac holding three, which read
+  # as blurry text (2026-12-16). A view counts as watched while its simulator
+  # was active within simstream's idle exit, which the gateway's checks of an
+  # open view keep fresh. The bitrate follows the size: 5 Mbit/s left text at
+  # 1206x2622 soft.
+  defp view_encoding(%Sandbox{id: host_id}, %Simulator{id: id}) do
+    since = DateTime.add(now(), -@view_watched_seconds, :second)
+
+    watched =
+      Repo.aggregate(
+        from(s in Simulator,
+          where: s.sandbox_id == ^host_id and s.id != ^id and not is_nil(s.view_port) and s.last_active_at > ^since
+        ),
+        :count
+      )
+
+    if watched >= 2, do: %{scale: 0.5, bitrate: 6}, else: %{scale: 1, bitrate: 12}
   end
 
   # A port no other simulator on the Mac uses, taken once under the

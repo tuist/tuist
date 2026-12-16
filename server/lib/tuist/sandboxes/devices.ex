@@ -403,7 +403,7 @@ defmodule Tuist.Sandboxes.Devices do
                        mkdir -p "$view" || exit 1
                        echo $$ > "$view/pid"
                        exec #{@view_bin} serve --udid "$TUIST_DEVICE" ${set_dir:+--device-set "$set_dir"} \\
-                         --port "$TUIST_VIEW_PORT" --scale "$TUIST_VIEW_SCALE" --idle-exit #{@view_idle_seconds} \\
+                         --port "$TUIST_VIEW_PORT" --scale "$TUIST_VIEW_SCALE" --bitrate "$TUIST_VIEW_BITRATE" --idle-exit #{@view_idle_seconds} \\
                          > "$view/out" 2> "$view/log"
                        """
 
@@ -1236,8 +1236,9 @@ defmodule Tuist.Sandboxes.Devices do
   @doc """
   Makes `device`'s live view serve on `port` of the Mac, starting simstream
   as a sandbox command unless it already serves there, and answers once it
-  listens. `token` is the one viewers present to simstream, `scale` the
-  share of the device's resolution it encodes.
+  listens. `token` is the one viewers present to simstream, `encoding` the
+  share of the device's resolution it encodes (`scale`) and its bitrate in
+  Mbit/s (`bitrate`).
   """
   def start_view(sandbox, opts)
 
@@ -1251,17 +1252,32 @@ defmodule Tuist.Sandboxes.Devices do
         opts[:session]
       )
 
-    with {:ok, status} <- run(sandbox, :view_status, env, 30, opts[:device]),
-         :ok <- serve_view(String.trim(status), sandbox, env, opts),
+    # A view that already serves needs no wait, which saves a reopen one
+    # exec on the Mac.
+    with {:ok, status} <- run(sandbox, :view_status, env, 30, opts[:device]) do
+      case String.trim(status) do
+        "running" -> :ok
+        _stopped -> serve_view(sandbox, env, opts)
+      end
+    end
+  end
+
+  defp serve_view(sandbox, env, opts) do
+    with :ok <- start_serving(sandbox, env, opts),
          {:ok, _} <- run(sandbox, :view_wait, env, @view_wait_seconds + 30, opts[:device]) do
       :ok
     end
   end
 
-  defp serve_view("running", _sandbox, _env, _opts), do: :ok
+  defp start_serving(sandbox, env, opts) do
+    encoding = opts[:encoding] || %{}
 
-  defp serve_view(_stopped, sandbox, env, opts) do
-    env = Map.merge(env, %{"SIMSTREAM_TOKEN" => opts[:token], "TUIST_VIEW_SCALE" => to_string(opts[:scale] || 1)})
+    env =
+      Map.merge(env, %{
+        "SIMSTREAM_TOKEN" => opts[:token],
+        "TUIST_VIEW_SCALE" => to_string(Map.get(encoding, :scale, 1)),
+        "TUIST_VIEW_BITRATE" => to_string(Map.get(encoding, :bitrate, 12))
+      })
 
     case Commands.start(sandbox, %{command: "/bin/bash", args: ["-c", @view_serve_script], env: env, await_setup: false}) do
       {:ok, _command} -> :ok
