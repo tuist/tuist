@@ -3252,9 +3252,15 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       test_pid = self()
 
       stub(Nodes, :call, fn
-        "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}}
-        "node-a", "resume", _args, _opts -> {:ok, %{}}
-        "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused", "disks_bytes" => measured}}
+        "node-a", "pause", _args, _opts ->
+          {:ok, %{"disks_synced" => true}}
+
+        "node-a", "resume", _args, _opts ->
+          {:ok, %{}}
+
+        "node-a", "status", _args, _opts ->
+          {:ok, %{"state" => "paused", "disks_bytes" => measured}}
+
         "node-a", "save_disks", _args, _opts ->
           send(test_pid, :saved)
           {:ok, %{}}
