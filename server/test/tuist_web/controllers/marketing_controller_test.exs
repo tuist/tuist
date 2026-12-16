@@ -889,7 +889,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       assert html =~ "All compute machines and rates"
       assert html =~ "1 vCPU · 2 GB: $0.001/min"
       assert html =~ "16 vCPU · 48 GB: $0.10/min"
-      assert html =~ "8 vCPU · 24 GB"
+      assert html =~ "9 vCPU · 24 GB"
       assert html =~ "16 vCPU · 48 GB"
       assert html =~ "See every machine and rate"
       assert html =~ "+ from $0.05/min on macOS and $0.001/min on Linux"
