@@ -264,10 +264,15 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
     test "follows the RFC schedule 1m → 5m → 30m → 2h → 8h → 24h, ignoring rate-limit snoozes" do
       expected = [60, 300, 1800, 7200, 28_800, 86_400]
 
-      # Three snoozes raised `attempt` without recording an error.
+      # Three rate-limit snoozes ran without spending an attempt or recording an error.
       actual =
         for failures <- 0..5,
-            do: DeliveryWorker.backoff(%Oban.Job{attempt: failures + 4, errors: List.duplicate(%{}, failures)})
+            do:
+              DeliveryWorker.backoff(%Oban.Job{
+                attempt: failures + 1,
+                meta: %{"snoozed" => 3},
+                errors: List.duplicate(%{}, failures)
+              })
 
       assert actual == expected
     end

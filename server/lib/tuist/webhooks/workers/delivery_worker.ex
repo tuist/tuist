@@ -19,6 +19,7 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   use Oban.Worker, queue: :webhooks, max_attempts: 7
 
   alias Tuist.OAuth2.SSRFGuard
+  alias Tuist.Oban.Run
   alias Tuist.Webhooks
   alias Tuist.Webhooks.DeliveryAttempt
   alias Tuist.Webhooks.Signature
@@ -54,25 +55,27 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   @max_retry_after_seconds 600
 
   @impl Oban.Worker
-  # Counts recorded failures rather than `attempt`, which also grows with
-  # every rate-limit snooze.
+  # Counts recorded failures, the attempts that ended in an error.
   def backoff(%Oban.Job{errors: errors}) do
     Enum.at(@backoff_seconds, length(errors), List.last(@backoff_seconds))
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{
-        attempt: attempt,
-        args: %{
-          "webhook_endpoint_id" => endpoint_id,
-          "event_id" => event_id,
-          "event_type" => event_type,
-          "payload" => payload
-        }
-      }) do
+  def perform(
+        %Oban.Job{
+          args: %{
+            "webhook_endpoint_id" => endpoint_id,
+            "event_id" => event_id,
+            "event_type" => event_type,
+            "payload" => payload
+          }
+        } = job
+      ) do
     case Webhooks.get_endpoint(endpoint_id) do
       {:ok, endpoint} ->
-        post(endpoint, event_id, event_type, payload, attempt)
+        # Every HTTP call, rate-limit snoozes included, is a numbered attempt
+        # here; Oban's `attempt` skips snoozes (`Tuist.Oban.Run`).
+        post(endpoint, event_id, event_type, payload, Run.number(job))
 
       {:error, :not_found} ->
         Logger.warning("Webhook delivery skipped: endpoint #{endpoint_id} not found for event #{event_id}")

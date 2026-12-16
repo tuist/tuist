@@ -119,8 +119,8 @@ defmodule Tuist.MixProject do
       {:mimic, "~> 2.0", only: :test},
       {:ymlr, "~> 5.0"},
       {:open_api_spex, "~> 3.22"},
-      {:oban, "~> 2.21.0"},
-      {:oban_web, "~> 2.12"},
+      {:oban, "~> 2.24"},
+      {:oban_web, "~> 2.13"},
       {:bcrypt_elixir, "~> 3.0"},
       {:stripity_stripe, "~> 3.1"},
       {:ueberauth, "~> 0.10.8"},
@@ -267,17 +267,17 @@ defmodule Tuist.MixProject do
       "ecto.setup": [
         "ecto.create",
         "ecto.migrate",
-        "run priv/repo/timezone.exs",
+        "run --no-start priv/repo/timezone.exs",
         "run priv/repo/seeds.exs"
       ],
       "ecto.reset": [
         "ecto.drop",
         "ecto.create",
-        "run priv/repo/timezone.exs",
+        "run --no-start priv/repo/timezone.exs",
         "ecto.migrate"
       ],
       compile: &compile/1,
-      test: ["ecto.create --quiet", "run priv/repo/timezone.exs", "ecto.migrate --quiet", "tuist.test"],
+      test: ["ecto.create --quiet", "run --no-start priv/repo/timezone.exs", "ecto.migrate --quiet", "tuist.test"],
       "assets.setup": [
         "cmd --cd ../noora aube install",
         "esbuild.install --if-missing"

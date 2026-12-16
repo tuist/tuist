@@ -27,6 +27,7 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
     ]
 
   alias Tuist.Builds
+  alias Tuist.Oban.Run
   alias Tuist.Projects
   alias Tuist.Storage
 
@@ -36,8 +37,9 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
   # enqueues this job, and object storage occasionally needs a few more seconds
   # to make the completed object readable. Those first misses are expected and
   # clear on their own, so snooze instead of failing: a snooze records no
-  # exception, keeping Sentry for artifacts that are genuinely gone. Oban bumps
-  # `max_attempts` per snooze, so the processing attempts below stay intact.
+  # exception, keeping Sentry for artifacts that are genuinely gone. A snooze
+  # spends no attempt, so the snoozes are bounded by counting runs instead
+  # (`Tuist.Oban.Run`), and the processing attempts below stay intact.
   @not_visible_snoozes 2
   @not_visible_snooze_seconds 15
 
@@ -62,13 +64,20 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
   def timeout(_job), do: to_timeout(minute: 5)
 
   @impl Oban.Worker
-  def perform(%Oban.Job{
-        args:
-          %{"build_id" => build_id, "storage_key" => storage_key, "account_id" => account_id, "project_id" => project_id} =
-            args,
-        attempt: attempt,
-        max_attempts: max_attempts
-      }) do
+  def perform(
+        %Oban.Job{
+          args:
+            %{
+              "build_id" => build_id,
+              "storage_key" => storage_key,
+              "account_id" => account_id,
+              "project_id" => project_id
+            } = args,
+          attempt: attempt,
+          max_attempts: max_attempts
+        } = job
+      ) do
+    run = Run.number(job)
     xcode_cache_upload_enabled = Map.get(args, "xcode_cache_upload_enabled", false)
     build_metadata = Map.get(args, "build_metadata", %{})
 
@@ -96,7 +105,7 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
         mark_failed_build_processing(build_id, project_id, account_id, build_metadata)
         {:discard, reason}
 
-      {:error, :object_not_found} when attempt <= @not_visible_snoozes ->
+      {:error, :object_not_found} when run <= @not_visible_snoozes ->
         {:snooze, @not_visible_snooze_seconds}
 
       {:error, reason} ->

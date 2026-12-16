@@ -28,6 +28,7 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
   import Ecto.Query
 
   alias Tuist.GitHistory.FileChanges
+  alias Tuist.Oban.Run
   alias Tuist.Repo
 
   @deferred_seconds 5
@@ -53,12 +54,13 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"repository_id" => repository_id, "sha" => sha}, attempt: attempt}) do
+  def perform(%Oban.Job{args: %{"repository_id" => repository_id, "sha" => sha}} = job) do
     case FileChanges.write(repository_id, sha) do
       # The listing's staged files don't add up yet. Once the listing
       # expired the write answers `:skipped`, which ends the job.
       :unavailable ->
-        {:snooze, unavailable_seconds(attempt)}
+        # Every snooze waits longer; a snooze spends no attempt, so count runs.
+        {:snooze, unavailable_seconds(Run.number(job))}
 
       # A commit below it moves first; this one comes back after it.
       :deferred ->
@@ -70,6 +72,6 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
     end
   end
 
-  defp unavailable_seconds(attempt),
-    do: min(@unavailable_seconds * Integer.pow(2, min(attempt - 1, 10)), @unavailable_seconds_limit)
+  defp unavailable_seconds(run),
+    do: min(@unavailable_seconds * Integer.pow(2, min(run - 1, 10)), @unavailable_seconds_limit)
 end

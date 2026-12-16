@@ -237,7 +237,7 @@ rm -f "$test_compile_log"
 ((test_compile_status == 0)) || exit "$test_compile_status"
 
 step "Creating and migrating the server test databases"
-timed "Creating and migrating the server test databases" env MIX_ENV=test mise exec -- mix "do" ecto.create --quiet + run priv/repo/timezone.exs + ecto.migrate --quiet
+timed "Creating and migrating the server test databases" env MIX_ENV=test mise exec -- mix "do" ecto.create --quiet + run --no-start priv/repo/timezone.exs + ecto.migrate --quiet
 
 if [[ -n "$seed_pid" ]]; then
   step "Waiting for the $dev_db seed"

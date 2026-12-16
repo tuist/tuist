@@ -41,8 +41,9 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   finalises the log archive. Those first misses are expected, so
   we snooze the job instead of returning an error: a snooze
   records no exception and keeps Sentry clean for the log fetches
-  that are genuinely broken. Oban bumps `max_attempts` per snooze,
-  so real retries for other failure modes stay intact.
+  that are genuinely broken. A snooze spends no attempt, so the
+  snoozes are bounded by counting runs (`Tuist.Oban.Run`) and real
+  retries for other failure modes stay intact.
 
   After the snooze budget is exhausted, a 404 is quietly accepted.
   Some jobs have no log archive at all — `Tuist.Runners.Dispatch`
@@ -59,6 +60,7 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   alias Tuist.GitHub.App
   alias Tuist.GitHub.Retry
   alias Tuist.OAuth2.SSRFGuard
+  alias Tuist.Oban.Run
   alias Tuist.Runners.JobLogs
   alias Tuist.Runners.Workers.ArchiveLogsWorker
   alias Tuist.VCS
@@ -78,15 +80,18 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   @max_log_redirects 5
 
   @impl Oban.Worker
-  def perform(%Oban.Job{
-        args: %{
-          "workflow_job_id" => workflow_job_id,
-          "account_id" => account_id,
-          "installation_id" => installation_id,
-          "repository" => repository
-        },
-        attempt: attempt
-      }) do
+  def perform(
+        %Oban.Job{
+          args: %{
+            "workflow_job_id" => workflow_job_id,
+            "account_id" => account_id,
+            "installation_id" => installation_id,
+            "repository" => repository
+          }
+        } = job
+      ) do
+    run = Run.number(job)
+
     with {:ok, installation} <- fetch_installation(installation_id, account_id),
          api_url = VCS.installation_api_url(installation),
          {:ok, %{token: token}} <- App.get_installation_token(installation, api_url: api_url),
@@ -104,7 +109,7 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
 
         :ok
 
-      {:error, :log_not_ready_yet} when attempt <= @log_not_ready_snoozes ->
+      {:error, :log_not_ready_yet} when run <= @log_not_ready_snoozes ->
         {:snooze, @log_not_ready_snooze_seconds}
 
       {:error, :log_not_ready_yet} ->

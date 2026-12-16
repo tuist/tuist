@@ -1018,9 +1018,9 @@ config :tuist, Oban,
     # that cap while holding oban_jobs at tens of thousands of rows. `limit`
     # lets one pass clear the steady churn (the :default queue alone
     # produces millions/week).
-    {Oban.Plugins.Pruner, max_age: 60 * 60 * 2, limit: 50_000},
-    {Oban.Plugins.Lifeline, rescue_after: to_timeout(minute: 30)},
-    {Oban.Plugins.Cron, crontab: crontab}
+    {Oban.Pruner, max_age: 60 * 60 * 2, limit: 50_000},
+    {Oban.Lifeline, rescue_after: to_timeout(minute: 30)},
+    {Oban.Cron, crontab: crontab}
   ]
 
 if !RuntimeConfig.peer_eligible?(mode) do

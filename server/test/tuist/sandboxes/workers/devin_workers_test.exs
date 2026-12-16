@@ -260,8 +260,8 @@ defmodule Tuist.Sandboxes.Workers.DevinWorkersTest do
     end
 
     test "a failed check after an hour of snoozes retries within seconds" do
-      # 120 snoozes raised both the attempt and the limit by 120; one real attempt failed.
-      backoff = DevinSessionWorker.backoff(%Oban.Job{attempt: 121, max_attempts: 123})
+      # 120 snoozes spent no attempt; one real attempt failed.
+      backoff = DevinSessionWorker.backoff(%Oban.Job{attempt: 1, max_attempts: 3, meta: %{"snoozed" => 120}})
       assert backoff <= 30
     end
 

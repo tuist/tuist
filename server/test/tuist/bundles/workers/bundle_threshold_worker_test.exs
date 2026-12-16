@@ -686,7 +686,7 @@ defmodule Tuist.Bundles.Workers.BundleThresholdWorkerTest do
       assert {:snooze, _} = BundleThresholdWorker.perform(job)
     end
 
-    test "stops snoozing when the bundle is still not visible on the last attempt" do
+    test "stops snoozing when the bundle is still not visible after four snoozes" do
       project = ProjectsFixtures.project_fixture()
 
       stub(Environment, :github_app_configured?, fn -> true end)
@@ -694,7 +694,8 @@ defmodule Tuist.Bundles.Workers.BundleThresholdWorkerTest do
 
       job = %Oban.Job{
         id: 1,
-        attempt: 5,
+        attempt: 1,
+        meta: %{"snoozed" => 4},
         args: %{
           "bundle_id" => UUIDv7.generate(),
           "project_id" => project.id,

@@ -1,5 +1,3 @@
-max_attempts = 3
-
 defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
   @moduledoc """
   Runs one claimed Devin session in a sandbox, in three phases:
@@ -17,7 +15,7 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
   """
   use Oban.Worker,
     queue: :devin,
-    max_attempts: unquote(max_attempts),
+    max_attempts: 3,
     unique: [
       period: :infinity,
       keys: [:integration_id, :session_id, :phase],
@@ -36,8 +34,6 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
   alias Tuist.Sandboxes.Sandbox
 
   require Logger
-
-  @max_attempts max_attempts
 
   @lifetime_seconds 3600
   # Extend once the sandbox has less than this left.
@@ -89,14 +85,11 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
 
   def remote_script, do: @remote_script
 
-  # Oban adds an attempt to the count and to the limit on every snooze, and
-  # its default backoff grows with the count: after an hour of watching, one
-  # failed check would wait days while the sandbox's lifetime ran out. Count
-  # only the attempts that ran to an error.
+  # Oban's default backoff grows exponentially; a sandbox's lifetime is
+  # short, so a failed check waits ten seconds per attempt that ran to an
+  # error. Snoozes spend no attempt.
   @impl Oban.Worker
-  def backoff(%Oban.Job{attempt: attempt, max_attempts: max_attempts}) do
-    max(@max_attempts - (max_attempts - attempt), 1) * 10
-  end
+  def backoff(%Oban.Job{attempt: attempt}), do: attempt * 10
 
   @doc "The job that starts a session Tuist just claimed. The connect token travels encrypted."
   def new_start(%DevinIntegration{id: integration_id}, claimed, platform) do

@@ -118,7 +118,7 @@ jobs:
           MIX_OS_DEPS_COMPILE_PARTITION_COUNT=1 ERL_AFLAGS="+S 1:1" MIX_ENV=dev mix do \
             compile, \
             ecto.create, \
-            run priv/repo/timezone.exs, \
+            run --no-start priv/repo/timezone.exs, \
             ecto.migrate, \
             run priv/repo/seeds.exs > "$log_file" 2>&1 &
           setup_pid=$!

@@ -126,6 +126,8 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
 
   defp continue_scoped_evaluation(_alert, %Oban.Job{id: nil}, true), do: {:snooze, 0}
 
+  # A snooze hands the next run this attempt again, so the next window runs
+  # attempts `attempt` through `max_attempts`, three of them.
   defp continue_scoped_evaluation(_alert, %Oban.Job{} = job, true) do
     max_attempts = job.attempt + @attempts_per_window - 1
 

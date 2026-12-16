@@ -23,9 +23,9 @@ defmodule Tuist.Storage.Workers.ArtifactRetentionWorker do
   def put_self_hosted(args, true), do: Map.put(args, "self_hosted", true)
 
   def reschedule_with_args(%Oban.Job{} = job, args) do
-    # Oban increments max_attempts when it snoozes a job. Setting it one below
-    # the next page's budget gives every page three attempts, even when an
-    # earlier page used one or more retries.
+    # A snooze hands the next run this attempt again, so the next page runs
+    # attempts `attempt` through `max_attempts`: three, even when an earlier
+    # page used one or more retries.
     max_attempts = job.attempt + @attempts_per_page - 1
 
     case Oban.update_job(job, %{args: args, max_attempts: max_attempts}) do

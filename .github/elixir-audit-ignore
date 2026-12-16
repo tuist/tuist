@@ -19,14 +19,6 @@ atlas/mix.lock boruta EEF-CVE-2026-147604
 luft-server/mix.lock boruta EEF-CVE-2026-147604
 server/mix.lock boruta EEF-CVE-2026-147604
 
-# The fixed oban_web (2.13.4) requires oban 2.24, and the server holds oban at
-# 2.21 because 2.22+ checks migrations at startup, which breaks `mix test` and
-# `ecto.reset` on a fresh database (#12601). 152186 is a secret baked into the
-# standalone oban-dash image, which the server does not use. 146897 is HTML
-# injection in the dashboard's search suggestions, which only ops users can open.
-server/mix.lock oban_web EEF-CVE-2026-146897
-server/mix.lock oban_web EEF-CVE-2026-152186
-
 # Baseline: findings already open on main at 57b0ea37b4 when this audit was added.
 # They are not triaged: each needs an upgrade or a reason. The audit fails on any
 # finding not listed here, so a new advisory or a regressed lockfile still fails.

@@ -22,15 +22,16 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
     max_attempts: 5,
     unique: [keys: [:project_id, :git_commit_sha], states: [:available, :scheduled], period: :infinity]
 
+  alias Tuist.Oban.Run
   alias Tuist.Projects
   alias Tuist.Tests.Coverage.Deltas
 
   require Logger
 
   @delay_seconds 10
-  @unavailable_attempts 3
+  @unavailable_runs 3
   @busy_snooze_seconds 5
-  @unconfirmed_attempts 20
+  @unconfirmed_runs 20
   @unconfirmed_snooze_seconds 30
 
   def enqueue(project_id, sha) do
@@ -40,7 +41,7 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"project_id" => project_id, "git_commit_sha" => sha}, attempt: attempt}) do
+  def perform(%Oban.Job{args: %{"project_id" => project_id, "git_commit_sha" => sha}} = job) do
     case Projects.get_project_by_id(project_id) do
       nil ->
         :ok
@@ -48,11 +49,12 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
       project ->
         project_id
         |> Deltas.with_project_lock(fn -> Deltas.write(project, sha) end)
-        |> handle(project_id, sha, attempt)
+        |> handle(project_id, sha, Run.number(job))
     end
   end
 
-  defp handle(outcome, project_id, sha, attempt) do
+  # `run` counts this job's runs, snoozes included (`Tuist.Oban.Run`).
+  defp handle(outcome, project_id, sha, run) do
     case outcome do
       # Another write of the project holds its lease; this one comes
       # back rather than wait holding a connection.
@@ -67,7 +69,7 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
       # The runs' rows may not have reached this replica yet, or a run
       # landed after the published fold, whose refold queues the commit
       # again. Past a few tries they are gone.
-      :unavailable when attempt < @unavailable_attempts ->
+      :unavailable when run < @unavailable_runs ->
         {:snooze, 30}
 
       :unavailable ->
@@ -77,7 +79,7 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
       # The replicas didn't confirm a write in time; nothing marks it, so
       # readers keep reading the runs' rows. It's computed again later,
       # for about ten minutes, as long as `TotalsWorker` waits for one.
-      :unconfirmed when attempt < @unconfirmed_attempts ->
+      :unconfirmed when run < @unconfirmed_runs ->
         {:snooze, @unconfirmed_snooze_seconds}
 
       :unconfirmed ->

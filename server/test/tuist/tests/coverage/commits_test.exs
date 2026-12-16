@@ -729,6 +729,21 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert DateTime.diff(held.scheduled_at, DateTime.utc_now()) in 590..600
   end
 
+  test "a fold that snoozed holds new reports back again on its next run", %{project: project} do
+    {:ok, pending} = CommitWorker.enqueue(project.id, "abc123")
+    running = start(pending)
+    Receipts.open_report(%Test{id: UUIDv7.generate(), project_id: project.id}, 0, "abc123")
+
+    # Waiting for its runs' inputs with no fold after it, it releases this
+    # run and snoozes. Oban's snooze leaves `attempt` where it was.
+    assert perform_job(running) == {:snooze, 5}
+    :ok = Oban.Engine.snooze_job(Oban.config(), running, 5)
+    start(Repo.get!(Oban.Job, pending.id))
+
+    {:ok, held} = CommitWorker.enqueue(project.id, "abc123")
+    assert DateTime.diff(held.scheduled_at, DateTime.utc_now()) in 590..600
+  end
+
   test "a report whose job another insert of the commit's job is writing leaves that one pending", %{project: project} do
     # What Oban returns when another transaction holds its unique lock on the
     # job (never in tests, which run without it): the job, unsaved.
