@@ -3418,7 +3418,8 @@ change the live rule and the file together.
 # A: jobs that claimed their runner within 10 s; B is the same over _count
 sum by (platform) (increase(
   tuist_runners_job_executor_queue_time_milliseconds_bucket{
-    env="production", platform=~"linux|macos", limit_held="false", le="10000.0"
+    env="production", platform=~"linux|macos", fleet!~".*-candidate",
+    limit_held="false", le="10000.0"
   }[1h]
 ))
 ```
@@ -3440,7 +3441,12 @@ claim (`executor_claimed_at`). `limit_held="true"` marks a job whose
 account's open runner sessions, plus the job, exceeded its limit at any
 point from enqueue to 15 s before that claim
 (`Tuist.Runners.Concurrency.limit_held?/5`). Those jobs waited on the limit
-the customer bought, so the rule leaves them out. Checking only the two ends
+the customer bought, so the rule leaves them out. It also leaves out
+`-candidate` pools, where a runner image rollout sends mostly the `tuist`
+account's own CI: on 2026-12-16 at 17:16 about 21 of the 24 slow Linux jobs
+it counted were ours on the Linux 0.48.0 candidates. Customers' jobs reach
+those pools too (about 200 of 3,650 in the 14 days to 12-16), so a rollout
+that slows them shows only on the runners dashboard. Checking only the two ends
 missed jobs enqueued while a slot was free and claimed just after one freed:
 on 2026-11-04 every slow Linux job counted as not held had spent part of its
 wait over the `tuist` account's limit while GitHub handed each freed slot to
@@ -3473,8 +3479,8 @@ tuist/tuist#14940) take effect; that is the gap it exists to show.
 When it fires, find the pools behind it:
 
 ```promql
-1 - sum by (fleet) (increase(tuist_runners_job_executor_queue_time_milliseconds_bucket{env="production", platform="linux", limit_held="false", le="10000.0"}[1h]))
-  / sum by (fleet) (increase(tuist_runners_job_executor_queue_time_milliseconds_count{env="production", platform="linux", limit_held="false"}[1h]))
+1 - sum by (fleet) (increase(tuist_runners_job_executor_queue_time_milliseconds_bucket{env="production", platform="linux", fleet!~".*-candidate", limit_held="false", le="10000.0"}[1h]))
+  / sum by (fleet) (increase(tuist_runners_job_executor_queue_time_milliseconds_count{env="production", platform="linux", fleet!~".*-candidate", limit_held="false"}[1h]))
 ```
 
 Then work through:
