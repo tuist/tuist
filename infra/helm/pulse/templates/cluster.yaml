@@ -261,6 +261,12 @@ spec:
   serviceName: pulse-kafka
   replicas: 3
   podManagementPolicy: Parallel
+  # The readiness probe passes once 9092 accepts connections, before the
+  # broker is back in the ISR. Without a wait, a roll restarted the next
+  # broker while the previous one was still catching up, the WAL partitions
+  # fell below min.insync.replicas=2, and Pulse rejected writes for about
+  # 30 s (production, 2026-12-16). Catching up after a restart takes seconds.
+  minReadySeconds: 90
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Retain
     whenScaled: Retain
