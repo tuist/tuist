@@ -64,28 +64,36 @@ jobs:
           tart exec "$VM_NAME" /usr/bin/sw_vers
           tart exec "$VM_NAME" /usr/bin/csrutil status
 
-      # The scripts travel as an argument: piped into `tart exec -i`, tar never
-      # saw the end of its input and the step hung for an hour (run 49807763527).
-      # Not as another --dir share either, which the escape test would count.
+      # Each guest command runs under a host-side alarm and prints a marker, so
+      # a hang names its command. Runs 49807763527 and 49827011095 both hung in
+      # this step with no output while plain `tart exec` calls answered; both
+      # started with `sudo -n`, so sudo is probed first. The scripts travel as
+      # an argument, not as another --dir share, which the escape test would count.
       - name: Install the shared-tenant prototype
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           set -euo pipefail
+          guest() { # seconds, command
+            local secs=$1; shift
+            echo "::group::guest: $*"
+            local rc=0
+            perl -e 'alarm shift; exec @ARGV' "$secs" tart exec "$VM_NAME" /bin/sh -c "$*" </dev/null || rc=$?
+            echo "::endgroup::"
+            [ "$rc" -eq 0 ] || { echo "::error::guest command exited $rc (142 = timed out after ${secs}s): $*"; return "$rc"; }
+          }
+          guest 30 'id; /usr/bin/sudo -n -l | head -5'
+          guest 30 '/usr/bin/sudo -n /usr/bin/true && echo sudo-ok'
           payload="$(tar -C infra/runner-image -czf - shared-tenants | base64 | tr -d '\n')"
-          tart exec "$VM_NAME" /bin/sh -c "echo '${payload}' | /usr/bin/base64 -D > /tmp/shared-tenants.tgz && sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xzf /tmp/shared-tenants.tgz && rm -f /tmp/shared-tenants.tgz && sudo -n chown -R root:wheel /opt/tuist/shared-tenants"
-          tart exec "$VM_NAME" /bin/sh -c '
-            set -e
-            sudo -n /opt/tuist/shared-tenants/tenants.sh harden
-            sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist
-            sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist
-            sleep 3
-            sudo -n pfctl -a tuist-tenants -s rules >/dev/null'
+          guest 60 "echo '${payload}' | /usr/bin/base64 -D > /tmp/shared-tenants.tgz && ls -l /tmp/shared-tenants.tgz"
+          guest 60 'sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xzf /tmp/shared-tenants.tgz && rm -f /tmp/shared-tenants.tgz && sudo -n chown -R root:wheel /opt/tuist/shared-tenants && ls /opt/tuist/shared-tenants'
+          guest 300 'sudo -n /opt/tuist/shared-tenants/tenants.sh harden'
+          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sleep 3 && sudo -n pfctl -a tuist-tenants -s rules | head -5'
 
       - name: Run the escape test
         timeout-minutes: 30
         run: |
           set -uo pipefail
-          tart exec "$VM_NAME" /bin/sh -c 'sudo -n /opt/tuist/shared-tenants/escape-test.sh --simulators' 2>&1 | tee "$RUNNER_TEMP/escape-test.txt"
+          perl -e 'alarm shift; exec @ARGV' 1500 tart exec "$VM_NAME" /bin/sh -c 'sudo -n /opt/tuist/shared-tenants/escape-test.sh --simulators' </dev/null 2>&1 | tee "$RUNNER_TEMP/escape-test.txt"
           rc=${PIPESTATUS[0]}
           {
             echo "### Escape test: \`${IMAGE}\`"
