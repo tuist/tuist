@@ -168,6 +168,10 @@ defmodule Tuist.Runners.Bitrise do
   def get_build_for_account(account_id, workflow_job_id) when is_integer(workflow_job_id),
     do: Repo.get_by(Build, workflow_job_id: workflow_job_id, account_id: account_id)
 
+  def store_cache_volume_identity(%Build{} = build, identity) when is_map(identity) do
+    build |> Ecto.Changeset.change(cache_volume_identity: identity) |> Repo.update()
+  end
+
   @doc """
   One poll pass over a connection.
 

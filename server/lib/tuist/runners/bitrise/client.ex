@@ -154,18 +154,25 @@ defmodule Tuist.Runners.Bitrise.Client do
       build_slug: Map.get(build, "slug"),
       app_slug: get_in(build, ["repository", "slug"]) || Map.get(build, "app_slug"),
       app_title: get_in(build, ["repository", "title"]) || "",
-      stack_identifier: Map.get(build, "stack_identifier") || "",
-      build_number: Map.get(build, "build_number") || 0,
+      stack_identifier: value(build, "stack_identifier", ""),
+      build_number: value(build, "build_number", 0),
       status: Map.get(build, "status"),
       abort_reason: Map.get(build, "abort_reason"),
-      branch: Map.get(build, "branch") || "",
-      commit_hash: Map.get(build, "commit_hash") || "",
-      triggered_workflow: Map.get(build, "triggered_workflow") || "",
+      branch: value(build, "branch", ""),
+      # A tag build carries its tag; others null. A pull request build carries
+      # its pull request's number; others 0.
+      tag: value(build, "tag", ""),
+      pull_request_id: value(build, "pull_request_id", 0),
+      commit_hash: value(build, "commit_hash", ""),
+      triggered_workflow: value(build, "triggered_workflow", ""),
       triggered_at: parse_datetime(Map.get(build, "triggered_at")),
       started_on_worker_at: parse_datetime(Map.get(build, "started_on_worker_at")),
       finished_at: parse_datetime(Map.get(build, "finished_at"))
     }
   end
+
+  # Bitrise sends null for an absent field.
+  defp value(build, key, default), do: Map.get(build, key) || default
 
   defp parse_datetime(value) when is_binary(value) do
     case DateTime.from_iso8601(value) do

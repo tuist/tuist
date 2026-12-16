@@ -78,7 +78,7 @@ these schemas persist volume identities and per-job uses.
 - Increment generation under the volume row lock on deletion.
   Publication takes the same lock, so old clones cannot resurrect cleared data.
 - The live executed-job binding and `Identity` provider adapter determine scope
-  and trust for GitHub, Buildkite and GitLab. Never authorize from job variables.
+  and trust for GitHub, Buildkite, GitLab and Bitrise. Never authorize from job variables.
   Provider/instance/immutable scope join account/key/platform/architecture/UID in identity.
   PRs can read private clones; publication requires a successful eligible job
   and local fencing. Preserve legacy GitHub volume UUIDs when changing identity.

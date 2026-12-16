@@ -11,6 +11,8 @@ defmodule Tuist.Runners.BitriseTest do
   alias Tuist.Runners.Bitrise.Build
   alias Tuist.Runners.Bitrise.Client
   alias Tuist.Runners.Bitrise.ReportToken
+  alias Tuist.Runners.CacheVolumes
+  alias Tuist.Runners.CacheVolumes.Usage
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Dispatch
@@ -63,6 +65,8 @@ defmodule Tuist.Runners.BitriseTest do
         status: 0,
         abort_reason: nil,
         branch: "main",
+        tag: "",
+        pull_request_id: 0,
         commit_hash: "abc123",
         triggered_workflow: "primary",
         triggered_at: DateTime.utc_now(),
@@ -392,6 +396,117 @@ defmodule Tuist.Runners.BitriseTest do
 
       assert {:error, :invalid_build} = Bitrise.record_build_started(claimed, foreign.build_slug, "app-ios")
       refute Repo.get_by(Build, build_slug: foreign.build_slug)
+    end
+  end
+
+  describe "cache volumes" do
+    setup %{connection: connection, account: account} do
+      stub(Environment, :runner_cache_volumes_enabled?, fn _platform -> true end)
+
+      # Bitrise as the test sees it: every build started so far, running.
+      bitrise = start_supervised!({Agent, fn -> %{} end})
+      running_builds = fn -> Agent.get(bitrise, & &1) end
+
+      stub(Client, :get_build, fn _connection, "app-ios", slug ->
+        with :error <- Map.fetch(running_builds.(), slug), do: {:error, :not_found}
+      end)
+
+      start_build = fn remote ->
+        stub(Client, :list_unfinished_builds, fn _connection -> {:ok, [remote | Map.values(running_builds.())]} end)
+        assert {:ok, 1} = Bitrise.poll(connection)
+        build = Repo.get_by!(Build, build_slug: remote.build_slug)
+        pod = "pod-#{remote.build_slug}"
+
+        {:ok, _session} =
+          RunnerSessions.open(%{
+            workflow_job_id: build.workflow_job_id,
+            account_id: account.id,
+            fleet_name: "pool-linux",
+            platform: :linux,
+            vcpus: 4,
+            memory_gb: 16,
+            pod_name: pod,
+            node_name: "node-1",
+            runner_name: "runner-#{remote.build_slug}",
+            started_at: DateTime.utc_now()
+          })
+
+        claimed = %{workflow_job_id: build.workflow_job_id, account_id: account.id}
+        assert :ok = Bitrise.record_build_started(claimed, remote.build_slug, remote.app_slug)
+
+        running = %{remote | started_on_worker_at: DateTime.utc_now()}
+        Agent.update(bitrise, &Map.put(&1, remote.build_slug, running))
+
+        params = %{
+          "pod_name" => pod,
+          "pod_uid" => pod,
+          "node_name" => "node-1",
+          "key" => "android-sdk",
+          "architecture" => "amd64",
+          "uid" => 1001
+        }
+
+        {build, running, params}
+      end
+
+      %{start_build: start_build}
+    end
+
+    test "a branch build saves only after the poll records that it succeeded", %{
+      connection: connection,
+      start_build: start_build
+    } do
+      {build, running, params} = start_build.(remote_build(%{branch: "feature"}))
+
+      assert {:ok, %{can_publish: true, read_only_reason: nil} = use} = CacheVolumes.allocate(params)
+
+      assert %{"scope_id" => "app-ios", "writer_branch" => "feature"} =
+               Repo.get!(Build, build.workflow_job_id).cache_volume_identity
+
+      ended = %{"state" => "active", "gone" => true, "warm" => false, "size_bytes" => 1024, "capacity_bytes" => 2048}
+
+      # The VM is gone, but Bitrise still lists the build as running.
+      stub(Client, :list_unfinished_builds, fn _connection -> {:ok, [running]} end)
+      assert {:ok, 0} = Bitrise.poll(connection)
+      assert {:ok, %{action: "wait"}} = CacheVolumes.report("node-1", use.id, ended)
+
+      stub(Client, :list_unfinished_builds, fn _connection -> {:ok, []} end)
+
+      stub(Client, :get_build, fn _connection, "app-ios", _slug ->
+        {:ok, %{running | status: 1, finished_at: DateTime.utc_now()}}
+      end)
+
+      assert {:ok, 0} = Bitrise.poll(connection)
+      assert {:ok, %{action: "seal"}} = CacheVolumes.report("node-1", use.id, ended)
+    end
+
+    test "a build Bitrise aborted never saves", %{connection: connection, start_build: start_build} do
+      {_build, running, params} = start_build.(remote_build(%{branch: "feature"}))
+      assert {:ok, %{can_publish: true} = use} = CacheVolumes.allocate(params)
+
+      stub(Client, :list_unfinished_builds, fn _connection -> {:ok, []} end)
+
+      # 4 is Bitrise's "aborted with success".
+      stub(Client, :get_build, fn _connection, "app-ios", _slug ->
+        {:ok, %{running | status: 4, finished_at: DateTime.utc_now()}}
+      end)
+
+      assert {:ok, 0} = Bitrise.poll(connection)
+      ended = %{"state" => "active", "gone" => true, "warm" => false, "size_bytes" => 1024, "capacity_bytes" => 2048}
+      assert {:ok, %{action: action}} = CacheVolumes.report("node-1", use.id, ended)
+      refute action in ["seal", "wait"]
+    end
+
+    test "pull request and tag builds read the app's volume without saving it", %{start_build: start_build} do
+      {_build, _running, params} = start_build.(remote_build(%{branch: "feature"}))
+      assert {:ok, %{can_publish: true} = branch_use} = CacheVolumes.allocate(params)
+
+      for {change, reason} <- [{%{pull_request_id: 12}, "pull_request"}, {%{tag: "1.0.0"}, "tag"}] do
+        {_build, _running, params} = start_build.(remote_build(Map.merge(%{branch: "feature"}, change)))
+
+        assert {:ok, %{can_publish: false, read_only_reason: ^reason} = use} = CacheVolumes.allocate(params)
+        assert Repo.get!(Usage, use.id).volume_id == Repo.get!(Usage, branch_use.id).volume_id
+      end
     end
   end
 

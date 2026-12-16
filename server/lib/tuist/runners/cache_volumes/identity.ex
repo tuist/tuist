@@ -8,6 +8,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Repo
+  alias Tuist.Runners.Bitrise
+  alias Tuist.Runners.Bitrise.Client, as: BitriseClient
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.CacheVolumes.Volume
   alias Tuist.Runners.GitLab
@@ -42,7 +44,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          scope_id: scope,
          repository_id: nil,
          trusted: trusted,
-         writer_branch: buildkite_stored_writer_branch(identity["writer_branch"]),
+         writer_branch: stored_writer_branch(identity["writer_branch"]),
          read_only_reason: buildkite_stored_read_only_reason(identity["read_only_reason"])
        }}
     else
@@ -61,6 +63,23 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
 
       _ ->
         {:error, :unavailable}
+    end
+  end
+
+  # A Bitrise build's identity comes from Bitrise's build API, read with the
+  # connection's API token the first time the build attaches a volume, and is
+  # stored on the build's mapping so its other volumes don't call Bitrise.
+  # Nothing comes from the build's environment.
+  def resolve(%{provider: "bitrise", account_id: account_id} = job) do
+    with %Bitrise.Build{account_id: ^account_id, connection_id: connection_id} = build <-
+           Bitrise.get_build(job.workflow_job_id),
+         %Bitrise.Connection{id: ^connection_id, enabled: true} = connection <- Bitrise.get_connection(account_id) do
+      case build.cache_volume_identity do
+        %{} = stored -> stored_bitrise_identity(stored)
+        nil -> capture_bitrise(build, connection)
+      end
+    else
+      _ -> {:error, :unavailable}
     end
   end
 
@@ -438,8 +457,80 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   defp buildkite_stored_read_only_reason(reason) when reason in @buildkite_read_only_reasons, do: reason
   defp buildkite_stored_read_only_reason(_), do: nil
 
-  defp buildkite_stored_writer_branch(branch) when is_binary(branch) and branch != "", do: branch
-  defp buildkite_stored_writer_branch(_), do: nil
+  defp stored_writer_branch(branch) when is_binary(branch) and branch != "", do: branch
+  defp stored_writer_branch(_), do: nil
+
+  defp capture_bitrise(build, connection) do
+    with {:ok, remote} <- BitriseClient.get_build(connection, build.app_slug, build.build_slug),
+         {:ok, identity} <- bitrise_identity(build, remote) do
+      Bitrise.store_cache_volume_identity(build, Map.new(identity, fn {key, value} -> {Atom.to_string(key), value} end))
+      {:ok, identity}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
+  The cache-volume identity of a running Bitrise build, from the build as
+  Bitrise's API returns it (`Bitrise.Client.get_build/3`). Scoped by the
+  build's app. Only branch builds have a writer branch: tag and pull request
+  builds read. Bitrise reports no default branch, so no build is `trusted`;
+  a runner profile that saves only from the default branch saves Bitrise
+  builds only for the branches it lists.
+  """
+  def bitrise_identity(%Bitrise.Build{} = build, remote) when is_map(remote) do
+    with true <- remote[:build_slug] == build.build_slug and remote[:app_slug] == build.app_slug,
+         true <- remote[:stack_identifier] == build.stack_identifier,
+         0 <- remote[:status],
+         %DateTime{} <- remote[:started_on_worker_at] do
+      reason = bitrise_read_only_reason(remote)
+
+      {:ok,
+       %{
+         provider: "bitrise",
+         provider_instance: "bitrise.io",
+         scope_id: build.app_slug,
+         repository_id: nil,
+         trusted: false,
+         writer_branch: if(is_nil(reason), do: remote[:branch]),
+         read_only_reason: reason
+       }}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def bitrise_identity(_, _), do: {:error, :unavailable}
+
+  # Anything but an absent tag and pull request reads, so an unexpected value
+  # never grants saving.
+  defp bitrise_read_only_reason(remote) do
+    cond do
+      remote[:tag] not in [nil, ""] -> "tag"
+      remote[:pull_request_id] not in [nil, 0] -> "pull_request"
+      not is_binary(remote[:branch]) or remote[:branch] == "" -> "no_branch"
+      true -> nil
+    end
+  end
+
+  defp stored_bitrise_identity(
+         %{"provider" => "bitrise", "provider_instance" => "bitrise.io", "scope_id" => scope} = identity
+       )
+       when is_binary(scope) and scope != "" do
+    {:ok,
+     %{
+       provider: "bitrise",
+       provider_instance: "bitrise.io",
+       scope_id: scope,
+       repository_id: nil,
+       trusted: false,
+       writer_branch: stored_writer_branch(identity["writer_branch"]),
+       read_only_reason:
+         if(identity["read_only_reason"] in ~w(tag pull_request no_branch), do: identity["read_only_reason"])
+     }}
+  end
+
+  defp stored_bitrise_identity(_identity), do: {:error, :unavailable}
 
   def gitlab_identity(assigned, payload, remote) when is_map(payload) and is_map(remote) do
     project_id = get_in(payload, ["job_info", "project_id"])

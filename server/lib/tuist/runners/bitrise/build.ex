@@ -6,6 +6,10 @@ defmodule Tuist.Runners.Bitrise.Build do
   `runner_name` is the runner whose agent took the build, as reported by the
   build's start hook. Bitrise assigns builds to any agent of the pool, so it
   is not necessarily the runner that claimed this row.
+
+  `cache_volume_identity` is the build's cache-volume scope and save
+  permission, read from Bitrise's build API at its first cache-volume
+  allocation (`Tuist.Runners.CacheVolumes.Identity`).
   """
   use Ecto.Schema
 
@@ -21,6 +25,7 @@ defmodule Tuist.Runners.Bitrise.Build do
     field :stack_identifier, :string
     field :build_number, :integer, default: 0
     field :runner_name, :string
+    field :cache_volume_identity, :map
 
     belongs_to :account, Account
     belongs_to :connection, Connection
