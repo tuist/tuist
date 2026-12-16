@@ -25,6 +25,7 @@ import TuistRegistryCommand
 import TuistRunCommand
 import TuistRunnerCommand
 import TuistSandboxCommand
+import TuistServer
 import TuistShareCommand
 import TuistSnapshotsCommand
 import TuistSupport
@@ -41,7 +42,6 @@ import TuistVersionCommand
     import TuistHTTP
     import TuistKit
     import TuistLoader
-    import TuistServer
 #endif
 
 public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this type_body_length
@@ -367,15 +367,21 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
         }
 
         var errorHandled = false
+        var shouldOutputLogFilePath = true
 
-        #if os(macOS)
-            if let clientError = error as? ClientError,
-               let underlyingAuthError = clientError.underlyingError as? ClientAuthenticationError
-            {
-                errorAlertMessage = "\(underlyingAuthError.errorDescription ?? "Unknown error")"
-                errorHandled = true
+        // The OpenAPI runtime wraps errors thrown by middlewares, such as missing or rejected credentials, in a
+        // ClientError whose description names the operation and middleware. Show the error it wraps instead.
+        if let clientError = error as? ClientError,
+           let underlyingError = clientError.underlyingError as? LocalizedError,
+           let description = underlyingError.errorDescription
+        {
+            errorAlertMessage = "\(description)"
+            if let credentialNextSteps = credentialNextSteps(for: underlyingError) {
+                errorAlertNextSteps = credentialNextSteps
+                shouldOutputLogFilePath = false
             }
-        #endif
+            errorHandled = true
+        }
 
         if !errorHandled, let fatalError = error as? FatalError {
             let isSilent = fatalError.type == .abortSilent || fatalError.type == .bugSilent
@@ -404,12 +410,22 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
 
         outputCompletion(
             logFilePath: logFilePath,
-            shouldOutputLogFilePath: true,
+            shouldOutputLogFilePath: shouldOutputLogFilePath,
             errorAlertMessage: errorAlertMessage,
             errorAlertNextSteps: errorAlertNextSteps
         )
         await prepareForExit(exitCode: exitCode, error: error)
         _exit(exitCode)
+    }
+
+    private static func credentialNextSteps(for error: Error) -> [TerminalText]? {
+        if error as? ServerReportPublishingError == .invalidCredentials { return [] }
+        #if os(macOS)
+            if error is ClientAuthenticationError {
+                return ["Run \(.command("tuist auth login")) to sign in"]
+            }
+        #endif
+        return nil
     }
 
     private static func prepareForExit(exitCode: Int32, error: Error) async {
