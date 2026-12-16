@@ -87,7 +87,9 @@ defmodule LuftServer.AISubscriptions.Inference do
            Req.get(
              Keyword.merge(Config.openai_req_options(),
                url: "https://chatgpt.com/backend-api/codex/models",
-               params: [client_version: "0.159.2"],
+               # ChatGPT lists only models this client version supports (each has a
+               # `minimal_client_version`), so an old value hides newer models.
+               params: [client_version: "0.170.0"],
                headers: [
                  {"authorization", "Bearer " <> token},
                  {"chatgpt-account-id", account_id}
