@@ -110,14 +110,22 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(name: .long, help: "A Preview's ID or link to install and launch once the simulator is booted.")
     var preview: String?
 
+    @Flag(name: .long, help: "Show the simulator in a window once it's booted, as `tuist simulator open` does (macOS only).")
+    var open = false
+
     public var jsonThroughNoora: Bool { true }
+
+    public func validate() throws {
+        if open, platform == .android { throw ValidationError("--open shows iOS simulators only.") }
+    }
 
     public func run() async throws {
         try await SandboxCommandService().createSimulator(
             options: options.values,
             platform: platform.rawValue,
             device: device,
-            previewID: preview
+            previewID: preview,
+            open: open
         )
     }
 }
@@ -316,9 +324,9 @@ public struct SimulatorOpenCommand: AsyncParsableCommand, NooraReadyCommand {
         abstract: "Show the simulator live in a window you can click, drag and type into (macOS).",
         discussion: """
         Clicks are touches and Option adds a second finger. Keys type on the simulator's hardware keyboard, Cmd+V \
-        pastes this Mac's clipboard, Cmd+Shift+H presses Home, Cmd+L locks and Cmd+W closes the window. Watching \
-        keeps the simulator from being deleted as unused. With --json, prints the view's `websocket_url`, \
-        `access_token` and `stream_token` for another program instead of opening a window.
+        pastes this Mac's clipboard, Cmd+Shift+H presses Home, Cmd+L or the frame's side button locks and Cmd+W \
+        closes the window. Watching keeps the simulator from being deleted as unused. With --json, prints the view's \
+        `websocket_url`, `access_token` and `stream_token` for another program instead of opening a window.
         """
     )
 

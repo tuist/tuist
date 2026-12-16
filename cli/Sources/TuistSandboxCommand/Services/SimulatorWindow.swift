@@ -10,6 +10,8 @@
     /// frames in AVCC, which VideoToolbox decodes in hardware, and JSON input. A click is a touch,
     /// Option adds a second finger mirrored through the center, keys go as HID usages by their physical position,
     /// Cmd+V pastes this Mac's clipboard, Cmd+Shift+H presses Home, Cmd+L locks, and Cmd+W closes the window.
+    /// The window opens at once with a spinner, since starting the stream on the remote Mac takes seconds, and
+    /// draws the device's frame from Xcode's DeviceKit chrome when this Mac has it (`DeviceChrome`).
     @MainActor
     final class SimulatorWindow: NSObject, NSWindowDelegate { // swiftlint:disable:this type_body_length
         struct Endpoint: Sendable {
@@ -18,14 +20,18 @@
             let streamToken: String
         }
 
-        /// Opens the view, shows it until the window closes, and throws what ended it otherwise.
-        static func show(title: String, open: @escaping @Sendable () async throws -> Endpoint) async throws {
-            let endpoint = try await open()
+        /// Shows the window, opens the view behind its spinner, and runs until the window closes; throws what
+        /// ended it otherwise.
+        static func show(
+            title: String,
+            deviceType: String?,
+            open: @escaping @Sendable () async throws -> Endpoint
+        ) async throws {
             try await MainActor.run {
                 let app = NSApplication.shared
                 app.setActivationPolicy(.regular)
-                let viewer = SimulatorWindow(title: title, open: open)
-                viewer.connect(endpoint)
+                let viewer = SimulatorWindow(title: title, chrome: deviceType.flatMap(DeviceChrome.load), open: open)
+                viewer.start()
                 app.activate(ignoringOtherApps: true)
                 app.run()
                 if let failure = viewer.failure { throw failure }
@@ -35,7 +41,8 @@
         private let title: String
         private let open: @Sendable () async throws -> Endpoint
         private let window: NSWindow
-        private let screen = SimulatorScreenView()
+        private let device: DeviceView
+        private var screen: SimulatorScreenView { device.screen }
         private let session = URLSession(configuration: .ephemeral)
         private var socket: URLSessionWebSocketTask?
         private var format: CMVideoFormatDescription?
@@ -47,29 +54,63 @@
         private var closed = false
         private var pinger: Timer?
 
-        private init(title: String, open: @escaping @Sendable () async throws -> Endpoint) {
+        private init(title: String, chrome: DeviceChrome?, open: @escaping @Sendable () async throws -> Endpoint) {
             self.title = title
             self.open = open
-            window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 390, height: 844),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
+            device = DeviceView(chrome: chrome)
+            var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+            if chrome != nil { style.insert(.fullSizeContentView) }
+            let visible = (NSScreen.main?.visibleFrame.height ?? 900) * 0.85
+            let aspect = chrome.map { $0.size.width / $0.size.height } ?? 390 / 844
+            let size = NSSize(width: (visible * aspect).rounded(), height: visible.rounded())
+            window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
             super.init()
-            window.title = "\(title) (connecting)"
-            window.contentView = screen
+            window.title = title
+            window.contentView = device
             window.delegate = self
-            window.backgroundColor = .black
+            if let chrome {
+                // Like Simulator.app: the frame is the window, and dragging it moves the window (`DeviceView`).
+                window.titlebarAppearsTransparent = true
+                window.titleVisibility = .hidden
+                window.isOpaque = false
+                window.backgroundColor = .clear
+                window.contentAspectRatio = chrome.size
+            } else {
+                window.backgroundColor = .black
+            }
             window.center()
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(screen)
             screen.onTouch = { [weak self] point, phase, twoFingers in self?.touch(point, phase: phase, twoFingers: twoFingers) }
             screen.onKey = { [weak self] event, down in self?.key(event, down: down) }
             screen.onModifiers = { [weak self] event in self?.modifiers(event) }
+            // simstream presses Home and the side button; the frame's volume and action buttons are drawn only.
+            device.onButton = { [weak self] name in if name == "power" { self?.button("lock") } }
             // The ports gateway closes idle WebSockets; frames only flow while the screen changes.
             pinger = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.socket?.sendPing { _ in } }
+            }
+        }
+
+        /// Opens the view in the background: the server starts simstream on the simulator's Mac first.
+        private func start() {
+            screen.showStatus("Starting the stream…")
+            let open = open
+            Task.detached { [weak self] in
+                do {
+                    let endpoint = try await open()
+                    Self.onMain { [weak self] in
+                        guard let self, !closed else { return }
+                        screen.showStatus("Connecting…")
+                        connect(endpoint)
+                    }
+                } catch {
+                    Self.onMain { [weak self] in
+                        guard let self, !closed else { return }
+                        failure = error
+                        window.close()
+                    }
+                }
             }
         }
 
@@ -124,7 +165,7 @@
                 window.close()
                 return
             }
-            window.title = "\(title) (reconnecting)"
+            screen.showStatus("Reconnecting…")
             let open = open
             Task.detached { [weak self] in
                 try? await Task.sleep(for: .seconds(1))
@@ -170,18 +211,17 @@
                     Self.onMain { screen.show(image) }
                 }
                 if status != noErr { waitingForKeyFrame = true }
-                if failedAttempts > 0 || window.title != title {
-                    failedAttempts = 0
-                    window.title = title
-                }
+                failedAttempts = 0
             default:
                 break
             }
         }
 
-        /// Fits the window to the device's aspect ratio, 85% of the screen's height the first time.
+        /// Without a device frame, fits the window to the screen's aspect ratio, 85% of the display's height the
+        /// first time. A frame fixes the window's shape when it opens.
         private func resize(to size: CMVideoDimensions) {
-            guard size.width > 0, size.height > 0, size.width != dimensions?.width || size.height != dimensions?.height
+            guard device.chrome == nil, size.width > 0, size.height > 0,
+                  size.width != dimensions?.width || size.height != dimensions?.height
             else { return }
             let first = dimensions == nil
             dimensions = size
@@ -413,16 +453,52 @@
         var onKey: ((NSEvent, Bool) -> Void)?
         var onModifiers: ((NSEvent) -> Void)?
 
+        private let spinner = NSProgressIndicator()
+        private let status = NSTextField(labelWithString: "")
+
         init() {
             super.init(frame: .zero)
-            display.contentsGravity = .resizeAspect
-            display.backgroundColor = NSColor.black.cgColor
-            layer = display
             wantsLayer = true
+            layer?.backgroundColor = NSColor.black.cgColor
+            display.contentsGravity = .resizeAspect
+            // Downscaling a full-resolution frame into a smaller window stays sharp with mipmaps.
+            display.minificationFilter = .trilinear
+            display.magnificationFilter = .linear
+            layer?.addSublayer(display)
+            spinner.style = .spinning
+            spinner.controlSize = .regular
+            spinner.appearance = NSAppearance(named: .darkAqua)
+            status.textColor = .secondaryLabelColor
+            status.font = .systemFont(ofSize: 13)
+            status.alignment = .center
+            status.appearance = NSAppearance(named: .darkAqua)
+            for view in [spinner, status] as [NSView] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(view)
+            }
+            NSLayoutConstraint.activate([
+                spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
+                spinner.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -12),
+                status.centerXAnchor.constraint(equalTo: centerXAnchor),
+                status.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: 10),
+            ])
+        }
+
+        /// Shows the spinner with `message` over the last frame until the next frame arrives.
+        func showStatus(_ message: String) {
+            status.stringValue = message
+            status.isHidden = false
+            spinner.isHidden = false
+            spinner.startAnimation(nil)
         }
 
         func show(_ image: CVImageBuffer) {
             guard let surface = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue() else { return }
+            if !spinner.isHidden {
+                spinner.stopAnimation(nil)
+                spinner.isHidden = true
+                status.isHidden = true
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             display.contents = surface
@@ -432,6 +508,14 @@
 
         @available(*, unavailable)
         required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            display.frame = bounds
+            CATransaction.commit()
+        }
 
         override var isFlipped: Bool { true }
         override var acceptsFirstResponder: Bool { true }
@@ -461,6 +545,154 @@
                 y: min(max(point.y / bounds.height, 0), 1)
             )
             onTouch?(normalized, phase, event.modifierFlags.contains(.option))
+        }
+    }
+
+    /// Xcode's frame for a device type, as Simulator.app draws it: the device type's capabilities name its DeviceKit
+    /// chrome, whose composite PDF is the whole device with the screen centered in it, and give the screen's size and
+    /// corner radius. The chrome's side buttons stick out under the composite. Absent without Xcode, or for a device
+    /// type this Mac's Xcode doesn't know.
+    struct DeviceChrome {
+        struct Button {
+            let name: String
+            let image: NSImage
+            let rect: NSRect
+        }
+
+        let composite: NSImage
+        /// Rectangles in points within `size`, origin at the top left; `size` leaves room for the buttons.
+        let size: NSSize
+        let compositeRect: NSRect
+        let screen: NSRect
+        let cornerRadius: CGFloat
+        let buttons: [Button]
+
+        static func load(deviceType: String) -> DeviceChrome? {
+            let resources = "/Library/Developer/CoreSimulator/Profiles/DeviceTypes/\(deviceType).simdevicetype/Contents/Resources"
+            guard let capabilities = NSDictionary(contentsOfFile: "\(resources)/capabilities.plist")?["capabilities"]
+                as? [String: Any],
+                let display = (capabilities["displays"] as? [[String: Any]])?.first,
+                let chromeID = display["chromeIdentifier"] as? String,
+                let width = (display["width"] as? NSNumber)?.doubleValue,
+                let height = (display["height"] as? NSNumber)?.doubleValue,
+                let scale = (display["scale"] as? NSNumber)?.doubleValue, scale > 0
+            else { return nil }
+            let chrome = "/Library/Developer/DeviceKit/Chrome/\(chromeID.components(separatedBy: ".").last ?? chromeID)"
+                + ".devicechrome/Contents/Resources"
+            guard let data = FileManager.default.contents(atPath: "\(chrome)/chrome.json"),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let images = json["images"] as? [String: Any],
+                  let compositeName = images["composite"] as? String,
+                  let composite = NSImage(contentsOfFile: "\(chrome)/\(compositeName).pdf")
+            else { return nil }
+            let screenSize = NSSize(width: width / scale, height: height / scale)
+            guard composite.size.width > screenSize.width, composite.size.height > screenSize.height else { return nil }
+            let padding = ((images["padding"] as? [String: Any])?["width"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+            let compositeRect = NSRect(origin: NSPoint(x: padding, y: 0), size: composite.size)
+            // A button's offset puts its inner edge that far inside the composite's left or right edge.
+            let buttons = (json["inputs"] as? [[String: Any]] ?? []).compactMap { input -> Button? in
+                guard input["type"] as? String == "button", let name = input["name"] as? String,
+                      let imageName = input["image"] as? String,
+                      let image = NSImage(contentsOfFile: "\(chrome)/\(imageName).pdf"),
+                      let offset = (input["offsets"] as? [String: Any])?["normal"] as? [String: Any],
+                      let x = (offset["x"] as? NSNumber)?.doubleValue, let y = (offset["y"] as? NSNumber)?.doubleValue
+                else { return nil }
+                let left = input["anchor"] as? String != "right"
+                let originX = left ? compositeRect.minX + x - image.size.width : compositeRect.maxX + x
+                return Button(name: name, image: image, rect: NSRect(origin: NSPoint(x: originX, y: y), size: image.size))
+            }
+            return DeviceChrome(
+                composite: composite,
+                size: NSSize(width: composite.size.width + 2 * padding, height: composite.size.height),
+                compositeRect: compositeRect,
+                screen: NSRect(
+                    x: compositeRect.midX - screenSize.width / 2,
+                    y: compositeRect.midY - screenSize.height / 2,
+                    width: screenSize.width,
+                    height: screenSize.height
+                ),
+                cornerRadius: (display["cornerRadiusUL"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0,
+                buttons: buttons
+            )
+        }
+    }
+
+    /// The device: its frame and side buttons, when there is a frame, with the screen inset and rounded, all scaling
+    /// together with the window. Clicking a side button calls `onButton` with its chrome name, such as `power`.
+    final class DeviceView: NSView {
+        let chrome: DeviceChrome?
+        let screen = SimulatorScreenView()
+        var onButton: ((String) -> Void)?
+        private let frameLayer = CALayer()
+        private let buttonLayers: [CALayer]
+        private var factor: CGFloat = 1
+        private var origin = CGPoint.zero
+
+        init(chrome: DeviceChrome?) {
+            self.chrome = chrome
+            buttonLayers = chrome?.buttons.map { button in
+                let layer = CALayer()
+                layer.contents = button.image
+                layer.contentsGravity = .resize
+                return layer
+            } ?? []
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.backgroundColor = NSColor.clear.cgColor
+            if let chrome {
+                buttonLayers.forEach { layer?.addSublayer($0) }
+                frameLayer.contents = chrome.composite
+                frameLayer.contentsGravity = .resize
+                layer?.addSublayer(frameLayer)
+            }
+            addSubview(screen)
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override var isFlipped: Bool { true }
+
+        /// Presses a side button, or drags the window by its frame like Simulator.app.
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            if let button = chrome?.buttons.first(where: { scaled($0.rect).insetBy(dx: -4, dy: 0).contains(point) }) {
+                onButton?(button.name)
+            } else {
+                window?.performDrag(with: event)
+            }
+        }
+
+        private func scaled(_ rect: NSRect) -> NSRect {
+            NSRect(
+                x: origin.x + rect.minX * factor,
+                y: origin.y + rect.minY * factor,
+                width: rect.width * factor,
+                height: rect.height * factor
+            )
+        }
+
+        override func layout() {
+            super.layout()
+            guard let chrome else {
+                screen.frame = bounds
+                return
+            }
+            factor = min(bounds.width / chrome.size.width, bounds.height / chrome.size.height)
+            origin = CGPoint(
+                x: (bounds.width - chrome.size.width * factor) / 2,
+                y: (bounds.height - chrome.size.height * factor) / 2
+            )
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            frameLayer.frame = scaled(chrome.compositeRect)
+            for (layer, button) in zip(buttonLayers, chrome.buttons) {
+                layer.frame = scaled(button.rect)
+            }
+            screen.frame = scaled(chrome.screen)
+            screen.layer?.cornerRadius = chrome.cornerRadius * factor
+            screen.layer?.masksToBounds = true
+            CATransaction.commit()
         }
     }
 #endif

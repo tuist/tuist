@@ -58,7 +58,10 @@
   a main-actor job and so holds the main dispatch queue: deliver anything to the window through the
   main run loop (`onMain`), never `DispatchQueue.main` or a `@MainActor` task. A dropped socket reopens
   the view for a fresh access token, five times in a row at most. `--json` prints the view instead,
-  and is the only form off macOS.
+  and is the only form off macOS. The window opens before the view does, with a spinner until the first
+  frame, and draws the device's frame from Xcode's DeviceKit chrome (`DeviceChrome`, read from the device
+  type's `capabilities.plist` and `chrome.json`), so a Mac without Xcode gets a plain rounded screen.
+  `simulator create --open` opens it after the create.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`

@@ -26,7 +26,8 @@ extension SandboxCommandService {
         options: SandboxOptions.Values,
         platform: String,
         device: String?,
-        previewID: String? = nil
+        previewID: String? = nil,
+        open: Bool = false
     ) async throws {
         let (accountHandle, serverURL, previewID) = try await resolve(options, preview: previewID)
         let booting = platform == "android" ? "an Android emulator" : device ?? "a simulator"
@@ -39,7 +40,9 @@ extension SandboxCommandService {
             )
         }
         guard let previewID else {
-            return try output(simulator, options: options) { "\(Self.simulatorLine($0))\n\(Self.exportHint($0))" }
+            try output(simulator, options: options) { "\(Self.simulatorLine($0))\n\(Self.exportHint($0))" }
+            if open, !options.json { try await openSimulator(options: options, simulatorID: simulator.id) }
+            return
         }
         let installed = try await step("Installing the Preview...", done: "App launched", options: options) {
             try await simulatorsService.installSimulatorApp(
@@ -54,6 +57,7 @@ extension SandboxCommandService {
         try output(SimulatorWithApp(simulator: simulator, appID: installed.app_id), options: options) {
             "\(Self.simulatorLine($0.simulator))\nLaunched \($0.appID).\n\(Self.exportHint($0.simulator))"
         }
+        if open, !options.json { try await openSimulator(options: options, simulatorID: simulator.id) }
     }
 
     /// Installs a Preview, or a local .app (or a zip holding one) or Android APK, on the simulator.
@@ -192,8 +196,14 @@ extension SandboxCommandService {
             return try output(try await open(), options: options) { $0.websocket_url }
         }
         #if os(macOS)
+            // The device type picks the window's frame; a failed lookup only costs the frame.
+            let simulators = try? await simulatorsService.listSimulators(accountHandle: accountHandle, serverURL: serverURL)
+            let deviceType = simulators?.first(where: { $0.id == simulatorID })?.device_type
             Noora.current.passthrough("Showing simulator \(simulatorID). Closing the window leaves it running.\n")
-            try await SimulatorWindow.show(title: "Simulator \(simulatorID.prefix(8))") {
+            try await SimulatorWindow.show(
+                title: "\(deviceType ?? "Simulator") \(simulatorID.prefix(8))",
+                deviceType: deviceType
+            ) {
                 let view = try await open()
                 guard let url = URL(string: view.websocket_url) else { throw URLError(.badURL) }
                 return .init(url: url, accessToken: view.access_token, streamToken: view.stream_token)
