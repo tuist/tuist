@@ -66,6 +66,7 @@ reflink, so rootfs clones are instant copy-on-write):
   initrd, tools.ext4  hard links to the source sandbox's, when it has them
   rootfs.ext4         reflink clone of the source sandbox's rootfs
   workspace.ext4      reflink clone of the source sandbox's workspace
+  rootfs.archive.ws   the source's rootfs working set from its last boot from an archive, if any
   disk-snapshot.json  {id, template, tag, workspace_gb, source_sandbox, created_at}
 /data/sandboxes/blobs/<scope>/<sha256>-<size>
                       remote-execution input blobs (BLOB_CACHE_GIB), kept across restarts
@@ -237,21 +238,32 @@ memory image until they cold boot.
   cancels an archive in flight instead of waiting for it, and so does the end
   of the connection that carried it: the server then aborts the upload. Transport errors
   never carry the signed URL.
-- `archive_disks {snapshot_id, part_size, part_urls}`: upload a disk
+- `archive_disks {snapshot_id, part_size, part_urls, lazy_disks}`: upload a disk
   snapshot's kernel, rootfs and workspace in the same archive format and
   answer the same fields as `archive`. The files are opened under the
   snapshot lock and streamed after it is released, so a delete or a newer
   save meanwhile only unlinks them; the server discards an upload whose
   snapshot changed. The snapshot stays on the node. Any node can then
   `create` from the object with `from_archive`, which is how a project
-  snapshot reaches a node other than the one that saved it.
+  snapshot reaches a node other than the one that saved it. With
+  `lazy_disks` (Hello's `lazy_disk_snapshots` says the daemon takes it, and
+  restores and copies such archives) the disks are chunked ahead of the disk
+  stream as an `archive`'s are after its memory, with no memory before them,
+  and the answer carries `tail_offset`, `tail_sha256` and `lazy_disks`. The
+  header's `rootfs_working_set` is the `rootfs.archive.ws` that `save_disks`
+  copied from the sandbox: the rootfs chunks its own boot from such an
+  archive faulted on. Without lazy disks, the whole archive was downloaded
+  before the boot: 62 s at p50 and 80 s at p90 from the server's create call
+  to a running sandbox (production, 7 days to 2026-12-15).
 - `copy_disks {snapshot_id, template, workspace_gb, from_archive}`: fill the
   disk snapshot `snapshot_id` from its archive, so a node other than the one
   that saved it clones it like its own. The download and extraction go to a
   `snapshots/.tmp-copy-<id>-*` directory outside the snapshot lock, the
   header must name the template and workspace size given, and the directory
   is renamed into place under the lock. A snapshot already on the node is
-  kept and the call succeeds without downloading. Answers `duration_ms`.
+  kept and the call succeeds without downloading. An archive with lazy disks
+  has its tail extracted and then its disks filled from their chunks into
+  that directory. Answers `duration_ms`.
 - `create {..., from_archive: {url, bytes, sha256}}`: download the archive
   (three attempts), check its size and SHA-256, extract it into a fresh
   jail (the template name and workspace size must match), then cold boot
@@ -299,6 +311,12 @@ memory image until they cold boot.
   guest hung rather than waited on its memory; the boot is a power cut that
   loses what it had not written back): the memory image is dropped,
   processes are lost, and lazy disks keep arriving through their mounts.
+  An archive with lazy disks and no memory (a disk snapshot's) cold boots
+  through the mounts the same way: the header's `rootfs_working_set` is
+  fetched with two streams first, the fill starts once the guest answers so
+  the boot's reads get the bandwidth, and the create answers
+  `memory_pending` until `memory_loaded`. Concurrent creates of it on one
+  node each fetch their own disks instead of sharing one download.
   When that guest's Firecracker does not
   die, the create fails instead (`firecracker did not die`), leaving the
   archive for a later restore. With

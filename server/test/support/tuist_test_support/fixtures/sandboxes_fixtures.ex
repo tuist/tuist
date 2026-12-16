@@ -165,6 +165,7 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       archive_upload_id: Keyword.get(opts, :archive_upload_id),
       archive_bytes: Keyword.get(opts, :archive_bytes),
       archive_sha256: Keyword.get(opts, :archive_sha256),
+      archive_tail: Keyword.get(opts, :archive_tail),
       archived_at: opts |> Keyword.get(:archived_at) |> truncate(),
       archive_attempted_at: opts |> Keyword.get(:archive_attempted_at) |> truncate()
     })

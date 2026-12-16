@@ -497,7 +497,15 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   Orb archive, see below) and keeps its
   node copy; when the node cannot take the Orb, lost the copy or the clone
   fails, an archived snapshot is created `from_archive` on any node with room
-  (boot source `disk_snapshot_archive`), else the template boots. A copy the
+  (boot source `disk_snapshot_archive`), else the template boots. A node whose
+  hello sets `lazy_disk_snapshots` is asked to archive with `lazy_disks`: the
+  disks are chunked ahead of the disk stream, `archive_tail` records where
+  that stream starts, and such an archive is restored and copied only on
+  nodes that set the flag. The Orb then cold boots while its disks arrive
+  instead of after downloading the whole archive (62 s at p50 for a 5.57 GB
+  one, 2026-12-15); the create answers `memory_pending` and the node sends
+  `memory_loaded` once the disks are whole, which reschedules an idle pause
+  the node refused meanwhile. A copy the
   node loses keeps an archived row with `node_name` nil; a delete removes the
   row at once and the object two hours later (`DeleteArchiveCopyWorker`), so
   a restore or `copy_disks` that signed its URL before a newer save

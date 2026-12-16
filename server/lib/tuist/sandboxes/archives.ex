@@ -1518,14 +1518,21 @@ defmodule Tuist.Sandboxes.Archives do
     {:ok, :skipped}
   end
 
+  # A node that restores them chunks the disks ahead of the disk stream, so
+  # an Orb created from the archive on another node boots while they
+  # arrive instead of after downloading them (a minute at the median).
   defp transfer_disks(%{snapshot: snapshot} = upload) do
+    args = %{snapshot_id: snapshot.id, part_size: upload.part_size, part_urls: upload.urls}
+
+    args =
+      if match?({:ok, _pid, %{lazy_disk_snapshots: true}}, Nodes.lookup(snapshot.node_name)),
+        do: Map.put(args, :lazy_disks, true),
+        else: args
+
     Nodes.call(
       snapshot.node_name,
       "archive_disks",
-      Nodes.command_args(
-        snapshot.node_name,
-        put_seal(%{snapshot_id: snapshot.id, part_size: upload.part_size, part_urls: upload.urls}, upload)
-      ),
+      Nodes.command_args(snapshot.node_name, put_seal(args, upload)),
       timeout: @archive_timeout
     )
   end
@@ -1546,6 +1553,7 @@ defmodule Tuist.Sandboxes.Archives do
                archive_bytes: bytes,
                archive_sha256: sha256,
                archive_seal: archive_seal(data, upload),
+               archive_tail: archive_tail(data),
                archived_at: now,
                updated_at: now
              ]
@@ -1599,6 +1607,14 @@ defmodule Tuist.Sandboxes.Archives do
     discard(DiskSnapshot, upload)
     {:error, reason}
   end
+
+  # Only an archive whose disks the node chunked has a tail without memory;
+  # an older node answers neither.
+  defp archive_tail(%{"lazy_disks" => true, "tail_offset" => offset, "tail_sha256" => sha256})
+       when is_integer(offset) and offset > 0 and is_binary(sha256),
+       do: %{"tail_offset" => offset, "tail_sha256" => sha256, "lazy_disks" => true}
+
+  defp archive_tail(_data), do: nil
 
   @doc """
   Deletes the archive of a disk snapshot, aborting an upload in flight.
@@ -1655,7 +1671,7 @@ defmodule Tuist.Sandboxes.Archives do
       url = Storage.generate_download_url(key, actor, expires_in: @url_ttl_seconds)
 
       source =
-        case Map.get(subject, :archive_memory) do
+        case Map.get(subject, :archive_memory) || Map.get(subject, :archive_tail) do
           %{"tail_offset" => offset, "tail_sha256" => tail_sha256} = memory ->
             source = %{url: url, bytes: bytes, sha256: sha256, tail_offset: offset, tail_sha256: tail_sha256}
             if memory["lazy_disks"], do: Map.put(source, :lazy_disks, true), else: source
@@ -1719,9 +1735,11 @@ defmodule Tuist.Sandboxes.Archives do
 
   @doc """
   Whether an archive holds its disks chunked (lazy disks), which only nodes
-  whose hello sets `lazy_disks` can restore.
+  whose hello sets `lazy_disks` can restore, or for a disk snapshot's
+  archive, which holds no memory, `lazy_disk_snapshots`.
   """
   def lazy_disks?(%Sandbox{archive_memory: %{"lazy_disks" => true}}), do: true
+  def lazy_disks?(%DiskSnapshot{archive_tail: %{"lazy_disks" => true}}), do: true
   def lazy_disks?(_subject), do: false
 
   @doc """

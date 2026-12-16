@@ -724,6 +724,7 @@ func main() {
 					PortRelayEndpoint:      portRelayAddr,
 					SnapshotCompat:         snapshotCompat,
 					LazyDisks:              true,
+					LazyDiskSnapshots:      true,
 					SealedArchives:         true,
 					CPUGuarantees:          vmCgroups != nil,
 					CacheGrants:            cacheImages != nil,

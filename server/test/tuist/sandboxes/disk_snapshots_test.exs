@@ -414,6 +414,24 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
       :ok
     end
 
+    test "copies an archive with lazy disks only to nodes that restore them" do
+      snapshot =
+        popular_snapshot(archive_tail: %{"tail_offset" => 700, "tail_sha256" => "tail", "lazy_disks" => true})
+
+      stub(Nodes, :connected_nodes, fn ->
+        [copy_node("node-a"), copy_node("node-b"), Map.put(copy_node("node-c"), :lazy_disk_snapshots, true)]
+      end)
+
+      expect(Nodes, :call, fn "node-c", "copy_disks", args, _opts ->
+        assert %{tail_offset: 700, lazy_disks: true} = args.from_archive
+        {:ok, %{"duration_ms" => 1_000}}
+      end)
+
+      DiskSnapshots.copy(snapshot)
+
+      assert copied_nodes(snapshot) == ["node-c"]
+    end
+
     test "copies a popular snapshot to a node that stays under the high-water mark with it" do
       snapshot = popular_snapshot()
       # 72 GiB reserved: the copy's 18 GiB fits node-b's budget but not 85% of it.

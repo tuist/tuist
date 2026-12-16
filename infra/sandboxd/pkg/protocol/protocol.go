@@ -302,6 +302,10 @@ type Hello struct {
 	// LazyDisks: the daemon restores archives written with lazy disks
 	// (ArchiveArgs.LazyDisks), serving their disks by range.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// LazyDiskSnapshots: the daemon writes disk snapshot archives with lazy
+	// disks (ArchiveDisksArgs.LazyDisks) and restores and copies archives
+	// that hold lazy disks without a memory image.
+	LazyDiskSnapshots bool `json:"lazy_disk_snapshots,omitempty"`
 	// SealedArchives: the daemon seals archives when their command carries
 	// an ArchiveSeal, and opens sealed ones (ArchiveSource.Seal).
 	SealedArchives bool `json:"sealed_archives,omitempty"`
@@ -544,6 +548,12 @@ type ArchiveDisksArgs struct {
 	SnapshotID string   `json:"snapshot_id"`
 	PartSize   int64    `json:"part_size"`
 	PartURLs   []string `json:"part_urls"`
+	// LazyDisks chunks the rootfs and workspace ahead of the disk stream,
+	// as ArchiveArgs.LazyDisks does after a memory image, so a restore
+	// boots on them while they arrive. Only daemons whose hello sets
+	// LazyDiskSnapshots write or restore such an archive; the answer's
+	// LazyDisks and TailOffset say it was written so.
+	LazyDisks bool `json:"lazy_disks,omitempty"`
 	// Seal is ArchiveArgs.Seal.
 	Seal *ArchiveSeal `json:"seal,omitempty"`
 }
@@ -604,7 +614,8 @@ type ArchiveSource struct {
 	Bytes  int64  `json:"bytes"`
 	SHA256 string `json:"sha256"`
 	// TailOffset and TailSHA256, from the ArchiveResult, locate the disk
-	// stream of an archive that holds a memory image ahead of it.
+	// stream of an archive that holds a memory image or lazy disks ahead
+	// of it.
 	TailOffset int64  `json:"tail_offset,omitempty"`
 	TailSHA256 string `json:"tail_sha256,omitempty"`
 	// LazyDisks: the disk stream holds the disks' chunk indexes, not the
@@ -805,13 +816,15 @@ type ArchiveResult struct {
 	StoredBytes int64         `json:"stored_bytes"`
 	DisksSynced bool          `json:"disks_synced"`
 	DurationMs  int64         `json:"duration_ms"`
-	// With a memory image: where the disk stream starts and its digest,
-	// the node's SnapshotCompat, and the memory stored before compression.
+	// With a memory image or lazy disks: where the disk stream starts and
+	// its digest. With a memory image: the node's SnapshotCompat, and the
+	// memory stored before compression.
 	TailOffset  int64  `json:"tail_offset,omitempty"`
 	TailSHA256  string `json:"tail_sha256,omitempty"`
 	Compat      string `json:"compat,omitempty"`
 	MemoryBytes int64  `json:"memory_bytes,omitempty"`
-	// LazyDisks: the disks were chunked (ArchiveArgs.LazyDisks).
+	// LazyDisks: the disks were chunked (ArchiveArgs.LazyDisks,
+	// ArchiveDisksArgs.LazyDisks).
 	LazyDisks bool `json:"lazy_disks,omitempty"`
 	// Sealed: the archive was sealed with ArchiveArgs.Seal.
 	Sealed bool `json:"sealed,omitempty"`

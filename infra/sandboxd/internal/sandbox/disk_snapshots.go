@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/archive"
 	"github.com/tuist/tuist/infra/sandboxd/internal/template"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
@@ -168,6 +169,13 @@ func (m *Manager) SaveDisks(ctx context.Context, args protocol.SaveDisksArgs) (r
 			return res, err
 		}
 	}
+	// The rootfs chunks the sandbox's last boot from an archive faulted on,
+	// for the snapshot's archive to fetch first (ArchiveDisks).
+	if set := loadWorkingSet(sb.root, rootfsWorkingSetFile, int(maxRootfsBytes/archive.MemoryChunkSize)); len(set) > 0 {
+		if err := saveWorkingSet(tmp, rootfsWorkingSetFile, set); err != nil {
+			return res, err
+		}
+	}
 	snap := diskSnapshotMeta{
 		ID: args.SnapshotID, Template: meta.Template, Tag: meta.Tag, WorkspaceGB: meta.WorkspaceGB,
 		SourceSandbox: meta.ID, CreatedAt: time.Now().UTC(),
@@ -219,6 +227,11 @@ func (m *Manager) CopyDisks(ctx context.Context, args protocol.CopyDisksArgs) (r
 	header, err := m.fetchArchive(ctx, src, tmp, args.Template, args.WorkspaceGB, 0, log)
 	if err != nil {
 		return res, err
+	}
+	if src.LazyDisks {
+		if err := m.fillDisks(ctx, tmp, src, args.WorkspaceGB, -1, log); err != nil {
+			return res, err
+		}
 	}
 	for _, name := range slices.Concat(archivedFiles, presentBootFiles(tmp)) {
 		if err := syncFile(filepath.Join(tmp, name)); err != nil {

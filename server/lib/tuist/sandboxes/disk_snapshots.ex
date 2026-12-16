@@ -1053,12 +1053,10 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   end
 
   defp copy_to_holders(snapshot, peak) do
-    site = Archives.restore_site(snapshot)
-
     peers =
       snapshot
       |> copy_candidates()
-      |> Enum.filter(&(is_nil(site) or Sites.shard_storage_site(&1.name) == site))
+      |> Enum.filter(&copy_peer?(snapshot, &1))
       |> Map.new(&{&1.name, &1})
 
     weights = placement_weights(peers)
@@ -1082,6 +1080,15 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
       {:error, reason} -> {:error, reason}
       acc -> if enough?(acc, wanted), do: :ok, else: {:error, :no_capacity}
     end
+  end
+
+  # A node at the archive's site, which restores its lazy disks if it has
+  # them.
+  defp copy_peer?(snapshot, node) do
+    site = Archives.restore_site(snapshot)
+
+    (is_nil(site) or Sites.shard_storage_site(node.name) == site) and
+      (not Archives.lazy_disks?(snapshot) or Map.get(node, :lazy_disk_snapshots) == true)
   end
 
   defp wanted_holders(snapshot, peak, peers) do

@@ -808,6 +808,85 @@ func TestSealedArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 	testArchiveWithLazyDisks(t, &protocol.ArchiveSeal{Key: bytes.Repeat([]byte{7}, 32), ID: "2/9f1c"})
 }
 
+// A disk snapshot archived with lazy disks holds only their indexes in its
+// disk stream, and a create or a copy from it gets the snapshot's disks,
+// with no memory image ahead of them.
+func TestArchiveDisksWithLazyDisksRestoresAndCopies(t *testing.T) {
+	h := newHarness(t)
+	h.m.cloneFile = sparseCopy
+	ctx := context.Background()
+	_, server := newObjectStore(t)
+	if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.create(t, "source", 1)
+	root := vm.RootDir(h.jailBase, "source")
+	workspace, err := os.OpenFile(filepath.Join(root, "workspace.ext4"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One write straddles two 2 MiB chunks.
+	for _, at := range []int64{0, 300<<20 + 7, 4<<20 - 3} {
+		if _, err := workspace.WriteAt(bytes.Repeat([]byte(fmt.Sprintf("disk@%d ", at)), 100), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workspace.Close()
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	wantWorkspace, _ := os.ReadFile(filepath.Join(root, "workspace.ext4"))
+	wantRootfs, _ := os.ReadFile(filepath.Join(root, "rootfs.ext4"))
+
+	args := archiveArgs(server, "")
+	res, err := h.m.ArchiveDisks(ctx, protocol.ArchiveDisksArgs{SnapshotID: "snap1", PartSize: args.PartSize, PartURLs: args.PartURLs, LazyDisks: true})
+	if err != nil {
+		t.Fatalf("archive disks: %v", err)
+	}
+	if !res.LazyDisks || res.TailOffset <= 0 || res.TailSHA256 == "" || res.Compat != "" || res.MemoryBytes != 0 {
+		t.Fatalf("archive result %+v does not describe lazy disks without memory", res)
+	}
+	if tail := res.Bytes - res.TailOffset; tail > 64<<10 {
+		t.Fatalf("the disk stream is %d bytes; it must not hold the disks", tail)
+	}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256, LazyDisks: true}
+	sameDisks := func(t *testing.T, what, dir string) {
+		t.Helper()
+		gotWorkspace, _ := os.ReadFile(filepath.Join(dir, "workspace.ext4"))
+		gotRootfs, _ := os.ReadFile(filepath.Join(dir, "rootfs.ext4"))
+		if !bytes.Equal(gotWorkspace, wantWorkspace) || !bytes.Equal(gotRootfs, wantRootfs) {
+			t.Fatalf("%s: the disks differ from the snapshot's", what)
+		}
+		for _, name := range []string{"workspace.ext4.fill", "rootfs.ext4.fill", "workspace.ext4.index", "rootfs.ext4.index"} {
+			if vm.Exists(filepath.Join(dir, name)) {
+				t.Fatalf("%s: %s left behind", what, name)
+			}
+		}
+	}
+
+	other := newHarness(t)
+	other.m.cloneFile = sparseCopy
+	if err := os.RemoveAll(other.tmplDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: "fresh", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: source}); err != nil {
+		t.Fatalf("create from the lazy disk snapshot archive: %v", err)
+	}
+	sameDisks(t, "create", vm.RootDir(other.jailBase, "fresh"))
+
+	if _, err := other.m.CopyDisks(ctx, protocol.CopyDisksArgs{SnapshotID: "snap1", Template: "default", WorkspaceGB: 1, FromArchive: source}); err != nil {
+		t.Fatalf("copy disks: %v", err)
+	}
+	_, dir, err := other.m.loadDiskSnapshot("snap1")
+	if err != nil {
+		t.Fatalf("the copy must be a disk snapshot: %v", err)
+	}
+	sameDisks(t, "copy", dir)
+}
+
 func testArchiveWithLazyDisks(t *testing.T, seal *protocol.ArchiveSeal) {
 	if !fakevm.UserfaultfdSupported() {
 		t.Skip("this kernel has no unprivileged userfaultfd")

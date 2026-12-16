@@ -2026,26 +2026,26 @@ defmodule Tuist.Sandboxes do
   defp place_restore(sandbox, archive, prefer) do
     subject = archive || sandbox
     site = Archives.restore_site(subject)
-    on_site = restore_nodes(site, Archives.lazy_disks?(subject), Archives.sealed?(subject))
+    lazy_disks = lazy_disks_capability(subject)
+    on_site = restore_nodes(site, lazy_disks, Archives.sealed?(subject))
 
     case Archives.memory_compat(subject) do
-      nil when is_nil(site) and prefer == [] ->
-        Capacity.place(sandbox)
-
-      nil when is_nil(site) ->
-        Capacity.place(sandbox, fn _node -> true end, prefer: prefer)
-
-      nil when prefer == [] ->
-        Capacity.place(sandbox, on_site)
-
       nil ->
-        Capacity.place(sandbox, on_site, prefer: prefer)
+        filter = if is_nil(site) and is_nil(lazy_disks), do: nil, else: on_site
+        place_cold(sandbox, filter, prefer)
 
       compat ->
         avoid = Enum.uniq(Archives.origin_nodes(subject) ++ Archives.restoring_nodes())
         place_warm(sandbox, on_site, compat, avoid, Archives.warm_only?(subject))
     end
   end
+
+  # A cold restore: any node with room, unless its store's site or its lazy
+  # disks narrow them.
+  defp place_cold(sandbox, nil, []), do: Capacity.place(sandbox)
+  defp place_cold(sandbox, nil, prefer), do: Capacity.place(sandbox, fn _node -> true end, prefer: prefer)
+  defp place_cold(sandbox, filter, []), do: Capacity.place(sandbox, filter)
+  defp place_cold(sandbox, filter, prefer), do: Capacity.place(sandbox, filter, prefer: prefer)
 
   # When every node refuses the restore for room while an Orb archive is
   # queued or uploading, the disk it frees arrives within a minute or two
@@ -2107,11 +2107,21 @@ defmodule Tuist.Sandboxes do
 
   # An archive with lazy disks, or a sealed one, restores only on nodes
   # that read them.
-  defp restore_nodes(site, lazy_disks?, sealed?) do
+  defp restore_nodes(site, lazy_disks, sealed?) do
     fn node ->
       (is_nil(site) or Sites.shard_storage_site(node.name) == site) and
-        (not lazy_disks? or Map.get(node, :lazy_disks) == true) and
+        (is_nil(lazy_disks) or Map.get(node, lazy_disks) == true) and
         (not sealed? or Map.get(node, :sealed_archives) == true)
+    end
+  end
+
+  # The hello flag of the nodes that restore the archive's lazy disks: a
+  # disk snapshot's hold no memory image ahead of them.
+  defp lazy_disks_capability(subject) do
+    cond do
+      not Archives.lazy_disks?(subject) -> nil
+      match?(%DiskSnapshot{}, subject) -> :lazy_disk_snapshots
+      true -> :lazy_disks
     end
   end
 
@@ -4591,8 +4601,13 @@ defmodule Tuist.Sandboxes do
     end
   end
 
+  # A disk snapshot's archive has a tail only for its lazy disks, and
+  # still cold boots.
   defp cache_drive_attachable?(node, %{from_archive: source}),
-    do: Map.get(node, :cache_grants_from_archive) == true and not Map.has_key?(source, :tail_offset)
+    do:
+      Map.get(node, :cache_grants_from_archive) == true and
+        (not Map.has_key?(source, :tail_offset) or
+           (source[:lazy_disks] == true and Map.get(node, :lazy_disk_snapshots) == true))
 
   defp cache_drive_attachable?(node, args),
     do: Map.has_key?(args, :from_disk_snapshot) or Map.get(node, :cache_drive_in_template) == true

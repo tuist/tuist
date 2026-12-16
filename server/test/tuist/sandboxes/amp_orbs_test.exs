@@ -1203,6 +1203,42 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       assert_enqueued(worker: CopyDiskSnapshotWorker, args: %{disk_snapshot_id: snapshot.id})
     end
 
+    test "an archive with lazy disks is created only on a node that restores them, from its tail",
+         %{account: account} do
+      archived_snapshot(account,
+        node_name: nil,
+        archive_tail: %{"tail_offset" => 700, "tail_sha256" => "tail", "lazy_disks" => true}
+      )
+
+      reject(&Capacity.place_on_node/2)
+
+      expect(Capacity, :place, fn _sandbox, node_filter ->
+        refute node_filter.(%{name: "node-old", lazy_disks: true})
+        assert node_filter.(%{name: "node-b", lazy_disks: true, lazy_disk_snapshots: true})
+        {:ok, "node-b"}
+      end)
+
+      expect(Storage, :generate_download_url, fn "snapshot-key", _actor, _opts -> "https://s3/snapshot" end)
+
+      expect(Nodes, :call, fn "node-b", "create", args, _opts ->
+        assert args.from_archive == %{
+                 url: "https://s3/snapshot",
+                 bytes: 2048,
+                 sha256: "cafe",
+                 tail_offset: 700,
+                 tail_sha256: "tail",
+                 lazy_disks: true
+               }
+
+        {:ok, %{"memory_pending" => true}}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+      assert {:ok, %{state: :running, node_name: "node-b"}} =
+               AmpOrbs.dispatch(account, "amp-new", Map.put(spawn_params(), :snapshot_id, "proj-1"))
+    end
+
     test "an archived snapshot whose node copy is gone is created from its archive", %{account: account} do
       archived_snapshot(account, node_name: nil)
       reject(&Capacity.place_on_node/2)

@@ -80,6 +80,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
       firecracker_version: nil,
       snapshot_compat: nil,
       lazy_disks: false,
+      lazy_disk_snapshots: false,
       sealed_archives: false,
       archives: false,
       cpu_guarantees: false,
@@ -430,6 +431,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:firecracker_version, frame["firecracker_version"], & &1)
     |> maybe_merge(:snapshot_compat, frame["snapshot_compat"], &string/1)
     |> maybe_merge(:lazy_disks, frame["lazy_disks"], &(&1 == true))
+    |> maybe_merge(:lazy_disk_snapshots, frame["lazy_disk_snapshots"], &(&1 == true))
     |> maybe_merge(:sealed_archives, frame["sealed_archives"], &(&1 == true))
     |> maybe_merge(:archives, frame["archives"], &(&1 == true))
     |> maybe_merge(:cpu_guarantees, frame["cpu_guarantees"], &(&1 == true))

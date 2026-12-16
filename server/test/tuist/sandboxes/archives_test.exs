@@ -2375,6 +2375,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       expect(Nodes, :call, fn "node-a", "archive_disks", args, opts ->
         assert args.snapshot_id == snapshot.id
+        refute Map.has_key?(args, :lazy_disks)
         assert opts[:timeout] > to_timeout(minute: 30)
         assert length(args.part_urls) * args.part_size > 10 * @gib
         assert Repo.reload!(snapshot).archive_upload_id == "upload-1"
@@ -2402,6 +2403,31 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert Archives.archived_bytes(account.id) == 2 * @gib
       refute Archives.queue_disk_snapshot(Repo.reload!(snapshot))
+    end
+
+    test "a node that restores lazy disk snapshots chunks the disks, and restores read the tail", %{account: account} do
+      snapshot = disk_snapshot_fixture(account: account, node_name: "node-a")
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{lazy_disk_snapshots: true}} end)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+      expect(Nodes, :call, fn "node-a", "archive_disks", args, _opts ->
+        assert args.lazy_disks
+        {:ok, data} = archive_result()
+        {:ok, Map.merge(data, %{"tail_offset" => 700, "tail_sha256" => "tail", "lazy_disks" => true})}
+      end)
+
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      stub(Storage, :object_exists?, fn _key, _account -> true end)
+
+      assert {:ok,
+              %DiskSnapshot{archive_tail: %{"tail_offset" => 700, "tail_sha256" => "tail", "lazy_disks" => true}} =
+                archived} = Archives.archive_disk_snapshot(snapshot)
+
+      assert Archives.lazy_disks?(archived)
+      stub(Storage, :generate_download_url, fn _key, _actor, _opts -> "https://s3/snapshot" end)
+
+      assert {:ok, %{url: "https://s3/snapshot", tail_offset: 700, tail_sha256: "tail", lazy_disks: true}} =
+               Archives.restore_source(archived)
     end
 
     test "queueing requires archiving on and a ready snapshot, not room in the in-rack budget", %{account: account} do

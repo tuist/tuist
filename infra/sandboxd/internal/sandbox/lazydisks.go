@@ -74,10 +74,10 @@ type lazyDisk struct {
 	mount  *lazydisk.Mount
 }
 
-// openLazyDisks prepares the disks of a restore from their indexes in the
-// jail root, each mounted over its path when mount is set. Their fill
-// starts with startFill.
-func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, workspaceGB, uid int, mount bool) (ld *lazyDisks, err error) {
+// openLazyDisks prepares the disks of a restore from their indexes in root,
+// a jail's or a disk snapshot copy's, each mounted over its path when mount
+// is set. Their fill starts with startFill.
+func (m *Manager) openLazyDisks(root string, src *protocol.ArchiveSource, workspaceGB, uid int, mount bool) (ld *lazyDisks, err error) {
 	ld = &lazyDisks{start: make(chan struct{}), loaded: make(chan struct{}), filled: make(chan struct{})}
 	defer func() {
 		if err != nil {
@@ -89,7 +89,7 @@ func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, worksp
 		return nil, err
 	}
 	for _, name := range lazyDiskNames {
-		indexPath := filepath.Join(sb.root, archive.DiskIndexName(name))
+		indexPath := filepath.Join(root, archive.DiskIndexName(name))
 		data, err := os.ReadFile(indexPath)
 		if err != nil {
 			return nil, err
@@ -110,7 +110,7 @@ func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, worksp
 		}
 		disk := &lazyDisk{name: name, remote: remote}
 		ld.disks = append(ld.disks, disk)
-		path := filepath.Join(sb.root, name)
+		path := filepath.Join(root, name)
 		if disk.file, err = os.OpenFile(path+lazyDiskSuffix, os.O_CREATE|os.O_EXCL|os.O_RDWR|syscall.O_NOFOLLOW, 0o600); err != nil {
 			return nil, err
 		}
@@ -326,11 +326,11 @@ func (ld *lazyDisks) stats() []any {
 	return out
 }
 
-// fillDisks fills a restore's disks before its VM starts, for a node that
-// cannot or should not mount them.
-func (m *Manager) fillDisks(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workspaceGB, uid int, log *slog.Logger) error {
+// fillDisks fills the disks of a restore before its VM starts, for a node
+// that cannot or should not mount them, or of a disk snapshot copy in root.
+func (m *Manager) fillDisks(ctx context.Context, root string, src *protocol.ArchiveSource, workspaceGB, uid int, log *slog.Logger) error {
 	start := time.Now()
-	ld, err := m.openLazyDisks(sb, src, workspaceGB, uid, false)
+	ld, err := m.openLazyDisks(root, src, workspaceGB, uid, false)
 	if err != nil {
 		return err
 	}
@@ -339,7 +339,7 @@ func (m *Manager) fillDisks(ctx context.Context, sb *Sandbox, src *protocol.Arch
 	if err := ld.wait(ctx); err != nil {
 		return fmt.Errorf("restoring the disks from the archive: %w", err)
 	}
-	if err := ld.install(sb.root); err != nil {
+	if err := ld.install(root); err != nil {
 		return err
 	}
 	log.Info("archived disks downloaded", "download", time.Since(start))
