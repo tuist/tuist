@@ -25,6 +25,14 @@ is_tenant() {
   [ -n "$uid" ] && [ "$uid" -ge "$TENANT_UID_MIN" ] && [ "$uid" -le "$TENANT_UID_MAX" ]
 }
 
+# With SIP on, some system writes block instead of failing (escape-test runs
+# 49841590464 and 49852222844), so harden gives each 10 s and warns.
+bounded() { # what, command...
+  local what=$1; shift
+  /usr/bin/perl -e 'alarm shift; exec @ARGV' 10 "$@" >/dev/null 2>&1 ||
+    echo "tenants.sh: $what failed or did not finish within 10 s" >&2
+}
+
 harden() {
   mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
 
@@ -50,20 +58,19 @@ harden() {
 
   # Default umask for every launchd user domain (applies from the next boot);
   # exec sets it for commands started before then.
-  # With SIP on it never returned (escape-test run 49841590464), so it gets
-  # 10 s and a warning; tenants still get 077 from exec.
-  /usr/bin/perl -e 'alarm shift; exec @ARGV' 10 launchctl config user umask 077 >/dev/null 2>&1 ||
-    echo "tenants.sh: launchctl config user umask did not finish; tenants get umask 077 only through exec" >&2
+  # With SIP on it never returns; tenants still get 077 from exec.
+  bounded "launchctl config user umask (tenants get 077 only through exec)" launchctl config user umask 077
 
-  # Only root may use cron and at: both outlive a tenant's session.
-  printf 'root\n' > /usr/lib/cron/cron.allow
-  printf 'root\n' > /usr/lib/cron/at.allow
-  chmod 644 /usr/lib/cron/cron.allow /usr/lib/cron/at.allow
+  # Only root may use cron and at: both outlive a tenant's session. With SIP
+  # on the write to cron.allow blocked; the escape test checks crontab and at.
+  bounded "writing cron.allow" /bin/sh -c "printf 'root\\n' > /usr/lib/cron/cron.allow && chmod 644 /usr/lib/cron/cron.allow"
+  bounded "writing at.allow" /bin/sh -c "printf 'root\\n' > /usr/lib/cron/at.allow && chmod 644 /usr/lib/cron/at.allow"
 
   # SSH and Screen Sharing already admit only admin; keep it explicit.
   for g in com.apple.access_ssh com.apple.access_screensharing; do
-    dseditgroup -o read "$g" >/dev/null 2>&1 || dseditgroup -o create "$g"
-    dseditgroup -o edit -d staff -t group "$g" 2>/dev/null || true
+    bounded "creating $g" /bin/sh -c "dseditgroup -o read '$g' >/dev/null 2>&1 || dseditgroup -o create '$g'"
+    # Fails when staff is not a member, which is the state wanted.
+    bounded "removing staff from $g" /bin/sh -c "dseditgroup -o edit -d staff -t group '$g' 2>/dev/null || true"
   done
 }
 
