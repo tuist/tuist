@@ -4543,6 +4543,14 @@ postgresql:
       # and canary; production may want a topology-aware class if we
       # ever add multi-AZ awareness.
       storageClass: ""
+    # A separate PVC for pg_wal (`spec.walStorage`), so WAL flushes stop
+    # queueing behind data-file reads and writes on one volume. Empty: WAL
+    # stays in PGDATA. Adding it rolls every instance (replicas first, then
+    # a switchover) and CNPG cannot remove it again, only resize it. If it
+    # fills up, Postgres stops: size it for hours of WAL at peak.
+    walStorage:
+      size: ""
+      storageClass: ""
     resources:
       requests:
         cpu: "500m"
