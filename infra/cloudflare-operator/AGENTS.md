@@ -6,8 +6,8 @@ configuration lives in git and reaches production through a reviewed
 PR, not through the Cloudflare dashboard.
 
 **Scope today: `CloudflareRateLimit`, `CloudflareCustomRule`,
-`CloudflareCacheRule`, `CloudflareBotManagement`, and
-`CloudflareCustomCertificate`.** Additional
+`CloudflareCacheRule`, `CloudflareRequestHeaderRule`,
+`CloudflareBotManagement`, and `CloudflareCustomCertificate`.** Additional
 custom resources, such as other zone settings, and Artificial Intelligence Crawl
 Control, should remain separate kinds rather than overloading any
 existing shape.
@@ -17,6 +17,12 @@ the `http_request_cache_settings` phase) with the same adopt/create,
 read_only and retain semantics as the other rule kinds. It models only
 cache eligibility and edge/browser TTLs; adopting a rule replaces its
 action parameters, so adopt only rules that set nothing else.
+
+`CloudflareRequestHeaderRule` manages one request header Transform Rule
+(`rewrite` in the `http_request_late_transform` phase) with the same
+adopt/create, read_only and retain semantics. Each header is set to a static
+value or to an expression's result, or removed; adopting a rule replaces its
+action parameters.
 
 `CloudflareBotManagement` is settings-shaped rather than
 ruleset-shaped: a singleton per zone (identity is `spec.zoneId`, no
@@ -133,7 +139,8 @@ them to `active`.
 The Cloudflare [application programming interface](https://developers.cloudflare.com/fundamentals/api/)
 token lives in a Kubernetes Secret referenced by the chart. The token
 needs `Zone:Read`, `Zone WAF:Edit`, `Cache Rules:Edit` (for
-`CloudflareCacheRule`), `Zone Settings:Edit` (the `bot_management`
+`CloudflareCacheRule`), `Transform Rules:Edit` (for
+`CloudflareRequestHeaderRule`), `Zone Settings:Edit` (the `bot_management`
 endpoint the `CloudflareBotManagement` reconciler PUTs to), where WAF means
 [Web Application Firewall](https://www.cloudflare.com/learning/ddos/glossary/web-application-firewall-waf/),
 scoped to the account and zone under management. `CloudflareCustomCertificate`
