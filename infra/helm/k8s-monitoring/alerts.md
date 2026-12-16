@@ -5598,7 +5598,7 @@ GROUP BY br.id, br.ins, minutes
 ORDER BY br.ins
 ```
 
-Then check the two known causes:
+Then check the three known causes:
 
 1. [Kura ingress returning malformed or 502 responses](#kura-ingress-returning-malformed-or-502-responses)
    for the account's instances.
@@ -5606,6 +5606,19 @@ Then check the two known causes:
    with one latency probe per region, and one failed probe moves it to another
    region for at least 10 minutes. Those builds show a stretch where even p10
    sits at the far region's round trip, then an abrupt return.
+3. The CAS proxy's full prefetch. With `TUIST_CAS_PREFETCH=full` the proxy
+   downloads every cached artifact in the background while the build runs, and
+   the reads Xcode waits on most likely queue behind those downloads. Those
+   builds keep p10 at a few ms but grow a smooth tail to 150-600 ms, while
+   Kura's own latency, the gateway's statuses and the bandwidth all stay normal.
+   Compare the builds' `build_runs.tuist_version` with the account's earlier
+   builds. CLIs from 4.220.0-canary.69 until the change that followed
+   4.221.0-canary.85 set `full` on every CI machine. On 2026-12-16 this moved
+   riversidefm's share of reads over 150 ms from 1% to 11% on Tuist runners,
+   and Tuist's own CI from 3% to 9%. Later CLIs set
+   `keys` when the job has a durable compilation-cache store
+   (`TUIST_COMPILATION_CACHE_CAS_PATH`, as on Tuist runners), and a job's own
+   `TUIST_CAS_PREFETCH` (`keys`, `full` or `off`) wins over either default.
 
 Limits: only processed builds count, so the rule lags a slow build by its
 duration plus processing time. Hits replayed straight from the local CAS never
