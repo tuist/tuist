@@ -172,7 +172,7 @@ cluster:
       mode:
         staging: "use"
         canary: "use"
-        production: "off"
+        production: "serve"
     heap: 512m
     # Hetzner's smallest volume.
     storageSize: 10Gi
