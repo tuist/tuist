@@ -767,6 +767,11 @@ postgresql:
         tags: tag:tuist-k8s-staging
     storage:
       size: "10Gi"
+    # Trial of a dedicated WAL volume before canary and production: the
+    # production primary's WAL flushes (3-5 ms) queue behind data I/O on
+    # its one hcloud volume, whose idle fdatasync floor is about 2 ms.
+    walStorage:
+      size: "10Gi"
     resources:
       requests:
         cpu: "500m"

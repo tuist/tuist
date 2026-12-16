@@ -106,6 +106,16 @@ spec:
     storageClass: {{ . | quote }}
     {{- end }}
 
+  {{- with .Values.postgresql.cnpg.walStorage }}
+  {{- if .size }}
+  walStorage:
+    size: {{ .size | quote }}
+    {{- with .storageClass }}
+    storageClass: {{ . | quote }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+
   resources:
     requests:
       cpu: {{ .Values.postgresql.cnpg.resources.requests.cpu | quote }}
