@@ -4560,8 +4560,8 @@ postgresql:
     # Per-query latency observability. When enabled, the chart renders a
     # custom CNPG monitoring query over pg_stat_statements
     # (cnpg_tuist_query_stats_*) for the dashboard's query-latency panels.
-    # Requires `pg_stat_statements` in sharedPreloadLibraries above and the
-    # extension created once via infra/cnpg/pg-stat-statements.sql. Off by
+    # Requires `pg_stat_statements` in sharedPreloadLibraries above; a CNPG
+    # `Database` resource creates the extension in the application database. Off by
     # default (local/preview clusters do not preload the library).
     queryStats:
       enabled: false
