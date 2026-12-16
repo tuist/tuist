@@ -537,8 +537,9 @@ the same hash (main's full runs
 for every selective run and a pull request's own runs for its later pushes),
 or else one by one from the latest run whose executed files
 match, and so it does for tests skipped by identifier (`--skip-test-targets`,
-`-skip-testing`). Their Swift Testing suites carry `.coverageAttribution` and
-`Project.swift` runs those targets serially, so they record evidence too;
+`-skip-testing`). Their Swift Testing suites carry `.coverageAttribution`, which
+runs them one at a time while a run records, so they record evidence too and
+the targets stay parallel;
 acceptance tests have none, so when skipped they stay gaps (`not_linked` or `no_evidence`).
 Quarantined tests are outside the figure either way. On main a run in progress
 finishes and only the newest push waits behind it, so pushes in between are never
