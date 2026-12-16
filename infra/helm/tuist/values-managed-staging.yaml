@@ -1152,6 +1152,15 @@ buildersFleet:
 accountImages:
   enabled: true
   builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:789e9018c7ce66d2cc512676a38ae1d52a8d0bda95a875cfbc5fc8b1ddb91729
+  registry:
+    enabled: true
+    host: images-staging.tuist.dev
+    s3:
+      bucket: tuist-stag-storage
+    ingress:
+      tlsSecretName: images-staging-tls
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-cloudflare
 
 # Firecracker sandboxes for coding-agent sessions, on the OVH RISE-S that also
 # hosts the Linux runner pool. The daemon starts at the chart's 1 GiB floor,
