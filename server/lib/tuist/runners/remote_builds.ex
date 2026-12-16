@@ -141,13 +141,16 @@ defmodule Tuist.Runners.RemoteBuilds do
   """
 
   # The uploaded working-tree patch, a binary `git diff` against the commit.
+  # `tuist_source_fingerprint` names the commit plus the patch, for the Preview.
   @apply_source """
+  tuist_source_fingerprint=$(git rev-parse --short=12 HEAD)
   if [ -n "${TUIST_REMOTE_BUILD_SOURCE_URL:-}" ]; then
     tuist_patch=$(mktemp)
     curl -fsSL --retry 3 "$TUIST_REMOTE_BUILD_SOURCE_URL" -o "$tuist_patch"
     if [ -s "$tuist_patch" ]; then
       git apply --binary --whitespace=nowarn "$tuist_patch"
       echo "Applied the local changes ($(git status --porcelain | wc -l | tr -d ' ') files)"
+      tuist_source_fingerprint=$({ git rev-parse HEAD; cat "$tuist_patch"; } | git hash-object --stdin | cut -c1-12)
     fi
     rm -f "$tuist_patch"
     unset tuist_patch
@@ -898,9 +901,13 @@ defmodule Tuist.Runners.RemoteBuilds do
       tuist_bin=$(mise which tuist 2>/dev/null || command -v tuist)
       tuist_share_dir=$(mktemp -d)
       printf 'project = "%s"\\n' "$TUIST_REMOTE_BUILD_PROJECT" >"$tuist_share_dir/tuist.toml"
-      # A rebuild of unchanged source makes the same binary, which the server
-      # refuses as a duplicate and records the earlier build's Preview for.
-      if ! tuist_share_output=$(cd "$tuist_share_dir" && "$tuist_bin" share "$tuist_app" 2>&1); then
+      # The server refuses an app whose binary ID and build version it already
+      # has. A Debug app's binary ID is its stub executable's, which code
+      # changes keep, so the build version carries the source fingerprint: a
+      # rebuild of unchanged source keeps the earlier build's Preview, and any
+      # change gets a new one. Set for this command only, so manifest caches
+      # aren't keyed to it.
+      if ! tuist_share_output=$(cd "$tuist_share_dir" && TUIST_PREVIEW_BUILD_VERSION_SUFFIX="$tuist_source_fingerprint" "$tuist_bin" share "$tuist_app" 2>&1); then
         case "$tuist_share_output" in
           *"already exists"*) echo "The app is unchanged since an earlier build, whose Preview it keeps." ;;
           *) echo "$tuist_share_output"; exit 1 ;;
