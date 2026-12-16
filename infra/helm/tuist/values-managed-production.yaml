@@ -2294,7 +2294,11 @@ rackFleet:
         # burst of all its accounts' jobs, and N26's fan-outs were 35 of its
         # 308 jobs in the 14 days to 2026-12-03. Half of N26's jobs from
         # 12-01 to 12-03 waited over 10 s (p90 158 s), so the floor is held
-        # at six while the pool is in use.
+        # at six while the pool is in use. N26 ran no job here after
+        # 2026-12-07; Life360 now keeps it at six: about 2,000 jobs in the 14
+        # days to 12-16, in fan-outs of up to 12 a minute, none of which
+        # waited over 10 s, while the six idle runners held about 10 of the
+        # rack's 76 slots at peak.
         shapes:
           16vcpu-48gb:
             autoscaling:
@@ -2312,11 +2316,16 @@ rackFleet:
       # 1 from 16:20, so a 3-job fan-out at 16:47 started one job in 2 s and
       # booted two cold (32 and 33 s). Three covers small fan-outs on a quiet
       # pool for two more idle 8 vCPU runners.
+      # While in use it keeps at least nine: Speechify's fan-outs reach 8 to 9
+      # jobs at once, the pool learned about 8, and 106 of the 113 customer
+      # waits of 10 to 75 s here in the week to 2026-12-16 were Speechify's,
+      # 103 of them within 10 minutes of the previous burst.
       "bundle-27-macos-27":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 3
           maxLearnedWarmPoolFloor: 16
+          minLearnedWarmPoolFloor: 9
           maxReplicas: 82
         shapes:
           16vcpu-48gb:
