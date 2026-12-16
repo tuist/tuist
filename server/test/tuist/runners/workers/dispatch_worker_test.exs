@@ -33,7 +33,16 @@ defmodule Tuist.Runners.Workers.DispatchWorkerTest do
   end
 
   describe "perform/1" do
-    test "returns :ok and forwards payload + installation_id when Dispatch reports success" do
+    test "reads the payload from the job's meta" do
+      payload = %{"action" => "queued", "workflow_job" => %{"id" => 2}}
+      args = Map.delete(args(), "payload")
+
+      expect(Dispatch, :handle_webhook, fn ^payload, 42, nil -> {:ok, :queued} end)
+
+      assert :ok = DispatchWorker.perform(%Oban.Job{args: args, meta: %{"payload" => payload}})
+    end
+
+    test "falls back to a payload in args for jobs enqueued before it moved to meta" do
       args = args()
       payload = args["payload"]
 

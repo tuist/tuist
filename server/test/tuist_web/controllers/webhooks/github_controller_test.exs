@@ -1127,11 +1127,14 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       assert_enqueued(
         worker: DispatchWorker,
         args: %{
-          "payload" => params,
           "installation_id" => installation_id,
           "delivery_guid" => delivery_guid
-        }
+        },
+        meta: %{"payload" => params}
       )
+
+      assert [%Oban.Job{args: args}] = all_enqueued(worker: DispatchWorker)
+      refute Map.has_key?(args, "payload")
     end
 
     test "enqueues for action=waiting", %{conn: conn} do
@@ -1157,10 +1160,10 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       assert_enqueued(
         worker: DispatchWorker,
         args: %{
-          "payload" => params,
           "installation_id" => installation_id,
           "delivery_guid" => delivery_guid
-        }
+        },
+        meta: %{"payload" => params}
       )
     end
 
@@ -1225,10 +1228,10 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       assert_enqueued(
         worker: DispatchWorker,
         args: %{
-          "payload" => params,
           "installation_id" => installation_id,
           "delivery_guid" => delivery_guid
-        }
+        },
+        meta: %{"payload" => params}
       )
     end
 
@@ -1297,10 +1300,10 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       assert_enqueued(
         worker: DispatchWorker,
         args: %{
-          "payload" => params,
           "installation_id" => installation_id,
           "delivery_guid" => delivery_guid
-        }
+        },
+        meta: %{"payload" => params}
       )
     end
   end
@@ -1445,7 +1448,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
     end
 
     defp run_dispatch_jobs do
-      for job <- all_enqueued(worker: DispatchWorker), do: perform_job(DispatchWorker, job.args)
+      for job <- all_enqueued(worker: DispatchWorker), do: perform_job(DispatchWorker, job.args, meta: job.meta)
       :ok = perform_job(Tuist.Runners.Workers.FlushJobTransitionEventsWorker, %{})
     end
 

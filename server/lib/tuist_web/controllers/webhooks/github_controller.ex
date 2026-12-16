@@ -318,15 +318,11 @@ defmodule TuistWeb.Webhooks.GitHubController do
   defp enqueue_dispatch(conn, params, installation_id, delivery_guid) do
     args =
       Map.merge(
-        %{
-          "payload" => params,
-          "installation_id" => installation_id,
-          "delivery_guid" => delivery_guid
-        },
+        %{"installation_id" => installation_id, "delivery_guid" => delivery_guid},
         bound_account_args(conn)
       )
 
-    case args |> DispatchWorker.new() |> Oban.insert() do
+    case args |> DispatchWorker.new(meta: %{"payload" => params}) |> Oban.insert() do
       {:ok, _job} ->
         conn |> put_status(:ok) |> json(%{status: "ok"})
 
