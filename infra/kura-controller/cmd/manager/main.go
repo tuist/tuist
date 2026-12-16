@@ -44,6 +44,7 @@ func main() {
 	var otlpTracesEndpoint string
 	var deploymentEnvironment string
 	var privateReplication bool
+	var egressAwarePrimary bool
 	var managedCredentials bool
 	var egressTreeNodePools string
 	var schedulerName string
@@ -64,6 +65,7 @@ func main() {
 	flag.StringVar(&deploymentEnvironment, "deployment-environment", "production", "Deployment environment injected into managed Kura pods for OpenTelemetry and Sentry")
 	flag.BoolVar(&managedCredentials, "managed-credentials", false, "Give each Kura pod a tenant-bound control-plane credential instead of kura-shared-secrets (needs a server that verifies them)")
 	flag.BoolVar(&privateReplication, "private-replication", false, "Derive OVH peer topology from converged private host routes")
+	flag.BoolVar(&egressAwarePrimary, "egress-aware-primary", false, "After a primary handoff rollout, move the primary to the pod whose box has the most egress headroom (reads the egress-tree agent's tuist.dev/kura-egress-load Node annotation)")
 	flag.StringVar(&egressTreeNodePools, "egress-tree-node-pools", "", "Comma-separated node pools the egress-tree agent shapes; their Kura pods drop the Cilium egress-bandwidth annotation")
 	flag.StringVar(&schedulerName, "scheduler-name", "", "Scheduler that new and re-imaged Kura pods ask for; empty keeps the default scheduler")
 	flag.StringVar(&connectivityDiagnosticsInstances, "connectivity-diagnostics-instances", "", "Comma-separated exact KuraInstance names enabling built-in connectivity telemetry in watch-namespace")
@@ -145,6 +147,7 @@ func main() {
 		OTLPTracesEndpoint:               otlpTracesEndpoint,
 		Environment:                      deploymentEnvironment,
 		PrivateReplication:               privateReplication,
+		EgressAwarePrimary:               egressAwarePrimary,
 		ManagedCredentials:               managedCredentials,
 		EgressTreeNodePools:              splitNames(egressTreeNodePools),
 		SchedulerName:                    schedulerName,

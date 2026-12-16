@@ -171,6 +171,9 @@ type KuraInstanceReconciler struct {
 	OTLPTracesEndpoint string
 	Environment        string
 	PrivateReplication bool
+	// EgressAwarePrimary ends a primary handoff rollout on the pod whose box
+	// has the most egress headroom (primary_placement.go).
+	EgressAwarePrimary bool
 	// ManagedCredentials gives each pod a tenant-bound control-plane
 	// credential and no reference to kura-shared-secrets (managed_credential.go).
 	// Off until every server replica, rollback targets included, verifies them.
@@ -2435,6 +2438,7 @@ func (r *KuraInstanceReconciler) selectPrimaryPod(
 	// A held rollout replaces the routed primary last, and only after both
 	// roles have moved to an updated, caught-up replica.
 	sts := &appsv1.StatefulSet{}
+	var placement map[string]bool
 	switch err := r.Get(ctx, types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}, sts); {
 	case err == nil:
 		for name := range primaryHandoffDemotions(sts, pods) {
@@ -2443,10 +2447,14 @@ func (r *KuraInstanceReconciler) selectPrimaryPod(
 			}
 			evacuating[name] = true
 		}
+		placement = primaryPlacementDemotions(sts, pods)
 	case !apierrors.IsNotFound(err):
 		return "", nil, err
 	}
 	demoteEvacuatingPods(pods, health, caughtUp, evacuating)
+	// An egress placement moves only the primary, under the same caught-up
+	// gate, and never onto a pod evacuation just stepped off.
+	demoteEvacuatingPods(pods, health, caughtUp, placement)
 	return choosePrimaryPod(current, instance.Name, pods, health), evacuating, nil
 }
 

@@ -298,6 +298,12 @@ kuraController:
     enabled: false
   privateReplication:
     enabled: false
+  # After a held rollout hands the primary over, move it to the pod whose box
+  # has the most egress headroom, read from the egress-tree agent's
+  # tuist.dev/kura-egress-load Node annotation. Needs
+  # egressTreeAgent.publishLoad; without fresh readings it changes nothing.
+  egressAwarePrimary:
+    enabled: false
   enabled: false
   stableDNS:
     enabled: false
@@ -537,6 +543,12 @@ egressTreeAgent:
   # than under it and skips the tenants' public ceilings. Size it to the
   # private link. 0 keeps that traffic in the tenant classes.
   privateNetworkMbps: 0
+  # Publish each box's measured egress (total and per account) as the
+  # tuist.dev/kura-egress-load Node annotation about once a minute, for
+  # kura-controller's egress-aware primary placement. Grants the agent
+  # `patch nodes`, held by an admission policy to its own node and that one
+  # annotation.
+  publishLoad: false
   # Kura cache pools to schedule onto, matched as
   # `node.cluster.x-k8s.io/pool In [<nodePools>]` required node affinity —
   # the same pool names the region specs use (server/lib/tuist/kura/regions.ex)

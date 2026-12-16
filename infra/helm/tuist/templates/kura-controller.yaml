@@ -421,6 +421,9 @@ spec:
             {{- if .Values.kuraController.privateReplication.enabled }}
             - --private-replication=true
             {{- end }}
+            {{- if .Values.kuraController.egressAwarePrimary.enabled }}
+            - --egress-aware-primary=true
+            {{- end }}
             {{- if include "tuist.internalTLSKura" . }}
             - --server-ca-configmap={{ include "tuist.internalCAName" . }}
             {{- end }}
