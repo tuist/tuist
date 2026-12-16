@@ -346,10 +346,16 @@ defmodule TuistWeb.Router do
     plug ObservabilityContextPlug
   end
 
+  # Plain-text indexes agents read, outside the marketing and docs pipelines.
+  pipeline :agent_readable do
+    plug AttributionPlug, :agent_read
+  end
+
   pipeline :marketing_markdown do
     plug :put_request_kind, "marketing"
     plug :enable_robot_indexing
     plug :mark_public_marketing_page
+    plug AttributionPlug, :agent_read
     plug TuistWeb.OnPremisePlug, :forward_marketing_to_dashboard
   end
 
@@ -506,10 +512,14 @@ defmodule TuistWeb.Router do
   end
 
   scope "/", TuistWeb do
-    get "/robots.txt", RobotsTxtController, :show, metadata: %{robots_txt: false}
+    pipe_through [:agent_readable]
 
     get "/llms.txt", LlmsTxtController, :show, metadata: @marketing_route_metadata
     get "/llms-full.txt", LlmsTxtController, :full, metadata: @docs_route_metadata
+  end
+
+  scope "/", TuistWeb do
+    get "/robots.txt", RobotsTxtController, :show, metadata: %{robots_txt: false}
 
     # Context7 only accepts its ownership file under the crawled base URL, so it
     # lives here instead of /.well-known. Declared before the docs LiveView catch-all.

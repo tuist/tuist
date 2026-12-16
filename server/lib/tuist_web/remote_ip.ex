@@ -68,6 +68,29 @@ defmodule TuistWeb.RemoteIp do
   end
 
   @doc """
+  The verified bot category Cloudflare gave the request, such as
+  "AI Assistant" or "Search Engine Crawler", or "Other" for a known bot
+  without one; nil for everything else. A zone Transform Rule
+  (`infra/flux/cloudflare-config/bot-classification-headers.yaml`) sets
+  `x-tuist-known-bot` to `cf.client.bot` and `x-tuist-bot-category` to
+  `cf.verified_bot_category` on every request, overwriting what the client
+  sent. The category is believed only when the known-bot flag Cloudflare
+  always sets says "true" and the request came through the trusted edge,
+  so neither a client nor a request that skipped the edge can claim one.
+  Only Cloudflare-verified bots and agents get a category: one that
+  presents as an ordinary browser gets nil.
+  """
+  def cloudflare_bot_category(conn) do
+    with true <- trusted_cloudflare_hop?(conn.remote_ip, header(conn, "x-forwarded-for"), edge_address(conn)),
+         "true" <- header(conn, "x-tuist-known-bot") do
+      category = header(conn, "x-tuist-bot-category") || ""
+      if Regex.match?(~r/\A[A-Za-z][A-Za-z &\/-]{0,63}\z/, category), do: category, else: "Other"
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
   The coarsest label for where a request came from that still tells the
   candidate cache regions apart: an ISO 3166-1 country, narrowed to an
   ISO 3166-2 subdivision in the countries holding more than one region.

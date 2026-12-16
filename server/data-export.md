@@ -1152,7 +1152,20 @@ page's campaign parameters along links within the site.
   cookie, storage, session or account identifier is used. Because nobody
   holds the salt after its day, a person's rows cannot be found from their
   address, so rows are not part of a personal export. Rows expire after 730
-  days.
+  days. `bot_category` holds the category Cloudflare assigned when it verified
+  the client as a known bot or agent (for example `AI Assistant`), passed in
+  the `X-Tuist-Bot-Category` header a zone rule sets, and is empty for every
+  other view.
+- Agent page reads (`marketing_agent_reads`, ClickHouse): one row per
+  successful fetch of a tuist.dev marketing or documentation page, its
+  Markdown, or `/llms.txt` and `/llms-full.txt`, by a client Cloudflare verified as a known bot or agent. Each row
+  holds the site, the unlocalized path and its locale, Cloudflare's category,
+  the bot's product name taken from its user agent (for example
+  `ChatGPT-User`) and the time. Only verified operators' crawlers and agents
+  are recorded, never a person's browser, and no IP address, full user agent,
+  cookie, session or account identifier is stored, so rows are not part of a
+  personal export. Recording is capped per site per hour. Rows expire after
+  730 days.
 - Public site conversions (`marketing_conversions`, ClickHouse): one row per
   browser sign-up or click on a "Talk to us" booking link, holding the site,
   the kind (`signup` or `talk_to_us`), the plain page path that led to it

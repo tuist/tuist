@@ -26,6 +26,7 @@ defmodule Tuist.Application do
   alias Tuist.Gradle.Build.Buffer
   alias Tuist.Gradle.ConfigurationOperation
   alias Tuist.Kura
+  alias Tuist.Marketing.Attribution.AgentRead, as: MarketingAgentRead
   alias Tuist.Marketing.Attribution.Conversion, as: MarketingConversion
   alias Tuist.Marketing.Attribution.Landing, as: MarketingLanding
   alias Tuist.Marketing.Attribution.Pageview, as: MarketingPageview
@@ -382,6 +383,7 @@ defmodule Tuist.Application do
           Supervisor.child_spec(MarketingLanding.Buffer, id: MarketingLanding.Buffer),
           Supervisor.child_spec(MarketingPageview.Buffer, id: MarketingPageview.Buffer),
           Supervisor.child_spec(MarketingConversion.Buffer, id: MarketingConversion.Buffer),
+          Supervisor.child_spec(MarketingAgentRead.Buffer, id: MarketingAgentRead.Buffer),
           Tuist.Vault,
           {Task.Supervisor, name: Tuist.MCP.Events.VerificationSupervisor, max_children: 100},
           {Task.Supervisor, name: Tuist.MCP.Events.DeliverySupervisor, max_children: 20},

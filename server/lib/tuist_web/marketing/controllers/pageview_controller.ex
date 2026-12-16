@@ -93,7 +93,8 @@ defmodule TuistWeb.Marketing.PageviewController do
             entrance: entrance,
             referrer_host: referrer_host,
             attribution: attribution,
-            visitor_hash: Attribution.visitor_hash(site, ip, user_agent)
+            visitor_hash: Attribution.visitor_hash(site, ip, user_agent),
+            bot_category: RemoteIp.cloudflare_bot_category(conn)
           })
 
           if site == "struo.run" and entrance, do: maybe_record_landing(conn, attribution, page, referrer_host)
@@ -134,18 +135,12 @@ defmodule TuistWeb.Marketing.PageviewController do
   # is counted under its English path, with the locale kept beside it.
   # Trailing slashes are dropped so `/blog/` and `/blog` are one page.
   defp page(site, path) do
-    path = if path in [nil, ""], do: "/", else: path
-
-    {page, locale} =
-      if site == Attribution.pageview_site(URI.parse(Tuist.Environment.app_url()).host || "") do
-        unlocalized = Localization.path_without_locale(path)
-        locale = path |> String.split("/", trim: true) |> List.first()
-        {unlocalized, if(unlocalized != path and locale in Localization.all_locales(), do: locale, else: "")}
-      else
-        {path, ""}
-      end
-
-    {if(page == "/", do: page, else: String.trim_trailing(page, "/")), locale}
+    if site == Attribution.pageview_site(URI.parse(Tuist.Environment.app_url()).host || "") do
+      Localization.counted_page(path)
+    else
+      path = if path in [nil, ""], do: "/", else: path
+      {if(path == "/", do: path, else: String.trim_trailing(path, "/")), ""}
+    end
   end
 
   defp decode_query(nil), do: %{}
