@@ -9,7 +9,8 @@ name: Shared tenant escape test
 # from halting it, the way tart-kubelet boots a sandbox. So the escape test's
 # host-share check sees a share, as it would on a shared VM today.
 #
-# Dispatch-only, or called by runner-image-sip-on.yml after it pushes.
+# Called by runner-image-sip-on.yml after it pushes, or dispatched once this
+# file is on main.
 
 on:
   workflow_dispatch:

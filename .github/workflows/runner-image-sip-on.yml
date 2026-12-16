@@ -8,7 +8,8 @@ name: Runner Image (SIP on)
 # changed. Then it runs the shared-tenant escape test on the new tag
 # (shared-tenant-escape-test.yml).
 #
-# Dispatch-only. Nothing deploys these tags, and runners and sandboxes stay on
+# Called by runner-image.yml (`sip_on_release`), or dispatched once this file
+# is on main. Nothing deploys these tags, and runners and sandboxes stay on
 # SIP off: customer jobs may write the system TCC.db or use dtrace at runtime.
 # See infra/runner-image/shared-tenants/README.md.
 
@@ -24,6 +25,17 @@ on:
         default: "bundle-27-macos-27"
       escape_test:
         description: "Run the shared-tenant escape test on the pushed image."
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      release:
+        type: string
+        required: true
+      profile:
+        type: string
+        required: true
+      escape_test:
         type: boolean
         default: true
 

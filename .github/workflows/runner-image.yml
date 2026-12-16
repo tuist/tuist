@@ -36,6 +36,10 @@ on:
         description: "Build the runner layer as a stacked image on the macOS 27 builder (`macos-27` label) and push it as `:macos-<dashes>-<git-sha>-stacked`. Only macOS 27 hosts with Tart 2.36 or newer can run it."
         type: boolean
         default: false
+      sip_on_release:
+        description: "Instead of building, derive the shared simulator VMs' SIP-on image from this runner-image release (e.g. 0.90.1) of the `xcode_version` profile (`bundle-27-macos-27`) and escape-test it (runner-image-sip-on.yml)."
+        required: false
+        default: ""
 
 concurrency:
   group: runner-image
@@ -46,7 +50,16 @@ permissions:
   packages: write
 
 jobs:
+  sip-on:
+    if: inputs.sip_on_release != ''
+    uses: ./.github/workflows/runner-image-sip-on.yml
+    with:
+      release: ${{ inputs.sip_on_release }}
+      profile: ${{ inputs.xcode_version }}
+    secrets: inherit
+
   build:
+    if: inputs.sip_on_release == ''
     runs-on: ${{ inputs.stacked && fromJSON('["self-hosted", "macos", "bare-metal", "macos-27"]') || fromJSON('["self-hosted", "macos", "bare-metal", "vm-image-builder"]') }}
     timeout-minutes: 150
     steps:
