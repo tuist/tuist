@@ -704,6 +704,10 @@ egressTreeAgent:
   # link, so traffic to private-network peers (remote execution workers,
   # other Kura boxes) skips the tenants' public ceilings up to this rate.
   privateNetworkMbps: 20000
+  # Publish each box's egress on its Node (tuist.dev/kura-egress-load) for
+  # kura-controller's egress-aware primary placement, which stays off until
+  # the readings are confirmed.
+  publishLoad: true
 
 # CSI installation and upgrades are separate from tenant enrollment. Routine
 # server deployments preserve its installed image; upgrades require an explicit digest.
