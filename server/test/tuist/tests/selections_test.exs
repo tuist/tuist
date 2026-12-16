@@ -695,5 +695,79 @@ defmodule Tuist.Tests.SelectionsTest do
       assert analytics.totals.time_saved == 700
       refute analytics.split?
     end
+
+    test "adds up thousands of runs, a point per day, week or month of the period", %{project: project} do
+      now = DateTime.utc_now()
+      count = 4_000
+
+      # Spread over the last 300 days, each reported by a test run a minute
+      # later whose selection avoided 1 of 4 tests by coverage, in 10 ms; a
+      # tenth of them fell back.
+      runs =
+        for index <- 1..count do
+          inserted_at = DateTime.add(now, -div(index * 300 * 86_400, count), :second)
+
+          %{
+            id: UUIDv7.generate(),
+            inserted_at: inserted_at,
+            outcome: if(rem(index, 10) == 0, do: "fallback", else: "selected")
+          }
+        end
+
+      Tuist.Repo.insert_all(
+        Tuist.TestImpactAnalysis.RunRecord,
+        Enum.map(
+          runs,
+          &Map.merge(&1, %{project_id: project.id, head_sha: "a1", commit_sha: "a1", build_system: "xcode"})
+        )
+      )
+
+      test_runs =
+        Enum.map(runs, fn run ->
+          at = run.inserted_at |> DateTime.add(60, :second) |> DateTime.to_naive()
+
+          %{
+            id: UUIDv7.generate(),
+            project_id: project.id,
+            test_impact_run_id: run.id,
+            is_ci: true,
+            ran_at: at,
+            inserted_at: at
+          }
+        end)
+
+      Tuist.IngestRepo.insert_all(Tuist.Tests.Test, test_runs)
+
+      Tuist.IngestRepo.insert_all(
+        Tuist.Tests.RunSelection,
+        Enum.map(test_runs, fn test_run ->
+          %{
+            project_id: project.id,
+            test_run_id: test_run.id,
+            ran_at: test_run.ran_at,
+            strategy: "coverage",
+            test_impact_run_id: test_run.test_impact_run_id,
+            scope_tests: 4,
+            avoided_tests: 1,
+            avoided_by: %{"coverage" => 1},
+            avoided_duration_by: %{"coverage" => 10},
+            inserted_at: test_run.inserted_at
+          }
+        end)
+      )
+
+      for {days, grouping, runs} <- [{365, :month, count}, {149, :week, 1_986}, {7, :day, 93}] do
+        analytics =
+          Selections.analytics(project.id, {DateTime.add(now, -days, :day), DateTime.add(now, 60, :second)}, is_ci: true)
+
+        assert analytics.grouping == grouping
+        assert length(analytics.dates) <= 40
+        assert analytics.totals.runs == runs
+        assert Enum.sum(analytics.runs) == runs
+        assert analytics.totals.fallbacks == div(runs, 10)
+        assert analytics.totals.skip_rate == 25.0
+        assert analytics.totals.time_saved == runs * 10
+      end
+    end
   end
 end

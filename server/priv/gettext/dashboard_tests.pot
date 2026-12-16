@@ -241,7 +241,7 @@ msgstr ""
 #: lib/tuist_web/live/once_test_run_live.html.heex:124
 #: lib/tuist_web/live/test_case_run_live.html.heex:203
 #: lib/tuist_web/live/test_run_live.html.heex:342
-#: lib/tuist_web/live/test_selections_live.html.heex:239
+#: lib/tuist_web/live/test_selections_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "Commit"
 msgstr ""
@@ -2930,12 +2930,12 @@ msgstr ""
 msgid "No rule ran"
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.html.heex:185
+#: lib/tuist_web/live/test_selections_live.html.heex:182
 #, elixir-autogen, elixir-format
 msgid "No selection runs in this period"
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.html.heex:291
+#: lib/tuist_web/live/test_selections_live.html.heex:288
 #, elixir-autogen, elixir-format
 msgid "No selection runs yet"
 msgstr ""
@@ -2966,7 +2966,7 @@ msgstr ""
 msgid "Rule"
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.html.heex:224
+#: lib/tuist_web/live/test_selections_live.html.heex:221
 #, elixir-autogen, elixir-format
 msgid "Search by commit, branch or scheme..."
 msgstr ""
@@ -2981,19 +2981,19 @@ msgstr ""
 #: lib/tuist_web/live/test_selection/components.ex:41
 #: lib/tuist_web/live/test_selection/run_tab.ex:744
 #: lib/tuist_web/live/test_selection/run_tab.ex:915
-#: lib/tuist_web/live/test_selections_live.html.heex:251
+#: lib/tuist_web/live/test_selections_live.html.heex:248
 #, elixir-autogen, elixir-format
 msgid "Selected"
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.html.heex:277
+#: lib/tuist_web/live/test_selections_live.html.heex:274
 #, elixir-autogen, elixir-format
 msgid "Selected at"
 msgstr ""
 
 #: lib/tuist_web/live/test_selections_live.ex:147
 #: lib/tuist_web/live/test_selections_live.html.heex:105
-#: lib/tuist_web/live/test_selections_live.html.heex:208
+#: lib/tuist_web/live/test_selections_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "Selection runs"
 msgstr ""
@@ -3019,7 +3019,7 @@ msgstr ""
 #: lib/tuist_web/live/test_selection/run_tab.ex:747
 #: lib/tuist_web/live/test_selections_live.ex:158
 #: lib/tuist_web/live/test_selections_live.html.heex:77
-#: lib/tuist_web/live/test_selections_live.html.heex:266
+#: lib/tuist_web/live/test_selections_live.html.heex:263
 #, elixir-autogen, elixir-format
 msgid "Skip rate"
 msgstr ""
@@ -3203,7 +3203,7 @@ msgstr ""
 msgid "Uncovered file changed"
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.html.heex:255
+#: lib/tuist_web/live/test_selections_live.html.heex:252
 #, elixir-autogen, elixir-format
 msgid "%{ran} / %{total} modules"
 msgstr ""

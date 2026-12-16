@@ -163,10 +163,7 @@
                   legend: %{show: false},
                   tooltip:
                     Map.merge(
-                      if(@analytics_preset == "last-24-hours",
-                        do: %{dateFormat: "hour"},
-                        else: %{}
-                      ),
+                      %{dateFormat: Atom.to_string(@analytics.result.grouping)},
                       case @selected_widget do
                         "time_saved" -> %{valueFormat: "fn:formatMilliseconds"}
                         "skip_rate" -> %{valueFormat: "{value}%"}
