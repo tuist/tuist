@@ -36,6 +36,37 @@ defmodule Tuist.Runners.ImageStaging do
     end
   end
 
+  @doc """
+  Whether a line regressed by its target can go back to its baseline
+  without making jobs wait on a pull: three quarters of the Ready,
+  schedulable hosts holding either image still hold the baseline's golden.
+  tart-kubelet reaps the previous golden once a host holds the current one,
+  so this is often false on macOS. Linux hosts keep the previous image in
+  containerd's store and pull a Linux image in well under a minute.
+  """
+  def baseline_cached?(:linux, %ImageRolloutLine{baseline_image: baseline}), do: is_binary(baseline)
+  def baseline_cached?(:macos, %ImageRolloutLine{baseline_image: nil}), do: false
+
+  def baseline_cached?(:macos, %ImageRolloutLine{baseline_image: baseline, target_image: target}) do
+    with {:ok, %{"items" => holding_baseline}} <- Client.list_nodes(golden_label(baseline), timeout: @read_timeout),
+         {:ok, %{"items" => holding_target}} <- Client.list_nodes(golden_label(target), timeout: @read_timeout) do
+      cached_on?(holding_baseline, holding_target)
+    else
+      _error -> false
+    end
+  end
+
+  @doc false
+  def cached_on?(holding_baseline, holding_target) do
+    names = fn nodes -> nodes |> Enum.filter(&serving?/1) |> MapSet.new(&get_in(&1, ["metadata", "name"])) end
+    baseline = names.(holding_baseline)
+    serving = MapSet.union(baseline, names.(holding_target))
+
+    MapSet.size(baseline) > 0 and MapSet.size(baseline) * 4 >= MapSet.size(serving) * 3
+  end
+
+  defp serving?(node), do: ready?(node) and get_in(node, ["spec", "unschedulable"]) != true
+
   @doc false
   def staged_on?(nodes, target, since, now) do
     held = golden_label(target)

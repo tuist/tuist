@@ -121,6 +121,7 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.GitLab
+  alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.LearnedWarmFloors
   alias Tuist.Runners.MacosSandboxWarmPools
@@ -1067,18 +1068,8 @@ defmodule Tuist.Runners do
     with {:ok, sa} <- K8sClient.get_service_account(namespace, sa_name),
          {:ok, fleet_name} <- pool_label(sa) do
       case check_not_stale(namespace, sa_name, fleet_name) do
-        {:ok, node_name} ->
-          pod = %{node_name: node_name, guest: guest, site: Sites.claim_site(fleet_name, node_name), runner_image: :any}
-          {claim_and_serve(namespace, sa_name, fleet_name, pod), fleet_name}
-
-        {:ok, node_name, runner_image} ->
-          pod = %{
-            node_name: node_name,
-            guest: guest,
-            site: Sites.claim_site(fleet_name, node_name),
-            runner_image: runner_image
-          }
-
+        {:ok, %{node_name: node_name} = seen} ->
+          pod = Map.merge(seen, %{guest: guest, site: Sites.claim_site(fleet_name, node_name)})
           {claim_and_serve(namespace, sa_name, fleet_name, pod), fleet_name}
 
         {:error, reason} ->
@@ -1148,6 +1139,7 @@ defmodule Tuist.Runners do
           sa_name: sa_name,
           fleet_name: fleet_name,
           node_name: pod.node_name,
+          image: Map.get(pod, :image),
           guest: pod.guest,
           site: pod.site,
           candidate: candidate,
@@ -1449,14 +1441,14 @@ defmodule Tuist.Runners do
            site: site,
            retry_context: retry_context,
            candidate: candidate
-         },
+         } = context,
          exclusion_scope
        ) do
     retry_claim_and_serve(
       namespace,
       sa_name,
       fleet_name,
-      %{node_name: node_name, guest: guest, site: site},
+      %{node_name: node_name, image: Map.get(context, :image), guest: guest, site: site},
       retry_context,
       candidate,
       exclusion_scope
@@ -1723,6 +1715,7 @@ defmodule Tuist.Runners do
             memory_gb: resources.memory_gb,
             pod_name: pod_name,
             node_name: node_name,
+            image: Map.get(context, :image),
             runner_name: runner_name,
             executed_workflow_job_id: if(assigned_job?, do: candidate.workflow_job_id),
             repository: Map.get(candidate, :repository, ""),
@@ -2331,11 +2324,14 @@ defmodule Tuist.Runners do
   # would stall the whole pool. The drain check is opportunistic
   # cleanup, not a correctness gate; the reconciler's
   # Pending-stale path catches the unhappy long-tail.
-  # Returns {:ok, node_name} — the Node the polling Pod is running on, read
-  # from the same Pod object the staleness check already fetches (no extra
-  # API call) — so the caller can score volume affinity for this node.
-  # node_name is nil when the Pod/pool lookup fails or spec.nodeName isn't
-  # set yet; affinity then degrades to "no preference". {:error, :drain}
+  # Returns {:ok, %{node_name, runner_image, image}}, read from the same Pod
+  # object the staleness check already fetches (no extra API call):
+  # `node_name` so the caller can score volume affinity for this node (nil
+  # when the lookup fails or spec.nodeName isn't set yet; affinity then
+  # degrades to "no preference"), `runner_image` the image an image pool's
+  # Pod takes jobs for (`:any` elsewhere), and `image` the runner
+  # container's image, recorded on the billing session so runner image
+  # rollouts attribute the job to the image that ran it. {:error, :drain}
   # still short-circuits a stale Pod.
   defp check_not_stale(namespace, sa_name, fleet_name) do
     pod_name = pod_name_from_sa(sa_name)
@@ -2381,7 +2377,8 @@ defmodule Tuist.Runners do
             # created for, never the pool's, so it is never stale; it takes
             # only jobs of its own image. The image is the runner container's,
             # read from the Pod the controller created, not from the guest.
-            {:ok, node_name_of(pod), runner_image_of(pod)}
+            image = runner_image_of(pod)
+            {:ok, %{node_name: node_name_of(pod), runner_image: image, image: image}}
 
           true ->
             check_image_staleness(namespace, fleet_name, pod)
@@ -2397,7 +2394,8 @@ defmodule Tuist.Runners do
 
   # An image pool's Pod without a readable image takes no job.
   defp unreadable_pod(fleet_name) do
-    if Catalog.image_pool?(fleet_name), do: {:ok, nil, nil}, else: {:ok, nil}
+    runner_image = if Catalog.image_pool?(fleet_name), do: nil, else: :any
+    {:ok, %{node_name: nil, runner_image: runner_image, image: nil}}
   end
 
   defp runner_image_of(pod) do
@@ -2415,19 +2413,24 @@ defmodule Tuist.Runners do
   defp operator_drain?(pod), do: get_in(pod, ["metadata", "labels", @operator_drain_label]) == "true"
 
   defp check_image_staleness(namespace, fleet_name, pod) do
+    seen = %{node_name: node_name_of(pod), runner_image: :any, image: runner_image_of(pod)}
+
     with {:ok, pool} <- K8sClient.get_runner_pool(namespace, fleet_name),
          {:ok, pool_image} <- pool_image(pool),
          {:ok, pod_image} <- pod_image(pod) do
       cond do
         pod_image == pool_image ->
-          {:ok, node_name_of(pod)}
+          {:ok, seen}
 
-        not drain_eligible?(pod) ->
+        # The post-promotion check found this image regressed its line
+        # (`ImageRollouts.withdrawn_image?/1`), so a stale Pod still on it
+        # stops at once instead of waiting for the controller's roll pace.
+        not drain_eligible?(pod) and not ImageRollouts.withdrawn_image?(pod_image) ->
           # Stale, but the controller hasn't marked this Pod
           # drain-eligible yet — it paces the rollout by labeling only a
           # capped number of stale Pods at a time. Keep polling; we'll
           # 410 once the controller labels it.
-          {:ok, node_name_of(pod)}
+          {:ok, seen}
 
         true ->
           Logger.info("runners: draining stale pod",
@@ -2442,7 +2445,7 @@ defmodule Tuist.Runners do
     else
       # Pool lookup / image parse failed but we have the Pod; degrade to "not
       # stale" with the Pod's node for affinity.
-      _ -> {:ok, node_name_of(pod)}
+      _ -> {:ok, seen}
     end
   end
 

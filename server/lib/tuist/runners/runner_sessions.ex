@@ -119,6 +119,7 @@ defmodule Tuist.Runners.RunnerSessions do
       # Optional: a dispatch that could not resolve the node still bills
       # correctly, it just cannot be attributed to a machine afterwards.
       node_name: Map.get(attrs, :node_name),
+      image: Map.get(attrs, :image),
       runner_name: Map.get(attrs, :runner_name, ""),
       # Set at open time only by the Buildkite lane, where an acquisition
       # token is minted for one job UUID and the runner can take no other.

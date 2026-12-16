@@ -3040,6 +3040,44 @@ that collector enabled or a per-host sink (a Node condition from tart-kubelet,
 which already has the DiskPressure probe pattern, or a node_exporter textfile
 gauge written by `tuist-pf-vmnat` itself).
 
+### Runner image rollout needs an operator
+
+```promql
+max by (platform) (tuist_runners_image_rollout_attention{cluster="tuist-production"})
+```
+
+- Threshold: `> 0`
+- Pending period: 15 minutes
+- Severity: warning
+- Production only (the cluster pin keeps the metric out of the non-production
+  keep list). Folder `Alerts`, group `Runners`. **No Data: Normal**,
+  **Error: Error**.
+- Summary: `A {{ $labels.platform }} runner image rollout needs an operator`
+- **Not live yet**: create it by hand in Grafana once the server exporting
+  the metric is deployed.
+
+The value counts paused runner image rollouts plus promoted lines of the
+platform's newest rollout that the post-promotion check found regressed but
+could not put back on their previous image, because their hosts no longer
+hold it (`Tuist.Runners.ImageRollouts`). `Tuist.Runners.ImageRollouts.Notifier`
+also posts once to the ops Slack channel; this rule keeps renotifying.
+
+**What it would have caught.** On 2026-12-15 macOS images 0.88.3 and 0.88.4
+were promoted on the soak alone and bundle-27 failures rose to 11% until a
+hotfix at 12:06 UTC. The check compares a promoted line's jobs with the same
+accounts' jobs the week before and puts the line back on its previous image
+when it can, which clears the alert by itself.
+
+**When it fires.** Read the rollout's events (`Tuist.Ops.RunnerImageRollouts`,
+or the Atlas runner image rollout tool). For a pause, look at `pause_reason`:
+`probe_failed` and `probe_deadline_exceeded` name the line and probe run. For
+`line_regressed`, release a fix, or re-pin the line by hand, which makes jobs
+wait on a pull of the previous image:
+
+```sh
+bin/tuist rpc 'r = Tuist.Runners.ImageRollouts.get_rollout("<id>"); Tuist.Runners.ImageRollouts.revert_line(r, "<line>", "<you>", "<why>", force: true)'
+```
+
 ### Runner queue not draining
 
 Runner capacity can collapse without a single component reporting a

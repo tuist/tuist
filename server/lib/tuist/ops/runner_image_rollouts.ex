@@ -74,7 +74,10 @@ defmodule Tuist.Ops.RunnerImageRollouts do
             :skipped_reason,
             :candidate_opened_at,
             :candidate_closed_at,
-            :promoted_at
+            :promoted_at,
+            :watch_status,
+            :watch_checked_at,
+            :watch_ended_at
           ])
           |> Map.put(:promotion, Map.get(promotions, line.line))
         end),

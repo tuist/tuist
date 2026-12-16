@@ -350,6 +350,196 @@ defmodule Tuist.Runners.ImageRolloutsTest do
     end
   end
 
+  describe "expedited rollouts in production" do
+    setup do
+      stub(Tuist.Environment, :prod?, fn -> true end)
+      :ok
+    end
+
+    # 0.88.3 and 0.88.4 passed probes; a `skip_staging` release did not
+    # even run them.
+    test "open the candidates and promote only once every line's probe passed" do
+      {:ok, rollout} = ImageRollouts.start_rollout("0.84.0", [line()], mode: :expedited)
+      {:ok, _} = ImageRollouts.record_staged(rollout, "bundle-27.stacked")
+
+      ImageRollouts.sync()
+      assert reload(rollout).status == :running
+      assert ImageRollouts.open_candidate_pool?(@candidate_pool)
+
+      {:ok, _} = ImageRollouts.record_probe(rollout, "bundle-27.stacked", :passed)
+      ImageRollouts.sync()
+      assert reload(rollout).status == :completed
+    end
+
+    test "a failed probe pauses the rollout, and an operator can waive it", %{tuist: tuist} do
+      {:ok, rollout} = ImageRollouts.start_rollout("0.84.0", [line()], mode: :expedited)
+      {:ok, _} = ImageRollouts.record_staged(rollout, "bundle-27.stacked")
+      {:ok, _} = ImageRollouts.record_probe(rollout, "bundle-27.stacked", :failed, "https://example.com/run")
+
+      ImageRollouts.sync()
+      assert %ImageRollout{status: :paused, pause_reason: "probe_failed"} = paused = reload(rollout)
+      # No wave started, so no account was ever routed to the candidate.
+      assert ImageRollouts.candidate_routing(tuist.id, @candidate_pool) == false
+
+      {:ok, _} = ImageRollouts.expedite(paused, "ops@tuist.dev", "known flaky probe", waive_probes: true)
+      ImageRollouts.sync()
+
+      assert reload(rollout).status == :completed
+      assert "probe_waived" in actions(rollout)
+    end
+
+    test "a probe that never reports pauses the rollout at the wave deadline" do
+      {:ok, rollout} = ImageRollouts.start_rollout("0.84.0", [line()], mode: :expedited)
+      set_lines(rollout, staged_at: ago(2 * 60 * 60))
+
+      ImageRollouts.sync()
+
+      assert %ImageRollout{status: :paused, pause_reason: "probe_deadline_exceeded"} = reload(rollout)
+    end
+  end
+
+  describe "post-promotion watch" do
+    @baseline "ghcr.io/tuist/runner@sha256:" <> String.duplicate("b", 64)
+    @target "ghcr.io/tuist/runner@sha256:" <> String.duplicate("c", 64)
+
+    # A completed rollout whose line was promoted `promoted` seconds ago,
+    # staged an hour before that.
+    defp promoted(promoted \\ 3600) do
+      {:ok, rollout} =
+        ImageRollouts.start_rollout("0.88.3", [%{line() | baseline_image: @baseline, target_image: @target}])
+
+      set_lines(rollout,
+        staged_at: ago(promoted + 3600),
+        probe_status: :passed,
+        promoted_at: ago(promoted),
+        watch_status: :watching
+      )
+
+      set(rollout, status: :completed, completed_at: ago(promoted))
+    end
+
+    # A finished job a runner on `image` ran `seconds_ago`, on any pool.
+    defp ran(account, image, conclusion, seconds_ago, pool \\ "tuist-ber1-b27-m4") do
+      id = System.unique_integer([:positive])
+      at = DateTime.add(DateTime.utc_now(), -seconds_ago, :second)
+
+      Repo.insert!(%WorkflowJob{
+        workflow_job_id: id,
+        account_id: account.id,
+        fleet_name: pool,
+        status: "completed",
+        conclusion: conclusion,
+        platform: "macos",
+        enqueued_at: at
+      })
+
+      Repo.insert!(%RunnerSession{
+        account_id: account.id,
+        workflow_job_id: id,
+        executed_workflow_job_id: id,
+        fleet_name: pool,
+        pod_name: "#{pool}-runner-#{id}",
+        image: image,
+        started_at: at,
+        inserted_at: DateTime.truncate(at, :second),
+        updated_at: DateTime.truncate(at, :second)
+      })
+    end
+
+    # 15 Dec: about 9% of bundle-27 jobs failed the week before, 14% and
+    # more on the duplicate-runtime images.
+    defp regress(account) do
+      for i <- 1..100, do: ran(account, @baseline, if(i <= 9, do: "failure", else: "success"), 3 * 86_400)
+      for i <- 1..60, do: ran(account, @target, if(i <= 20, do: "failure", else: "success"), 600)
+    end
+
+    defp watch(rollout), do: rollout |> ImageRollouts.lines() |> hd()
+
+    test "a line failing more than the week before goes back to its baseline", %{tuist: tuist} do
+      rollout = promoted()
+      regress(tuist)
+      stub(ImageStaging, :baseline_cached?, fn :macos, _line -> true end)
+      expect(LineImages, :promote, fn "bundle-27.stacked", @baseline -> :ok end)
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :reverted} = watch(rollout)
+      assert "line_reverted" in actions(rollout)
+      assert ImageRollouts.withdrawn_image?(@target)
+      refute ImageRollouts.withdrawn_image?(@baseline)
+      assert ImageRollouts.attention(:macos) == 0
+    end
+
+    test "a line whose hosts no longer hold the baseline stays and needs an operator", %{tuist: tuist} do
+      rollout = promoted()
+      regress(tuist)
+      stub(ImageStaging, :baseline_cached?, fn :macos, _line -> false end)
+      stub(LineImages, :promote, fn _line, _image -> flunk("the line moved without its baseline on the hosts") end)
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :regressed} = watch(rollout)
+      refute ImageRollouts.withdrawn_image?(@target)
+      assert ImageRollouts.attention(:macos) == 1
+
+      # An operator can still force it back, and jobs then wait on a pull.
+      stub(LineImages, :promote, fn "bundle-27.stacked", @baseline -> :ok end)
+
+      assert {:ok, :reverted} =
+               ImageRollouts.revert_line(rollout, "bundle-27.stacked", "ops@tuist.dev", "hotfix", force: true)
+
+      assert ImageRollouts.attention(:macos) == 0
+    end
+
+    test "failing at the week before's rate keeps watching, then clears after a day", %{tuist: tuist} do
+      rollout = promoted()
+      for i <- 1..100, do: ran(tuist, @baseline, if(i <= 9, do: "failure", else: "success"), 3 * 86_400)
+      for i <- 1..60, do: ran(tuist, @target, if(i <= 6, do: "failure", else: "success"), 600)
+      reject(&LineImages.promote/2)
+
+      ImageRollouts.sync()
+      assert %ImageRolloutLine{watch_status: :watching, watch_checked_at: %DateTime{}} = watch(rollout)
+
+      set_lines(rollout, promoted_at: ago(25 * 3600), watch_checked_at: ago(20 * 60))
+      ImageRollouts.sync()
+      assert %ImageRolloutLine{watch_status: :cleared} = watch(rollout)
+    end
+
+    test "jobs run before promotion or by other accounts do not count", %{tuist: tuist} do
+      rollout = promoted()
+      other = account_fixture()
+      for i <- 1..100, do: ran(tuist, @baseline, if(i <= 9, do: "failure", else: "success"), 3 * 86_400)
+      # Candidate runners ran the target before promotion; other accounts
+      # have no control to compare with.
+      for _ <- 1..30, do: ran(tuist, @target, "failure", 2 * 3600)
+      for _ <- 1..30, do: ran(other, @target, "failure", 600)
+      reject(&LineImages.promote/2)
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :watching} = watch(rollout)
+    end
+
+    test "a newer rollout of the platform ends the watch", %{tuist: tuist} do
+      rollout = promoted()
+      regress(tuist)
+      {:ok, _newer} = ImageRollouts.start_rollout("0.88.5", [line()])
+      reject(&LineImages.promote/2)
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :cleared} = watch(rollout)
+    end
+
+    test "a promotion starts the watch" do
+      rollout = 3 |> running_wave() |> set(wave_healthy_since: ago(5 * 60))
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :watching} = watch(rollout)
+    end
+  end
+
   describe "staging" do
     test "a tick records the lines whose hosts hold the target" do
       {:ok, rollout} = ImageRollouts.start_rollout("0.84.0", [line("a"), line("b")], mode: :progressive)

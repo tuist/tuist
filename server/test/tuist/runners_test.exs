@@ -26,6 +26,7 @@ defmodule Tuist.RunnersTest do
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.PodDispatch
   alias Tuist.Runners.Profile
+  alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.VolumeAffinities
@@ -178,6 +179,36 @@ defmodule Tuist.RunnersTest do
       expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
         {:ok, pod_with_image("pod-1", old_image, drain_eligible: true)}
       end)
+
+      assert {:error, :drain} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    # On 15 Dec six idle runners still ran a broken image three minutes after
+    # the fix reached their pool, at the controller's 5% roll pace.
+    test "drains a stale Pod at once when the post-promotion check withdrew its image" do
+      old_image = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("d", 64)
+      new_image = "ghcr.io/tuist/tuist-runner@sha256:new"
+
+      {:ok, rollout} =
+        Tuist.Runners.ImageRollouts.start_rollout("0.88.3", [
+          %{
+            line: "bundle-27.stacked",
+            candidate_pool: "fleet-a-candidate",
+            baseline_image: new_image,
+            target_image: old_image
+          }
+        ])
+
+      Tuist.Runners.ImageRolloutLine
+      |> Ecto.Query.where([l], l.runner_image_rollout_id == ^rollout.id)
+      |> Repo.update_all(set: [watch_status: :reverted])
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:ok, pool_with_image(new_image)} end)
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod_with_image("pod-1", old_image)} end)
 
       assert {:error, :drain} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
@@ -802,6 +833,17 @@ defmodule Tuist.RunnersTest do
 
       assert {:ok, %{cache_signing_grant: "signed-grant-token"}} =
                Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "records the image the Pod ran on its billing session" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      stub_dispatch_path(account, candidate, self())
+
+      assert {:ok, _} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert %RunnerSession{image: "ghcr.io/tuist/tuist-runner@sha256:current"} =
+               Repo.get_by!(RunnerSession, pod_name: "pod-1")
     end
 
     test "treats a job as untrusted (cold) when the workflow-run lookup fails, fail-closed" do

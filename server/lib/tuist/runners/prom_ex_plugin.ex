@@ -48,6 +48,7 @@ defmodule Tuist.Runners.PromExPlugin do
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Concurrency
+  alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Telemetry
@@ -307,6 +308,21 @@ defmodule Tuist.Runners.PromExPlugin do
     poll_rate = Keyword.get(opts, :poll_rate, to_timeout(second: 30))
 
     [
+      Polling.build(
+        :tuist_runners_image_rollout_metrics,
+        poll_rate,
+        {__MODULE__, :execute_image_rollout_telemetry_event, []},
+        [
+          last_value(
+            @metric_prefix ++ [:image_rollout, :attention],
+            event_name: Telemetry.event_name_image_rollout_attention(),
+            description:
+              "Runner image rollouts that need an operator: paused rollouts plus promoted lines found regressed and not reverted.",
+            measurement: :count,
+            tags: [:platform]
+          )
+        ]
+      ),
       Polling.build(
         :tuist_runners_queue_length_metrics,
         poll_rate,
@@ -666,6 +682,19 @@ defmodule Tuist.Runners.PromExPlugin do
   # while production leaked sessions for hours with no series to show for
   # it. As a poll it behaves like every other gauge here, including the
   # zero-drain for fleets that recovered.
+  @doc false
+  def execute_image_rollout_telemetry_event do
+    if PoolMetrics.running?(Repo) do
+      for platform <- [:macos, :linux] do
+        :telemetry.execute(
+          Telemetry.event_name_image_rollout_attention(),
+          %{count: ImageRollouts.attention(platform)},
+          %{platform: platform}
+        )
+      end
+    end
+  end
+
   @doc false
   def execute_session_clamp_telemetry_event do
     if PoolMetrics.running?(Repo) do

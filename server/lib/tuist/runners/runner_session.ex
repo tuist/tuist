@@ -32,6 +32,11 @@ defmodule Tuist.Runners.RunnerSession do
     # sessions opened before the column existed, and for any dispatch that
     # could not resolve a node.
     field :node_name, :string
+    # The runner image the Pod ran, read from its runner container at
+    # dispatch, so a job is attributed to an image even while a promoted
+    # line's idle Pods still run the previous one. NULL when the Pod could
+    # not be read, and for sessions opened before the column existed.
+    field :image, :string
     # The workflow_job GitHub actually ran on this runner, learned
     # from the `in_progress` / `completed` webhook. Durable ground
     # truth that outlives the pod; NULL until GitHub proves it.

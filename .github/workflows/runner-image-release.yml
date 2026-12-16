@@ -45,7 +45,7 @@ on:
   workflow_dispatch:
     inputs:
       skip_staging:
-        description: Move runner pools to the new images without waiting for hosts to pull them (an urgent fix)
+        description: Move runner pools to the new images without waiting for hosts to pull them or for rollout waves (an urgent fix); production lines still wait for their probes
         type: boolean
         default: false
       standalone:

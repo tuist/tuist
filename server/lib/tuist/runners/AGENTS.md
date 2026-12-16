@@ -103,7 +103,26 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   candidate's few jobs are tested exactly (binomial, 1%) against the
   control's rate, with a floor of three failures. A line without 3
   candidate and 30 control jobs passes on its soak, and its
-  `line_promoted` event records `gate: soak_only`. Dispatch routes a candidate pool
+  `line_promoted` event records `gate: soak_only`. Expedited rollouts
+  (`skip_staging`, an operator's `expedite/4`) skip the waves but, in
+  production, still open the candidates and promote only once every line's
+  probe passed; a failed probe or none within two hours pauses them, and
+  only `expedite/4` with `waive_probes: true` passes a line without one.
+  Every promoted line is then watched for a day: sessions record the image
+  their Pod ran (`runner_sessions.image`, read from the Pod at dispatch), and
+  every 15 minutes the line's jobs on the target image since promotion are
+  tested against the same accounts' jobs on the line the week before
+  staging (`ImageCandidates.promoted_outcomes/5`), with the same binomial
+  test at 0.1% and 20 jobs, since it looks 96 times. A regressed line is
+  re-pinned to its baseline when three quarters of its hosts still hold it
+  (`ImageStaging.baseline_cached?/2`), and dispatch then 410s idle Pods still
+  on the withdrawn image at their next poll instead of at the controller's
+  5% roll pace (`withdrawn_image?/1`); otherwise it stays and
+  `tuist_runners_image_rollout_attention` alerts. `revert_line/5` does the
+  same by hand (`force: true` re-pins without the baseline cached, so jobs
+  wait on a pull). Fast draining is only for a withdrawn image: draining
+  every promotion at once would boot the warm pools cold. A newer rollout
+  of the platform ends the watch. Dispatch routes a candidate pool
   by the newest rollout that owns it (`candidate_routing/2`: started waves
   only, nobody once it ended) and by the flag only before any rollout owns
   it. `ImageReleases` (`POST /api/internal/runners/image-releases`) starts

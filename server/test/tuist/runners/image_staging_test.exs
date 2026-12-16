@@ -56,4 +56,22 @@ defmodule Tuist.Runners.ImageStagingTest do
   test "a line no host serves is staged" do
     assert staged?([], 1)
   end
+
+  describe "cached_on?/2" do
+    defp named(name, labels, opts \\ []), do: put_in(host(labels, opts), ["metadata", "name"], name)
+
+    test "the baseline can come back while three quarters of the line's hosts still hold it" do
+      baseline = [named("a", %{}), named("b", %{}), named("c", %{})]
+      target = [named("a", %{}), named("d", %{})]
+
+      assert ImageStaging.cached_on?(baseline, target)
+      refute ImageStaging.cached_on?(Enum.take(baseline, 2), target)
+    end
+
+    test "hosts that cannot take a job do not count, and a baseline no host holds cannot come back" do
+      refute ImageStaging.cached_on?([named("a", %{}, ready: "False")], [named("b", %{})])
+      refute ImageStaging.cached_on?([], [named("b", %{})])
+      assert ImageStaging.cached_on?([named("a", %{})], [named("b", %{}, unschedulable: true)])
+    end
+  end
 end

@@ -726,6 +726,11 @@ CI:
      then, for up to an hour after that image was first announced, and
      announces an image no announcement names before holding on it;
      dispatch the release with `skip_staging` to move the pools at once.
+     In production `skip_staging` skips the hosts' staging and the
+     rollout's waves, not its line probes: the server still opens each
+     line's candidate and promotes only once its probe passed
+     (`Tuist.Runners.ImageRollouts`), which on a host without the image
+     adds the probe's pull, about 10 minutes.
      A failed or cancelled build fails `announce`, and a failure in
      `announce` does not block the deploy. Hosts can stage images of a
      release that then fails to publish.
