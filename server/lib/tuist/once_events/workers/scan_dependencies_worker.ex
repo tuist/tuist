@@ -8,6 +8,7 @@ defmodule Tuist.OnceEvents.Workers.ScanDependenciesWorker do
 
   import Ecto.Query
 
+  alias Tuist.MCP.Events.Publisher
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.DependencyScan
   alias Tuist.OnceEvents.OSV
@@ -74,17 +75,43 @@ defmodule Tuist.OnceEvents.Workers.ScanDependenciesWorker do
         {Map.merge(previous, Map.new(additional)), 3_600}
       end
 
-    {updated, _} =
-      Repo.update_all(from(s in DependencyScan, where: s.id == ^scan.id and s.next_scan_at == ^scan.next_scan_at),
-        set: [
-          status: if(status == :ok, do: "succeeded", else: "failed"),
-          advisories: advisories |> Map.values() |> Enum.sort_by(& &1["id"]),
-          database: OSV.database(),
-          scanned_at: now,
-          next_scan_at: DateTime.add(now, retry_seconds, :second)
-        ]
-      )
+    changes = [
+      status: if(status == :ok, do: "succeeded", else: "failed"),
+      advisories: advisories |> Map.values() |> Enum.sort_by(& &1["id"]),
+      database: OSV.database(),
+      scanned_at: now,
+      next_scan_at: DateTime.add(now, retry_seconds, :second)
+    ]
 
-    if updated > 0, do: {project_id, run_id}
+    query = from s in DependencyScan, where: s.id == ^scan.id and s.next_scan_at == ^scan.next_scan_at
+    added = Map.keys(advisories) -- Enum.map(scan.advisories, & &1["id"])
+
+    if added == [] do
+      if match?({1, _}, Repo.update_all(query, set: changes)), do: {project_id, run_id}
+    else
+      {:ok, updated_run} =
+        Repo.transaction(fn ->
+          if match?({1, _}, Repo.update_all(query, set: changes)) do
+            publish_advisories(project_id, run_id, scan.coordinate, added)
+            {project_id, run_id}
+          end
+        end)
+
+      updated_run
+    end
+  end
+
+  defp publish_advisories(project_id, run_id, coordinate, added) do
+    target = %{"project_id" => project_id}
+
+    # The same project finding can appear in many runs. Link to the first report in the queue's deduplication window.
+    entries =
+      for advisory_id <- Enum.sort(added) do
+        identity = [project_id, coordinate, advisory_id]
+        id = OnceEvents.uuid_from_seed(:erlang.term_to_binary(identity, [:deterministic]))
+        {Map.merge(target, %{"build_id" => run_id, "finding_id" => id}), id}
+      end
+
+    Publisher.publish_batch("dependency.vulnerability_reported", entries, target)
   end
 end

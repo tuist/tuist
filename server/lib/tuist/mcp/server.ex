@@ -174,6 +174,7 @@ defmodule Tuist.MCP.Server do
     Tools.GetMixBuild,
     Tools.ListOnceRuns,
     Tools.GetOnceRun,
+    Tools.ListDependencies,
     Tools.ListBuildEntities,
     Tools.GetBuildEntity,
     Tools.ListBuildEntityHistory,
@@ -258,7 +259,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.117.0",
+      version: "1.118.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

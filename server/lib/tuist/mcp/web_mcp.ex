@@ -60,7 +60,12 @@ defmodule Tuist.MCP.WebMCP do
     once: [Tools.ListOnceRuns, Tools.GetOnceRun]
   }
 
-  @build_entity_tools [Tools.ListBuildEntities, Tools.GetBuildEntity, Tools.ListBuildEntityHistory]
+  @shared_build_tools [
+    Tools.ListDependencies,
+    Tools.ListBuildEntities,
+    Tools.GetBuildEntity,
+    Tools.ListBuildEntityHistory
+  ]
 
   @test_tools [
     Tools.ListTestRuns,
@@ -193,7 +198,7 @@ defmodule Tuist.MCP.WebMCP do
       Map.get(@build_tools, build_system, []) ++
         [Tools.ListTestRuns, Tools.GetTestRun] ++ overview_bundle_tools(build_system)
 
-  defp page_tools("builds", build_system), do: Map.get(@build_tools, build_system, []) ++ @build_entity_tools
+  defp page_tools("builds", build_system), do: Map.get(@build_tools, build_system, []) ++ @shared_build_tools
 
   defp page_tools("tests", build_system), do: @test_tools ++ Map.get(@build_system_test_tools, build_system, [])
 

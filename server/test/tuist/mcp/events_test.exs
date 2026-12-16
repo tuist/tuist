@@ -729,7 +729,7 @@ defmodule Tuist.MCP.EventsTest do
     assert Repo.aggregate(from(job in Oban.Job, where: job.worker == ^inspect(FanoutWorker)), :count, :id) == 1
   end
 
-  test "failed builds, test runs, and runner jobs reach signed callbacks" do
+  test "build, dependency, test run and runner job events reach signed callbacks" do
     user = AccountsFixtures.user_fixture(preload: [:account])
     project = ProjectsFixtures.project_fixture(account: user.account)
 
@@ -737,7 +737,9 @@ defmodule Tuist.MCP.EventsTest do
 
     secret = "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
 
-    for name <- ["build.failed", "test_run.failed", "ci_job.failed"] do
+    names = ["build.failed", "ci_job.failed", "dependency.vulnerability_reported", "test_run.failed"]
+
+    for name <- names do
       %Subscription{}
       |> Subscription.changeset(%{
         id: "sub_#{name}",
@@ -755,6 +757,14 @@ defmodule Tuist.MCP.EventsTest do
 
     build_id = Ecto.UUID.generate()
     test_run_id = Ecto.UUID.generate()
+    finding_id = Ecto.UUID.generate()
+
+    assert :ok =
+             Publisher.publish(
+               "dependency.vulnerability_reported",
+               %{"project_id" => project.id, "build_id" => "run-123", "finding_id" => finding_id},
+               finding_id
+             )
 
     assert :ok =
              Publisher.publish(
@@ -784,11 +794,11 @@ defmodule Tuist.MCP.EventsTest do
              )
 
     fanout_jobs = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(FanoutWorker))
-    assert length(fanout_jobs) == 3
+    assert length(fanout_jobs) == length(names)
     Enum.each(fanout_jobs, fn job -> assert :ok = FanoutWorker.perform(job) end)
 
     delivery_jobs = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(DeliveryWorker))
-    assert length(delivery_jobs) == 3
+    assert length(delivery_jobs) == length(names)
 
     stub(SSRFGuard, :pin, fn "https://example.com/events" ->
       {:ok, "https://203.0.113.10/events", "example.com"}
@@ -798,7 +808,7 @@ defmodule Tuist.MCP.EventsTest do
 
     test_process = self()
 
-    expect(Req, :post, 3, fn "https://203.0.113.10/events", options ->
+    expect(Req, :post, length(names), fn "https://203.0.113.10/events", options ->
       headers = Map.new(options[:headers])
       body = options[:body]
 
@@ -812,14 +822,25 @@ defmodule Tuist.MCP.EventsTest do
     Enum.each(delivery_jobs, fn job -> assert :ok = DeliveryWorker.perform(job) end)
 
     delivered =
-      for _ <- 1..3,
+      for _ <- names,
           do:
             (
               assert_receive {:delivered, body}
               body
             )
 
-    assert Enum.sort(Enum.map(delivered, & &1["name"])) == ["build.failed", "ci_job.failed", "test_run.failed"]
+    assert Enum.sort(Enum.map(delivered, & &1["name"])) == names
+
+    dependency = Enum.find(delivered, &(&1["name"] == "dependency.vulnerability_reported"))
+
+    assert dependency["data"] == %{
+             "account_handle" => user.account.name,
+             "project_handle" => project.name,
+             "build_system" => "once",
+             "build_id" => "run-123",
+             "finding_id" => finding_id,
+             "url" => "#{Tuist.Environment.app_url()}/#{user.account.name}/#{project.name}/once/runs/run-123/dependencies"
+           }
 
     assert Enum.any?(delivered, fn body ->
              body["name"] == "build.failed" and body["data"]["build_id"] == build_id and

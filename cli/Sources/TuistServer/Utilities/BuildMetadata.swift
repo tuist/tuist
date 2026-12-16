@@ -75,7 +75,7 @@ public enum BuildMetadata {
 
     /// One session for the process. On Linux, FoundationNetworking can abort the process when a session is invalidated
     /// and released while libcurl still holds its multi handle ("_MultiHandle deallocated with non-zero retain count").
-    private static let limitSession: URLSession = {
+    static let nonRedirectingSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
@@ -91,7 +91,7 @@ public enum BuildMetadata {
     public static func discoverLimit(serverURL: URL) async -> Int {
         guard let url = discoveryURL(serverURL: serverURL) else { return 20 }
         do {
-            let (_, response) = try await limitSession.data(from: url)
+            let (_, response) = try await nonRedirectingSession.data(from: url)
             guard let response = response as? HTTPURLResponse, response.statusCode == 200,
                   let header = response.value(forHTTPHeaderField: "x-tuist-custom-metadata-max-values"),
                   let limit = Int(header), (20 ... maximumLimit).contains(limit)

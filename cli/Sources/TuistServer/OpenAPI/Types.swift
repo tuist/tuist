@@ -162,6 +162,17 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/projects/{account_handle}/{project_handle}/previews/{preview_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/previews/{preview_id}/delete(deletePreview)`.
     func deletePreview(_ input: Operations.deletePreview.Input) async throws -> Operations.deletePreview.Output
+    /// List observed packages for an explicitly specified build system
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/get(listDependenciesByBuildSystem)`.
+    @available(*, deprecated)
+    func listDependenciesByBuildSystem(_ input: Operations.listDependenciesByBuildSystem.Input) async throws -> Operations.listDependenciesByBuildSystem.Output
+    /// Report observed packages for a native build
+    ///
+    /// - Remark: HTTP `PUT /api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/put(createDependencyInventory)`.
+    func createDependencyInventory(_ input: Operations.createDependencyInventory.Input) async throws -> Operations.createDependencyInventory.Output
     /// Get a test case by ID.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}`.
@@ -947,6 +958,11 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/metrics/duration/get(buildDurationMetrics)`.
     func buildDurationMetrics(_ input: Operations.buildDurationMetrics.Input) async throws -> Operations.buildDurationMetrics.Output
+    /// Discover dependency inventory upload support
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies/capabilities`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/capabilities/get(getDependencyCapabilities)`.
+    func getDependencyCapabilities(_ input: Operations.getDependencyCapabilities.Input) async throws -> Operations.getDependencyCapabilities.Output
     /// Build or test a project on a runner.
     ///
     /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
@@ -1816,6 +1832,27 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/xcode/modules`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/xcode/modules/get(listProjectXcodeCachedModules)`.
     func listProjectXcodeCachedModules(_ input: Operations.listProjectXcodeCachedModules.Input) async throws -> Operations.listProjectXcodeCachedModules.Output
+    /// Show the Devin integration.
+    ///
+    /// The account's Devin connection, without its token.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/get(showSandboxDevinIntegration)`.
+    func showSandboxDevinIntegration(_ input: Operations.showSandboxDevinIntegration.Input) async throws -> Operations.showSandboxDevinIntegration.Output
+    /// Connect Devin.
+    ///
+    /// Checks the Devin service user's token, creates the tuist-linux and tuist-macos outposts in its Devin organization when they are missing, stores the token encrypted, and starts running the outposts' sessions in the account's sandboxes. Connecting again replaces the token.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/put(connectSandboxDevinIntegration)`.
+    func connectSandboxDevinIntegration(_ input: Operations.connectSandboxDevinIntegration.Input) async throws -> Operations.connectSandboxDevinIntegration.Output
+    /// Disconnect Devin.
+    ///
+    /// Forgets the token and stops serving the outposts. Running sessions lose their sandboxes, which are deleted.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/delete(disconnectSandboxDevinIntegration)`.
+    func disconnectSandboxDevinIntegration(_ input: Operations.disconnectSandboxDevinIntegration.Input) async throws -> Operations.disconnectSandboxDevinIntegration.Output
     /// Get a Gradle build by ID.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/gradle/builds/{build_id}`.
@@ -1970,6 +2007,11 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bazel/cache-events/{cache_event_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/bazel/cache-events/{cache_event_id}/get(getBazelCacheEvent)`.
     func getBazelCacheEvent(_ input: Operations.getBazelCacheEvent.Input) async throws -> Operations.getBazelCacheEvent.Output
+    /// List observed packages using the project's build system, 50 per page
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/get(listDependencies)`.
+    func listDependencies(_ input: Operations.listDependencies.Input) async throws -> Operations.listDependencies.Output
     /// Create or replace a build secret.
     ///
     /// Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
@@ -2520,6 +2562,37 @@ extension APIProtocol {
         try await deletePreview(Operations.deletePreview.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// List observed packages for an explicitly specified build system
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/get(listDependenciesByBuildSystem)`.
+    @available(*, deprecated)
+    public func listDependenciesByBuildSystem(
+        path: Operations.listDependenciesByBuildSystem.Input.Path,
+        query: Operations.listDependenciesByBuildSystem.Input.Query = .init(),
+        headers: Operations.listDependenciesByBuildSystem.Input.Headers = .init()
+    ) async throws -> Operations.listDependenciesByBuildSystem.Output {
+        try await listDependenciesByBuildSystem(Operations.listDependenciesByBuildSystem.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Report observed packages for a native build
+    ///
+    /// - Remark: HTTP `PUT /api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/put(createDependencyInventory)`.
+    public func createDependencyInventory(
+        path: Operations.createDependencyInventory.Input.Path,
+        headers: Operations.createDependencyInventory.Input.Headers = .init(),
+        body: Operations.createDependencyInventory.Input.Body
+    ) async throws -> Operations.createDependencyInventory.Output {
+        try await createDependencyInventory(Operations.createDependencyInventory.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Get a test case by ID.
@@ -4440,6 +4513,19 @@ extension APIProtocol {
         try await buildDurationMetrics(Operations.buildDurationMetrics.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// Discover dependency inventory upload support
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies/capabilities`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/capabilities/get(getDependencyCapabilities)`.
+    public func getDependencyCapabilities(
+        path: Operations.getDependencyCapabilities.Input.Path,
+        headers: Operations.getDependencyCapabilities.Input.Headers = .init()
+    ) async throws -> Operations.getDependencyCapabilities.Output {
+        try await getDependencyCapabilities(Operations.getDependencyCapabilities.Input(
+            path: path,
             headers: headers
         ))
     }
@@ -6522,6 +6608,53 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Show the Devin integration.
+    ///
+    /// The account's Devin connection, without its token.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/get(showSandboxDevinIntegration)`.
+    public func showSandboxDevinIntegration(
+        path: Operations.showSandboxDevinIntegration.Input.Path,
+        headers: Operations.showSandboxDevinIntegration.Input.Headers = .init()
+    ) async throws -> Operations.showSandboxDevinIntegration.Output {
+        try await showSandboxDevinIntegration(Operations.showSandboxDevinIntegration.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Connect Devin.
+    ///
+    /// Checks the Devin service user's token, creates the tuist-linux and tuist-macos outposts in its Devin organization when they are missing, stores the token encrypted, and starts running the outposts' sessions in the account's sandboxes. Connecting again replaces the token.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/put(connectSandboxDevinIntegration)`.
+    public func connectSandboxDevinIntegration(
+        path: Operations.connectSandboxDevinIntegration.Input.Path,
+        headers: Operations.connectSandboxDevinIntegration.Input.Headers = .init(),
+        body: Operations.connectSandboxDevinIntegration.Input.Body? = nil
+    ) async throws -> Operations.connectSandboxDevinIntegration.Output {
+        try await connectSandboxDevinIntegration(Operations.connectSandboxDevinIntegration.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Disconnect Devin.
+    ///
+    /// Forgets the token and stops serving the outposts. Running sessions lose their sandboxes, which are deleted.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/delete(disconnectSandboxDevinIntegration)`.
+    public func disconnectSandboxDevinIntegration(
+        path: Operations.disconnectSandboxDevinIntegration.Input.Path,
+        headers: Operations.disconnectSandboxDevinIntegration.Input.Headers = .init()
+    ) async throws -> Operations.disconnectSandboxDevinIntegration.Output {
+        try await disconnectSandboxDevinIntegration(Operations.disconnectSandboxDevinIntegration.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Get a Gradle build by ID.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/gradle/builds/{build_id}`.
@@ -6899,6 +7032,21 @@ extension APIProtocol {
     ) async throws -> Operations.getBazelCacheEvent.Output {
         try await getBazelCacheEvent(Operations.getBazelCacheEvent.Input(
             path: path,
+            headers: headers
+        ))
+    }
+    /// List observed packages using the project's build system, 50 per page
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/get(listDependencies)`.
+    public func listDependencies(
+        path: Operations.listDependencies.Input.Path,
+        query: Operations.listDependencies.Input.Query,
+        headers: Operations.listDependencies.Input.Headers = .init()
+    ) async throws -> Operations.listDependencies.Output {
+        try await listDependencies(Operations.listDependencies.Input(
+            path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -16353,6 +16501,72 @@ public enum Components {
             case failure = "failure"
             case skipped = "skipped"
         }
+        /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload`.
+        public struct DependencyInventoryUpload: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/dependenciesPayload`.
+            public struct dependenciesPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/dependenciesPayload/name`.
+                public var name: Swift.String
+                /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/dependenciesPayload/namespace`.
+                public var namespace: Swift.String
+                /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/dependenciesPayload/revision`.
+                public var revision: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/dependenciesPayload/version`.
+                public var version: Swift.String
+                /// Creates a new `dependenciesPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - name:
+                ///   - namespace:
+                ///   - revision:
+                ///   - version:
+                public init(
+                    name: Swift.String,
+                    namespace: Swift.String,
+                    revision: Swift.String? = nil,
+                    version: Swift.String
+                ) {
+                    self.name = name
+                    self.namespace = namespace
+                    self.revision = revision
+                    self.version = version
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case name
+                    case namespace
+                    case revision
+                    case version
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/dependencies`.
+            public typealias dependenciesPayload = [Components.Schemas.DependencyInventoryUpload.dependenciesPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/dependencies`.
+            public var dependencies: Components.Schemas.DependencyInventoryUpload.dependenciesPayload
+            /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/scope`.
+            public var scope: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DependencyInventoryUpload/version`.
+            public var version: Swift.Int
+            /// Creates a new `DependencyInventoryUpload`.
+            ///
+            /// - Parameters:
+            ///   - dependencies:
+            ///   - scope:
+            ///   - version:
+            public init(
+                dependencies: Components.Schemas.DependencyInventoryUpload.dependenciesPayload,
+                scope: Swift.String,
+                version: Swift.Int
+            ) {
+                self.dependencies = dependencies
+                self.scope = scope
+                self.version = version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case dependencies
+                case scope
+                case version
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/BuildFileType`.
         @frozen public enum BuildFileType: String, Codable, Hashable, Sendable, CaseIterable {
             case swift = "swift"
@@ -17296,6 +17510,39 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case build
                 case uploads
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ConnectSandboxDevinIntegration`.
+        public struct ConnectSandboxDevinIntegration: Codable, Hashable, Sendable {
+            /// A Devin service user token (cog_...) with Outposts write. Never returned.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConnectSandboxDevinIntegration/api_token`.
+            public var api_token: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConnectSandboxDevinIntegration/max_sessions`.
+            public var max_sessions: Swift.Int?
+            /// The Xcode Mac sessions get.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConnectSandboxDevinIntegration/xcode_version`.
+            public var xcode_version: Swift.String?
+            /// Creates a new `ConnectSandboxDevinIntegration`.
+            ///
+            /// - Parameters:
+            ///   - api_token: A Devin service user token (cog_...) with Outposts write. Never returned.
+            ///   - max_sessions:
+            ///   - xcode_version: The Xcode Mac sessions get.
+            public init(
+                api_token: Swift.String,
+                max_sessions: Swift.Int? = nil,
+                xcode_version: Swift.String? = nil
+            ) {
+                self.api_token = api_token
+                self.max_sessions = max_sessions
+                self.xcode_version = xcode_version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case api_token
+                case max_sessions
+                case xcode_version
             }
         }
         /// - Remark: Generated from `#/components/schemas/WebhookEndpoint`.
@@ -25434,6 +25681,92 @@ public enum Components {
                 case files_status
             }
         }
+        /// - Remark: Generated from `#/components/schemas/DependencyInventory`.
+        public struct DependencyInventory: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DependencyInventory/build_id`.
+            public var build_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DependencyInventory/build_system`.
+            public var build_system: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DependencyInventory/dependenciesPayload`.
+            public struct dependenciesPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/DependencyInventory/dependenciesPayload/name`.
+                public var name: Swift.String
+                /// - Remark: Generated from `#/components/schemas/DependencyInventory/dependenciesPayload/namespace`.
+                public var namespace: Swift.String
+                /// - Remark: Generated from `#/components/schemas/DependencyInventory/dependenciesPayload/revision`.
+                public var revision: Swift.String
+                /// - Remark: Generated from `#/components/schemas/DependencyInventory/dependenciesPayload/scope`.
+                public var scope: Swift.String
+                /// - Remark: Generated from `#/components/schemas/DependencyInventory/dependenciesPayload/version`.
+                public var version: Swift.String
+                /// Creates a new `dependenciesPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - name:
+                ///   - namespace:
+                ///   - revision:
+                ///   - scope:
+                ///   - version:
+                public init(
+                    name: Swift.String,
+                    namespace: Swift.String,
+                    revision: Swift.String,
+                    scope: Swift.String,
+                    version: Swift.String
+                ) {
+                    self.name = name
+                    self.namespace = namespace
+                    self.revision = revision
+                    self.scope = scope
+                    self.version = version
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case name
+                    case namespace
+                    case revision
+                    case scope
+                    case version
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/DependencyInventory/dependencies`.
+            public typealias dependenciesPayload = [Components.Schemas.DependencyInventory.dependenciesPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/DependencyInventory/dependencies`.
+            public var dependencies: Components.Schemas.DependencyInventory.dependenciesPayload
+            /// - Remark: Generated from `#/components/schemas/DependencyInventory/has_more`.
+            public var has_more: Swift.Bool
+            /// not_reported, partial or complete
+            ///
+            /// - Remark: Generated from `#/components/schemas/DependencyInventory/status`.
+            public var status: Swift.String
+            /// Creates a new `DependencyInventory`.
+            ///
+            /// - Parameters:
+            ///   - build_id:
+            ///   - build_system:
+            ///   - dependencies:
+            ///   - has_more:
+            ///   - status: not_reported, partial or complete
+            public init(
+                build_id: Swift.String,
+                build_system: Swift.String,
+                dependencies: Components.Schemas.DependencyInventory.dependenciesPayload,
+                has_more: Swift.Bool,
+                status: Swift.String
+            ) {
+                self.build_id = build_id
+                self.build_system = build_system
+                self.dependencies = dependencies
+                self.has_more = has_more
+                self.status = status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case build_id
+                case build_system
+                case dependencies
+                case has_more
+                case status
+            }
+        }
         /// The URL to upload an artifact.
         ///
         /// - Remark: Generated from `#/components/schemas/ArtifactUploadURL`.
@@ -26290,6 +26623,69 @@ public enum Components {
                 case preview_url
                 case project
                 case scheme
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration`.
+        public struct SandboxDevinIntegration: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/enabled`.
+            public var enabled: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/last_error`.
+            public var last_error: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/last_polled_at`.
+            public var last_polled_at: Foundation.Date?
+            /// The tuist-linux outpost Tuist serves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/linux_outpost_id`.
+            public var linux_outpost_id: Swift.String
+            /// The tuist-macos outpost Tuist serves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/macos_outpost_id`.
+            public var macos_outpost_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/max_sessions`.
+            public var max_sessions: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/xcode_version`.
+            public var xcode_version: Swift.String?
+            /// Creates a new `SandboxDevinIntegration`.
+            ///
+            /// - Parameters:
+            ///   - enabled:
+            ///   - id:
+            ///   - last_error:
+            ///   - last_polled_at:
+            ///   - linux_outpost_id: The tuist-linux outpost Tuist serves.
+            ///   - macos_outpost_id: The tuist-macos outpost Tuist serves.
+            ///   - max_sessions:
+            ///   - xcode_version:
+            public init(
+                enabled: Swift.Bool,
+                id: Swift.String,
+                last_error: Swift.String? = nil,
+                last_polled_at: Foundation.Date? = nil,
+                linux_outpost_id: Swift.String,
+                macos_outpost_id: Swift.String,
+                max_sessions: Swift.Int,
+                xcode_version: Swift.String? = nil
+            ) {
+                self.enabled = enabled
+                self.id = id
+                self.last_error = last_error
+                self.last_polled_at = last_polled_at
+                self.linux_outpost_id = linux_outpost_id
+                self.macos_outpost_id = macos_outpost_id
+                self.max_sessions = max_sessions
+                self.xcode_version = xcode_version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case enabled
+                case id
+                case last_error
+                case last_polled_at
+                case linux_outpost_id
+                case macos_outpost_id
+                case max_sessions
+                case xcode_version
             }
         }
         /// The maximum number of targets to return in a single page.
@@ -29983,6 +30379,41 @@ public enum Components {
                     "trace_id",
                     "value"
                 ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReportedPackage`.
+        public struct ReportedPackage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportedPackage/name`.
+            public var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ReportedPackage/namespace`.
+            public var namespace: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ReportedPackage/revision`.
+            public var revision: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ReportedPackage/version`.
+            public var version: Swift.String
+            /// Creates a new `ReportedPackage`.
+            ///
+            /// - Parameters:
+            ///   - name:
+            ///   - namespace:
+            ///   - revision:
+            ///   - version:
+            public init(
+                name: Swift.String,
+                namespace: Swift.String,
+                revision: Swift.String? = nil,
+                version: Swift.String
+            ) {
+                self.name = name
+                self.namespace = namespace
+                self.revision = revision
+                self.version = version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case name
+                case namespace
+                case revision
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts`.
@@ -33925,6 +34356,47 @@ public enum Components {
                     "total_count",
                     "total_pages"
                 ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/InventoryPackage`.
+        public struct InventoryPackage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InventoryPackage/name`.
+            public var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/InventoryPackage/namespace`.
+            public var namespace: Swift.String
+            /// - Remark: Generated from `#/components/schemas/InventoryPackage/revision`.
+            public var revision: Swift.String
+            /// - Remark: Generated from `#/components/schemas/InventoryPackage/scope`.
+            public var scope: Swift.String
+            /// - Remark: Generated from `#/components/schemas/InventoryPackage/version`.
+            public var version: Swift.String
+            /// Creates a new `InventoryPackage`.
+            ///
+            /// - Parameters:
+            ///   - name:
+            ///   - namespace:
+            ///   - revision:
+            ///   - scope:
+            ///   - version:
+            public init(
+                name: Swift.String,
+                namespace: Swift.String,
+                revision: Swift.String,
+                scope: Swift.String,
+                version: Swift.String
+            ) {
+                self.name = name
+                self.namespace = namespace
+                self.revision = revision
+                self.scope = scope
+                self.version = version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case name
+                case namespace
+                case revision
+                case scope
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/MixCompiledFileObservation`.
@@ -48156,6 +48628,21 @@ public enum Components {
                 }
             }
         }
+        /// - Remark: Generated from `#/components/schemas/DependencyCapabilities`.
+        public struct DependencyCapabilities: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DependencyCapabilities/version`.
+            public var version: Swift.Int
+            /// Creates a new `DependencyCapabilities`.
+            ///
+            /// - Parameters:
+            ///   - version:
+            public init(version: Swift.Int) {
+                self.version = version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case version
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/WebhookDeliveryAttempt`.
         public struct WebhookDeliveryAttempt: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/WebhookDeliveryAttempt/attempt`.
@@ -59836,6 +60323,730 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List observed packages for an explicitly specified build system
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/get(listDependenciesByBuildSystem)`.
+    public enum listDependenciesByBuildSystem {
+        public static let id: Swift.String = "listDependenciesByBuildSystem"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/path/project_handle`.
+                public var project_handle: Swift.String
+                /// Native build system. Use once for Struo.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/path/build_system`.
+                public var build_system: Swift.String
+                /// Native build or invocation ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/path/inventory_build_id`.
+                public var inventory_build_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - project_handle:
+                ///   - build_system: Native build system. Use once for Struo.
+                ///   - inventory_build_id: Native build or invocation ID.
+                public init(
+                    account_handle: Swift.String,
+                    project_handle: Swift.String,
+                    build_system: Swift.String,
+                    inventory_build_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.project_handle = project_handle
+                    self.build_system = build_system
+                    self.inventory_build_id = inventory_build_id
+                }
+            }
+            public var path: Operations.listDependenciesByBuildSystem.Input.Path
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/query`.
+            public struct Query: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/query/page`.
+                public var page: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - page:
+                public init(page: Swift.Int? = nil) {
+                    self.page = page
+                }
+            }
+            public var query: Operations.listDependenciesByBuildSystem.Input.Query
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listDependenciesByBuildSystem.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listDependenciesByBuildSystem.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listDependenciesByBuildSystem.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.listDependenciesByBuildSystem.Input.Path,
+                query: Operations.listDependenciesByBuildSystem.Input.Query = .init(),
+                headers: Operations.listDependenciesByBuildSystem.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/build_id`.
+                        public var build_id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/build_system`.
+                        public var build_system: Swift.String
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/dependenciesPayload`.
+                        public struct dependenciesPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/dependenciesPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/dependenciesPayload/namespace`.
+                            public var namespace: Swift.String
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/dependenciesPayload/revision`.
+                            public var revision: Swift.String
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/dependenciesPayload/scope`.
+                            public var scope: Swift.String
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/dependenciesPayload/version`.
+                            public var version: Swift.String
+                            /// Creates a new `dependenciesPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - name:
+                            ///   - namespace:
+                            ///   - revision:
+                            ///   - scope:
+                            ///   - version:
+                            public init(
+                                name: Swift.String,
+                                namespace: Swift.String,
+                                revision: Swift.String,
+                                scope: Swift.String,
+                                version: Swift.String
+                            ) {
+                                self.name = name
+                                self.namespace = namespace
+                                self.revision = revision
+                                self.scope = scope
+                                self.version = version
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case name
+                                case namespace
+                                case revision
+                                case scope
+                                case version
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/dependencies`.
+                        public typealias dependenciesPayload = [Operations.listDependenciesByBuildSystem.Output.Ok.Body.jsonPayload.dependenciesPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/dependencies`.
+                        public var dependencies: Operations.listDependenciesByBuildSystem.Output.Ok.Body.jsonPayload.dependenciesPayload
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/has_more`.
+                        public var has_more: Swift.Bool
+                        /// not_reported, partial or complete
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/json/status`.
+                        public var status: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - build_id:
+                        ///   - build_system:
+                        ///   - dependencies:
+                        ///   - has_more:
+                        ///   - status: not_reported, partial or complete
+                        public init(
+                            build_id: Swift.String,
+                            build_system: Swift.String,
+                            dependencies: Operations.listDependenciesByBuildSystem.Output.Ok.Body.jsonPayload.dependenciesPayload,
+                            has_more: Swift.Bool,
+                            status: Swift.String
+                        ) {
+                            self.build_id = build_id
+                            self.build_system = build_system
+                            self.dependencies = dependencies
+                            self.has_more = has_more
+                            self.status = status
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case build_id
+                            case build_system
+                            case dependencies
+                            case has_more
+                            case status
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/200/content/application\/json`.
+                    case json(Operations.listDependenciesByBuildSystem.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listDependenciesByBuildSystem.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listDependenciesByBuildSystem.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listDependenciesByBuildSystem.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Build dependencies
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/get(listDependenciesByBuildSystem)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listDependenciesByBuildSystem.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listDependenciesByBuildSystem.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listDependenciesByBuildSystem.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listDependenciesByBuildSystem.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/get(listDependenciesByBuildSystem)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listDependenciesByBuildSystem.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listDependenciesByBuildSystem.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listDependenciesByBuildSystem.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listDependenciesByBuildSystem.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Project not found
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/get(listDependenciesByBuildSystem)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listDependenciesByBuildSystem.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listDependenciesByBuildSystem.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Report observed packages for a native build
+    ///
+    /// - Remark: HTTP `PUT /api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/put(createDependencyInventory)`.
+    public enum createDependencyInventory {
+        public static let id: Swift.String = "createDependencyInventory"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/path/project_handle`.
+                public var project_handle: Swift.String
+                /// Native build system. Use once for Struo.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/path/build_system`.
+                public var build_system: Swift.String
+                /// Native build or invocation ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/path/inventory_build_id`.
+                public var inventory_build_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - project_handle:
+                ///   - build_system: Native build system. Use once for Struo.
+                ///   - inventory_build_id: Native build or invocation ID.
+                public init(
+                    account_handle: Swift.String,
+                    project_handle: Swift.String,
+                    build_system: Swift.String,
+                    inventory_build_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.project_handle = project_handle
+                    self.build_system = build_system
+                    self.inventory_build_id = inventory_build_id
+                }
+            }
+            public var path: Operations.createDependencyInventory.Input.Path
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createDependencyInventory.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createDependencyInventory.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createDependencyInventory.Input.Headers
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/dependenciesPayload`.
+                    public struct dependenciesPayloadPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/dependenciesPayload/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/dependenciesPayload/namespace`.
+                        public var namespace: Swift.String
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/dependenciesPayload/revision`.
+                        public var revision: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/dependenciesPayload/version`.
+                        public var version: Swift.String
+                        /// Creates a new `dependenciesPayloadPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - name:
+                        ///   - namespace:
+                        ///   - revision:
+                        ///   - version:
+                        public init(
+                            name: Swift.String,
+                            namespace: Swift.String,
+                            revision: Swift.String? = nil,
+                            version: Swift.String
+                        ) {
+                            self.name = name
+                            self.namespace = namespace
+                            self.revision = revision
+                            self.version = version
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case name
+                            case namespace
+                            case revision
+                            case version
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/dependencies`.
+                    public typealias dependenciesPayload = [Operations.createDependencyInventory.Input.Body.jsonPayload.dependenciesPayloadPayload]
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/dependencies`.
+                    public var dependencies: Operations.createDependencyInventory.Input.Body.jsonPayload.dependenciesPayload
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/scope`.
+                    public var scope: Swift.String
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/json/version`.
+                    public var version: Swift.Int
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - dependencies:
+                    ///   - scope:
+                    ///   - version:
+                    public init(
+                        dependencies: Operations.createDependencyInventory.Input.Body.jsonPayload.dependenciesPayload,
+                        scope: Swift.String,
+                        version: Swift.Int
+                    ) {
+                        self.dependencies = dependencies
+                        self.scope = scope
+                        self.version = version
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case dependencies
+                        case scope
+                        case version
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/requestBody/content/application\/json`.
+                case json(Operations.createDependencyInventory.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createDependencyInventory.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createDependencyInventory.Input.Path,
+                headers: Operations.createDependencyInventory.Input.Headers = .init(),
+                body: Operations.createDependencyInventory.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                public init() {}
+            }
+            /// Recorded
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/put(createDependencyInventory)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.createDependencyInventory.Output.NoContent)
+            /// Recorded
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/put(createDependencyInventory)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            public static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            public var noContent: Operations.createDependencyInventory.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createDependencyInventory.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createDependencyInventory.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid inventory
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/put(createDependencyInventory)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createDependencyInventory.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createDependencyInventory.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createDependencyInventory.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createDependencyInventory.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/put(createDependencyInventory)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createDependencyInventory.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createDependencyInventory.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/PUT/responses/409/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createDependencyInventory.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createDependencyInventory.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// Different inventory already recorded
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}/put(createDependencyInventory)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.createDependencyInventory.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.createDependencyInventory.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
                             response: self
                         )
                     }
@@ -129282,6 +130493,211 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Discover dependency inventory upload support
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies/capabilities`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/capabilities/get(getDependencyCapabilities)`.
+    public enum getDependencyCapabilities {
+        public static let id: Swift.String = "getDependencyCapabilities"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/path/project_handle`.
+                public var project_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - project_handle:
+                public init(
+                    account_handle: Swift.String,
+                    project_handle: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.project_handle = project_handle
+                }
+            }
+            public var path: Operations.getDependencyCapabilities.Input.Path
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getDependencyCapabilities.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getDependencyCapabilities.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getDependencyCapabilities.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getDependencyCapabilities.Input.Path,
+                headers: Operations.getDependencyCapabilities.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/responses/200/content/json/version`.
+                        public var version: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - version:
+                        public init(version: Swift.Int) {
+                            self.version = version
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case version
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/responses/200/content/application\/json`.
+                    case json(Operations.getDependencyCapabilities.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getDependencyCapabilities.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getDependencyCapabilities.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getDependencyCapabilities.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Supported upload version
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/capabilities/get(getDependencyCapabilities)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getDependencyCapabilities.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getDependencyCapabilities.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/capabilities/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getDependencyCapabilities.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getDependencyCapabilities.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/capabilities/get(getDependencyCapabilities)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getDependencyCapabilities.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getDependencyCapabilities.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -199249,6 +200665,1052 @@ public enum Operations {
             }
         }
     }
+    /// Show the Devin integration.
+    ///
+    /// The account's Devin connection, without its token.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/get(showSandboxDevinIntegration)`.
+    public enum showSandboxDevinIntegration {
+        public static let id: Swift.String = "showSandboxDevinIntegration"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.showSandboxDevinIntegration.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.showSandboxDevinIntegration.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.showSandboxDevinIntegration.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.showSandboxDevinIntegration.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.showSandboxDevinIntegration.Input.Path,
+                headers: Operations.showSandboxDevinIntegration.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json/enabled`.
+                        public var enabled: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json/last_error`.
+                        public var last_error: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json/last_polled_at`.
+                        public var last_polled_at: Foundation.Date?
+                        /// The tuist-linux outpost Tuist serves.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json/linux_outpost_id`.
+                        public var linux_outpost_id: Swift.String
+                        /// The tuist-macos outpost Tuist serves.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json/macos_outpost_id`.
+                        public var macos_outpost_id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json/max_sessions`.
+                        public var max_sessions: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/json/xcode_version`.
+                        public var xcode_version: Swift.String?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - enabled:
+                        ///   - id:
+                        ///   - last_error:
+                        ///   - last_polled_at:
+                        ///   - linux_outpost_id: The tuist-linux outpost Tuist serves.
+                        ///   - macos_outpost_id: The tuist-macos outpost Tuist serves.
+                        ///   - max_sessions:
+                        ///   - xcode_version:
+                        public init(
+                            enabled: Swift.Bool,
+                            id: Swift.String,
+                            last_error: Swift.String? = nil,
+                            last_polled_at: Foundation.Date? = nil,
+                            linux_outpost_id: Swift.String,
+                            macos_outpost_id: Swift.String,
+                            max_sessions: Swift.Int,
+                            xcode_version: Swift.String? = nil
+                        ) {
+                            self.enabled = enabled
+                            self.id = id
+                            self.last_error = last_error
+                            self.last_polled_at = last_polled_at
+                            self.linux_outpost_id = linux_outpost_id
+                            self.macos_outpost_id = macos_outpost_id
+                            self.max_sessions = max_sessions
+                            self.xcode_version = xcode_version
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case enabled
+                            case id
+                            case last_error
+                            case last_polled_at
+                            case linux_outpost_id
+                            case macos_outpost_id
+                            case max_sessions
+                            case xcode_version
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/200/content/application\/json`.
+                    case json(Operations.showSandboxDevinIntegration.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.showSandboxDevinIntegration.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.showSandboxDevinIntegration.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.showSandboxDevinIntegration.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Devin integration
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/get(showSandboxDevinIntegration)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.showSandboxDevinIntegration.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.showSandboxDevinIntegration.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.showSandboxDevinIntegration.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.showSandboxDevinIntegration.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/get(showSandboxDevinIntegration)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.showSandboxDevinIntegration.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.showSandboxDevinIntegration.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.showSandboxDevinIntegration.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.showSandboxDevinIntegration.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Devin is not connected
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/get(showSandboxDevinIntegration)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.showSandboxDevinIntegration.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.showSandboxDevinIntegration.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.showSandboxDevinIntegration.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.showSandboxDevinIntegration.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.showSandboxDevinIntegration.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.showSandboxDevinIntegration.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/get(showSandboxDevinIntegration)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.showSandboxDevinIntegration.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.showSandboxDevinIntegration.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Connect Devin.
+    ///
+    /// Checks the Devin service user's token, creates the tuist-linux and tuist-macos outposts in its Devin organization when they are missing, stores the token encrypted, and starts running the outposts' sessions in the account's sandboxes. Connecting again replaces the token.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/put(connectSandboxDevinIntegration)`.
+    public enum connectSandboxDevinIntegration {
+        public static let id: Swift.String = "connectSandboxDevinIntegration"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.connectSandboxDevinIntegration.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.connectSandboxDevinIntegration.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.connectSandboxDevinIntegration.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.connectSandboxDevinIntegration.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// A Devin service user token (cog_...) with Outposts write. Never returned.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/requestBody/json/api_token`.
+                    public var api_token: Swift.String
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/requestBody/json/max_sessions`.
+                    public var max_sessions: Swift.Int?
+                    /// The Xcode Mac sessions get.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/requestBody/json/xcode_version`.
+                    public var xcode_version: Swift.String?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - api_token: A Devin service user token (cog_...) with Outposts write. Never returned.
+                    ///   - max_sessions:
+                    ///   - xcode_version: The Xcode Mac sessions get.
+                    public init(
+                        api_token: Swift.String,
+                        max_sessions: Swift.Int? = nil,
+                        xcode_version: Swift.String? = nil
+                    ) {
+                        self.api_token = api_token
+                        self.max_sessions = max_sessions
+                        self.xcode_version = xcode_version
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case api_token
+                        case max_sessions
+                        case xcode_version
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/requestBody/content/application\/json`.
+                case json(Operations.connectSandboxDevinIntegration.Input.Body.jsonPayload)
+            }
+            public var body: Operations.connectSandboxDevinIntegration.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.connectSandboxDevinIntegration.Input.Path,
+                headers: Operations.connectSandboxDevinIntegration.Input.Headers = .init(),
+                body: Operations.connectSandboxDevinIntegration.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json/enabled`.
+                        public var enabled: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json/last_error`.
+                        public var last_error: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json/last_polled_at`.
+                        public var last_polled_at: Foundation.Date?
+                        /// The tuist-linux outpost Tuist serves.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json/linux_outpost_id`.
+                        public var linux_outpost_id: Swift.String
+                        /// The tuist-macos outpost Tuist serves.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json/macos_outpost_id`.
+                        public var macos_outpost_id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json/max_sessions`.
+                        public var max_sessions: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/json/xcode_version`.
+                        public var xcode_version: Swift.String?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - enabled:
+                        ///   - id:
+                        ///   - last_error:
+                        ///   - last_polled_at:
+                        ///   - linux_outpost_id: The tuist-linux outpost Tuist serves.
+                        ///   - macos_outpost_id: The tuist-macos outpost Tuist serves.
+                        ///   - max_sessions:
+                        ///   - xcode_version:
+                        public init(
+                            enabled: Swift.Bool,
+                            id: Swift.String,
+                            last_error: Swift.String? = nil,
+                            last_polled_at: Foundation.Date? = nil,
+                            linux_outpost_id: Swift.String,
+                            macos_outpost_id: Swift.String,
+                            max_sessions: Swift.Int,
+                            xcode_version: Swift.String? = nil
+                        ) {
+                            self.enabled = enabled
+                            self.id = id
+                            self.last_error = last_error
+                            self.last_polled_at = last_polled_at
+                            self.linux_outpost_id = linux_outpost_id
+                            self.macos_outpost_id = macos_outpost_id
+                            self.max_sessions = max_sessions
+                            self.xcode_version = xcode_version
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case enabled
+                            case id
+                            case last_error
+                            case last_polled_at
+                            case linux_outpost_id
+                            case macos_outpost_id
+                            case max_sessions
+                            case xcode_version
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/200/content/application\/json`.
+                    case json(Operations.connectSandboxDevinIntegration.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.connectSandboxDevinIntegration.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectSandboxDevinIntegration.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.connectSandboxDevinIntegration.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Devin integration
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/put(connectSandboxDevinIntegration)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.connectSandboxDevinIntegration.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.connectSandboxDevinIntegration.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectSandboxDevinIntegration.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.connectSandboxDevinIntegration.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/put(connectSandboxDevinIntegration)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.connectSandboxDevinIntegration.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.connectSandboxDevinIntegration.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectSandboxDevinIntegration.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.connectSandboxDevinIntegration.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/put(connectSandboxDevinIntegration)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.connectSandboxDevinIntegration.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.connectSandboxDevinIntegration.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.connectSandboxDevinIntegration.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectSandboxDevinIntegration.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.connectSandboxDevinIntegration.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.connectSandboxDevinIntegration.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/put(connectSandboxDevinIntegration)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.connectSandboxDevinIntegration.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.connectSandboxDevinIntegration.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Disconnect Devin.
+    ///
+    /// Forgets the token and stops serving the outposts. Running sessions lose their sandboxes, which are deleted.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/devin-integration`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/delete(disconnectSandboxDevinIntegration)`.
+    public enum disconnectSandboxDevinIntegration {
+        public static let id: Swift.String = "disconnectSandboxDevinIntegration"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.disconnectSandboxDevinIntegration.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.disconnectSandboxDevinIntegration.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.disconnectSandboxDevinIntegration.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.disconnectSandboxDevinIntegration.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.disconnectSandboxDevinIntegration.Input.Path,
+                headers: Operations.disconnectSandboxDevinIntegration.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                public init() {}
+            }
+            /// Devin was disconnected
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/delete(disconnectSandboxDevinIntegration)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.disconnectSandboxDevinIntegration.Output.NoContent)
+            /// Devin was disconnected
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/delete(disconnectSandboxDevinIntegration)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            public static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            public var noContent: Operations.disconnectSandboxDevinIntegration.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.disconnectSandboxDevinIntegration.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.disconnectSandboxDevinIntegration.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/delete(disconnectSandboxDevinIntegration)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.disconnectSandboxDevinIntegration.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.disconnectSandboxDevinIntegration.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.disconnectSandboxDevinIntegration.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/devin-integration/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.disconnectSandboxDevinIntegration.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.disconnectSandboxDevinIntegration.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.disconnectSandboxDevinIntegration.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/devin-integration/delete(disconnectSandboxDevinIntegration)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.disconnectSandboxDevinIntegration.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.disconnectSandboxDevinIntegration.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Get a Gradle build by ID.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/gradle/builds/{build_id}`.
@@ -212402,6 +214864,367 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.notFound`.
             /// - SeeAlso: `.notFound`.
             public var notFound: Operations.getBazelCacheEvent.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List observed packages using the project's build system, 50 per page
+    ///
+    /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/get(listDependencies)`.
+    public enum listDependencies {
+        public static let id: Swift.String = "listDependencies"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/path/project_handle`.
+                public var project_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - project_handle:
+                public init(
+                    account_handle: Swift.String,
+                    project_handle: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.project_handle = project_handle
+                }
+            }
+            public var path: Operations.listDependencies.Input.Path
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/query`.
+            public struct Query: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/query/build_id`.
+                public var build_id: Swift.String
+                /// Defaults to the project's build system.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/query/build_system`.
+                public var build_system: Swift.String?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/query/page`.
+                public var page: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - build_id:
+                ///   - build_system: Defaults to the project's build system.
+                ///   - page:
+                public init(
+                    build_id: Swift.String,
+                    build_system: Swift.String? = nil,
+                    page: Swift.Int? = nil
+                ) {
+                    self.build_id = build_id
+                    self.build_system = build_system
+                    self.page = page
+                }
+            }
+            public var query: Operations.listDependencies.Input.Query
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listDependencies.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listDependencies.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listDependencies.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.listDependencies.Input.Path,
+                query: Operations.listDependencies.Input.Query,
+                headers: Operations.listDependencies.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/build_id`.
+                        public var build_id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/build_system`.
+                        public var build_system: Swift.String
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/dependenciesPayload`.
+                        public struct dependenciesPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/dependenciesPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/dependenciesPayload/namespace`.
+                            public var namespace: Swift.String
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/dependenciesPayload/revision`.
+                            public var revision: Swift.String
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/dependenciesPayload/scope`.
+                            public var scope: Swift.String
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/dependenciesPayload/version`.
+                            public var version: Swift.String
+                            /// Creates a new `dependenciesPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - name:
+                            ///   - namespace:
+                            ///   - revision:
+                            ///   - scope:
+                            ///   - version:
+                            public init(
+                                name: Swift.String,
+                                namespace: Swift.String,
+                                revision: Swift.String,
+                                scope: Swift.String,
+                                version: Swift.String
+                            ) {
+                                self.name = name
+                                self.namespace = namespace
+                                self.revision = revision
+                                self.scope = scope
+                                self.version = version
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case name
+                                case namespace
+                                case revision
+                                case scope
+                                case version
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/dependencies`.
+                        public typealias dependenciesPayload = [Operations.listDependencies.Output.Ok.Body.jsonPayload.dependenciesPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/dependencies`.
+                        public var dependencies: Operations.listDependencies.Output.Ok.Body.jsonPayload.dependenciesPayload
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/has_more`.
+                        public var has_more: Swift.Bool
+                        /// not_reported, partial or complete
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/json/status`.
+                        public var status: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - build_id:
+                        ///   - build_system:
+                        ///   - dependencies:
+                        ///   - has_more:
+                        ///   - status: not_reported, partial or complete
+                        public init(
+                            build_id: Swift.String,
+                            build_system: Swift.String,
+                            dependencies: Operations.listDependencies.Output.Ok.Body.jsonPayload.dependenciesPayload,
+                            has_more: Swift.Bool,
+                            status: Swift.String
+                        ) {
+                            self.build_id = build_id
+                            self.build_system = build_system
+                            self.dependencies = dependencies
+                            self.has_more = has_more
+                            self.status = status
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case build_id
+                            case build_system
+                            case dependencies
+                            case has_more
+                            case status
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/200/content/application\/json`.
+                    case json(Operations.listDependencies.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listDependencies.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listDependencies.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listDependencies.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Build dependencies
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/get(listDependencies)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listDependencies.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listDependencies.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listDependencies.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listDependencies.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/get(listDependencies)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listDependencies.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listDependencies.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/dependencies/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listDependencies.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listDependencies.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Project not found
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/get(listDependencies)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listDependencies.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listDependencies.Output.NotFound {
                 get throws {
                     switch self {
                     case let .notFound(response):

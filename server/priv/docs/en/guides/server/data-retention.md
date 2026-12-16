@@ -9,6 +9,8 @@
 
 Tuist applies separate retention policies to uploaded artifact files and the records used for dashboards and insights. Deleting an expired artifact file does not delete its associated insights records.
 
+Dependency snapshots from Xcode, Gradle, Cargo, Mix and Bazel clients have no time-based expiry. Deleting the project removes them.
+
 For artifact files, the hosted Tuist server uses plan-based windows capped at 30 days. Artifact cleanup is disabled by default on self-hosted instances, where operators can opt in and configure a separate window for each supported artifact type.
 
 ## Artifact files {#artifact-files}

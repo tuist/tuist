@@ -86,6 +86,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_mix_build" in tool_names
       assert "list_once_runs" in tool_names
       assert "get_once_run" in tool_names
+      assert "list_dependencies" in tool_names
       assert "list_test_runs" in tool_names
       assert "list_test_module_runs" in tool_names
       assert "list_test_suite_runs" in tool_names
@@ -129,7 +130,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "list_previews" in tool_names
       assert "get_preview" in tool_names
       assert "get_latest_preview" in tool_names
-      assert server.version == "1.117.0"
+      assert server.version == "1.118.0"
 
       assert server.instructions =~
                "This server uses OAuth 2.0 with dynamic client registration; the client completes the standard browser authorization flow."

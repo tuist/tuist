@@ -224,21 +224,123 @@ defmodule Tuist.OnceEvents.DependencyInventory do
     |> page(page)
   end
 
+  def table(%Run{id: run_id}, opts) do
+    query =
+      from d in Dependency,
+        join: s in assoc(d, :scope),
+        left_join: scan in assoc(d, :scan),
+        where: s.once_run_id == ^run_id
+
+    query =
+      case String.trim(opts[:search]) do
+        "" ->
+          query
+
+        term ->
+          pattern = search_pattern(term)
+
+          where(
+            query,
+            [d, s],
+            ilike(d.name, ^pattern) or ilike(d.namespace, ^pattern) or ilike(d.version, ^pattern) or
+              ilike(s.scope_id, ^pattern) or ilike(fragment("?->>'declaration'", d.declared_license), ^pattern)
+          )
+      end
+
+    query = Enum.reduce(opts[:filters], query, &filter_dependencies/2)
+    pages = max(1, ceil(Repo.aggregate(query, :count) / @limit))
+    page = min(opts[:page], pages)
+    direction = if opts[:sort_order] == "desc", do: :desc_nulls_last, else: :asc_nulls_last
+    order = [{direction, column(opts[:sort_by])}]
+
+    rows =
+      query
+      |> order_by(^order)
+      |> order_by([d, s], [d.name, s.scope_id, d.id])
+      |> limit(@limit)
+      |> offset(^((page - 1) * @limit))
+      |> preload([d, s, scan], scope: s, scan: scan)
+      |> Repo.all()
+
+    %{dependencies: rows, page: page, total_pages: pages}
+  end
+
+  defp filter_dependencies(%{field: field, op: op, value: value}, query) do
+    column = column(to_string(field))
+
+    case op do
+      :== -> where(query, ^dynamic(^column == ^value))
+      :!= -> where(query, ^dynamic(^column != ^value))
+      :=~ -> where(query, ^dynamic(ilike(^column, ^search_pattern(value))))
+      :not_ilike -> where(query, ^dynamic(not ilike(^column, ^search_pattern(value))))
+    end
+  end
+
+  defp search_pattern(term), do: "%" <> String.replace(term, ["\\", "%", "_"], &("\\" <> &1)) <> "%"
+
+  defp column("scope"), do: dynamic([_, s], s.scope_id)
+  defp column("namespace"), do: dynamic([d], d.namespace)
+  defp column("version"), do: dynamic([d], d.version)
+  defp column("license"), do: dynamic([d], fragment("?->>'declaration'", d.declared_license))
+  defp column("scanned_at"), do: dynamic([_, _, scan], scan.scanned_at)
+
+  defp column("vulnerabilities") do
+    dynamic(
+      [d, _, scan],
+      fragment(
+        "CASE WHEN cardinality(?) > 0 THEN 'known' WHEN ? IS NULL THEN 'unmapped' ELSE coalesce(?, 'unsupported') END",
+        scan.advisories,
+        d.osv,
+        scan.status
+      )
+    )
+  end
+
+  defp column(_), do: dynamic([d], fragment("lower(?)", d.name))
+
   defp page(query, page) do
     {rows, rest} = query |> limit(^(@limit + 1)) |> offset(^((page - 1) * @limit)) |> Repo.all() |> Enum.split(@limit)
     {rows, rest != []}
   end
 
   def coverage(%Run{id: run_id}, %DependencyScope{id: scope_id, once_run_id: run_id}) do
+    run_id |> coverage_query() |> where([s], s.id == ^scope_id) |> Repo.one!() |> coverage_result()
+  end
+
+  def coverage(%Run{id: run_id}) do
+    scopes = Repo.all(coverage_query(run_id))
+
+    if scopes != [] do
+      results = Enum.map(scopes, &coverage_result/1)
+
+      %{
+        scopes: Enum.sort(Enum.map(scopes, & &1.scope_id)),
+        complete?: Enum.all?(results, & &1.complete?),
+        coverage: results |> Enum.flat_map(& &1.coverage) |> Enum.uniq_by(& &1["resolver_family"]),
+        dependencies: Enum.sum_by(results, & &1.dependencies),
+        unscanned: Enum.sum_by(results, & &1.unscanned)
+      }
+    end
+  end
+
+  def status(%Run{id: run_id}) do
+    case Repo.all(coverage_query(run_id)) do
+      [] -> "not_reported"
+      scopes -> if Enum.all?(scopes, &coverage_result(&1).complete?), do: "complete", else: "partial"
+    end
+  end
+
+  defp coverage_query(run_id) do
     # Evaluate the declaration, chunk set, distinct identity count and loss at one database snapshot.
     from(s in DependencyScope,
       join: r in Run,
       on: r.id == s.once_run_id,
       left_join: e in DependencyReceipt,
       on: e.scope_record_id == s.id,
-      where: s.id == ^scope_id and r.id == ^run_id,
+      where: r.id == ^run_id,
       group_by: [s.id, r.id],
       select: %{
+        scope_id: s.scope_id,
         completion: s.completion,
         usable:
           not s.invalid and not r.dependency_inventory_lost and r.finalization == "finalized" and
@@ -257,8 +359,6 @@ defmodule Tuist.OnceEvents.DependencyInventory do
           )
       }
     )
-    |> Repo.one!()
-    |> coverage_result()
   end
 
   defp coverage_result(result) do

@@ -2,11 +2,53 @@ defmodule Tuist.OnceEvents.ScanDependenciesWorkerTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import Ecto.Query
+
+  alias Tuist.MCP.Events.Subscription
+  alias Tuist.MCP.Events.Workers.FanoutWorker
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.DependencyScan
   alias Tuist.OnceEvents.Workers.ScanDependenciesWorker
   alias Tuist.Repo
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+
+  test "only new project findings enqueue notifications, including across runs" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    project = ProjectsFixtures.project_fixture(account: user.account, build_system: :once)
+    token = AccountsFixtures.account_token_fixture(account: user.account, scopes: ["mcp"])
+
+    Repo.insert!(%Subscription{
+      id: "sub_#{Ecto.UUID.generate()}",
+      account_id: user.account.id,
+      project_id: project.id,
+      user_id: user.id,
+      account_token_id: token.id,
+      event_name: "dependency.vulnerability_reported",
+      callback_url: "https://example.com/events",
+      signing_secret: "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32)),
+      refresh_before: DateTime.add(DateTime.utc_now(:second), 3600)
+    })
+
+    jobs = from job in Oban.Job, where: job.worker == ^inspect(FanoutWorker), select: job.args
+    stub(Req, :post, fn _, opts -> reply(opts, %{"vulns" => [%{"id" => "EXAMPLE-1"}]}) end)
+
+    for _ <- 1..2 do
+      {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: UUIDv7.generate()})
+      scan = pending_scan(run, "widget")
+      assert :ok = ScanDependenciesWorker.perform(%Oban.Job{})
+      assert [%{"event_name" => "dependency.vulnerability_reported", "finding_id" => id}] = Repo.all(jobs)
+      assert {:ok, ^id} = Ecto.UUID.cast(id)
+      make_due(scan)
+      assert :ok = ScanDependenciesWorker.perform(%Oban.Job{})
+      assert [%{"finding_id" => ^id}] = Repo.all(jobs)
+    end
+
+    {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: UUIDv7.generate()})
+    pending_scan(run, "other-widget")
+    assert :ok = ScanDependenciesWorker.perform(%Oban.Job{})
+    assert length(Repo.all(jobs)) == 2
+  end
 
   test "persists partial positives and independent outcomes, then refreshes without rebuilding" do
     project = ProjectsFixtures.project_fixture()

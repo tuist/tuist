@@ -424,13 +424,18 @@
     }
   }
 
-  & [data-part="once-actions-section"] {
+  & [data-part="once-actions-section"],
+  & [data-part="once-dependencies-section"] {
     gap: var(--noora-spacing-8);
 
     & > [data-part="filters"] {
       display: flex;
       flex-wrap: wrap;
       gap: var(--noora-spacing-6);
+
+      & > form {
+        max-width: 100%;
+      }
 
       & .noora-text-input {
         width: 330px;

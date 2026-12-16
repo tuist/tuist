@@ -133,6 +133,13 @@ defmodule TuistWeb.OnceRunLiveTest do
     refute has_element?(view, ~s([id="#{private.id}-expanded"] a))
     assert has_element?(view, ~s(a[href="https://osv.dev/vulnerability/OSV-EXAMPLE-1"]), "View on OSV")
     assert has_element?(view, "#build-dependencies-table", "Fixed versions listed by OSV: 2.0.0")
+    refute has_element?(view, "#build-dependencies-table th", "Scope")
+    render_patch(view, path <> "/dependencies?filter_vulnerabilities_op=%3D%3D&filter_vulnerabilities_val=known")
+    assert has_element?(view, "#build-dependencies-table", "affected-widget")
+    refute has_element?(view, "#build-dependencies-table", "checked-widget")
+    render_patch(view, path <> "/dependencies?filter_license_op=%3D~&filter_license_val=apache")
+    assert has_element?(view, "#build-dependencies-table", "private-widget")
+    refute has_element?(view, "#build-dependencies-table", "affected-widget")
 
     empty_event = %RunEvent{
       seq: 3,
@@ -145,9 +152,58 @@ defmodule TuistWeb.OnceRunLiveTest do
     OnceEvents.observe_acked_seq(run.project_id, run.run_id, 3)
     assert {[_, empty], false} = DependencyInventory.list_scopes(run, 1)
     render_patch(view, path <> "/dependencies?scope=#{empty.id}")
-    assert has_element?(view, "#build-dependency-scopes")
-    assert has_element?(view, "#dependency-inventory", "The covered resolvers selected no dependencies")
+    refute has_element?(view, "#build-dependency-scopes")
+    assert has_element?(view, "[data-part=active-filters]", "empty")
+    assert has_element?(view, "#dependency-inventory", "No dependencies match your search or filters")
     assert has_element?(view, "#dependency-coverage-hint", "Reported resolvers: javascript.v1")
+    refute has_element?(view, "#build-dependencies-table")
+  end
+
+  test "dependency controls search and sort across scopes before paging and retain the tab", %{
+    conn: conn,
+    path: path,
+    run: run
+  } do
+    events =
+      for {scope, seq} <- [{"app", 1}, {"worker", 2}] do
+        packages =
+          for i <- 10..60 do
+            %ResolvedDependency{name: "pkg-#{i}", version: "1.0", namespace: "npm", source_id: <<i::256>>}
+          end
+
+        chunk = %DependencyInventoryChunk{scope_id: scope, dependencies: packages}
+        %RunEvent{seq: seq, payload: {:dependency_inventory_chunk, chunk}}
+      end
+
+    Projector.project_all(events, run.project_id, run.run_id, nil)
+    path = path <> "/dependencies"
+    {:ok, view, _} = live(conn, path)
+    assert has_element?(view, "#build-dependencies-table th", "Scope")
+    assert has_element?(view, "#build-dependencies-table tbody td:nth-child(2)", "app")
+    assert has_element?(view, "#build-dependencies-table tbody td:nth-child(2)", "worker")
+    view |> form("#once-dependencies-search-form", %{search: "PKG"}) |> render_change()
+    render_click(view, "add_filter", %{"value" => "scope"})
+    render_click(view, "update_filter", %{"type" => "change_value", "payload_filter_id" => "scope", "value" => "worker"})
+    view |> element("#build-dependencies-table th a", "Dependency") |> render_click()
+    assert has_element?(view, "#build-dependencies-table tbody tr:first-child", "pkg-60")
+    refute has_element?(view, "#build-dependencies-table tbody td:nth-child(2)", "app")
+
+    link =
+      view
+      |> render()
+      |> Floki.parse_fragment!()
+      |> Floki.find("#dependency-inventory .noora-pagination-group a")
+      |> Floki.attribute("href")
+      |> Enum.find(&String.contains?(&1, "page=2"))
+
+    assert %{"filter_scope_val" => "worker", "search" => "PKG", "sort_order" => "desc"} =
+             URI.decode_query(URI.parse(link).query)
+
+    render_patch(view, path <> link)
+    send(view.pid, :refresh)
+    assert has_element?(view, "#build-dependencies-table tbody tr:first-child", "pkg-10")
+    view |> form("#once-dependencies-search-form", %{search: "%"}) |> render_change()
+    assert has_element?(view, "#once-dependencies-search")
     refute has_element?(view, "#build-dependencies-table")
   end
 

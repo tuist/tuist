@@ -30,6 +30,7 @@ defmodule Tuist.OnceEventsTest do
   alias Tuist.Accounts.Organization
   alias Tuist.Authentication
   alias Tuist.Authorization
+  alias Tuist.Dependencies
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.Analytics
   alias Tuist.OnceEvents.CacheEvent
@@ -910,8 +911,12 @@ defmodule Tuist.OnceEventsTest do
     assert_received {:ack, %BatchAck{acked_seq: 4}}
     assert [app, empty] = inventory_scopes(run)
     refute DependencyInventory.coverage(run, app).complete?
+    assert %{status: "partial"} = Dependencies.list(project.id, "once", run.run_id, 1)
 
     publish_inventory(project, run, [{:run_completed, %RunCompleted{}}], 5)
+    assert %{status: "complete", dependencies: rows} = Dependencies.list(project.id, "once", run.run_id, 1)
+    assert length(rows) == 3
+    assert Enum.all?(rows, &(&1.scope == "opaque;app"))
     assert %{complete?: true, dependencies: 3, unscanned: 3} = DependencyInventory.coverage(run, app)
     assert %{complete?: true, dependencies: 0} = DependencyInventory.coverage(run, empty)
 

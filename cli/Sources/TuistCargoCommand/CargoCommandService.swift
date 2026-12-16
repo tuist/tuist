@@ -469,6 +469,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 started: started,
                 finished: finished,
                 command: invocation.command ?? "",
+                arguments: invocation.arguments,
                 metadata: metadata,
                 failed: executionError != nil,
                 testResult: cargoTests

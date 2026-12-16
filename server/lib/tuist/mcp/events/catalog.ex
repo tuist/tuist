@@ -1,12 +1,13 @@
 defmodule Tuist.MCP.Events.Catalog do
   @moduledoc false
 
-  @project_events ["test_case.marked_flaky", "build.failed", "test_run.failed"]
+  @project_events ["test_case.marked_flaky", "build.failed", "test_run.failed", "dependency.vulnerability_reported"]
   @account_events ["ci_job.failed", "pulse_symptom.opened"]
 
   def supported?(name), do: name in @project_events or name in @account_events
 
   def target("build.failed"), do: {:project, :build}
+  def target("dependency.vulnerability_reported"), do: {:project, :build}
   def target(name) when name in @project_events, do: {:project, :test}
   def target("ci_job.failed"), do: {:account, :runners}
   def target("pulse_symptom.opened"), do: {:account, :pulse}
@@ -29,6 +30,12 @@ defmodule Tuist.MCP.Events.Catalog do
           "is_ci",
           "git_branch"
         ]),
+        descriptor(
+          "dependency.vulnerability_reported",
+          "A Struo run recorded a new dependency advisory in the selected project.",
+          project_schema(),
+          ["build_id", "build_system", "finding_id"]
+        ),
         descriptor(
           "ci_job.failed",
           "A continuous integration runner job in the selected account failed.",

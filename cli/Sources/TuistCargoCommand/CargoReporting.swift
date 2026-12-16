@@ -7,6 +7,7 @@ import Foundation
     import Musl
 #endif
 import Path
+import TOMLDecoder
 import TuistAlert
 import TuistCI
 import TuistEnvironment
@@ -95,6 +96,7 @@ struct CargoReporting {
         started: Date,
         finished: Date,
         command: String,
+        arguments: [String],
         metadata: [String: Any],
         failed: Bool,
         testResult: CargoTestResult? = nil
@@ -161,6 +163,14 @@ struct CargoReporting {
                     ))
                 }
             }
+        }
+        let options = Array(arguments.prefix { $0 != "--" })
+        if CargoUnitCache.value("--lockfile-path", in: options) == nil {
+            let base = URL(fileURLWithPath: directory.pathString, isDirectory: true)
+            let manifest = CargoUnitCache.value("--manifest-path", in: options)
+            payload[Self.pendingDirectoryKey] = manifest.map {
+                URL(fileURLWithPath: $0, relativeTo: base).standardizedFileURL.deletingLastPathComponent().path
+            } ?? directory.pathString
         }
         await submit(payload, kind: "builds")
     }
@@ -438,8 +448,7 @@ struct CargoReporting {
                 // Unless it already warned while it meant to detach.
                 AlertController.current.warning(.alert("Cargo build metadata is invalid and was omitted from the report."))
             }
-            let data = try JSONSerialization.data(withJSONObject: payload)
-            try await CargoReportService().submit(data, fullHandle: handle, serverURL: serverURL, kind: kind)
+            try await Self.publish(payload, handle: handle, serverURL: serverURL, kind: kind)
         } catch {
             if environment["TUIST_DEBUG"] ==
                 "1" { FileHandle.standardError.write(Data("Tuist Cargo reporting: \(error.localizedDescription)\n".utf8)) }
@@ -526,11 +535,59 @@ extension CargoReporting {
         guard arguments.count == 4, let serverURL = URL(string: arguments[2]) else { return }
         let file = URL(fileURLWithPath: arguments[3])
         defer { try? FileManager.default.removeItem(at: file) }
-        guard var data = try? Data(contentsOf: file) else { return }
-        if var payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            await resolveMetadata(&payload) { await BuildMetadata.discoverLimit(serverURL: serverURL) }
-            data = (try? JSONSerialization.data(withJSONObject: payload)) ?? data
+        guard let data = try? Data(contentsOf: file),
+              var payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        await resolveMetadata(&payload) { await BuildMetadata.discoverLimit(serverURL: serverURL) }
+        try? await publish(payload, handle: arguments[1], serverURL: serverURL, kind: arguments[0])
+    }
+
+    /// Local handoff only. Keep lockfile parsing off the foreground command when the sender detaches.
+    private static let pendingDirectoryKey = "tuist_cargo_pending_directory"
+
+    private static func publish(_ payload: [String: Any], handle: String, serverURL: URL, kind: String) async throws {
+        var report = payload
+        let directory = report.removeValue(forKey: pendingDirectoryKey) as? String
+        let data = try JSONSerialization.data(withJSONObject: report)
+        let id = try await CargoReportService().submit(data, fullHandle: handle, serverURL: serverURL, kind: kind)
+        guard let id, let directory else { return }
+        await dependencies(from: URL(fileURLWithPath: directory, isDirectory: true))?.upload(
+            fullHandle: handle, serverURL: serverURL, buildID: id
+        )
+    }
+
+    static func dependencies(from directory: URL) -> BuildDependencyInventory? {
+        struct Lock: Decodable {
+            struct Package: Decodable {
+                let name: String
+                let version: String
+                let source: String?
+            }
+
+            let package: [Package]
         }
-        try? await CargoReportService().submit(data, fullHandle: arguments[1], serverURL: serverURL, kind: arguments[0])
+        var root = directory.standardizedFileURL
+        while root.path != "/" {
+            let lock = root.appendingPathComponent("Cargo.lock")
+            if FileManager.default.fileExists(atPath: lock.path) {
+                guard FileManager.default.fileExists(atPath: root.appendingPathComponent("Cargo.toml").path),
+                      let data = BuildDependencyInventory.readLockfile(lock), let text = String(data: data, encoding: .utf8),
+                      let decoded = try? TOMLDecoder().decode(Lock.self, from: text) else { return nil }
+                var inventory = BuildDependencyInventory(.cargo)
+                for package in decoded.package {
+                    // Source-less entries include the workspace's own packages.
+                    guard let source = package.source else { continue }
+                    var revision: String?
+                    if source.hasPrefix("git+"), let hash = source.lastIndex(of: "#") {
+                        let commit = source[source.index(after: hash)...]
+                        if [40, 64].contains(commit.count), commit.allSatisfy(\.isHexDigit) { revision = String(commit) }
+                    }
+                    inventory.add(name: package.name, version: package.version, revision: revision)
+                }
+                return inventory
+            }
+            if FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) { break }
+            root.deleteLastPathComponent()
+        }
+        return nil
     }
 }

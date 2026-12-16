@@ -8,7 +8,67 @@ defmodule TuistEx.Analytics.HTTPTest do
 
   setup do
     stub(Auth, :reporting_token, fn options -> Auth.token(options) end)
+
+    stub(HTTP, :request, fn method, url, body, headers, _options ->
+      send(self(), {:inventory, method, url, body, headers})
+      {:ok, 404, %{}}
+    end)
+
     :ok
+  end
+
+  test "publishes the active Mix dependencies once under the submitted ID even if PUT fails" do
+    stub(Auth, :token, fn _ -> {:ok, "token"} end)
+    expect(HTTP, :request, fn :post, _, _, _ -> {:ok, 201, %{"id" => "other"}} end)
+
+    stub(HTTP, :request, fn method, url, body, headers, _options ->
+      send(self(), {:inventory, method, url, body, headers})
+      if method == :get, do: {:ok, 200, %{"version" => 1}}, else: raise("offline")
+    end)
+
+    assert :ok = AnalyticsHTTP.submit_mix_build(%{"id" => "build-id"}, mix_options())
+    base = "https://tuist.example/api/projects/acme/widgets/dependencies"
+    headers = [{"authorization", "Bearer token"}]
+    assert_received {:inventory, :get, get, nil, ^headers}
+    assert get == base <> "/capabilities"
+    assert_received {:inventory, :put, put, body, ^headers}
+    assert put == base <> "/mix/build-id"
+    assert %{version: 1, scope: "mix:test:host", dependencies: rows} = body
+    assert Enum.any?(rows, &match?(%{namespace: "hex", name: "mimic"}, &1))
+    refute Enum.any?(rows, &(&1.name == "ex_doc"))
+    refute_received {:inventory, _, _, _, _}
+  end
+
+  test "requires an explicit v1 capability on HTTP 200" do
+    stub(Auth, :token, fn _ -> {:ok, "token"} end)
+    stub(HTTP, :request, fn :post, _, _, _ -> {:ok, 204, %{}} end)
+
+    for result <- [
+          {:ok, 201, %{"version" => 1}},
+          {:ok, 200, %{}},
+          {:ok, 200, %{"version" => 2}},
+          {:error, :timeout}
+        ] do
+      stub(HTTP, :request, fn method, _, _, _, _ ->
+        send(self(), {:attempt, method})
+        result
+      end)
+
+      assert :ok = AnalyticsHTTP.submit_mix_build(%{id: "id"}, mix_options())
+      assert_received {:attempt, :get}
+      refute_received {:attempt, _}
+    end
+  end
+
+  test "unsigned or failed builds never probe inventory" do
+    expect(Auth, :reporting_token, fn _ -> {:ok, nil} end)
+    expect(HTTP, :request, fn :post, _, _, _ -> {:ok, 201, %{}} end)
+    assert :ok = AnalyticsHTTP.submit_mix_build(%{id: "id"}, mix_options())
+
+    stub(Auth, :token, fn _ -> {:ok, "token"} end)
+    expect(HTTP, :request, fn :post, _, _, _ -> {:error, :timeout} end)
+    assert {:error, :timeout} = AnalyticsHTTP.submit_mix_build(%{id: "id"}, mix_options())
+    refute_received {:inventory, _, _, _, _}
   end
 
   test "sends a dispatch grant to shard requests but never reports" do
@@ -215,6 +275,8 @@ defmodule TuistEx.Analytics.HTTPTest do
       end)
 
       assert :ok = AnalyticsHTTP.submit_mix_build(payload, options)
+      assert_received {:inventory, :get, _, nil, _}
+      refute_received {:inventory, _, _, _, _}
     end
   end
 

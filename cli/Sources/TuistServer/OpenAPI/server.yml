@@ -1264,13 +1264,13 @@ components:
           x-struct:
           x-validate:
       required:
-        - page
         - page_size
+        - page
+        - end_at
         - total_count
         - total_pages
-        - has_previous_page
         - has_next_page
-        - end_at
+        - has_previous_page
       title: PulsePagination
       type: object
       x-struct:
@@ -6134,6 +6134,60 @@ components:
       type: string
       x-struct:
       x-validate:
+    DependencyInventoryUpload:
+      properties:
+        dependencies:
+          items:
+            properties:
+              name:
+                maxLength: 512
+                type: string
+                x-struct:
+                x-validate:
+              namespace:
+                maxLength: 512
+                type: string
+                x-struct:
+                x-validate:
+              revision:
+                maxLength: 512
+                type: string
+                x-struct:
+                x-validate:
+              version:
+                maxLength: 512
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - namespace
+              - name
+              - version
+            title: ReportedPackage
+            type: object
+            x-struct:
+            x-validate:
+          maxItems: 5000
+          type: array
+          x-struct:
+          x-validate:
+        scope:
+          maxLength: 512
+          type: string
+          x-struct:
+          x-validate:
+        version:
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - version
+        - scope
+        - dependencies
+      title: DependencyInventoryUpload
+      type: object
+      x-struct:
+      x-validate:
     BuildFileType:
       enum:
         - swift
@@ -6718,6 +6772,32 @@ components:
         - build
         - uploads
       title: CreateSnapshotBuildResponse
+      type: object
+      x-struct:
+      x-validate:
+    ConnectSandboxDevinIntegration:
+      properties:
+        api_token:
+          description: A Devin service user token (cog_...) with Outposts write. Never returned.
+          type: string
+          x-struct:
+          x-validate:
+        max_sessions:
+          default: 10
+          maximum: 100
+          minimum: 1
+          type: integer
+          x-struct:
+          x-validate:
+        xcode_version:
+          description: The Xcode Mac sessions get.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - api_token
+      title: ConnectSandboxDevinIntegration
       type: object
       x-struct:
       x-validate:
@@ -8185,13 +8265,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - page
             - page_size
+            - page
+            - end_at
             - total_count
             - total_pages
-            - has_previous_page
             - has_next_page
-            - end_at
+            - has_previous_page
           title: PulsePagination
           type: object
           x-struct:
@@ -12004,6 +12084,71 @@ components:
       type: object
       x-struct:
       x-validate:
+    DependencyInventory:
+      properties:
+        build_id:
+          type: string
+          x-struct:
+          x-validate:
+        build_system:
+          type: string
+          x-struct:
+          x-validate:
+        dependencies:
+          items:
+            properties:
+              name:
+                type: string
+                x-struct:
+                x-validate:
+              namespace:
+                type: string
+                x-struct:
+                x-validate:
+              revision:
+                type: string
+                x-struct:
+                x-validate:
+              scope:
+                type: string
+                x-struct:
+                x-validate:
+              version:
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - scope
+              - namespace
+              - name
+              - version
+              - revision
+            title: InventoryPackage
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        has_more:
+          type: boolean
+          x-struct:
+          x-validate:
+        status:
+          description: not_reported, partial or complete
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - build_system
+        - build_id
+        - status
+        - has_more
+        - dependencies
+      title: DependencyInventory
+      type: object
+      x-struct:
+      x-validate:
     ArtifactUploadURL:
       description: The URL to upload an artifact.
       properties:
@@ -12598,6 +12743,56 @@ components:
         - scheme
         - job_url
       title: RemoteBuild
+      type: object
+      x-struct:
+      x-validate:
+    SandboxDevinIntegration:
+      properties:
+        enabled:
+          type: boolean
+          x-struct:
+          x-validate:
+        id:
+          type: string
+          x-struct:
+          x-validate:
+        last_error:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        last_polled_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        linux_outpost_id:
+          description: The tuist-linux outpost Tuist serves.
+          type: string
+          x-struct:
+          x-validate:
+        macos_outpost_id:
+          description: The tuist-macos outpost Tuist serves.
+          type: string
+          x-struct:
+          x-validate:
+        max_sessions:
+          type: integer
+          x-struct:
+          x-validate:
+        xcode_version:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - enabled
+        - linux_outpost_id
+        - macos_outpost_id
+        - max_sessions
+      title: SandboxDevinIntegration
       type: object
       x-struct:
       x-validate:
@@ -14908,6 +15103,36 @@ components:
       type: object
       x-struct:
       x-validate:
+    ReportedPackage:
+      properties:
+        name:
+          maxLength: 512
+          type: string
+          x-struct:
+          x-validate:
+        namespace:
+          maxLength: 512
+          type: string
+          x-struct:
+          x-validate:
+        revision:
+          maxLength: 512
+          type: string
+          x-struct:
+          x-validate:
+        version:
+          maxLength: 512
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - namespace
+        - name
+        - version
+      title: ReportedPackage
+      type: object
+      x-struct:
+      x-validate:
     SandboxExposedPorts:
       additionalProperties: false
       properties:
@@ -16603,13 +16828,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - page
             - page_size
+            - page
+            - end_at
             - total_count
             - total_pages
-            - has_previous_page
             - has_next_page
-            - end_at
+            - has_previous_page
           title: PulsePagination
           type: object
           x-struct:
@@ -17269,6 +17494,38 @@ components:
         - total_count
         - total_pages
       title: SandboxPagination
+      type: object
+      x-struct:
+      x-validate:
+    InventoryPackage:
+      properties:
+        name:
+          type: string
+          x-struct:
+          x-validate:
+        namespace:
+          type: string
+          x-struct:
+          x-validate:
+        revision:
+          type: string
+          x-struct:
+          x-validate:
+        scope:
+          type: string
+          x-struct:
+          x-validate:
+        version:
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - scope
+        - namespace
+        - name
+        - version
+        - revision
+      title: InventoryPackage
       type: object
       x-struct:
       x-validate:
@@ -21066,44 +21323,44 @@ components:
           x-validate:
       required:
         - platform
-        - cached_result
-        - stdout_truncated
-        - worker
-        - arguments
-        - environment
-        - status_code
-        - output_paths
-        - target
-        - input_fetch_ms
         - arguments_truncated
-        - stdout_size_bytes
-        - do_not_cache
-        - queue_ms
-        - invocation_id
-        - stderr
-        - mnemonic
-        - tool_version
-        - exit_code
-        - stdout
-        - memory_gb
-        - errors
-        - execution_ms
-        - stderr_size_bytes
-        - id
-        - working_directory
-        - queued_at
-        - sandbox_id
-        - configuration_id
-        - duration_ms
-        - timestamps
-        - status_message
-        - output_upload_ms
+        - status_code
         - timeout_ms
-        - tool_name
-        - stderr_truncated
-        - output_count
+        - stdout_size_bytes
+        - queued_at
+        - memory_gb
         - action_digest
+        - target
+        - worker
+        - timestamps
+        - cached_result
+        - status_message
+        - mnemonic
+        - stdout_truncated
+        - do_not_cache
+        - invocation_id
+        - configuration_id
+        - output_count
+        - working_directory
+        - stderr
+        - stderr_truncated
+        - execution_ms
+        - environment
+        - exit_code
+        - tool_name
+        - stdout
+        - errors
+        - output_upload_ms
+        - output_paths
+        - id
+        - arguments
+        - sandbox_id
+        - tool_version
         - execution_path
+        - duration_ms
+        - input_fetch_ms
+        - stderr_size_bytes
+        - queue_ms
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -26796,6 +27053,18 @@ components:
       title: RunParams
       x-struct:
       x-validate:
+    DependencyCapabilities:
+      properties:
+        version:
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - version
+      title: DependencyCapabilities
+      type: object
+      x-struct:
+      x-validate:
     WebhookDeliveryAttempt:
       properties:
         attempt:
@@ -30407,6 +30676,259 @@ paths:
       summary: Returns a preview with a given id.
       tags:
         - Previews
+  /api/projects/{account_handle}/{project_handle}/dependencies/{build_system}/{inventory_build_id}:
+    get:
+      callbacks: {}
+      deprecated: true
+      operationId: listDependenciesByBuildSystem
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Native build system. Use once for Struo.
+          in: path
+          name: build_system
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Native build or invocation ID.
+          in: path
+          name: inventory_build_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page
+          required: false
+          schema:
+            default: 1
+            maximum: 100000
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  build_id:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  build_system:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  dependencies:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        namespace:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        revision:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        scope:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        version:
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - scope
+                        - namespace
+                        - name
+                        - version
+                        - revision
+                      title: InventoryPackage
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  has_more:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  status:
+                    description: not_reported, partial or complete
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - build_system
+                  - build_id
+                  - status
+                  - has_more
+                  - dependencies
+                title: DependencyInventory
+                type: object
+                x-struct:
+                x-validate:
+          description: Build dependencies
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Project not found
+      summary: List observed packages for an explicitly specified build system
+      tags:
+        - Dependencies
+    put:
+      callbacks: {}
+      operationId: createDependencyInventory
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Native build system. Use once for Struo.
+          in: path
+          name: build_system
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Native build or invocation ID.
+          in: path
+          name: inventory_build_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                dependencies:
+                  items:
+                    properties:
+                      name:
+                        maxLength: 512
+                        type: string
+                        x-struct:
+                        x-validate:
+                      namespace:
+                        maxLength: 512
+                        type: string
+                        x-struct:
+                        x-validate:
+                      revision:
+                        maxLength: 512
+                        type: string
+                        x-struct:
+                        x-validate:
+                      version:
+                        maxLength: 512
+                        type: string
+                        x-struct:
+                        x-validate:
+                    required:
+                      - namespace
+                      - name
+                      - version
+                    title: ReportedPackage
+                    type: object
+                    x-struct:
+                    x-validate:
+                  maxItems: 5000
+                  type: array
+                  x-struct:
+                  x-validate:
+                scope:
+                  maxLength: 512
+                  type: string
+                  x-struct:
+                  x-validate:
+                version:
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - version
+                - scope
+                - dependencies
+              title: DependencyInventoryUpload
+              type: object
+              x-struct:
+              x-validate:
+        description: Observed packages
+        required: true
+      responses:
+        '204':
+          description: Recorded
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Invalid inventory
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Different inventory already recorded
+      summary: Report observed packages for a native build
+      tags:
+        - Dependencies
   /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}:
     get:
       callbacks: {}
@@ -46419,13 +46941,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page
                       - page_size
+                      - page
+                      - end_at
                       - total_count
                       - total_pages
-                      - has_previous_page
                       - has_next_page
-                      - end_at
+                      - has_previous_page
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -49203,44 +49725,44 @@ paths:
                     x-validate:
                 required:
                   - platform
-                  - cached_result
-                  - stdout_truncated
-                  - worker
-                  - arguments
-                  - environment
-                  - status_code
-                  - output_paths
-                  - target
-                  - input_fetch_ms
                   - arguments_truncated
-                  - stdout_size_bytes
-                  - do_not_cache
-                  - queue_ms
-                  - invocation_id
-                  - stderr
-                  - mnemonic
-                  - tool_version
-                  - exit_code
-                  - stdout
-                  - memory_gb
-                  - errors
-                  - execution_ms
-                  - stderr_size_bytes
-                  - id
-                  - working_directory
-                  - queued_at
-                  - sandbox_id
-                  - configuration_id
-                  - duration_ms
-                  - timestamps
-                  - status_message
-                  - output_upload_ms
+                  - status_code
                   - timeout_ms
-                  - tool_name
-                  - stderr_truncated
-                  - output_count
+                  - stdout_size_bytes
+                  - queued_at
+                  - memory_gb
                   - action_digest
+                  - target
+                  - worker
+                  - timestamps
+                  - cached_result
+                  - status_message
+                  - mnemonic
+                  - stdout_truncated
+                  - do_not_cache
+                  - invocation_id
+                  - configuration_id
+                  - output_count
+                  - working_directory
+                  - stderr
+                  - stderr_truncated
+                  - execution_ms
+                  - environment
+                  - exit_code
+                  - tool_name
+                  - stdout
+                  - errors
+                  - output_upload_ms
+                  - output_paths
+                  - id
+                  - arguments
+                  - sandbox_id
+                  - tool_version
                   - execution_path
+                  - duration_ms
+                  - input_fetch_ms
+                  - stderr_size_bytes
+                  - queue_ms
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -54363,6 +54885,53 @@ paths:
       summary: Time-bucketed build duration percentiles for a project.
       tags:
         - Metrics
+  /api/projects/{account_handle}/{project_handle}/dependencies/capabilities:
+    get:
+      callbacks: {}
+      operationId: getDependencyCapabilities
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  version:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - version
+                title: DependencyCapabilities
+                type: object
+                x-struct:
+                x-validate:
+          description: Supported upload version
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+      summary: Discover dependency inventory upload support
+      tags:
+        - Dependencies
   /api/accounts/{account_handle}/runners/remote-builds:
     post:
       callbacks: {}
@@ -57531,13 +58100,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page
                       - page_size
+                      - page
+                      - end_at
                       - total_count
                       - total_pages
-                      - has_previous_page
                       - has_next_page
-                      - end_at
+                      - has_previous_page
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -78374,6 +78943,292 @@ paths:
       summary: List Xcode modules across builds.
       tags:
         - XcodeCachedModule
+  /api/accounts/{account_handle}/sandboxes/devin-integration:
+    delete:
+      callbacks: {}
+      description: Forgets the token and stops serving the outposts. Running sessions lose their sandboxes, which are deleted.
+      operationId: disconnectSandboxDevinIntegration
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '204':
+          description: Devin was disconnected
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Disconnect Devin.
+      tags:
+        - Sandbox Devin integration
+    get:
+      callbacks: {}
+      description: The account's Devin connection, without its token.
+      operationId: showSandboxDevinIntegration
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  enabled:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  id:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  last_error:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  last_polled_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  linux_outpost_id:
+                    description: The tuist-linux outpost Tuist serves.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  macos_outpost_id:
+                    description: The tuist-macos outpost Tuist serves.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  max_sessions:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  xcode_version:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - id
+                  - enabled
+                  - linux_outpost_id
+                  - macos_outpost_id
+                  - max_sessions
+                title: SandboxDevinIntegration
+                type: object
+                x-struct:
+                x-validate:
+          description: Devin integration
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Devin is not connected
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Show the Devin integration.
+      tags:
+        - Sandbox Devin integration
+    put:
+      callbacks: {}
+      description: "Checks the Devin service user's token, creates the tuist-linux and tuist-macos outposts in its Devin organization when they are missing, stores the token encrypted, and starts running the outposts' sessions in the account's sandboxes. Connecting again replaces the token."
+      operationId: connectSandboxDevinIntegration
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                api_token:
+                  description: A Devin service user token (cog_...) with Outposts write. Never returned.
+                  type: string
+                  x-struct:
+                  x-validate:
+                max_sessions:
+                  default: 10
+                  maximum: 100
+                  minimum: 1
+                  type: integer
+                  x-struct:
+                  x-validate:
+                xcode_version:
+                  description: The Xcode Mac sessions get.
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - api_token
+              title: ConnectSandboxDevinIntegration
+              type: object
+              x-struct:
+              x-validate:
+        description: Devin integration params
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  enabled:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  id:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  last_error:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  last_polled_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  linux_outpost_id:
+                    description: The tuist-linux outpost Tuist serves.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  macos_outpost_id:
+                    description: The tuist-macos outpost Tuist serves.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  max_sessions:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  xcode_version:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - id
+                  - enabled
+                  - linux_outpost_id
+                  - macos_outpost_id
+                  - max_sessions
+                title: SandboxDevinIntegration
+                type: object
+                x-struct:
+                x-validate:
+          description: Devin integration
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Connect Devin.
+      tags:
+        - Sandbox Devin integration
   /api/projects/{account_handle}/{project_handle}/gradle/builds/{build_id}:
     get:
       callbacks: {}
@@ -83153,6 +84008,140 @@ paths:
       summary: Get a Bazel remote-cache event by its identifier.
       tags:
         - Bazel
+  /api/projects/{account_handle}/{project_handle}/dependencies:
+    get:
+      callbacks: {}
+      operationId: listDependencies
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: build_id
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: Defaults to the project's build system.
+          in: query
+          name: build_system
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page
+          required: false
+          schema:
+            default: 1
+            maximum: 100000
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  build_id:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  build_system:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  dependencies:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        namespace:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        revision:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        scope:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        version:
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - scope
+                        - namespace
+                        - name
+                        - version
+                        - revision
+                      title: InventoryPackage
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  has_more:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  status:
+                    description: not_reported, partial or complete
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - build_system
+                  - build_id
+                  - status
+                  - has_more
+                  - dependencies
+                title: DependencyInventory
+                type: object
+                x-struct:
+                x-validate:
+          description: Build dependencies
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Project not found
+      summary: List observed packages using the project's build system, 50 per page
+      tags:
+        - Dependencies
   /api/accounts/{account_handle}/runners/secrets/{name}:
     delete:
       callbacks: {}

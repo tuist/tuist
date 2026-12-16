@@ -4,7 +4,7 @@ defmodule Tuist.OnceEvents.Dependency do
 
   @primary_key {:id, Ecto.UUID, autogenerate: false}
   schema "once_dependencies" do
-    field :scope_record_id, UUIDv7
+    belongs_to :scope, Tuist.OnceEvents.DependencyScope, foreign_key: :scope_record_id, type: UUIDv7
     field :namespace, :string
     field :name, :string
     field :version, :string

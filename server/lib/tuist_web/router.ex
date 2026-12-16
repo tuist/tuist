@@ -1239,6 +1239,13 @@ defmodule TuistWeb.Router do
         get "/", ProjectsController, :show
         put "/", ProjectsController, :update
 
+        scope "/dependencies" do
+          get "/", DependenciesController, :index
+          get "/capabilities", DependenciesController, :capabilities
+          put "/:build_system/:inventory_build_id", DependenciesController, :create
+          get "/:build_system/:inventory_build_id", DependenciesController, :show
+        end
+
         scope "/bundles" do
           get "/", BundlesController, :index
           get "/:bundle_id/artifacts", BundleArtifactsController, :show

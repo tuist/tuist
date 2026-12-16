@@ -670,6 +670,43 @@ Set `include_cache_inspection: true` on `get_cargo_build` to retrieve validated 
 
 Cargo build, Mix build, and Struo run IDs are unique within a project. The same reads are available over the HTTP API at `GET /api/projects/{account_handle}/{project_handle}/cargo/builds`, `.../mix/builds`, and `.../once/runs`, each with a detail endpoint for one ID.
 
+#### Dependency snapshots {#build-dependencies}
+
+A dependency snapshot records the packages and versions a build reported. You can look up the snapshot by build ID without checking out the repository.
+
+| Tool | Description | Required parameters |
+|------|-------------|---------------------|
+| `list_dependencies` | List the entries in a build's dependency snapshot. Each entry includes `scope`, `namespace`, `name`, `version`, and `revision`. | `account_handle`, `project_handle`, `build_id` |
+
+The tool uses the project's build system by default. Pass the native build ID, Bazel invocation ID, or Struo run ID unchanged as a string. The tool requires build-read access to the project.
+
+`status` describes the whole snapshot: `complete`, `partial`, or `not_reported`. An empty list with `not_reported` means Tuist received no snapshot. The build may still have dependencies. Each page holds up to 50 entries. The optional `page` starts at 1 and accepts values through 100000. If `has_more` is true, request the next page.
+
+You can read the same snapshot from the CLI or REST API. For example, to look up a Gradle build:
+
+```sh
+tuist dependencies list "$BUILD_ID" --project acme/mobile --json
+
+curl -G -H "Authorization: Bearer $TUIST_TOKEN" \
+  --data-urlencode "build_id=$BUILD_ID" \
+  "https://tuist.dev/api/projects/acme/mobile/dependencies"
+```
+
+The CLI, REST API, and MCP all use the project's configured build system. In a checkout with a configured project handle, you can also omit `--project`.
+
+| Build system | What the snapshot includes |
+| --- | --- |
+| Xcode | SwiftPM pins in `Package.resolved` for the workspace, project, or Tuist dependencies. |
+| Gradle | Maven components observed in configurations Gradle resolved. A cached build that skips resolution may have no snapshot. |
+| Mix | Hex and Git dependencies in the cached dependency graph for the current environment and target. |
+| Cargo | External packages in `Cargo.lock`, including packages the current build may not compile. |
+| Bazel | Bzlmod entries in `MODULE.bazel.lock` after `tuist bazel test` with quarantine and managed, authenticated build event reporting. The invocation must already be visible to Tuist. Plain `bazel` commands do not upload a snapshot. |
+| Struo | Dependency scopes reported by a Struo client that supports dependency snapshots. |
+
+Snapshots from Xcode, Gradle, Mix, Cargo, and Bazel are always `partial`. A lockfile shows what the package manager resolved, not what shipped in the binary. Each of these snapshots holds at most 5,000 entries and 1 MiB of JSON.
+
+These clients submit the build separately. They upload a snapshot only if the authenticated project endpoint `GET /api/projects/{account}/{project}/dependencies/capabilities` advertises version 1. Older servers still receive the build. On an upgraded server, builds from clients without a collector return `not_reported`.
+
 #### Tasks, actions, modules and files
 
 These project-scoped tools inspect persistent build identities across runs. Start with `list_build_entities`, then pass a returned stable `id` with the same `kind` to `get_build_entity` or `list_build_entity_history`, together with `account_handle` and `project_handle`. No build or invocation identifier is required.
@@ -792,9 +829,12 @@ Clients using the stateless `2026-07-28` Model Context Protocol lifecycle can ca
 |-------|-----------------|---------------------|
 | `test_case.marked_flaky` | A test case changes from not flaky to flaky. | `account_handle`, `project_handle` |
 | `build.failed` | A local or continuous integration Xcode, Gradle, or Bazel build finishes with a failure. | `account_handle`, `project_handle` |
+| `dependency.vulnerability_reported` | A Struo run records a new advisory for a dependency. | `account_handle`, `project_handle` |
 | `test_run.failed` | A local or continuous integration test run finishes with a failure, including a merged sharded run or an abandoned run. | `account_handle`, `project_handle` |
 | `ci_job.failed` | A Tuist runner job completes with a failure. | `account_handle` |
 | `pulse_symptom.opened` | Pulse opens or reopens a symptom at board or page tier. Symptoms only logged at audit tier, and later changes to an open symptom, are not sent. | `account_handle` |
+
+Dependency events require build-read access. Each event includes `build_system` (`once`), `build_id`, an opaque `finding_id`, and a link to the Struo run's **Dependencies** tab. Tuist suppresses repeat notifications for the same advisory, ecosystem, package and version in a project for 31 days, even across runs. A different version or advisory has its own identity. Other build systems support dependency snapshots but do not emit this event.
 
 Tuist advertises the [Beta Events extension](https://modelcontextprotocol.io/extensions/events/overview) under `capabilities.extensions["io.modelcontextprotocol/events"]`. Only webhook delivery is supported; polling, push streams, replay cursors and event-catalog change notifications are not available.
 

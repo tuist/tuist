@@ -36,8 +36,12 @@ public struct BazelTestCommandService {
         let directoryPath = try await Environment.current.pathRelativeToWorkingDirectory(directory)
         var muted = Set<BazelTestCaseIdentity>()
         var skipped: [String] = []
+        var reporting: (handle: String, server: URL)?
         if quarantine {
             let policies = try await quarantinePolicies(directory: directoryPath)
+            if Self.usesSignedBES(directory: directoryPath, fullHandle: policies.handle, arguments: arguments) {
+                reporting = (policies.handle, policies.server)
+            }
             muted = policies.muted
             skipped = policies.skipped
             _ = try Self.excluding(skipped, from: arguments)
@@ -51,11 +55,39 @@ public struct BazelTestCommandService {
             }
         }
 
+        let id: String?
         if muted.isEmpty, skipped.isEmpty {
-            try await runBazel(bazel, arguments: arguments, directory: directoryPath)
+            id = reporting == nil ? nil : UUID().uuidString.lowercased()
+            let options = id.map { ["--invocation_id=\($0)"] } ?? []
+            try await runBazel(bazel, arguments: options + arguments, directory: directoryPath)
         } else {
-            try await runWithQuarantine(bazel, arguments: arguments, directory: directoryPath, skipped: skipped, muted: muted)
+            id = try await runWithQuarantine(
+                bazel, arguments: arguments, directory: directoryPath, skipped: skipped, muted: muted, readID: reporting != nil
+            )
         }
+        if let reporting, let id {
+            let lock = URL(fileURLWithPath: directoryPath.pathString).appendingPathComponent("MODULE.bazel.lock")
+            await BuildDependencyInventory.bzlmod(lockfile: lock).upload(
+                fullHandle: reporting.handle, serverURL: reporting.server, buildID: id
+            )
+        }
+    }
+
+    static func usesSignedBES(directory: AbsolutePath, fullHandle: String, arguments: [String]) -> Bool {
+        let root = URL(fileURLWithPath: directory.pathString)
+        let handles = fullHandle.components(separatedBy: "/")
+        guard handles.count == 2, FileManager.default.fileExists(atPath: root.appendingPathComponent("MODULE.bazel").path),
+              !arguments.prefix(while: { $0 != "--" }).contains(where: {
+                  $0.hasPrefix("--invocation_id") || $0.hasPrefix("--bes_") || $0.hasPrefix("--credential_helper")
+              }),
+              let data = BuildDependencyInventory.readLockfile(root.appendingPathComponent(BazelrcFile.name)),
+              let config = String(data: data, encoding: .utf8) else { return false }
+        let lines = config.components(separatedBy: .newlines)
+        return lines.contains(where: { $0.hasPrefix("build --credential_helper=") })
+            && lines.contains(where: { $0.hasPrefix("build --bes_backend=") })
+            && lines.contains("build --bes_header=x-tuist-account-handle=\(handles[0])")
+            && lines.contains("build --bes_header=x-tuist-project-handle=\(handles[1])")
+            && !config.contains("x-tuist-network-trusted-publishing")
     }
 
     private func runWithQuarantine(
@@ -63,14 +95,15 @@ public struct BazelTestCommandService {
         arguments: [String],
         directory: AbsolutePath,
         skipped: [String],
-        muted: Set<BazelTestCaseIdentity>
-    ) async throws {
+        muted: Set<BazelTestCaseIdentity>,
+        readID: Bool
+    ) async throws -> String? {
         let separator = arguments.firstIndex(of: "--") ?? arguments.endIndex
         guard !arguments[..<separator].contains(where: {
             $0 == "--build_event_json_file" || $0.hasPrefix("--build_event_json_file=")
         }) else { throw BazelTestCommandServiceError.buildEventFile }
         let commandRunner = commandRunner
-        try await FileSystem().runInTemporaryDirectory(prefix: "bazel-quarantine") { temporaryDirectory in
+        return try await FileSystem().runInTemporaryDirectory(prefix: "bazel-quarantine") { temporaryDirectory in
             var skipped = skipped
             var retries = 0
             while true {
@@ -117,7 +150,14 @@ public struct BazelTestCommandService {
                     else { throw error }
                     Noora.current.passthrough("Only muted test cases failed. Bazel's test reports retain their failures.")
                 }
-                return
+                guard readID, let file = try? FileHandle(forReadingFrom: eventsURL) else { return nil }
+                defer { try? file.close() }
+                guard let data = try? file.read(upToCount: 1024 * 1024),
+                      let line = data.split(separator: 0x0A, maxSplits: 1).first,
+                      let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                      let started = event["started"] as? [String: Any], let uuid = started["uuid"] as? String,
+                      UUID(uuidString: uuid) != nil else { return nil }
+                return uuid
             }
         }
     }
@@ -127,7 +167,7 @@ public struct BazelTestCommandService {
     }
 
     private func quarantinePolicies(directory: AbsolutePath) async throws
-        -> (skipped: [String], muted: Set<BazelTestCaseIdentity>)
+        -> (skipped: [String], muted: Set<BazelTestCaseIdentity>, handle: String, server: URL)
     {
         let config = try await configLoader.loadConfig(path: directory)
         guard let fullHandle = config.fullHandle else {
@@ -166,7 +206,7 @@ public struct BazelTestCommandService {
             page += 1
         }
 
-        return (targets.sorted(), muted)
+        return (targets.sorted(), muted, fullHandle, serverURL)
     }
 
     static func excluding(_ targets: [String], from arguments: [String]) throws -> [String] {
