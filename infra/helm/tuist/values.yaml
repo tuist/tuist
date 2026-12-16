@@ -4465,6 +4465,10 @@ postgresql:
     # replicas. We run sync replication (1 sync + N-2 async); see the
     # `synchronous` block in templates/postgresql-cnpg.yaml.
     instances: 2
+    # How a CPU or memory change reaches running instances. Empty keeps the
+    # operator's default (`recreate`: roll the pods, ending with a
+    # switchover); `inPlace` resizes them and needs CloudNativePG 1.31+.
+    resourcesUpdateStrategy: ""
     # Owner role created by `bootstrap.initdb` and used by migration jobs.
     # Owns every object created by Ecto migrations.
     owner: tuist_app

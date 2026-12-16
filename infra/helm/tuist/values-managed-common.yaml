@@ -548,6 +548,10 @@ postgresql:
     password: ""
   cnpg:
     enabled: true
+    # The managed clusters' platform chart runs CloudNativePG 1.31, so a
+    # CPU or memory change resizes the running pods: no restart, no
+    # switchover. Unset (the operator's `recreate`) for older operators.
+    resourcesUpdateStrategy: inPlace
     pooler:
       parameters:
         # Production's five consumer pools normally use 50 clients. Leave room for

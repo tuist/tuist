@@ -45,6 +45,11 @@ spec:
   imageName: {{ include "tuist.cnpgImage" . }}
   primaryUpdateStrategy: unsupervised
   primaryUpdateMethod: {{ .Values.postgresql.cnpg.primaryUpdateMethod | default "switchover" }}
+  {{- with .Values.postgresql.cnpg.resourcesUpdateStrategy }}
+  # `inPlace` (CloudNativePG 1.31+) resizes running pods for a CPU or memory
+  # change instead of rolling them with a switchover.
+  resourcesUpdateStrategy: {{ . }}
+  {{- end }}
 
   # Synchronous replication: the primary holds a COMMIT's ack until a
   # standby has the WAL durably (`ANY 1` quorum), so an acknowledged
