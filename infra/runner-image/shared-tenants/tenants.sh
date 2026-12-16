@@ -50,7 +50,10 @@ harden() {
 
   # Default umask for every launchd user domain (applies from the next boot);
   # exec sets it for commands started before then.
-  launchctl config user umask 077 >/dev/null
+  # With SIP on it never returned (escape-test run 49841590464), so it gets
+  # 10 s and a warning; tenants still get 077 from exec.
+  /usr/bin/perl -e 'alarm shift; exec @ARGV' 10 launchctl config user umask 077 >/dev/null 2>&1 ||
+    echo "tenants.sh: launchctl config user umask did not finish; tenants get umask 077 only through exec" >&2
 
   # Only root may use cron and at: both outlive a tenant's session.
   printf 'root\n' > /usr/lib/cron/cron.allow
