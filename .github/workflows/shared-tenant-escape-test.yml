@@ -64,11 +64,15 @@ jobs:
           tart exec "$VM_NAME" /usr/bin/sw_vers
           tart exec "$VM_NAME" /usr/bin/csrutil status
 
+      # The scripts travel as an argument: piped into `tart exec -i`, tar never
+      # saw the end of its input and the step hung for an hour (run 49807763527).
+      # Not as another --dir share either, which the escape test would count.
       - name: Install the shared-tenant prototype
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          tar -C infra/runner-image -cf - shared-tenants |
-            tart exec -i "$VM_NAME" /bin/sh -c 'sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xf - && sudo -n chown -R root:wheel /opt/tuist/shared-tenants'
+          payload="$(tar -C infra/runner-image -czf - shared-tenants | base64 | tr -d '\n')"
+          tart exec "$VM_NAME" /bin/sh -c "echo '${payload}' | /usr/bin/base64 -D > /tmp/shared-tenants.tgz && sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xzf /tmp/shared-tenants.tgz && rm -f /tmp/shared-tenants.tgz && sudo -n chown -R root:wheel /opt/tuist/shared-tenants"
           tart exec "$VM_NAME" /bin/sh -c '
             set -e
             sudo -n /opt/tuist/shared-tenants/tenants.sh harden
@@ -78,6 +82,7 @@ jobs:
             sudo -n pfctl -a tuist-tenants -s rules >/dev/null'
 
       - name: Run the escape test
+        timeout-minutes: 30
         run: |
           set -uo pipefail
           tart exec "$VM_NAME" /bin/sh -c 'sudo -n /opt/tuist/shared-tenants/escape-test.sh --simulators' 2>&1 | tee "$RUNNER_TEMP/escape-test.txt"

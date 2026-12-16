@@ -88,10 +88,10 @@ jobs:
         run: |
           set -euo pipefail
           tart delete "$VM_NAME" 2>/dev/null || true
-          # Stacked, so the VM is an overlay on the release's disk and the push
-          # uploads only what enabling SIP changes. A plain clone pulled and
-          # flattened the whole 150 GB image (run 49796034247).
-          time tart clone --stacked "$SOURCE" "$VM_NAME" || { tart delete "$VM_NAME" 2>/dev/null || true; time tart clone "$SOURCE" "$VM_NAME"; }
+          # A clone of a stacked release keeps its layout (base plus overlay), so
+          # the push uploads only the overlay (14 s in run 49807763527). Tart
+          # refuses --stacked here: the image already has a stacked disk.
+          time tart clone "$SOURCE" "$VM_NAME"
 
       - name: Enable SIP
         working-directory: infra/runner-image
