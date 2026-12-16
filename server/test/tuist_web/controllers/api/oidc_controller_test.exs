@@ -16,6 +16,9 @@ defmodule TuistWeb.API.OIDCControllerTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
+  alias TuistWeb.API.OIDCController
+
+  require Logger
 
   describe "POST /api/auth/oidc/token" do
     test "returns access token with cache write access when OIDC token is valid and project has VCS connection", %{
@@ -655,6 +658,87 @@ defmodule TuistWeb.API.OIDCControllerTest do
       conn = exchange_devin_token(conn, %{"aud" => nil, "token_use" => "general"})
 
       assert json_response(conn, :unauthorized)
+    end
+
+    test "the grant names its integration and stops working once Devin is disconnected", %{
+      conn: conn,
+      integration: integration
+    } do
+      %{"access_token" => token} = conn |> exchange_devin_token() |> json_response(:ok)
+
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(token)
+      assert claims["devin_integration_id"] == integration.id
+      assert {:ok, subject, _claims} = Tuist.Guardian.resource_from_token(token)
+      assert subject.connection == {:devin_integration, integration.id}
+
+      integration |> Ecto.Changeset.change(enabled: false, api_token: nil) |> Tuist.Repo.update!()
+
+      assert {:error, :credentials_revoked} = Tuist.Guardian.resource_from_token(token)
+    end
+
+    test "a grant stays revoked when the account reconnects another Devin organization", %{
+      conn: conn,
+      integration: integration
+    } do
+      %{"access_token" => token} = conn |> exchange_devin_token() |> json_response(:ok)
+
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(token)
+      assert claims["devin_org_id"] == "org-connected"
+
+      integration
+      |> Ecto.Changeset.change(enabled: false, api_token: nil)
+      |> Tuist.Repo.update!()
+      |> Ecto.Changeset.change(enabled: true, api_token: "cog_other", devin_org_id: "org-other")
+      |> Tuist.Repo.update!()
+
+      assert {:error, :credentials_revoked} = Tuist.Guardian.resource_from_token(token)
+    end
+
+    test "logs who signed in and who was refused, without the token", %{
+      conn: conn,
+      account: account,
+      integration: integration
+    } do
+      Logger.put_module_level(OIDCController, :info)
+      on_exit(fn -> Logger.delete_module_level(OIDCController) end)
+
+      log =
+        capture_log([level: :info], fn ->
+          assert conn |> exchange_devin_token() |> json_response(:ok)
+          assert build_conn() |> exchange_devin_token(%{"devin_id" => "devin-elsewhere"}) |> json_response(:forbidden)
+        end)
+
+      assert log =~
+               "Devin OIDC exchange: org_id=org-connected devin_id=devin-running " <>
+                 "integration_id=#{integration.id} account_id=#{account.id} outcome=granted"
+
+      assert log =~ "Devin OIDC exchange: org_id=org-connected devin_id=devin-elsewhere outcome=denied"
+      refute log =~ "eyJ"
+    end
+
+    test "refuses a session whose sandbox Tuist already deleted, as on a reconnected integration", %{
+      conn: conn,
+      account: account,
+      integration: integration
+    } do
+      SandboxesFixtures.sandbox_fixture(
+        account: account,
+        devin_integration_id: integration.id,
+        devin_session_id: "devin-ended",
+        state: :deleted
+      )
+
+      assert conn |> exchange_devin_token(%{"devin_id" => "devin-ended"}) |> json_response(:forbidden)
+    end
+
+    test "grants no more time than the Devin token has left", %{conn: conn} do
+      expires_at = DateTime.to_unix(DateTime.utc_now()) + 60
+
+      response = conn |> exchange_devin_token(%{"exp" => expires_at}) |> json_response(:ok)
+
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
+      assert response["expires_in"] <= 60
+      assert claims["exp"] <= expires_at
     end
   end
 

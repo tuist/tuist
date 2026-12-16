@@ -12,6 +12,7 @@ defmodule Tuist.Guardian do
   alias Tuist.Guardian.SecretFetcher
   alias Tuist.Projects.Project
   alias Tuist.Sandboxes.CommandCredentials
+  alias Tuist.Sandboxes.DevinIntegrations
 
   def subject_for_token(%User{id: id}, _claims) do
     sub = to_string(id)
@@ -88,7 +89,8 @@ defmodule Tuist.Guardian do
 
   defp credentials_revoked?(account, user, claims) do
     Accounts.account_credentials_revoked?(account, claims) or
-      (not is_nil(user) and Accounts.credentials_revoked?(user, claims)) or snapshot_build_ended?(claims)
+      (not is_nil(user) and Accounts.credentials_revoked?(user, claims)) or snapshot_build_ended?(claims) or
+      not connection_stands?(claims, account)
   end
 
   # Saved disks may still hold the session of the build that made them.
@@ -100,7 +102,20 @@ defmodule Tuist.Guardian do
   defp connection(%{"oidc_trust_policy_id" => id}) when is_integer(id), do: {:oidc_trust_policy, id}
   defp connection(%{"agent_registration_id" => id}) when is_binary(id), do: {:agent_registration, id}
   defp connection(%{"simulators_probe" => true}), do: :simulators_probe
+  defp connection(%{"devin_integration_id" => id}) when is_binary(id), do: {:devin_integration, id}
   defp connection(_claims), do: nil
+
+  # A Devin session's grant ends with its integration: disconnecting Devin
+  # revokes the CI tokens its sessions exchanged, not only new exchanges, and
+  # reconnecting another Devin organization (the same row) doesn't revive them.
+  defp connection_stands?(%{"devin_integration_id" => id} = claims, account) when is_binary(id) do
+    case claims["devin_org_id"] do
+      org_id when is_binary(org_id) -> DevinIntegrations.grant_stands?(id, account.id, org_id)
+      _ -> false
+    end
+  end
+
+  defp connection_stands?(_claims, _account), do: true
 
   defp load_user_from_claims(%{"user_id" => user_id}) when not is_nil(user_id) do
     Accounts.get_user_by_id(user_id)

@@ -69,7 +69,10 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
       end
 
       # The user's sign-in may have been revoked during the calls to Devin.
-      with {:error, :credentials_revoked} <- Accounts.issue_account_access(user, save), do: {:error, :forbidden}
+      case Accounts.issue_account_access(user, save) do
+        {:error, :credentials_revoked} -> {:error, :forbidden}
+        result -> log_change(result, "connected", user)
+      end
     end
   end
 
@@ -78,7 +81,9 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
   integration disabled at their next check and delete their sandboxes.
   """
   def disconnect(account_id, user) do
-    mutate(account_id, user, fn account -> revoke(account.id) end)
+    account_id
+    |> mutate(user, fn account -> revoke(account.id) end)
+    |> log_change("disconnected", user)
   end
 
   @doc """
@@ -122,6 +127,31 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
           |> Repo.update()
       end
     end)
+  end
+
+  # The row records no actor, and a connection gives the account's Devin
+  # sessions CI access, so who changed it is logged (never the token).
+  defp log_change({:ok, %DevinIntegration{} = integration} = result, change, user) do
+    Sandboxes.log_account_action(integration.account_id, "Devin integration #{integration.id} #{change}", user)
+    result
+  end
+
+  defp log_change(result, _change, _user), do: result
+
+  @doc """
+  Whether an exchanged Devin grant (`devin_integration_id` and
+  `devin_org_id` in its claims) still stands: its integration is connected
+  to the account, to the Devin organization the grant was issued for.
+  Reconnecting keeps the row, so the organization is what tells another
+  Devin account's connection apart.
+  """
+  def grant_stands?(id, account_id, org_id) do
+    Repo.exists?(
+      from i in DevinIntegration,
+        where:
+          i.id == ^id and i.account_id == ^account_id and i.devin_org_id == ^org_id and i.enabled and
+            not is_nil(i.api_token)
+    )
   end
 
   @doc """
@@ -172,7 +202,7 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
     query =
       from i in DevinIntegration,
         join: s in Sandbox,
-        on: s.devin_integration_id == i.id and s.devin_session_id == ^devin_id,
+        on: s.devin_integration_id == i.id and s.devin_session_id == ^devin_id and s.state != :deleted,
         where: i.devin_org_id == ^org_id and i.enabled and not is_nil(i.api_token),
         limit: 1,
         preload: [:account],

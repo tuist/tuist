@@ -10,6 +10,8 @@ defmodule Tuist.Sandboxes.DevinIntegrationsTest do
   alias Tuist.Sandboxes.Devin.Client
   alias Tuist.Sandboxes.DevinIntegrations
 
+  require Logger
+
   setup do
     user = user_fixture()
     stub(Tuist.FeatureFlags, :devin_integration_enabled?, fn _ -> true end)
@@ -101,6 +103,27 @@ defmodule Tuist.Sandboxes.DevinIntegrationsTest do
 
     assert {:error, {:unserved_xcode_version, "1.0"}} =
              DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a", "xcode_version" => "1.0"})
+  end
+
+  test "connecting and disconnecting log who did it, without the token", %{user: user, account: account} do
+    stub(Client, :outposts, fn _ -> {:ok, [outpost("op_l", "tuist-linux"), outpost("op_m", "tuist-macos")]} end)
+    token = "cog_#{Ecto.UUID.generate()}"
+    Logger.put_module_level(Sandboxes, :info)
+    on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :info], fn ->
+        assert {:ok, _} = DevinIntegrations.connect(account.id, user, %{"api_token" => token})
+        assert {:ok, _} = DevinIntegrations.disconnect(account.id, user)
+      end)
+
+    integration = DevinIntegrations.get(account.id)
+    assert log =~ "sandboxes: Devin integration #{integration.id} connected of account #{account.id} by user #{user.id}"
+
+    assert log =~
+             "sandboxes: Devin integration #{integration.id} disconnected of account #{account.id} by user #{user.id}"
+
+    refute log =~ token
   end
 
   test "disconnecting queues the cleanup of the integration's sandboxes", %{user: user, account: account} do
