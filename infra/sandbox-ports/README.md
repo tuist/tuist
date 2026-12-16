@@ -35,7 +35,14 @@ gateway dies; applications must reconnect. They are not resumable TCP sessions.
 Application Authorization and application cookies pass through. Gateway cookies
 and caller-provided identity/forwarding headers do not. Responses disable caches
 and framing; application CSP is preserved. App Set-Cookie is restricted to the
-exposure hostname. Cross-origin requests and service workers are refused.
+exposure hostname. Cross-origin requests and service workers are refused, with
+one exception: a WebSocket upgrade whose `Origin` is exactly the Tuist app
+(`APP_URL`), carrying a page grant as `tuist_port_grant`
+(`Tuist.Sandboxes.Ports.issue_page_grant/2`). It lets a dashboard page, such
+as a cloud simulator's live view, stream from an exposure it cannot frame.
+The gateway ignores cookies on that path, checks the grant with control like a
+browser grant (on connect and every 30 seconds), and strips it before
+proxying. Other requests from that origin get 403.
 Keep applications' own authentication enabled, especially serve-sim remote
 authentication; never enable its host-shell features solely because the URL is
 authenticated. URL fragments stay in tab-local storage during interactive

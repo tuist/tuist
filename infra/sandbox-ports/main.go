@@ -37,6 +37,11 @@ const accessHeader = "X-Tuist-Port-Token"
 const accessParam = "tuist_port_token"
 const accessCookie = "__Host-tuist-port-access"
 
+// A Tuist dashboard page that shows a simulator's live view opens its
+// WebSocket from the Tuist origin, with a browser grant Phoenix issued for the
+// page's sign-in session in this query parameter (`Ports.issue_page_grant/2`).
+const pageGrantParam = "tuist_port_grant"
+
 var exposureID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type gateway struct {
@@ -172,6 +177,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin := r.Header.Get("Origin")
+	if origin == g.appURL && websocketUpgrade(r) {
+		g.pageWebSocket(w, r, id)
+		return
+	}
 	site := r.Header.Get("Sec-Fetch-Site")
 	if (origin != "" && origin != "https://"+r.Host) || ((site == "cross-site" || site == "same-site") && !navigation(r)) {
 		http.Error(w, "Cross-origin request denied", 403)
@@ -217,6 +226,33 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		setCookie(w, accessCookie, credential["access_token"], 3600)
 	}
 	g.proxy(w, r, id, credential, relay)
+}
+
+// pageWebSocket admits the one cross-origin request the gateway takes: a
+// WebSocket a Tuist page opens with a browser grant in the query. Cookies
+// never count here, and a refusal is a plain 401, never a sign-in redirect.
+// The guest can't tell the difference: the grant is stripped like a token.
+func (g *gateway) pageWebSocket(w http.ResponseWriter, r *http.Request, id string) {
+	grant := r.URL.Query().Get(pageGrantParam)
+	if grant == "" {
+		http.Error(w, "Cross-origin request denied", 403)
+		return
+	}
+	credential := map[string]string{"token": grant}
+	relay, status, err := g.control(r.Context(), id, "connect", copyValues(credential))
+	if err != nil {
+		if status == 401 {
+			http.Error(w, "Invalid or expired grant.", 401)
+		} else {
+			http.Error(w, unavailableMessage(relay), 503)
+		}
+		return
+	}
+	g.proxy(w, r, id, credential, relay)
+}
+
+func websocketUpgrade(r *http.Request) bool {
+	return r.Method == "GET" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 }
 
 // accessCredential reads an access token from the header, the query or the
@@ -393,8 +429,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id string, crede
 			}
 			// The access token never reaches the guest application.
 			p.Out.Header.Del(accessHeader)
-			if query := p.Out.URL.Query(); query.Has(accessParam) {
+			if query := p.Out.URL.Query(); query.Has(accessParam) || query.Has(pageGrantParam) {
 				query.Del(accessParam)
+				query.Del(pageGrantParam)
 				p.Out.URL.RawQuery = query.Encode()
 			}
 			p.Out.Header.Set("X-Forwarded-Proto", "https")

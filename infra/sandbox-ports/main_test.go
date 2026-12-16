@@ -358,3 +358,67 @@ func TestPublicExposuresAdmitAnyone(t *testing.T) {
 		}
 	}
 }
+
+func TestTuistPagesOpenWebSocketsWithAGrantOnly(t *testing.T) {
+	t.Parallel()
+	seen := make(chan string, 4)
+	mux := http.NewServeMux()
+	mux.Handle("/", websocket.Handler(func(ws *websocket.Conn) {
+		seen <- ws.Request().URL.RequestURI()
+		defer ws.Close()
+		_, _ = io.Copy(ws, ws)
+	}))
+	_, server, _ := fixture(t, mux)
+	dial := func(path, origin string, header http.Header) (*websocket.Conn, error) {
+		config, _ := websocket.NewConfig("ws://"+testHost+path, origin)
+		for key, values := range header {
+			config.Header[key] = values
+		}
+		u, _ := url.Parse(server.URL)
+		c, err := net.Dial("tcp", u.Host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, err := websocket.NewClient(config, c)
+		if err != nil {
+			c.Close()
+		}
+		return ws, err
+	}
+	ws, err := dial("/?tuist_port_grant=browser-grant&v=1", "https://tuist.example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	_ = ws.SetDeadline(time.Now().Add(3 * time.Second))
+	if err := websocket.Message.Send(ws, "touch"); err != nil {
+		t.Fatal(err)
+	}
+	var echo string
+	if err := websocket.Message.Receive(ws, &echo); err != nil || echo != "touch" {
+		t.Fatalf("page websocket: %q %v", echo, err)
+	}
+	if got := <-seen; got != "/?v=1" {
+		t.Fatalf("grant reached the guest: %s", got)
+	}
+	// Only a WebSocket from the Tuist origin, with the grant in the query.
+	refused := []struct {
+		path, origin string
+		header       http.Header
+	}{
+		{"/?tuist_port_grant=revoked", "https://tuist.example.com", nil},
+		{"/", "https://tuist.example.com", http.Header{"Cookie": {sessionCookie + "=browser-grant"}}},
+		{"/?tuist_port_grant=browser-grant", "https://other.example.com", nil},
+		{"/?tuist_port_grant=browser-grant", "https://ports.example.net", nil},
+	}
+	for _, c := range refused {
+		if ws, err := dial(c.path, c.origin, c.header); err == nil {
+			ws.Close()
+			t.Fatalf("admitted %s from %s", c.path, c.origin)
+		}
+	}
+	res := request(t, server, "GET", "/?tuist_port_grant=browser-grant", http.Header{"Origin": {"https://tuist.example.com"}})
+	if res.StatusCode != 403 {
+		t.Fatalf("plain request from the Tuist origin: %d", res.StatusCode)
+	}
+}
