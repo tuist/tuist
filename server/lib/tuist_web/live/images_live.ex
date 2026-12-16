@@ -18,8 +18,12 @@ defmodule TuistWeb.ImagesLive do
   def mount(_params, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
     if not enabled?(user, account), do: raise(NotFoundError)
 
+    # The app layout renders no flashes, so one left over from another page,
+    # such as the login's "Welcome back!", would otherwise surface here. This
+    # page only shows the errors its own events raise.
     {:ok,
      socket
+     |> clear_flash()
      |> assign(
        head_title: "#{dgettext("dashboard_account", "Images")} · #{account.name} · Tuist",
        register_modal_id: @register_modal_id,

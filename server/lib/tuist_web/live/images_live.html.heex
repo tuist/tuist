@@ -65,14 +65,22 @@
               name="source"
               type="basic"
               label={dgettext("dashboard_account", "Source")}
-              sublabel={
-                dgettext(
-                  "dashboard_account",
-                  "A public docker.io or ghcr.io image pinned by digest, such as docker.io/library/ubuntu@sha256:…"
-                )
+              hint={
+                if @selected.source_ref,
+                  do:
+                    dgettext(
+                      "dashboard_account",
+                      "A public docker.io or ghcr.io image by tag or digest. Leave it empty to build what %{tag} points to now.",
+                      tag: @selected.source_ref
+                    ),
+                  else:
+                    dgettext(
+                      "dashboard_account",
+                      "A public docker.io or ghcr.io image by tag or digest, such as ubuntu:24.04. A tag is pinned to its current digest."
+                    )
               }
               value={@update_source}
-              placeholder="docker.io/library/ubuntu@sha256:"
+              placeholder={@selected.source_ref || "docker.io/library/ubuntu:24.04"}
               phx-debounce="100"
             />
             <span :if={@update_error} id="image-update-error" data-part="form-error">
@@ -186,6 +194,12 @@
             <div data-part="metadata">
               <div data-part="title">{dgettext("dashboard_account", "Source")}</div>
               <code id="image-source" data-part="label">{@selected.source}</code>
+            </div>
+          </div>
+          <div :if={@selected.source_ref} data-part="metadata-row">
+            <div data-part="metadata">
+              <div data-part="title">{dgettext("dashboard_account", "Tag")}</div>
+              <code id="image-source-ref" data-part="label">{@selected.source_ref}</code>
             </div>
           </div>
           <div data-part="metadata-row">
@@ -411,7 +425,7 @@
                 name="name"
                 type="basic"
                 label={dgettext("dashboard_account", "Name")}
-                sublabel={
+                hint={
                   dgettext(
                     "dashboard_account",
                     "Lowercase letters, digits and single hyphens, starting with a letter."
@@ -426,14 +440,14 @@
                 name="source"
                 type="basic"
                 label={dgettext("dashboard_account", "Source")}
-                sublabel={
+                hint={
                   dgettext(
                     "dashboard_account",
-                    "A public docker.io or ghcr.io image pinned by digest, such as docker.io/library/ubuntu@sha256:…"
+                    "A public docker.io or ghcr.io image by tag or digest, such as ubuntu:24.04. A tag is pinned to its current digest."
                   )
                 }
                 value={@form_source}
-                placeholder="docker.io/library/ubuntu@sha256:"
+                placeholder="docker.io/library/ubuntu:24.04"
                 phx-debounce="100"
               />
               <span :if={@form_error} id="image-form-error" data-part="form-error">

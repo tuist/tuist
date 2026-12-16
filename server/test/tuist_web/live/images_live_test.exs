@@ -42,12 +42,12 @@ defmodule TuistWeb.ImagesLiveTest do
     end
   end
 
-  test "registers an image and shows a validation error for a tag", %{conn: conn, account: account} do
+  test "registers an image and shows a validation error for a malformed source", %{conn: conn, account: account} do
     {:ok, lv, html} = live(conn, ~p"/#{account.name}/images")
     assert html =~ "No images yet"
 
     # The modal renders through a portal, so drive its form with hooks.
-    assert render_hook(lv, "register", %{"name" => "ubuntu", "source" => "ubuntu:latest"}) =~ "image-form-error"
+    assert render_hook(lv, "register", %{"name" => "ubuntu", "source" => "Ubuntu:Latest"}) =~ "image-form-error"
     assert Images.list(account) == []
 
     # A change event alone keeps the values a later submit without fields uses.

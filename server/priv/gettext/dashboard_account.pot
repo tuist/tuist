@@ -102,8 +102,8 @@ msgstr ""
 #: lib/tuist_web/live/cache_live.ex:441
 #: lib/tuist_web/live/create_organization_live.ex:84
 #: lib/tuist_web/live/create_organization_live.ex:90
-#: lib/tuist_web/live/images_live.html.heex:86
-#: lib/tuist_web/live/images_live.html.heex:447
+#: lib/tuist_web/live/images_live.html.heex:94
+#: lib/tuist_web/live/images_live.html.heex:461
 #: lib/tuist_web/live/members_live.ex:200
 #: lib/tuist_web/live/members_live.ex:248
 #: lib/tuist_web/live/members_live.ex:506
@@ -504,9 +504,9 @@ msgstr ""
 #: lib/tuist_web/live/cache_live.ex:354
 #: lib/tuist_web/live/cache_live.ex:395
 #: lib/tuist_web/live/create_organization_live.ex:66
-#: lib/tuist_web/live/images_live.html.heex:346
-#: lib/tuist_web/live/images_live.html.heex:413
-#: lib/tuist_web/live/images_live.html.heex:472
+#: lib/tuist_web/live/images_live.html.heex:360
+#: lib/tuist_web/live/images_live.html.heex:427
+#: lib/tuist_web/live/images_live.html.heex:486
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:72
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:158
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:425
@@ -741,8 +741,8 @@ msgid "Standard support: Via Slack and email"
 msgstr ""
 
 #: lib/tuist_web/live/cache_live.ex:495
-#: lib/tuist_web/live/images_live.html.heex:309
-#: lib/tuist_web/live/images_live.html.heex:475
+#: lib/tuist_web/live/images_live.html.heex:323
+#: lib/tuist_web/live/images_live.html.heex:489
 #: lib/tuist_web/live/members_live.ex:330
 #: lib/tuist_web/live/webhook_event_live.html.heex:28
 #: lib/tuist_web/live/webhook_live.ex:265
@@ -845,7 +845,7 @@ msgstr ""
 
 #: lib/tuist_web/live/billing_live.html.heex:317
 #: lib/tuist_web/live/billing_live.html.heex:327
-#: lib/tuist_web/live/images_live.html.heex:227
+#: lib/tuist_web/live/images_live.html.heex:241
 #, elixir-autogen, elixir-format
 msgid "Usage"
 msgstr ""
@@ -922,7 +922,7 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.ex:110
 #: lib/tuist_web/live/billing_live.ex:20
 #: lib/tuist_web/live/cache_live.ex:19
-#: lib/tuist_web/live/images_live.ex:178
+#: lib/tuist_web/live/images_live.ex:182
 #: lib/tuist_web/live/members_live.ex:19
 #: lib/tuist_web/live/sandbox_settings_live.ex:60
 #: lib/tuist_web/live/webhook_event_live.ex:22
@@ -1420,7 +1420,7 @@ msgstr ""
 msgid "Revoke token"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:234
+#: lib/tuist_web/live/images_live.ex:238
 #: lib/tuist_web/live/webhook_live.ex:233
 #: lib/tuist_web/live/webhook_live.ex:271
 #: lib/tuist_web/live/webhook_live.html.heex:134
@@ -1866,7 +1866,7 @@ msgid "Production mesh"
 msgstr ""
 
 #: lib/tuist_web/live/cache_live.ex:521
-#: lib/tuist_web/live/images_live.ex:233
+#: lib/tuist_web/live/images_live.ex:237
 #, elixir-autogen, elixir-format
 msgid "Ready"
 msgstr ""
@@ -1929,7 +1929,7 @@ msgstr ""
 msgid "We've emailed this invitation to %{email}. You can also share the link directly. It stays in the invitations list."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:235
+#: lib/tuist_web/live/images_live.ex:239
 #: lib/tuist_web/live/members_live.ex:851
 #, elixir-autogen, elixir-format
 msgid "Expired"
@@ -3733,8 +3733,8 @@ msgstr ""
 msgid "Until a sign-in with the key succeeds, Tuist keeps your client secret and uses it if your provider rejects the key. After that sign-in, Tuist deletes the secret."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:237
-#: lib/tuist_web/live/images_live.html.heex:280
+#: lib/tuist_web/live/images_live.html.heex:251
+#: lib/tuist_web/live/images_live.html.heex:294
 #: lib/tuist_web/live/sandbox_settings_live.ex:19
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
@@ -3876,36 +3876,30 @@ msgstr ""
 msgid "Start, follow, and cancel remote builds of the account's projects."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:277
+#: lib/tuist_web/live/images_live.ex:281
 #, elixir-autogen, elixir-format
 msgid "%{count} reference"
 msgid_plural "%{count} references"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/images_live.html.heex:169
+#: lib/tuist_web/live/images_live.html.heex:177
 #, elixir-autogen, elixir-format
 msgid "%{source} did not build. The image still runs its current source."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:69
-#: lib/tuist_web/live/images_live.html.heex:430
-#, elixir-autogen, elixir-format
-msgid "A public docker.io or ghcr.io image pinned by digest, such as docker.io/library/ubuntu@sha256:…"
-msgstr ""
-
-#: lib/tuist_web/live/images_live.ex:273
+#: lib/tuist_web/live/images_live.ex:277
 #, elixir-autogen, elixir-format
 msgid "Agent environment"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:84
-#: lib/tuist_web/live/images_live.ex:135
+#: lib/tuist_web/live/images_live.ex:88
+#: lib/tuist_web/live/images_live.ex:139
 #, elixir-autogen, elixir-format
 msgid "Another image of this account is building."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:202
+#: lib/tuist_web/live/images_live.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "Available once the image is built"
 msgstr ""
@@ -3915,212 +3909,212 @@ msgstr ""
 msgid "Build image"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:94
+#: lib/tuist_web/live/images_live.html.heex:102
 #, elixir-autogen, elixir-format
 msgid "Build update"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:232
+#: lib/tuist_web/live/images_live.ex:236
 #, elixir-autogen, elixir-format
 msgid "Building"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:152
+#: lib/tuist_web/live/images_live.html.heex:160
 #, elixir-autogen, elixir-format
 msgid "Building %{source}. The image keeps running its current source until this build succeeds."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:149
+#: lib/tuist_web/live/images_live.html.heex:157
 #, elixir-autogen, elixir-format
 msgid "Building an update"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:321
+#: lib/tuist_web/live/images_live.html.heex:335
 #, elixir-autogen, elixir-format
 msgid "Converted"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:141
+#: lib/tuist_web/live/images_live.ex:145
 #, elixir-autogen, elixir-format
 msgid "Could not start the build. Please retry."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:312
+#: lib/tuist_web/live/images_live.html.heex:326
 #, elixir-autogen, elixir-format
 msgid "Current"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:106
+#: lib/tuist_web/live/images_live.html.heex:114
 #, elixir-autogen, elixir-format
 msgid "Delete image"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:111
+#: lib/tuist_web/live/images_live.html.heex:119
 #, elixir-autogen, elixir-format
 msgid "Delete this image? Its registration and converted artifact are removed. Profiles and environments must stop using it first."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:181
+#: lib/tuist_web/live/images_live.html.heex:189
 #, elixir-autogen, elixir-format
 msgid "Details"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:328
+#: lib/tuist_web/live/images_live.html.heex:342
 #, elixir-autogen, elixir-format
 msgid "Each successful build adds a version. Updating the source adds another and keeps the earlier ones here."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:87
-#: lib/tuist_web/live/images_live.ex:138
+#: lib/tuist_web/live/images_live.ex:91
+#: lib/tuist_web/live/images_live.ex:142
 #, elixir-autogen, elixir-format
 msgid "Image builds are not enabled."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:24
-#: lib/tuist_web/live/images_live.ex:222
-#: lib/tuist_web/live/images_live.ex:225
+#: lib/tuist_web/live/images_live.ex:28
+#: lib/tuist_web/live/images_live.ex:226
+#: lib/tuist_web/live/images_live.ex:229
 #: lib/tuist_web/live/images_live.html.heex:15
-#: lib/tuist_web/live/images_live.html.heex:368
+#: lib/tuist_web/live/images_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Images"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:349
+#: lib/tuist_web/live/images_live.html.heex:363
 #, elixir-autogen, elixir-format
 msgid "Kind"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:212
+#: lib/tuist_web/live/images_live.html.heex:226
 #, elixir-autogen, elixir-format
 msgid "Last build requested"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:370
+#: lib/tuist_web/live/images_live.html.heex:384
 #, elixir-autogen, elixir-format
 msgid "Linux images built from public OCI sources. A built image runs in Linux sandboxes, agent environments and runner profiles."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:415
+#: lib/tuist_web/live/images_live.html.heex:429
 #, elixir-autogen, elixir-format
 msgid "Lowercase letters, digits and single hyphens, starting with a letter."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:486
+#: lib/tuist_web/live/images_live.html.heex:500
 #, elixir-autogen, elixir-format
 msgid "No images yet"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:326
+#: lib/tuist_web/live/images_live.html.heex:340
 #, elixir-autogen, elixir-format
 msgid "No versions yet"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:230
+#: lib/tuist_web/live/images_live.ex:234
 #, elixir-autogen, elixir-format
 msgid "Not built"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:354
+#: lib/tuist_web/live/images_live.html.heex:368
 #, elixir-autogen, elixir-format
 msgid "Not used yet"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:208
+#: lib/tuist_web/live/images_live.html.heex:222
 #, elixir-autogen, elixir-format
 msgid "Platform"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:231
+#: lib/tuist_web/live/images_live.ex:235
 #, elixir-autogen, elixir-format
 msgid "Queued"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:455
+#: lib/tuist_web/live/images_live.html.heex:469
 #, elixir-autogen, elixir-format
 msgid "Register"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:488
+#: lib/tuist_web/live/images_live.html.heex:502
 #, elixir-autogen, elixir-format
 msgid "Register a public image to build it for sandboxes and runners."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:390
-#: lib/tuist_web/live/images_live.html.heex:397
+#: lib/tuist_web/live/images_live.html.heex:404
+#: lib/tuist_web/live/images_live.html.heex:411
 #, elixir-autogen, elixir-format
 msgid "Register image"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:216
+#: lib/tuist_web/live/images_live.html.heex:230
 #, elixir-autogen, elixir-format
 msgid "Registered"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:380
+#: lib/tuist_web/live/images_live.html.heex:394
 #, elixir-autogen, elixir-format
 msgid "Registered images"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:159
+#: lib/tuist_web/live/images_live.ex:163
 #, elixir-autogen, elixir-format
 msgid "Remove the image from the profiles and environments that use it first."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:318
+#: lib/tuist_web/live/images_live.html.heex:332
 #, elixir-autogen, elixir-format
 msgid "Replaced"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:232
-#: lib/tuist_web/live/images_live.html.heex:272
+#: lib/tuist_web/live/images_live.html.heex:246
+#: lib/tuist_web/live/images_live.html.heex:286
 #, elixir-autogen, elixir-format
 msgid "Runner jobs"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:291
+#: lib/tuist_web/live/images_live.html.heex:305
 #, elixir-autogen, elixir-format
 msgid "Runner jobs and sandboxes started from this image or its earlier sources over the last 14 days, in UTC."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:272
+#: lib/tuist_web/live/images_live.ex:276
 #, elixir-autogen, elixir-format
 msgid "Runner profile"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:193
+#: lib/tuist_web/live/images_live.html.heex:207
 #, elixir-autogen, elixir-format
 msgid "Sandbox template"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:356
+#: lib/tuist_web/live/images_live.html.heex:370
 #, elixir-autogen, elixir-format
 msgid "Select a built image in a runner profile or an agent environment. An image in use cannot be deleted."
 msgstr ""
 
 #: lib/tuist_web/live/images_live.html.heex:67
-#: lib/tuist_web/live/images_live.html.heex:187
-#: lib/tuist_web/live/images_live.html.heex:306
-#: lib/tuist_web/live/images_live.html.heex:428
+#: lib/tuist_web/live/images_live.html.heex:195
+#: lib/tuist_web/live/images_live.html.heex:320
+#: lib/tuist_web/live/images_live.html.heex:442
 #, elixir-autogen, elixir-format
 msgid "Source"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:258
+#: lib/tuist_web/live/images_live.ex:262
 #, elixir-autogen, elixir-format
 msgid "The build did not finish before its deadline."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:137
+#: lib/tuist_web/live/images_live.html.heex:145
 #, elixir-autogen, elixir-format
 msgid "The build failed"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:261
+#: lib/tuist_web/live/images_live.ex:265
 #, elixir-autogen, elixir-format
 msgid "The build stopped unexpectedly before reporting a result."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:263
+#: lib/tuist_web/live/images_live.ex:267
 #, elixir-autogen, elixir-format
 msgid "The image could not be converted."
 msgstr ""
@@ -4130,17 +4124,17 @@ msgstr ""
 msgid "The new source builds beside the current one, which keeps running until the build succeeds. Then profiles run it on their next job and environments boot it on their next session."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:166
+#: lib/tuist_web/live/images_live.html.heex:174
 #, elixir-autogen, elixir-format
 msgid "The update failed"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:275
+#: lib/tuist_web/live/images_live.ex:279
 #, elixir-autogen, elixir-format
 msgid "Unused"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:382
+#: lib/tuist_web/live/images_live.html.heex:396
 #, elixir-autogen, elixir-format
 msgid "Up to %{count} images per account."
 msgstr ""
@@ -4151,28 +4145,28 @@ msgstr ""
 msgid "Update source"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:267
+#: lib/tuist_web/live/images_live.ex:271
 #, elixir-autogen, elixir-format
 msgid "Update the image to a corrected source to try again. The image keeps its name, so profiles and environments that use it don't change."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:481
+#: lib/tuist_web/live/images_live.html.heex:495
 #, elixir-autogen, elixir-format
 msgid "Updated"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:342
-#: lib/tuist_web/live/images_live.html.heex:478
+#: lib/tuist_web/live/images_live.html.heex:356
+#: lib/tuist_web/live/images_live.html.heex:492
 #, elixir-autogen, elixir-format
 msgid "Used by"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:302
+#: lib/tuist_web/live/images_live.html.heex:316
 #, elixir-autogen, elixir-format
 msgid "Versions"
 msgstr ""
 
-#: lib/tuist_web/live/images_live.ex:166
+#: lib/tuist_web/live/images_live.ex:170
 #, elixir-autogen, elixir-format
 msgid "Wait for the build to finish before deleting it."
 msgstr ""
@@ -4180,4 +4174,20 @@ msgstr ""
 #: lib/tuist_web/live/members_live.ex:788
 #, elixir-autogen, elixir-format
 msgid "The organization needs at least one admin. Make another member an admin first."
+msgstr ""
+
+#: lib/tuist_web/live/images_live.html.heex:77
+#: lib/tuist_web/live/images_live.html.heex:444
+#, elixir-autogen, elixir-format
+msgid "A public docker.io or ghcr.io image by tag or digest, such as ubuntu:24.04. A tag is pinned to its current digest."
+msgstr ""
+
+#: lib/tuist_web/live/images_live.html.heex:71
+#, elixir-autogen, elixir-format
+msgid "A public docker.io or ghcr.io image by tag or digest. Leave it empty to build what %{tag} points to now."
+msgstr ""
+
+#: lib/tuist_web/live/images_live.html.heex:201
+#, elixir-autogen, elixir-format
+msgid "Tag"
 msgstr ""

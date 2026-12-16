@@ -2,8 +2,10 @@ defmodule Tuist.Images do
   @moduledoc """
   Account image source registrations shared by runners and sandboxes.
 
-  Sources are immutable and digest-pinned. Registration validates the reference,
-  not its availability, anonymous pull access, architecture or guest contract.
+  Sources are immutable and digest-pinned. A tag is resolved to the digest its
+  registry serves when the image is registered or updated (`Reference.pin/1`)
+  and kept as `source_ref`, so an update without a source resolves it again.
+  Registration does not check architecture or the guest contract.
   Nothing fetches or executes an image here. A converted image can be selected
   as a Linux sandbox's template (`sandbox_template/1`), and a Linux runner
   profile can run one that converted (`runner_image/2`).
@@ -16,6 +18,7 @@ defmodule Tuist.Images do
   alias Tuist.Accounts.Account
   alias Tuist.Images.Builds
   alias Tuist.Images.Image
+  alias Tuist.Images.Reference
   alias Tuist.Images.Version
   alias Tuist.Repo
   alias Tuist.Runners.Profile
@@ -68,10 +71,11 @@ defmodule Tuist.Images do
     pending = if pending == :fetch, do: pending_update(image), else: pending
 
     image
-    |> Map.take([:id, :name, :source, :target_platform, :state, :build_id, :build_error, :build_message])
+    |> Map.take([:id, :name, :source, :source_ref, :target_platform, :state, :build_id, :build_error, :build_message])
     |> Map.merge(%{
       sandbox_template: sandbox_template(image),
-      pending_update: pending && Map.take(pending, [:source, :state, :build_id, :build_error, :build_message]),
+      pending_update:
+        pending && Map.take(pending, [:source, :source_ref, :state, :build_id, :build_error, :build_message]),
       inserted_at: DateTime.to_iso8601(image.inserted_at),
       updated_at: DateTime.to_iso8601(image.updated_at)
     })
@@ -262,16 +266,39 @@ defmodule Tuist.Images do
   end
 
   defp candidate_changeset(image, account_id, attrs) do
+    # Without a source, an image registered by tag resolves its tag again.
+    source =
+      case attrs["source"] || attrs[:source] do
+        blank when blank in [nil, ""] -> image.source_ref
+        source -> source
+      end
+
     changeset =
-      Image.changeset(%Image{account_id: account_id, replaces_id: image.id}, %{
+      pinned_changeset(%Image{account_id: account_id, replaces_id: image.id}, %{
         name: image.name,
-        source: attrs["source"] || attrs[:source],
+        source: source,
         target_platform: image.target_platform
       })
 
     if Changeset.get_field(changeset, :source) == image.source,
       do: Changeset.add_error(changeset, :source, "is already this image's source"),
       else: changeset
+  end
+
+  # Resolves a tag source to its digest before the changeset validates it, so
+  # no registry request runs inside the transactions that lock the account.
+  # A tag that does not resolve is the source's only error.
+  defp pinned_changeset(image, attrs) do
+    attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
+
+    case Reference.pin(attrs["source"]) do
+      {:ok, %{source: source, source_ref: ref}} ->
+        Image.changeset(image, Map.merge(attrs, %{"source" => source, "source_ref" => ref}))
+
+      {:error, message} ->
+        changeset = Image.changeset(image, attrs)
+        %{changeset | valid?: false, errors: [{:source, {message, []}} | Keyword.delete(changeset.errors, :source)]}
+    end
   end
 
   defp building?(%Image{state: state}), do: state in ["queued", "building"]
@@ -319,6 +346,7 @@ defmodule Tuist.Images do
           image
           |> Changeset.change(
             source: candidate.source,
+            source_ref: candidate.source_ref,
             artifact: candidate.artifact,
             build_id: candidate.build_id,
             build_requested_at: candidate.build_requested_at,
@@ -354,7 +382,7 @@ defmodule Tuist.Images do
 
   @doc "The sources the image ran, newest first."
   def versions(%Image{id: id}) do
-    Repo.all(from v in Version, where: v.image_id == ^id, order_by: [desc: v.inserted_at])
+    Repo.all(from v in Version, where: v.image_id == ^id, order_by: [desc: v.inserted_at, desc: v.id])
   end
 
   @doc """
@@ -480,7 +508,7 @@ defmodule Tuist.Images do
   end
 
   def register(%Account{id: account_id}, attrs) do
-    changeset = Image.changeset(%Image{account_id: account_id}, attrs)
+    changeset = pinned_changeset(%Image{account_id: account_id}, attrs)
 
     if changeset.valid? do
       Repo.transaction(fn ->

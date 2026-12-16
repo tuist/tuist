@@ -37,7 +37,7 @@ defmodule Tuist.ImagesTest do
     assert Images.list(other) == [other_image]
   end
 
-  test "requires explicit registries, namespaces and SHA-256 digests", %{account: account} do
+  test "accepts docker.io and ghcr.io digests and refuses malformed references", %{account: account} do
     for source <- [
           "ghcr.io/example/guest@sha256:#{@digest}",
           "ghcr.io/example/nested/build__tools-v2.0@sha256:#{@digest}",
@@ -49,9 +49,6 @@ defmodule Tuist.ImagesTest do
     end
 
     for source <- [
-          "ubuntu",
-          "ubuntu:24.04",
-          "docker.io/library/ubuntu:latest",
           "docker.io/library/ubuntu:24.04@sha256:#{@digest}",
           "docker.io/ubuntu@sha256:#{@digest}",
           "ghcr.io/../ubuntu@sha256:#{@digest}",

@@ -24,6 +24,8 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         "id" => %{"type" => "string"},
         "name" => %{"type" => "string"},
         "source" => %{"type" => "string", "description" => "The digest-pinned OCI image reference."},
+        "source_ref" =>
+          Map.put(nullable_string, "description", "The tag source was resolved from; null when registered by digest."),
         "target_platform" => %{"type" => "string"},
         "state" => %{
           "type" => "string",
@@ -41,12 +43,13 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
             "A new source being built for the image (update_account_image). The image keeps running source until the update converts, then takes it over; a failed update stays here until the next one.",
           "properties" => %{
             "source" => %{"type" => "string"},
+            "source_ref" => nullable_string,
             "state" => %{"type" => "string"},
             "build_id" => nullable_string,
             "build_error" => nullable_string,
             "build_message" => nullable_string
           },
-          "required" => ["source", "state", "build_id", "build_error", "build_message"],
+          "required" => ["source", "source_ref", "state", "build_id", "build_error", "build_message"],
           "additionalProperties" => false
         },
         "inserted_at" => %{"type" => "string"},
@@ -56,6 +59,7 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         "id",
         "name",
         "source",
+        "source_ref",
         "target_platform",
         "state",
         "sandbox_template",
@@ -187,7 +191,7 @@ defmodule Tuist.MCP.Components.Tools.RegisterAccountImage do
         "source" => %{
           "type" => "string",
           "description" =>
-            "A fully qualified docker.io or ghcr.io reference with a lowercase SHA-256 digest, for example docker.io/library/ubuntu@sha256:…. It must be anonymously pullable and linux/amd64."
+            "A docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04) or pinned by SHA-256 digest. A tag is resolved to its current digest at registration. It must be anonymously pullable and linux/amd64."
         }
       },
       "required" => ["account_handle", "name", "source"],
@@ -202,7 +206,7 @@ defmodule Tuist.MCP.Components.Tools.RegisterAccountImage do
   @impl EMCP.Tool
   def description,
     do:
-      "Register a digest-pinned OCI image on an account. Registration doesn't pull or check it; call build_account_image next. Repeating the same name and source returns the same image, and a name can't point to another source. At most 20 images per account. Requires account administrator permission; early access."
+      "Register an OCI image on an account, by tag or digest; a tag is pinned to its current digest. Registration doesn't pull or check it; call build_account_image next. Repeating the same name and source returns the same image, and a name can't point to another source. At most 20 images per account. Requires account administrator permission; early access."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -344,10 +348,10 @@ defmodule Tuist.MCP.Components.Tools.UpdateAccountImage do
         "source" => %{
           "type" => "string",
           "description" =>
-            "The new fully qualified docker.io or ghcr.io reference with a lowercase SHA-256 digest. It must be anonymously pullable and linux/amd64."
+            "The new docker.io or ghcr.io reference, by tag or digest. Omit it to resolve the image's source_ref tag again. It must be anonymously pullable and linux/amd64."
         }
       },
-      "required" => ["account_handle", "image_id", "source"],
+      "required" => ["account_handle", "image_id"],
       "additionalProperties" => false
     },
     output_schema: Tuist.MCP.Components.Tools.ImageTools.image_schema()
@@ -359,7 +363,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateAccountImage do
   @impl EMCP.Tool
   def description,
     do:
-      "Build a new digest-pinned source for an account image, keeping its name and ID. The image keeps running its current source until the new one converts; then runner profiles run it on their next job and agent environments boot it on their next session. Poll get_account_image until pending_update is gone or failed. Confirm with the user first, since it changes what their jobs and sessions run. Requires account administrator permission; early access."
+      "Build a new source for an account image, keeping its name and ID; without a source, its tag (source_ref) is resolved again. The image keeps running its current source until the new one converts; then runner profiles run it on their next job and agent environments boot it on their next session. Poll get_account_image until pending_update is gone or failed. Confirm with the user first, since it changes what their jobs and sessions run. Requires account administrator permission; early access."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -372,8 +376,8 @@ defmodule Tuist.MCP.Components.Tools.UpdateAccountImage do
     end
   end
 
-  defp update(account, %{"image_id" => id, "source" => source}) do
-    case Images.update_source(account, id, %{source: source}) do
+  defp update(account, %{"image_id" => id} = arguments) do
+    case Images.update_source(account, id, %{source: arguments["source"]}) do
       {:ok, image} -> {:ok, image}
       {:error, %Ecto.Changeset{} = changeset} -> {:error, Images.registration_error_message(changeset)}
       {:error, :not_found} -> {:error, "Image not found."}

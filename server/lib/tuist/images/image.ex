@@ -13,6 +13,9 @@ defmodule Tuist.Images.Image do
   schema "account_images" do
     field :name, :string
     field :source, :string
+    # The tag `source` was resolved from (`Tuist.Images.Reference`), or nil
+    # when it was registered by digest.
+    field :source_ref, :string
     field :target_platform, :string, default: "linux/amd64"
     field :state, :string, default: "registered"
     field :build_id, Ecto.UUID
@@ -31,16 +34,17 @@ defmodule Tuist.Images.Image do
 
   def changeset(image, attrs) do
     image
-    |> cast(attrs, [:name, :source, :target_platform])
+    |> cast(attrs, [:name, :source, :source_ref, :target_platform])
     |> validate_required([:name, :source, :target_platform])
     |> validate_length(:name, max: 32)
     |> validate_format(:name, ~r/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/,
       message: "must start with a letter and contain lowercase letters, digits, and single separating hyphens"
     )
     |> validate_length(:source, max: 512)
+    |> validate_length(:source_ref, max: 512)
     |> validate_format(:source, @source_format,
       message:
-        "must be a fully qualified docker.io or ghcr.io repository pinned with @sha256 and 64 lowercase hex digits; tags, URLs, and credentials are not accepted"
+        "must be a docker.io or ghcr.io image by tag, such as docker.io/library/ubuntu:24.04, or pinned with @sha256 and 64 lowercase hex digits; URLs and credentials are not accepted"
     )
     |> validate_inclusion(:target_platform, ["linux/amd64"])
     |> unique_constraint(:name, name: :account_images_account_id_name_current_index)

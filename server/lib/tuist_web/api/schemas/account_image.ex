@@ -13,7 +13,13 @@ defmodule TuistWeb.API.Schemas.AccountImage do
     properties: %{
       id: %Schema{type: :string, format: :uuid},
       name: %Schema{type: :string},
-      source: %Schema{type: :string},
+      source: %Schema{type: :string, description: "The digest-pinned OCI image the image runs."},
+      source_ref: %Schema{
+        type: :string,
+        nullable: true,
+        description:
+          "The tag `source` was resolved from, such as docker.io/library/ubuntu:24.04; null when the image was registered by digest. An update without a source resolves it again."
+      },
       target_platform: %Schema{type: :string, description: "Requested build platform, currently linux/amd64."},
       state: %Schema{
         type: :string,
@@ -44,6 +50,7 @@ defmodule TuistWeb.API.Schemas.AccountImage do
           "A new source being built for this image (`PATCH` the image). The image keeps running `source` until the update's state is converted, when the update replaces `source` and `sandbox_template` and disappears; a failed update stays here, with its error, until the next update.",
         properties: %{
           source: %Schema{type: :string},
+          source_ref: %Schema{type: :string, nullable: true},
           state: %Schema{type: :string, description: "registered, queued, building or failed."},
           build_id: %Schema{type: :string, format: :uuid, nullable: true},
           build_error: %Schema{type: :string, nullable: true},

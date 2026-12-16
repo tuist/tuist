@@ -124,7 +124,7 @@ msgid "Error"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:726
-#: lib/tuist_web/components/dashboard_navigation.ex:67
+#: lib/tuist_web/components/dashboard_navigation.ex:73
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr ""
@@ -189,7 +189,7 @@ msgstr ""
 msgid "Log out"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:58
+#: lib/tuist_web/components/dashboard_navigation.ex:64
 #, elixir-autogen, elixir-format
 msgid "Members"
 msgstr ""
@@ -555,7 +555,7 @@ msgstr ""
 msgid "The preview APK doesn't exist or has expired."
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:64
+#: lib/tuist_web/components/dashboard_navigation.ex:70
 #: lib/tuist_web/live/components/machine_metrics_charts.ex:85
 #, elixir-autogen, elixir-format
 msgid "Metrics"
@@ -3196,12 +3196,12 @@ msgstr ""
 msgid "Test Selection"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:65
+#: lib/tuist_web/components/dashboard_navigation.ex:71
 #, elixir-autogen, elixir-format
 msgid "Logs"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:66
+#: lib/tuist_web/components/dashboard_navigation.ex:72
 #, elixir-autogen, elixir-format
 msgid "Traces"
 msgstr ""
@@ -3594,7 +3594,7 @@ msgstr ""
 msgid "Sign in with your Tuist Google Workspace account to access this page."
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:70
+#: lib/tuist_web/components/dashboard_navigation.ex:58
 #, elixir-autogen, elixir-format
 msgid "Images"
 msgstr ""

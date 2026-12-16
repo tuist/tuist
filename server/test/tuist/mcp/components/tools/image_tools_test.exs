@@ -54,7 +54,7 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
       RegisterAccountImage.call(user_conn(admin), %{
         "account_handle" => handle,
         "name" => "ubuntu",
-        "source" => "ubuntu:latest"
+        "source" => "Ubuntu:Latest"
       })
 
     assert error_text(invalid) =~ "source"

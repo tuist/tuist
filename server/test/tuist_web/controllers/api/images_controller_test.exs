@@ -56,8 +56,8 @@ defmodule TuistWeb.API.ImagesControllerTest do
     assert {:ok, ^image} = Images.get(foreign_account, image.id)
   end
 
-  test "rejects source tags, name repointing and client-owned status or account fields", %{conn: conn, path: path} do
-    assert json_response(post(conn, path, %{@attrs | source: "ubuntu:latest"}), 422)["errors"]["source"]
+  test "rejects malformed sources, name repointing and client-owned status or account fields", %{conn: conn, path: path} do
+    assert json_response(post(conn, path, %{@attrs | source: "Ubuntu:Latest"}), 422)["errors"]["source"]
     assert json_response(post(conn, path, @attrs), 201)
 
     other_source = "ghcr.io/example/image@sha256:#{String.duplicate("12", 32)}"
@@ -83,7 +83,7 @@ defmodule TuistWeb.API.ImagesControllerTest do
     new_source = "ghcr.io/example/image@sha256:#{String.duplicate("12", 32)}"
 
     assert json_response(patch(conn, image_path, %{source: image["source"]}), 422)["errors"]["source"]
-    assert json_response(patch(conn, image_path, %{source: "ubuntu:latest"}), 422)["errors"]["source"]
+    assert json_response(patch(conn, image_path, %{source: "Ubuntu:Latest"}), 422)["errors"]["source"]
     assert json_response(patch(conn, "#{path}/invalid", %{source: new_source}), 404)
 
     updated = json_response(patch(conn, image_path, %{source: new_source}), 202)
