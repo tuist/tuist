@@ -12,7 +12,6 @@ defmodule Atlas.Application do
   alias Atlas.Demo
   alias Atlas.Engineering.Errors.DropAlerter
   alias Atlas.Engineering.Errors.Event.Buffer
-  alias Atlas.Engineering.Errors.IssueAccountCoalescer
   alias Atlas.Engineering.Errors.IssueCoalescer
   alias Atlas.Engineering.Errors.KeyTouches
   alias Atlas.Engineering.Errors.SelfMonitor
@@ -99,12 +98,11 @@ defmodule Atlas.Application do
       [
         Atlas.ClickHouseRepo,
         Atlas.IngestRepo,
+        DropAlerter,
         Supervisor.child_spec(Buffer,
           id: Buffer
         ),
-        DropAlerter,
         IssueCoalescer,
-        IssueAccountCoalescer,
         KeyTouches,
         Supervisor.child_spec({Task, &SelfMonitor.install/0}, id: SelfMonitor)
       ]
