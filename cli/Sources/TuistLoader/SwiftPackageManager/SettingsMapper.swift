@@ -217,8 +217,8 @@ struct SettingsMapper {
 
 extension PackageInfo.Target.TargetBuildSettingDescription.Setting {
     /// Like SwiftPM, a setting conditioned on traits applies when any of them is enabled.
-    fileprivate func isEnabled(by enabledTraits: Set<String>) -> Bool {
-        guard let traits = condition?.traits, !traits.isEmpty else { return true }
+    func isEnabled(by enabledTraits: Set<String>) -> Bool {
+        guard let traits = condition?.traits else { return true }
         return traits.contains(where: enabledTraits.contains)
     }
 

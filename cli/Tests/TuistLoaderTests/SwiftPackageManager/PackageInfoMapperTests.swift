@@ -7509,6 +7509,8 @@ struct PackageInfoMapperTests {
                         .init(tool: .swift, name: .define, condition: nil, value: ["UNCONDITIONAL_SWIFT"]),
                         .init(tool: .swift, name: .define, condition: featureX, value: ["FEATURE_X_SWIFT"]),
                         .init(tool: .swift, name: .define, condition: featureY, value: ["FEATURE_Y_SWIFT"]),
+                        .init(tool: .linker, name: .linkedFramework, condition: featureX, value: ["Security"]),
+                        .init(tool: .linker, name: .linkedLibrary, condition: featureY, value: ["sqlite3"]),
                     ]
                 ),
             ],
@@ -7532,6 +7534,7 @@ struct PackageInfoMapperTests {
 
         let target = try #require(project?.targets.first)
         let baseSettings = try #require(target.settings?.base)
+        #expect(target.dependencies == [.sdk(name: "Security", type: .framework, status: .required)])
         #expect(baseSettings["GCC_PREPROCESSOR_DEFINITIONS"] == .array(["$(inherited)", "FEATURE_X_C=1"]))
         #expect(
             baseSettings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] ==

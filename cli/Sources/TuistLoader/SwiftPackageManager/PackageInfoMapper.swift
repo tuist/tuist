@@ -974,8 +974,13 @@ public struct PackageInfoMapper: PackageInfoMapping {
         // These need to be mapped in `OTHER_SWIFT_FLAGS` using the `-module-alias` build flag.
         var dependencyModuleAliases: [String: String] = [:]
 
+        var traitConditions: Set<String> = []
+        resolveTraits(enabledTraits, packageTraits: packageTraits, into: &traitConditions)
+        let resolvedTraits = enabledTraits.union(traitConditions)
+
         if target.type.supportsDependencies {
             let linkerDependencies: [ProjectDescription.TargetDependency] = target.settings.compactMap { setting in
+                guard setting.tool == .linker, setting.isEnabled(by: resolvedTraits) else { return nil }
                 do {
                     let condition = try ProjectDescription.PlatformCondition.from(setting.condition)
 
@@ -1091,8 +1096,8 @@ public struct PackageInfoMapper: PackageInfoMapping {
             baseSettings: baseSettings,
             targetSettings: targetSettings[target.name],
             dependencyModuleAliases: dependencyModuleAliases,
-            packageTraits: packageTraits,
-            enabledTraits: enabledTraits,
+            traitConditions: traitConditions,
+            enabledTraits: resolvedTraits,
             prebuilts: targetPrebuilts
         )
 
@@ -2247,7 +2252,7 @@ extension ProjectDescription.Settings {
         baseSettings: XcodeGraph.Settings,
         targetSettings: XcodeGraph.Settings?,
         dependencyModuleAliases: [String: String],
-        packageTraits: [PackageTrait],
+        traitConditions: Set<String>,
         enabledTraits: Set<String>,
         prebuilts: [SwiftPackageManagerPrebuilt]
     ) async throws -> Self? {
@@ -2263,14 +2268,11 @@ extension ProjectDescription.Settings {
             }
         }
 
-        var traitConditions: Set<String> = []
-        resolveTraits(enabledTraits, packageTraits: packageTraits, into: &traitConditions)
-
         let mapper = SettingsMapper(
             headerSearchPaths: dependencyHeaderSearchPaths,
             mainRelativePath: mainRelativePath,
             settings: settings,
-            enabledTraits: enabledTraits.union(traitConditions)
+            enabledTraits: enabledTraits
         )
 
         var settingsDictionary: XcodeGraph.SettingsDictionary = [

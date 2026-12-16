@@ -550,6 +550,12 @@ struct SettingsMapperConditionalTests {
             .init(tool: .c, name: .define, condition: nil, value: ["UNCONDITIONAL"]),
             .init(tool: .c, name: .define, condition: enabledTrait, value: ["ENABLED_C"]),
             .init(tool: .c, name: .define, condition: disabledTrait, value: ["DISABLED_C"]),
+            .init(
+                tool: .c,
+                name: .define,
+                condition: PackageInfo.PackageConditionDescription(platformNames: [], config: nil, traits: []),
+                value: ["EMPTY_TRAITS"]
+            ),
             .init(tool: .cxx, name: .unsafeFlags, condition: enabledTrait, value: ["-fenabled-cxx"]),
             .init(tool: .cxx, name: .unsafeFlags, condition: disabledTrait, value: ["-fdisabled-cxx"]),
             .init(tool: .swift, name: .define, condition: enabledTrait, value: ["ENABLED_SWIFT"]),
