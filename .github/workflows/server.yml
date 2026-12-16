@@ -93,7 +93,7 @@ jobs:
           ERL_AFLAGS: "+S 1:1"
         working-directory: server
         run: |
-          mix run -e 'IO.puts("schedulers_online=#{System.schedulers_online()}")'
+          mix run --no-start -e 'IO.puts("schedulers_online=#{System.schedulers_online()}")'
           mix compile
       - name: Check gettext templates are up-to-date
         env:
