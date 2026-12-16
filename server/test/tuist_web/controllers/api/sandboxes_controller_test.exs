@@ -3255,7 +3255,9 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}}
         "node-a", "resume", _args, _opts -> {:ok, %{}}
         "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused", "disks_bytes" => measured}}
-        "node-a", "save_disks", _args, _opts -> send(test_pid, :saved) && {:ok, %{}}
+        "node-a", "save_disks", _args, _opts ->
+          send(test_pid, :saved)
+          {:ok, %{}}
       end)
 
       assert %{"id" => snapshot_id, "status" => "saving", "size_bytes" => ^measured} =
