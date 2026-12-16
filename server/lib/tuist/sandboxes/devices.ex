@@ -512,6 +512,19 @@ defmodule Tuist.Sandboxes.Devices do
   done
   """
 
+  # xcrun caches its lookups per user (`$(getconf DARWIN_USER_TEMP_DIR)xcrun_db`),
+  # and a Mac restored from a snapshot starts with it empty. Emptying it on a
+  # warm Mac took `tuist generate` from 1.6 s to 9.4 s, and a fresh Mac's
+  # first generate took 8.5 s against 1.2 s for the next (2026-12). These are
+  # the lookups the CLI makes, which it runs one after another.
+  @warm_xcrun_script """
+  xcrun --find swiftc
+  for sdk in iphoneos iphonesimulator macosx watchos appletvos xros; do
+    xcrun --sdk "$sdk" --show-sdk-path &
+  done
+  wait
+  """
+
   @background_boot_script @prelude <>
                             @start_cache_proxy_script <>
                             @defer_background_boot_script <>
@@ -986,12 +999,14 @@ defmodule Tuist.Sandboxes.Devices do
   def boot_in_background(%Sandbox{platform: :darwin} = sandbox, created_by) do
     # It boots the simulator while the repository's setup runs, and links the
     # Metal toolchain at once, in parallel, so the session's first command
-    # finds the link made (`ClaudeCodeSnapshots.link_metal_toolchain_script/0`).
+    # finds the link made (`ClaudeCodeSnapshots.link_metal_toolchain_script/0`),
+    # and fills xcrun's lookup cache (`@warm_xcrun_script`) the same way.
     Commands.start(sandbox, %{
       command: "/bin/bash",
       args: [
         "-c",
-        "{\n#{ClaudeCodeSnapshots.link_metal_toolchain_script()}} > /dev/null 2>&1 &\n" <> @background_boot_script
+        "{\n#{ClaudeCodeSnapshots.link_metal_toolchain_script()}} > /dev/null 2>&1 &\n" <>
+          "{\n#{@warm_xcrun_script}} > /dev/null 2>&1 &\n" <> @background_boot_script
       ],
       # The repository's setup command (`RepositoryBoot`, the sandbox's ID)
       # starts alongside this one, so it may not exist yet when the deferral
