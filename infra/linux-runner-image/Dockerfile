@@ -294,6 +294,9 @@ RUN . /etc/os-release \
         libkrb5-3 \
         locales \
         lsb-release \
+        # The Bitrise CLI copies a git:: step reference into place with
+        # rsync, so without it no Bitrise build can use one.
+        rsync \
         sudo \
         tar \
         unzip \
