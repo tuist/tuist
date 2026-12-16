@@ -302,7 +302,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
 - `MasterNodeLabels(root)` advertises one `tuist.dev/cache-volume-<first 48 hex of
   scope>` label per lineage with an installed `*.img` master, valued with the
   newest generation installed (`true` only for a master whose name has none);
-  dispatch prefers hosts holding a volume's saved HEAD. The server must read
+  dispatch prefers hosts holding a volume's saved HEAD. `Checkouts.NodeLabels`
+  adds the same label, valued `true`, for each checkout lineage with a master,
+  which both agents merge in, so checkout-only jobs are steered too. The server must read
   numeric values before hosts send them, since older servers only read `true`. tart-kubelet
   publishes it on the node heartbeat and the Linux agent merges it into its Node
   patch, removing labels of evicted lineages.

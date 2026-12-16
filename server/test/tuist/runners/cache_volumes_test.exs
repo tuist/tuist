@@ -817,6 +817,14 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
   end
 
+  test "counts a job whose use ended at once as running until the job completed", %{job: job} do
+    now = DateTime.utc_now()
+    [volume_id] = published_mac_volumes(job, ~w(xcode))
+    concurrent_uses(volume_id, DateTime.add(now, -3 * 60 * 60, :second), ended_at_once: true)
+
+    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
+  end
+
   test "keeps an account idle for four days on the fewest Nodes until it runs again", %{job: job} do
     now = DateTime.utc_now()
     [volume_id] = published_mac_volumes(job, ~w(xcode))
@@ -884,25 +892,52 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert listed == [first, small]
   end
 
-  defp concurrent_uses(volume_id, start) do
+  # Three jobs ten minutes long, a minute apart. With `ended_at_once`, each
+  # job's use ends as it starts, as a host that had no cached checkout for the
+  # job reports it, and only the job's completion says how long it ran.
+  defp concurrent_uses(volume_id, start, opts \\ []) do
     start = DateTime.truncate(start, :second)
 
     for minute <- 0..2 do
       at = DateTime.add(start, minute * 60, :second)
+      ended = %{DateTime.add(at, 10 * 60, :second) | microsecond: {0, 6}}
+      workflow_job_id = System.unique_integer([:positive])
+      volume = Repo.get!(Volume, volume_id)
 
-      Repo.insert!(%Usage{
-        volume_id: volume_id,
-        generation: Repo.get!(Volume, volume_id).generation,
-        workflow_job_id: System.unique_integer([:positive]),
-        workflow_run_id: System.unique_integer([:positive]),
-        pod_name: "pod-#{minute}",
-        pod_uid: "pod-#{minute}",
-        node_name: "mac-0#{minute + 2}",
-        can_publish: false,
-        inserted_at: at,
-        updated_at: at,
-        finished_at: %{DateTime.add(at, 10 * 60, :second) | microsecond: {0, 6}}
-      })
+      use_end =
+        if opts[:ended_at_once],
+          do: [deleted_at: %{at | microsecond: {0, 6}}],
+          else: [finished_at: ended]
+
+      Repo.insert!(
+        struct!(
+          %Usage{
+            volume_id: volume_id,
+            generation: volume.generation,
+            workflow_job_id: workflow_job_id,
+            workflow_run_id: System.unique_integer([:positive]),
+            pod_name: "pod-#{minute}",
+            pod_uid: "pod-#{minute}",
+            node_name: "mac-0#{minute + 2}",
+            can_publish: false,
+            inserted_at: at,
+            updated_at: at
+          },
+          use_end
+        )
+      )
+
+      if opts[:ended_at_once] do
+        Repo.insert!(%WorkflowJob{
+          workflow_job_id: workflow_job_id,
+          workflow_run_id: System.unique_integer([:positive]),
+          account_id: volume.account_id,
+          fleet_name: "test",
+          status: "completed",
+          enqueued_at: %{at | microsecond: {0, 6}},
+          completed_at: ended
+        })
+      end
     end
   end
 

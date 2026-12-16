@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -297,6 +298,7 @@ func (a *agent) reconcileNode() error {
 	if err != nil {
 		return err
 	}
+	maps.Copy(masters, a.checkouts.NodeLabels())
 	metadata := map[string]any{"labels": nodeLabels(node.Labels, masters)}
 	body := map[string]any{"metadata": metadata}
 	if available, capacity, err := cachevolumes.FilesystemSpace(a.kubelet); err != nil {

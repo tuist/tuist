@@ -1628,12 +1628,18 @@ defmodule Tuist.Runners.CacheVolumes do
 
   # The most jobs of each account's repository that held a volume use on
   # `node_names` at the same time over the week: a sweep over every job's span,
-  # from its first use's allocation to its last use's end.
+  # from its first use's allocation to the later of its last use's end and the
+  # job's completion. A host that cannot give a job its cached checkout ends
+  # that use at once, so without the completion a job that ran cold counted as
+  # no time at all: on 2026-12-16 a new account's repository measured a macOS
+  # peak of 2 where its jobs ran 4 at a time, so placement gave it 3 of 38 hosts.
   defp peak_concurrency(platform, node_names, since, now) do
     jobs =
       from(u in Usage,
         join: v in Volume,
         on: v.id == u.volume_id,
+        left_join: j in WorkflowJob,
+        on: j.workflow_job_id == u.workflow_job_id and j.account_id == v.account_id,
         where:
           u.node_name in ^node_names and u.inserted_at >= ^since and u.inserted_at <= ^now and v.platform == ^platform and
             is_nil(v.deleted_at),
@@ -1644,11 +1650,15 @@ defmodule Tuist.Runners.CacheVolumes do
           started_at: type(min(u.inserted_at), :utc_datetime),
           ended_at:
             type(
-              max(
-                coalesce(
-                  u.finished_at,
-                  coalesce(u.deleted_at, coalesce(u.last_reported_at, type(u.inserted_at, :utc_datetime_usec)))
-                )
+              fragment(
+                "greatest(?, ?)",
+                max(
+                  coalesce(
+                    u.finished_at,
+                    coalesce(u.deleted_at, coalesce(u.last_reported_at, type(u.inserted_at, :utc_datetime_usec)))
+                  )
+                ),
+                max(j.completed_at)
               ),
               :utc_datetime_usec
             )

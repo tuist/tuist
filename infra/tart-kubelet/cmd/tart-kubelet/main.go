@@ -14,6 +14,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -617,13 +618,18 @@ func main() {
 			{Name: "macos-sandbox-sessions", Labels: sandboxService.SessionHostLabels},
 			// The sandbox encryption rollout waits for a host to convert.
 			{Name: "macos-sandbox-store", Labels: sandboxService.StoreLabels},
-			// The custom volume lineages this host holds a master of, so dispatch
-			// can prefer it for jobs that attach them.
+			// The custom volume and checkout lineages this host holds a master
+			// of, so dispatch can prefer it for jobs that attach them.
 			{Name: "custom-cache-masters", Labels: func(context.Context) (map[string]string, error) {
 				if customVolumes == nil {
 					return map[string]string{}, nil
 				}
-				return cachevolumes.MasterNodeLabels(customVolumes.Root)
+				labels, err := cachevolumes.MasterNodeLabels(customVolumes.Root)
+				if err != nil {
+					return nil, err
+				}
+				maps.Copy(labels, customVolumes.Checkouts.NodeLabels())
+				return labels, nil
 			}},
 			// The cache disk capacity, so placement never prefers this host for a job
 			// whose volumes its remaining room cannot hold.

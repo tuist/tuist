@@ -23,7 +23,9 @@ these schemas persist volume identities and per-job uses.
   only from lineages their listing leaves out, which they also evict first. Each
   host gets only the repositories `VolumePlacement` places on it: every volume of
   an account's repository goes to the same hosts, half again as many as the
-  repository's jobs ran on at once over the week (rounded up) and at least two,
+  repository's jobs ran on at once over the week (rounded up; a job spans from
+  its first use to the later of its last use's end and the job's completion, so
+  a cold checkout ended at once still counts) and at least two,
   since holders also run other repositories' jobs; an account with no job on the
   fleet for four days gets only the two, so its copies elsewhere give way. Picked by rendezvous
   hashing weighted by advertised cache capacity, and the caps apply per host.
