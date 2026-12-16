@@ -76,9 +76,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/tuist-job-runner .
 
 # Android SDK resolver. sdkmanager is a JVM tool, so it runs here in a
-# JDK stage and only the resolved SDK is copied into the final image —
-# workflow steps bring their own JDK via mise, so the runner image
-# itself stays JDK-free.
+# JDK stage and only the resolved SDK is copied into the final image,
+# which installs its own JDK from apt below.
 #
 # Platforms and build-tools are selected by a version FLOOR, not pinned:
 # every release at or above it that Google publishes gets installed. This
@@ -360,6 +359,30 @@ ENV NODE_OPTIONS=--use-openssl-ca \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
     REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+
+# JDK 21, as GitHub's hosted Ubuntu image ships it (`JAVA_HOME_21_X64`):
+# Gradle cannot run without a JDK, and installing one is the first step of
+# every Android job. Ubuntu's headless OpenJDK, so apt's signatures cover it
+# and ca-certificates-java builds its trust store from the filtered system
+# bundle above, which the check below confirms. Its own layer, so a JDK
+# security update does not rebuild the tooling layer. Workflows that need
+# another major still bring it with mise or actions/setup-java.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openjdk-21-jdk-headless \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && java -version
+RUN --mount=type=bind,from=certificate-trust,target=/certificate-trust bash /certificate-trust/java-store.sh check /etc/ssl/certs/java/cacerts
+ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 \
+    JAVA_HOME_21_X64=/usr/lib/jvm/java-21-openjdk-amd64
+
+# Let `pip install` write to the system Python on 24.04, which marks it
+# externally managed (PEP 668), as GitHub's hosted image does in
+# `install-python.sh`. 22.04's pip predates the marker and the option.
+RUN . /etc/os-release \
+    && if [ "$VERSION_ID" != "22.04" ]; then \
+         printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf; \
+       fi
 
 # kubectl + helm + gh: GitHub's Ubuntu runner image pre-installs all
 # three (kubectl/helm via `install-kubernetes-tools.sh`, gh via
