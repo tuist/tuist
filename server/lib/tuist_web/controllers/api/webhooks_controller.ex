@@ -16,7 +16,7 @@ defmodule TuistWeb.API.WebhooksController do
     render_error: TuistWeb.RenderAPIErrorPlug
   )
 
-  plug(TuistWeb.API.Authorization.AuthorizationPlug, {:account, :account, :update})
+  plug(TuistWeb.API.Authorization.AuthorizationPlug, {:account, :account, :webhooks_update})
 
   tags ["Webhooks"]
 

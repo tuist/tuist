@@ -550,7 +550,7 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
   test "requires account-update permission on mount and both mutations against a fresh account", context do
     socket = %Socket{assigns: %{selected_account: %{context.account | name: "stale"}, current_user: context.user}}
 
-    expect(Authorization, :authorize, 3, fn :account_update, user, account ->
+    expect(Authorization, :authorize, 3, fn :account_workload_identities_update, user, account ->
       assert user.id == context.user.id
       assert account.name == context.account.name
       {:error, :forbidden}

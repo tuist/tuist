@@ -10,7 +10,7 @@ defmodule Tuist.MCP.Components.Tools.ClaudeEnvironmentTools do
   # account's sandboxes, so, as on the dashboard, every call requires an
   # account administrator and the sandboxes flag.
   def authorize_account(arguments, assigns) do
-    with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, :update, :account) do
+    with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, :agent_integrations_update, :account) do
       if FeatureFlags.sandboxes_enabled?(account),
         do: {:ok, account},
         else: {:error, "Agent sandboxes are not enabled for this account."}

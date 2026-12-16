@@ -10,6 +10,7 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Authorization.Access
   alias Tuist.MCP.Authorization
   alias Tuist.MCP.Events.Catalog
   alias Tuist.MCP.Events.OAuthGrants
@@ -87,7 +88,7 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
   defp mcp_scoped?(%AuthenticatedAccount{scopes: scopes}), do: is_list(scopes) and AccountToken.mcp_scope() in scopes
 
   defp member?(user, %Account{} = account) do
-    Accounts.owns_account_or_is_member_of_account_organization?(user, Repo.preload(account, :organization))
+    Access.member?(Access.for(user, Repo.preload(account, :organization)))
   end
 
   defp member?(user, %Project{} = project) do

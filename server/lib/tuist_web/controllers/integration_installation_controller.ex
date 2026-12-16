@@ -84,7 +84,9 @@ defmodule TuistWeb.IntegrationInstallationController do
     |> Accounts.get_user_organization_accounts()
     |> Enum.map(& &1.account)
     |> Enum.concat([account])
-    |> Enum.filter(&(Authorization.authorize(:account_update, user, &1) == :ok and installable?(&1, provider)))
+    |> Enum.filter(
+      &(Authorization.authorize(:account_integrations_update, user, &1) == :ok and installable?(&1, provider))
+    )
     |> Enum.sort_by(&String.downcase(&1.name))
   end
 
@@ -111,7 +113,7 @@ defmodule TuistWeb.IntegrationInstallationController do
   end
 
   defp complete_installation(conn, pending, user, account) do
-    with :ok <- Authorization.authorize(:account_update, user, account),
+    with :ok <- Authorization.authorize(:account_integrations_update, user, account),
          {:ok, _installation} <- attach(pending, account) do
       conn
       |> delete_session(:integration_installation)

@@ -15,7 +15,7 @@ defmodule TuistWeb.EntirePluginController do
 
   def start(conn, %{"account_handle" => handle}) do
     with account when not is_nil(account) <- Accounts.get_account_by_handle(handle),
-         :ok <- Authorization.authorize(:account_update, conn.assigns.current_user, account),
+         :ok <- Authorization.authorize(:account_integrations_update, conn.assigns.current_user, account),
          true <- EntireTrails.enabled?(account),
          {:ok, state} <- Entire.begin_install(account) do
       callback = Environment.app_url(path: ~p"/integrations/entire/callback")
@@ -40,7 +40,7 @@ defmodule TuistWeb.EntirePluginController do
     with %{state: expected, account_id: account_id} <- get_session(conn, :entire_install),
          true <- is_binary(state) and Plug.Crypto.secure_compare(state, expected),
          {:ok, account} <- Accounts.get_account_by_id(account_id),
-         :ok <- Authorization.authorize(:account_update, conn.assigns.current_user, account),
+         :ok <- Authorization.authorize(:account_integrations_update, conn.assigns.current_user, account),
          true <- EntireTrails.enabled?(account),
          {:ok, _installation} <- Entire.finish_install(account, state, receipt) do
       conn

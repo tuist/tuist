@@ -11,6 +11,7 @@ defmodule TuistWeb.LayoutLive do
   alias Tuist.Accounts
   alias Tuist.AppBuilds
   alias Tuist.Authorization
+  alias Tuist.Authorization.Access
   alias Tuist.CommandEvents
   alias Tuist.GitHub.Releases
   alias Tuist.Observability
@@ -299,7 +300,7 @@ defmodule TuistWeb.LayoutLive do
     # rather than re-querying accounts/organizations/users_roles per project.
     user_belongs_to_account? =
       not is_nil(current_user) and
-        Accounts.owns_account_or_is_member_of_account_organization?(current_user, %{id: account.id})
+        Access.member?(Access.for(current_user, %{id: account.id}))
 
     account
     |> Projects.get_all_project_accounts()

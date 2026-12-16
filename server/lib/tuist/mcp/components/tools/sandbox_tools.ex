@@ -71,7 +71,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   end
 
   defp admin_access(action, conn, account) when action in @admin_actions do
-    case MCPTool.authorize_account(conn.assigns, account, :update, :account) do
+    case MCPTool.authorize_account(conn.assigns, account, :sandbox_settings_update, :account) do
       {:ok, _} -> :ok
       _ -> {:error, admin_message(action)}
     end
@@ -163,7 +163,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   defp guest_access(action, conn, account, %{"sandbox_id" => id} = args) when action in @guest_actions do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, sandbox} <- Sandboxes.get_sandbox(account, id) do
-      admin? = match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :update, :account))
+      admin? = match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :sandbox_settings_update, :account))
 
       cond do
         not Sandboxes.creator_access?(command_subject(conn), sandbox) ->

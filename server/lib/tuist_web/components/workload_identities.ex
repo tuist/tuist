@@ -300,7 +300,7 @@ defmodule TuistWeb.Components.WorkloadIdentities do
   defp authorize_account_update!(socket) do
     {:ok, account} = Accounts.get_account_by_id(socket.assigns.selected_account.id)
 
-    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+    if Authorization.authorize(:account_workload_identities_update, socket.assigns.current_user, account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")
     end

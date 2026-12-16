@@ -699,7 +699,7 @@ msgstr ""
 msgid "Choose an organization"
 msgstr ""
 
-#: lib/tuist_web/controllers/integration_installation_controller.ex:98
+#: lib/tuist_web/controllers/integration_installation_controller.ex:100
 #, elixir-autogen, elixir-format
 msgid "Choose an organization · Tuist"
 msgstr ""

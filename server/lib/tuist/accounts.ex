@@ -2576,6 +2576,46 @@ defmodule Tuist.Accounts do
     %{user | organization_roles: roles}
   end
 
+  @doc """
+  The role the user holds in the organization, as its name (`"admin"`,
+  `"user"` or `"viewer"`), or `nil` when they hold none.
+
+  A stored role wins; without one, SSO automatic enrollment may resolve the
+  organization's default role, as `organization_user?/2` and
+  `organization_viewer?/2` do. Answers from `put_organization_roles/1` when the
+  user carries it, and otherwise with a single query. `Tuist.Authorization.Access`
+  is the only caller that turns this into permissions.
+  """
+  def organization_role_name(%User{} = user, %Organization{} = organization) do
+    case stored_organization_role_names(user, organization) do
+      [] -> sso_enrollment_role_name(user, organization)
+      names -> Enum.find(Role.names_by_precedence(), &(&1 in names))
+    end
+  end
+
+  defp stored_organization_role_names(%User{organization_roles: roles}, %Organization{id: organization_id})
+       when is_map(roles) do
+    Map.get(roles, organization_id, [])
+  end
+
+  defp stored_organization_role_names(%User{id: user_id}, %Organization{id: organization_id}) do
+    Repo.all(
+      from(u in UserRole,
+        join: r in Role,
+        on: u.role_id == r.id,
+        where: u.user_id == ^user_id and r.resource_type == "Organization" and r.resource_id == ^organization_id,
+        select: r.name
+      )
+    )
+  end
+
+  defp sso_enrollment_role_name(%User{} = user, %Organization{} = organization) do
+    if organization.sso_automatic_enrollment and belongs_to_sso_organization?(user, organization) and
+         sso_automatically_enrolls?(organization, user) do
+      sso_default_role(organization)
+    end
+  end
+
   defp holds_organization_role?(%User{organization_roles: roles}, %Organization{id: organization_id}, name)
        when is_map(roles) do
     name in Map.get(roles, organization_id, [])

@@ -111,7 +111,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed", stderr: "setup error", logs_available: true)
 
     stub(Tuist.Authorization, :authorize, fn action, :subject, %{id: id}
-                                             when id == account.id and action in [:sandboxes_write, :account_update] ->
+                                             when id == account.id and
+                                                    action in [:sandboxes_write, :account_sandbox_settings_update] ->
       :ok
     end)
 
@@ -604,7 +605,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "only admins reach the devices of a sandbox that serves an integration", %{conn: conn, account: account} do
       stub(Tuist.Authorization, :authorize, fn
-        :account_update, _subject, _account -> {:error, :forbidden}
+        :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}
         _action, _subject, _account -> :ok
       end)
 
@@ -994,7 +995,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "only admins run commands in a sandbox that serves an integration", %{conn: conn, account: account} do
       stub(Tuist.Authorization, :authorize, fn
-        :account_update, _subject, _account -> {:error, :forbidden}
+        :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}
         _action, _subject, _account -> :ok
       end)
 

@@ -210,7 +210,7 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
 
       account ->
         cond do
-          Authorization.authorize(:account_update, user, account) != :ok -> {:error, :forbidden}
+          Authorization.authorize(:account_agent_integrations_update, user, account) != :ok -> {:error, :forbidden}
           not FeatureFlags.devin_integration_enabled?(account) -> {:error, :disabled}
           true -> :ok
         end
@@ -225,7 +225,7 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
         Repo.transaction(fn ->
           account = Repo.one!(from a in Account, where: a.id == ^account_id, lock: "FOR UPDATE")
 
-          with :ok <- Authorization.authorize(:account_update, user, account),
+          with :ok <- Authorization.authorize(:account_agent_integrations_update, user, account),
                {:ok, result} <- fun.(account) do
             result
           else

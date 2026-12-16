@@ -26,7 +26,7 @@ defmodule TuistWeb.IntegrationsLive do
 
   @impl true
   def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
+    if Authorization.authorize(:account_integrations_update, current_user, selected_account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_integrations", "You are not authorized to perform this action.")
     end
@@ -122,7 +122,7 @@ defmodule TuistWeb.IntegrationsLive do
   end
 
   def handle_event("create-entire-connection", _params, %{assigns: assigns} = socket) do
-    with :ok <- Authorization.authorize(:account_update, assigns.current_user, assigns.selected_account),
+    with :ok <- Authorization.authorize(:account_integrations_update, assigns.current_user, assigns.selected_account),
          project when not is_nil(project) <- entire_selected_project(assigns),
          repository when not is_nil(repository) <- entire_selected_repository(assigns),
          {:ok, _} <-
@@ -144,7 +144,7 @@ defmodule TuistWeb.IntegrationsLive do
   end
 
   def handle_event("delete-entire-connection", %{"connection_id" => id}, %{assigns: assigns} = socket) do
-    with :ok <- Authorization.authorize(:account_update, assigns.current_user, assigns.selected_account),
+    with :ok <- Authorization.authorize(:account_integrations_update, assigns.current_user, assigns.selected_account),
          {:ok, _} <- EntireTrails.disconnect(assigns.selected_account, id) do
       {:noreply, assign(socket, entire_connections: EntireTrails.connections(assigns.selected_account))}
     else
@@ -535,7 +535,7 @@ defmodule TuistWeb.IntegrationsLive do
   def handle_event("save-github-api-url", params, socket) do
     account = socket.assigns.selected_account
 
-    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+    if Authorization.authorize(:account_integrations_update, socket.assigns.current_user, account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_integrations", "You are not authorized to perform this action.")
     end
@@ -666,7 +666,7 @@ defmodule TuistWeb.IntegrationsLive do
 
     with {:ok, connection} <- Projects.get_vcs_connection(connection_id),
          connection = Tuist.Repo.preload(connection, project: [:account]),
-         :ok <- Authorization.authorize(:account_update, current_user, connection.project.account) do
+         :ok <- Authorization.authorize(:account_integrations_update, current_user, connection.project.account) do
       {:ok, _} = Projects.delete_vcs_connection(connection)
       vcs_connections = vcs_connections(selected_account, force: true)
       {:noreply, assign(socket, vcs_connections: vcs_connections)}

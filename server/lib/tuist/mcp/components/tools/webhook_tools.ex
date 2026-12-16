@@ -5,7 +5,7 @@ defmodule Tuist.MCP.Components.Tools.WebhookTools do
   alias Tuist.MCP.Tool, as: MCPTool
 
   def authorize_account(arguments, assigns),
-    do: MCPTool.resolve_and_authorize_account(arguments, assigns, :update, :account)
+    do: MCPTool.resolve_and_authorize_account(arguments, assigns, :webhooks_update, :account)
 
   def uuid_from_resource_id(value, resource_name) do
     case value |> MCPTool.resource_id() |> Ecto.UUID.cast() do

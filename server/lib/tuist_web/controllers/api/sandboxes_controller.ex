@@ -107,7 +107,7 @@ defmodule TuistWeb.API.SandboxesController do
   ]
 
   plug AuthorizationPlug, {:account, :sandboxes, :write} when action in @member_actions
-  plug AuthorizationPlug, {:account, :account, :update} when action not in @member_actions
+  plug AuthorizationPlug, {:account, :account, :sandbox_settings_update} when action not in @member_actions
   plug(TuistWeb.Plugs.RequireSandboxesPlug)
   plug :require_guest_access when action in @guest_actions
   plug :require_simulator_guest_access when action in @simulator_actions
@@ -2400,7 +2400,8 @@ defmodule TuistWeb.API.SandboxesController do
       not Sandboxes.creator_access?(subject, sandbox) ->
         :creator_only
 
-      not Sandboxes.member_sandbox?(sandbox) and Tuist.Authorization.authorize(:account_update, subject, account) != :ok ->
+      not Sandboxes.member_sandbox?(sandbox) and
+          Tuist.Authorization.authorize(:account_sandbox_settings_update, subject, account) != :ok ->
         :integration_sandbox
 
       Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->

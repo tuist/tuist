@@ -19,7 +19,10 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
   def init({:account, :runners}), do: {:account, :runners}
   def init({:account, :runners, :update}), do: {:account, :runners, :update}
   def init({:account, :runners, :remote_build_write}), do: {:account, :runners, :remote_build_write}
-  def init({:account, :account, :update}), do: {:account, :account, :update}
+
+  def init({:account, :account, action} = opts) when action in [:update, :webhooks_update, :sandbox_settings_update],
+    do: opts
+
   def init({:account, :sandboxes, :write}), do: {:account, :sandboxes, :write}
   def init({:project, :project, :update}), do: {:project, :project, :update}
 
@@ -42,7 +45,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
     authorize_account(conn, :runners, action)
   end
 
-  def call(conn, {:account, :account, action}) when action == :update do
+  def call(conn, {:account, :account, action}) when action in [:update, :webhooks_update, :sandbox_settings_update] do
     authorize_account(conn, :account, action)
   end
 

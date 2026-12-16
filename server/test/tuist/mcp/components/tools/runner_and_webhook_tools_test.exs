@@ -167,7 +167,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
       endpoint = webhook_endpoint_fixture()
 
       stub(Accounts, :get_account_by_handle, fn "acme" -> account end)
-      stub(Tuist.Authorization, :authorize, fn :account_update, :subject, ^account -> :ok end)
+      stub(Tuist.Authorization, :authorize, fn :account_webhooks_update, :subject, ^account -> :ok end)
       stub(Webhooks, :list_endpoints, fn 1 -> [endpoint] end)
 
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
@@ -183,7 +183,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
       endpoint = webhook_endpoint_fixture()
 
       stub(Accounts, :get_account_by_handle, fn "acme" -> account end)
-      stub(Tuist.Authorization, :authorize, fn :account_update, :subject, ^account -> :ok end)
+      stub(Tuist.Authorization, :authorize, fn :account_webhooks_update, :subject, ^account -> :ok end)
       stub(Webhooks, :get_account_endpoint, fn "0d574fe6-8908-4c8f-9413-b1d54a4aa465", 1 -> {:ok, endpoint} end)
 
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}

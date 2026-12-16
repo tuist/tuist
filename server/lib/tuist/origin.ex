@@ -48,7 +48,7 @@ defmodule Tuist.Origin do
   end
 
   def installation_details(account, user, installation_id) do
-    with :ok <- Authorization.authorize(:account_update, user, account),
+    with :ok <- Authorization.authorize(:account_integrations_update, user, account),
          app_id when is_binary(app_id) and app_id != "" <- Environment.origin_app_id(),
          {:ok, installation_id} <- Ecto.UUID.cast(installation_id),
          %Installation{} = installation <-
@@ -75,7 +75,7 @@ defmodule Tuist.Origin do
 
   def connect_project(account, user, installation_id, project_id, handle)
       when is_binary(installation_id) and (is_binary(project_id) or is_integer(project_id)) and is_binary(handle) do
-    with :ok <- Authorization.authorize(:account_update, user, account),
+    with :ok <- Authorization.authorize(:account_integrations_update, user, account),
          {:ok, installation_id} <- Ecto.UUID.cast(installation_id),
          {project_id, ""} <- Integer.parse(to_string(project_id)),
          %Installation{} = installation <-
@@ -108,7 +108,7 @@ defmodule Tuist.Origin do
   def connect_project(_account, _user, _installation_id, _project_id, _handle), do: {:error, :invalid_origin_connection}
 
   def disconnect(account, user, id) do
-    with :ok <- Authorization.authorize(:account_update, user, account),
+    with :ok <- Authorization.authorize(:account_integrations_update, user, account),
          {:ok, id} <- Ecto.UUID.cast(id),
          %Installation{} = installation <-
            Repo.get_by(Installation, id: id, account_id: account.id) do
