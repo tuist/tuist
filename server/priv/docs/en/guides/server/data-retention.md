@@ -40,6 +40,10 @@ Self-hosted artifact cleanup is opt-in, configurable separately for each artifac
 
 Dashboard and activity records have retention policies independent of artifact-file cleanup. The windows below do not vary by hosted plan, including Enterprise.
 
+### Build releases {#build-releases}
+
+Tuist keeps reported releases until you delete the project. Reporting a release does not extend the lifetime of the build report, its logs or its artifacts.
+
 ### Xcode build and test insights {#xcode-build-and-test-insights}
 
 Core Xcode build and test records currently have no fixed time-based deletion schedule. Other report data, such as timeline steps and machine metrics, expires separately:

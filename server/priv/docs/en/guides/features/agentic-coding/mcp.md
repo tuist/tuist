@@ -17,6 +17,7 @@ Most tools read Tuist data that the authenticated user can already see in the da
 - **Projects**: `create_project`, `start_project_logo_upload` and `complete_project_logo_upload` (replaces the logo), `connect_project_repository` and `disconnect_project_repository` (GitHub repository links).
 - **Tests**: `update_test_case` (mutes, skips, re-enables, or flags a test case as flaky; the change can reach the account's webhook endpoints).
 - **Notification rules**: `create_notification_rule`, `update_notification_rule`, and `delete_notification_rule`.
+- **Build releases**: `record_build_release` (records which build shipped without publishing it).
 - **Remote builds**: `start_remote_build` (builds or tests a pushed commit on the account's runners, which uses its runner minutes).
 - **Continuous-integration runners**: `create_runner_profile`, `update_runner_profile` (narrowing which jobs save cache volumes discards pending saves), `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume` (deletes the volume's saved contents), and `run_runner_job_command` (runs a command in a claimed or running job's VM, which reaches the job's secrets).
 - **Sandboxes**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox` (deletes its disks), and, on a sandbox's devices (today a macOS sandbox's iOS simulators), `create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` and `delete_sandbox_device`; cloud simulators, which run on Macs Tuist shares between an account's simulators: `create_simulator` and `delete_simulator`.
@@ -563,6 +564,15 @@ Webhook tools use the same administrator-only permission as the dashboard. Deliv
 | `create_webhook_endpoint` | Create an endpoint. Pass `signing_secret` (at least 32 characters) to sign with a secret the caller already holds; otherwise Tuist generates one, which the tool never returns. | `account_handle`, `name`, `url`, `event_types` |
 | `update_webhook_endpoint` | Change an endpoint's name, URL, or events. | `account_handle`, `webhook_endpoint_id` |
 | `delete_webhook_endpoint` | Delete an endpoint and its delivery history. | `account_handle`, `webhook_endpoint_id` |
+
+#### Build releases
+
+| Tool | Description | Required parameters |
+| --- | --- | --- |
+| `record_build_release` | Record which existing build shipped as a version. Optional: `channel` (defaults to `production`) and `released_at` (ISO 8601 timestamp). Requires permission to create builds. | `account_handle`, `project_handle`, `build_id`, `version` |
+| `list_build_releases` | List releases for a project you can read builds for. Filter by `channel`, `build_id`, or `version`. Pages start at `page: 1` and contain up to 50 releases. | `account_handle`, `project_handle` |
+
+Each release includes `build_id`, `build_system`, `version`, `channel`, and `released_at`. When `has_more` is true, increment `page` and keep the same filters to fetch the next page of `releases`.
 
 #### Xcode builds
 

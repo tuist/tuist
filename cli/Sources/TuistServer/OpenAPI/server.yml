@@ -6983,6 +6983,33 @@ components:
       type: object
       x-struct:
       x-validate:
+    RecordBuildRelease:
+      additionalProperties: false
+      properties:
+        channel:
+          description: Defaults to production.
+          maxLength: 64
+          minLength: 1
+          type: string
+          x-struct:
+          x-validate:
+        released_at:
+          description: ISO 8601 timestamp with offset. Defaults to the first report time.
+          type: string
+          x-struct:
+          x-validate:
+        version:
+          maxLength: 128
+          minLength: 1
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - version
+      title: RecordBuildRelease
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.RecordBuildRelease
+      x-validate:
     SandboxAnalyticsConcurrency:
       additionalProperties: false
       properties:
@@ -14388,6 +14415,38 @@ components:
       title: BazelBuildStepsList
       type: object
       x-struct:
+      x-validate:
+    BuildRelease:
+      properties:
+        build_id:
+          type: string
+          x-struct:
+          x-validate:
+        build_system:
+          type: string
+          x-struct:
+          x-validate:
+        channel:
+          type: string
+          x-struct:
+          x-validate:
+        released_at:
+          type: string
+          x-struct:
+          x-validate:
+        version:
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - build_id
+        - build_system
+        - version
+        - channel
+        - released_at
+      title: BuildRelease
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.BuildRelease
       x-validate:
     PulseSeries:
       additionalProperties: false
@@ -25957,6 +26016,25 @@ components:
         - pagination_metadata
         - prebuilds
       title: Prebuilds
+      type: object
+      x-struct:
+      x-validate:
+    BuildReleaseList:
+      properties:
+        has_more:
+          type: boolean
+          x-struct:
+          x-validate:
+        releases:
+          items:
+            $ref: '#/components/schemas/BuildRelease'
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - releases
+        - has_more
+      title: BuildReleaseList
       type: object
       x-struct:
       x-validate:
@@ -63169,6 +63247,103 @@ paths:
       summary: List recorded history for a Mix compiled module across builds.
       tags:
         - MixCompiledModule
+  /api/projects/{account_handle}/{project_handle}/builds/{build_id}/release:
+    put:
+      callbacks: {}
+      operationId: recordBuildRelease
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: build_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordBuildRelease'
+        description: Release details
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuildRelease'
+          description: Recorded release
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Invalid release parameters
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Access denied
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Project or build not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: A different release already exists for this build and channel
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Record an existing build's release to a channel without distributing it.
+      tags:
+        - Builds
   /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files:
     get:
       callbacks: {}
@@ -83383,6 +83558,132 @@ paths:
       summary: List an automation alert's revision history.
       tags:
         - Automation Alerts
+  /api/projects/{account_handle}/{project_handle}/releases:
+    get:
+      callbacks: {}
+      operationId: listBuildReleases
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: build_id
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: version
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: channel
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page
+          required: false
+          schema:
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  has_more:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  releases:
+                    items:
+                      $ref: '#/components/schemas/BuildRelease'
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - releases
+                  - has_more
+                title: BuildReleaseList
+                type: object
+                x-struct:
+                x-validate:
+          description: Release history
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Invalid release parameters
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Access denied
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Project or build not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List project releases, newest first, 50 per page.
+      tags:
+        - Builds
   /api/accounts/{account_handle}/sandboxes/agent-sessions/{agent_session_id}/events:
     get:
       callbacks: {}

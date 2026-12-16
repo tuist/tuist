@@ -80,6 +80,8 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_bazel_invocation_log" in tool_names
       assert "list_bazel_cache_events" in tool_names
       assert "get_bazel_cache_event" in tool_names
+      assert "record_build_release" in tool_names
+      assert "list_build_releases" in tool_names
       assert "list_cargo_builds" in tool_names
       assert "get_cargo_build" in tool_names
       assert "list_mix_builds" in tool_names
@@ -130,7 +132,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "list_previews" in tool_names
       assert "get_preview" in tool_names
       assert "get_latest_preview" in tool_names
-      assert server.version == "1.118.0"
+      assert server.version == "1.119.0"
 
       assert server.instructions =~
                "This server uses OAuth 2.0 with dynamic client registration; the client completes the standard browser authorization flow."

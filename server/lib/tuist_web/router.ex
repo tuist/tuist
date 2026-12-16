@@ -1372,8 +1372,11 @@ defmodule TuistWeb.Router do
         put "/vcs-connection", ProjectVCSConnectionController, :update
         delete "/vcs-connection", ProjectVCSConnectionController, :delete
 
+        get "/releases", BuildReleasesController, :index
+
         scope "/builds" do
           get "/", BuildsController, :index
+          put "/:build_id/release", BuildReleasesController, :create
 
           scope "/metrics" do
             get "/health", MetricsController, :build_health

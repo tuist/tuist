@@ -174,6 +174,7 @@ defmodule Tuist do
       CommandEvents,
       CommandEvents.Event,
       Registry,
+      BuildReleases,
       Builds,
       Builds.Build,
       Builds.CASOutput,

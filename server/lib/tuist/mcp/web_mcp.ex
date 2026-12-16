@@ -61,6 +61,7 @@ defmodule Tuist.MCP.WebMCP do
   }
 
   @shared_build_tools [
+    Tools.ListBuildReleases,
     Tools.ListDependencies,
     Tools.ListBuildEntities,
     Tools.GetBuildEntity,

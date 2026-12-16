@@ -19,6 +19,7 @@ public struct BuildCommand: AsyncParsableCommand {
                 BuildRunCommand.self,
                 BuildListCommand.self,
                 BuildShowCommand.self,
+                BuildReleaseCommand.self,
                 BuildXcodeCommand.self,
                 BuildGradleCommand.self,
                 BuildCargoCommand.self,
@@ -30,6 +31,7 @@ public struct BuildCommand: AsyncParsableCommand {
             [
                 BuildListCommand.self,
                 BuildShowCommand.self,
+                BuildReleaseCommand.self,
                 BuildXcodeCommand.self,
                 BuildGradleCommand.self,
                 BuildCargoCommand.self,
