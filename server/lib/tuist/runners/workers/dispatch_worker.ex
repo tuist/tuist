@@ -44,7 +44,8 @@ defmodule Tuist.Runners.Workers.DispatchWorker do
   `oban_jobs` has a GIN index on `args` (and none on `meta`), which
   records every key and value of every row, so full payloads in
   `args` bloated it and made every query that reads `args` slower.
-  Jobs enqueued before this change still carry it in `args`.
+  Jobs enqueued before this change still carry it in `args`, so the
+  worker falls back to it.
   """
 
   use Oban.Worker,
