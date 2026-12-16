@@ -35,7 +35,7 @@ dashboard:
 # `pulse-tls-ca`. Workload clusters only.
 tls:
   mode:
-    staging: "serve"
+    staging: "only"
     canary: "serve"
     production: "serve"
   # Skips the one-step check, for an environment no client reaches yet.
