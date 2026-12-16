@@ -2,12 +2,23 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import ProjectDescription
+import TestCoverageAttribution
 import Testing
 import XcodeGraph
 
 @testable import TuistLoader
 
+@Suite(.coverageAttribution)
 struct TestableTargetManifestMapperTests {
+    @Test func manifest_round_trips_both_filters() throws {
+        let manifest = ProjectDescription.TestableTarget.testableTarget(
+            target: "AppTests", selectedTags: ["contract", ".integration"], skippedTags: [".slow"]
+        )
+        let data = try JSONEncoder().encode(manifest)
+        let decoded = try JSONDecoder().decode(ProjectDescription.TestableTarget.self, from: data)
+        #expect(decoded == manifest)
+    }
+
     @Test(.inTemporaryDirectory) func maps_selected_and_skipped_tags() async throws {
         // Given
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)

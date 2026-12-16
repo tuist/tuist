@@ -775,105 +775,43 @@ final class TreeShakePrunedTargetsGraphMapperTests: TuistUnitTestCase {
             "Should fall back to the surviving test plan target, not the build action's target."
         )
     }
-
-    func test_map_keeps_referenced_test_plan_whose_targets_never_existed_in_the_graph() throws {
-        // Given
-        var prunedFramework = Target.test(name: "PrunedFramework", product: .framework)
-        prunedFramework.metadata.tags.formUnion(["tuist:prunable"])
-        let app = Target.test(name: "App", product: .app)
-        let path = try temporaryPath()
-        let testPlan = TestPlan(
-            path: path.appending(component: "Plan.xctestplan"),
-            testTargets: [
-                .test(target: TargetReference(projectPath: path, name: "GhostTests")),
-            ],
-            isDefault: true,
-            kind: .referenced
-        )
-        let scheme = Scheme.test(
-            name: "Plan",
-            buildAction: .test(targets: [TargetReference(projectPath: path, name: app.name)]),
-            testAction: .test(targets: [], testPlans: [testPlan])
-        )
-        let project = Project.test(path: path, targets: [prunedFramework, app], schemes: [scheme])
-        let graph = Graph.test(projects: [project.path: project])
-
-        // When
-        let (gotGraph, _, _) = try subject.map(graph: graph, environment: MapperEnvironment())
-
-        // Then
-        let survivingScheme = try XCTUnwrap(gotGraph.projects.values.first?.schemes.first)
-        XCTAssertEqual(
-            survivingScheme.testAction?.testPlans,
-            [testPlan],
-            "A referenced plan the mapper never pruned anything from should be kept untouched."
-        )
-    }
-
-    func test_map_drops_referenced_test_plan_whose_targets_were_all_pruned() throws {
-        // Given
-        var prunedTests = Target.test(name: "PrunedTests", product: .unitTests)
-        prunedTests.metadata.tags.formUnion(["tuist:prunable"])
-        let app = Target.test(name: "App", product: .app)
-        let path = try temporaryPath()
-        let testPlan = TestPlan(
-            path: path.appending(component: "Plan.xctestplan"),
-            testTargets: [
-                .test(target: TargetReference(projectPath: path, name: prunedTests.name)),
-            ],
-            isDefault: true,
-            kind: .referenced
-        )
-        let scheme = Scheme.test(
-            name: "Plan",
-            buildAction: .test(targets: [TargetReference(projectPath: path, name: app.name)]),
-            testAction: .test(targets: [], testPlans: [testPlan])
-        )
-        let project = Project.test(path: path, targets: [prunedTests, app], schemes: [scheme])
-        let graph = Graph.test(projects: [project.path: project])
-
-        // When
-        let (gotGraph, _, _) = try subject.map(graph: graph, environment: MapperEnvironment())
-
-        // Then
-        let survivingScheme = try XCTUnwrap(gotGraph.projects.values.first?.schemes.first)
-        XCTAssertEqual(survivingScheme.testAction?.testPlans, [])
-    }
-
-    func test_map_drops_generated_test_plan_whose_targets_never_existed_in_the_graph() throws {
-        // Given
-        var prunedFramework = Target.test(name: "PrunedFramework", product: .framework)
-        prunedFramework.metadata.tags.formUnion(["tuist:prunable"])
-        let app = Target.test(name: "App", product: .app)
-        let path = try temporaryPath()
-        let testPlan = TestPlan(
-            path: path.appending(component: "Plan.xctestplan"),
-            testTargets: [
-                .test(target: TargetReference(projectPath: path, name: "GhostTests")),
-            ],
-            isDefault: true,
-            kind: .generated
-        )
-        let scheme = Scheme.test(
-            name: "Plan",
-            buildAction: .test(targets: [TargetReference(projectPath: path, name: app.name)]),
-            testAction: .test(targets: [], testPlans: [testPlan])
-        )
-        let project = Project.test(path: path, targets: [prunedFramework, app], schemes: [scheme])
-        let graph = Graph.test(projects: [project.path: project])
-
-        // When
-        let (gotGraph, _, _) = try subject.map(graph: graph, environment: MapperEnvironment())
-
-        // Then
-        let survivingScheme = try XCTUnwrap(gotGraph.projects.values.first?.schemes.first)
-        XCTAssertEqual(survivingScheme.testAction?.testPlans, [])
-    }
 }
 
 @Suite(.coverageAttribution)
 struct TreeShakePrunedTargetsGraphMapperSchemeReparentingTests {
     private let subject = TreeShakePrunedTargetsGraphMapper()
+
+    @Test(arguments: [TestPlan.Kind.referenced, .generated], [false, true])
+    func map_only_preserves_unresolved_referenced_plans(kind: TestPlan.Kind, wasPruned: Bool) throws {
+        let path: AbsolutePath = "/App"
+        let app = Target.test(name: "App", product: .app)
+        var tests = Target.test(name: "Tests", product: .unitTests)
+        tests.metadata.tags.insert("tuist:prunable")
+        let appReference = TargetReference(projectPath: path, name: app.name)
+        let testsReference = TargetReference(projectPath: path, name: tests.name)
+        let missing = TargetReference(projectPath: path, name: "Missing")
+        let plan = TestPlan(
+            path: "/App/Plan.xctestplan",
+            testTargets: [.test(target: wasPruned ? testsReference : missing)],
+            isDefault: true,
+            kind: kind
+        )
+        let scheme = Scheme.test(
+            buildAction: .test(targets: [appReference]),
+            testAction: .test(
+                targets: [],
+                preActions: [.init(title: "Pre", scriptText: "echo pre", target: testsReference, shellPath: nil)],
+                testPlans: [plan]
+            )
+        )
+        let project = Project.test(path: path, targets: [app, tests], schemes: [scheme])
+
+        let (graph, _, _) = try subject.map(graph: .test(projects: [path: project]), environment: MapperEnvironment())
+
+        let action = try #require(graph.projects[path]?.schemes.first?.testAction)
+        #expect(action.testPlans == (kind == .referenced && !wasPruned ? [plan] : []))
+        #expect(action.preActions.first?.target == appReference)
+    }
 
     @Test func map_keeps_project_schemes_referencing_kept_targets_when_their_project_is_removed() throws {
         // Given: an aggregate test scheme declared on the app project, whose test action also
