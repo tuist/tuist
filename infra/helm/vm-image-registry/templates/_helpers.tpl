@@ -29,8 +29,10 @@ storage:
     forcepathstyle: true
     secure: true
     v4auth: true
-    # 64 MiB parts: Xcode disk layers are tens of GB.
-    chunksize: 67108864
+    # 16 MiB parts. Tart splits disks into layers of at most 512 MiB, so a
+    # layer is about 32 parts, and each upload in flight buffers up to two
+    # parts: 64 MiB parts OOM-killed the write pod at 2 GiB.
+    chunksize: 16777216
   redirect:
     disable: false
   cache:

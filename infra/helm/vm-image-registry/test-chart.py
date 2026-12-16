@@ -47,6 +47,10 @@ class ChartTests(unittest.TestCase):
         limits = lambda name: find(docs, "Deployment", name)["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]
         self.assertEqual(limits("vm-image-registry-write")["memory"], "2Gi")
         self.assertEqual(limits("vm-image-registry-read")["memory"], "512Mi")
+        write = find(docs, "Deployment", "vm-image-registry-write")["spec"]["template"]["spec"]["containers"][0]
+        self.assertIn("GOMEMLIMIT", [e["name"] for e in write.get("env", [])])
+        config = yaml.safe_load(find(docs, "ConfigMap", "vm-image-registry-write")["data"]["config.yml"])
+        self.assertLessEqual(config["storage"]["s3"]["chunksize"], 32 * 1024 * 1024)
 
     def test_write_instance_admits_only_labelled_writers(self):
         policy = find(render(), "NetworkPolicy", "vm-image-registry-write")

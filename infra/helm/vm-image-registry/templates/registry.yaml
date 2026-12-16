@@ -48,6 +48,14 @@ spec:
           image: {{ printf "%s@%s" $.Values.image.repository $.Values.image.digest | quote }}
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
           args: ["serve", "/etc/distribution/config.yml"]
+          {{- if eq $role "write" }}
+          # Keep Go's heap under the pod limit so upload buffers are
+          # collected before the kernel kills the pod.
+          env:
+            - name: GOMEMLIMIT
+              valueFrom:
+                resourceFieldRef: {resource: limits.memory, divisor: "1"}
+          {{- end }}
           envFrom:
             - secretRef:
                 name: {{ required "bucket.existingSecret is required" $.Values.bucket.existingSecret | quote }}

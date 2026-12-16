@@ -126,7 +126,7 @@ jobs:
                     seccompProfile: {type: "RuntimeDefault"}},
                   containers: [{
                     name: "copy", image: $image,
-                    command: ["/busybox/sh", "-ec", "for ref in $IMAGES; do dst=\"vm-image-registry-write:5000/${ref#ghcr.io/}\"; echo \"copying $ref\"; crane copy --insecure \"$ref\" \"$dst\"; crane digest --insecure \"$dst\"; done"],
+                    command: ["/busybox/sh", "-ec", "for ref in $IMAGES; do dst=\"vm-image-registry-write:5000/${ref#ghcr.io/}\"; echo \"copying $ref\"; crane copy --insecure --jobs 2 \"$ref\" \"$dst\"; crane digest --insecure \"$dst\"; done"],
                     env: [{name: "IMAGES", value: $images}, {name: "DOCKER_CONFIG", value: "/docker"}],
                     securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
                       capabilities: {drop: ["ALL"]}},
