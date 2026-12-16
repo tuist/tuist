@@ -585,6 +585,8 @@ config :tuist, :runner_air_fleet_share_percent, 15
 # billing period. Each must match the first tier of the environment's runner
 # Stripe Price for that platform; see `Tuist.Runners.Allowance`.
 config :tuist, :runner_free_monthly_minutes, 100
+# Platforms whose pools' learned warm floors grow within hours of a new burst pattern (Tuist.Runners.LearnedWarmFloors).
+config :tuist, :runner_learned_warm_floor_fast_growth_platforms, [:linux]
 config :tuist, :runner_linux_free_monthly_minutes, 2_500
 
 # Linux OS catalog: the Ubuntu releases a Linux profile can run on. Same

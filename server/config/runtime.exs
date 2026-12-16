@@ -202,6 +202,29 @@ for {env_var, key} <- [
   end
 end
 
+# Comma-separated (`linux,macos`); empty turns fast growth off everywhere.
+case System.get_env("TUIST_RUNNER_LEARNED_WARM_FLOOR_FAST_GROWTH_PLATFORMS") do
+  nil ->
+    :ok
+
+  raw ->
+    platforms =
+      raw
+      |> String.split(",", trim: true)
+      |> Enum.map(fn
+        "linux" ->
+          :linux
+
+        "macos" ->
+          :macos
+
+        other ->
+          raise "TUIST_RUNNER_LEARNED_WARM_FLOOR_FAST_GROWTH_PLATFORMS names an unknown platform: #{inspect(other)}"
+      end)
+
+    config :tuist, :runner_learned_warm_floor_fast_growth_platforms, platforms
+end
+
 case System.get_env("TUIST_RUNNER_MACOS_SHAPES") do
   nil ->
     :ok
