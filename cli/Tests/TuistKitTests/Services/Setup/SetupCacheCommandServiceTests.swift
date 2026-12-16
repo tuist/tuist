@@ -818,6 +818,74 @@ struct SetupCacheCommandServiceTests {
             .called(1)
     }
 
+    /// A Tuist runner's compilation cache arrives warm on an attached volume, and a
+    /// full prefetch there slows the reads the build waits on.
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func setupCache_prefetchesOnlyKeysOnCIWithADurableStore() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.currentExecutablePathStub = AbsolutePath("/usr/local/bin/tuist")
+        environment.variables["CI"] = "1"
+        environment.variables["TUIST_CAS_LOG"] = "/tmp/cas.log"
+        environment.variables["TUIST_COMPILATION_CACHE_CAS_PATH"] = "/Users/runner/.tuist-compilation-cache"
+
+        let config = Tuist.test(fullHandle: "organization/project")
+        configLoader.reset()
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(config)
+
+        // When
+        try await subject.run(path: nil)
+
+        // Then
+        verify(launchAgentService)
+            .setupLaunchAgent(
+                label: .any,
+                plistFileName: .any,
+                programArguments: .any,
+                environmentVariables: .value([
+                    "TUIST_CAS_LOG": "/tmp/cas.log",
+                    "TUIST_CAS_PREFETCH": "keys",
+                ])
+            )
+            .called(1)
+    }
+
+    /// The proxy under launchd sees only the variables setup hands it, so a job's
+    /// own prefetch mode has to be forwarded over the CI default.
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func setupCache_prefersAnExplicitPrefetchModeOverTheCIDefault() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.currentExecutablePathStub = AbsolutePath("/usr/local/bin/tuist")
+        environment.variables["CI"] = "1"
+        environment.variables["TUIST_CAS_LOG"] = "/tmp/cas.log"
+        environment.variables["TUIST_CAS_PREFETCH"] = "off"
+
+        let config = Tuist.test(fullHandle: "organization/project")
+        configLoader.reset()
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(config)
+
+        // When
+        try await subject.run(path: nil)
+
+        // Then
+        verify(launchAgentService)
+            .setupLaunchAgent(
+                label: .any,
+                plistFileName: .any,
+                programArguments: .any,
+                environmentVariables: .value([
+                    "TUIST_CAS_LOG": "/tmp/cas.log",
+                    "TUIST_CAS_PREFETCH": "off",
+                ])
+            )
+            .called(1)
+    }
+
     /// The proxy on a developer machine is a long-lived LaunchAgent, so even a
     /// bounded file is state `tuist setup cache` would be creating for a reader who
     /// never asked for it.
