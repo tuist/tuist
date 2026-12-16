@@ -90,9 +90,35 @@ leader_of() {
 }
 
 # Moves one region and waits for the procedure. Submission is retried while
-# the target is not yet accepting regions (it just restarted).
+# the target is not yet accepting regions (it just restarted). A procedure
+# that rolls back leaves the region on its source; it is submitted again, up
+# to three times, because the target can fail to open a region on a transient
+# object-storage error (an HTTP 408 from Tigris on 2026-12-15 failed canary's
+# and production's deploys with every datanode healthy).
 migrate() {
-  local region=$1 from=$2 to=$3 started=$SECONDS deadline=$((SECONDS + 300)) pid state err
+  local region=$1 from=$2 to=$3 started=$SECONDS attempt
+  for attempt in 1 2 3; do
+    migrate_once "$region" "$from" "$to" && break
+    (($? == 2)) || return 1
+    if ((attempt == 3)); then
+      echo "::error::Moving region $region from datanode $from to $to rolled back three times."
+      return 1
+    fi
+    echo "::warning::Moving region $region from datanode $from to $to rolled back; retrying (attempt $((attempt + 1)) of 3)."
+    sleep $((attempt * 10))
+  done
+  # No procedure means there was nothing to do; either way the leader moved.
+  if [[ "$(leader_of "$region")" != "$to" ]]; then
+    echo "::error::Region $region is not led by datanode $to after its move."
+    return 1
+  fi
+  echo "  region $region: datanode $from -> $to in $((SECONDS - started))s"
+}
+
+# One submission. Returns 2 when the procedure rolled back and the region is
+# still led by its source, so another attempt is safe; 1 on anything else.
+migrate_once() {
+  local region=$1 from=$2 to=$3 deadline=$((SECONDS + 300)) pid state status err
   err=$(mktemp)
   while :; do
     # stderr stays out of $pid: anything a tool prints there (mise's
@@ -111,10 +137,17 @@ migrate() {
   rm -f "$err"
   while [[ -n "$pid" ]]; do
     state=$(sql "ADMIN procedure_state('$pid')" | jq -r '.[0]')
-    case "$(jq -r .status <<< "$state")" in
-      Done) break ;;
-      Running|Retrying) ;;
-      *) echo "::error::Moving region $region from datanode $from to $to failed: $state"; return 1 ;;
+    status=$(jq -r .status <<< "$state")
+    case "$status" in
+      Done) return 0 ;;
+      Running|Retrying|RollingBack) ;;
+      *)
+        if [[ "$(leader_of "$region")" == "$from" ]]; then
+          echo "::warning::Moving region $region from datanode $from to $to failed: $state"
+          return 2
+        fi
+        echo "::error::Moving region $region from datanode $from to $to failed: $state"
+        return 1 ;;
     esac
     if ((SECONDS >= deadline)); then
       echo "::error::Moving region $region from datanode $from to $to did not finish: $state"
@@ -122,12 +155,6 @@ migrate() {
     fi
     sleep 2
   done
-  # No procedure means there was nothing to do; either way the leader moved.
-  if [[ "$(leader_of "$region")" != "$to" ]]; then
-    echo "::error::Region $region is not led by datanode $to after its move."
-    return 1
-  fi
-  echo "  region $region: datanode $from -> $to in $((SECONDS - started))s"
 }
 
 all_ready() {
