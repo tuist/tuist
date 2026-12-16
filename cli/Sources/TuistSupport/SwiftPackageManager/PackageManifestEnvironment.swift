@@ -95,8 +95,10 @@ public enum PackageManifestEnvironment {
             "TUIST_CACHE_ENDPOINT",
             "TUIST_CACHE_MAX_BYTES",
             "TUIST_CACHE_SIGNING_GRANT",
-            "TUIST_RUNNER_POD_NAME",
-            "TUIST_RUNNER_POD_UID",
+            // Tuist Runners' per-host and per-job values (pool, image, pod, dispatch,
+            // the API job's ID, name and commit), which change between runs of one job.
+            "TUIST_RUNNER_*",
+            "TUIST_JOB_*",
             // A Tuist sandbox sets these afresh for every command.
             "TUIST_COMMAND_ID",
             "TUIST_OIDC_TOKEN",
