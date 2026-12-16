@@ -9,6 +9,8 @@ name: Shared tenant escape test
 # from halting it, the way tart-kubelet boots a sandbox. So the escape test's
 # host-share check sees a share, as it would on a shared VM today.
 #
+# tart exec's PATH has no /sbin, so guest commands that need pfctl set it.
+#
 # Called by runner-image-sip-on.yml after it pushes, or dispatched once this
 # file is on main.
 
@@ -91,13 +93,13 @@ jobs:
           # the log's own timestamps, so a slow pass and a stuck command look
           # different.
           guest 1800 'sudo -n /bin/bash -x /opt/tuist/shared-tenants/tenants.sh harden'
-          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sleep 3 && sudo -n pfctl -a tuist-tenants -s rules | head -5'
+          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sleep 3 && sudo -n /sbin/pfctl -a tuist-tenants -s rules'
 
       - name: Run the escape test
         timeout-minutes: 30
         run: |
           set -uo pipefail
-          perl -e 'alarm shift; exec @ARGV' 1500 tart exec "$VM_NAME" /bin/sh -c 'sudo -n /opt/tuist/shared-tenants/escape-test.sh --simulators' </dev/null 2>&1 | tee "$RUNNER_TEMP/escape-test.txt"
+          perl -e 'alarm shift; exec @ARGV' 1500 tart exec "$VM_NAME" /bin/sh -c 'sudo -n env PATH=/usr/bin:/bin:/usr/sbin:/sbin /opt/tuist/shared-tenants/escape-test.sh --simulators' </dev/null 2>&1 | tee "$RUNNER_TEMP/escape-test.txt"
           rc=${PIPESTATUS[0]}
           {
             echo "### Escape test: \`${IMAGE}\`"
