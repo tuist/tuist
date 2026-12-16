@@ -53,6 +53,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
   alias Tuist.Authorization
+  alias Tuist.Authorization.Checks
   alias Tuist.Environment
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Projects.Project
@@ -65,6 +66,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Storage
   alias Tuist.VCS.GitHubAppInstallation
+
+  require Logger
 
   @actions ~w(build test)
   @max_gradle_arguments 100
@@ -226,7 +229,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   the job checks out instead of cloning), `config` (the repository's
   `tuist.toml`, read from GitHub when absent), `preview` (false skips the
   Preview) and `idempotency_key`, and who queued
-  it: `created_by_user_id` and `created_by_token_id`.
+  it: `created_by_user_id`, `created_by_token_id` and `receives_secrets`, true
+  when they may manage the account's build secrets (`runners` `:update`).
 
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
   reason is `{:invalid, field}`, `:repository_not_connected`,
@@ -268,7 +272,8 @@ defmodule Tuist.Runners.RemoteBuilds do
             source_id: request.source_id,
             source_bundle: request.source_bundle,
             created_by_user_id: attrs[:created_by_user_id],
-            created_by_token_id: attrs[:created_by_token_id]
+            created_by_token_id: attrs[:created_by_token_id],
+            receives_secrets: attrs[:receives_secrets] == true
           })
           |> Repo.insert!()
 
@@ -392,12 +397,43 @@ defmodule Tuist.Runners.RemoteBuilds do
   Whether `subject` may read the account's job and its logs, as far as remote
   builds go: a job that is not a remote build is left to the runners read
   policy. A remote build runs a working tree's uncommitted changes, so even a
-  public account's remote builds are its members' only, as their Previews are.
+  public account's remote builds are its members' only, as their Previews are,
+  and an account token limited to some projects follows only their builds.
   """
   def job_readable?(subject, %{id: _} = account, workflow_job_id) do
-    is_nil(get(account.id, workflow_job_id)) or
-      Authorization.authorize(:runners_remote_build_read, subject, account) == :ok
+    case get(account.id, workflow_job_id) do
+      nil ->
+        true
+
+      remote_build ->
+        Authorization.authorize(:runners_remote_build_read, subject, account) == :ok and
+          project_permitted?(subject, remote_build)
+    end
   end
+
+  @doc """
+  Whether `subject` may cancel the account's remote build `workflow_job_id`
+  as whoever may start it: the account's `:remote_build_write` and the
+  project's `:remote_build`, which limits a token to its projects and to
+  issuers who still administer the account. False for any other job.
+  """
+  def cancelable?(subject, %{id: _} = account, workflow_job_id) do
+    case get(account.id, workflow_job_id) do
+      nil ->
+        false
+
+      remote_build ->
+        %{project: project} = Repo.preload(remote_build, project: :account)
+
+        Authorization.authorize(:runners_remote_build_write, subject, account) == :ok and
+          Authorization.authorize(:project_remote_build, subject, project) == :ok
+    end
+  end
+
+  defp project_permitted?(%AuthenticatedAccount{} = subject, remote_build),
+    do: Checks.project_access_permitted(subject, Repo.preload(remote_build, :project).project)
+
+  defp project_permitted?(_subject, _remote_build), do: true
 
   @doc """
   Adds to a claimed job's payload what a remote build needs besides the
@@ -453,7 +489,7 @@ defmodule Tuist.Runners.RemoteBuilds do
         # `Secrets` refuses anyway.
         secrets =
           (payload["secrets"] || %{})
-          |> Map.merge(Secrets.values(account.id))
+          |> Map.merge(build_secrets(remote_build))
           |> Map.put("TUIST_TOKEN", value)
 
         {payload, secrets} =
@@ -470,6 +506,22 @@ defmodule Tuist.Runners.RemoteBuilds do
       _ ->
         {:error, :remote_build_token_unavailable}
     end
+  end
+
+  # The script that receives them is the creator's to write (its `prepare`
+  # comes from the request's config or patch), so a build gets the secrets
+  # only when its creator could manage them.
+  defp build_secrets(%RemoteBuild{receives_secrets: false}), do: %{}
+
+  defp build_secrets(%RemoteBuild{} = remote_build) do
+    secrets = Secrets.values(remote_build.account_id)
+
+    Logger.info(
+      "remote build #{remote_build.workflow_job_id} of project #{remote_build.project_id} received build secrets " <>
+        (secrets |> Map.keys() |> Enum.sort() |> Enum.join(", "))
+    )
+
+    secrets
   end
 
   # The patch's URL reaches the script as a secret; the bundle's, the job

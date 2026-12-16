@@ -53,7 +53,7 @@ The build command follows its job until it ends, and Ctrl-C cancels it. Pass `--
 
 ## Agents, the API and MCP {#agents}
 
-Agents start remote builds the way you do, with `tuist xcodebuild --remote` or `tuist gradle --remote`. Starting a build takes an account administrator or the `account:remote_builds:write` scope. That scope starts, follows and cancels the account's remote builds, without managing runner profiles, secrets or volumes. <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> and <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> of environments connected to the account get it when they sign in, so they need no token of yours.
+Agents start remote builds the way you do, with `tuist xcodebuild --remote` or `tuist gradle --remote`. Starting a build takes an account administrator or the `account:remote_builds:write` scope. That scope starts, follows and cancels the account's remote builds, without managing runner profiles, secrets or volumes, and a token limited to some projects only follows and cancels their builds. Builds it starts don't receive the account's [build secrets](#secrets). <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> and <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> of environments connected to the account get it when they sign in, so they need no token of yours.
 
 Other tools can use the same endpoints the CLI does: `createRemoteBuild` queues a build and `getRemoteBuild` returns its job and Preview. See the [API reference](https://tuist.dev/api/docs).
 
@@ -61,7 +61,7 @@ The <.localized_link href="/guides/features/agentic-coding/mcp">MCP server</.loc
 
 ## Build secrets {#secrets}
 
-Private dependencies need credentials, such as a token for a private package repository. Store them as build secrets of the account, which every remote build receives as environment variables:
+Private dependencies need credentials, such as a token for a private package repository. Store them as build secrets of the account, which remote builds receive as environment variables:
 
 ```bash
 tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
@@ -69,5 +69,7 @@ printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
 tuist runner secret list                      # names only; values never leave Tuist
 tuist runner secret delete GITHUB_TOKEN
 ```
+
+A build receives the secrets only when whoever started it can manage them: an account administrator, or a token with the `account:runners:write` scope. A build runs the scripts its starter sends, so anyone who could start it with the secrets could read them. Builds that agents start with `account:remote_builds:write`, including Amp orbs and Claude Code sessions, run without them. Only the account's members can list the secret names, even when the account is public.
 
 Secret values are masked in the job's log. A name starts with a letter or underscore, contains only letters, digits and underscores, and can't start with `TUIST_`, which Tuist sets itself. A value holds up to 32 KB, and an account holds up to 100 secrets.

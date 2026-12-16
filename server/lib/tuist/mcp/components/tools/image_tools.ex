@@ -448,15 +448,15 @@ defmodule Tuist.MCP.Components.Tools.UpdateAccountImage do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns),
-         {:ok, image} <- update(account, arguments) do
+         {:ok, image} <- update(account, arguments, MCPTool.authenticated_subject(conn.assigns)) do
       MCPTool.json_response(Images.serialize(image), __MODULE__)
     else
       {:error, message} -> EMCP.Tool.error(message)
     end
   end
 
-  defp update(account, %{"image_id" => id} = arguments) do
-    case Images.update_source(account, id, %{source: arguments["source"], dockerfile: arguments["dockerfile"]}) do
+  defp update(account, %{"image_id" => id} = arguments, subject) do
+    case Images.update_source(account, id, %{source: arguments["source"], dockerfile: arguments["dockerfile"]}, subject) do
       {:ok, image} -> {:ok, image}
       {:error, %Ecto.Changeset{} = changeset} -> {:error, Images.registration_error_message(changeset)}
       {:error, :not_found} -> {:error, "Image not found."}

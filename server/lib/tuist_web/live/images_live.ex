@@ -289,7 +289,7 @@ defmodule TuistWeb.ImagesLive do
         else: %{source: String.trim(socket.assigns.update_source)}
 
     with_authorized(socket, fn account ->
-      case Images.update_source(account, id, attrs) do
+      case Images.update_source(account, id, attrs, socket.assigns.current_user) do
         {:ok, _image} ->
           {:noreply,
            socket

@@ -21,6 +21,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
   alias Tuist.MCP.Components.Tools.UpdateRunnerProfile
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.JobMetrics
   alias Tuist.Runners.Jobs
@@ -529,7 +530,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
 
       script =
         job["workflow_job_id"]
-        |> Tuist.Runners.APIJobs.get_job()
+        |> APIJobs.get_job()
         |> Map.fetch!(:payload)
         |> JSON.decode!()
         |> Map.fetch!("script")
@@ -568,6 +569,40 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
                  current_subject: %AuthenticatedAccount{account: member.account, scopes: ["mcp"]},
                  current_user: member
                })
+    end
+
+    test "only a build an administrator queues receives the account's build secrets", %{
+      account: account,
+      project: project,
+      admin: admin
+    } do
+      stub(CLI, :latest_release, fn -> "4.220.1" end)
+      stub(Tuist.GitHub.App, :create_scoped_installation_token, fn _, _, _ -> {:ok, %{token: "ghs", expires_at: nil}} end)
+      {:ok, _secret} = Tuist.Runners.Secrets.put(account, "NPM_TOKEN", "npm_production_value")
+
+      secrets = fn assigns ->
+        %{"structuredContent" => %{"job" => %{"workflow_job_id" => job_id}}} =
+          StartRemoteBuild.call(%Plug.Conn{assigns: assigns}, gradle_build_arguments(account, project))
+
+        {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job_id)
+        acquisition["secrets"]
+      end
+
+      # An Amp orb's or a Claude Code session's identity.
+      agent = %AuthenticatedAccount{
+        account: account,
+        all_projects: true,
+        scopes: ["mcp", "account:remote_builds:write"]
+      }
+
+      refute Map.has_key?(secrets.(%{current_subject: agent}), "NPM_TOKEN")
+
+      assert secrets.(%{
+               current_subject: %AuthenticatedAccount{account: admin.account, scopes: ["mcp"]},
+               current_user: admin
+             })[
+               "NPM_TOKEN"
+             ] == "npm_production_value"
     end
   end
 

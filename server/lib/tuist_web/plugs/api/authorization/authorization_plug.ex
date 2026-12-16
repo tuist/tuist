@@ -21,6 +21,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
   def init({:account, :runners}), do: {:account, :runners}
   def init({:account, :runners, :update}), do: {:account, :runners, :update}
   def init({:account, :runners, :remote_build_write}), do: {:account, :runners, :remote_build_write}
+  def init({:account, :runners, :remote_build_read}), do: {:account, :runners, :remote_build_read}
 
   def init({:account, :account, action} = opts) when action in @account_actions, do: opts
 
@@ -42,7 +43,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
     authorize_account(conn, category)
   end
 
-  def call(conn, {:account, :runners, action}) when action in [:update, :remote_build_write] do
+  def call(conn, {:account, :runners, action}) when action in [:update, :remote_build_write, :remote_build_read] do
     authorize_account(conn, :runners, action)
   end
 

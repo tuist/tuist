@@ -14,6 +14,7 @@ defmodule TuistWeb.API.ImagesController do
   alias TuistWeb.API.Schemas.AccountImageUsage
   alias TuistWeb.API.Schemas.AccountImageVersion
   alias TuistWeb.API.Schemas.Error
+  alias TuistWeb.Authentication
 
   plug TuistWeb.Plugs.LoaderPlug
   plug AuthorizationPlug, {:account, :account, :images_update}
@@ -163,7 +164,7 @@ defmodule TuistWeb.API.ImagesController do
     }
 
   def update(%{assigns: %{selected_account: account}, params: %{image_id: id}, body_params: body} = conn, _params) do
-    case Images.update_source(account, id, body) do
+    case Images.update_source(account, id, body, Authentication.authenticated_subject(conn)) do
       {:ok, image} ->
         conn |> put_status(:accepted) |> json(serialize(image))
 

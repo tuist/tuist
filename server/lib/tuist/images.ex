@@ -28,6 +28,8 @@ defmodule Tuist.Images do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Sandbox
 
+  require Logger
+
   @max_per_account 20
 
   # A converted image runs as sandbox template `img-<artifact sha256>`, which
@@ -273,19 +275,22 @@ defmodule Tuist.Images do
   An image that never converted runs nothing yet, so it takes the new source
   in place and builds it, which also retries a failed first build. The edit
   stays when the build cannot start, leaving the image registered.
+
+  It logs `subject`, who asked, since the new source runs in the account's
+  jobs and sessions.
   """
-  def update_source(%Account{id: account_id} = account, id, attrs) do
+  def update_source(%Account{id: account_id} = account, id, attrs, subject) do
     with {:ok, image} <- get(account, id) do
       if unbuilt?(image),
-        do: rebuild_in_place(account, image, attrs),
-        else: update_with_candidate(account, account_id, image, attrs)
+        do: rebuild_in_place(account, image, attrs, subject),
+        else: update_with_candidate(account, account_id, image, attrs, subject)
     end
   end
 
   @doc "Whether `image` has not converted yet: registered, or failed on its first build."
   def unbuilt?(%Image{state: state, artifact: artifact}), do: state in ["registered", "failed"] and is_nil(artifact)
 
-  defp rebuild_in_place(account, image, attrs) do
+  defp rebuild_in_place(account, image, attrs, subject) do
     # A first build has nothing to compare with, so a digest source builds as is.
     {source, dockerfile} =
       case new_source(image, attrs) do
@@ -298,15 +303,25 @@ defmodule Tuist.Images do
       |> pinned_changeset(%{source: source, dockerfile: dockerfile})
       |> Changeset.change(state: "registered", build_error: nil, build_message: nil)
 
-    with {:ok, _edited} <- Repo.update(changeset) do
-      Builds.request(account, image.id)
+    with {:ok, edited} <- Repo.update(changeset),
+         {:ok, _built} = built <- Builds.request(account, image.id) do
+      log_update(account, image, edited, subject)
+      built
     end
   end
 
-  defp update_with_candidate(account, account_id, image, attrs) do
+  defp log_update(account, image, updated, subject) do
+    Logger.info(
+      "images: update of image #{image.id} of account #{account.id} to " <>
+        "#{updated.source || "its Dockerfile"} by #{Tuist.Sandboxes.guest_actor(subject, nil)}"
+    )
+  end
+
+  defp update_with_candidate(account, account_id, image, attrs, subject) do
     with {:ok, candidate} <- insert_candidate(image, account_id, attrs) do
       case Builds.request(account, candidate.id) do
         {:ok, _candidate} ->
+          log_update(account, image, candidate, subject)
           {:ok, image}
 
         {:error, reason} ->
