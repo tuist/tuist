@@ -69,6 +69,32 @@ defmodule Tuist.Sandboxes.PortsTest do
     assert {:error, :unauthorized} = Ports.redeem(port.id, code, "nonce")
   end
 
+  test "page grants admit members' sessions to one exposure for an hour and end with the session", %{
+    sandbox: sandbox,
+    session: session
+  } do
+    now = DateTime.truncate(Tuist.Time.utc_now(), :second)
+    stub(Tuist.Time, :utc_now, fn -> now end)
+    {:ok, port} = Ports.expose(sandbox, 3300)
+    {:ok, other} = Ports.expose(sandbox, 3301)
+
+    foreign_session =
+      AccountsFixtures.user_fixture() |> Accounts.generate_user_session_token() |> Accounts.get_user_session()
+
+    assert {:error, :forbidden} = Ports.issue_page_grant(port, foreign_session)
+
+    {:ok, grant} = Ports.issue_page_grant(port, session)
+    assert {:ok, _} = Ports.validate(port.id, grant)
+    assert {:error, :unauthorized} = Ports.validate(other.id, grant)
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, 3600) end)
+    assert {:error, :unauthorized} = Ports.validate(port.id, grant)
+
+    stub(Tuist.Time, :utc_now, fn -> now end)
+    {:ok, grant} = Ports.issue_page_grant(port, session)
+    Repo.delete!(Repo.get!(UserToken, session.id))
+    assert {:error, :unauthorized} = Ports.validate(port.id, grant)
+  end
+
   test "grants expire at one hour and fail closed when sandbox access is disabled", %{sandbox: sandbox, session: session} do
     now = DateTime.truncate(Tuist.Time.utc_now(), :second)
     stub(Tuist.Time, :utc_now, fn -> now end)

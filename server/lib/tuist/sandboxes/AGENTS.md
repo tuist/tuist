@@ -1772,6 +1772,19 @@ socket, the poller and the caller share a replica:
   views on its Mac were active in the last 5 minutes, since six full-size
   streams saturate the Mac's encoder. Reopening a view that already serves
   skips the wait exec.
+  The dashboard page `/:account/simulators/:id` (`TuistWeb.SimulatorLive`,
+  the `SimulatorScreen` hook) plays the same stream in the browser, and the
+  view API and MCP tool return it as `dashboard_url`, the link an agent gives
+  a person. `Simulators.page_view/2` checks `Ports.authorize/2` and the
+  session policy before simstream starts, then issues a page grant
+  (`Ports.issue_page_grant/2`): a `PortSession` row for the viewer's sign-in
+  session, without a challenge, for an hour. The page opens its WebSocket from
+  the Tuist origin with the grant as `tuist_port_grant`, and the gateway takes
+  that only from `APP_URL`'s origin and only for an upgrade, since its
+  responses forbid framing and the ports domain's cookies don't reach a
+  tuist.dev page. `validate/2` rechecks the session and access every 30
+  seconds, so signing out or losing access ends the stream. The router's CSP
+  allows `wss://*.<ports domain>` in `connect-src` for it.
 
 ## Related Context
 

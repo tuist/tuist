@@ -1,0 +1,222 @@
+<div id="simulator">
+  <.button
+    navigate={~p"/#{@selected_account.name}/sandboxes/instances"}
+    variant="secondary"
+    size="medium"
+    label={dgettext("dashboard_sandboxes", "Instances")}
+    data-part="back-button"
+  >
+    <:icon_left><.arrow_left /></:icon_left>
+  </.button>
+
+  <div data-part="header">
+    <div data-part="title">
+      <h1>{@simulator.device_type}</h1>
+      <.badge
+        label={dgettext("dashboard_sandboxes", "iOS simulator")}
+        color="neutral"
+        style="light-fill"
+        size="medium"
+      />
+    </div>
+  </div>
+
+  <.flash_alerts flash={@flash} />
+
+  <div data-part="workspace">
+    <.card
+      id="simulator-card"
+      title={dgettext("dashboard_sandboxes", "Live view")}
+      icon="device_mobile"
+      data-part="device-card"
+    >
+      <:actions>
+        <%!-- The hook writes the connection state here, so LiveView leaves it alone. --%>
+        <span
+          id="simulator-connection"
+          phx-update="ignore"
+          data-part="connection"
+          data-state="connecting"
+        >
+          <span data-part="dot"></span>
+          <span data-part="connection-label">{dgettext("dashboard_sandboxes", "Connecting")}</span>
+        </span>
+        <.button
+          id="simulator-home"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Home")}
+          title={dgettext("dashboard_sandboxes", "Home (⇧⌘H)")}
+          data-simulator-button="home"
+        >
+          <.icon name="smart_home" />
+        </.button>
+        <.button
+          id="simulator-lock"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Lock")}
+          title={dgettext("dashboard_sandboxes", "Lock (⌘L)")}
+          data-simulator-button="lock"
+        >
+          <.icon name="lock" />
+        </.button>
+        <.button
+          id="simulator-screenshot"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Save screenshot")}
+          title={dgettext("dashboard_sandboxes", "Save screenshot")}
+          data-simulator-screenshot
+        >
+          <.icon name="photo" />
+        </.button>
+        <.button
+          id="simulator-fullscreen-button"
+          phx-hook="RunnerVNCFullscreen"
+          variant="secondary"
+          size="medium"
+          label={dgettext("dashboard_sandboxes", "Full screen")}
+          aria-label={dgettext("dashboard_sandboxes", "Full screen")}
+          data-fullscreen-toggle
+          data-fullscreen-target="#simulator-card"
+          data-fullscreen-enter-label={dgettext("dashboard_sandboxes", "Full screen")}
+          data-fullscreen-exit-label={dgettext("dashboard_sandboxes", "Exit full screen")}
+        >
+          <:icon_left><.icon name="maximize" /></:icon_left>
+        </.button>
+      </:actions>
+      <.card_section data-part="stage-section">
+        <div data-part="stage">
+          <%!-- LiveView still patches an ignored element's own attributes, which
+          would drop the state the hook sets on it, so the hook sits inside. --%>
+          <div id="simulator-device-container" phx-update="ignore">
+            <div
+              id="simulator-device"
+              data-part="device"
+              phx-hook="SimulatorScreen"
+              data-status-connecting={dgettext("dashboard_sandboxes", "Starting the stream…")}
+              data-status-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting…")}
+              data-status-unsupported={
+                dgettext(
+                  "dashboard_sandboxes",
+                  "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
+                )
+              }
+              data-label-connecting={dgettext("dashboard_sandboxes", "Connecting")}
+              data-label-streaming={dgettext("dashboard_sandboxes", "Live")}
+              data-label-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting")}
+              data-label-failed={dgettext("dashboard_sandboxes", "Unavailable")}
+              data-screenshot-name={"#{@simulator.device_type}-#{short_id(@simulator.id)}"}
+              tabindex="0"
+            >
+              <canvas data-part="screen"></canvas>
+              <div data-part="status">
+                <span data-part="spinner"></span>
+                <span data-part="label">{dgettext("dashboard_sandboxes", "Starting the stream…")}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div data-part="shortcuts">
+          <span><.shortcut_key size="small">Click</.shortcut_key>
+          {dgettext("dashboard_sandboxes", "Tap")}</span>
+          <span><.shortcut_key size="small">Drag</.shortcut_key>
+          {dgettext("dashboard_sandboxes", "Swipe")}</span>
+          <span>
+            <.shortcut_key size="small">⌥</.shortcut_key>
+            {dgettext("dashboard_sandboxes", "Two fingers")}
+          </span>
+          <span><.shortcut_key size="small">⌘V</.shortcut_key>
+          {dgettext("dashboard_sandboxes", "Paste")}</span>
+        </div>
+      </.card_section>
+    </.card>
+
+    <div data-part="panel">
+      <.card title={dgettext("dashboard_sandboxes", "Details")} icon="info_circle">
+        <.card_section>
+          <dl data-part="details">
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Simulator ID")}</dt>
+              <dd title={@simulator.id}>{@simulator.id}</dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Device")}</dt>
+              <dd>{@simulator.device_type}</dd>
+            </div>
+            <div :if={@simulator.runtime}>
+              <dt>{dgettext("dashboard_sandboxes", "Runtime")}</dt>
+              <dd>{@simulator.runtime}</dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Mac")}</dt>
+              <dd>
+                <.link navigate={
+                  ~p"/#{@selected_account.name}/sandboxes/#{@simulator.sandbox_id}"
+                }>
+                  {short_id(@simulator.sandbox_id)}
+                </.link>
+              </dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Created")}</dt>
+              <dd title={time(@simulator.inserted_at)}>
+                {relative_time(@simulator.inserted_at)}
+              </dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Last active")}</dt>
+              <dd title={time(@simulator.last_active_at)}>
+                {relative_time(@simulator.last_active_at)}
+              </dd>
+            </div>
+          </dl>
+        </.card_section>
+      </.card>
+
+      <.card
+        title={dgettext("dashboard_sandboxes", "App log")}
+        icon="file_text"
+        data-part="logs-card"
+      >
+        <.card_section>
+          <form id="simulator-logs-form" phx-submit="fetch_logs" data-part="logs-form">
+            <.text_input
+              id="simulator-logs-app-id"
+              name="app_id"
+              value={@log_app_id}
+              placeholder="dev.tuist.app"
+              autocomplete="off"
+            />
+            <.button
+              type="submit"
+              variant="secondary"
+              size="medium"
+              label={
+                if @logs_loading,
+                  do: dgettext("dashboard_sandboxes", "Reading…"),
+                  else: dgettext("dashboard_sandboxes", "Read log")
+              }
+              disabled={@logs_loading}
+            />
+          </form>
+          <p :if={@logs_error} id="simulator-logs-error" data-part="logs-error">{@logs_error}</p>
+          <pre :if={@logs && @logs.logs != ""} id="simulator-logs" data-part="logs">{@logs.logs}</pre>
+          <p :if={@logs && @logs.logs == ""} data-part="logs-empty">
+            {dgettext("dashboard_sandboxes", "The app logged nothing in the last 5 minutes.")}
+          </p>
+          <p :if={is_nil(@logs) and is_nil(@logs_error)} data-part="logs-empty">
+            {dgettext(
+              "dashboard_sandboxes",
+              "Enter a bundle ID to read the app's last 5 minutes of logs."
+            )}
+          </p>
+        </.card_section>
+      </.card>
+    </div>
+  </div>
+</div>

@@ -971,7 +971,7 @@ defmodule Tuist.MCP.Components.Tools.OpenSimulatorView do
   @impl EMCP.Tool
   def description,
     do:
-      "Open a live view of a cloud simulator, by its `simulator_id`: a WebSocket that streams its screen as H.264 and takes touches, keys and text, for a program that shows it to a person. Agents drive the simulator through the device tools, such as `send_sandbox_device_input` and `get_sandbox_screenshot`, instead. The view stops 5 minutes after its last viewer leaves; opening it again restarts it. Requires an account member."
+      "Open a live view of a cloud simulator, by its `simulator_id`: a WebSocket that streams its screen as H.264 and takes touches, keys and text, for a program that shows it to a person. To let a person try the simulator, give them `dashboard_url`, which opens it in their browser once they sign in to Tuist. Agents drive the simulator through the device tools, such as `send_sandbox_device_input` and `get_sandbox_screenshot`, instead. The view stops 5 minutes after its last viewer leaves; opening it again restarts it. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_simulator_view, conn, args)
 end

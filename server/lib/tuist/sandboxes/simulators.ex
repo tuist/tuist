@@ -20,6 +20,7 @@ defmodule Tuist.Sandboxes.Simulators do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.UserToken
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.Authorization
@@ -257,6 +258,59 @@ defmodule Tuist.Sandboxes.Simulators do
   def view(%Simulator{platform: :android}, _viewer), do: {:error, :devices_unsupported}
 
   def view(%Simulator{} = simulator, viewer) do
+    with {:ok, exposed} <- open_view(simulator) do
+      url = Ports.url(exposed)
+
+      {:ok,
+       %{
+         simulator_id: simulator.id,
+         url: url,
+         websocket_url: String.replace_prefix(url, "https://", "wss://"),
+         access_token: Ports.access_token(exposed, viewer),
+         stream_token: view_token(simulator),
+         dashboard_url: dashboard_url(simulator)
+       }}
+    end
+  end
+
+  @doc """
+  The simulator's page on the dashboard (`TuistWeb.SimulatorLive`), where an
+  account member signed in to Tuist watches and uses it in the browser.
+  """
+  def dashboard_url(%Simulator{} = simulator) do
+    %Account{name: name} = Repo.get!(Account, simulator.account_id)
+    Environment.app_url(path: "/#{name}/simulators/#{simulator.id}", route_type: :app)
+  end
+
+  @doc """
+  Opens the simulator's live view for a dashboard page signed in with
+  `session` (a `UserToken`). The page connects a WebSocket from the Tuist
+  origin to `websocket_url`, which carries a grant for the session
+  (`Ports.issue_page_grant/2`), with `stream_token` as the subprotocol
+  `token.<stream_token>`.
+  """
+  def page_view(%Simulator{platform: :android}, _session), do: {:error, :devices_unsupported}
+
+  def page_view(%Simulator{} = simulator, %UserToken{} = session) do
+    host = Repo.preload(Repo.get!(Sandbox, simulator.sandbox_id), :account)
+
+    # Checked before the daemon starts as well as when the grant is issued.
+    with :ok <- Ports.authorize(session.user, host),
+         :ok <- Ports.session_policy(session, host.account),
+         {:ok, exposed} <- open_view(simulator),
+         {:ok, grant} <- Ports.issue_page_grant(exposed, session) do
+      url = String.replace_prefix(Ports.url(exposed), "https://", "wss://")
+
+      {:ok,
+       %{
+         simulator_id: simulator.id,
+         websocket_url: url <> "?" <> URI.encode_query(%{"tuist_port_grant" => grant}),
+         stream_token: view_token(simulator)
+       }}
+    end
+  end
+
+  defp open_view(%Simulator{} = simulator) do
     with :ok <- ready(simulator),
          {:ok, simulator} <- assign_view_port(simulator) do
       host = Repo.get!(Sandbox, simulator.sandbox_id)
@@ -275,19 +329,7 @@ defmodule Tuist.Sandboxes.Simulators do
           )
         end)
 
-      with :ok <- started,
-           {:ok, exposed} <- Ports.expose(host, simulator.view_port) do
-        url = Ports.url(exposed)
-
-        {:ok,
-         %{
-           simulator_id: simulator.id,
-           url: url,
-           websocket_url: String.replace_prefix(url, "https://", "wss://"),
-           access_token: Ports.access_token(exposed, viewer),
-           stream_token: view_token(simulator)
-         }}
-      end
+      with :ok <- started, do: Ports.expose(host, simulator.view_port)
     end
   end
 
