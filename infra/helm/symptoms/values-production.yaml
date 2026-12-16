@@ -1,6 +1,16 @@
 environment: production
 host: symptoms-production.taild6d7bb.ts.net
 
+# TLS to production's Pulse, which serves it (infra/helm/pulse tls.mode serve).
+# See README.md, "Pulse TLS", for the no-deploy revert.
+pulse:
+  tls: true
+
+# TLS to production's Pulse, which serves it (infra/helm/pulse tls.mode serve).
+# See README.md, "Pulse TLS", for the no-deploy revert.
+pulse:
+  tls: true
+
 # Temporary headroom while the first packed-history refresh reads legacy snapshots.
 resources:
   limits:
