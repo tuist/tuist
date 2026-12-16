@@ -8426,16 +8426,20 @@ struct PackageInfoMapperTests {
 
     @Test(
         .inTemporaryDirectory, .withMockedSwiftVersionProvider
-    ) func map_addsSwiftBackDeploymentLibrariesToRunpathSearchPaths() async throws {
+    ) func map_limitsSwiftBackDeploymentRunpathsToBuildActions() async throws {
         let basePath = try #require(FileSystem.temporaryTestDirectory)
         try await fileSystem.makeDirectory(
             at: basePath.appending(try RelativePath(validating: "Package/Sources/Library"))
         )
 
+        let paths = [
+            "$(TOOLCHAIN_DIR)/usr/lib/swift-6.2/$(PLATFORM_NAME)",
+            "$(TOOLCHAIN_DIR)/usr/lib/swift-test/$(PLATFORM_NAME)",
+        ]
         let backDeploymentProvider = MockSwiftBackDeploymentLibrariesProviding()
         given(backDeploymentProvider)
             .runpathSearchPaths()
-            .willReturn(["$(TOOLCHAIN_DIR)/usr/lib/swift-test/$(PLATFORM_NAME)"])
+            .willReturn(paths)
 
         let project = try await SwiftBackDeploymentLibrariesProvider.$current.withValue(backDeploymentProvider) {
             try await subject.map(
@@ -8450,7 +8454,7 @@ struct PackageInfoMapperTests {
                         targets: [
                             .test(name: "Library"),
                         ],
-                        platforms: [.ios],
+                        platforms: [.ios, .macos],
                         cLanguageStandard: nil,
                         cxxLanguageStandard: nil,
                         swiftLanguageVersions: nil
@@ -8460,12 +8464,16 @@ struct PackageInfoMapperTests {
         }
 
         let mappedTarget = try #require(project?.targets.first(where: { $0.name == "Library" }))
+        let settings = try #require(mappedTarget.settings?.base)
         #expect(
-            mappedTarget.settings?.base["LD_RUNPATH_SEARCH_PATHS"] == .array([
+            settings["LD_RUNPATH_SEARCH_PATHS"] == .array([
                 "$(inherited)",
-                "$(TOOLCHAIN_DIR)/usr/lib/swift-test/$(PLATFORM_NAME)",
+                "$(TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_$(ACTION))",
             ])
         )
+        #expect(settings["TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_build"] == .array(paths))
+        #expect(settings["TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_install"] == nil)
+        #expect(settings["TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_archive"] == nil)
     }
 
     @Test(
