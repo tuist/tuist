@@ -308,6 +308,68 @@ func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing
 	}
 }
 
+// heldSource holds the read of one chunk until release closes.
+type heldSource struct {
+	*memSource
+	hold    int
+	once    sync.Once
+	reading chan struct{}
+	release chan struct{}
+}
+
+func (h *heldSource) Chunk(ctx context.Context, i int) ([]byte, error) {
+	if i == h.hold {
+		h.once.Do(func() { close(h.reading) })
+		<-h.release
+	}
+	return h.memSource.Chunk(ctx, i)
+}
+
+func TestTheFillWaitsWhileTheGuestWaitsOnAFault(t *testing.T) {
+	held := yieldMax
+	yieldMax = time.Minute
+	t.Cleanup(func() { yieldMax = held })
+	src := &heldSource{memSource: newSource(), hold: 5, reading: make(chan struct{}), release: make(chan struct{})}
+	fill := make(chan struct{})
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, FillAfter: fill, YieldToFaults: true})
+	// Cleanups run last first: let the held read go before start's waits
+	// on Serve.
+	released := sync.OnceFunc(func() { close(src.release) })
+	t.Cleanup(released)
+	at := 5*testChunk + pageSize
+	fmt.Fprintln(r.stdin, strconv.Itoa(at))
+	<-src.reading
+	close(fill)
+	time.Sleep(200 * time.Millisecond)
+	if n := src.calls.Load(); n != 0 {
+		t.Fatalf("the fill read %d chunks while the guest waited on its fault", n)
+	}
+	released()
+	waited := make(chan error, 1)
+	go func() { waited <- r.cmd.Wait() }()
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("guest: %v: %s", err, r.out)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("guest still waiting on its memory: %+v", r.srv.Stats())
+	}
+	if got := strings.TrimSpace(r.out.String()); got != digest(src.data[at:at+pageSize]) {
+		t.Fatalf("guest read the wrong page")
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for r.srv.Stats().Filled < 8 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the fill never finished: %+v", r.srv.Stats())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s := r.srv.Stats(); s.Faulted != 1 || s.YieldWait < 100*time.Millisecond {
+		t.Fatalf("stats %+v, expected one faulted chunk and the fill's wait on it", s)
+	}
+}
+
 func TestEveryPageReadsBackThroughFaults(t *testing.T) {
 	src := newSource()
 	r := start(t, src, Options{FaultWorkers: 4})

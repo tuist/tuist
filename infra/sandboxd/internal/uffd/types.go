@@ -64,6 +64,10 @@ type Options struct {
 	// install them, taking a chunk the guest waits on first.
 	Prefetch        []int
 	PrefetchWorkers int
+	// YieldToFaults holds each prefetch and fill read, for a few
+	// milliseconds at most, while the guest waits on a fault read, so the
+	// source's reads go to the guest first.
+	YieldToFaults bool
 	// Release unregisters the guest's memory from the userfaultfd once every
 	// chunk is installed, and Serve then returns: the process no longer
 	// depends on this server. A page the guest later frees (Firecracker's
@@ -94,4 +98,7 @@ type Stats struct {
 	FaultQueue   time.Duration `json:"fault_queue"`
 	FaultRead    time.Duration `json:"fault_read"`
 	FaultWaitMax time.Duration `json:"fault_wait_max"`
+	// YieldWait sums the time prefetch and fill reads waited on the
+	// guest's faults (YieldToFaults).
+	YieldWait time.Duration `json:"yield_wait"`
 }

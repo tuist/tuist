@@ -980,6 +980,9 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 		served <- server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, FillAfter: restored, Release: true,
 			Prefetch: prefetch, PrefetchWorkers: resumePrefetchWorkers,
+			// Reading ahead around faults (twice) made the guest's own
+			// reads slower, so the prefetch and fill now wait for them.
+			YieldToFaults: true,
 			OnLoaded: func(stats uffd.Stats) {
 				sb.mu.Lock()
 				if stats.Released {
@@ -1021,7 +1024,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	log.Info("sandbox memory faults before the resume answered", "elapsed", time.Since(started), "faulted", stats.Faulted,
 		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
 		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet),
-		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed)
+		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed, "yield_wait", stats.YieldWait)
 	if err := saveWorkingSet(sb.root, workingSetFile, workingSet); err != nil {
 		log.Warn("saving the memory working set failed", "error", err)
 	}

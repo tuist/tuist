@@ -48,6 +48,11 @@ const (
 // fetchBackoff is a variable so tests do not wait it out.
 var fetchBackoff = time.Second
 
+// yieldMax bounds how long one background read waits for the guest's fault
+// reads (Options.YieldToFaults), so the prefetch and the fill still progress
+// while the guest faults without pause. A variable so tests can hold it.
+var yieldMax = 5 * time.Millisecond
+
 // Server is the page fault handler for one Firecracker process.
 type Server struct {
 	ln   *net.UnixListener
@@ -77,6 +82,9 @@ type Server struct {
 	// it was installed (Unix ns), whoever was fetching it.
 	faultedAt                                      []atomic.Int64
 	faultWait, faultQueue, faultRead, faultWaitMax atomic.Int64
+	// faultsPending counts the chunks queued for the guest's faults and not
+	// installed yet; yieldWait, the time background reads waited on them.
+	faultsPending, yieldWait atomic.Int64
 }
 
 // Listen opens the socket Firecracker connects to, readable by its owner
@@ -131,7 +139,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			for {
 				select {
 				case i := <-s.faultQ:
-					if err := s.fetch(ctx, i, &s.faulted); err != nil {
+					if err := s.serveFault(ctx, i); err != nil {
 						cancel(err)
 						return
 					}
@@ -151,12 +159,16 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 				for ctx.Err() == nil {
 					select {
 					case i := <-s.faultQ:
-						if err := s.fetch(ctx, i, &s.faulted); err != nil {
+						if err := s.serveFault(ctx, i); err != nil {
 							cancel(err)
 							return
 						}
 						continue
 					default:
+					}
+					if err := s.yield(ctx); err != nil {
+						cancel(err)
+						return
 					}
 					n := int(s.prefetchNext.Add(1) - 1)
 					if n >= len(opts.Prefetch) {
@@ -194,12 +206,16 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 				// so the fill workers serve its faults too.
 				select {
 				case i := <-s.faultQ:
-					if err := s.fetch(ctx, i, &s.faulted); err != nil {
+					if err := s.serveFault(ctx, i); err != nil {
 						cancel(err)
 						return
 					}
 					continue
 				default:
+				}
+				if err := s.yield(ctx); err != nil {
+					cancel(err)
+					return
 				}
 				i := int(s.next.Add(1) - 1)
 				if i >= chunks {
@@ -306,6 +322,7 @@ func (s *Server) Stats() Stats {
 		FaultQueue:   time.Duration(s.faultQueue.Load()),
 		FaultRead:    time.Duration(s.faultRead.Load()),
 		FaultWaitMax: time.Duration(s.faultWaitMax.Load()),
+		YieldWait:    time.Duration(s.yieldWait.Load()),
 	}
 }
 
@@ -413,6 +430,7 @@ func (s *Server) events(ctx context.Context) error {
 				s.faultedAt[i].CompareAndSwap(0, time.Now().UnixNano())
 			}
 			if s.state[i].CompareAndSwap(chunkMissing, chunkClaimed) {
+				s.faultsPending.Add(1)
 				s.faultQ <- i
 			} else if s.state[i].Load() == chunkInstalled {
 				if err := s.zeroPage(addr); err != nil {
@@ -446,6 +464,42 @@ func (s *Server) offsetOf(addr uint64) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// serveFault fetches chunk i, which the guest waits on.
+func (s *Server) serveFault(ctx context.Context, i int) error {
+	defer s.faultsPending.Add(-1)
+	return s.fetch(ctx, i, &s.faulted)
+}
+
+// yield holds a prefetch or fill read, with Options.YieldToFaults, while a
+// chunk the guest faulted on is still queued or being read, serving queued
+// faults meanwhile, for at most yieldMax. Every read on the image's disk
+// slowed the ones the guest waits on (production, 2026-12-14 and 12-16), and
+// the disk's own queue does not order them: the node's NVMe runs without an
+// I/O scheduler, so the kernel's idle priority class would not apply.
+func (s *Server) yield(ctx context.Context) error {
+	if !s.opts.YieldToFaults || s.faultsPending.Load() == 0 {
+		return nil
+	}
+	started := time.Now()
+	defer func() { s.yieldWait.Add(int64(time.Since(started))) }()
+	deadline := time.NewTimer(yieldMax)
+	defer deadline.Stop()
+	for s.faultsPending.Load() > 0 {
+		select {
+		case i := <-s.faultQ:
+			if err := s.serveFault(ctx, i); err != nil {
+				return err
+			}
+		case <-time.After(200 * time.Microsecond):
+		case <-deadline.C:
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	return nil
 }
 
 func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error {
