@@ -200,6 +200,11 @@ jobs:
       - name: Test
         env:
           TUIST_EE: 1
+          # The plan's `coverage: false` does not stop Tuist.swift's coverage
+          # upload, and while a run uploads coverage the suites marked
+          # `.coverageAttribution` run one test at a time (TestCoverageAttribution
+          # 0.6.0). That doubled this gate to ~9.5 minutes on 2026-12-16.
+          TUIST_COVERAGE_UPLOAD: "0"
           TEST_RUNNER_TUIST_AUTH_EMAIL: ${{ secrets.TUIST_CANARY_ACCEPTANCE_EMAIL }}
           TEST_RUNNER_TUIST_AUTH_PASSWORD: ${{ secrets.TUIST_CANARY_ACCEPTANCE_PASSWORD }}
         run: |
