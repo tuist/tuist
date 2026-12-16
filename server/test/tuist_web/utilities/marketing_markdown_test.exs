@@ -585,7 +585,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert markdown =~
              "| Test Insights | 5M passing test cases | 5M passing test cases; + $2 per additional million | Custom |"
 
-    assert markdown =~ "| macOS (Apple M5 Pro) | 8 | 24 GB | $0.05 |"
+    assert markdown =~ "| macOS (Apple M5 Pro) | 9 | 24 GB | $0.05 |"
     assert markdown =~ "| Linux (x86-64) | 2 | 4 GB | $0.002 |"
     assert markdown =~ "| Linux (x86-64) | 2 | 8 GB | $0.0024 |"
     assert markdown =~ "USD per minute"

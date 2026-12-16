@@ -24,7 +24,7 @@ Hardware figures below are what each provider documents for a job, not a benchma
 | [Luxor](https://luxor.ai/docs/runners/macos-runners) | Apple M4 Pro in its docs; 2 vCPU / 4 GB to 14 vCPU / 38 GB | GitHub Actions |
 | [MacStadium Orka](https://docs.macstadium.com/orka/orka-overview/tools-integrations) | Your Orka cluster's Macs, on MacStadium, AWS EC2 Mac, or your own hardware | GitHub Actions, GitLab CI, Buildkite, Jenkins, TeamCity, Azure DevOps |
 | [Namespace](https://namespace.so/docs/solutions/github-actions) | Apple M5 Max or M4 Pro; shapes from 6 vCPU / 14 GB to 12 vCPU / 56 GB | GitHub Actions, Buildkite; GitLab CI in early access |
-| [Tuist Runners](/marketing-markdown/runners/github-actions) | Apple M5 Pro; 8 vCPU / 24 GB or 16 vCPU / 48 GB | GitHub Actions, GitLab CI, Buildkite, Bitrise |
+| [Tuist Runners](/marketing-markdown/runners/github-actions) | Apple M5 Pro; 9 vCPU / 24 GB or 16 vCPU / 48 GB | GitHub Actions, GitLab CI, Buildkite, Bitrise |
 | [WarpBuild](https://www.warpbuild.com/docs/ci/cloud-runners) | Apple M4 Pro and M5 Pro; 6 vCPU / 14 GB or 12 vCPU / 28 GB | GitHub Actions |
 
 GitHub's larger macOS runners are described in its [larger runners reference](https://docs.github.com/en/actions/reference/runners/larger-runners). Two runner providers often compared for Linux do not offer macOS today: BuildJet's [hardware documentation](https://buildjet.com/for-github-actions/docs/runners/hardware) says it won't provide macOS runners, and RunsOn's [platform documentation](https://runs-on.com/docs/runners/platforms/) lists macOS as not yet supported.

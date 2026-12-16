@@ -2136,13 +2136,16 @@ rackFleet:
         outlet: "10"
   machine:
     # Two 8 vCPU / 24 GB guests or one 16 vCPU / 48 GB guest (the rack's
-    # `guestShapes` below), both dimensions binding at the same count, and 2 of
-    # the 18 cores and 16 of the 64 GB left to the host. Apple's licence caps a
-    # host at two macOS guests. Benchmarked on ber1-runner-b01 in October 2026:
-    # two 8 vCPU guests built about 10% faster than two 6 vCPU guests and a host
-    # finished about 12% more builds an hour; a ninth vCPU per guest and more
-    # memory per vCPU changed nothing.
-    hostCPU: 16
+    # `guestShapes` below): memory and Apple's two-guest cap (`guestCapacity`,
+    # tart-kubelet's `tuist.dev/macos-vm`) bind those, with 16 of the 64 GB
+    # left to the host. The M5 Pro has 18 cores (6 at the top performance
+    # level, 12 below), all advertised: a guest's vCPUs are host threads macOS
+    # schedules on any core, so nothing reserves cores for the host. Two 9 vCPU
+    # guests (`guestShapes.8vcpu-24gb` below) take all 18, as Bitrise's M5 Pro
+    # Large does. Benchmarked on ber1-runner-b01 in October 2026: two 8 vCPU
+    # guests built about 10% faster than two 6 vCPU guests and a host finished
+    # about 12% more builds an hour.
+    hostCPU: 18
     hostMemoryMB: 49152
     guestCapacity: 2
     # guests x 2 + 1: a Pod stays bound to its Node after it finishes, so each
@@ -2322,6 +2325,15 @@ rackFleet:
     # for every other shape. Needs a runner image whose dispatch-poll.sh
     # grows the APFS container at boot; older images ignore the space.
     guestShapes:
+      # Every 8 vCPU / 24 GB pool runs a 9 vCPU guest, billed and counted as
+      # 8 vCPU. Measured against 8 vCPU guests in December 2026: runnersbench's
+      # CI total 31.6 s against 33.1 s (6 reps each, alternating pools), and
+      # Tuist's own test cases 4.5% faster weighted by time across 179 cases,
+      # with build-heavy acceptance tests about 6% faster and single-threaded
+      # tests unchanged.
+      8vcpu-24gb:
+        vcpus: 9
+        memoryGb: 24
       16vcpu-48gb:
         vcpus: 16
         memoryGb: 48
