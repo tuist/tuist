@@ -1,0 +1,130 @@
+name: Runner Image (SIP on)
+
+# Derives the shared simulator VMs' image from a released runner image: clones
+# the release's stacked image by digest, turns SIP on from recovery
+# (infra/runner-image/enable-sip.pkr.hcl), checks `csrutil status` on a
+# throwaway clone, and pushes `:<release tag>-sip-on`. No layer is rebuilt, so
+# the contents are the release's, and the push uploads only what turning SIP on
+# changed. Then it runs the shared-tenant escape test on the new tag
+# (shared-tenant-escape-test.yml).
+#
+# Dispatch-only. Nothing deploys these tags, and runners and sandboxes stay on
+# SIP off: customer jobs may write the system TCC.db or use dtrace at runtime.
+# See infra/runner-image/shared-tenants/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "runner-image release version to derive from (e.g. 0.90.1)."
+        required: true
+      profile:
+        description: "Profile of that release. Only macOS 27 profiles keep their recovery boot working on the macOS 27 builders."
+        required: true
+        default: "bundle-27-macos-27"
+      escape_test:
+        description: "Run the shared-tenant escape test on the pushed image."
+        type: boolean
+        default: true
+
+concurrency:
+  group: runner-image-sip-on
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  derive:
+    # The builder stacked-builders.json pins bundle-27-macos-27 to, which keeps
+    # its base cached, so the clone pulls only the release's overlay.
+    runs-on: ["self-hosted", "macos", "bare-metal", "macos-27", "runner-image-builder-2"]
+    timeout-minutes: 120
+    outputs:
+      image: ${{ steps.source.outputs.target }}
+    env:
+      VM_NAME: sip-on-${{ github.run_id }}-${{ github.run_attempt }}
+      CHECK_NAME: sip-check-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR (crane)
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
+
+      - name: Resolve the release image
+        id: source
+        env:
+          RELEASE: ${{ inputs.release }}
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::release must look like 0.90.1"; exit 1; }
+          case "$PROFILE" in *-macos-27) ;; *) echo "::error::profile must be a macOS 27 profile, not ${PROFILE}"; exit 1 ;; esac
+          tag="macos-${PROFILE//./-}-${RELEASE}-stacked"
+          digest="$(crane digest "ghcr.io/tuist/tuist-runner:${tag}")"
+          echo "Source: ghcr.io/tuist/tuist-runner:${tag}@${digest}"
+          echo "ref=ghcr.io/tuist/tuist-runner@${digest}" >> "$GITHUB_OUTPUT"
+          echo "target=ghcr.io/tuist/tuist-runner:${tag}-sip-on" >> "$GITHUB_OUTPUT"
+
+      - name: Clone the release image
+        env:
+          SOURCE: ${{ steps.source.outputs.ref }}
+          TART_REGISTRY_HOSTNAME: ghcr.io
+          TART_REGISTRY_USERNAME: tuist-bot
+          TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tart delete "$VM_NAME" 2>/dev/null || true
+          time tart clone "$SOURCE" "$VM_NAME"
+
+      - name: Enable SIP
+        working-directory: infra/runner-image
+        run: |
+          packer init enable-sip.pkr.hcl
+          packer build -var "vm_name=${VM_NAME}" enable-sip.pkr.hcl
+
+      # A throwaway clone, so the pushed image does not carry this boot.
+      # dispatch-poll.sh halts a runner VM without a dispatch token, so read
+      # the status as soon as the guest answers.
+      - name: Check SIP is on
+        run: |
+          set -euo pipefail
+          tart clone "$VM_NAME" "$CHECK_NAME"
+          tart run --no-graphics "$CHECK_NAME" > /tmp/sip-check.log 2>&1 &
+          status=""
+          for _ in $(seq 1 60); do
+            status="$(tart exec "$CHECK_NAME" /usr/bin/csrutil status 2>/dev/null || true)"
+            [ -n "$status" ] && break
+            sleep 5
+          done
+          tart stop "$CHECK_NAME" 2>/dev/null || true
+          tart delete "$CHECK_NAME" 2>/dev/null || true
+          echo "csrutil: ${status:-no answer within 300 s}"
+          echo "$status" | grep -q 'status: enabled' || { echo "::error::SIP is not enabled in the image"; cat /tmp/sip-check.log; exit 1; }
+
+      - name: Push image to GHCR
+        timeout-minutes: 90
+        env:
+          TART_REGISTRY_HOSTNAME: ghcr.io
+          TART_REGISTRY_USERNAME: tuist-bot
+          TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          TART_NO_AUTO_PRUNE: "1"
+        uses: ./.github/actions/tart-push
+        with:
+          local-name: ${{ env.VM_NAME }}
+          remote-names: ${{ steps.source.outputs.target }}
+
+      - name: Cleanup
+        if: always()
+        run: |
+          tart delete "$CHECK_NAME" 2>/dev/null || true
+          tart delete "$VM_NAME" 2>/dev/null || true
+
+  escape-test:
+    needs: derive
+    if: inputs.escape_test
+    uses: ./.github/workflows/shared-tenant-escape-test.yml
+    with:
+      image: ${{ needs.derive.outputs.image }}
+    secrets: inherit

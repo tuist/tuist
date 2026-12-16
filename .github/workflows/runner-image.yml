@@ -36,10 +36,6 @@ on:
         description: "Build the runner layer as a stacked image on the macOS 27 builder (`macos-27` label) and push it as `:macos-<dashes>-<git-sha>-stacked`. Only macOS 27 hosts with Tart 2.36 or newer can run it."
         type: boolean
         default: false
-      sip:
-        description: "Turn SIP on in the finished image (infra/runner-image/enable-sip.pkr.hcl) for shared simulator VMs, and push it as `:macos-<dashes>-<git-sha>-sip-on`. The layers still build with SIP off. No release uses these tags."
-        type: boolean
-        default: false
 
 concurrency:
   group: runner-image
@@ -84,14 +80,9 @@ jobs:
           XCODE: ${{ inputs.xcode_version }}
           RUNNER_VERSION_OVERRIDE: ${{ inputs.runner_version }}
           STACKED: ${{ inputs.stacked }}
-          SIP: ${{ inputs.sip }}
         run: |
           set -euo pipefail
           BASE_IMAGE="$(../../.github/scripts/runner-image-base.sh "$XCODE" base-xcode-versions.json)"
-          if [ "$SIP" = "true" ]; then
-            case "$XCODE" in *-macos-27) ;; *) echo "sip needs a macOS 27 profile, not ${XCODE}" >&2; exit 1 ;; esac
-            [ "$STACKED" != "true" ] || { echo "sip does not build stacked images" >&2; exit 1; }
-          fi
           PROFILE="macos-${XCODE//./-}"
           echo "Xcode:      ${XCODE}"
           echo "Base image: ${BASE_IMAGE}"
@@ -149,40 +140,14 @@ jobs:
             echo "restored nvram.bin ($(du -h "$BUNDLE/nvram.bin" | cut -f1))"
           fi
 
-      # After the nvram.bin restore: the recovery boot needs it. The check boots
-      # a throwaway clone, since dispatch-poll.sh halts a runner VM without a
-      # dispatch token and the pushed image should not carry that boot.
-      - name: Enable SIP
-        if: inputs.sip
-        working-directory: infra/runner-image
-        run: |
-          set -euo pipefail
-          packer init enable-sip.pkr.hcl
-          packer build -var "vm_name=tuist-runner" enable-sip.pkr.hcl
-          tart delete sip-check 2>/dev/null || true
-          tart clone tuist-runner sip-check
-          tart run --no-graphics sip-check > /tmp/sip-check.log 2>&1 &
-          status=""
-          for _ in $(seq 1 60); do
-            status="$(tart exec sip-check /usr/bin/csrutil status 2>/dev/null || true)"
-            [ -n "$status" ] && break
-            sleep 5
-          done
-          tart stop sip-check 2>/dev/null || true
-          tart delete sip-check 2>/dev/null || true
-          echo "csrutil: ${status:-no answer within 300 s}"
-          echo "$status" | grep -q 'status: enabled' || { echo "::error::SIP is not enabled in the image"; cat /tmp/sip-check.log; exit 1; }
-
       - name: Resolve image tag
         id: image-tag
         env:
           STACKED: ${{ inputs.stacked }}
-          SIP: ${{ inputs.sip }}
         run: |
           set -euo pipefail
           suffix=""
           if [ "$STACKED" = "true" ]; then suffix="-stacked"; fi
-          if [ "$SIP" = "true" ]; then suffix="${suffix}-sip-on"; fi
           echo "value=${GITHUB_SHA::8}${suffix}" >> "$GITHUB_OUTPUT"
 
       - name: Mount the base's layers into tuist-runner
@@ -214,6 +179,4 @@ jobs:
 
       - name: Cleanup
         if: always()
-        run: |
-          tart delete sip-check 2>/dev/null || true
-          tart delete tuist-runner 2>/dev/null || true
+        run: tart delete tuist-runner 2>/dev/null || true

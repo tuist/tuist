@@ -1,0 +1,104 @@
+name: Shared tenant escape test
+
+# Boots a runner image on an image builder, installs the shared-tenant
+# prototype (infra/runner-image/shared-tenants: `tenants.sh harden` and the
+# netwall LaunchDaemon), runs `escape-test.sh --simulators` as root, uploads
+# its output and deletes the VM. The run fails when any check fails.
+#
+# The VM gets an `env` share with TUIST_SANDBOX=1, which keeps dispatch-poll.sh
+# from halting it, the way tart-kubelet boots a sandbox. So the escape test's
+# host-share check sees a share, as it would on a shared VM today.
+#
+# Dispatch-only, or called by runner-image-sip-on.yml after it pushes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Image to test, e.g. ghcr.io/tuist/tuist-runner:macos-bundle-27-macos-27-0.90.1-stacked-sip-on"
+        required: true
+  workflow_call:
+    inputs:
+      image:
+        type: string
+        required: true
+
+concurrency:
+  group: shared-tenant-escape-test
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  escape-test:
+    runs-on: ["self-hosted", "macos", "bare-metal", "macos-27", "runner-image-builder-2"]
+    timeout-minutes: 90
+    env:
+      VM_NAME: escape-test-${{ github.run_id }}-${{ github.run_attempt }}
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Boot the image
+        env:
+          TART_REGISTRY_HOSTNAME: ghcr.io
+          TART_REGISTRY_USERNAME: tuist-bot
+          TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tart delete "$VM_NAME" 2>/dev/null || true
+          tart clone "$IMAGE" "$VM_NAME"
+          env_dir="$RUNNER_TEMP/escape-test-env"
+          mkdir -p "$env_dir"
+          echo "TUIST_SANDBOX=1" > "$env_dir/tuist.env"
+          tart run --no-graphics --dir "env:${env_dir}:ro" "$VM_NAME" > "$RUNNER_TEMP/escape-test-vm.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            tart exec "$VM_NAME" /usr/bin/true 2>/dev/null && break
+            sleep 5
+          done
+          tart exec "$VM_NAME" /usr/bin/sw_vers
+          tart exec "$VM_NAME" /usr/bin/csrutil status
+
+      - name: Install the shared-tenant prototype
+        run: |
+          set -euo pipefail
+          tar -C infra/runner-image -cf - shared-tenants |
+            tart exec -i "$VM_NAME" /bin/sh -c 'sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xf - && sudo -n chown -R root:wheel /opt/tuist/shared-tenants'
+          tart exec "$VM_NAME" /bin/sh -c '
+            set -e
+            sudo -n /opt/tuist/shared-tenants/tenants.sh harden
+            sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist
+            sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist
+            sleep 3
+            sudo -n pfctl -a tuist-tenants -s rules >/dev/null'
+
+      - name: Run the escape test
+        run: |
+          set -uo pipefail
+          tart exec "$VM_NAME" /bin/sh -c 'sudo -n /opt/tuist/shared-tenants/escape-test.sh --simulators' 2>&1 | tee "$RUNNER_TEMP/escape-test.txt"
+          rc=${PIPESTATUS[0]}
+          {
+            echo "### Escape test: \`${IMAGE}\`"
+            echo '```'
+            grep -E '^(FAIL|INFO)|escape-test:' "$RUNNER_TEMP/escape-test.txt" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: escape-test-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/escape-test.txt
+            ${{ runner.temp }}/escape-test-vm.log
+          if-no-files-found: ignore
+
+      - name: Cleanup
+        if: always()
+        run: |
+          tart stop "$VM_NAME" 2>/dev/null || true
+          tart delete "$VM_NAME" 2>/dev/null || true

@@ -1,14 +1,14 @@
-// Turns SIP back on in a finished runner VM, for shared simulator VMs
-// (runner-image.yml's `sip` input). Every layer builds with SIP off, as the
-// release images do, because the runner layer writes SIP-protected state:
-// the System keychain's deny trust settings and the system TCC.db grants.
-// Modelled on infra/macos-golden-gate-base/disable-sip.pkr.hcl.
+// Turns SIP on in a published runner image, for shared simulator VMs
+// (.github/workflows/runner-image-sip-on.yml). The image is built with SIP
+// off, as every release is, because the runner layer writes SIP-protected
+// state: the System keychain's deny trust settings and the system TCC.db
+// grants. Modelled on infra/macos-golden-gate-base/disable-sip.pkr.hcl.
 //
 // The boot command types blind, and whether `csrutil enable` asks to confirm
 // before it asks for an admin is not documented, so it runs twice: once
 // without a confirmation and once with one. Whichever does not match fails
-// authentication and changes nothing. runner-image.yml boots a clone
-// afterwards and fails unless `csrutil status` reports enabled.
+// authentication and changes nothing. The workflow boots a clone afterwards
+// and fails unless `csrutil status` reports enabled.
 packer {
   required_plugins {
     tart = {
@@ -28,6 +28,8 @@ source "tart-cli" "tart" {
   vm_name      = "${var.vm_name}"
   recovery     = true
   communicator = "none"
+  # Released runner images are stacked and keep their recovery partition.
+  recovery_partition = "keep"
   boot_command = [
     # Skip over "Macintosh" and select "Options" to boot into macOS Recovery
     "<wait60s><right><right><enter>",
