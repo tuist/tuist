@@ -8,6 +8,25 @@
 # and declares no version, so there is nothing to check it against.
 server/mix.lock heroicons git-unresolved
 
+# boruta has no fixed 3.x release; the fix (c988758) is only on upstream master,
+# which still declares 3.0.0, so the audit keeps flagging any pin. The flaw needs a
+# cache that returns a token of another type, and every app here configures a
+# cache_backend whose get/1 returns nil (Tuist.OAuth.AuthoritativeCache,
+# LuftServer.OAuth.AuthoritativeCache, Atlas.OAuth.NoCache), so lookups use the
+# type-filtered database queries. Atlas's own Atlas.OAuth.AccessTokens copy reads
+# the same cache. Re-check if a cache backend ever starts returning entries.
+atlas/mix.lock boruta EEF-CVE-2026-147604
+luft-server/mix.lock boruta EEF-CVE-2026-147604
+server/mix.lock boruta EEF-CVE-2026-147604
+
+# The fixed oban_web (2.13.4) requires oban 2.24, and the server holds oban at
+# 2.21 because 2.22+ checks migrations at startup, which breaks `mix test` and
+# `ecto.reset` on a fresh database (#12601). 152186 is a secret baked into the
+# standalone oban-dash image, which the server does not use. 146897 is HTML
+# injection in the dashboard's search suggestions, which only ops users can open.
+server/mix.lock oban_web EEF-CVE-2026-146897
+server/mix.lock oban_web EEF-CVE-2026-152186
+
 # Baseline: findings already open on main at 57b0ea37b4 when this audit was added.
 # They are not triaged: each needs an upgrade or a reason. The audit fails on any
 # finding not listed here, so a new advisory or a regressed lockfile still fails.
