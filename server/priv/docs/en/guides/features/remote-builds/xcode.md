@@ -72,7 +72,7 @@ Each remote build runs as a job on a fresh macOS runner:
 2. **Caches.** The job attaches the repository's Xcode compilation cache and Tuist module cache, plus the [cache volumes you list](#ci-caches). It reads them and never saves them, because your changes haven't been reviewed.
 3. **Setup.** It runs your [prepare script](#prepare), then `tuist install` and `tuist generate` when the directory of the workspace or project holds a `Tuist.swift`, `Project.swift` or `Workspace.swift`. `tuist` is the version the repository pins with mise, or the runner's own when it pins none.
 4. **Build.** It runs `tuist xcodebuild` with your scheme, the `Debug` configuration unless you pass `-configuration`, and the generic iOS Simulator destination for builds.
-5. **Preview.** When the build produced an iOS simulator app, it shares the app as a Preview. The Preview is private and sends no notifications. A build of unchanged code keeps the earlier build's Preview.
+5. **Preview.** When the build produced an iOS simulator app, it shares the app as a Preview. The Preview is private and sends no notifications.
 
 A job can run for up to 60 minutes. The uploaded source is deleted about a day after the build.
 
