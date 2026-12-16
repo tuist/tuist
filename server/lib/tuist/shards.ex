@@ -187,9 +187,10 @@ defmodule Tuist.Shards do
 
   defp default_plan_inputs(project, params) do
     granularity = Map.get(params, :granularity, "module")
-    units = resolve_units(project, params, granularity)
+    branches = if granularity == "suite", do: suite_inventory_branches(project, params), else: []
+    units = resolve_units(project, params, granularity, branches)
     concurrency = module_concurrency(project, params, granularity, units)
-    timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency))
+    timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency), branches)
     {granularity, units, concurrency, timing_data, nil}
   end
 
@@ -745,7 +746,7 @@ defmodule Tuist.Shards do
     end
   end
 
-  defp resolve_units(_project, params, "module"), do: params_modules(params)
+  defp resolve_units(_project, params, "module", _branches), do: params_modules(params)
 
   # A client whose products limit a module to specific suites knows exactly what will run for it, so
   # those suites are used as given. Modules it selected nothing for are still resolved from history:
@@ -758,12 +759,12 @@ defmodule Tuist.Shards do
   # matched against the pre-skip selection, so a module whose every selected suite is skipped is not
   # resolved from history either: the products limit it to suites that no longer run, and history
   # would answer with ones outside that limit.
-  defp resolve_units(project, params, "suite") do
+  defp resolve_units(project, params, "suite", branches) do
     selected = Map.get(params, :test_suites) || []
     selected_modules = MapSet.new(selected, &suite_module/1)
     unselected_modules = Enum.reject(params_modules(params), &MapSet.member?(selected_modules, &1))
 
-    reject_skipped_suites(selected ++ latest_branch_suite_units(project, params, unselected_modules), project, params)
+    reject_skipped_suites(selected ++ latest_branch_suite_units(project, branches, unselected_modules), project, params)
   end
 
   # The Xcode CLI names a suite the products skip by its innermost name
@@ -809,11 +810,10 @@ defmodule Tuist.Shards do
   defp unit_module(unit, "suite"), do: suite_module(unit)
   defp unit_module(unit, _granularity), do: unit
 
-  defp latest_branch_suite_units(_project, _params, []), do: []
+  defp latest_branch_suite_units(_project, _branches, []), do: []
 
-  defp latest_branch_suite_units(project, params, modules) do
+  defp latest_branch_suite_units(project, branches, modules) do
     modules = Enum.uniq(modules)
-    branches = suite_inventory_branches(project, params)
 
     {units, unresolved} = suite_units(project, branches, modules, :excluded)
 
@@ -1034,9 +1034,9 @@ defmodule Tuist.Shards do
     from(t in Test, where: t.project_id == ^project_id and t.submission_auth == "network_trusted", select: t.id)
   end
 
-  defp fetch_timing_data(_project, _granularity, [], _estimate), do: %{}
+  defp fetch_timing_data(_project, _granularity, [], _estimate, _branches), do: %{}
 
-  defp fetch_timing_data(project, "module", modules, estimate) do
+  defp fetch_timing_data(project, "module", modules, estimate, _branches) do
     cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
 
     from(mr in TestModuleRun,
@@ -1052,13 +1052,20 @@ defmodule Tuist.Shards do
     |> Map.new(fn %{name: name, duration: duration} -> {name, round_timing_duration(duration)} end)
   end
 
-  defp fetch_timing_data(project, "suite", units, :p90) do
+  # A suite is priced by its runs on the first of the plan's branches (`suite_inventory_branches/2`)
+  # that has any, and by its runs on every branch otherwise. A change that restructures a suite, such
+  # as splitting one large suite into several, lives on its branch until it merges, while every other
+  # branch keeps running the suite as it was. Pooled, their runs outnumber the branch's, so the P90
+  # stays at the old duration until those runs age out of the lookback window, and the plan keeps
+  # giving the suite a shard of its own after it has stopped taking that long.
+  defp fetch_timing_data(project, "suite", units, :p90, branches) do
     cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
     modules = units |> Enum.map(&suite_module/1) |> Enum.uniq()
 
     query = """
     SELECT
       concat(mr.name, '/', sr.name) AS name,
+      if(has({branches:Array(String)}, sr.git_branch), sr.git_branch, '') AS branch,
       quantile({timing_quantile:Float64})(sr.duration) AS duration
     FROM test_suite_runs AS sr
     INNER JOIN test_module_runs AS mr ON sr.test_module_run_id = mr.id
@@ -1071,7 +1078,7 @@ defmodule Tuist.Shards do
       AND mr.ran_at >= {cutoff:DateTime64(6)}
       AND mr.name IN {modules:Array(String)}
       AND concat(mr.name, '/', sr.name) IN {units:Array(String)}
-    GROUP BY name
+    GROUP BY name, branch
     """
 
     params = %{
@@ -1079,12 +1086,19 @@ defmodule Tuist.Shards do
       timing_quantile: @timing_quantile,
       cutoff: cutoff,
       modules: modules,
-      units: units
+      units: units,
+      branches: branches
     }
 
     {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
 
-    Map.new(rows, fn [name, duration] -> {name, round_timing_duration(duration)} end)
+    # Runs on other branches share the '' bucket, which comes last.
+    rows
+    |> Enum.group_by(fn [name, _branch, _duration] -> name end, fn [_name, branch, duration] -> {branch, duration} end)
+    |> Map.new(fn {name, durations} ->
+      durations = Map.new(durations)
+      {name, round_timing_duration(Enum.find_value(branches ++ [""], &Map.get(durations, &1)))}
+    end)
   end
 
   defp select_timing(query, :p90),

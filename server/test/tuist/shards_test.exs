@@ -776,6 +776,70 @@ defmodule Tuist.ShardsTest do
       assert durations["AppTests/FastSuite"] == 1_000
     end
 
+    test "prices suites by the plan's branch history before history on other branches" do
+      project = ProjectsFixtures.project_fixture(default_branch: "main")
+
+      # Other branches still run ListSuite before the change that split it, so their history
+      # outnumbers the branch's and would hold the pooled P90 at the old duration for weeks.
+      for index <- 1..3 do
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          is_ci: true,
+          git_branch: "feature/other-#{index}",
+          test_modules: [
+            %{
+              name: "AppTests",
+              status: "success",
+              duration: 105_000,
+              test_cases: [],
+              test_suites: [
+                %{name: "ListSuite", status: "success", duration: 90_000},
+                %{name: "OtherSuite", status: "success", duration: 10_000},
+                %{name: "LegacySuite", status: "success", duration: 5_000}
+              ]
+            }
+          ]
+        )
+      end
+
+      RunsFixtures.test_fixture(
+        project_id: project.id,
+        is_ci: true,
+        git_branch: "feature/split",
+        test_modules: [
+          %{
+            name: "AppTests",
+            status: "success",
+            duration: 13_000,
+            test_cases: [],
+            test_suites: [
+              %{name: "ListSuite", status: "success", duration: 1_000},
+              %{name: "OtherSuite", status: "success", duration: 12_000}
+            ]
+          }
+        ]
+      )
+
+      RunsFixtures.optimize_test_runs()
+
+      params = %{
+        reference: "branch-suite-timing",
+        git_branch: "feature/split",
+        test_suites: ["AppTests/ListSuite", "AppTests/OtherSuite", "AppTests/LegacySuite"],
+        granularity: "suite",
+        shard_total: 2
+      }
+
+      result = Shards.create_shard_plan(project, params)
+
+      # LegacySuite has no run on the branch, so it keeps the history of the other branches.
+      assert planned_suite_durations(result.plan) == %{
+               "AppTests/ListSuite" => 1_000,
+               "AppTests/OtherSuite" => 12_000,
+               "AppTests/LegacySuite" => 5_000
+             }
+    end
+
     test "prices suites of a parallelizable module by the module's measured concurrency" do
       project = ProjectsFixtures.project_fixture()
 
