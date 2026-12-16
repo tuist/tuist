@@ -47,6 +47,15 @@ read:
 write:
   enabled: true
   writerLabel: tuist.dev/vm-image-registry-writer
+  # Each upload buffers a 64 MiB S3 part (bucket chunksize), and a copy
+  # sends several layers at once: 512 MiB was OOM-killed on the first copy.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
 
 tailscaleNamespace: tailscale-operator
 

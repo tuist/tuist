@@ -67,7 +67,7 @@ spec:
             periodSeconds: 30
             failureThreshold: 4
           resources:
-            {{- toYaml $.Values.resources | nindent 12 }}
+            {{- toYaml (eq $role "write" | ternary $.Values.write.resources $.Values.resources) | nindent 12 }}
           volumeMounts:
             - { name: config, mountPath: /etc/distribution, readOnly: true }
             - { name: tmp, mountPath: /tmp }

@@ -42,6 +42,12 @@ class ChartTests(unittest.TestCase):
         self.assertTrue(purging["enabled"])
         self.assertLessEqual({"age", "interval", "dryrun"}, purging.keys())
 
+    def test_write_instance_has_room_for_parallel_uploads(self):
+        docs = render()
+        limits = lambda name: find(docs, "Deployment", name)["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]
+        self.assertEqual(limits("vm-image-registry-write")["memory"], "2Gi")
+        self.assertEqual(limits("vm-image-registry-read")["memory"], "512Mi")
+
     def test_write_instance_admits_only_labelled_writers(self):
         policy = find(render(), "NetworkPolicy", "vm-image-registry-write")
         self.assertEqual(policy["spec"]["ingress"][0]["from"], [
