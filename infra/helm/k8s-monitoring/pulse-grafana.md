@@ -34,6 +34,17 @@ person in Grafana's secure fields (Basic Auth password for HTTP sources,
 password for PostgreSQL). Agents do not read that Secret. Never put credentials
 in this JSON, dashboards, Git Sync, query parameters or PRs.
 
+The workload sources reach Pulse over TLS (infra/helm/pulse `tls.mode` serve
+or only): `https://` with `tlsAuthWithCACert` for Prometheus and Jaeger, and
+`sslmode: verify-full` with `tlsConfigurationMethod: file-content` for
+PostgreSQL. Each verifies against its environment's Pulse CA, pasted into
+`secureJsonData.tlsCACert` (the CA certificate field). Copy it from `status.ca`
+of CertificateRequest `pulse-tls-1` in `observability`, which holds only the
+public certificate, never from Secret `pulse-tls-ca`, which also holds the CA's
+key. The CA lasts ten years, so renewals of `pulse-tls` do not change it.
+Management's Pulse is standalone and does not serve TLS (`tls.mode` applies to
+the cluster topology only), so its source stays on `http://`.
+
 `manageAlerts: false` disables the unsupported data source-managed ruler, not
 Grafana-managed alerting. Grafana writes recording rules to
 `<url>/api/v1/write`, but Pulse accepts remote write only at
