@@ -341,6 +341,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     # holding three encodes at full size.
     assert {env["TUIST_VIEW_SCALE"], env["TUIST_VIEW_BITRATE"]} == {"1", "12"}
     assert view.websocket_url =~ ~r{^wss://[0-9a-f-]+\.ports\.example\.net/$}
+    assert view.dashboard_url == Tuist.Environment.app_url(path: "/#{account.name}/simulators/#{first.id}")
 
     assert {:ok, second_view} = Query.run({:simulator, :view}, account, %{"simulator_id" => second.id}, user)
     assert_received {:serve, _, %{"TUIST_VIEW_PORT" => "3301", "TUIST_VIEW_SCALE" => "1"}}

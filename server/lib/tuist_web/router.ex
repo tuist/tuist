@@ -79,6 +79,13 @@ defmodule TuistWeb.Router do
          do: " https://challenges.cloudflare.com",
          else: ""
 
+    # The simulator page streams from the sandbox-ports gateway directly.
+    ports_source =
+      case Tuist.Environment.sandbox_ports_domain() do
+        domain when is_binary(domain) and domain != "" -> " wss://*.#{domain}"
+        _ -> ""
+      end
+
     [
       frame_ancestors: "'self'",
       img_src:
@@ -94,7 +101,7 @@ defmodule TuistWeb.Router do
       font_src: "'self' https://fonts.gstatic.com data: https://fonts.scalar.com https://rsms.me",
       frame_src:
         "'self' https://atlas.tuist.dev https://*.tuist.dev https://www.youtube-nocookie.com https://newassets.hcaptcha.com#{turnstile_source}",
-      connect_src: "'self' https://glossia.ai https://search.tuist.dev #{s3_endpoint}#{turnstile_source}"
+      connect_src: "'self' https://glossia.ai https://search.tuist.dev #{s3_endpoint}#{turnstile_source}#{ports_source}"
     ]
   end
 
@@ -2257,6 +2264,7 @@ defmodule TuistWeb.Router do
       live "/sandboxes/prebuilds", PrebuildsLive
       live "/sandboxes/prebuilds/:prebuild_id", PrebuildsLive
       live "/sandboxes/:sandbox_id", SandboxLive
+      live "/simulators/:simulator_id", SimulatorLive
       live "/members", MembersLive
       live "/images", ImagesLive
       live "/images/:id", ImagesLive

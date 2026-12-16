@@ -453,6 +453,36 @@ defmodule Tuist.Sandboxes.Ports do
 
   def issue_code(_port, _session, _challenge), do: {:error, :forbidden}
 
+  @doc """
+  A grant for a dashboard page, which opens a WebSocket to `port` from the
+  Tuist origin with it as the `tuist_port_grant` query parameter. The
+  gateway takes it only from that origin and only for an upgrade, so the
+  page needs no cookie on the ports domain. It names the sign-in `session`
+  and lasts as long as a redeemed browser grant, and `validate/2` rechecks
+  the session and the viewer's access on connect and every 30 seconds.
+  """
+  def issue_page_grant(%ExposedPort{} = port, %UserToken{} = session) do
+    port = Repo.preload(port, sandbox: :account)
+
+    with :ok <- authorize(session.user, port.sandbox),
+         :ok <- session_policy(session, port.sandbox.account) do
+      token = random_token()
+
+      with {:ok, _} <-
+             Repo.insert(%PortSession{
+               sandbox_port_id: port.id,
+               user_token_id: session.id,
+               token_hash: hash(token),
+               expires_at: DateTime.add(now(), 3600, :second)
+             }) do
+        Sandboxes.log_guest_action(port.sandbox, "HTTPS dashboard view authorization", session.user)
+        {:ok, token}
+      end
+    else
+      _ -> {:error, :forbidden}
+    end
+  end
+
   def redeem(id, code, nonce) when is_binary(code) and is_binary(nonce) do
     with {:ok, port} <- get(id) do
       token = random_token()

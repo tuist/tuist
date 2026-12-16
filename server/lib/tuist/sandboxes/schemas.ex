@@ -401,7 +401,12 @@ defmodule Tuist.Sandboxes.Schemas do
           type: :string,
           description: "Admits the caller through the gateway while they keep access to the simulator. A secret."
         },
-        stream_token: %Schema{type: :string, description: "The simulator's stream secret, the same for every viewer."}
+        stream_token: %Schema{type: :string, description: "The simulator's stream secret, the same for every viewer."},
+        dashboard_url: %Schema{
+          type: :string,
+          description:
+            "The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret."
+        }
       })
 
   def response(:simulator_crashes),
