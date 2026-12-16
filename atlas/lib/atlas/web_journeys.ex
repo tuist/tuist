@@ -18,9 +18,11 @@ defmodule Atlas.WebJourneys do
       received each view.
     * Whole visitor-days are left out, never single views, when one of their
       views carries an internal campaign, their entrance came from a scraper
-      or mirror site (`Atlas.WebTraffic`'s lists), or they look automated:
-      more than 50 views, a view a second or faster over at least ten, or at
-      least ten views of five or fewer per page (reloading). These rules are
+      or mirror site (`Atlas.WebTraffic`'s lists), Cloudflare verified the
+      client as a bot or agent (`bot`), or they look automated: an entrance in
+      one of `Atlas.WebTraffic`'s hourly spikes, more than 50 views, a view a
+      second or faster over at least ten, or at least ten views of five or
+      fewer per page (reloading). Except for the bot label, these rules are
       heuristics; their counts are reported under `excluded`.
     * Rankings list only groups of at least 5 visits, so no row describes a
       handful of people.
@@ -73,12 +75,14 @@ defmodule Atlas.WebJourneys do
     run = fn sql, row_limit -> query(ch_query, sql, params, row_limit) end
 
     if configured_fun.() do
-      with {:ok, summary} <- run.(summary_sql(), 10),
-           {:ok, excluded} <- run.(excluded_sql(), 10),
-           {:ok, entry_pages} <- run.(entry_pages_sql(), limit),
-           {:ok, pages} <- run.(pages_sql(), limit),
-           {:ok, transitions} <- run.(transitions_sql(), limit),
-           {:ok, paths} <- run.(paths_sql(), limit) do
+      visits = visits_cte(WebTraffic.bot_category_sql(ch_query))
+
+      with {:ok, summary} <- run.(summary_sql(visits), 10),
+           {:ok, excluded} <- run.(excluded_sql(visits), 10),
+           {:ok, entry_pages} <- run.(entry_pages_sql(visits), limit),
+           {:ok, pages} <- run.(pages_sql(visits), limit),
+           {:ok, transitions} <- run.(transitions_sql(visits), limit),
+           {:ok, paths} <- run.(paths_sql(visits), limit) do
         {:ok,
          %{
            sites: Enum.map(summary, &site/1),
@@ -112,14 +116,15 @@ defmodule Atlas.WebJourneys do
 
   # One row per visit: its site, day, visitor and the pages it went through,
   # in order, with reloads of a page folded into one step.
-  defp visits_cte do
+  defp visits_cte(bot_category) do
     internal = Enum.map_join(WebTraffic.internal_campaigns(), " OR ", &"startsWith(campaign, #{literal(&1)})")
     scrapers = Enum.map_join(WebTraffic.scraper_hosts(), ", ", &literal/1)
 
     """
-    WITH rows AS (
+    WITH #{WebTraffic.spikes_cte("start_ts")},
+    rows AS (
       SELECT site, path, entrance, referrer_host, source, campaign, inserted_at, visitor_hash,
-             toDate(inserted_at) AS day
+             toDate(inserted_at) AS day, #{bot_category} AS bot_category
       FROM marketing_pageviews
       WHERE inserted_at >= {start_ts:DateTime} AND inserted_at < {end_ts:DateTime}
         AND visitor_hash != ''
@@ -130,7 +135,9 @@ defmodule Atlas.WebJourneys do
       SELECT site, day, visitor_hash,
              multiIf(countIf(#{internal}) > 0, 'internal',
                      countIf(entrance AND (referrer_host IN (#{scrapers}) OR source IN (#{scrapers}))) > 0, 'scraper',
-                     count() > 50
+                     countIf(bot_category != '') > 0, 'bot',
+                     countIf(entrance AND (site, referrer_host, toStartOfHour(inserted_at)) IN spikes) > 0
+                       OR count() > 50
                        OR (count() >= 10 AND dateDiff('second', min(inserted_at), max(inserted_at)) < count())
                        OR (count() >= 10 AND count() >= 5 * uniqExact(path)), 'automated',
                      '') AS noise,
@@ -164,8 +171,8 @@ defmodule Atlas.WebJourneys do
     """
   end
 
-  defp summary_sql do
-    visits_cte() <>
+  defp summary_sql(visits) do
+    visits <>
       """
       SELECT site, count() AS visits, uniqExact((day, visitor_hash)) AS visitor_days,
              countIf(length(pages) = 1) AS single_page_visits
@@ -175,8 +182,8 @@ defmodule Atlas.WebJourneys do
       """
   end
 
-  defp excluded_sql do
-    visits_cte() <>
+  defp excluded_sql(visits) do
+    visits <>
       """
       SELECT noise, count() AS visitor_days
       FROM days
@@ -185,8 +192,8 @@ defmodule Atlas.WebJourneys do
       """
   end
 
-  defp entry_pages_sql do
-    visits_cte() <>
+  defp entry_pages_sql(visits) do
+    visits <>
       """
       SELECT site, pages[1] AS path, count() AS visits, countIf(length(pages) = 1) AS single_page_visits
       FROM visits
@@ -197,8 +204,8 @@ defmodule Atlas.WebJourneys do
       """
   end
 
-  defp pages_sql do
-    visits_cte() <>
+  defp pages_sql(visits) do
+    visits <>
       """
       SELECT site, path, count() AS visits, countIf(pages[-1] = path) AS exits
       FROM visits
@@ -210,8 +217,8 @@ defmodule Atlas.WebJourneys do
       """
   end
 
-  defp transitions_sql do
-    visits_cte() <>
+  defp transitions_sql(visits) do
+    visits <>
       """
       SELECT site, step.1 AS from_path, step.2 AS to_path, count() AS visits
       FROM visits
@@ -223,8 +230,8 @@ defmodule Atlas.WebJourneys do
       """
   end
 
-  defp paths_sql do
-    visits_cte() <>
+  defp paths_sql(visits) do
+    visits <>
       """
       SELECT site, arraySlice(pages, 1, 4) AS pages, count() AS visits
       FROM visits
@@ -295,6 +302,7 @@ defmodule Atlas.WebJourneys do
     %{
       internal_visitor_days: Map.get(counts, "internal", 0),
       scraper_visitor_days: Map.get(counts, "scraper", 0),
+      bot_visitor_days: Map.get(counts, "bot", 0),
       automated_visitor_days: Map.get(counts, "automated", 0)
     }
   end

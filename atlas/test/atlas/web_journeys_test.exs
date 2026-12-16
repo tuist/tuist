@@ -22,7 +22,8 @@ defmodule Atlas.WebJourneysTest do
            %{"rows" => [%{"site" => "tuist.dev", "visits" => "9", "visitor_days" => "7", "single_page_visits" => "6"}]}}
 
         sql =~ "SELECT noise" ->
-          {:ok, %{"rows" => [%{"noise" => "automated", "visitor_days" => "2"}]}}
+          {:ok,
+           %{"rows" => [%{"noise" => "automated", "visitor_days" => "2"}, %{"noise" => "bot", "visitor_days" => "4"}]}}
 
         sql =~ "arraySlice(pages, 1, 4)" ->
           {:ok, %{"rows" => [%{"site" => "tuist.dev", "pages" => ["/", "/pricing"], "visits" => "5"}]}}
@@ -37,7 +38,10 @@ defmodule Atlas.WebJourneysTest do
     assert {:ok, report} = WebJourneys.report(@range, ch_query: ch_query(self()), configured?: fn -> true end)
 
     assert [%{site: "tuist.dev", visits: 9, visitor_days: 7, single_page_visits: 6}] = report.sites
-    assert %{automated_visitor_days: 2, internal_visitor_days: 0, scraper_visitor_days: 0} = report.excluded
+
+    assert %{automated_visitor_days: 2, bot_visitor_days: 4, internal_visitor_days: 0, scraper_visitor_days: 0} =
+             report.excluded
+
     assert [%{pages: ["/", "/pricing"], visits: 5}] = report.paths
 
     # Conversions hold only the week, so the range widens to whole weeks.
@@ -48,8 +52,12 @@ defmodule Atlas.WebJourneysTest do
   test "drops whole visitor-days as noise, never single views, and hides groups under five visits" do
     WebJourneys.report(@range, ch_query: ch_query(self()), configured?: fn -> true end)
 
+    assert_received {:sql, "SELECT bot_category FROM marketing_pageviews LIMIT 0", _opts}
     assert_received {:sql, sql, opts}
     assert sql =~ "GROUP BY site, day, visitor_hash"
+    assert sql =~ "countIf(bot_category != '') > 0, 'bot'"
+    assert sql =~ "countIf(entrance AND (site, referrer_host, toStartOfHour(inserted_at)) IN spikes) > 0"
+    assert sql =~ "WHERE inserted_at >= {start_ts:DateTime} AND inserted_at < {end_ts:DateTime}\n    AND entrance"
     assert sql =~ "WHERE d.noise = '' AND d.selected"
     assert sql =~ "startsWith(campaign, 'amp-prod-smoke')"
     assert sql =~ "'coder.social'"
@@ -66,6 +74,7 @@ defmodule Atlas.WebJourneysTest do
              WebJourneys.report(@range, ch_query: ch_query(self()), configured?: fn -> true end, campaign: "launch")
 
     assert report.conversions == nil
+    assert_received {:sql, _probe_sql, _opts}
     assert_received {:sql, _sql, opts}
     assert opts[:params]["campaign"] == "launch"
     refute_received {:sql, "SELECT site, kind" <> _, _opts}
