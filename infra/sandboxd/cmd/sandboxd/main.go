@@ -739,6 +739,7 @@ func main() {
 					LazyDisks:              true,
 					LazyDiskSnapshots:      true,
 					SealedArchives:         true,
+					MemorySnapshots:        true,
 					CPUGuarantees:          vmCgroups != nil,
 					CacheGrants:            cacheImages != nil,
 					CacheDriveInTemplate:   cacheDriveInTemplate,

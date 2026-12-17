@@ -246,7 +246,11 @@ type SandboxInfo struct {
 	// or goes, so the server reserves it for a save instead of the
 	// snapshot's ceiling. Only OpStatus measures it, and only for a paused
 	// sandbox whose disks are plain files on the jail's filesystem.
-	DisksBytes uint64    `json:"disks_bytes,omitempty"`
+	DisksBytes uint64 `json:"disks_bytes,omitempty"`
+	// MemBytes is the blocks a paused sandbox's memory image allocates, which
+	// a save with memory clones (SaveDisksArgs.Memory), so the server reserves
+	// it instead of the guest's whole memory. Measured like DisksBytes.
+	MemBytes   uint64    `json:"mem_bytes,omitempty"`
 	Generation int       `json:"generation"`
 	CreatedAt  time.Time `json:"created_at"`
 	Error      string    `json:"error,omitempty"`
@@ -266,6 +270,11 @@ type DiskSnapshotInfo struct {
 	// Warm lists the shapes (`<vcpus>x<memory_mb>`) of booted macOS VMs
 	// cloned from this snapshot that a create from it claims, one per VM.
 	Warm []string `json:"warm,omitempty"`
+	// VCPUs and MemoryMB are the shape of a snapshot that keeps its
+	// source's memory image (SaveDisksArgs.Memory). A create of that shape
+	// on this node restores the memory; others cold boot its disks.
+	VCPUs    int `json:"vcpus,omitempty"`
+	MemoryMB int `json:"memory_mb,omitempty"`
 }
 
 type Hello struct {
@@ -309,6 +318,9 @@ type Hello struct {
 	// SealedArchives: the daemon seals archives when their command carries
 	// an ArchiveSeal, and opens sealed ones (ArchiveSource.Seal).
 	SealedArchives bool `json:"sealed_archives,omitempty"`
+	// MemorySnapshots: the daemon saves disk snapshots with their source's
+	// memory image (SaveDisksArgs.Memory) and restores it on a create.
+	MemorySnapshots bool `json:"memory_snapshots,omitempty"`
 	// CPUGuarantees: each VM runs in its own cgroup whose CPU weight is
 	// its CreateArgs.CPUGuaranteeMilli, so a sandbox keeps its guaranteed
 	// share against the node's other sandboxes, not only against other Pods.
@@ -512,10 +524,16 @@ type PauseArgs struct {
 // macOS hosts, shuts a resident VM's guest down cleanly instead of
 // checkpointing it, so its file systems are unmounted on the saved disks;
 // the sandbox can no longer resume. Hosts that predate it ignore it.
+//
+// Memory, on Linux nodes whose hello sets MemorySnapshots, keeps the
+// sandbox's memory image and VM state beside the disks, so a create from
+// the snapshot resumes its processes instead of booting. The image must be
+// current: written by this Firecracker, with no cache image mounted.
 type SaveDisksArgs struct {
 	SandboxID  string `json:"sandbox_id"`
 	SnapshotID string `json:"snapshot_id"`
 	Shutdown   bool   `json:"shutdown,omitempty"`
+	Memory     bool   `json:"memory,omitempty"`
 }
 
 type DiskSnapshotArgs struct {
@@ -744,6 +762,9 @@ type CreateResult struct {
 	// the grant's, or an older one of its lineage when the node's agent kept
 	// only that.
 	CacheGeneration int64 `json:"cache_generation,omitempty"`
+	// MemoryRestored: a create from a disk snapshot with memory resumed the
+	// snapshot's guest, processes included, instead of cold booting.
+	MemoryRestored bool `json:"memory_restored,omitempty"`
 }
 
 // OpenPortArgs admits one connection to Port on the sandbox's guest loopback.
@@ -815,6 +836,8 @@ type SaveDisksResult struct {
 	DurationMs int64 `json:"duration_ms"`
 	// Bytes is the saved snapshot's DiskSnapshotInfo.Bytes, from macOS hosts.
 	Bytes int64 `json:"bytes,omitempty"`
+	// MemoryBytes is what the saved memory image allocates (SaveDisksArgs.Memory).
+	MemoryBytes int64 `json:"memory_bytes,omitempty"`
 }
 
 type ArchivePart struct {

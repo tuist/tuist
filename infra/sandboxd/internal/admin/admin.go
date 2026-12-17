@@ -56,6 +56,7 @@ type pauseRequest struct {
 
 type saveDisksRequest struct {
 	SnapshotID string `json:"snapshot_id"`
+	Memory     bool   `json:"memory"`
 }
 
 type execRequest struct {
@@ -202,7 +203,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "boot_ms": res.BootMs})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "boot_ms": res.BootMs, "memory_restored": res.MemoryRestored})
 }
 
 func (h *handler) status(w http.ResponseWriter, r *http.Request) {
@@ -253,7 +254,7 @@ func (h *handler) saveDisks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("snapshot_id: %v", err)})
 		return
 	}
-	res, err := h.backend.SaveDisks(r.Context(), protocol.SaveDisksArgs{SandboxID: id, SnapshotID: req.SnapshotID})
+	res, err := h.backend.SaveDisks(r.Context(), protocol.SaveDisksArgs{SandboxID: id, SnapshotID: req.SnapshotID, Memory: req.Memory})
 	if err != nil {
 		writeError(w, err)
 		return
