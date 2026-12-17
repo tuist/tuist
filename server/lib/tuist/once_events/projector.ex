@@ -221,11 +221,13 @@ defmodule Tuist.OnceEvents.Projector do
   def project(event, project_id, run_id, _account_id), do: project(event, project_id, run_id)
 
   @doc """
-  Project a batch's events in order. Consecutive actions, samples and transfers
-  share one run lookup and one ClickHouse write per group.
+  Keep lifecycle boundaries in order, but collect interleaved details by table
+  so a batch doesn't pay a replica round trip for every action or transfer.
   """
   def project_all(events, project_id, run_id, account_id) do
     events
+    |> Enum.chunk_by(&lifecycle?/1)
+    |> Enum.flat_map(fn segment -> Enum.sort_by(segment, &detail_order/1) end)
     |> Enum.chunk_by(&event_group/1)
     |> Enum.each(fn [first | _] = chunk ->
       case event_group(first) do
@@ -236,6 +238,20 @@ defmodule Tuist.OnceEvents.Projector do
         :other -> Enum.each(chunk, &project(&1, project_id, run_id, account_id))
       end
     end)
+  end
+
+  defp lifecycle?(%RunEvent{payload: {kind, _}}), do: kind in [:run_started, :run_finalizing, :run_completed]
+  defp lifecycle?(_), do: false
+
+  # Stable sorting preserves first observations within each table and the
+  # relative order of all non-detail events, including inventory chunks.
+  defp detail_order(event) do
+    case event_group(event) do
+      :actions -> 1
+      :cache -> 2
+      :samples -> 3
+      _ -> 0
+    end
   end
 
   defp cache_event?(%RunEvent{payload: {kind, _}}), do: kind in [:cache_upload, :cache_download, :cache_store_reused]

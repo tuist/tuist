@@ -449,6 +449,29 @@ defmodule Tuist.OnceEventsTest do
            } = Repo.reload!(run)
   end
 
+  test "interleaved details wait for replication once per table before finalizing", %{run: run, project: project} do
+    expect(Inserts, :on_every_replica, 3, fn sql -> Mimic.call_original(Inserts, :on_every_replica, [sql]) end)
+
+    events =
+      Enum.flat_map(1..20, fn i ->
+        [
+          {:action_completed, %ActionCompleted{target_execution_id: "app", capability: "build", action_index: i}},
+          {:system_sampled, %SystemSampled{at_epoch_ms: 1_789_405_000_000 + i}},
+          {:target_completed, %TargetCompleted{}},
+          {:cache_upload, %CacheUpload{bytes_transferred: i}}
+        ]
+      end)
+
+    batch = inventory_batch(run, events ++ [{:run_completed, %RunCompleted{result: :RUN_RESULT_SUCCEEDED}}])
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 81}}
+
+    assert %{finalization: "finalized", total_actions: 20, cache_event_count: 20, cache_bytes_uploaded: 210} =
+             Repo.reload!(run)
+
+    assert length(OnceEvents.list_system_samples(run)) == 20
+  end
+
   test "consecutive samples share a confirmation and preserve the first observation", %{run: run, project: project} do
     expect(Inserts, :on_every_replica, fn sql -> Mimic.call_original(Inserts, :on_every_replica, [sql]) end)
 
