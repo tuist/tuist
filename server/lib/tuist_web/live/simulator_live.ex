@@ -13,6 +13,7 @@ defmodule TuistWeb.SimulatorLive do
 
   import TuistWeb.SandboxesLive, only: [flash_alerts: 1, relative_time: 1, time: 1]
 
+  alias Tuist.FeatureFlags
   alias Tuist.Sandboxes.Simulators
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
@@ -20,6 +21,7 @@ defmodule TuistWeb.SimulatorLive do
   @impl true
   def mount(%{"simulator_id" => id}, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
     SandboxesLive.ensure_available!(user, account)
+    if !FeatureFlags.cloud_simulators_enabled?(account), do: raise(NotFoundError)
 
     simulator =
       case Simulators.get(account, id) do

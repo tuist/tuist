@@ -1006,6 +1006,7 @@ defmodule Tuist.Sandboxes.Query do
       case platform do
         :darwin -> "macOS sandboxes are"
         :android -> "Android emulators are"
+        :ios -> "iOS simulators are"
         _ -> "Linux sandboxes are"
       end
 

@@ -419,11 +419,9 @@ defmodule Tuist.Sandboxes.Simulators do
     end
   end
 
-  defp platform_enabled(account, :android) do
-    if FeatureFlags.android_emulators_enabled?(account), do: :ok, else: {:error, {:platform_not_enabled, :android}}
+  defp platform_enabled(account, platform) do
+    if FeatureFlags.cloud_simulators_enabled?(account), do: :ok, else: {:error, {:platform_not_enabled, platform}}
   end
-
-  defp platform_enabled(_account, :ios), do: :ok
 
   defp ready(%Simulator{state: :ready}), do: :ok
   defp ready(%Simulator{state: state}), do: {:error, {:invalid_state, state}}

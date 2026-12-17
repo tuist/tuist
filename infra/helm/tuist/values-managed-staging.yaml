@@ -1189,7 +1189,7 @@ sandboxes:
     enabled: true
     onDemand: true
   # Cloud Android emulators: nodes install the android template on their
-  # first android sandbox. Creates still need the :android_emulators flag.
+  # first android sandbox.
   androidTemplate:
     enabled: true
   nodePools:

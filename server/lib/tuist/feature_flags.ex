@@ -208,12 +208,16 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether the account may create Android emulators
-  (`Tuist.Sandboxes.Simulators`). Off for every account in every environment
-  until the `android` sandbox template is installed on its region's nodes;
-  enable it per account with the `:android_emulators` flag.
+  Whether the account may use cloud simulators (`Tuist.Sandboxes.Simulators`):
+  create iOS simulators and Android emulators, and open a simulator's
+  dashboard page. Canary and production require the account's
+  `:cloud_simulators` flag; development, test, and staging default to
+  enabled. Simulators the account already has keep working through the API
+  either way.
   """
-  def android_emulators_enabled?(account), do: FunWithFlags.enabled?(:android_emulators, for: account)
+  def cloud_simulators_enabled?(account) do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:cloud_simulators, for: account)
+  end
 
   defp sandbox_platform_flag(:linux), do: :linux_sandboxes
   defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
