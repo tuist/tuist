@@ -155,12 +155,29 @@ def covered(node, covers):
     return any(left <= cx <= right and top <= cy <= bottom for left, top, right, bottom in covers)
 
 
+def contains(node, x, y):
+    frame = node.get("frame") or {}
+    try:
+        return frame["x"] <= x <= frame["x"] + frame["width"] and frame["y"] <= y <= frame["y"] + frame["height"]
+    except (KeyError, TypeError):
+        return False
+
+
+def selected(selector):
+    if selector.get("id"):
+        return lambda node: node.get("AXUniqueId") == selector["id"]
+    if selector.get("label"):
+        return lambda node: node.get("AXLabel") == selector["label"]
+    # A fill at a point: the text field there, as `screen` offers a field without an id or label.
+    return lambda node: node.get("type") in FIELDS and contains(node, selector["x"], selector["y"])
+
+
 # The outermost visible elements whose label or identifier is exactly the
-# selector's, split into those a tap reaches and those under a sheet or the
-# keyboard. A button and the text inside it share a label, so when several
-# match, only actionable ones count.
+# selector's (or the text fields at its point), split into those a tap
+# reaches and those under a sheet or the keyboard. A button and the text
+# inside it share a label, so when several match, only actionable ones count.
 def matches(tree, selector):
-    key, wanted = ("AXUniqueId", selector["id"]) if selector.get("id") else ("AXLabel", selector["label"])
+    wanted = selected(selector)
     screen = (tree[0].get("frame") if tree else None) or None
     found, hidden = [], []
 
@@ -169,7 +186,7 @@ def matches(tree, selector):
         for index, node in enumerate(nodes):
             node_covers = covers + [box for later in boxes[index + 1:] for box in later]
             # The app's root carries the app's name, and tapping its middle is never what was meant.
-            hit = (not inside_match and node.get(key) == wanted and node.get("type") != "Application"
+            hit = (not inside_match and wanted(node) and node.get("type") != "Application"
                    and visible(node, screen))
             if hit:
                 (hidden if covered(node, node_covers) else found).append(node)
@@ -197,7 +214,11 @@ def prefer_actionable(nodes):
 
 
 def describe_selector(selector):
-    return "identifier %s" % json.dumps(selector["id"]) if selector.get("id") else "label %s" % json.dumps(selector["label"])
+    if selector.get("id"):
+        return "element with the identifier %s" % json.dumps(selector["id"])
+    if selector.get("label"):
+        return "element with the label %s" % json.dumps(selector["label"])
+    return "text field at (%s, %s)" % (selector["x"], selector["y"])
 
 
 # Waits up to `wait_ms` for exactly one enabled element a tap reaches. Several
@@ -214,19 +235,19 @@ def find(op):
             return found[0]
         current = signature(tree)
         if len(found) > 1 and current == previous:
-            raise Failure("element_ambiguous", "%d elements match the %s." % (len(found), describe_selector(op)),
+            raise Failure("element_ambiguous", "The %s matches %d elements." % (describe_selector(op), len(found)),
                           [summary(node) for node in found[:10]])
         if time.monotonic() >= deadline:
             if len(found) > 1:
-                raise Failure("element_ambiguous", "%d elements match the %s." % (len(found), describe_selector(op)),
+                raise Failure("element_ambiguous", "The %s matches %d elements." % (describe_selector(op), len(found)),
                               [summary(node) for node in found[:10]])
             if not found and hidden:
-                raise Failure("element_covered", "The element with the %s is under a sheet or the keyboard." % describe_selector(op),
+                raise Failure("element_covered", "The %s is under a sheet or the keyboard." % describe_selector(op),
                               [summary(node) for node in hidden[:10]])
             if found:
-                raise Failure("element_disabled", "The element with the %s is disabled." % describe_selector(op),
+                raise Failure("element_disabled", "The %s is disabled." % describe_selector(op),
                               [summary(found[0])])
-            raise Failure("element_not_found", "No element on screen has the %s." % describe_selector(op))
+            raise Failure("element_not_found", "The screen has no %s." % describe_selector(op))
         previous = current
         time.sleep(POLL_SECONDS)
 
@@ -256,7 +277,7 @@ def tap(op):
 def fill(op):
     node = find(op)
     if node.get("type") not in FIELDS:
-        raise Failure("not_a_field", "The element with the %s is a %s, not a text field." % (describe_selector(op), node.get("type")),
+        raise Failure("not_a_field", "The %s is a %s, not a text field." % (describe_selector(op), node.get("type")),
                       [summary(node)])
     x, y = center(node)
     axe(["tap", "-x", number(x), "-y", number(y)])

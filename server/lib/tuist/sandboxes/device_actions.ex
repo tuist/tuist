@@ -250,31 +250,29 @@ defmodule Tuist.Sandboxes.DeviceActions do
   defp refuse([], [_ | _] = hidden, op),
     do:
       {:error,
-       {:element_covered, "The element with the #{selector_text(op)} is under a sheet or the keyboard.",
+       {:element_covered, "The #{selector_text(op)} is under a sheet or the keyboard.",
         Enum.map(Enum.take(hidden, 10), &summary/1)}}
 
   defp refuse([node], _hidden, op),
-    do: {:error, {:element_disabled, "The element with the #{selector_text(op)} is disabled.", [summary(node)]}}
+    do: {:error, {:element_disabled, "The #{selector_text(op)} is disabled.", [summary(node)]}}
 
-  defp refuse([], [], op), do: {:error, {:element_not_found, "No element on screen has the #{selector_text(op)}.", []}}
+  defp refuse([], [], op), do: {:error, {:element_not_found, "The screen has no #{selector_text(op)}.", []}}
 
   defp ambiguous(found, op),
     do:
       {:error,
-       {:element_ambiguous, "#{length(found)} elements match the #{selector_text(op)}.",
+       {:element_ambiguous, "The #{selector_text(op)} matches #{length(found)} elements.",
         Enum.map(Enum.take(found, 10), &summary/1)}}
 
   defp field(node, op) do
     if node["type"] in @fields.ios,
       do: :ok,
-      else:
-        {:error,
-         {:not_a_field, "The element with the #{selector_text(op)} is a #{node["type"]}, not a text field.",
-          [summary(node)]}}
+      else: {:error, {:not_a_field, "The #{selector_text(op)} is a #{node["type"]}, not a text field.", [summary(node)]}}
   end
 
-  defp selector_text(%{id: id}), do: "identifier #{JSON.encode!(id)}"
-  defp selector_text(%{label: label}), do: "label #{JSON.encode!(label)}"
+  defp selector_text(%{id: id}), do: "element with the identifier #{JSON.encode!(id)}"
+  defp selector_text(%{label: label}), do: "element with the label #{JSON.encode!(label)}"
+  defp selector_text(%{x: x, y: y}), do: "text field at (#{x}, #{y})"
 
   # Keep in step with `devices/batch.py`'s `matches`: the outermost visible
   # elements whose label or identifier is exactly the selector's, split into
@@ -283,8 +281,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
   # the same type, label, identifier and frame are one element, and a button
   # and the text inside it share a label, so actionable ones count first.
   defp matches(tree, op) do
-    {key, wanted} = if Map.has_key?(op, :id), do: {"AXUniqueId", op.id}, else: {"AXLabel", op.label}
-    context = %{platform: :ios, bounds: bounds(tree), covers: [], key: key, wanted: wanted}
+    context = %{platform: :ios, bounds: bounds(tree), covers: [], selected?: selected(op)}
     {found, hidden} = match_nodes(tree, context, false, {[], []})
 
     {found |> Enum.reverse() |> unique() |> prefer_actionable(),
@@ -300,7 +297,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
       covers = context.covers ++ Enum.concat(Enum.drop(overlays, later))
 
       hit =
-        not inside_match and node[context.key] == context.wanted and node["type"] != "Application" and
+        not inside_match and context.selected?.(node) and node["type"] != "Application" and
           visible?(node, context.bounds)
 
       acc =
@@ -313,6 +310,16 @@ defmodule Tuist.Sandboxes.DeviceActions do
       match_nodes(node["children"] || [], %{context | covers: covers}, inside_match or hit, acc)
     end)
   end
+
+  defp selected(%{id: id}), do: &(&1["AXUniqueId"] == id)
+  defp selected(%{label: label}), do: &(&1["AXLabel"] == label)
+  defp selected(%{x: x, y: y}), do: &(&1["type"] in @fields.ios and contains?(&1, x, y))
+
+  defp contains?(%{"frame" => %{"x" => left, "y" => top, "width" => w, "height" => h}}, x, y)
+       when is_number(left) and is_number(top) and is_number(w) and is_number(h),
+       do: x >= left and x <= left + w and y >= top and y <= top + h
+
+  defp contains?(_node, _x, _y), do: false
 
   defp unique(nodes), do: Enum.uniq_by(nodes, &identity/1)
 
@@ -445,15 +452,20 @@ defmodule Tuist.Sandboxes.DeviceActions do
     do:
       valid(points?(p, ["x", "y"]), %{op: "tap", x: p["x"], y: p["y"]}, "A tap needs `x` and `y`, an `id` or a `label`.")
 
-  defp op("fill", nil, _wait_ms, _params), do: valid(false, nil, "A fill needs the field's `id` or `label`.")
+  defp op("fill", selector, wait_ms, p) do
+    # Without an id or label, the text field at `x`/`y`, as `screen` offers a field that has neither.
+    target = selector || (points?(p, ["x", "y"]) && %{x: p["x"], y: p["y"]})
 
-  defp op("fill", selector, wait_ms, p),
-    do:
+    if target do
       valid(
         present?(p["text"]),
-        Map.merge(%{op: "fill", wait_ms: wait_ms, text: p["text"]}, selector),
+        Map.merge(%{op: "fill", wait_ms: wait_ms, text: p["text"]}, target),
         "A fill needs `text`, the field's new text."
       )
+    else
+      valid(false, nil, "A fill needs the field's `id`, `label`, or `x` and `y`.")
+    end
+  end
 
   defp op("swipe", _selector, _wait_ms, p),
     do:

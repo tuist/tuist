@@ -375,7 +375,7 @@ defmodule Tuist.Sandboxes.Schemas do
         element: %Schema{
           type: :object,
           description:
-            "The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`."
+            "The element a tap by `id` or `label`, or a fill, acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`."
         },
         screen: device_screen(true)
       })
@@ -1216,7 +1216,7 @@ defmodule Tuist.Sandboxes.Schemas do
         type: :string,
         enum: ["tap", "fill", "swipe", "type", "key", "button", "pinch", "rotate"],
         description:
-          "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
+          "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
       },
       then_describe: %Schema{
         type: :boolean,
@@ -1228,7 +1228,7 @@ defmodule Tuist.Sandboxes.Schemas do
         minimum: 0,
         maximum: 30,
         description:
-          "How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5."
+          "How long a tap or fill by `id` or `label`, or a fill at `x` and `y`, waits for exactly one enabled element to appear. Default 5."
       },
       scale: %Schema{
         type: :number,

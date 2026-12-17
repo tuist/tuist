@@ -11,6 +11,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
+  alias Tuist.Sandboxes.DeviceActions
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
@@ -800,6 +801,14 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       "children" => []
     }
 
+    field = %{
+      "type" => "TextField",
+      "AXValue" => "Search",
+      "enabled" => true,
+      "frame" => %{"x" => 20, "y" => 800, "width" => 362, "height" => 44},
+      "children" => []
+    }
+
     screen = fn children ->
       [
         %{
@@ -825,6 +834,11 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       ok.([%{elements: screen.([])}]),
       ok.([%{op: "tap"}]),
       ok.([%{settled: true, ms: 420}, %{elements: screen.([button])}]),
+      # A fill at the point `screen` offers a field with no label or id: the
+      # server finds the field there, the helper taps its center and the
+      # script replaces its text.
+      ok.([%{elements: screen.([button, field])}]),
+      ok.([%{op: "tap"}]),
       # A helper that can't read the tree: the script runs the whole action.
       unsupported
     ]
@@ -860,6 +874,18 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
              Query.run({:simulator, :device_input}, account, point)
 
     assert_received {:batch, %{"ops" => [%{"op" => "settle"}, %{"op" => "describe_ui"}]}}
+
+    [%{input: fill}] = DeviceActions.screen(screen.([field])).affordances
+    assert %{"input" => "fill", "x" => 201.0, "y" => 822.0} = fill
+    fill = Map.merge(fill, %{"simulator_id" => simulator.id, "text" => "wifi"})
+
+    assert {:ok, %{input: "fill", element: %{"type" => "TextField"}}} =
+             Query.run({:simulator, :device_input}, account, fill)
+
+    assert_received {:batch, %{"ops" => [%{"op" => "describe_ui"}]}}
+    assert_received {:batch, %{"ops" => [%{"op" => "tap", "x" => 201.0, "y" => 822.0}]}}
+    assert_received {:exec, %{"TUIST_OPS" => replace}}
+    assert %{"ops" => [%{"op" => "replace_text", "text" => "wifi", "clear" => true}]} = JSON.decode!(replace)
 
     assert {:ok, %{input: "tap"}} = Query.run({:simulator, :device_input}, account, params)
     assert_received {:exec, %{"TUIST_OPS" => ops}}

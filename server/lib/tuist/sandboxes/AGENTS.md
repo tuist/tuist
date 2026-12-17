@@ -1720,7 +1720,8 @@ socket, the poller and the caller share a replica:
   `screen` (`affordances` with the exact input for each, `disabled`, `text`),
   and `then_describe`, which settles before reading so an agent needs no
   sleep. A tap or fill by label or id waits up to `wait_seconds` (5 s) for one
-  enabled match and taps its center, not AXe's own label tap, which refused
+  enabled match and taps its center (a fill by `x`/`y` matches the text field
+  there, since `screen` offers fields without a label or id by point), not AXe's own label tap, which refused
   visible elements as not hittable and timed out on identifiers inside remote
   views (a system sheet appears twice in AXe's tree, so `find` dedupes by type,
   label, id and frame). It refuses `element_ambiguous` and `element_disabled`
