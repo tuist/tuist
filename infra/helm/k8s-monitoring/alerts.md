@@ -3300,12 +3300,13 @@ timeouts.
 
 ```promql
 (
-  max by (cluster, env, fleet) (tuist_runners_queue_length{env="production", fleet=~"tuist-tuist-runner-pool-linux-.*"})
-  - max by (cluster, env, fleet) (tuist_runners_queue_withheld{env="production", fleet=~"tuist-tuist-runner-pool-linux-.*"})
+  max by (cluster, env, fleet) (tuist_runners_queue_length{env="production", fleet=~"tuist-tuist-runner-pool-linux-.*", fleet!~".*-candidate"})
+  - max by (cluster, env, fleet) (tuist_runners_queue_withheld{env="production", fleet=~"tuist-tuist-runner-pool-linux-.*", fleet!~".*-candidate"})
 ) > 0
 unless on (cluster, fleet) (
-  max by (cluster, fleet) (
-    label_replace(tuist_runners_pool_replicas_observed{env="production", pool=~"tuist-tuist-runner-pool-linux-.*"}, "fleet", "$1", "pool", "(.*)")
+  label_replace(
+    sum by (cluster, pool) (tuist_runners_pool_phase_replicas{env="production", pool=~"tuist-tuist-runner-pool-linux-.*"}),
+    "fleet", "$1", "pool", "(.*)"
   ) > 0
 )
 ```
@@ -3318,10 +3319,24 @@ unless on (cluster, fleet) (
 The queue side is the server's `tuist_runners_queue_length` minus
 `tuist_runners_queue_withheld` (labelled `fleet`), so an account parked
 at its concurrency limit does not count. The Pod side is the
-controller's `tuist_runners_pool_replicas_observed` (labelled `pool`,
+controller's `tuist_runners_pool_phase_replicas` (labelled `pool`,
 same value), which counts Pods of every phase, so a pool whose Pods are
 merely Pending does not fire this; only a pool that has been admitted
-nothing at all does.
+nothing at all does. It sums by pool before renaming the label because
+Grafana Cloud's adaptive aggregation serves these metrics, and a
+`label_replace` on the raw series returns nothing, which silently stops
+the `unless` from suppressing anything. It does not use
+`tuist_runners_pool_replicas_observed`: that mirrors a status field
+that has read blank for pools that had Pods.
+
+The rule leaves out `-candidate` pools. A Linux runner image rollout
+creates them with zero replicas on purpose, and the line's own pool
+takes their queued jobs, so routed jobs sit on a candidate with no Pods
+by design. On 2026-12-17 the rollout's last wave sent bursts of 11 to 28
+jobs to the `linux-2vcpu-8gb` and `linux-4vcpu-16gb` candidates, and both
+fired at 09:33 and cleared by 09:40 while the line pools started every
+one of those jobs within five minutes. Customer waits on a candidate still
+show in the line pool's queue.
 
 When it fires, find the hog:
 
