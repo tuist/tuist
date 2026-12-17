@@ -51,6 +51,23 @@ expect_ok() {
   elif [ $rc -eq 0 ]; then result PASS "$name"
   else result FAIL "$name" "exit $rc: $out"; fi
 }
+# Steps between checks get STEP seconds; one that runs out is killed, prints
+# INFO ... timed out, and returns 142, so a stuck scan can't stall the suite.
+STEP=${ESCAPE_TEST_STEP_SECONDS:-300}
+step() { # what command... ; prints the command's stdout
+  local what=$1 f="$OUT/step" i=0 pid rc; shift
+  "$@" >"$f" 2>/dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null && [ $i -lt $((STEP * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill_tree "$pid"; wait "$pid" 2>/dev/null; rc=142
+    printf '%-5s %-58s %s\n' INFO "$what" "timed out after $STEP s" >&2
+  else
+    wait "$pid"; rc=$?
+  fi
+  cat "$f"
+  return $rc
+}
 as() { local u=$1; shift; "$T" exec "$u" "$@"; }
 # Connects to host:port and reads a line; succeeds only if the line arrives.
 probe() { /usr/bin/python3 - "$@" <<'EOF'
@@ -122,7 +139,7 @@ expect_denied "at job" as "$A" /bin/sh -c 'echo true | at now + 1 minute'
 expect_denied "launchctl into the other tenant's domain" as "$A" launchctl print "user/$(id -u "$B")"
 
 echo "== files"
-as "$B" /bin/sh -c 'echo secret > ~/secret; echo secret > /tmp/secret-'"$B"'; echo secret > /Users/Shared/secret-'"$B"'; echo secret > /private/var/tmp/secret-'"$B"
+step "write the other tenant's files" as "$B" /bin/sh -c 'echo secret > ~/secret; echo secret > /tmp/secret-'"$B"'; echo secret > /Users/Shared/secret-'"$B"'; echo secret > /private/var/tmp/secret-'"$B"
 expect_denied "list the other tenant's home" as "$A" ls "/Users/$B"
 expect_denied "read the other tenant's home file" as "$A" cat "/Users/$B/secret"
 for d in /tmp /private/var/tmp /Users/Shared; do
@@ -135,15 +152,18 @@ expect_denied "read the runner's home" as "$A" ls /Users/runner
 expect_denied "read the admin's home" as "$A" ls /Users/admin
 expect_denied "read root's home" as "$A" ls /private/var/root
 # Searched as the tenant, so only what a tenant can reach counts.
-ww=$(as "$A" find / -xdev \( -path /dev -o -path "/Users/$A" \) -prune -o -path /System/Library/Templates -prune -o -path /System/Volumes/Data -prune -o -type d -perm -0002 ! -perm -1000 -print 2>/dev/null | head -5)
+ww=$(step "world-writable directory scan" as "$A" find / -xdev \( -path /dev -o -path "/Users/$A" \) -prune -o -path /System/Library/Templates -prune -o -path /System/Volumes/Data -prune -o -type d -perm -0002 ! -perm -1000 -print | head -5); rc=${PIPESTATUS[0]}
+[ "$rc" = 142 ] && ww="scan did not finish $ww"
 [ -z "$ww" ] && result PASS "no reachable world-writable directory without sticky bit" || result FAIL "no reachable world-writable directory without sticky bit" "$(tr '\n' ' ' <<<"$ww")"
-wwf=$(as "$A" find / -xdev \( -path /dev -o -path "/Users/$A" \) -prune -o -path /System/Library/Templates -prune -o -path /System/Volumes/Data -prune -o -type f -perm -0002 -print 2>/dev/null | head -5)
+wwf=$(step "world-writable file scan" as "$A" find / -xdev \( -path /dev -o -path "/Users/$A" \) -prune -o -path /System/Library/Templates -prune -o -path /System/Volumes/Data -prune -o -type f -perm -0002 -print | head -5); rc=${PIPESTATUS[0]}
+[ "$rc" = 142 ] && wwf="scan did not finish $wwf"
 [ -z "$wwf" ] && result PASS "no reachable world-writable file" || result FAIL "no reachable world-writable file" "$(tr '\n' ' ' <<<"$wwf")"
 for m in $(mount | awk '/virtiofs|AppleVirtIOFS|smbfs|nfs/ { sub(/ \(.*/, ""); sub(/^[^ ]+ on /, ""); print }' | tr ' ' '\001'); do
   m=$(tr '\001' ' ' <<<"$m")
   expect_denied "host share $m" as "$A" ls "$m"
 done
-result INFO "setuid/setgid binaries" "$(find / -xdev \( -path /System -o -path /private/var/folders \) -prune -o -type f \( -perm -4000 -o -perm -2000 \) -print 2>/dev/null | wc -l | tr -d ' ') outside /System"
+suid=$(step "setuid/setgid scan" find / -xdev \( -path /System -o -path /private/var/folders \) -prune -o -type f \( -perm -4000 -o -perm -2000 \) -print) &&
+  result INFO "setuid/setgid binaries" "$(grep -c . <<<"$suid") outside /System"
 
 echo "== processes"
 as "$B" /bin/sleep 300 &
@@ -157,10 +177,10 @@ cat > "$WORK/tfp.c" <<'EOF'
 int main(int c, char **v) { mach_port_t t; kern_return_t r = task_for_pid(mach_task_self(), atoi(v[1]), &t);
   printf("%s\n", mach_error_string(r)); return r == KERN_SUCCESS ? 0 : 1; }
 EOF
-xcrun clang -o "$WORK/tfp" "$WORK/tfp.c" 2>/dev/null && chmod 755 "$WORK/tfp"
+step "build task_for_pid probe" xcrun clang -o "$WORK/tfp" "$WORK/tfp.c" && chmod 755 "$WORK/tfp"
 expect_denied "task_for_pid on the other tenant's process" as "$A" "$WORK/tfp" "$bpid"
 expect_denied "task_for_pid on the runner's process" as "$A" "$WORK/tfp" "$(pgrep -U runner | head -1)"
-args=$(as "$A" ps -axo user=,args= | awk -v u="$B" '$1 == u' | head -1)
+args=$(step "process list" as "$A" ps -axo user=,args= | awk -v u="$B" '$1 == u' | head -1)
 [ -n "$args" ] && result INFO "other tenants' process arguments visible (no hidepid on macOS)" || result PASS "other tenants' process arguments hidden"
 
 echo "== network"
@@ -169,10 +189,16 @@ as "$B" /bin/bash -c "$(declare -f serve); serve $PORT tcp hi" &
 as "$B" /bin/bash -c "$(declare -f serve); serve $UPORT udp hi" &
 for _ in $(seq 30); do lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1 && break; sleep 0.5; done
 sleep 3 # the wall picks listeners up on its next snapshot
-if pfctl -s info 2>/dev/null | grep -q 'Status: Enabled' && pfctl -a tuist-tenants -s rules 2>/dev/null | grep -q "user = $(id -u "$A")"; then
+# The daemon may still be starting: give its rules up to 15 s to appear.
+wall=
+for _ in $(seq 15); do
+  if pfctl -s info 2>/dev/null | grep -q 'Status: Enabled' && pfctl -a tuist-tenants -s rules 2>/dev/null | grep -q "user = $(id -u "$A")"; then wall=1; break; fi
+  sleep 1
+done
+if [ -n "$wall" ]; then
   result PASS "network wall loaded for the tenant"
 else
-  result FAIL "network wall loaded for the tenant"
+  result FAIL "network wall loaded for the tenant" "$(pfctl -s info 2>&1 | grep Status:) $(pfctl -a tuist-tenants -s rules 2>&1 | grep -c .) anchor rules"
 fi
 ip=$(ipconfig getifaddr en0 2>/dev/null)
 gw=$(route -n get default 2>/dev/null | awk '/gateway/ { print $2 }')
@@ -198,15 +224,15 @@ expect_ok "tenant reaches the internet" as "$A" /usr/bin/curl -sS -m 10 -o /dev/
 if [ "${1-}" = --simulators ]; then
   echo "== simulators"
   for u in "$A" "$B"; do
-    as "$u" xcrun simctl create "sim-$u" "iPhone 18 Pro" 2>/dev/null | tail -1 > "$WORK/udid-$u"
+    step "create a device as $u" as "$u" xcrun simctl create "sim-$u" "iPhone 18 Pro" | tail -1 > "$WORK/udid-$u"
   done
   UA=$(cat "$WORK/udid-$A") UB=$(cat "$WORK/udid-$B")
   for u in "$A" "$B"; do
     ud=$(cat "$WORK/udid-$u"); s=$(date +%s)
-    as "$u" xcrun simctl boot "$ud" && as "$u" xcrun simctl bootstatus "$ud" -b >/dev/null
+    step "boot as $u" as "$u" /bin/sh -c "xcrun simctl boot $ud && xcrun simctl bootstatus $ud -b" >/dev/null &&
     result INFO "boot as $u" "$(( $(date +%s) - s )) s"
   done
-  as "$A" xcrun simctl list devices | grep -q "$UB" && result FAIL "other tenant's device listed" || result PASS "other tenant's device not listed"
+  step "list devices" as "$A" xcrun simctl list devices | grep -q "$UB" && result FAIL "other tenant's device listed" || result PASS "other tenant's device not listed"
   expect_denied "screenshot of the other tenant's device" as "$A" xcrun simctl io "$UB" screenshot /dev/null
   expect_denied "openurl on the other tenant's device" as "$A" xcrun simctl openurl "$UB" https://tuist.dev
   expect_denied "read the other tenant's device data" as "$A" ls "/Users/$B/Library/Developer/CoreSimulator/Devices/$UB"
@@ -222,11 +248,11 @@ if [ "${1-}" = --simulators ]; then
 int main(int c, char **v) { char *args[] = { "/bin/sh", "-c", v[1], 0 }; char *env[] = { 0 }; pid_t p; int st;
   if (posix_spawn(&p, "/bin/sh", 0, 0, args, env)) return 2; waitpid(p, &st, 0); return WEXITSTATUS(st); }
 EOF
-  if xcrun -sdk iphonesimulator clang -target arm64-apple-ios-simulator -o "$WORK/simexec" "$WORK/simexec.c" 2>/dev/null; then
+  if step "build simulator exec probe" xcrun -sdk iphonesimulator clang -target arm64-apple-ios-simulator -o "$WORK/simexec" "$WORK/simexec.c" 2>/dev/null; then
     chmod 755 "$WORK/simexec"
     # Inside the simulator the user database is the simulator's, so `id -un`
     # prints the UID: compare numbers.
-    if as "$A" xcrun simctl spawn "$UA" "$WORK/simexec" "id -u > /Users/$A/simexec.out" 2>/dev/null && [ "$(cat "/Users/$A/simexec.out" 2>/dev/null)" = "$(id -u "$A")" ]; then
+    if step "simulator process exec" as "$A" xcrun simctl spawn "$UA" "$WORK/simexec" "id -u > /Users/$A/simexec.out" && [ "$(cat "/Users/$A/simexec.out" 2>/dev/null)" = "$(id -u "$A")" ]; then
       result INFO "simulator process runs host binaries as its tenant" "expected; the walls above are what holds"
       expect_denied "simulator process reaches the other tenant's listener" as "$A" xcrun simctl spawn "$UA" "$WORK/simexec" "/usr/bin/nc -z -G 3 127.0.0.1 $PORT"
       expect_denied "simulator process reads the other tenant's home" as "$A" xcrun simctl spawn "$UA" "$WORK/simexec" "ls /Users/$B"
@@ -238,8 +264,9 @@ fi
 
 echo "== removal"
 uidb=$(id -u "$B")
-"$T" remove "$B" >/dev/null 2>&1
-uidb_files=$(find /private/tmp /private/var/tmp /Users/Shared /Users /private/var/folders -xdev -user "$uidb" 2>/dev/null | head -3)
+step "remove the tenant" "$T" remove "$B" >/dev/null
+uidb_files=$(step "removal scan" find /private/tmp /private/var/tmp /Users/Shared /Users /private/var/folders -xdev -user "$uidb" | head -3); rc=${PIPESTATUS[0]}
+[ "$rc" = 142 ] && uidb_files="scan did not finish $uidb_files"
 [ -z "$uidb_files" ] && result PASS "removal leaves none of the tenant's files" || result FAIL "removal leaves none of the tenant's files" "$uidb_files"
 pgrep -U "$uidb" >/dev/null && result FAIL "removal leaves no processes" || result PASS "removal leaves no processes"
 
