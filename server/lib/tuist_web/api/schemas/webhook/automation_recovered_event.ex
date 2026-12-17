@@ -4,14 +4,14 @@ defmodule TuistWeb.API.Schemas.Webhook.AutomationRecoveredEvent do
   """
   alias OpenApiSpex.Schema
   alias TuistWeb.API.Schemas.Webhook.Automation
-  alias TuistWeb.API.Schemas.Webhook.TestCase
+  alias TuistWeb.API.Schemas.Webhook.ProjectEvent
 
   require OpenApiSpex
 
   OpenApiSpex.schema(%{
     title: "WebhookAutomationRecoveredEvent",
     description:
-      "Fires when the automation's recovery condition was met for a test case it had triggered for, and the automation has a Send webhook action targeting this endpoint.",
+      "Fires when a test case or project metric meets an automation's recovery condition and the recovery action targets this endpoint.",
     type: :object,
     required: [:id, :type, :created, :object, :automation],
     properties: %{
@@ -30,7 +30,7 @@ defmodule TuistWeb.API.Schemas.Webhook.AutomationRecoveredEvent do
         format: :int64,
         description: "Unix timestamp (seconds) at which Tuist enqueued the delivery."
       },
-      object: TestCase,
+      object: ProjectEvent.automation_object(),
       automation: Automation
     }
   })

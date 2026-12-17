@@ -8,9 +8,12 @@ defmodule Tuist.MCP.EventsTest do
   alias Tuist.Accounts.AgentAuthCredential
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Automations
   alias Tuist.Bazel
+  alias Tuist.IngestRepo
   alias Tuist.MCP.Events
   alias Tuist.MCP.Events.Callback
+  alias Tuist.MCP.Events.Payload
   alias Tuist.MCP.Events.Publisher
   alias Tuist.MCP.Events.Subscription
   alias Tuist.MCP.Events.Workers.DeliveryWorker
@@ -241,6 +244,200 @@ defmodule Tuist.MCP.EventsTest do
     })
 
     token
+  end
+
+  describe "automation events" do
+    setup do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account: user.account)
+      token = claimed_token_fixture(user)
+      {:ok, alert} = Automations.create_alert(%{Automations.default_alert_attrs(project.id) | name: "Selected"})
+
+      conn =
+        :post
+        |> Phoenix.ConnTest.build_conn("/mcp")
+        |> Plug.Conn.assign(:current_user, user)
+        |> Plug.Conn.assign(:current_subject, %AuthenticatedAccount{
+          account: user.account,
+          scopes: token.scopes,
+          all_projects: true,
+          token_id: token.id
+        })
+
+      params = %{
+        "_meta" => @events_meta,
+        "name" => "automation.triggered",
+        "arguments" => %{
+          "account_handle" => user.account.name,
+          "project_handle" => project.name,
+          "automation_id" => alert.id
+        },
+        "delivery" => %{
+          "mode" => "webhook",
+          "url" => "https://example.com/events",
+          "secret" => "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
+        }
+      }
+
+      %{conn: conn, params: params, project: project, alert: alert}
+    end
+
+    test "requires an existing automation in the authorized project", %{conn: conn, params: params, project: project} do
+      other = ProjectsFixtures.project_fixture(account: project.account)
+      args = params["arguments"]
+
+      for invalid <- [Map.delete(args, "automation_id"), %{args | "automation_id" => "bad"}, Map.put(args, "extra", true)] do
+        assert {:error, -32_602, _} = Events.subscribe(conn, %{params | "arguments" => invalid})
+      end
+
+      for forbidden <- [%{args | "project_handle" => other.name}, %{args | "automation_id" => UUIDv7.generate()}] do
+        assert {:error, -32_024, _} = Events.subscribe(conn, %{params | "arguments" => forbidden})
+      end
+
+      subject = %{conn.assigns.current_subject | all_projects: false, project_ids: [other.id]}
+      assert {:error, -32_024, _} = Events.subscribe(Plug.Conn.assign(conn, :current_subject, subject), params)
+    end
+
+    test "a recovery retries failed fan-out and deduplicates a retry after the ledger write fails", %{
+      conn: conn,
+      params: params,
+      alert: alert
+    } do
+      expect(Callback, :verify, fn _, _, _ -> :ok end)
+      assert {:ok, _} = Events.subscribe(conn, %{params | "name" => "automation.recovered"})
+      now = NaiveDateTime.utc_now()
+
+      event = %{
+        alert: alert,
+        alert_id: alert.id,
+        job_id: 92,
+        test_case_id: Ecto.UUID.generate(),
+        triggered_at: now,
+        recovered_at: now,
+        status: "recovered"
+      }
+
+      stub(Repo, :transaction, &Mimic.call_original(Repo, :transaction, [&1]))
+      stub(IngestRepo, :insert_all, &Mimic.call_original(IngestRepo, :insert_all, [&1, &2]))
+      expect(Repo, :transaction, fn _ -> {:error, :queue_unavailable} end)
+      expect(IngestRepo, :insert_all, fn _, _ -> raise "ledger unavailable" end)
+      assert {:error, :queue_unavailable} = Automations.create_alert_event(event)
+      assert_raise RuntimeError, "ledger unavailable", fn -> Automations.create_alert_event(event) end
+      assert :ok = Automations.create_alert_event(event)
+      assert [_] = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(FanoutWorker))
+    end
+
+    test "sharing an automation preserves the original subscription without widening it", %{
+      conn: conn,
+      project: project,
+      params: params,
+      alert: alert
+    } do
+      other = ProjectsFixtures.project_fixture(account: project.account)
+      expect(Callback, :verify, fn _, _, _ -> :ok end)
+      assert {:ok, %{"id" => id}} = Events.subscribe(conn, params)
+      assert {:ok, rule} = Automations.AccountRules.promote(project.account_id, alert, :all, %{})
+      sibling = Enum.find(rule.alerts, &(&1.project_id == other.id))
+
+      for binding <- [sibling, alert] do
+        data = %{"project_id" => binding.project_id, "automation_id" => binding.id}
+        assert :ok = Publisher.publish(params["name"], data, binding.id)
+      end
+
+      [fanout] = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(FanoutWorker))
+      assert :ok = FanoutWorker.perform(fanout)
+      [delivery] = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(DeliveryWorker))
+
+      expect(Callback, :post, fn _, _, ^id, _, body ->
+        assert JSON.decode!(body)["data"]["automation_id"] == alert.id
+        {:ok, %Req.Response{status: 200}}
+      end)
+
+      assert :ok = DeliveryWorker.perform(delivery)
+    end
+
+    test "isolates subscriptions and retries by automation and event, and checks ownership at delivery", %{
+      conn: conn,
+      project: project,
+      params: params,
+      alert: alert
+    } do
+      {:ok, second} = Automations.create_alert(%{Automations.default_alert_attrs(project.id) | name: "Other"})
+      expect(Callback, :verify, fn _, _, _ -> :ok end)
+      assert {:ok, %{"id" => id}} = Events.subscribe(conn, params)
+      assert {:ok, %{"id" => ^id}} = Events.subscribe(conn, params)
+      assert {:ok, %{"id" => recovery}} = Events.subscribe(conn, %{params | "name" => "automation.recovered"})
+      refute recovery == id
+
+      data = %{"project_id" => project.id, "automation_id" => second.id}
+      assert :ok = Publisher.publish(params["name"], data, "unmatched")
+      refute Repo.exists?(from job in Oban.Job, where: job.worker == ^inspect(FanoutWorker))
+
+      second_params = put_in(params, ["arguments", "automation_id"], second.id)
+      assert {:ok, %{"id" => second_id}} = Events.subscribe(conn, second_params)
+      refute second_id == id
+
+      for _ <- 1..2 do
+        assert :ok = Publisher.publish(params["name"], %{data | "automation_id" => alert.id}, "source")
+      end
+
+      [fanout] = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(FanoutWorker))
+      assert :ok = FanoutWorker.perform(fanout)
+      assert :ok = FanoutWorker.perform(fanout)
+      [delivery] = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(DeliveryWorker))
+      assert delivery.args["subscription_id"] == id
+      assert {:discard, :invalid_target} = DeliveryWorker.perform(put_in(delivery.args["subscription_id"], second_id))
+
+      expect(Callback, :post, fn _url, _secret, ^id, _message, body ->
+        assert JSON.decode!(body)["data"] ==
+                 Map.put(
+                   params["arguments"],
+                   "url",
+                   "#{Tuist.Environment.app_url()}/#{project.account.name}/automations/rules/#{alert.id}"
+                 )
+
+        {:ok, %Req.Response{status: 200}}
+      end)
+
+      assert :ok = DeliveryWorker.perform(delivery)
+      assert {:ok, %{}} = Events.unsubscribe(conn, second_params)
+      refute Repo.get(Subscription, second_id)
+
+      other = ProjectsFixtures.project_fixture(account: project.account)
+      Repo.update!(Ecto.Changeset.change(alert, project_id: other.id))
+      expect_termination(id)
+      assert :ok = DeliveryWorker.perform(delivery)
+      refute Repo.get(Subscription, id)
+      assert {:ok, _} = Automations.delete_alert(alert)
+      refute Repo.get(Subscription, recovery)
+    end
+
+    test "both payload contracts allow at most one resource ID and omit other data", %{params: params} do
+      args = params["arguments"]
+      handles = {args["account_handle"], args["project_handle"]}
+
+      for name <- ~w(automation.triggered automation.recovered) do
+        descriptor = Enum.find(Events.list()["events"], &(&1["name"] == name))
+        input = JSV.build!(descriptor["inputSchema"])
+        assert {:ok, ^args} = JSV.validate(args, input)
+        assert {:error, _} = JSV.validate(Map.delete(args, "automation_id"), input)
+        schema = JSV.build!(descriptor["payloadSchema"])
+        data = %{"automation_id" => args["automation_id"], "message" => "private"}
+        base = Payload.data(name, data, handles)
+        assert Map.delete(base, "url") == args
+        assert {:ok, ^base} = JSV.validate(base, schema)
+
+        for field <- ~w(test_case_id test_run_id build_id preview_id) do
+          payload = Payload.data(name, Map.put(data, field, "123"), handles)
+          assert payload == Map.put(base, field, "123")
+          assert {:ok, ^payload} = JSV.validate(payload, schema)
+        end
+
+        extra = %{"build_id" => "123", "preview_id" => "456"}
+        assert {:error, _} = JSV.validate(Map.merge(base, extra), schema)
+        assert Payload.data(name, Map.merge(data, extra), handles) == base
+      end
+    end
   end
 
   test "a browser-authorized user can subscribe, refresh, and unsubscribe" do

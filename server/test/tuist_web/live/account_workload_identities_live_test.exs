@@ -194,7 +194,7 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
     {:ok, lv, _} = live(conn, ~p"/#{account.name}/settings/authentication")
     assert has_element?(lv, "#oidc-trust-policy-form")
 
-    for tab <- ["", "/notifications", "/automations", "/bundles"] do
+    for tab <- ["", "/notifications", "/bundles"] do
       {:ok, settings, _} = live(conn, "/#{account.name}/#{project.name}/settings#{tab}")
       refute has_element?(settings, "#oidc-trust-policy-form")
       refute has_element?(settings, "a[href='/#{account.name}/#{project.name}/settings/authentication']")

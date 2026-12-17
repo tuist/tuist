@@ -13,7 +13,7 @@ It uses the same signed <.localized_link href="/guides/integrations/webhooks">we
 
 ## Set it up {#setup}
 
-You need an Amp workspace with [orbs](https://ampcode.com/docs/orbs), and permission to manage webhooks in your Tuist account and automations in the project.
+You need an Amp workspace with [orbs](https://ampcode.com/docs/orbs) and permission to manage webhooks and <.localized_link href="/guides/features/automations">Automations</.localized_link> in your Tuist account.
 
 1. **Install the plugin.** It's one file, [`tuist-webhooks.ts`](https://github.com/tuist/tuist/blob/main/.amp/plugins/tuist-webhooks.ts). Ask Amp in a thread:
 
@@ -29,7 +29,7 @@ You need an Amp workspace with [orbs](https://ampcode.com/docs/orbs), and permis
 
    The thread calls the plugin's `tuist_webhooks_listen` tool with your account. The plugin registers a webhook URL for that thread, generates a signing secret, and creates a Tuist webhook endpoint with both through the Tuist MCP server, subscribed to **automation.triggered** and **automation.recovered**. Neither the URL nor the secret appears in the thread. The thread then creates an automation with a **Send webhook** action for that endpoint (`create_automation_alert`), or adds the action to an existing one, after confirming with you. It asks before adding actions that mute or skip tests.
 
-To set Tuist up by hand instead, ask the thread to listen without naming an account. It shows a **Copy Tuist webhook URL** button above the message box; treat the URL as a password. In your account, open **Webhooks**, click **Add endpoint**, paste the URL, and subscribe to **automation.triggered** and **automation.recovered**. Store the signing secret Tuist shows once as an Amp secret named `TUIST_WEBHOOK_SECRET`, in the project's or your personal [settings](https://ampcode.com/docs/orbs/handling-secrets), never in the thread. Then, in the project, open **Settings → Automations**, click **Add action → Send webhook** on an automation, and pick the endpoint; add it under **Recovery** too to hear when a test recovers. The plugin drops every request whose signature doesn't verify.
+To set Tuist up by hand instead, ask the thread to listen without naming an account. It shows a **Copy Tuist webhook URL** button above the message box; treat the URL as a password. In your account, open **Webhooks**, click **Add endpoint**, paste the URL, and subscribe to **automation.triggered** and **automation.recovered**. Store the signing secret Tuist shows once as an Amp secret named `TUIST_WEBHOOK_SECRET`, in the project's or your personal [settings](https://ampcode.com/docs/orbs/handling-secrets), never in the thread. Then, in the Tuist account, open **Automations**, check the projects under **Where**, click **Add action → Send webhook** on an automation, and pick the endpoint; add it under **Recovery** too to hear when a test recovers. The plugin drops every request whose signature doesn't verify.
 
 From then on, every time the automation triggers or recovers for a test, the thread gets a message such as:
 

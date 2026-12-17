@@ -88,6 +88,8 @@ defmodule Tuist.MCP.Transport.StatelessTest do
     events = result_body(response)["result"]["events"]
 
     assert Enum.sort(Enum.map(events, & &1["name"])) == [
+             "automation.recovered",
+             "automation.triggered",
              "build.failed",
              "ci_job.failed",
              "dependency.vulnerability_reported",

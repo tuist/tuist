@@ -1389,7 +1389,7 @@ components:
       x-struct:
       x-validate:
     WebhookAutomationRecoveredEvent:
-      description: Fires when the automation's recovery condition was met for a test case it had triggered for, and the automation has a Send webhook action targeting this endpoint.
+      description: Fires when a test case or project metric meets an automation's recovery condition and the recovery action targets this endpoint.
       properties:
         automation:
           $ref: '#/components/schemas/WebhookAutomation'
@@ -1406,7 +1406,116 @@ components:
           x-struct:
           x-validate:
         object:
-          $ref: '#/components/schemas/WebhookTestCase'
+          oneOf:
+            - $ref: '#/components/schemas/WebhookTestCase'
+            - additionalProperties: true
+              properties:
+                category:
+                  type: string
+                  x-struct:
+                  x-validate:
+                current:
+                  type: number
+                  x-struct:
+                  x-validate:
+                deviation:
+                  type: number
+                  x-struct:
+                  x-validate:
+                previous:
+                  type: number
+                  x-struct:
+                  x-validate:
+                project_id:
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - project_id
+                - category
+                - current
+                - previous
+                - deviation
+              type: object
+              x-struct:
+              x-validate:
+            - properties:
+                build_id:
+                  description: Build ID or Bazel invocation ID.
+                  type: string
+                  x-struct:
+                  x-validate:
+                build_system:
+                  description: Currently xcode, gradle or bazel.
+                  type: string
+                  x-struct:
+                  x-validate:
+                git_branch:
+                  description: Empty when the branch is unknown.
+                  type: string
+                  x-struct:
+                  x-validate:
+                is_ci:
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                project_id:
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - git_branch
+                - build_id
+                - is_ci
+                - project_id
+                - build_system
+              type: object
+              x-struct:
+              x-validate:
+            - properties:
+                preview_id:
+                  format: uuid
+                  type: string
+                  x-struct:
+                  x-validate:
+                project_id:
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - project_id
+                - preview_id
+              type: object
+              x-struct:
+              x-validate:
+            - properties:
+                git_branch:
+                  description: Empty when the branch is unknown.
+                  type: string
+                  x-struct:
+                  x-validate:
+                is_ci:
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                project_id:
+                  type: integer
+                  x-struct:
+                  x-validate:
+                test_run_id:
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - git_branch
+                - is_ci
+                - project_id
+                - test_run_id
+              type: object
+              x-struct:
+              x-validate:
+          x-struct:
+          x-validate:
         type:
           description: Discriminator for the event type.
           enum:
@@ -4739,7 +4848,7 @@ components:
           x-struct:
           x-validate:
         monitor_type:
-          description: 'The monitor type that evaluates the condition. Known values: flakiness_rate, flaky_run_count, reliability_rate, test_duration, test_updated.'
+          description: 'The monitor type that evaluates the condition. Known values: flakiness_rate, flaky_run_count, reliability_rate, test_duration, test_updated, build_failed, preview_published, test_run_failed, build_run_duration, test_run_duration, cache_hit_rate, bundle_size.'
           type: string
           x-struct:
           x-validate:
@@ -7839,7 +7948,7 @@ components:
       x-struct:
       x-validate:
     WebhookAutomationTriggeredEvent:
-      description: Fires when the automation's trigger condition started matching the test case (or, for event-driven automations, the subscribed event happened), and the automation has a Send webhook action targeting this endpoint.
+      description: Fires when a test case, project event or regression triggers an automation with a Send webhook action targeting this endpoint.
       properties:
         automation:
           $ref: '#/components/schemas/WebhookAutomation'
@@ -7856,7 +7965,116 @@ components:
           x-struct:
           x-validate:
         object:
-          $ref: '#/components/schemas/WebhookTestCase'
+          oneOf:
+            - $ref: '#/components/schemas/WebhookTestCase'
+            - additionalProperties: true
+              properties:
+                category:
+                  type: string
+                  x-struct:
+                  x-validate:
+                current:
+                  type: number
+                  x-struct:
+                  x-validate:
+                deviation:
+                  type: number
+                  x-struct:
+                  x-validate:
+                previous:
+                  type: number
+                  x-struct:
+                  x-validate:
+                project_id:
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - project_id
+                - category
+                - current
+                - previous
+                - deviation
+              type: object
+              x-struct:
+              x-validate:
+            - properties:
+                build_id:
+                  description: Build ID or Bazel invocation ID.
+                  type: string
+                  x-struct:
+                  x-validate:
+                build_system:
+                  description: Currently xcode, gradle or bazel.
+                  type: string
+                  x-struct:
+                  x-validate:
+                git_branch:
+                  description: Empty when the branch is unknown.
+                  type: string
+                  x-struct:
+                  x-validate:
+                is_ci:
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                project_id:
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - git_branch
+                - build_id
+                - is_ci
+                - project_id
+                - build_system
+              type: object
+              x-struct:
+              x-validate:
+            - properties:
+                preview_id:
+                  format: uuid
+                  type: string
+                  x-struct:
+                  x-validate:
+                project_id:
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - project_id
+                - preview_id
+              type: object
+              x-struct:
+              x-validate:
+            - properties:
+                git_branch:
+                  description: Empty when the branch is unknown.
+                  type: string
+                  x-struct:
+                  x-validate:
+                is_ci:
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                project_id:
+                  type: integer
+                  x-struct:
+                  x-validate:
+                test_run_id:
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - git_branch
+                - is_ci
+                - project_id
+                - test_run_id
+              type: object
+              x-struct:
+              x-validate:
+          x-struct:
+          x-validate:
         type:
           description: Discriminator for the event type.
           enum:
@@ -12773,6 +12991,69 @@ components:
       type: object
       x-struct:
       x-validate:
+    WebhookBuildFailedEvent:
+      properties:
+        created:
+          description: Unix timestamp in seconds.
+          format: int64
+          type: integer
+          x-struct:
+          x-validate:
+        id:
+          description: Delivery ID, unchanged across retries.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        object:
+          properties:
+            build_id:
+              description: Build ID or Bazel invocation ID.
+              type: string
+              x-struct:
+              x-validate:
+            build_system:
+              description: Currently xcode, gradle or bazel.
+              type: string
+              x-struct:
+              x-validate:
+            git_branch:
+              description: Empty when the branch is unknown.
+              type: string
+              x-struct:
+              x-validate:
+            is_ci:
+              type: boolean
+              x-struct:
+              x-validate:
+            project_id:
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - git_branch
+            - build_id
+            - is_ci
+            - project_id
+            - build_system
+          type: object
+          x-struct:
+          x-validate:
+        type:
+          enum:
+            - build.failed
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - type
+        - created
+        - object
+      title: WebhookBuildFailedEvent
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.Webhook.BuildFailedEvent
+      x-validate:
     SandboxDevinIntegration:
       properties:
         enabled:
@@ -13543,13 +13824,7 @@ components:
           x-struct:
           x-validate:
         monitor_type:
-          description: What the automation monitors.
-          enum:
-            - flakiness_rate
-            - flaky_run_count
-            - reliability_rate
-            - test_duration
-            - test_updated
+          description: What the automation monitors, for example flaky_run_count, build_failed or build_run_duration.
           type: string
           x-struct:
           x-validate:
@@ -15349,6 +15624,52 @@ components:
       title: GradleBuildsIndexPage
       type: integer
       x-struct:
+      x-validate:
+    WebhookPreviewPublishedEvent:
+      properties:
+        created:
+          description: Unix timestamp in seconds.
+          format: int64
+          type: integer
+          x-struct:
+          x-validate:
+        id:
+          description: Delivery ID, unchanged across retries.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        object:
+          properties:
+            preview_id:
+              format: uuid
+              type: string
+              x-struct:
+              x-validate:
+            project_id:
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - project_id
+            - preview_id
+          type: object
+          x-struct:
+          x-validate:
+        type:
+          enum:
+            - preview.published
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - type
+        - created
+        - object
+      title: WebhookPreviewPublishedEvent
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.Webhook.PreviewPublishedEvent
       x-validate:
     UploadCommitListingRequest:
       properties:
@@ -17229,6 +17550,62 @@ components:
       title: SandboxUsage
       type: object
       x-struct:
+      x-validate:
+    WebhookTestRunFailedEvent:
+      properties:
+        created:
+          description: Unix timestamp in seconds.
+          format: int64
+          type: integer
+          x-struct:
+          x-validate:
+        id:
+          description: Delivery ID, unchanged across retries.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        object:
+          properties:
+            git_branch:
+              description: Empty when the branch is unknown.
+              type: string
+              x-struct:
+              x-validate:
+            is_ci:
+              type: boolean
+              x-struct:
+              x-validate:
+            project_id:
+              type: integer
+              x-struct:
+              x-validate:
+            test_run_id:
+              type: string
+              x-struct:
+              x-validate:
+          required:
+            - git_branch
+            - is_ci
+            - project_id
+            - test_run_id
+          type: object
+          x-struct:
+          x-validate:
+        type:
+          enum:
+            - test_run.failed
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - type
+        - created
+        - object
+      title: WebhookTestRunFailedEvent
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.Webhook.TestRunFailedEvent
       x-validate:
     SandboxAnalyticsConcurrencyPoint:
       additionalProperties: false
@@ -88956,6 +89333,14 @@ paths:
                     - flaky_run_count
                     - reliability_rate
                     - test_duration
+                    - test_updated
+                    - build_failed
+                    - preview_published
+                    - test_run_failed
+                    - build_run_duration
+                    - test_run_duration
+                    - cache_hit_rate
+                    - bundle_size
                   type: string
                   x-struct:
                   x-validate:
@@ -88984,7 +89369,7 @@ paths:
                   x-struct:
                   x-validate:
                 trigger_config:
-                  description: Monitor-specific parameters. test_duration takes statistic (average, p50, p90 or p99), threshold in milliseconds, comparison, window_type last_days and window (e.g. "30d").
+                  description: Use an empty object for build_failed, test_run_failed and preview_published. Regressions take metric, deviation_percentage, rolling_window_size and optional filters. test_duration takes statistic (average, p50, p90 or p99), threshold in milliseconds, comparison, window_type last_days and window (e.g. "30d").
                   type: object
                   x-struct:
                   x-validate:
@@ -89345,11 +89730,14 @@ tags:
 
       | Event type | When it fires | Payload schema |
       | --- | --- | --- |
+      | `build.failed` | An Xcode, Gradle or Bazel build failed. | [`WebhookBuildFailedEvent`](#section/Schemas/WebhookBuildFailedEvent) |
+      | `test_run.failed` | A test run failed. | [`WebhookTestRunFailedEvent`](#section/Schemas/WebhookTestRunFailedEvent) |
       | `test_case.created` | A test case was observed for the first time in this account. | [`WebhookTestCaseCreatedEvent`](#section/Schemas/WebhookTestCaseCreatedEvent) |
       | `test_case.updated` | A test case's attributes changed. | [`WebhookTestCaseUpdatedEvent`](#section/Schemas/WebhookTestCaseUpdatedEvent) |
       | `automation.triggered` | An automation triggered with a Send webhook action for this endpoint. | [`WebhookAutomationTriggeredEvent`](#section/Schemas/WebhookAutomationTriggeredEvent) |
       | `automation.recovered` | An automation recovered with a Send webhook action for this endpoint. | [`WebhookAutomationRecoveredEvent`](#section/Schemas/WebhookAutomationRecoveredEvent) |
       | `preview.created` | A new preview was created in this account. | [`WebhookPreviewCreatedEvent`](#section/Schemas/WebhookPreviewCreatedEvent) |
+      | `preview.published` | A preview finished uploading. | [`WebhookPreviewPublishedEvent`](#section/Schemas/WebhookPreviewPublishedEvent) |
       | `preview.deleted` | A preview was deleted from this account. | [`WebhookPreviewDeletedEvent`](#section/Schemas/WebhookPreviewDeletedEvent) |
       | `runner_job.started` | A runner started a job created through the runners API. | [`WebhookRunnerJobStartedEvent`](#section/Schemas/WebhookRunnerJobStartedEvent) |
       | `runner_job.completed` | A job created through the runners API completed, failed or was cancelled. | [`WebhookRunnerJobCompletedEvent`](#section/Schemas/WebhookRunnerJobCompletedEvent) |

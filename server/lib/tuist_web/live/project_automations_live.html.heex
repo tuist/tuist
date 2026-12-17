@@ -1,48 +1,4 @@
 <div id="project-automations">
-  <h1 data-part="title">
-    {@selected_project.name}
-  </h1>
-
-  <.tab_menu_horizontal>
-    <.tab_menu_horizontal_item
-      label={dgettext("dashboard_projects", "General")}
-      selected={false}
-      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings"}
-    />
-    <.tab_menu_horizontal_item
-      label={dgettext("dashboard_projects", "Integrations")}
-      selected={false}
-      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/integrations"}
-    />
-    <.tab_menu_horizontal_item
-      :if={Tuist.Projects.Project.xcode_project?(@selected_project)}
-      label={dgettext("dashboard_projects", "Notifications")}
-      selected={false}
-      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/notifications"}
-    />
-    <.tab_menu_horizontal_item
-      :if={
-        Tuist.Projects.Project.xcode_project?(@selected_project) or
-          Tuist.Projects.Project.bazel_project?(@selected_project) or
-          Tuist.Projects.Project.mix_project?(@selected_project) or
-          Tuist.Projects.Project.cargo_project?(@selected_project)
-      }
-      label={dgettext("dashboard_projects", "Automations")}
-      selected={true}
-      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/automations"}
-    />
-    <.tab_menu_horizontal_item
-      :if={Tuist.Projects.Project.supports_bundles?(@selected_project)}
-      label={dgettext("dashboard_projects", "Bundles")}
-      selected={false}
-      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/bundles"}
-    />
-  </.tab_menu_horizontal>
-
-  <h2 data-part="subtitle">
-    {dgettext("dashboard_projects", "Automations")}
-  </h2>
-
   <.alert
     :if={@flash_message}
     status={elem(@flash_message, 0)}
@@ -51,19 +7,11 @@
     title={elem(@flash_message, 1)}
   />
 
-  <.card_section data-part="test-case-automations-card-section">
-    <div data-part="header">
-      <div data-part="title-group">
-        <span data-part="title">
-          {dgettext("dashboard_projects", "Test case automations")}
-        </span>
-        <span data-part="subtitle">
-          {dgettext(
-            "dashboard_projects",
-            "Continuously monitor tests and respond with automated actions."
-          )}
-        </span>
-      </div>
+  <.card
+    icon="git_branch"
+    title={dgettext("dashboard_projects", "Automations")}
+  >
+    <:actions>
       <.modal
         :if={@can_manage_automations}
         id="create-automation-modal"
@@ -115,7 +63,7 @@
                   id="automation-condition-toggle"
                   type="button"
                   data-part="section-toggle"
-                  aria-expanded={to_string("condition" in @create_automation_form_sections)}
+                  aria-expanded={to_string(@create_automation_form_section == "condition")}
                   aria-controls="automation-condition-panel"
                   phx-click="toggle_create_automation_form_section"
                   phx-value-section="condition"
@@ -131,54 +79,113 @@
                   data-part="section-panel"
                   role="region"
                   aria-labelledby="automation-condition-toggle"
-                  hidden={"condition" not in @create_automation_form_sections}
+                  hidden={@create_automation_form_section != "condition"}
                 >
                   <div data-part="form-row-inline">
-                    <div data-part="form-row" data-size="dropdown-narrow">
+                    <div data-part="form-row" data-size="dropdown">
                       <label data-part="label">
-                        {dgettext("dashboard_projects", "When")}
+                        {dgettext("dashboard_projects", "Signal")}
                       </label>
                       <.dropdown
                         id="create-automation-metric-dropdown"
                         label={metric_label(@create_automation_form_metric)}
                       >
-                        <.menu_item
-                          value="flakiness_rate"
-                          label={dgettext("dashboard_projects", "Flakiness rate")}
-                          on_click="update_create_automation_form_metric"
-                          phx-value-data="flakiness_rate"
-                          selected={@create_automation_form_metric == "flakiness_rate"}
-                        />
-                        <.menu_item
-                          value="flaky_run_count"
-                          label={dgettext("dashboard_projects", "Flaky runs")}
-                          on_click="update_create_automation_form_metric"
-                          phx-value-data="flaky_run_count"
-                          selected={@create_automation_form_metric == "flaky_run_count"}
-                        />
-                        <.menu_item
-                          value="reliability_rate"
-                          label={dgettext("dashboard_projects", "Test reliability")}
-                          on_click="update_create_automation_form_metric"
-                          phx-value-data="reliability_rate"
-                          selected={@create_automation_form_metric == "reliability_rate"}
-                        />
-                        <.menu_item
-                          value="test_duration"
-                          label={dgettext("dashboard_projects", "Test duration")}
-                          on_click="update_create_automation_form_metric"
-                          phx-value-data="test_duration"
-                          selected={@create_automation_form_metric == "test_duration"}
-                        />
-                        <.menu_item
-                          value="test_updated"
-                          label={dgettext("dashboard_projects", "Test updated")}
-                          on_click="update_create_automation_form_metric"
-                          phx-value-data="test_updated"
-                          selected={@create_automation_form_metric == "test_updated"}
-                        />
+                        <div
+                          :for={{group, metrics} <- signal_groups()}
+                          role="group"
+                          aria-label={group}
+                        >
+                          <div data-part="automation-signal-group">{group}</div>
+                          <.menu_item
+                            :for={metric <- metrics}
+                            value={metric}
+                            label={metric_label(metric)}
+                            on_click="update_create_automation_form_metric"
+                            phx-value-data={metric}
+                            selected={@create_automation_form_metric == metric}
+                          />
+                        </div>
                       </.dropdown>
                     </div>
+                    <%= if Signals.regression?(@create_automation_form_metric) do %>
+                      <div data-part="form-row" data-size="dropdown">
+                        <label data-part="label">{dgettext("dashboard_projects", "Metric")}</label>
+                        <.dropdown
+                          id="automation-regression-metric"
+                          label={statistic_label(@regression["metric"])}
+                        >
+                          <.menu_item
+                            :for={metric <- regression_metrics(@create_automation_form_metric)}
+                            value={metric}
+                            label={statistic_label(metric)}
+                            on_click="update_automation_regression"
+                            phx-value-field="metric"
+                            phx-value-value={metric}
+                            selected={@regression["metric"] == metric}
+                          />
+                        </.dropdown>
+                      </div>
+                      <div
+                        :for={
+                          {field, label} <- [
+                            {"deviation_percentage",
+                             dgettext("dashboard_projects", "Deviation (%)")},
+                            {"rolling_window_size",
+                             dgettext("dashboard_projects", "Rolling window")},
+                            {"git_branch", dgettext("dashboard_projects", "Branch")},
+                            {"scheme", dgettext("dashboard_projects", "Scheme")},
+                            {"bundle_name", dgettext("dashboard_projects", "Bundle name")}
+                          ]
+                        }
+                        :if={Map.has_key?(@regression, field)}
+                        data-part="form-row"
+                        data-size="dropdown"
+                      >
+                        <label data-part="label" for={"automation-regression-#{field}"}>{label}</label>
+                        <.text_input
+                          type="basic"
+                          id={"automation-regression-#{field}"}
+                          name={field}
+                          value={@regression[field]}
+                          placeholder={
+                            cond do
+                              field == "git_branch" and
+                                  @create_automation_form_metric == "bundle_size" ->
+                                dgettext("dashboard_projects", "Required")
+
+                              field in ["git_branch", "scheme", "bundle_name"] ->
+                                dgettext("dashboard_projects", "Optional")
+
+                              true ->
+                                ""
+                            end
+                          }
+                          phx-keyup="update_automation_regression"
+                          phx-value-field={field}
+                        />
+                      </div>
+                      <div
+                        :if={Map.has_key?(@regression, "environment")}
+                        data-part="form-row"
+                        data-size="dropdown"
+                      >
+                        <label data-part="label">{dgettext("dashboard_projects", "Environment")}</label>
+                        <.dropdown
+                          id="automation-regression-environment"
+                          label={environment_label(@regression["environment"])}
+                        >
+                          <.menu_item
+                            :for={env <- ~w(any ci local)}
+                            value={env}
+                            label={environment_label(env)}
+                            on_click="update_automation_regression"
+                            phx-value-field="environment"
+                            phx-value-value={env}
+                            selected={@regression["environment"] == env}
+                          />
+                        </.dropdown>
+                      </div>
+                    <% end %>
                     <div
                       :if={@create_automation_form_metric == "test_duration"}
                       data-part="form-row"
@@ -202,7 +209,7 @@
                       </.dropdown>
                     </div>
                     <div
-                      :if={not event_driven_monitor_type?(@create_automation_form_metric)}
+                      :if={Alert.recovery_ledger?(@create_automation_form_metric)}
                       data-part="form-row"
                       data-size="dropdown"
                     >
@@ -244,7 +251,7 @@
                       </.dropdown>
                     </div>
                     <div
-                      :if={not event_driven_monitor_type?(@create_automation_form_metric)}
+                      :if={Alert.recovery_ledger?(@create_automation_form_metric)}
                       data-part="form-row"
                       data-size="compact"
                     >
@@ -263,7 +270,7 @@
                     </div>
                     <div
                       :if={
-                        not event_driven_monitor_type?(@create_automation_form_metric) and
+                        Alert.recovery_ledger?(@create_automation_form_metric) and
                           @create_automation_form_metric != "test_duration"
                       }
                       data-part="form-row"
@@ -294,7 +301,7 @@
                     </div>
                     <div
                       :if={
-                        not event_driven_monitor_type?(@create_automation_form_metric) and
+                        Alert.recovery_ledger?(@create_automation_form_metric) and
                           @create_automation_form_window_type == "last_days"
                       }
                       data-part="form-row"
@@ -321,7 +328,7 @@
                     </div>
                     <div
                       :if={
-                        not event_driven_monitor_type?(@create_automation_form_metric) and
+                        Alert.recovery_ledger?(@create_automation_form_metric) and
                           @create_automation_form_window_type == "rolling"
                       }
                       data-part="form-row"
@@ -374,7 +381,11 @@
                     </div>
                   </div>
                   <div
-                    :if={@create_automation_form_metric != "test_duration"}
+                    :if={
+                      not is_nil(@create_automation_form_metric) and
+                        not project_signal?(@create_automation_form_metric) and
+                        @create_automation_form_metric != "test_duration"
+                    }
                     data-part="form-row"
                   >
                     <label data-part="label">
@@ -404,10 +415,85 @@
 
               <section data-part="automation-section">
                 <button
+                  id="automation-where-toggle"
+                  type="button"
+                  data-part="section-toggle"
+                  aria-expanded={to_string(@create_automation_form_section == "where")}
+                  aria-controls="automation-where-panel"
+                  phx-click="toggle_create_automation_form_section"
+                  phx-value-section="where"
+                >
+                  <span data-part="section-heading">
+                    <span data-part="title">{dgettext("dashboard_projects", "Where")}</span>
+                    <span data-part="summary">{target_summary(@targets, @projects)}</span>
+                  </span>
+                  <span data-part="section-chevron"><.chevron_down /></span>
+                </button>
+                <div
+                  id="automation-where-panel"
+                  data-part="section-panel"
+                  role="region"
+                  aria-labelledby="automation-where-toggle"
+                  hidden={@create_automation_form_section != "where"}
+                >
+                  <.button_group size="medium">
+                    <.button_group_item
+                      label={dgettext("dashboard_projects", "Selected projects")}
+                      phx-click="set_target_scope"
+                      phx-value-scope="selected"
+                      data-selected={@targets != :all}
+                    />
+                    <.button_group_item
+                      label={dgettext("dashboard_projects", "All projects")}
+                      phx-click="set_target_scope"
+                      phx-value-scope="all"
+                      data-selected={@targets == :all}
+                    />
+                  </.button_group>
+                  <%= if @targets == :all do %>
+                    <span data-part="target-note">{dgettext(
+                      "dashboard_projects",
+                      "Runs separately for every current and future project."
+                    )}</span>
+                  <% else %>
+                    <.text_input
+                      :if={map_size(@projects) > 5}
+                      type="basic"
+                      id="target-search"
+                      name="project_search"
+                      value={@project_search}
+                      placeholder={dgettext("dashboard_projects", "Search projects")}
+                      phx-keyup="search_target_projects"
+                    />
+                    <div data-part="target-list">
+                      <% matches = matching_projects(@projects, @project_search) %>
+                      <span :if={matches == []}>{dgettext(
+                        "dashboard_projects",
+                        "No projects found"
+                      )}</span>
+                      <button
+                        :for={project <- matches}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={to_string(project.id in @targets)}
+                        disabled={project.id == @original_project_id}
+                        phx-click="toggle_target_project"
+                        phx-value-id={project.id}
+                      >
+                        <.checkbox_control checked={project.id in @targets} />{project.name}
+                      </button>
+                    </div>
+                  <% end %>
+                </div>
+              </section>
+              <.content_divider />
+              <section data-part="automation-section">
+                <button
                   id="automation-actions-toggle"
                   type="button"
                   data-part="section-toggle"
-                  aria-expanded={to_string("actions" in @create_automation_form_sections)}
+                  disabled={is_nil(@create_automation_form_metric)}
+                  aria-expanded={to_string(@create_automation_form_section == "actions")}
                   aria-controls="automation-actions-panel"
                   phx-click="toggle_create_automation_form_section"
                   phx-value-section="actions"
@@ -423,19 +509,26 @@
                   data-part="section-panel"
                   role="region"
                   aria-labelledby="automation-actions-toggle"
-                  hidden={"actions" not in @create_automation_form_sections}
+                  hidden={@create_automation_form_section != "actions"}
                 >
-                  <div data-part="form-section">
+                  <div :if={@create_automation_form_metric} data-part="form-section">
                     <div data-part="form-section-header" data-with-action>
                       <div data-part="form-section-header-titles">
                         <span data-part="title">
                           {dgettext("dashboard_projects", "Action")}
                         </span>
                         <span data-part="subtitle">
-                          {dgettext(
-                            "dashboard_projects",
-                            "Run these actions for each test case that meets the condition"
-                          )}
+                          {if project_signal?(@create_automation_form_metric),
+                            do:
+                              dgettext(
+                                "dashboard_projects",
+                                "Send notifications immediately when the signal occurs."
+                              ),
+                            else:
+                              dgettext(
+                                "dashboard_projects",
+                                "Run these actions for each test case that meets the condition"
+                              )}
                         </span>
                       </div>
                       <.dropdown
@@ -444,10 +537,11 @@
                       >
                         <.menu_item
                           :if={
-                            not has_action_type?(
-                              @create_automation_form_trigger_actions,
-                              "change_state"
-                            )
+                            not project_signal?(@create_automation_form_metric) and
+                              not has_action_type?(
+                                @create_automation_form_trigger_actions,
+                                "change_state"
+                              )
                           }
                           value="change_state"
                           label={dgettext("dashboard_projects", "Change state")}
@@ -456,7 +550,8 @@
                         />
                         <.menu_item
                           :if={
-                            @create_automation_form_metric != "test_duration" and
+                            not project_signal?(@create_automation_form_metric) and
+                              @create_automation_form_metric != "test_duration" and
                               not has_label_action?(
                                 @create_automation_form_trigger_actions,
                                 "add_label",
@@ -475,7 +570,8 @@
                         />
                         <.menu_item
                           :if={
-                            @create_automation_form_metric != "test_duration" and
+                            not project_signal?(@create_automation_form_metric) and
+                              @create_automation_form_metric != "test_duration" and
                               not has_label_action?(
                                 @create_automation_form_trigger_actions,
                                 "remove_label",
@@ -535,7 +631,7 @@
                                 value="skipped"
                                 label={dgettext("dashboard_projects", "Skipped")}
                                 description={
-                                  if Tuist.Projects.Project.bazel_project?(@selected_project),
+                                  if bazel_target?(assigns),
                                     do:
                                       dgettext(
                                         "dashboard_projects",
@@ -595,7 +691,11 @@
                                   </.button>
                                 </div>
                               </div>
-                              <div data-part="form-section-header" data-with-action>
+                              <div
+                                :if={not project_signal?(@create_automation_form_metric)}
+                                data-part="form-section-header"
+                                data-with-action
+                              >
                                 <div data-part="form-section-header-titles">
                                   <span data-part="title">
                                     {dgettext("dashboard_projects", "Delivery")}
@@ -709,10 +809,14 @@
                                   <span data-part="label">
                                     {dgettext("dashboard_projects", "Available variables:")}
                                   </span>
-                                  <code>{"{{test_case.name}}"}</code>
-                                  <code>{"{{test_case.module_name}}"}</code>
-                                  <code>{"{{test_case.suite_name}}"}</code>
-                                  <code>{"{{test_case.url}}"}</code>
+                                  <%= if project_signal?(@create_automation_form_metric) do %>
+                                    <code>{"{{event}}"}</code>
+                                  <% else %>
+                                    <code>{"{{test_case.name}}"}</code>
+                                    <code>{"{{test_case.module_name}}"}</code>
+                                    <code>{"{{test_case.suite_name}}"}</code>
+                                    <code>{"{{test_case.url}}"}</code>
+                                  <% end %>
                                   <code>{"{{automation.name}}"}</code>
                                 </div>
                               </div>
@@ -776,6 +880,72 @@
                       </div>
                     </div>
                   </div>
+                  <div
+                    :if={
+                      single_target?(@targets) and
+                        Alert.recovery_ledger?(@create_automation_form_metric)
+                    }
+                    data-part="automation-save-options"
+                  >
+                    <button
+                      id={"create-automation-apply-existing-matches-checkbox-#{@editing_automation_id || "new"}"}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={to_string(@create_automation_form_apply_existing_matches)}
+                      aria-labelledby="apply-existing-matches-label"
+                      aria-describedby="apply-existing-matches-description"
+                      phx-click="toggle_create_automation_form_apply_existing_matches"
+                    >
+                      <.checkbox_control checked={@create_automation_form_apply_existing_matches} />
+                      <span data-part="body">
+                        <span id="apply-existing-matches-label">
+                          {dgettext(
+                            "dashboard_projects",
+                            "Apply to existing matches"
+                          )}
+                        </span>
+                        <span id="apply-existing-matches-description">
+                          {dgettext(
+                            "dashboard_projects",
+                            "By default, actions run only when a test starts matching the condition. Tests that currently match won't get them unless they recover and then match again."
+                          )}
+                          <span id="apply-existing-matches-count" aria-live="polite">
+                            <%= case @match_count do %>
+                              <% {:ok, count} -> %>
+                                {dngettext(
+                                  "dashboard_projects",
+                                  "Select to also run them once after saving for %{count} test that currently matches.",
+                                  "Select to also run them once after saving for %{count} tests that currently match.",
+                                  count
+                                )}
+                              <% :loading -> %>
+                                {dgettext("dashboard_projects", "Counting matching tests…")}
+                              <% :failed -> %>
+                                {dgettext(
+                                  "dashboard_projects",
+                                  "Match count unavailable. You can still save."
+                                )}
+                              <% :invalid -> %>
+                                {dgettext(
+                                  "dashboard_projects",
+                                  "Complete a valid condition to see matching tests."
+                                )}
+                              <% :idle -> %>
+                            <% end %>
+                          </span>
+                        </span>
+                        <span
+                          :if={@create_automation_form_existing_matches_pending}
+                          id="existing-matches-pending"
+                        >
+                          {dgettext(
+                            "dashboard_projects",
+                            "Actions for existing matches are pending. Save with this option unchecked to cancel any remaining actions."
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </section>
 
@@ -790,7 +960,8 @@
                   id="automation-recovery-toggle"
                   type="button"
                   data-part="section-toggle"
-                  aria-expanded={to_string("recovery" in @create_automation_form_sections)}
+                  disabled={is_nil(@create_automation_form_metric)}
+                  aria-expanded={to_string(@create_automation_form_section == "recovery")}
                   aria-controls="automation-recovery-panel"
                   phx-click="toggle_create_automation_form_section"
                   phx-value-section="recovery"
@@ -806,10 +977,10 @@
                   data-part="section-panel"
                   role="region"
                   aria-labelledby="automation-recovery-toggle"
-                  hidden={"recovery" not in @create_automation_form_sections}
+                  hidden={@create_automation_form_section != "recovery"}
                 >
                   <div
-                    :if={not event_driven_monitor_type?(@create_automation_form_metric)}
+                    :if={@create_automation_form_metric}
                     data-part="form-section"
                   >
                     <div data-part="form-section-header" data-inline data-with-action>
@@ -823,10 +994,17 @@
                           {dgettext("dashboard_projects", "Recovery")}
                         </span>
                         <span data-part="subtitle">
-                          {dgettext(
-                            "dashboard_projects",
-                            "Run actions when the conditions no longer hold"
-                          )}
+                          {if Signals.regression?(@create_automation_form_metric),
+                            do:
+                              dgettext(
+                                "dashboard_projects",
+                                "Notify automatically when the deviation falls below the threshold."
+                              ),
+                            else:
+                              dgettext(
+                                "dashboard_projects",
+                                "Run actions when the conditions no longer hold"
+                              )}
                         </span>
                       </div>
                       <.dropdown
@@ -836,10 +1014,11 @@
                       >
                         <.menu_item
                           :if={
-                            not has_action_type?(
-                              @create_automation_form_recovery_actions,
-                              "change_state"
-                            )
+                            not project_signal?(@create_automation_form_metric) and
+                              not has_action_type?(
+                                @create_automation_form_recovery_actions,
+                                "change_state"
+                              )
                           }
                           value="change_state"
                           label={dgettext("dashboard_projects", "Change state")}
@@ -848,7 +1027,8 @@
                         />
                         <.menu_item
                           :if={
-                            @create_automation_form_metric != "test_duration" and
+                            not project_signal?(@create_automation_form_metric) and
+                              @create_automation_form_metric != "test_duration" and
                               not has_label_action?(
                                 @create_automation_form_recovery_actions,
                                 "remove_label",
@@ -867,7 +1047,8 @@
                         />
                         <.menu_item
                           :if={
-                            @create_automation_form_metric != "test_duration" and
+                            not project_signal?(@create_automation_form_metric) and
+                              @create_automation_form_metric != "test_duration" and
                               not has_label_action?(
                                 @create_automation_form_recovery_actions,
                                 "add_label",
@@ -902,7 +1083,10 @@
                       :if={@create_automation_form_recovery_enabled}
                       data-part="form-section-body"
                     >
-                      <div data-part="form-row-inline">
+                      <div
+                        :if={not Signals.regression?(@create_automation_form_metric)}
+                        data-part="form-row-inline"
+                      >
                         <div data-part="form-row" data-size="dropdown">
                           <label data-part="label">
                             {dgettext("dashboard_projects", "Recover when")}
@@ -1017,7 +1201,10 @@
                         </div>
                       </div>
                       <div
-                        :if={@create_automation_form_metric != "test_duration"}
+                        :if={
+                          not project_signal?(@create_automation_form_metric) and
+                            @create_automation_form_metric != "test_duration"
+                        }
                         data-part="form-row"
                       >
                         <label data-part="label">
@@ -1079,7 +1266,7 @@
                                 value="skipped"
                                 label={dgettext("dashboard_projects", "Skipped")}
                                 description={
-                                  if Tuist.Projects.Project.bazel_project?(@selected_project),
+                                  if bazel_target?(assigns),
                                     do:
                                       dgettext(
                                         "dashboard_projects",
@@ -1131,7 +1318,11 @@
                                   </.button>
                                 </div>
                               </div>
-                              <div data-part="form-section-header" data-with-action>
+                              <div
+                                :if={not project_signal?(@create_automation_form_metric)}
+                                data-part="form-section-header"
+                                data-with-action
+                              >
                                 <div data-part="form-section-header-titles">
                                   <span data-part="title">
                                     {dgettext("dashboard_projects", "Delivery")}
@@ -1245,10 +1436,14 @@
                                   <span data-part="label">
                                     {dgettext("dashboard_projects", "Available variables:")}
                                   </span>
-                                  <code>{"{{test_case.name}}"}</code>
-                                  <code>{"{{test_case.module_name}}"}</code>
-                                  <code>{"{{test_case.suite_name}}"}</code>
-                                  <code>{"{{test_case.url}}"}</code>
+                                  <%= if project_signal?(@create_automation_form_metric) do %>
+                                    <code>{"{{event}}"}</code>
+                                  <% else %>
+                                    <code>{"{{test_case.name}}"}</code>
+                                    <code>{"{{test_case.module_name}}"}</code>
+                                    <code>{"{{test_case.suite_name}}"}</code>
+                                    <code>{"{{test_case.url}}"}</code>
+                                  <% end %>
                                   <code>{"{{automation.name}}"}</code>
                                 </div>
                               </div>
@@ -1319,67 +1514,13 @@
           <.content_divider />
         </div>
         <:footer>
-          <div data-part="automation-save-options">
-            <button
-              :if={not event_driven_monitor_type?(@create_automation_form_metric)}
-              id={"create-automation-apply-existing-matches-checkbox-#{@editing_automation_id || "new"}"}
-              type="button"
-              role="checkbox"
-              aria-checked={to_string(@create_automation_form_apply_existing_matches)}
-              aria-labelledby="apply-existing-matches-label"
-              aria-describedby="apply-existing-matches-description"
-              phx-click="toggle_create_automation_form_apply_existing_matches"
-            >
-              <.checkbox_control checked={@create_automation_form_apply_existing_matches} />
-              <span data-part="body">
-                <span id="apply-existing-matches-label">
-                  {dgettext(
-                    "dashboard_projects",
-                    "Apply to existing matches"
-                  )}
-                </span>
-                <span id="apply-existing-matches-description">
-                  {dgettext(
-                    "dashboard_projects",
-                    "By default, actions run only when a test starts matching the condition. Tests that currently match won't get them unless they recover and then match again."
-                  )}
-                  <span id="apply-existing-matches-count" aria-live="polite">
-                    <%= case @match_count do %>
-                      <% {:ok, count} -> %>
-                        {dngettext(
-                          "dashboard_projects",
-                          "Select to also run them once after saving for %{count} test that currently matches.",
-                          "Select to also run them once after saving for %{count} tests that currently match.",
-                          count
-                        )}
-                      <% :loading -> %>
-                        {dgettext("dashboard_projects", "Counting matching tests…")}
-                      <% :failed -> %>
-                        {dgettext(
-                          "dashboard_projects",
-                          "Match count unavailable. You can still save."
-                        )}
-                      <% :invalid -> %>
-                        {dgettext(
-                          "dashboard_projects",
-                          "Complete a valid condition to see matching tests."
-                        )}
-                      <% :idle -> %>
-                    <% end %>
-                  </span>
-                </span>
-                <span
-                  :if={@create_automation_form_existing_matches_pending}
-                  id="existing-matches-pending"
-                >
-                  {dgettext(
-                    "dashboard_projects",
-                    "Actions for existing matches are pending. Save with this option unchecked to cancel any remaining actions."
-                  )}
-                </span>
-              </span>
-            </button>
-          </div>
+          <.alert
+            :if={@save_error}
+            status="error"
+            type="secondary"
+            size="small"
+            title={@save_error}
+          />
           <.modal_footer>
             <:action>
               <.button
@@ -1395,7 +1536,7 @@
                 label={
                   cond do
                     @create_automation_form_apply_existing_matches and
-                        not event_driven_monitor_type?(@create_automation_form_metric) ->
+                        Alert.recovery_ledger?(@create_automation_form_metric) ->
                       if @editing_automation_id,
                         do: dgettext("dashboard_projects", "Save and apply actions"),
                         else: dgettext("dashboard_projects", "Create and apply actions")
@@ -1408,40 +1549,81 @@
                   end
                 }
                 variant="primary"
-                disabled={
-                  @create_automation_form_name == "" or
-                    not rolling_window_inputs_valid?(assigns) or
-                    not day_window_inputs_valid?(assigns) or
-                    not condition_inputs_valid?(assigns) or
-                    not actions_configured?(assigns) or
-                    Enum.empty?(@create_automation_form_trigger_actions)
-                }
+                disabled={not form_valid?(assigns)}
                 phx-click="save_automation"
               />
             </:action>
           </.modal_footer>
         </:footer>
       </.modal>
-    </div>
-    <div data-part="content">
-      <div :if={Enum.empty?(@automations)} data-part="empty-state">
-        <span>
-          {dgettext(
-            "dashboard_projects",
-            "No automations yet. Add one to start automatically managing test case state based on conditions."
-          )}
-        </span>
+    </:actions>
+    <.card_section>
+      <div data-part="filters">
+        <.form id="search-automations-form" for={%{}} phx-change="search-automations">
+          <.text_input
+            type="search"
+            id="search-automations"
+            name="search"
+            value={@search}
+            placeholder={dgettext("dashboard_projects", "Search by name...")}
+            show_suffix={false}
+            phx-debounce="250"
+          />
+        </.form>
+        <% sorts = [
+          {"name", dgettext("dashboard_projects", "Name")},
+          {"signal", dgettext("dashboard_projects", "Signal")},
+          {"enabled", dgettext("dashboard_projects", "Enabled")}
+        ] %>
+        <.dropdown
+          id="automations-sort-by"
+          secondary_text={dgettext("dashboard_projects", "Sort by:")}
+          label={elem(List.keyfind(sorts, @sort_by, 0, hd(sorts)), 1)}
+        >
+          <.menu_item
+            :for={{field, label} <- sorts}
+            value={field}
+            label={label}
+            selected={@sort_by == field}
+            patch={
+              ~p"/#{@selected_account.name}/automations/rules?#{Map.put(@table_query, "sort_by", field)}"
+            }
+          />
+        </.dropdown>
+        <.filter_dropdown
+          id="filter-dropdown"
+          label={dgettext("dashboard_projects", "Filter")}
+          all_used_label={dgettext("dashboard_projects", "All filters in use")}
+          available_filters={@available_filters}
+          active_filters={@active_filters}
+        />
       </div>
+      <div :if={@active_filters != []} data-part="active-filters">
+        <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_projects", "Clear filters")}
+        />
+      </div>
+      <.alert
+        :if={
+          @filter_project && @can_manage_automations &&
+            Enum.any?(@automations, &is_struct(&1, AccountRules))
+        }
+        status="information"
+        type="secondary"
+        size="small"
+        title={
+          dgettext(
+            "dashboard_projects",
+            "Changes to shared automations affect all their projects."
+          )
+        }
+      />
       <.table
-        :if={Enum.any?(@automations)}
         id="automations-table"
         rows={@automations}
         row_key={fn a -> a.id end}
-        row_navigate={
-          fn automation ->
-            ~p"/#{@selected_account.name}/#{@selected_project.name}/settings/automations/#{automation.id}"
-          end
-        }
       >
         <:col :let={automation} label={dgettext("dashboard_projects", "Name")}>
           <.text_cell label={automation.name} />
@@ -1449,26 +1631,82 @@
         <:col :let={automation} label={dgettext("dashboard_projects", "Trigger")}>
           <.text_cell label={automation_summary(automation)} />
         </:col>
+        <:col
+          :let={automation}
+          label={dgettext("dashboard_projects", "Projects")}
+        >
+          <div data-part="cell" data-type="badge">
+            <div data-part="project-history">
+              <%= cond do %>
+                <% targets(automation) == :all -> %>
+                  <.badge
+                    :if={automation.alerts == []}
+                    label={dgettext("dashboard_projects", "All projects")}
+                    color="primary"
+                    style="light-fill"
+                    size="medium"
+                  />
+                  <.inline_dropdown
+                    :if={automation.alerts != []}
+                    id={"automation-history-#{automation.id}"}
+                    label={dgettext("dashboard_projects", "All projects")}
+                    title={dgettext("dashboard_projects", "View project history")}
+                  >
+                    <.menu_item
+                      :for={binding <- automation.alerts}
+                      :if={@projects[binding.project_id]}
+                      value={binding.id}
+                      label={@projects[binding.project_id].name}
+                      navigate={~p"/#{@selected_account.name}/automations/rules/#{binding.id}"}
+                    />
+                  </.inline_dropdown>
+                <% bindings(automation) == [] -> %>
+                  <.badge label={dgettext("dashboard_projects", "No projects")} size="medium" />
+                <% true -> %>
+                  <.link
+                    :for={binding <- bindings(automation)}
+                    :if={@projects[binding.project_id]}
+                    navigate={~p"/#{@selected_account.name}/automations/rules/#{binding.id}"}
+                  >
+                    <.badge
+                      label={@projects[binding.project_id].name}
+                      size="medium"
+                      style="light-fill"
+                    />
+                  </.link>
+              <% end %>
+            </div>
+          </div>
+        </:col>
+        <:col :let={automation} label={dgettext("dashboard_projects", "Enabled")}>
+          <.button_cell :if={@can_manage_automations}>
+            <:button>
+              <.toggle
+                id={"automation-enabled-#{automation.id}"}
+                checked={automation.enabled}
+                phx-click="toggle_automation_enabled"
+                phx-value-id={automation.id}
+                aria-label={automation.name}
+              />
+            </:button>
+          </.button_cell>
+          <.text_cell
+            :if={!@can_manage_automations}
+            label={
+              if automation.enabled,
+                do: dgettext("dashboard_projects", "Yes"),
+                else: dgettext("dashboard_projects", "No")
+            }
+          />
+        </:col>
         <:col :let={automation} label="">
           <.button_cell>
-            <:button>
-              <.button
-                icon_only
-                size="small"
-                variant="secondary"
-                aria-label={dgettext("dashboard_projects", "View automation details")}
-                navigate={
-                  ~p"/#{@selected_account.name}/#{@selected_project.name}/settings/automations/#{automation.id}"
-                }
-              >
-                <.icon name="arrow_right" />
-              </.button>
-            </:button>
             <:button :if={@can_manage_automations}>
               <.button
                 icon_only
                 size="small"
                 variant="secondary"
+                aria-label={dgettext("dashboard_projects", "Edit automation")}
                 phx-click="edit_automation"
                 phx-value-id={automation.id}
               >
@@ -1480,16 +1718,44 @@
                 icon_only
                 size="small"
                 variant="secondary"
+                aria-label={dgettext("dashboard_projects", "Delete automation")}
                 phx-click="delete_automation"
                 phx-value-id={automation.id}
-                data-confirm={dgettext("dashboard_projects", "Delete this automation?")}
+                data-confirm={
+                  if is_struct(automation, AccountRules),
+                    do:
+                      dgettext(
+                        "dashboard_projects",
+                        "Delete this automation for all its projects?"
+                      ),
+                    else: dgettext("dashboard_projects", "Delete this automation?")
+                }
               >
                 <.icon name="trash" />
               </.button>
             </:button>
           </.button_cell>
         </:col>
+        <:empty_state>
+          <.table_empty_state
+            :if={@rules != []}
+            title={dgettext("dashboard_projects", "No matching automations")}
+            subtitle={
+              dgettext("dashboard_projects", "Try a different search or remove a filter.")
+            }
+          />
+          <.table_empty_state
+            :if={@rules == []}
+            title={dgettext("dashboard_projects", "No automations yet")}
+            subtitle={
+              dgettext(
+                "dashboard_projects",
+                "Choose a signal and the actions to run when it occurs."
+              )
+            }
+          />
+        </:empty_state>
       </.table>
-    </div>
-  </.card_section>
+    </.card_section>
+  </.card>
 </div>

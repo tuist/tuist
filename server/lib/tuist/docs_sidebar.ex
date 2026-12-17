@@ -594,6 +594,7 @@ defmodule Tuist.Docs.Sidebar do
         label: "Other features",
         weight: :medium,
         items: [
+          %Item{label: "Automations", slug: "/en/guides/features/automations"},
           %Item{
             label: "Generated projects",
             slug: "/en/guides/features/projects",

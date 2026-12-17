@@ -5,6 +5,7 @@ defmodule Tuist.Builds do
 
   import Ecto.Query
 
+  alias Tuist.Automations.ProjectSignals
   alias Tuist.BuildEntities
   alias Tuist.Builds.Build
   alias Tuist.Builds.BuildFile
@@ -19,7 +20,6 @@ defmodule Tuist.Builds do
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.KeyValueStore
-  alias Tuist.MCP.Events.Publisher
   alias Tuist.Projects.Project
   alias Tuist.Repo
 
@@ -158,19 +158,17 @@ defmodule Tuist.Builds do
         )
       end
 
-      if build.status == "failure" and build.submission_auth != "network_trusted",
-        do:
-          Publisher.publish(
-            "build.failed",
-            %{
-              "project_id" => build.project_id,
-              "build_system" => "xcode",
-              "build_id" => build.id,
-              "is_ci" => build.is_ci,
-              "git_branch" => build.git_branch || ""
-            },
-            "xcode:#{build.id}"
-          )
+      if build.status == "failure" and build.submission_auth != "network_trusted" do
+        data = %{
+          "project_id" => build.project_id,
+          "build_system" => "xcode",
+          "build_id" => build.id,
+          "is_ci" => build.is_ci,
+          "git_branch" => build.git_branch || ""
+        }
+
+        ProjectSignals.dispatch("build.failed", build.project_id, data)
+      end
 
       {:ok, build}
     else

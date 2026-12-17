@@ -23,6 +23,7 @@ defmodule Tuist.Tests do
 
   alias Tuist.Accounts.Account
   alias Tuist.Automations
+  alias Tuist.Automations.ProjectSignals
   alias Tuist.ClickHouseCapabilities
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
@@ -36,6 +37,7 @@ defmodule Tuist.Tests do
   alias Tuist.Shards
   alias Tuist.Shards.ShardRun
   alias Tuist.Shards.TestReport
+  alias Tuist.Signals
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.CrashReport
   alias Tuist.Tests.FlakinessEvidence
@@ -686,22 +688,25 @@ defmodule Tuist.Tests do
       Coverage.RunInputs.written(run_inputs, "test_module_runs", test_case_runs_at, length(test_modules))
       Coverage.RunInputs.written(run_inputs, "test_case_runs", test_case_runs_at, length(test_case_runs))
       run_test_followups(test, test_case_runs, shard_plan)
-
-      if test.status == "failure" and test.submission_auth != "network_trusted",
-        do:
-          Publisher.publish(
-            "test_run.failed",
-            %{
-              "project_id" => test.project_id,
-              "test_run_id" => test.id,
-              "is_ci" => test.is_ci,
-              "git_branch" => test.git_branch || ""
-            },
-            test.id
-          )
+      publish_test_run_failure(test)
 
       {:ok, %{test | test_case_runs: test_case_runs}}
     end
+  end
+
+  defp publish_test_run_failure(%{status: "failure", submission_auth: auth} = test) when auth != "network_trusted" do
+    ProjectSignals.dispatch("test_run.failed", test.project_id, test_run_failure_data(test))
+  end
+
+  defp publish_test_run_failure(_test), do: :ok
+
+  defp test_run_failure_data(test) do
+    %{
+      "project_id" => test.project_id,
+      "test_run_id" => test.id,
+      "is_ci" => test.is_ci,
+      "git_branch" => test.git_branch || ""
+    }
   end
 
   # The `test_runs` write is what starves the ingest pool on the xcresult-
@@ -999,19 +1004,7 @@ defmodule Tuist.Tests do
       row = Map.put(row, :report_digest, TestReport.digest(row))
       IngestRepo.insert_all(TestReport, [row])
 
-      if test.status == "failure" do
-        Publisher.publish(
-          "test_run.failed",
-          %{
-            "project_id" => test.project_id,
-            "test_run_id" => test.id,
-            "is_ci" => test.is_ci,
-            "git_branch" => test.git_branch || ""
-          },
-          test.id
-        )
-      end
-
+      publish_test_run_failure(test)
       run_test_followups(test, test_case_runs, plan)
 
       status =
@@ -1179,19 +1172,7 @@ defmodule Tuist.Tests do
           IngestRepo.insert_all(Test, [update_attrs])
           Coverage.RunInputs.written(run_inputs, "test_runs", updated_test.inserted_at, 1)
 
-          if merged_status == "failure" and updated_test.submission_auth != "network_trusted",
-            do:
-              Publisher.publish(
-                "test_run.failed",
-                %{
-                  "project_id" => project_id,
-                  "test_run_id" => updated_test.id,
-                  "is_ci" => updated_test.is_ci,
-                  "git_branch" => updated_test.git_branch || ""
-                },
-                updated_test.id
-              )
-
+          publish_test_run_failure(updated_test)
           run_test_followups(updated_test, test_case_runs, shard_plan)
 
           {:ok, %{updated_test | test_case_runs: test_case_runs}}
@@ -1906,7 +1887,11 @@ defmodule Tuist.Tests do
   defp dispatch_mcp_events(events) do
     Enum.each(events, fn
       %{event_type: "marked_flaky", project_id: project_id, test_case_id: test_case_id, id: id} ->
-        Publisher.publish("test_case.marked_flaky", %{"project_id" => project_id, "test_case_id" => test_case_id}, id)
+        Publisher.publish(
+          Signals.test_mcp_event(:marked_flaky),
+          %{"project_id" => project_id, "test_case_id" => test_case_id},
+          id
+        )
 
       _ ->
         :ok
@@ -5408,17 +5393,8 @@ defmodule Tuist.Tests do
     |> Enum.reject(&(&1.submission_auth == "network_trusted"))
     |> Enum.group_by(& &1.project_id)
     |> Enum.each(fn {project_id, runs} ->
-      entries =
-        Enum.map(runs, fn run ->
-          {%{
-             "project_id" => project_id,
-             "test_run_id" => run.id,
-             "is_ci" => run.is_ci,
-             "git_branch" => run.git_branch || ""
-           }, run.id}
-        end)
-
-      Publisher.publish_batch("test_run.failed", entries, %{"project_id" => project_id})
+      entries = Enum.map(runs, fn run -> {test_run_failure_data(run), run.id} end)
+      ProjectSignals.dispatch_batch("test_run.failed", project_id, entries)
     end)
 
     sharded_runs = Enum.filter(stale_runs, & &1.shard_plan_id)

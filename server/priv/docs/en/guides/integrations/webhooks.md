@@ -60,9 +60,21 @@ A `test_case.updated` payload, for example, also carries an `events` array listi
 
 Test case snapshots include `account_handle`, `project_handle`, and a `url` to the test case in the dashboard.
 
+### Project events {#project-events}
+
+Subscribe directly to these events to receive notifications for all projects in the account, without creating an automation. Each `object` includes `project_id`.
+
+- `build.failed` includes `build_system`, `build_id` (the invocation ID for Bazel), `is_ci`, and `git_branch`.
+- `test_run.failed` includes `test_run_id`, `is_ci`, and `git_branch`.
+- `preview.published` includes `preview_id`. Unlike `preview.created`, which fires when Tuist creates the preview record, this event waits for the upload to finish. Private uploads from remote builds don't send it.
+
+Build and test failures reported without credentials through network trust don't send webhooks. An unknown branch is an empty string.
+
 ### Automation events {#automation-events}
 
-`automation.triggered` and `automation.recovered` are sent only by automations. Subscribing an endpoint to them doesn't send anything on its own: add a **Send webhook** action that targets the endpoint to an automation's trigger or recovery actions, under the project's **Settings → Automations**. The event then fires for each test case the automation triggers or recovers for, with the test case snapshot in `object` and the automation's `id`, `name`, and `monitor_type` in `automation`. The action only lists endpoints in the project's account that subscribe to the matching event. <.localized_link href="/guides/integrations/amp">Amp</.localized_link> uses these events to wake a thread when a test becomes flaky.
+To receive events from a specific rule, subscribe to `automation.triggered` or `automation.recovered`. In <.localized_link href="/guides/features/automations">Automations</.localized_link>, check the projects under **Where** and add **Send webhook** under **What** or **Recovery**, respectively. Only endpoints in the account subscribed to the matching event appear. One-time events such as **Preview published** have no recovery action.
+
+The `automation` field contains the automation's `id`, `name`, and `monitor_type`. The `object` contains the test case snapshot, the project event fields listed above, or the monitored metric's `project_id`, `category`, `current`, `previous`, `deviation`, and condition settings. <.localized_link href="/guides/integrations/amp">Amp</.localized_link> uses these events to wake a thread when a test becomes flaky.
 
 Each request also carries these HTTP headers:
 

@@ -1,15 +1,11 @@
 defmodule Tuist.MCP.Events.Publisher do
   @moduledoc false
 
-  import Ecto.Query
-
   alias Tuist.MCP.Events.Catalog
   alias Tuist.MCP.Events.Queue
   alias Tuist.MCP.Events.Subscription
   alias Tuist.MCP.Events.Workers.FanoutWorker
   alias Tuist.Repo
-
-  require Logger
 
   def publish(name, data, source_id) do
     if Catalog.supported?(name) do
@@ -29,7 +25,7 @@ defmodule Tuist.MCP.Events.Publisher do
           {Queue.key(["fanout", name, target, to_string(source_id)]), FanoutWorker.new(args)}
         end)
 
-      log_enqueue_result(Queue.enqueue(jobs))
+      Queue.enqueue_fanout(jobs)
     end
 
     :ok
@@ -45,32 +41,12 @@ defmodule Tuist.MCP.Events.Publisher do
 
   defp enqueue(name, data, source_id) do
     args = data |> Map.put("event_name", name) |> Map.put("source_id", to_string(source_id))
-    key = Queue.key(["fanout", name, Map.take(data, ["project_id", "account_id"]), to_string(source_id)])
-    [{key, FanoutWorker.new(args)}] |> Queue.enqueue() |> log_enqueue_result()
-  end
-
-  defp log_enqueue_result(:ok), do: :ok
-
-  defp log_enqueue_result({:error, reason}) do
-    Logger.warning("MCP event fan-out could not be queued: #{inspect(reason)}")
-    # Transactional producers must not commit their cursor or domain state
-    # unless the corresponding durable jobs were persisted too.
-    if Repo.in_transaction?(), do: Repo.rollback(reason)
-    :ok
+    key = Queue.key(["fanout", name, Map.take(data, ~w(project_id account_id automation_id)), to_string(source_id)])
+    jobs = [{key, FanoutWorker.new(args)}]
+    if Map.has_key?(data, "automation_id"), do: Queue.enqueue(jobs), else: Queue.enqueue_fanout(jobs)
   end
 
   defp active_subscriptions?(name, data) do
-    now = DateTime.utc_now()
-    query = from s in Subscription, where: s.event_name == ^name and s.refresh_before > ^now
-
-    query =
-      if project_id = data["project_id"] do
-        where(query, [s], s.project_id == ^project_id)
-      else
-        account_id = data["account_id"]
-        where(query, [s], s.account_id == ^account_id and is_nil(s.project_id))
-      end
-
-    Repo.exists?(query)
+    Repo.exists?(Subscription.active_query(name, data, DateTime.utc_now()))
   end
 end

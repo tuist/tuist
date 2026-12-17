@@ -1,6 +1,24 @@
 defmodule Tuist.MCP.Events.Payload do
   @moduledoc false
 
+  alias Tuist.MCP.Events.Catalog
+
+  def data("automation." <> _phase, %{"automation_id" => id} = args, {account, project}) do
+    fields = %{"automation_id" => id}
+
+    fields =
+      case Map.to_list(Map.take(args, Catalog.automation_resource_ids())) do
+        [{key, value}] when is_binary(value) -> Map.put(fields, key, value)
+        _ -> fields
+      end
+
+    Map.merge(fields, %{
+      "account_handle" => account,
+      "project_handle" => project,
+      "url" => "#{Tuist.Environment.app_url()}/#{account}/automations/rules/#{id}"
+    })
+  end
+
   def data("test_case.marked_flaky", %{"test_case_id" => id}, {account, project}) do
     project_data(account, project, %{"test_case_id" => id}, "tests/test-cases/#{id}")
   end

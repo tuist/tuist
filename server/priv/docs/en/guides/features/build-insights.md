@@ -9,6 +9,8 @@
 
 Use Build Insights to track local and CI build performance. It currently supports Xcode, Gradle, Bazel, Elixir, Rust, and Struo. For a step-by-step investigation of slow builds and rising CI costs, see [Slow builds](https://tuist.dev/solutions/slow-builds) and [CI costs](https://tuist.dev/solutions/ci-costs).
 
+Use <.localized_link href="/guides/features/automations">Automations</.localized_link> to notify your team when a build fails or build times increase.
+
 <.home_cards>
   <.home_card
     title="Xcode"

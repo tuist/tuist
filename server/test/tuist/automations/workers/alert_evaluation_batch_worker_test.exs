@@ -9,6 +9,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
   alias Tuist.Automations.Workers.AlertEvaluationWorker
   alias Tuist.Automations.Workers.SlackNotificationWorker
   alias Tuist.IngestRepo
+  alias Tuist.MCP.Events.Publisher
   alias Tuist.Slack
   alias Tuist.Slack.Client
   alias Tuist.Tests
@@ -106,6 +107,26 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
     expect(ActionExecutor, :execute_actions, fn _, _, %{id: ^second}, _phase -> :ok end)
     assert :ok = AlertEvaluationBatchWorker.perform(job(alert, [first, second]))
     assert length(Automations.list_active_alert_events(alert)) == 2
+  end
+
+  test "failed MCP publication leaves the transition retryable with the same source" do
+    alert = AutomationsFixtures.automation_alert_fixture()
+    id = Ecto.UUID.generate()
+    batch = %{job(alert, [id]) | id: 724}
+    stub(FlakyTestsMonitor, :evaluate, fn _, ids -> %{triggered: ids} end)
+    stub(ActionExecutor, :execute_actions, fn _, _, _, _ -> :ok end)
+
+    expect(Publisher, :publish, fn "automation.triggered", %{"test_case_id" => ^id}, source ->
+      send(self(), {:source, source})
+      {:error, :unavailable}
+    end)
+
+    assert {:error, :actions_failed} = AlertEvaluationBatchWorker.perform(batch)
+    assert [] = Automations.list_active_alert_events(alert)
+    assert_received {:source, source}
+    expect(Publisher, :publish, fn "automation.triggered", %{"test_case_id" => ^id}, ^source -> :ok end)
+    assert :ok = AlertEvaluationBatchWorker.perform(batch)
+    assert [%{test_case_id: ^id}] = Automations.list_active_alert_events(alert)
   end
 
   test "disabled alerts and superseded baseline generations are skipped" do

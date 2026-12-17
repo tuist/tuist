@@ -411,6 +411,8 @@ defmodule Tuist.Projects do
     Repo.preload(project, preload)
   end
 
+  # This alert stays standalone. The bind_project_automations trigger adds
+  # account-wide rules atomically with the project insert or ownership change.
   defp seed_default_alert(%Project{id: project_id}) do
     Automations.create_alert(Automations.default_alert_attrs(project_id), source: "system")
   end

@@ -2260,6 +2260,9 @@ defmodule TuistWeb.Router do
       live "/members", MembersLive
       live "/images", ImagesLive
       live "/images/:id", ImagesLive
+      # Keep /:account/automations available to projects named automations.
+      live "/automations/rules", ProjectAutomationsLive, :index
+      live "/automations/rules/:automation_id", ProjectAutomationLive, :show
       live "/webhooks", WebhooksLive
       live "/webhooks/:id", WebhookLive
       live "/webhooks/:id/events/:attempt_id", WebhookEventLive
@@ -2271,6 +2274,7 @@ defmodule TuistWeb.Router do
       live "/settings/tokens", AccountTokensLive
       live "/settings/tokens/:token_id", AccountTokenLive
       live "/settings/integrations", IntegrationsLive
+      live "/settings/automations", ProjectAutomationsLive, :legacy_account
       live "/settings/authentication", AuthenticationSettingsLive
       live "/settings/authentication/workload-identities", AuthenticationSettingsLive, :workload_identities
       live "/settings/sandboxes", SandboxSettingsLive
@@ -2411,8 +2415,8 @@ defmodule TuistWeb.Router do
 
       live "/settings", ProjectSettingsLive
       live "/settings/integrations", ProjectIntegrationsLive
-      live "/settings/automations", ProjectAutomationsLive
-      live "/settings/automations/:automation_id", ProjectAutomationLive
+      live "/settings/automations", ProjectAutomationsLive, :legacy_project
+      live "/settings/automations/:automation_id", ProjectAutomationLive, :legacy_project
       live "/settings/bundles", ProjectBundleSettingsLive
       live "/settings/notifications", ProjectNotificationsLive
     end

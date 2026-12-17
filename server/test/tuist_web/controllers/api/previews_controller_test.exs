@@ -14,6 +14,7 @@ defmodule TuistWeb.PreviewsControllerTest do
   alias Tuist.Runners.APIJobs.Job
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Storage
+  alias Tuist.Webhooks.Dispatcher
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
@@ -67,7 +68,8 @@ defmodule TuistWeb.PreviewsControllerTest do
       stub(Storage, :multipart_start, fn _object_key, _actor -> {:ok, "upload-id"} end)
       stub(Storage, :multipart_complete_upload, fn _key, _upload, _parts, _actor -> :ok end)
       reject(&Tuist.Push.notify_new_preview/1)
-      reject(&Tuist.Webhooks.Dispatcher.dispatch_preview_created/1)
+      reject(&Dispatcher.dispatch_preview_created/1)
+      reject(&Dispatcher.dispatch_project_events/3)
 
       conn = put_req_header(conn, "authorization", "Bearer " <> value)
 
@@ -1251,6 +1253,13 @@ defmodule TuistWeb.PreviewsControllerTest do
 
       app_build =
         AppBuildsFixtures.app_build_fixture(preview: preview)
+
+      expect(Dispatcher, :dispatch_project_events, fn "preview.published", project_id, [{data, source_id}] ->
+        assert project_id == project.id
+        assert source_id == preview.id
+        assert data == %{"preview_id" => preview.id, "project_id" => project.id}
+        :ok
+      end)
 
       object_key =
         "#{account.name}/#{project.name}/previews/#{app_build.id}.zip"

@@ -9,9 +9,11 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Automations.Monitors.FlakyTestsMonitor
   alias Tuist.Automations.Monitors.TestDurationMonitor
+  alias Tuist.Automations.Regressions
   alias Tuist.Automations.Workers.AlertEvaluationBatchWorker
   alias Tuist.ClickHouseRepo
   alias Tuist.Projects
+  alias Tuist.Signals
   alias Tuist.Tests.TestCaseRun
 
   require Logger
@@ -51,8 +53,11 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
     case Automations.get_alert(alert_id) do
       {:ok, alert} ->
         cond do
-          not alert.enabled ->
+          not alert.enabled or Signals.project_event?(alert.monitor_type) ->
             :ok
+
+          Signals.regression?(alert.monitor_type) ->
+            Regressions.evaluate(alert)
 
           not trigger_window_supported?(alert) ->
             :ok
@@ -191,15 +196,15 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
   end
 
   @doc false
-  def evaluate_batch(alert, test_case_ids) do
+  def evaluate_batch(alert, test_case_ids, job_id) do
     %{triggered: triggered_ids} = evaluate_monitor(alert, test_case_ids)
-    apply_evaluation(alert, triggered_ids, test_case_ids, nil)
+    apply_evaluation(alert, triggered_ids, test_case_ids, nil, job_id)
   end
 
   @doc false
-  def apply_evaluation(alert, triggered_ids, test_case_ids, active_events) do
+  def apply_evaluation(alert, triggered_ids, test_case_ids, active_events, job_id \\ nil) do
     triggered_ids = reject_unvalidated_test_cases(alert, triggered_ids)
-    run_transitions(alert, triggered_ids, test_case_ids, active_events)
+    run_transitions(alert, triggered_ids, test_case_ids, active_events, job_id)
   end
 
   # A test case that has never had a successful, non-flaky run on the project's
@@ -237,7 +242,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
     ActionExecutor.execute_actions(alert.trigger_actions, alert, %{type: :test_case, id: test_case_id}, :triggered)
   end
 
-  defp run_transitions(alert, triggered_ids, scoped_test_case_ids, preread_active_events) do
+  defp run_transitions(alert, triggered_ids, scoped_test_case_ids, preread_active_events, job_id) do
     active_events = active_alert_events(alert, scoped_test_case_ids, preread_active_events)
     already_triggered_ids = MapSet.new(active_events, & &1.test_case_id)
 
@@ -254,6 +259,8 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
         case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity, :triggered) do
           :ok ->
             Automations.create_alert_event(%{
+              job_id: job_id,
+              alert: alert,
               alert_id: alert.id,
               baseline_generation: Alert.event_generation(alert),
               test_case_id: test_case_id,
@@ -275,7 +282,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
     # monitor-type change from running recovery over stale `triggered` events.
     recovery_results =
       if Alert.recovery_ledger?(alert) do
-        handle_recovery(alert, triggered_ids, active_events, scoped_test_case_ids)
+        handle_recovery(alert, triggered_ids, active_events, scoped_test_case_ids, job_id)
       else
         []
       end
@@ -308,7 +315,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
     end
   end
 
-  defp handle_recovery(alert, currently_triggered_ids, active_events, scoped_test_case_ids) do
+  defp handle_recovery(alert, currently_triggered_ids, active_events, scoped_test_case_ids, job_id) do
     candidates =
       active_events
       |> reject_still_triggered(currently_triggered_ids, alert)
@@ -357,6 +364,8 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
           now = NaiveDateTime.utc_now()
 
           Automations.create_alert_event(%{
+            job_id: job_id,
+            alert: alert,
             alert_id: alert.id,
             baseline_generation: Alert.event_generation(alert),
             test_case_id: event.test_case_id,

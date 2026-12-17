@@ -26,6 +26,36 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
   """
   def execute(automation, entity, action, phase \\ :triggered)
 
+  def execute(automation, %{type: :project, data: data}, action, phase) do
+    project = automation.project_id |> Projects.get_project_by_id() |> Repo.preload(:account)
+    base = "#{Environment.app_url()}/#{project.account.name}"
+
+    message =
+      action["message"]
+      |> String.replace("{{event}}", Atom.to_string(phase))
+      |> String.replace("{{automation.name}}", escape_mrkdwn(automation.name))
+
+    {path, label} =
+      case data do
+        %{"build_system" => "bazel", "build_id" => id} ->
+          {"#{project.name}/builds/invocations/#{URI.encode_www_form(id)}", "View invocation"}
+
+        %{"build_id" => id} ->
+          {"#{project.name}/builds/build-runs/#{URI.encode_www_form(id)}", "View build"}
+
+        %{"test_run_id" => id} ->
+          {"#{project.name}/tests/test-runs/#{URI.encode_www_form(id)}", "View test run"}
+
+        %{"preview_id" => id} ->
+          {"#{project.name}/previews/#{id}", "View preview"}
+
+        %{"metric" => metric, "previous" => previous, "current" => current, "deviation" => deviation} ->
+          {"automations/rules/#{automation.id}", "#{metric}: #{previous} → #{current} (#{deviation}%)"}
+      end
+
+    enqueue(automation, action, "#{message}\n<#{base}/#{path}|#{label}>")
+  end
+
   def execute(automation, %{type: :test_case, id: test_case_id} = entity, %{"delivery" => "grouped"} = action, phase) do
     case Tests.get_test_case_by_id(test_case_id) do
       {:ok, test_case} ->
@@ -63,12 +93,7 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
          false <- is_nil(project) do
       project = Repo.preload(project, :account)
       message = interpolate(action["message"], automation, project, test_case)
-      blocks = build_blocks(automation, message)
-
-      case Oban.insert(SlackNotificationWorker.new(%{alert_id: automation.id, action: action, blocks: blocks})) do
-        {:ok, _job} -> :ok
-        {:error, reason} -> {:error, reason}
-      end
+      enqueue(automation, action, message)
     else
       {:error, :not_found} ->
         Logger.warning("Automation #{automation.id} send_slack skipped: test case #{test_case_id} not found")
@@ -112,6 +137,15 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
     |> String.replace("&", "&amp;")
     |> String.replace("<", "&lt;")
     |> String.replace(">", "&gt;")
+  end
+
+  defp enqueue(automation, action, message) do
+    blocks = build_blocks(automation, message)
+
+    case Oban.insert(SlackNotificationWorker.new(%{alert_id: automation.id, action: action, blocks: blocks})) do
+      {:ok, _job} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   defp build_blocks(automation, message) do

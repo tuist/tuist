@@ -17,8 +17,7 @@ defmodule TuistWeb.API.Schemas.Webhook.Automation do
       name: %Schema{type: :string, description: "Name of the automation."},
       monitor_type: %Schema{
         type: :string,
-        enum: ["flakiness_rate", "flaky_run_count", "reliability_rate", "test_duration", "test_updated"],
-        description: "What the automation monitors."
+        description: "What the automation monitors, for example flaky_run_count, build_failed or build_run_duration."
       }
     }
   })

@@ -70,6 +70,7 @@ defmodule TuistWeb.API.Automations.AlertsControllerTest do
     test "creates an alert rule", %{conn: conn, project: project} do
       body = %{
         "name" => "Auto-quarantine",
+        "account_rule_id" => Ecto.UUID.generate(),
         "monitor_type" => "flakiness_rate",
         "trigger_config" => %{"threshold" => 10, "window_type" => "last_days", "window" => "30d"},
         "trigger_actions" => [%{"type" => "change_state", "state" => "muted"}]
@@ -84,6 +85,7 @@ defmodule TuistWeb.API.Automations.AlertsControllerTest do
       assert response["name"] == "Auto-quarantine"
       assert response["monitor_type"] == "flakiness_rate"
       assert [%{"type" => "change_state", "state" => "muted"}] = response["trigger_actions"]
+      assert {:ok, %{account_rule_id: nil}} = Automations.get_alert(response["id"])
     end
 
     test "creates a reliability-rate alert rule", %{conn: conn, project: project} do
@@ -148,6 +150,26 @@ defmodule TuistWeb.API.Automations.AlertsControllerTest do
     end
   end
 
+  describe "account-managed alerts" do
+    setup :setup_project
+
+    test "allows reads but forbids changing or deleting the project binding", %{conn: conn, project: project} do
+      alert = AutomationsFixtures.automation_alert_fixture(project: project)
+      assert {:ok, _} = Automations.AccountRules.promote(project.account_id, alert, :all, %{})
+      path = api_path(project, "/#{alert.id}")
+
+      update =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> put(path, JSON.encode!(%{"enabled" => false}))
+
+      error = %{"message" => "Manage this automation at the account level."}
+      assert json_response(update, :forbidden) == error
+      assert json_response(delete(conn, path), :forbidden) == error
+      assert %{"enabled" => true} = json_response(get(conn, path), :ok)
+    end
+  end
+
   describe "PUT /api/projects/:account_handle/:project_handle/automations/alerts/:id" do
     setup :setup_project
 
@@ -184,6 +206,7 @@ defmodule TuistWeb.API.Automations.AlertsControllerTest do
         api_path(project, "/#{automation.id}"),
         JSON.encode!(%{
           "project_id" => victim_project.id,
+          "account_rule_id" => Ecto.UUID.generate(),
           "baseline_established_at" => "2026-01-01T00:00:00Z",
           "enabled" => false
         })
@@ -192,6 +215,7 @@ defmodule TuistWeb.API.Automations.AlertsControllerTest do
 
       {:ok, reloaded} = Automations.get_alert(automation.id)
       assert reloaded.project_id == project.id
+      assert is_nil(reloaded.account_rule_id)
       assert reloaded.baseline_established_at == automation.baseline_established_at
       refute reloaded.enabled
       assert Automations.list_alerts(victim_project.id) == []

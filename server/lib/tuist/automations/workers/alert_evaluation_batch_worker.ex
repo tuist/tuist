@@ -45,18 +45,18 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorker do
   defp batch_id(ids), do: ids |> Enum.join(":") |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: args, meta: meta}) do
+  def perform(%Oban.Job{id: job_id, args: args, meta: meta}) do
     # Jobs enqueued before the ids moved to `meta` carry them in `args`.
     ids = Map.get(meta || %{}, "test_case_ids") || Map.fetch!(args, "test_case_ids")
-    evaluate(args, ids)
+    evaluate(args, ids, job_id)
   end
 
-  defp evaluate(%{"alert_id" => id, "baseline_generation" => generation}, ids) when length(ids) <= @batch_size do
+  defp evaluate(%{"alert_id" => id, "baseline_generation" => generation}, ids, job_id) when length(ids) <= @batch_size do
     case Automations.get_alert(id) do
       {:ok, %Alert{enabled: true, baseline_generation: ^generation, baseline_established_at: at} = alert}
       when not is_nil(at) ->
         if Alert.recovery_ledger?(alert) and Alert.trigger_window_supported?(alert) do
-          AlertEvaluationWorker.evaluate_batch(alert, ids)
+          AlertEvaluationWorker.evaluate_batch(alert, ids, job_id)
         else
           :ok
         end

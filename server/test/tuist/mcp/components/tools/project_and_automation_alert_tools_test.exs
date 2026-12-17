@@ -8,10 +8,13 @@ defmodule Tuist.MCP.Components.Tools.ProjectAndAutomationAlertToolsTest do
   alias Tuist.MCP.Components.Tools.CreateWebhookEndpoint
   alias Tuist.MCP.Components.Tools.GetAutomationAlert
   alias Tuist.MCP.Components.Tools.GetProject
+  alias Tuist.MCP.Components.Tools.ListAutomationAlertRevisions
   alias Tuist.MCP.Components.Tools.ListAutomationAlerts
+  alias Tuist.MCP.Components.Tools.UpdateAutomationAlert
   alias Tuist.Projects
   alias Tuist.Webhooks
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AutomationsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   describe "get_project" do
@@ -174,6 +177,28 @@ defmodule Tuist.MCP.Components.Tools.ProjectAndAutomationAlertToolsTest do
       recovery_config: %{"window" => "14d"},
       recovery_actions: [%{"type" => "remove_label", "label" => "flaky"}]
     }
+  end
+
+  describe "update_automation_alert" do
+    test "updates project alerts but leaves account-managed alerts and their history intact" do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      conn = %Plug.Conn{assigns: %{current_subject: user, current_user: user}}
+      local = AutomationsFixtures.automation_alert_fixture(project: project)
+      shared = AutomationsFixtures.automation_alert_fixture(project: project)
+      assert {:ok, _} = Automations.AccountRules.promote(project.account_id, shared, :all, %{})
+
+      assert %{"structuredContent" => %{"enabled" => false}} =
+               UpdateAutomationAlert.call(conn, %{"alert_id" => local.id, "enabled" => false})
+
+      assert %{"isError" => true, "content" => [%{"text" => "Manage this automation at the account level."}]} =
+               UpdateAutomationAlert.call(conn, %{"alert_id" => shared.id, "enabled" => false})
+
+      assert %{"structuredContent" => %{"enabled" => true}} = GetAutomationAlert.call(conn, %{"alert_id" => shared.id})
+
+      assert %{"structuredContent" => %{"revisions" => [%{"event" => "created"}]}} =
+               ListAutomationAlertRevisions.call(conn, %{"alert_id" => shared.id})
+    end
   end
 
   describe "setting up a webhook automation" do

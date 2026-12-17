@@ -21,11 +21,14 @@ defmodule TuistWeb.API.Spec do
   # `WebhookEndpoint.event_groups/0`; the compile-time assertion below
   # tightens that link so the two lists can't drift.
   @webhook_event_schemas %{
+    "build.failed" => Webhook.BuildFailedEvent,
+    "test_run.failed" => Webhook.TestRunFailedEvent,
     "test_case.created" => Webhook.TestCaseCreatedEvent,
     "test_case.updated" => Webhook.TestCaseUpdatedEvent,
     "automation.triggered" => Webhook.AutomationTriggeredEvent,
     "automation.recovered" => Webhook.AutomationRecoveredEvent,
     "preview.created" => Webhook.PreviewCreatedEvent,
+    "preview.published" => Webhook.PreviewPublishedEvent,
     "preview.deleted" => Webhook.PreviewDeletedEvent,
     "runner_job.started" => Webhook.RunnerJobStartedEvent,
     "runner_job.completed" => Webhook.RunnerJobCompletedEvent

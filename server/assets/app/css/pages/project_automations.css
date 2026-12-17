@@ -1,90 +1,69 @@
+#create-automation-metric-dropdown-content-target {
+  & [data-part="automation-signal-group"] {
+    padding: var(--noora-spacing-3) var(--noora-spacing-4);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+  }
+
+  @media (min-width: 640px) {
+    & > [data-phx-teleported-src] {
+      column-gap: var(--noora-spacing-4);
+      column-count: 2;
+      inline-size: 360px;
+    }
+
+    & [role="group"] {
+      break-inside: avoid;
+    }
+  }
+}
+
 #project-automations {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-9);
-  padding: var(--noora-spacing-7) var(--noora-spacing-5);
 
-  .noora-tab-menu-horizontal {
-    padding: var(--noora-spacing-0);
-  }
-
-  & > [data-part="title"] {
-    margin: 0;
-    color: var(--noora-surface-label-primary);
-    font: var(--noora-font-weight-medium) var(--noora-font-heading-xlarge);
-  }
-
-  & > [data-part="subtitle"] {
-    margin: 0;
-    color: var(--noora-surface-label-primary);
-    font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
-  }
-
-  & > [data-part="test-case-automations-card-section"] {
+  & [data-part="filters"],
+  & [data-part="active-filters"] {
     display: flex;
-    flex-direction: column;
-    gap: var(--noora-spacing-6);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+  }
 
-    & > [data-part="header"] {
+  [data-part="project-history"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    max-width: 260px;
+    max-height: 80px;
+    overflow: auto;
+
+    & > a {
       display: flex;
-      flex-direction: row;
-      justify-content: space-between;
-      align-items: flex-start;
-
-      & > [data-part="title-group"] {
-        display: flex;
-        flex-direction: column;
-        gap: var(--noora-spacing-2);
-
-        & > [data-part="title"] {
-          color: var(--noora-surface-label-primary);
-          font: var(--noora-font-weight-medium) var(--noora-font-heading-medium);
-        }
-
-        & > [data-part="subtitle"] {
-          color: var(--noora-surface-label-secondary);
-          font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
-        }
-      }
-    }
-
-    & > [data-part="content"] {
-      display: flex;
-      flex-direction: column;
-      gap: var(--noora-spacing-5);
+      text-decoration: none;
     }
   }
 
-  & > [data-part="test-case-automations-card-section"] {
-    & > [data-part="header"] {
-      align-items: center;
-    }
-
-    & [data-part="cell"][data-type="button"] {
-      justify-content: flex-end;
-    }
-
-    & [data-part="empty-state"] {
-      border: 1px dashed var(--noora-surface-border-primary);
-      border-radius: var(--noora-radius-4);
-      padding: var(--noora-spacing-6);
-      color: var(--noora-surface-label-secondary);
-      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
-      text-align: center;
-    }
+  & td:last-child [data-part="cell"][data-type="button"] {
+    justify-content: flex-end;
   }
 
   & [data-part="automation-form"] {
     display: flex;
     flex-direction: column;
-    gap: var(--noora-spacing-6);
-    padding: var(--noora-spacing-7);
+    gap: var(--noora-spacing-5);
+    padding: var(--noora-spacing-7) var(--noora-spacing-8);
+
+    [data-part="automation-basics"] {
+      padding-bottom: var(--noora-spacing-2);
+    }
 
     [data-part="form-row"] {
       display: flex;
       flex-direction: column;
       gap: var(--noora-spacing-2);
-      padding-top: var(--noora-spacing-6);
 
       & > [data-part="label"] {
         color: var(--noora-surface-label-primary);
@@ -128,7 +107,7 @@
       /* Default dropdown width fits the longest label we ship
          ("Greater or equal"). */
       & > [data-part="form-row"][data-size="dropdown"] {
-        width: 11rem;
+        width: 11.5rem;
       }
 
       /* When / Over dropdowns hold shorter labels ("Flakiness rate",
@@ -141,7 +120,7 @@
       /* Number / short-string inputs ("3", "30d", "100") sit happily in a
          smaller box. */
       & > [data-part="form-row"][data-size="compact"] {
-        width: 6rem;
+        width: 6.25rem;
       }
     }
 
@@ -219,6 +198,11 @@
       }
     }
 
+    #create-automation-recovery-states {
+      flex-flow: row wrap;
+      gap: var(--noora-spacing-6);
+    }
+
     [data-part="event-checkbox-list"] {
       display: flex;
       flex-direction: column;
@@ -255,7 +239,6 @@
       flex-direction: row;
       align-items: center;
       gap: var(--noora-spacing-4);
-      padding-top: var(--noora-spacing-6);
 
       & > [data-part="action-label"] {
         flex: 1;
@@ -370,21 +353,26 @@
 }
 
 #create-automation-modal > [data-part="positioner"] > [data-part="content"] {
-  width: min(840px, 90vw);
-  max-width: 840px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(940px, 95vw);
+  height: min(738px, 94dvh);
+
+  & > [data-part="header"] {
+    padding: var(--noora-spacing-6) var(--noora-spacing-8);
+  }
 }
 
 #create-automation-modal [data-part="automation-save-options"] {
-  padding: 0 var(--noora-spacing-7);
-
   button {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--noora-spacing-4);
     cursor: pointer;
     border: 0;
     background: none;
-    padding: var(--noora-spacing-5) 0 0;
+    padding: 0;
     color: var(--noora-surface-label-primary);
     font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
     text-align: start;
@@ -404,8 +392,37 @@
 }
 
 #create-automation-modal {
-  [data-part="automation-basics"] > [data-part="form-row"] {
-    padding-top: 0;
+  [data-part="target-note"] {
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  [data-part="target-list"] {
+    max-height: 160px;
+    overflow: auto;
+
+    button {
+      display: flex;
+      align-items: center;
+      gap: var(--noora-spacing-3);
+      cursor: pointer;
+      border: 0;
+      background: none;
+      padding: var(--noora-spacing-3);
+      width: 100%;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      overflow-wrap: anywhere;
+
+      &:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+    }
+  }
+
+  #automation-where-panel {
+    gap: var(--noora-spacing-4);
   }
 
   [data-part="section-toggle"] {
@@ -420,12 +437,17 @@
     width: 100%;
     color: var(--noora-surface-label-primary);
     text-align: start;
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
   }
 
   [data-part="section-heading"] {
     display: flex;
     flex-direction: column;
-    gap: var(--noora-spacing-2);
+    overflow-wrap: anywhere;
 
     [data-part="title"] {
       font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
@@ -450,7 +472,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--noora-spacing-6);
-    padding-top: var(--noora-spacing-5);
+    padding-block: var(--noora-spacing-7) var(--noora-spacing-2);
 
     &[hidden] {
       display: none;
@@ -461,10 +483,19 @@
 #create-automation-modal-body {
   padding: 0;
 
+  & > [data-phx-teleported-src] {
+    height: 100%;
+  }
+
+  /* Anchor the signal picker to the dialog so the short, empty form doesn't clip it. */
+  & #create-automation-metric-dropdown {
+    position: static;
+  }
+
   [data-part="modal-content-wrapper"] {
     display: flex;
     flex-direction: column;
-    max-height: calc(85vh - 160px);
+    height: 100%;
     overflow: hidden;
 
     & > .noora-content-divider {

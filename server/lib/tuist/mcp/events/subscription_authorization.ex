@@ -11,6 +11,8 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Authorization.Access
+  alias Tuist.Authorization.Checks
+  alias Tuist.Automations
   alias Tuist.MCP.Authorization
   alias Tuist.MCP.Events.Catalog
   alias Tuist.MCP.Events.OAuthGrants
@@ -23,10 +25,29 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
 
   def authorized_target(conn, name, args) do
     case Catalog.target(name) do
+      {:project, :automation_alert} -> authorized_automation(conn, args)
       {:project, category} -> authorized_project(conn, args, category)
       {:account, category} -> authorized_account(conn, args, category)
       nil -> {:error, :unsupported_event}
     end
+  end
+
+  defp authorized_automation(conn, %{"automation_id" => id} = args) when is_binary(id) and byte_size(id) == 36 do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         {:ok, user, credential, target} <- authorized_project(conn, Map.delete(args, "automation_id"), :automation_alert),
+         true <- automation_in_project?(id, target.project_id) do
+      {:ok, user, credential, Map.put(target, :automation_id, id)}
+    else
+      :error -> {:error, :invalid_arguments}
+      false -> {:error, :unauthorized}
+      error -> error
+    end
+  end
+
+  defp authorized_automation(_conn, _args), do: {:error, :invalid_arguments}
+
+  defp automation_in_project?(id, project_id) do
+    is_binary(id) and match?({:ok, %{project_id: ^project_id}}, Automations.get_alert(id))
   end
 
   defp authorized_project(
@@ -82,6 +103,11 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
        when not is_nil(token_id), do: id == account_id and mcp_scoped?(subject)
 
   defp reads?(%AuthenticatedAccount{} = subject, _account, :pulse), do: mcp_scoped?(subject)
+
+  # Automation read policy is user-only. Also enforce the credential's project restrictions.
+  defp reads?(%AuthenticatedAccount{} = subject, project, :automation_alert) do
+    mcp_scoped?(subject) and Checks.project_access_permitted(subject, project)
+  end
 
   defp reads?(subject, resource, category), do: Authorization.authorize(subject, :read, resource, category)
 
@@ -140,7 +166,8 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
     match?(%User{active: true}, user) and not is_nil(resource) and member?(user, resource) and
       DateTime.after?(subscription.refresh_before, now) and
       reads?(user, resource, category) and
-      credential_active?(subscription, user, resource, category)
+      credential_active?(subscription, user, resource, category) and
+      (category != :automation_alert or automation_in_project?(subscription.automation_id, resource.id))
   end
 
   defp authorization_target(%Subscription{event_name: name, account_id: account_id, project_id: project_id}) do

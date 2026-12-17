@@ -9749,7 +9749,7 @@ public enum Components {
                 case updated_at
             }
         }
-        /// Fires when the automation's recovery condition was met for a test case it had triggered for, and the automation has a Send webhook action targeting this endpoint.
+        /// Fires when a test case or project metric meets an automation's recovery condition and the recovery action targets this endpoint.
         ///
         /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent`.
         public struct WebhookAutomationRecoveredEvent: Codable, Hashable, Sendable {
@@ -9764,7 +9764,279 @@ public enum Components {
             /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/id`.
             public var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object`.
-            public var object: Components.Schemas.WebhookTestCase
+            @frozen public enum objectPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case1`.
+                case WebhookTestCase(Components.Schemas.WebhookTestCase)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case2`.
+                public struct Case2Payload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case2/category`.
+                    public var category: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case2/current`.
+                    public var current: Swift.Double
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case2/deviation`.
+                    public var deviation: Swift.Double
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case2/previous`.
+                    public var previous: Swift.Double
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case2/project_id`.
+                    public var project_id: Swift.Int
+                    /// A container of undocumented properties.
+                    public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                    /// Creates a new `Case2Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - category:
+                    ///   - current:
+                    ///   - deviation:
+                    ///   - previous:
+                    ///   - project_id:
+                    ///   - additionalProperties: A container of undocumented properties.
+                    public init(
+                        category: Swift.String,
+                        current: Swift.Double,
+                        deviation: Swift.Double,
+                        previous: Swift.Double,
+                        project_id: Swift.Int,
+                        additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()
+                    ) {
+                        self.category = category
+                        self.current = current
+                        self.deviation = deviation
+                        self.previous = previous
+                        self.project_id = project_id
+                        self.additionalProperties = additionalProperties
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case category
+                        case current
+                        case deviation
+                        case previous
+                        case project_id
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.category = try container.decode(
+                            Swift.String.self,
+                            forKey: .category
+                        )
+                        self.current = try container.decode(
+                            Swift.Double.self,
+                            forKey: .current
+                        )
+                        self.deviation = try container.decode(
+                            Swift.Double.self,
+                            forKey: .deviation
+                        )
+                        self.previous = try container.decode(
+                            Swift.Double.self,
+                            forKey: .previous
+                        )
+                        self.project_id = try container.decode(
+                            Swift.Int.self,
+                            forKey: .project_id
+                        )
+                        additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [
+                            "category",
+                            "current",
+                            "deviation",
+                            "previous",
+                            "project_id"
+                        ])
+                    }
+                    public func encode(to encoder: any Encoder) throws {
+                        var container = encoder.container(keyedBy: CodingKeys.self)
+                        try container.encode(
+                            self.category,
+                            forKey: .category
+                        )
+                        try container.encode(
+                            self.current,
+                            forKey: .current
+                        )
+                        try container.encode(
+                            self.deviation,
+                            forKey: .deviation
+                        )
+                        try container.encode(
+                            self.previous,
+                            forKey: .previous
+                        )
+                        try container.encode(
+                            self.project_id,
+                            forKey: .project_id
+                        )
+                        try encoder.encodeAdditionalProperties(additionalProperties)
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case2`.
+                case case2(Components.Schemas.WebhookAutomationRecoveredEvent.objectPayload.Case2Payload)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case3`.
+                public struct Case3Payload: Codable, Hashable, Sendable {
+                    /// Build ID or Bazel invocation ID.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case3/build_id`.
+                    public var build_id: Swift.String
+                    /// Currently xcode, gradle or bazel.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case3/build_system`.
+                    public var build_system: Swift.String
+                    /// Empty when the branch is unknown.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case3/git_branch`.
+                    public var git_branch: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case3/is_ci`.
+                    public var is_ci: Swift.Bool
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case3/project_id`.
+                    public var project_id: Swift.Int
+                    /// Creates a new `Case3Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - build_id: Build ID or Bazel invocation ID.
+                    ///   - build_system: Currently xcode, gradle or bazel.
+                    ///   - git_branch: Empty when the branch is unknown.
+                    ///   - is_ci:
+                    ///   - project_id:
+                    public init(
+                        build_id: Swift.String,
+                        build_system: Swift.String,
+                        git_branch: Swift.String,
+                        is_ci: Swift.Bool,
+                        project_id: Swift.Int
+                    ) {
+                        self.build_id = build_id
+                        self.build_system = build_system
+                        self.git_branch = git_branch
+                        self.is_ci = is_ci
+                        self.project_id = project_id
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case build_id
+                        case build_system
+                        case git_branch
+                        case is_ci
+                        case project_id
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case3`.
+                case case3(Components.Schemas.WebhookAutomationRecoveredEvent.objectPayload.Case3Payload)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case4`.
+                public struct Case4Payload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case4/preview_id`.
+                    public var preview_id: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case4/project_id`.
+                    public var project_id: Swift.Int
+                    /// Creates a new `Case4Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - preview_id:
+                    ///   - project_id:
+                    public init(
+                        preview_id: Swift.String,
+                        project_id: Swift.Int
+                    ) {
+                        self.preview_id = preview_id
+                        self.project_id = project_id
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case preview_id
+                        case project_id
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case4`.
+                case case4(Components.Schemas.WebhookAutomationRecoveredEvent.objectPayload.Case4Payload)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case5`.
+                public struct Case5Payload: Codable, Hashable, Sendable {
+                    /// Empty when the branch is unknown.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case5/git_branch`.
+                    public var git_branch: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case5/is_ci`.
+                    public var is_ci: Swift.Bool
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case5/project_id`.
+                    public var project_id: Swift.Int
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case5/test_run_id`.
+                    public var test_run_id: Swift.String
+                    /// Creates a new `Case5Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - git_branch: Empty when the branch is unknown.
+                    ///   - is_ci:
+                    ///   - project_id:
+                    ///   - test_run_id:
+                    public init(
+                        git_branch: Swift.String,
+                        is_ci: Swift.Bool,
+                        project_id: Swift.Int,
+                        test_run_id: Swift.String
+                    ) {
+                        self.git_branch = git_branch
+                        self.is_ci = is_ci
+                        self.project_id = project_id
+                        self.test_run_id = test_run_id
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case git_branch
+                        case is_ci
+                        case project_id
+                        case test_run_id
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object/case5`.
+                case case5(Components.Schemas.WebhookAutomationRecoveredEvent.objectPayload.Case5Payload)
+                public init(from decoder: any Decoder) throws {
+                    var errors: [any Error] = []
+                    do {
+                        self = .WebhookTestCase(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case2(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case3(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case4(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case5(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    throw Swift.DecodingError.failedToDecodeOneOfSchema(
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                public func encode(to encoder: any Encoder) throws {
+                    switch self {
+                    case let .WebhookTestCase(value):
+                        try value.encode(to: encoder)
+                    case let .case2(value):
+                        try value.encode(to: encoder)
+                    case let .case3(value):
+                        try value.encode(to: encoder)
+                    case let .case4(value):
+                        try value.encode(to: encoder)
+                    case let .case5(value):
+                        try value.encode(to: encoder)
+                    }
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/object`.
+            public var object: Components.Schemas.WebhookAutomationRecoveredEvent.objectPayload
             /// Discriminator for the event type.
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookAutomationRecoveredEvent/type`.
@@ -9787,7 +10059,7 @@ public enum Components {
                 automation: Components.Schemas.WebhookAutomation,
                 created: Swift.Int64,
                 id: Swift.String,
-                object: Components.Schemas.WebhookTestCase,
+                object: Components.Schemas.WebhookAutomationRecoveredEvent.objectPayload,
                 _type: Components.Schemas.WebhookAutomationRecoveredEvent._typePayload
             ) {
                 self.automation = automation
@@ -14576,7 +14848,7 @@ public enum Components {
             public var enabled: Swift.Bool
             /// - Remark: Generated from `#/components/schemas/AutomationAlert/id`.
             public var id: Swift.String
-            /// The monitor type that evaluates the condition. Known values: flakiness_rate, flaky_run_count, reliability_rate, test_duration, test_updated.
+            /// The monitor type that evaluates the condition. Known values: flakiness_rate, flaky_run_count, reliability_rate, test_duration, test_updated, build_failed, preview_published, test_run_failed, build_run_duration, test_run_duration, cache_hit_rate, bundle_size.
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlert/monitor_type`.
             public var monitor_type: Swift.String
@@ -14602,7 +14874,7 @@ public enum Components {
             ///   - cadence: Evaluation cadence (e.g. "5m").
             ///   - enabled:
             ///   - id:
-            ///   - monitor_type: The monitor type that evaluates the condition. Known values: flakiness_rate, flaky_run_count, reliability_rate, test_duration, test_updated.
+            ///   - monitor_type: The monitor type that evaluates the condition. Known values: flakiness_rate, flaky_run_count, reliability_rate, test_duration, test_updated, build_failed, preview_published, test_run_failed, build_run_duration, test_run_duration, cache_hit_rate, bundle_size.
             ///   - name:
             ///   - recovery_actions:
             ///   - recovery_config: Recovery parameters (e.g. window).
@@ -19167,7 +19439,7 @@ public enum Components {
                 case bundle
             }
         }
-        /// Fires when the automation's trigger condition started matching the test case (or, for event-driven automations, the subscribed event happened), and the automation has a Send webhook action targeting this endpoint.
+        /// Fires when a test case, project event or regression triggers an automation with a Send webhook action targeting this endpoint.
         ///
         /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent`.
         public struct WebhookAutomationTriggeredEvent: Codable, Hashable, Sendable {
@@ -19182,7 +19454,279 @@ public enum Components {
             /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/id`.
             public var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object`.
-            public var object: Components.Schemas.WebhookTestCase
+            @frozen public enum objectPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case1`.
+                case WebhookTestCase(Components.Schemas.WebhookTestCase)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case2`.
+                public struct Case2Payload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case2/category`.
+                    public var category: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case2/current`.
+                    public var current: Swift.Double
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case2/deviation`.
+                    public var deviation: Swift.Double
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case2/previous`.
+                    public var previous: Swift.Double
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case2/project_id`.
+                    public var project_id: Swift.Int
+                    /// A container of undocumented properties.
+                    public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                    /// Creates a new `Case2Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - category:
+                    ///   - current:
+                    ///   - deviation:
+                    ///   - previous:
+                    ///   - project_id:
+                    ///   - additionalProperties: A container of undocumented properties.
+                    public init(
+                        category: Swift.String,
+                        current: Swift.Double,
+                        deviation: Swift.Double,
+                        previous: Swift.Double,
+                        project_id: Swift.Int,
+                        additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()
+                    ) {
+                        self.category = category
+                        self.current = current
+                        self.deviation = deviation
+                        self.previous = previous
+                        self.project_id = project_id
+                        self.additionalProperties = additionalProperties
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case category
+                        case current
+                        case deviation
+                        case previous
+                        case project_id
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.category = try container.decode(
+                            Swift.String.self,
+                            forKey: .category
+                        )
+                        self.current = try container.decode(
+                            Swift.Double.self,
+                            forKey: .current
+                        )
+                        self.deviation = try container.decode(
+                            Swift.Double.self,
+                            forKey: .deviation
+                        )
+                        self.previous = try container.decode(
+                            Swift.Double.self,
+                            forKey: .previous
+                        )
+                        self.project_id = try container.decode(
+                            Swift.Int.self,
+                            forKey: .project_id
+                        )
+                        additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [
+                            "category",
+                            "current",
+                            "deviation",
+                            "previous",
+                            "project_id"
+                        ])
+                    }
+                    public func encode(to encoder: any Encoder) throws {
+                        var container = encoder.container(keyedBy: CodingKeys.self)
+                        try container.encode(
+                            self.category,
+                            forKey: .category
+                        )
+                        try container.encode(
+                            self.current,
+                            forKey: .current
+                        )
+                        try container.encode(
+                            self.deviation,
+                            forKey: .deviation
+                        )
+                        try container.encode(
+                            self.previous,
+                            forKey: .previous
+                        )
+                        try container.encode(
+                            self.project_id,
+                            forKey: .project_id
+                        )
+                        try encoder.encodeAdditionalProperties(additionalProperties)
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case2`.
+                case case2(Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload.Case2Payload)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case3`.
+                public struct Case3Payload: Codable, Hashable, Sendable {
+                    /// Build ID or Bazel invocation ID.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case3/build_id`.
+                    public var build_id: Swift.String
+                    /// Currently xcode, gradle or bazel.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case3/build_system`.
+                    public var build_system: Swift.String
+                    /// Empty when the branch is unknown.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case3/git_branch`.
+                    public var git_branch: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case3/is_ci`.
+                    public var is_ci: Swift.Bool
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case3/project_id`.
+                    public var project_id: Swift.Int
+                    /// Creates a new `Case3Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - build_id: Build ID or Bazel invocation ID.
+                    ///   - build_system: Currently xcode, gradle or bazel.
+                    ///   - git_branch: Empty when the branch is unknown.
+                    ///   - is_ci:
+                    ///   - project_id:
+                    public init(
+                        build_id: Swift.String,
+                        build_system: Swift.String,
+                        git_branch: Swift.String,
+                        is_ci: Swift.Bool,
+                        project_id: Swift.Int
+                    ) {
+                        self.build_id = build_id
+                        self.build_system = build_system
+                        self.git_branch = git_branch
+                        self.is_ci = is_ci
+                        self.project_id = project_id
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case build_id
+                        case build_system
+                        case git_branch
+                        case is_ci
+                        case project_id
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case3`.
+                case case3(Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload.Case3Payload)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case4`.
+                public struct Case4Payload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case4/preview_id`.
+                    public var preview_id: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case4/project_id`.
+                    public var project_id: Swift.Int
+                    /// Creates a new `Case4Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - preview_id:
+                    ///   - project_id:
+                    public init(
+                        preview_id: Swift.String,
+                        project_id: Swift.Int
+                    ) {
+                        self.preview_id = preview_id
+                        self.project_id = project_id
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case preview_id
+                        case project_id
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case4`.
+                case case4(Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload.Case4Payload)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case5`.
+                public struct Case5Payload: Codable, Hashable, Sendable {
+                    /// Empty when the branch is unknown.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case5/git_branch`.
+                    public var git_branch: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case5/is_ci`.
+                    public var is_ci: Swift.Bool
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case5/project_id`.
+                    public var project_id: Swift.Int
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case5/test_run_id`.
+                    public var test_run_id: Swift.String
+                    /// Creates a new `Case5Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - git_branch: Empty when the branch is unknown.
+                    ///   - is_ci:
+                    ///   - project_id:
+                    ///   - test_run_id:
+                    public init(
+                        git_branch: Swift.String,
+                        is_ci: Swift.Bool,
+                        project_id: Swift.Int,
+                        test_run_id: Swift.String
+                    ) {
+                        self.git_branch = git_branch
+                        self.is_ci = is_ci
+                        self.project_id = project_id
+                        self.test_run_id = test_run_id
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case git_branch
+                        case is_ci
+                        case project_id
+                        case test_run_id
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case5`.
+                case case5(Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload.Case5Payload)
+                public init(from decoder: any Decoder) throws {
+                    var errors: [any Error] = []
+                    do {
+                        self = .WebhookTestCase(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case2(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case3(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case4(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case5(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    throw Swift.DecodingError.failedToDecodeOneOfSchema(
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                public func encode(to encoder: any Encoder) throws {
+                    switch self {
+                    case let .WebhookTestCase(value):
+                        try value.encode(to: encoder)
+                    case let .case2(value):
+                        try value.encode(to: encoder)
+                    case let .case3(value):
+                        try value.encode(to: encoder)
+                    case let .case4(value):
+                        try value.encode(to: encoder)
+                    case let .case5(value):
+                        try value.encode(to: encoder)
+                    }
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object`.
+            public var object: Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload
             /// Discriminator for the event type.
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/type`.
@@ -19205,7 +19749,7 @@ public enum Components {
                 automation: Components.Schemas.WebhookAutomation,
                 created: Swift.Int64,
                 id: Swift.String,
-                object: Components.Schemas.WebhookTestCase,
+                object: Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload,
                 _type: Components.Schemas.WebhookAutomationTriggeredEvent._typePayload
             ) {
                 self.automation = automation
@@ -26718,6 +27262,96 @@ public enum Components {
                 case scheme
             }
         }
+        /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent`.
+        public struct WebhookBuildFailedEvent: Codable, Hashable, Sendable {
+            /// Unix timestamp in seconds.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/created`.
+            public var created: Swift.Int64
+            /// Delivery ID, unchanged across retries.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/object`.
+            public struct objectPayload: Codable, Hashable, Sendable {
+                /// Build ID or Bazel invocation ID.
+                ///
+                /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/object/build_id`.
+                public var build_id: Swift.String
+                /// Currently xcode, gradle or bazel.
+                ///
+                /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/object/build_system`.
+                public var build_system: Swift.String
+                /// Empty when the branch is unknown.
+                ///
+                /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/object/git_branch`.
+                public var git_branch: Swift.String
+                /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/object/is_ci`.
+                public var is_ci: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/object/project_id`.
+                public var project_id: Swift.Int
+                /// Creates a new `objectPayload`.
+                ///
+                /// - Parameters:
+                ///   - build_id: Build ID or Bazel invocation ID.
+                ///   - build_system: Currently xcode, gradle or bazel.
+                ///   - git_branch: Empty when the branch is unknown.
+                ///   - is_ci:
+                ///   - project_id:
+                public init(
+                    build_id: Swift.String,
+                    build_system: Swift.String,
+                    git_branch: Swift.String,
+                    is_ci: Swift.Bool,
+                    project_id: Swift.Int
+                ) {
+                    self.build_id = build_id
+                    self.build_system = build_system
+                    self.git_branch = git_branch
+                    self.is_ci = is_ci
+                    self.project_id = project_id
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case build_id
+                    case build_system
+                    case git_branch
+                    case is_ci
+                    case project_id
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/object`.
+            public var object: Components.Schemas.WebhookBuildFailedEvent.objectPayload
+            /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/type`.
+            @frozen public enum _typePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case build_period_failed = "build.failed"
+            }
+            /// - Remark: Generated from `#/components/schemas/WebhookBuildFailedEvent/type`.
+            public var _type: Components.Schemas.WebhookBuildFailedEvent._typePayload
+            /// Creates a new `WebhookBuildFailedEvent`.
+            ///
+            /// - Parameters:
+            ///   - created: Unix timestamp in seconds.
+            ///   - id: Delivery ID, unchanged across retries.
+            ///   - object:
+            ///   - _type:
+            public init(
+                created: Swift.Int64,
+                id: Swift.String,
+                object: Components.Schemas.WebhookBuildFailedEvent.objectPayload,
+                _type: Components.Schemas.WebhookBuildFailedEvent._typePayload
+            ) {
+                self.created = created
+                self.id = id
+                self.object = object
+                self._type = _type
+            }
+            public enum CodingKeys: String, CodingKey {
+                case created
+                case id
+                case object
+                case _type = "type"
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration`.
         public struct SandboxDevinIntegration: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxDevinIntegration/enabled`.
@@ -27841,20 +28475,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookAutomation/id`.
             public var id: Swift.String
-            /// What the automation monitors.
+            /// What the automation monitors, for example flaky_run_count, build_failed or build_run_duration.
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookAutomation/monitor_type`.
-            @frozen public enum monitor_typePayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case flakiness_rate = "flakiness_rate"
-                case flaky_run_count = "flaky_run_count"
-                case reliability_rate = "reliability_rate"
-                case test_duration = "test_duration"
-                case test_updated = "test_updated"
-            }
-            /// What the automation monitors.
-            ///
-            /// - Remark: Generated from `#/components/schemas/WebhookAutomation/monitor_type`.
-            public var monitor_type: Components.Schemas.WebhookAutomation.monitor_typePayload
+            public var monitor_type: Swift.String
             /// Name of the automation.
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookAutomation/name`.
@@ -27863,11 +28487,11 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - id: Identifier of the automation.
-            ///   - monitor_type: What the automation monitors.
+            ///   - monitor_type: What the automation monitors, for example flaky_run_count, build_failed or build_run_duration.
             ///   - name: Name of the automation.
             public init(
                 id: Swift.String,
-                monitor_type: Components.Schemas.WebhookAutomation.monitor_typePayload,
+                monitor_type: Swift.String,
                 name: Swift.String
             ) {
                 self.id = id
@@ -30797,6 +31421,72 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/GradleBuildsIndexPage`.
         public typealias GradleBuildsIndexPage = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent`.
+        public struct WebhookPreviewPublishedEvent: Codable, Hashable, Sendable {
+            /// Unix timestamp in seconds.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent/created`.
+            public var created: Swift.Int64
+            /// Delivery ID, unchanged across retries.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent/object`.
+            public struct objectPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent/object/preview_id`.
+                public var preview_id: Swift.String
+                /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent/object/project_id`.
+                public var project_id: Swift.Int
+                /// Creates a new `objectPayload`.
+                ///
+                /// - Parameters:
+                ///   - preview_id:
+                ///   - project_id:
+                public init(
+                    preview_id: Swift.String,
+                    project_id: Swift.Int
+                ) {
+                    self.preview_id = preview_id
+                    self.project_id = project_id
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case preview_id
+                    case project_id
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent/object`.
+            public var object: Components.Schemas.WebhookPreviewPublishedEvent.objectPayload
+            /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent/type`.
+            @frozen public enum _typePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case preview_period_published = "preview.published"
+            }
+            /// - Remark: Generated from `#/components/schemas/WebhookPreviewPublishedEvent/type`.
+            public var _type: Components.Schemas.WebhookPreviewPublishedEvent._typePayload
+            /// Creates a new `WebhookPreviewPublishedEvent`.
+            ///
+            /// - Parameters:
+            ///   - created: Unix timestamp in seconds.
+            ///   - id: Delivery ID, unchanged across retries.
+            ///   - object:
+            ///   - _type:
+            public init(
+                created: Swift.Int64,
+                id: Swift.String,
+                object: Components.Schemas.WebhookPreviewPublishedEvent.objectPayload,
+                _type: Components.Schemas.WebhookPreviewPublishedEvent._typePayload
+            ) {
+                self.created = created
+                self.id = id
+                self.object = object
+                self._type = _type
+            }
+            public enum CodingKeys: String, CodingKey {
+                case created
+                case id
+                case object
+                case _type = "type"
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/UploadCommitListingRequest`.
         public struct UploadCommitListingRequest: Codable, Hashable, Sendable {
             /// Whether this request ends the listing (true by default).
@@ -33951,6 +34641,86 @@ public enum Components {
                     "period",
                     "value_cents"
                 ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent`.
+        public struct WebhookTestRunFailedEvent: Codable, Hashable, Sendable {
+            /// Unix timestamp in seconds.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/created`.
+            public var created: Swift.Int64
+            /// Delivery ID, unchanged across retries.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/object`.
+            public struct objectPayload: Codable, Hashable, Sendable {
+                /// Empty when the branch is unknown.
+                ///
+                /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/object/git_branch`.
+                public var git_branch: Swift.String
+                /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/object/is_ci`.
+                public var is_ci: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/object/project_id`.
+                public var project_id: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/object/test_run_id`.
+                public var test_run_id: Swift.String
+                /// Creates a new `objectPayload`.
+                ///
+                /// - Parameters:
+                ///   - git_branch: Empty when the branch is unknown.
+                ///   - is_ci:
+                ///   - project_id:
+                ///   - test_run_id:
+                public init(
+                    git_branch: Swift.String,
+                    is_ci: Swift.Bool,
+                    project_id: Swift.Int,
+                    test_run_id: Swift.String
+                ) {
+                    self.git_branch = git_branch
+                    self.is_ci = is_ci
+                    self.project_id = project_id
+                    self.test_run_id = test_run_id
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case git_branch
+                    case is_ci
+                    case project_id
+                    case test_run_id
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/object`.
+            public var object: Components.Schemas.WebhookTestRunFailedEvent.objectPayload
+            /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/type`.
+            @frozen public enum _typePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case test_run_period_failed = "test_run.failed"
+            }
+            /// - Remark: Generated from `#/components/schemas/WebhookTestRunFailedEvent/type`.
+            public var _type: Components.Schemas.WebhookTestRunFailedEvent._typePayload
+            /// Creates a new `WebhookTestRunFailedEvent`.
+            ///
+            /// - Parameters:
+            ///   - created: Unix timestamp in seconds.
+            ///   - id: Delivery ID, unchanged across retries.
+            ///   - object:
+            ///   - _type:
+            public init(
+                created: Swift.Int64,
+                id: Swift.String,
+                object: Components.Schemas.WebhookTestRunFailedEvent.objectPayload,
+                _type: Components.Schemas.WebhookTestRunFailedEvent._typePayload
+            ) {
+                self.created = created
+                self.id = id
+                self.object = object
+                self._type = _type
+            }
+            public enum CodingKeys: String, CodingKey {
+                case created
+                case id
+                case object
+                case _type = "type"
             }
         }
         /// - Remark: Generated from `#/components/schemas/SandboxAnalyticsConcurrencyPoint`.
@@ -229910,6 +230680,14 @@ public enum Operations {
                         case flaky_run_count = "flaky_run_count"
                         case reliability_rate = "reliability_rate"
                         case test_duration = "test_duration"
+                        case test_updated = "test_updated"
+                        case build_failed = "build_failed"
+                        case preview_published = "preview_published"
+                        case test_run_failed = "test_run_failed"
+                        case build_run_duration = "build_run_duration"
+                        case test_run_duration = "test_run_duration"
+                        case cache_hit_rate = "cache_hit_rate"
+                        case bundle_size = "bundle_size"
                     }
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/automations/alerts/POST/requestBody/json/monitor_type`.
                     public var monitor_type: Operations.createAutomationAlert.Input.Body.jsonPayload.monitor_typePayload
@@ -229923,7 +230701,7 @@ public enum Operations {
                     public var recovery_enabled: Swift.Bool?
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/automations/alerts/POST/requestBody/json/trigger_actions`.
                     public var trigger_actions: [Components.Schemas.AutomationAlertAction]
-                    /// Monitor-specific parameters. test_duration takes statistic (average, p50, p90 or p99), threshold in milliseconds, comparison, window_type last_days and window (e.g. "30d").
+                    /// Use an empty object for build_failed, test_run_failed and preview_published. Regressions take metric, deviation_percentage, rolling_window_size and optional filters. test_duration takes statistic (average, p50, p90 or p99), threshold in milliseconds, comparison, window_type last_days and window (e.g. "30d").
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/automations/alerts/POST/requestBody/json/trigger_config`.
                     public var trigger_config: OpenAPIRuntime.OpenAPIObjectContainer?
@@ -229937,7 +230715,7 @@ public enum Operations {
                     ///   - recovery_config:
                     ///   - recovery_enabled:
                     ///   - trigger_actions:
-                    ///   - trigger_config: Monitor-specific parameters. test_duration takes statistic (average, p50, p90 or p99), threshold in milliseconds, comparison, window_type last_days and window (e.g. "30d").
+                    ///   - trigger_config: Use an empty object for build_failed, test_run_failed and preview_published. Regressions take metric, deviation_percentage, rolling_window_size and optional filters. test_duration takes statistic (average, p50, p90 or p99), threshold in milliseconds, comparison, window_type last_days and window (e.g. "30d").
                     public init(
                         cadence: Swift.String? = nil,
                         monitor_type: Operations.createAutomationAlert.Input.Body.jsonPayload.monitor_typePayload,

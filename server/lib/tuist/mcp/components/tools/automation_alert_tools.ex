@@ -168,7 +168,7 @@ defmodule Tuist.MCP.Components.Tools.GetAutomationAlert do
   @impl EMCP.Tool
   def description,
     do:
-      "Get an automation alert. The alert_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/settings/automations/{id}."
+      "Get an automation alert. The alert_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/automations/rules/{id}."
 
   @impl EMCP.Tool
   def call(conn, %{"alert_id" => alert_id}) do
@@ -265,6 +265,7 @@ end
 defmodule Tuist.MCP.Components.Tools.AutomationAlertWriteTools do
   @moduledoc false
 
+  alias Tuist.Automations.Alerts.Alert
   alias Tuist.MCP.Components.Tools.AutomationAlertTools
   alias Tuist.MCP.Tool, as: MCPTool
 
@@ -303,9 +304,9 @@ defmodule Tuist.MCP.Components.Tools.AutomationAlertWriteTools do
       "enabled" => %{"type" => "boolean"},
       "monitor_type" => %{
         "type" => "string",
-        "enum" => ["flakiness_rate", "flaky_run_count", "reliability_rate", "test_duration", "test_updated"],
+        "enum" => Alert.monitor_types(),
         "description" =>
-          "What the automation watches. Copy the shape of an existing automation from list_automation_alerts."
+          "What the automation watches. Use an empty trigger_config for build_failed, test_run_failed and preview_published. For regressions set metric, deviation_percentage and rolling_window_size (except bundles). These project signals support immediate send_slack and send_webhook only."
       },
       "trigger_config" => %{
         "type" => "object",
@@ -328,7 +329,9 @@ defmodule Tuist.MCP.Components.Tools.AutomationAlertWriteTools do
   def options(conn), do: [actor: conn.assigns[:current_user], source: "integration"]
 
   def respond({:ok, alert}, module), do: MCPTool.json_response(AutomationAlertTools.serialize(alert), module)
+  def respond({:error, :not_found}, _module), do: EMCP.Tool.error("Automation alert not found.")
   def respond({:error, :revision}, _module), do: EMCP.Tool.error("Could not record automation history.")
+  def respond({:error, :account_managed}, _module), do: EMCP.Tool.error("Manage this automation at the account level.")
 
   def respond({:error, %Ecto.Changeset{} = changeset}, _module) do
     changeset

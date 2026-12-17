@@ -198,7 +198,7 @@ defmodule Tuist.MCP.SideQuests do
         tip:
           "#{flaky_test_count} flaky #{pluralize(flaky_test_count, "test", "tests")} ran here, and no automation " <>
             "in this project quarantines flaky tests, so unless someone quarantines them by hand they can keep " <>
-            "failing CI. An automation under Settings → Automations can mute or skip a test once it crosses a " <>
+            "failing CI. An automation in your account’s Automations sidebar section can mute or skip a test once it crosses a " <>
             "flakiness threshold and release it when it recovers.",
         docs: "#{@docs_url}/features/test-insights/flaky-tests/#{docs}"
       }

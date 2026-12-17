@@ -10,10 +10,157 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AutomationsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup do
     stub(Automations, :count_existing_matches, fn _alert -> 0 end)
     :ok
+  end
+
+  describe "project signals" do
+    setup context do
+      {:ok, endpoint, _secret} =
+        Tuist.Webhooks.create_endpoint(context.organization.account.id, %{
+          "name" => "Project updates",
+          "url" => "https://example.com/updates",
+          "event_types" => ["automation.triggered", "automation.recovered"]
+        })
+
+      {:ok, lv, _} = open(context.conn, context.organization, context.project)
+      render_hook(lv, "open_create_automation_modal", %{})
+      render_hook(lv, "update_create_automation_form_name", %{"value" => "Project updates"})
+      %{lv: lv, endpoint_id: endpoint.id}
+    end
+
+    test "requires a signal before showing configuration or saving", %{lv: lv, project: project} do
+      document = Floki.parse_document!(render(lv))
+      assert document |> Floki.find("#automation-condition-panel") |> Floki.text() =~ "Choose a signal"
+
+      assert [_] = Floki.find(document, "#automation-where-toggle:not([disabled])")
+
+      for section <- ["actions", "recovery"] do
+        assert [_] = Floki.find(document, "#automation-#{section}-toggle[disabled]")
+      end
+
+      assert Floki.find(document, "#apply-existing-matches-count") == []
+
+      assert Floki.find(document, "[phx-click=save_automation][disabled]") != []
+      refute document |> Floki.find("#automation-condition-panel") |> Floki.text() =~ "Comparison"
+      render_hook(lv, "save_automation", %{})
+      assert Automations.list_alerts(project.id) == []
+
+      html = render_hook(lv, "update_create_automation_form_metric", %{"data" => "flakiness_rate"})
+      assert html =~ "Comparison"
+      assert html =~ "Apply to existing matches"
+      html = render_hook(lv, "update_create_automation_form_metric", %{"data" => "preview_published"})
+      refute html =~ "Comparison"
+      refute html =~ "Apply to existing matches"
+      refute html =~ "automation-recovery-toggle"
+      assert html =~ "automation-actions-toggle"
+    end
+
+    test "groups the signal picker and removes test controls and grouped delivery", %{lv: lv} do
+      html = render(lv)
+      assert html =~ "Choose a signal"
+
+      assert html
+             |> Floki.parse_document!()
+             |> Floki.find("[data-part=automation-signal-group]")
+             |> Enum.map(&Floki.text/1) == ~w(Tests Builds Cache Bundles Previews)
+
+      render_hook(lv, "update_create_automation_form_metric", %{"data" => "flakiness_rate"})
+      render_hook(lv, "toggle_create_automation_form_recovery", %{})
+      render_hook(lv, "update_create_automation_form_metric", %{"data" => "build_failed"})
+      render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "send_slack"})
+
+      html =
+        render_hook(lv, "update_create_automation_form_action_delivery", %{
+          "context" => "trigger",
+          "index" => "0",
+          "data" => "grouped"
+        })
+
+      assert html =~ "{{automation.name}}"
+      refute html =~ "{{test_case."
+      refute html =~ "create-automation-trigger-action-delivery"
+      refute html =~ "digest_message"
+      refute html =~ "automation-recovery-panel"
+      refute html =~ "Only apply to tests"
+      refute html =~ "apply-existing-matches"
+      refute html =~ "create-automation-threshold"
+      refute html =~ "Change state"
+      refute html =~ "Mark test as flaky"
+    end
+
+    for signal <- ~w(build_failed test_run_failed preview_published) do
+      test "saves #{signal} with no test or recovery state", %{lv: lv, project: project, endpoint_id: id} do
+        signal = unquote(signal)
+        render_hook(lv, "toggle_create_automation_form_apply_existing_matches", %{})
+        render_hook(lv, "update_create_automation_form_metric", %{"data" => signal})
+        render_hook(lv, "toggle_create_automation_form_recovery", %{})
+        render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "change_state"})
+        add_webhook(lv, "trigger", id)
+        render_hook(lv, "save_automation", %{})
+
+        assert [automation] = Automations.list_alerts(project.id)
+        assert automation.monitor_type == signal
+        assert automation.trigger_config == %{}
+        assert [%{"type" => "send_webhook", "webhook_endpoint_id" => ^id}] = automation.trigger_actions
+        refute automation.recovery_enabled
+        assert automation.recovery_actions == []
+        assert automation.recovery_config == %{}
+      end
+    end
+
+    for {signal, fields} <- [
+          {"build_run_duration",
+           %{"metric" => "average", "scheme" => "App", "rolling_window_size" => 30, "environment" => "ci"}},
+          {"test_run_duration",
+           %{"metric" => "p90", "scheme" => "Suite", "rolling_window_size" => 40, "environment" => "local"}},
+          {"cache_hit_rate",
+           %{"metric" => "p50", "git_branch" => "main", "rolling_window_size" => 50, "environment" => "any"}},
+          {"bundle_size", %{"metric" => "download_size", "git_branch" => "release", "bundle_name" => "App"}}
+        ] do
+      test "creates and edits #{signal} with automatic recovery", %{lv: lv, project: project, endpoint_id: id} do
+        signal = unquote(signal)
+        config = Map.put(unquote(Macro.escape(fields)), "deviation_percentage", 12.5)
+        render_hook(lv, "update_create_automation_form_window", %{"value" => "bad"})
+        render_hook(lv, "update_create_automation_form_metric", %{"data" => signal})
+        add_webhook(lv, "trigger", id)
+        render_hook(lv, "toggle_create_automation_form_recovery", %{})
+        add_webhook(lv, "recovery", id)
+        refute render(lv) =~ "create-automation-recovery-condition-dropdown"
+        refute render(lv) =~ "apply-existing-matches"
+
+        render_hook(lv, "update_automation_regression", %{"field" => "deviation_percentage", "value" => "0"})
+        render_hook(lv, "save_automation", %{})
+        assert [] = Automations.list_alerts(project.id)
+
+        for {field, value} <- config do
+          render_hook(lv, "update_automation_regression", %{"field" => field, "value" => to_string(value)})
+        end
+
+        render_hook(lv, "save_automation", %{})
+        assert [automation] = Automations.list_alerts(project.id)
+        assert automation.monitor_type == signal
+        assert automation.trigger_config == config
+        assert automation.recovery_enabled
+        assert automation.recovery_config == %{}
+        assert [%{"type" => "send_webhook", "webhook_endpoint_id" => ^id}] = automation.recovery_actions
+
+        html = render_hook(lv, "edit_automation", %{"id" => automation.id})
+        assert html =~ "12.5%"
+        render_hook(lv, "update_automation_regression", %{"field" => "deviation_percentage", "value" => "15"})
+        render_hook(lv, "save_automation", %{})
+        assert [updated] = Automations.list_alerts(project.id)
+        assert updated.trigger_config == %{config | "deviation_percentage" => 15.0}
+      end
+    end
+  end
+
+  defp add_webhook(lv, context, id) do
+    render_hook(lv, "add_create_automation_form_#{context}_action", %{"data" => "send_webhook"})
+    render_hook(lv, "update_create_automation_form_action_webhook", %{"context" => context, "index" => "0", "data" => id})
   end
 
   describe "existing match preview" do
@@ -29,7 +176,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       end)
 
       {:ok, lv, _html} = open(context.conn, context.organization, context.project)
-      html = render_hook(lv, "open_create_automation_modal", %{})
+      html = open_flakiness_form(lv)
       assert html =~ "Counting matching tests"
       assert html =~ "unless they recover and then match again"
       assert_receive {:counting, first_task, %{"threshold" => 10.0}}
@@ -68,7 +215,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       end)
 
       {:ok, lv, _} = open(context.conn, context.organization, context.project)
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       assert_receive {:counting, first, 10.0}
 
       for value <- ["1", "12", "12.", "12.5"] do
@@ -89,7 +236,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
 
     test "invalid conditions cannot be saved and unknown sections preserve the form", context do
       {:ok, lv, _} = open(context.conn, context.organization, context.project)
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Valid name"})
 
       for value <- ["", "oops", "101"] do
@@ -129,6 +276,33 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       assert updated.baseline_generation == automation.baseline_generation + 1
     end
 
+    test "an unchecked save cancels pending actions after narrowing an account rule to one project", context do
+      account = context.organization.account
+      other = ProjectsFixtures.project_fixture(account_id: account.id)
+      {:ok, lv, _} = open(context.conn, context.organization, context.project)
+      open_flakiness_form(lv)
+      render_hook(lv, "update_create_automation_form_name", %{"value" => "Shared rule"})
+      render_hook(lv, "toggle_target_project", %{"id" => to_string(other.id)})
+      render_hook(lv, "save_automation", %{})
+      assert [%{id: rule_id, alerts: [_, _]}] = Automations.AccountRules.list(account.id)
+
+      render_hook(lv, "edit_automation", %{"id" => rule_id})
+      render_hook(lv, "toggle_target_project", %{"id" => to_string(other.id)})
+      render_hook(lv, "toggle_create_automation_form_apply_existing_matches", %{})
+      render_hook(lv, "save_automation", %{})
+      assert [%{id: ^rule_id, alerts: [binding]} = rule] = Automations.AccountRules.list(account.id)
+      refute Map.has_key?(rule.trigger_config, "apply_actions_to_existing_matches")
+      assert binding.trigger_config["apply_actions_to_existing_matches"]
+
+      render_hook(lv, "edit_automation", %{"id" => rule_id})
+      assert render(lv) =~ "cancel any remaining actions"
+      refute render(lv) =~ "Save and apply actions"
+      render_hook(lv, "save_automation", %{})
+      updated = Repo.reload!(binding)
+      refute updated.trigger_config["apply_actions_to_existing_matches"]
+      assert updated.baseline_generation == binding.baseline_generation + 1
+    end
+
     test "cancels the in-flight count when the dialog closes without the dismiss button", context do
       test_pid = self()
 
@@ -141,7 +315,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       end)
 
       {:ok, lv, _} = open(context.conn, context.organization, context.project)
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       assert_receive {:counting, task}
 
       # Escape and click-outside close the dialog client-side and only reach the
@@ -182,7 +356,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
 
     test "a malformed recovery window blocks save instead of silently doing nothing", context do
       {:ok, lv, _} = open(context.conn, context.organization, context.project)
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Recovery window"})
       render_hook(lv, "toggle_create_automation_form_recovery", %{})
       html = render_hook(lv, "update_create_automation_form_recovery_window", %{"value" => "14"})
@@ -199,7 +373,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
 
     test "window inputs an event-driven monitor hides do not block its save", context do
       {:ok, lv, _} = open(context.conn, context.organization, context.project)
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "On update"})
       render_hook(lv, "update_create_automation_form_window", %{"value" => "14"})
       render_hook(lv, "update_create_automation_form_rolling_window_size", %{"value" => "0"})
@@ -224,7 +398,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     test "shows failure without blocking save and refreshes when reopened for editing", context do
       stub(Automations, :count_existing_matches, fn _alert -> exit(:unavailable) end)
       {:ok, lv, _html} = open(context.conn, context.organization, context.project)
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       assert render_async(lv) =~ "Match count unavailable. You can still save."
 
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Preview unavailable"})
@@ -238,25 +412,143 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
   end
 
   defp open(conn, organization, project) do
-    live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/automations")
+    live(conn, ~p"/#{organization.account.name}/automations/rules?#{[project_id: project.id]}")
+  end
+
+  defp open_flakiness_form(lv) do
+    render_hook(lv, "open_create_automation_modal", %{})
+    render_hook(lv, "update_create_automation_form_metric", %{"data" => "flakiness_rate"})
+    render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "add_label_flaky"})
   end
 
   describe "page rendering" do
-    test "shows the empty state when no automations exist", %{conn: conn, organization: organization, project: project} do
-      {:ok, _lv, html} = open(conn, organization, project)
+    test "requires an explicit scope and never applies a backlog to all projects", context do
+      account = context.organization.account
+      other = ProjectsFixtures.project_fixture(account_id: account.id)
+      {:ok, lv, _} = live(context.conn, ~p"/#{account.name}/automations/rules")
+      open_flakiness_form(lv)
+      render_hook(lv, "update_create_automation_form_name", %{"value" => "All tests"})
+      render_hook(lv, "save_automation", %{})
+      assert [] = Automations.list_alerts(context.project.id)
+      render_hook(lv, "toggle_target_project", %{"id" => to_string(other.id)})
+      render_hook(lv, "toggle_create_automation_form_apply_existing_matches", %{})
+      render_hook(lv, "set_target_scope", %{"scope" => "all"})
+      refute has_element?(lv, "[phx-click=toggle_create_automation_form_apply_existing_matches]")
+      render_hook(lv, "toggle_create_automation_form_apply_existing_matches", %{})
+      render_hook(lv, "save_automation", %{})
+      assert [%{all_projects: true, alerts: alerts}] = Automations.AccountRules.list(account.id)
+      assert length(alerts) == 2
+      refute Enum.any?(alerts, &Automations.Alerts.Alert.apply_actions_to_existing_matches?/1)
+      assert has_element?(lv, "[data-part=project-history] button", "All projects")
 
-      assert html =~ "Test case automations"
+      document = Floki.parse_document!(render(lv))
+
+      for alert <- alerts do
+        assert Floki.attribute(document, "[data-value='#{alert.id}']", "href") == [
+                 "/#{account.name}/automations/rules/#{alert.id}"
+               ]
+      end
+    end
+
+    test "redirects legacy settings bookmarks to the filtered organization list", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      target = ~p"/#{organization.account.name}/automations/rules?#{[project_id: project.id]}"
+
+      assert {:error, {:redirect, %{to: ^target}}} =
+               live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/automations")
+
+      assert {:error, {:redirect, %{to: ^target}}} =
+               live(conn, ~p"/#{organization.account.name}/settings/automations?#{[project_id: project.id]}")
+    end
+
+    test "expands an existing automation without changing its history link", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      other = ProjectsFixtures.project_fixture(account_id: organization.account.id)
+      foreign = ProjectsFixtures.project_fixture()
+      alert = AutomationsFixtures.automation_alert_fixture(project: project)
+      {:ok, lv, _} = open(conn, organization, project)
+      render_hook(lv, "edit_automation", %{"id" => alert.id})
+      for id <- [other.id, foreign.id], do: render_hook(lv, "toggle_target_project", %{"id" => to_string(id)})
+      render_hook(lv, "save_automation", %{})
+      assert [%{account_rule_id: rule_id, id: original}] = Automations.list_alerts(project.id)
+      assert original == alert.id
+      assert rule_id
+      assert has_element?(lv, "[data-part=project-history] a .noora-badge", project.name)
+      assert has_element?(lv, "[data-part=project-history] a .noora-badge", other.name)
+      refute has_element?(lv, "[data-part=project-history] button", "All projects")
+      assert [%{account_rule_id: ^rule_id}] = Automations.list_alerts(other.id)
+      assert [] = Automations.list_alerts(foreign.id)
+      render_hook(lv, "edit_automation", %{"id" => rule_id})
+      render_hook(lv, "update_create_automation_form_name", %{"value" => "Shared rule"})
+      render_hook(lv, "save_automation", %{})
+      assert [%{name: "Shared rule"}] = Automations.list_alerts(other.id)
+      render_hook(lv, "delete_automation", %{"id" => rule_id})
+      assert [] = Automations.list_alerts(other.id)
+      assert [] = Automations.list_alerts(project.id)
+    end
+
+    test "shows the empty state when no automations exist", %{conn: conn, organization: organization, project: project} do
+      {:ok, lv, html} = open(conn, organization, project)
+
+      assert has_element?(lv, "[data-part=active-filters]", project.name)
       assert html =~ "No automations yet"
+    end
+
+    test "combines search and filters with a legacy project scope and reapplies them after edits", context do
+      %{project: project, organization: organization, conn: conn} = context
+      rule = AutomationsFixtures.automation_alert_fixture(project: project, name: "Zulu test")
+      AutomationsFixtures.automation_alert_fixture(project: project, name: "Alpha test", enabled: false)
+      AutomationsFixtures.automation_alert_fixture(project: project, name: "Other")
+      {:ok, lv, _} = open(conn, organization, project)
+      lv |> form("form[phx-change=search-automations]", search: "TEST") |> render_change()
+      refute has_element?(lv, "tbody", "Other")
+      assert has_element?(lv, "tbody tr:first-child", "Alpha test")
+
+      [sort_path] =
+        lv
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute("#automations-sort-by-content-portal a[data-value='enabled']", "href")
+
+      render_patch(lv, sort_path)
+      assert has_element?(lv, "tbody tr:first-child", "Zulu test")
+
+      for {id, value} <- [{"enabled", "true"}, {"signal", "flakiness_rate"}, {"action", "change_state"}] do
+        render_hook(lv, "add_filter", %{"value" => id})
+        render_hook(lv, "update_filter", %{"type" => "change_value", "payload_filter_id" => id, "value" => value})
+      end
+
+      assert has_element?(lv, "[data-part=active-filters]", project.name)
+      assert has_element?(lv, "tbody", "Zulu test")
+      refute has_element?(lv, "tbody", "Alpha test")
+      render_hook(lv, "toggle_automation_enabled", %{"id" => rule.id})
+      assert render(lv) =~ "No matching automations"
+      lv |> element("button[phx-value-type=clear]") |> render_click()
+      refute has_element?(lv, "[data-part=active-filters]")
+      assert has_element?(lv, "tbody", "Alpha test")
+      refute has_element?(lv, "tbody", "Other")
     end
 
     test "lists existing automations in the table", %{conn: conn, organization: organization, project: project} do
       automation = AutomationsFixtures.automation_alert_fixture(project: project, name: "My automation")
+      other = ProjectsFixtures.project_fixture(account: organization.account, name: "automations")
+      AutomationsFixtures.automation_alert_fixture(project: other, name: "Other automation")
 
-      {:ok, _lv, html} = open(conn, organization, project)
+      {:ok, lv, html} = open(conn, organization, project)
 
       assert html =~ "My automation"
+      refute html =~ "Other automation"
       refute html =~ "No automations yet"
       assert html =~ automation.id
+      assert render_patch(lv, ~p"/#{organization.account.name}/automations/rules") =~ "Other automation"
+      assert has_element?(lv, "a[href='/#{organization.account.name}/automations/rules']", "Automations")
+      assert {:ok, _, _} = live(conn, ~p"/#{organization.account.name}/#{other.name}")
     end
 
     test "links each automation to its detail page", %{
@@ -270,7 +562,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
 
       assert has_element?(
                live_view,
-               "a[href='/#{organization.account.name}/#{project.name}/settings/automations/#{automation.id}']"
+               "a[href='/#{organization.account.name}/automations/rules/#{automation.id}']"
              )
     end
 
@@ -288,7 +580,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       refute html =~ "Add automation"
       refute has_element?(live_view, "button[phx-click='delete_automation']")
 
-      render_hook(live_view, "open_create_automation_modal", %{})
+      open_flakiness_form(live_view)
       render_hook(live_view, "update_create_automation_form_name", %{"value" => "Forged automation"})
       render_hook(live_view, "save_automation", %{})
       render_hook(live_view, "delete_automation", %{"id" => automation.id})
@@ -299,20 +591,20 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
   end
 
   describe "creating an automation" do
-    test "expands condition and actions for creation, but collapses every section when editing", %{
+    test "opens one section at a time and preserves the configuration when switching sections", %{
       conn: conn,
       organization: organization,
       project: project
     } do
       {:ok, lv, _html} = open(conn, organization, project)
-      html = render_hook(lv, "open_create_automation_modal", %{})
+      html = open_flakiness_form(lv)
       document = Floki.parse_document!(html)
       assert Floki.attribute(document, "#automation-condition-toggle", "aria-expanded") == ["true"]
-      assert Floki.attribute(document, "#automation-actions-toggle", "aria-expanded") == ["true"]
+      assert Floki.attribute(document, "#automation-actions-toggle", "aria-expanded") == ["false"]
       assert Floki.attribute(document, "#automation-recovery-toggle", "aria-expanded") == ["false"]
 
-      render_hook(lv, "toggle_create_automation_form_section", %{"section" => "condition"})
       render_hook(lv, "update_create_automation_form_threshold", %{"value" => "25"})
+      render_hook(lv, "toggle_create_automation_form_section", %{"section" => "actions"})
       html = render(lv)
       document = Floki.parse_document!(html)
       assert Floki.attribute(document, "#automation-condition-toggle", "aria-expanded") == ["false"]
@@ -354,7 +646,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       project: project
     } do
       {:ok, lv, _html} = open(conn, organization, project)
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Recover healthy tests"})
       html = render_hook(lv, "toggle_create_automation_form_apply_existing_matches", %{})
       assert html =~ "Create and apply actions"
@@ -403,7 +695,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     test "creates an automation through the modal form", %{conn: conn, organization: organization, project: project} do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Auto-quarantine"})
       render_hook(lv, "save_automation", %{})
 
@@ -411,8 +703,6 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       refute automation.trigger_config["apply_actions_to_existing_matches"]
       assert automation.name == "Auto-quarantine"
       assert automation.monitor_type == "flakiness_rate"
-      # Non-destructive default: label-only, no quarantine. Users can add
-      # `change_state: muted` explicitly from the "Add action" dropdown.
       assert [%{"type" => "add_label", "label" => "flaky"}] = automation.trigger_actions
     end
 
@@ -426,6 +716,10 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       render_hook(lv, "open_create_automation_modal", %{})
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Flaky runs"})
       render_hook(lv, "update_create_automation_form_metric", %{"data" => "flaky_run_count"})
+      document = Floki.parse_document!(render(lv))
+      assert document |> Floki.find("#automation-actions-toggle") |> Floki.text() =~ "No actions selected."
+      assert [_] = Floki.find(document, "[phx-click=save_automation][disabled]")
+      render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "add_label_flaky"})
       render_hook(lv, "save_automation", %{})
 
       assert [automation] = Automations.list_alerts(project.id)
@@ -440,7 +734,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Slow tests"})
       render_hook(lv, "update_create_automation_form_window_type", %{"data" => "rolling"})
       render_hook(lv, "toggle_create_automation_form_trigger_state", %{"data" => "enabled"})
@@ -499,6 +793,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       render_hook(lv, "open_create_automation_modal", %{})
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Low reliability"})
       render_hook(lv, "update_create_automation_form_metric", %{"data" => "reliability_rate"})
+      render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "change_state"})
       render_hook(lv, "save_automation", %{})
 
       assert [automation] = Automations.list_alerts(project.id)
@@ -517,6 +812,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       render_hook(lv, "open_create_automation_modal", %{})
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Cleanup"})
       render_hook(lv, "update_create_automation_form_metric", %{"data" => "flaky_run_count"})
+      render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "add_label_flaky"})
       render_hook(lv, "update_create_automation_form_comparison", %{"data" => "lt"})
       render_hook(lv, "save_automation", %{})
 
@@ -526,8 +822,6 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       # Threshold stays at the metric default (3) — switching comparison
       # doesn't clobber whatever the user typed.
       assert automation.trigger_config["threshold"] == 3
-      # Trigger actions stay at the form default; the user picks Unmark as
-      # flaky explicitly via the action dropdown.
       assert [%{"type" => "add_label", "label" => "flaky"}] = automation.trigger_actions
     end
 
@@ -538,10 +832,8 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Multi-action"})
-      # Default trigger action is `add_label: flaky`; user opts into quarantine
-      # via the dropdown to layer `change_state: muted` on top.
       render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "change_state"})
       render_hook(lv, "save_automation", %{})
 
@@ -567,7 +859,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
 
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Wake Amp"})
       html = render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "send_webhook"})
       assert html =~ "Amp flaky triage"
@@ -652,7 +944,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Empty actions"})
       render_hook(lv, "delete_create_automation_form_trigger_action", %{"index" => "0"})
       render_hook(lv, "save_automation", %{})
@@ -667,7 +959,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Default"})
       render_hook(lv, "save_automation", %{})
 
@@ -684,7 +976,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Rolling"})
       render_hook(lv, "update_create_automation_form_window_type", %{"data" => "rolling"})
       render_hook(lv, "update_create_automation_form_rolling_window_size", %{"value" => "50"})
@@ -703,7 +995,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Bogus"})
       render_hook(lv, "update_create_automation_form_window_type", %{"data" => "weekly"})
       render_hook(lv, "save_automation", %{})
@@ -719,7 +1011,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Over cap"})
       render_hook(lv, "update_create_automation_form_window_type", %{"data" => "rolling"})
       render_hook(lv, "update_create_automation_form_rolling_window_size", %{"value" => "1001"})
@@ -741,7 +1033,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Within cap"})
       render_hook(lv, "update_create_automation_form_window_type", %{"data" => "rolling"})
       render_hook(lv, "update_create_automation_form_rolling_window_size", %{"value" => "1001"})
@@ -759,7 +1051,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Rolling recovery"})
       render_hook(lv, "toggle_create_automation_form_recovery", %{})
       render_hook(lv, "update_create_automation_form_recovery_window_type", %{"data" => "rolling"})
@@ -783,7 +1075,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Quiet recovery"})
       render_hook(lv, "toggle_create_automation_form_recovery", %{})
       render_hook(lv, "update_create_automation_form_recovery_condition", %{"data" => "no_new_matches"})
@@ -805,7 +1097,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Days recovery"})
       render_hook(lv, "toggle_create_automation_form_recovery", %{})
       render_hook(lv, "save_automation", %{})
@@ -819,7 +1111,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     test "persists trigger and recovery state filters", %{conn: conn, organization: organization, project: project} do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "State-aware recovery"})
       render_hook(lv, "toggle_create_automation_form_trigger_state", %{"data" => "enabled"})
       render_hook(lv, "toggle_create_automation_form_recovery", %{})
@@ -834,7 +1126,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     test "state filters are multi-select", %{conn: conn, organization: organization, project: project} do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Reliability for live tests"})
       render_hook(lv, "toggle_create_automation_form_trigger_state", %{"data" => "enabled"})
       render_hook(lv, "toggle_create_automation_form_trigger_state", %{"data" => "muted"})
@@ -856,8 +1148,6 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       render_hook(lv, "open_create_automation_modal", %{})
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Quarantine on manual mark"})
       render_hook(lv, "update_create_automation_form_metric", %{"data" => "test_updated"})
-      # Switching the metric stripped the default add_label trigger action;
-      # layer on an explicit change_state.
       render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "change_state"})
       render_hook(lv, "save_automation", %{})
 
@@ -895,7 +1185,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     } do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       # Toggle recovery on before switching — the type switch must force it off.
       render_hook(lv, "toggle_create_automation_form_recovery", %{})
       render_hook(lv, "update_create_automation_form_metric", %{"data" => "test_updated"})
@@ -920,7 +1210,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
     test "switching to test_updated forces recovery off", %{conn: conn, organization: organization, project: project} do
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "toggle_create_automation_form_recovery", %{})
       render_hook(lv, "update_create_automation_form_metric", %{"data" => "test_updated"})
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Mark trigger"})
@@ -955,14 +1245,9 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       organization: organization,
       project: project
     } do
-      # The new form starts with a single `add_label flaky` action. Switching to
-      # `test_updated` removes that default (the label flip fights the events
-      # the user picks), so the action list is empty and the changeset would
-      # reject the save with `trigger_actions can't be blank`. The Save button
-      # must reflect that and stay disabled until the user adds an action.
       {:ok, lv, _html} = open(conn, organization, project)
 
-      render_hook(lv, "open_create_automation_modal", %{})
+      open_flakiness_form(lv)
       render_hook(lv, "update_create_automation_form_metric", %{"data" => "test_updated"})
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Mark trigger"})
 

@@ -4,50 +4,56 @@ defmodule TuistWeb.ProjectAutomationsLive do
   use Noora
 
   import Noora.CheckboxControl
+  import Noora.Filter
 
+  alias Noora.Filter
+  alias Tuist.Alerts.AlertRule
   alias Tuist.Authorization
   alias Tuist.Automations
+  alias Tuist.Automations.AccountRules
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Environment
+  alias Tuist.Projects
+  alias Tuist.Signals
   alias Tuist.Slack
   alias Tuist.Webhooks
-  alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.SlackOAuthController
+
+  @project_events Signals.project_monitors()
+  @regressions Signals.regressions()
+  @project_signals @project_events ++ @regressions
 
   @impl true
   def mount(
         _params,
-        _uri,
-        %{assigns: %{selected_project: selected_project, selected_account: selected_account, current_user: current_user}} =
-          socket
+        _session,
+        %{assigns: %{live_action: :legacy_project, selected_project: project, selected_account: account}} = socket
       ) do
-    if Authorization.authorize(:automation_alert_read, current_user, selected_project) != :ok do
+    {:ok, redirect(socket, to: ~p"/#{account.name}/automations/rules?#{[project_id: project.id]}")}
+  end
+
+  def mount(params, _session, %{assigns: %{live_action: :legacy_account, selected_account: account}} = socket) do
+    {:ok, redirect(socket, to: ~p"/#{account.name}/automations/rules?#{Map.take(params, ["project_id"])}")}
+  end
+
+  def mount(_params, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
+    if Authorization.authorize(:automation_alert_read, user, account) != :ok do
       raise TuistWeb.Errors.UnauthorizedError,
             dgettext("dashboard_projects", "You are not authorized to perform this action.")
     end
 
+    manager? = Authorization.authorize(:automation_alert_create, user, account) == :ok
+
     socket =
       socket
-      |> assign(:slack_configured, Environment.slack_configured?())
-      |> assign(:webhook_endpoints, Webhooks.list_endpoints(selected_account.id))
-      |> assign(
-        :can_manage_automations,
-        Authorization.authorize(:automation_alert_create, current_user, selected_project) == :ok
-      )
+      |> assign(:can_manage_automations, manager?)
       |> assign(:flash_message, nil)
-      |> assign(:head_title, "#{dgettext("dashboard_projects", "Automations")} · #{selected_project.name} · Tuist")
-      |> assign(
-        OpenGraph.project_image_assigns(selected_project,
-          title: dgettext("dashboard_projects", "Automations"),
-          subtitle: dgettext("dashboard_projects", "Project settings")
-        )
-      )
-      |> assign(
-        :automation_channel_selection_url,
-        SlackOAuthController.alert_channel_selection_url(selected_account.id)
-      )
-      |> assign_automations(selected_project)
-      |> assign_create_automation_form_defaults()
+      |> assign(:head_title, "#{dgettext("dashboard_projects", "Automations")} · #{account.name} · Tuist")
+      |> assign(:selected_tab, "automations")
+      |> assign(:slack_configured, Environment.slack_configured?())
+      |> assign(:webhook_endpoints, if(manager?, do: Webhooks.list_endpoints(account.id), else: []))
+      |> assign(:automation_channel_selection_url, SlackOAuthController.alert_channel_selection_url(account.id))
+      |> load_rules()
       |> assign(match_count: :idle, match_count_ref: nil, match_count_timer: nil, match_count_running_ref: nil)
       |> attach_hook(:match_count, :handle_event, &refresh_match_count_on_event/3)
 
@@ -55,7 +61,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
   end
 
   @match_count_events ~w(
-    open_create_automation_modal edit_automation
+    edit_automation toggle_target_project set_target_scope
     update_create_automation_form_metric update_create_automation_form_comparison
     update_create_automation_form_threshold toggle_create_automation_form_trigger_state
     update_create_automation_form_window update_create_automation_form_window_type
@@ -66,7 +72,11 @@ defmodule TuistWeb.ProjectAutomationsLive do
     if socket.assigns.can_manage_automations do
       socket = cancel_match_count(socket)
       ref = make_ref()
-      delay = if event in ["open_create_automation_modal", "edit_automation"], do: 0, else: 500
+
+      first_selection? =
+        event == "update_create_automation_form_metric" and is_nil(socket.assigns.create_automation_form_metric)
+
+      delay = if event == "edit_automation" or first_selection?, do: 0, else: 500
 
       timer =
         if delay == 0 do
@@ -138,11 +148,25 @@ defmodule TuistWeb.ProjectAutomationsLive do
   def handle_async(:match_count, _result, socket), do: {:noreply, socket}
 
   defp condition_inputs_valid?(assigns) do
-    condition_alert(assigns) != :invalid
+    metric = assigns.create_automation_form_metric
+
+    cond do
+      Signals.project_event?(metric) ->
+        true
+
+      Signals.regression?(metric) ->
+        config = Map.put(trigger_config_for(metric, assigns), "category", metric)
+        AlertRule.condition_changeset(%AlertRule{}, config).valid?
+
+      true ->
+        condition_alert(assigns) != :invalid
+    end
   end
 
   defp match_count_alert(assigns) do
-    if event_driven_monitor_type?(assigns.create_automation_form_metric), do: :invalid, else: condition_alert(assigns)
+    if single_target?(assigns.targets) and Alert.recovery_ledger?(assigns.create_automation_form_metric),
+      do: condition_alert(assigns),
+      else: :invalid
   end
 
   defp condition_alert(assigns) do
@@ -156,13 +180,16 @@ defmodule TuistWeb.ProjectAutomationsLive do
               valid_preview_number?(assigns.create_automation_form_rolling_window_size, true)))
 
     changeset =
-      Alert.changeset(%Alert{}, %{
-        project_id: assigns.selected_project.id,
-        name: "Condition validation",
-        monitor_type: metric,
-        trigger_config: trigger_config_for(metric, assigns),
-        trigger_actions: [default_change_state_action("muted")]
-      })
+      Alert.definition_changeset(
+        %Alert{project_id: List.first(target_ids(assigns))},
+        %{
+          name: "Condition validation",
+          monitor_type: metric,
+          trigger_config: trigger_config_for(metric, assigns),
+          trigger_actions: [default_change_state_action("muted")]
+        },
+        assigns.selected_account.id
+      )
 
     if valid_numbers? and changeset.valid? do
       {:ok, Ecto.Changeset.apply_changes(changeset)}
@@ -178,14 +205,136 @@ defmodule TuistWeb.ProjectAutomationsLive do
     end
   end
 
-  defp assign_automations(socket, project) do
-    automations = Automations.list_alerts(project.id)
-    edit_forms = Map.new(automations, fn a -> {a.id, automation_to_form(a)} end)
+  defp load_rules(%{assigns: %{selected_account: account}} = socket) do
+    projects = account |> Projects.list_accessible_projects(preload: []) |> Map.new(&{&1.id, &1})
+    rules = AccountRules.singletons(account.id) ++ AccountRules.list(account.id)
 
-    socket
-    |> assign(automations: automations)
-    |> assign(edit_automation_forms: edit_forms)
+    filters = [
+      option_filter(
+        "project",
+        dgettext("dashboard_projects", "Project"),
+        Enum.map(matching_projects(projects, ""), &{&1.id, &1.name})
+      ),
+      option_filter(
+        "signal",
+        dgettext("dashboard_projects", "Signal"),
+        Enum.map(Alert.monitor_types(), &{&1, metric_label(&1)})
+      ),
+      option_filter("action", dgettext("dashboard_projects", "Action"), [
+        {"change_state", dgettext("dashboard_projects", "Change test state")},
+        {"add_label", dgettext("dashboard_projects", "Mark test as flaky")},
+        {"remove_label", dgettext("dashboard_projects", "Unmark test as flaky")},
+        {"send_slack", dgettext("dashboard_projects", "Send to Slack")},
+        {"send_webhook", dgettext("dashboard_projects", "Send webhook")}
+      ]),
+      option_filter("enabled", dgettext("dashboard_projects", "Enabled"), [
+        {"true", dgettext("dashboard_projects", "Yes")},
+        {"false", dgettext("dashboard_projects", "No")}
+      ])
+    ]
+
+    assign(socket, projects: projects, rules: rules, available_filters: filters)
   end
+
+  defp option_filter(id, label, options) do
+    %Filter.Filter{
+      id: id,
+      field: id,
+      display_name: label,
+      type: :option,
+      operator: :==,
+      options: Enum.map(options, &elem(&1, 0)),
+      options_display_names: Map.new(options)
+    }
+  end
+
+  defp assign_automations(%{assigns: assigns} = socket, query) do
+    filters = Filter.Operations.decode_filters_from_query(query, assigns.available_filters)
+
+    project =
+      Enum.find_value(filters, fn
+        %{id: "project", operator: :==, value: id} -> assigns.projects[id]
+        _ -> nil
+      end)
+
+    search = Map.get(query, "search", "")
+    term = search |> String.trim() |> String.downcase()
+    sort_by = query["sort_by"] || "name"
+
+    rows =
+      assigns.rules
+      |> Enum.filter(fn rule ->
+        String.contains?(String.downcase(rule.name), term) and Enum.all?(filters, &matches_filter?(rule, &1))
+      end)
+      |> Enum.sort_by(fn rule ->
+        key =
+          case sort_by do
+            "signal" -> metric_label(rule.monitor_type)
+            "enabled" -> not rule.enabled
+            _ -> nil
+          end
+
+        {key, String.downcase(rule.name), rule.id}
+      end)
+
+    assign(socket,
+      table_query: query,
+      search: search,
+      sort_by: sort_by,
+      active_filters: filters,
+      filter_project: project,
+      automations: rows
+    )
+  end
+
+  defp matches_filter?(_, %{value: nil}), do: true
+
+  defp matches_filter?(rule, %{id: id, value: value, operator: operator}) do
+    matches =
+      case id do
+        "project" ->
+          Enum.any?(bindings(rule), &(&1.project_id == value))
+
+        "signal" ->
+          rule.monitor_type == value
+
+        "enabled" ->
+          to_string(rule.enabled) == value
+
+        "action" ->
+          recovery = if rule.recovery_enabled, do: rule.recovery_actions, else: []
+          Enum.any?(rule.trigger_actions ++ recovery, &(&1["type"] == value))
+      end
+
+    if operator == :==, do: matches, else: not matches
+  end
+
+  defp bindings(%Alert{} = alert), do: [alert]
+  defp bindings(rule), do: rule.alerts
+
+  defp targets(%{all_projects: true}), do: :all
+  defp targets(rule), do: Enum.map(bindings(rule), & &1.project_id)
+
+  defp target_ids(%{targets: :all, projects: projects}), do: Map.keys(projects)
+  defp target_ids(%{targets: ids}), do: ids
+  defp single_target?([_]), do: true
+  defp single_target?(_), do: false
+
+  defp bazel_target?(assigns), do: Enum.any?(target_ids(assigns), &match?(%{build_system: :bazel}, assigns.projects[&1]))
+
+  defp matching_projects(projects, query) do
+    query = String.downcase(query)
+    projects |> Map.values() |> Enum.filter(&String.contains?(String.downcase(&1.name), query)) |> Enum.sort_by(& &1.name)
+  end
+
+  defp target_summary(:all, _), do: dgettext("dashboard_projects", "All current and future projects")
+  defp target_summary([], _), do: dgettext("dashboard_projects", "Choose at least one project")
+  defp target_summary([id], projects), do: Map.get(projects, id, %{name: ""}).name
+  defp target_summary(ids, _), do: dgettext("dashboard_projects", "%{count} projects", count: length(ids))
+
+  defp default_targets(%{filter_project: %{id: id}}), do: [id]
+  defp default_targets(%{projects: projects}) when map_size(projects) == 1, do: Map.keys(projects)
+  defp default_targets(_), do: []
 
   defp assign_create_automation_form_defaults(socket) do
     # Trigger defaults to "mark as flaky" (label-only) so a brand-new automation
@@ -193,9 +342,17 @@ defmodule TuistWeb.ProjectAutomationsLive do
     # project creation. Quarantining is an explicit opt-in via "Add action".
     socket
     |> assign(editing_automation_id: nil)
-    |> assign(create_automation_form_sections: ["condition", "actions"])
+    |> assign(
+      targets: default_targets(socket.assigns),
+      selected_targets: [],
+      project_search: "",
+      original_project_id: nil,
+      save_error: nil
+    )
+    |> assign(create_automation_form_section: "condition")
     |> assign(create_automation_form_name: "")
-    |> assign(create_automation_form_metric: "flakiness_rate")
+    |> assign(create_automation_form_metric: nil)
+    |> assign(regression: %{})
     |> assign(create_automation_form_comparison: "gte")
     |> assign(create_automation_form_threshold: "10")
     |> assign(create_automation_form_statistic: "p90")
@@ -206,7 +363,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
     |> assign(create_automation_form_trigger_states: [])
     |> assign(create_automation_form_apply_existing_matches: false)
     |> assign(create_automation_form_existing_matches_pending: false)
-    |> assign(create_automation_form_trigger_actions: [default_add_label_action()])
+    |> assign(create_automation_form_trigger_actions: [])
     |> assign(create_automation_form_recovery_enabled: false)
     |> assign(create_automation_form_recovery_condition: "condition_clears")
     |> assign(create_automation_form_recovery_window_type: "last_days")
@@ -234,7 +391,6 @@ defmodule TuistWeb.ProjectAutomationsLive do
   defp default_comparison(_), do: "gte"
 
   defp default_change_state_action(state), do: %{"type" => "change_state", "state" => state}
-  defp default_add_label_action, do: %{"type" => "add_label", "label" => "flaky"}
   defp default_remove_label_action, do: %{"type" => "remove_label", "label" => "flaky"}
 
   @default_trigger_slack_message ":warning: *{{test_case.name}}* in module `{{test_case.module_name}}` has been detected as flaky by automation *{{automation.name}}*.\n\n<{{test_case.url}}|View test case>"
@@ -243,10 +399,12 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   defp default_send_slack_action(context, metric) do
     message =
-      case {context, metric} do
-        {:recovery, _metric} -> @default_recovery_slack_message
-        {:trigger, "test_duration"} -> @default_duration_trigger_slack_message
-        {:trigger, _metric} -> @default_trigger_slack_message
+      cond do
+        project_signal?(metric) and context == :recovery -> ":white_check_mark: *{{automation.name}}* recovered."
+        project_signal?(metric) -> ":warning: *{{automation.name}}* triggered."
+        context == :recovery -> @default_recovery_slack_message
+        metric == "test_duration" -> @default_duration_trigger_slack_message
+        true -> @default_trigger_slack_message
       end
 
     %{
@@ -256,6 +414,24 @@ defmodule TuistWeb.ProjectAutomationsLive do
       "webhook_url_encrypted" => "",
       "message" => message
     }
+  end
+
+  defp regression_form(metric, config \\ %{}) do
+    defaults =
+      case metric do
+        "bundle_size" ->
+          %{"metric" => "install_size", "git_branch" => "", "bundle_name" => ""}
+
+        "cache_hit_rate" ->
+          %{"metric" => "p99", "rolling_window_size" => "100", "git_branch" => "", "environment" => "any"}
+
+        _ ->
+          %{"metric" => "p99", "rolling_window_size" => "100", "scheme" => "", "environment" => "any"}
+      end
+
+    defaults
+    |> Map.put("deviation_percentage", "20")
+    |> Map.new(fn {field, default} -> {field, to_string(config[field] || default)} end)
   end
 
   defp automation_to_form(automation) do
@@ -271,7 +447,9 @@ defmodule TuistWeb.ProjectAutomationsLive do
       events: parse_events(automation.trigger_config["events"]),
       trigger_states: parse_states(automation.trigger_config["states"]),
       apply_existing_matches: false,
-      existing_matches_pending: Alert.apply_actions_to_existing_matches?(automation),
+      existing_matches_pending:
+        single_target?(targets(automation)) and
+          Enum.any?(bindings(automation), &Alert.apply_actions_to_existing_matches?/1),
       trigger_actions: automation.trigger_actions,
       recovery_enabled: automation.recovery_enabled,
       recovery_condition: parse_recovery_condition(automation.recovery_config["condition"]),
@@ -317,29 +495,104 @@ defmodule TuistWeb.ProjectAutomationsLive do
   defp parse_states(_), do: []
 
   @impl true
-  def handle_params(_params, _uri, socket) do
-    {:noreply, socket}
+  def handle_params(_params, uri, socket) do
+    query = URI.decode_query(URI.parse(uri).query || "")
+
+    query =
+      case Map.pop(query, "project_id") do
+        {nil, rest} -> rest
+        {id, rest} -> Map.merge(rest, %{"filter_project_op" => "==", "filter_project_val" => id})
+      end
+
+    {:noreply, socket |> assign_automations(query) |> assign_create_automation_form_defaults()}
   end
 
   @impl true
+  def handle_event("search-automations", %{"search" => search}, socket) do
+    query = Map.put(socket.assigns.table_query, "search", search)
+
+    {:noreply,
+     push_patch(socket, to: ~p"/#{socket.assigns.selected_account.name}/automations/rules?#{query}", replace: true)}
+  end
+
+  def handle_event("add_filter", %{"value" => id}, socket) do
+    if Enum.any?(socket.assigns.available_filters, &(&1.id == id)) do
+      query = Filter.Operations.add_filter_to_query(id, socket, socket.assigns.table_query)
+
+      {:noreply,
+       socket
+       |> push_patch(to: ~p"/#{socket.assigns.selected_account.name}/automations/rules?#{query}")
+       |> push_event("open-dropdown", %{id: "filter-#{id}-value-dropdown"})}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("update_filter", params, socket) do
+    query = Filter.Operations.update_filters_in_query(params, socket, socket.assigns.table_query)
+
+    {:noreply,
+     socket
+     |> push_patch(to: ~p"/#{socket.assigns.selected_account.name}/automations/rules?#{query}")
+     |> push_event("close-dropdown", %{all: true})}
+  end
 
   # Automation create form handlers
 
-  def handle_event("open_create_automation_modal", _params, socket) do
-    {:noreply, assign_create_automation_form_defaults(socket)}
+  def handle_event(_event, _params, %{assigns: %{can_manage_automations: false}} = socket), do: {:noreply, socket}
+
+  def handle_event("search_target_projects", %{"value" => query}, socket),
+    do: {:noreply, assign(socket, project_search: query)}
+
+  def handle_event("set_target_scope", %{"scope" => scope}, socket) when scope in ["all", "selected"] do
+    assigns = socket.assigns
+
+    selected = if assigns.targets == :all, do: assigns.selected_targets, else: assigns.targets
+    targets = if scope == "all", do: :all, else: selected
+
+    {:noreply,
+     assign(socket,
+       targets: targets,
+       selected_targets: selected,
+       project_search: "",
+       create_automation_form_apply_existing_matches: false
+     )}
   end
 
-  def handle_event("edit_automation", %{"id" => id}, %{assigns: %{selected_project: project}} = socket) do
-    with {:ok, automation} <- Automations.get_alert(id),
-         true <- automation.project_id == project.id do
+  def handle_event("toggle_target_project", %{"id" => id}, %{assigns: assigns} = socket) do
+    with ids when is_list(ids) <- assigns.targets,
+         {id, ""} <- Integer.parse(id),
+         true <- Map.has_key?(assigns.projects, id) and id != assigns.original_project_id do
+      targets = if id in ids, do: List.delete(ids, id), else: [id | ids]
+      {:noreply, assign(socket, targets: targets, create_automation_form_apply_existing_matches: false)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("open_create_automation_modal", _params, socket) do
+    {:noreply, socket |> cancel_match_count() |> assign_create_automation_form_defaults()}
+  end
+
+  def handle_event("edit_automation", %{"id" => id}, socket) do
+    with :ok <- authorize(socket.assigns, :automation_alert_update),
+         %{} = automation <- find_rule(socket.assigns, id) do
       form = automation_to_form(automation)
 
       socket =
         socket
         |> assign(editing_automation_id: automation.id)
-        |> assign(create_automation_form_sections: [])
+        |> assign(
+          targets: targets(automation),
+          selected_targets: [],
+          original_project_id: Map.get(automation, :project_id),
+          project_search: "",
+          save_error: nil
+        )
+        |> assign(create_automation_form_section: if(form.existing_matches_pending, do: "actions"))
         |> assign(create_automation_form_name: form.name)
         |> assign(create_automation_form_metric: form.metric)
+        |> assign(regression: regression_form(form.metric, automation.trigger_config))
         |> assign(create_automation_form_comparison: form.comparison)
         |> assign(create_automation_form_threshold: form.threshold)
         |> assign(create_automation_form_statistic: form.statistic)
@@ -373,10 +626,9 @@ defmodule TuistWeb.ProjectAutomationsLive do
   def handle_event("create_automation_modal_open_change", _params, socket), do: {:noreply, socket}
 
   def handle_event("toggle_create_automation_form_section", %{"section" => section}, socket)
-      when section in ["condition", "actions", "recovery"] do
-    sections = socket.assigns.create_automation_form_sections
-    sections = if section in sections, do: List.delete(sections, section), else: [section | sections]
-    {:noreply, assign(socket, create_automation_form_sections: sections)}
+      when section in ["condition", "where", "actions", "recovery"] do
+    open = socket.assigns.create_automation_form_section
+    {:noreply, assign(socket, create_automation_form_section: if(open != section, do: section))}
   end
 
   def handle_event("toggle_create_automation_form_section", _params, socket), do: {:noreply, socket}
@@ -387,6 +639,21 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   def handle_event("update_create_automation_form_metric", %{"data" => metric}, socket) do
     event_driven? = event_driven_monitor_type?(metric)
+
+    socket =
+      if project_signal?(metric) == project_signal?(socket.assigns.create_automation_form_metric) do
+        socket
+        # Test actions and Slack templates reference a test case, which project signals don't have.
+      else
+        assign(socket,
+          create_automation_form_trigger_actions: [],
+          create_automation_form_recovery_actions: [],
+          create_automation_form_recovery_enabled: false,
+          create_automation_form_apply_existing_matches: false,
+          create_automation_form_trigger_states: [],
+          create_automation_form_recovery_states: []
+        )
+      end
 
     trigger_actions = strip_redundant_actions(socket.assigns.create_automation_form_trigger_actions, metric)
 
@@ -421,11 +688,17 @@ defmodule TuistWeb.ProjectAutomationsLive do
     {:noreply,
      socket
      |> assign(create_automation_form_metric: metric)
+     |> assign(regression: regression_form(metric))
      |> assign(create_automation_form_comparison: default_comparison(metric))
      |> assign(create_automation_form_threshold: default_threshold(metric))
      |> assign(create_automation_form_trigger_actions: trigger_actions)
      |> assign(create_automation_form_recovery_enabled: recovery_enabled)
      |> assign(create_automation_form_recovery_actions: recovery_actions)}
+  end
+
+  def handle_event("update_automation_regression", %{"field" => field, "value" => value}, socket) when is_binary(value) do
+    form = socket.assigns.regression
+    {:noreply, assign(socket, regression: Map.replace(form, field, value))}
   end
 
   def handle_event("update_create_automation_form_statistic", %{"data" => statistic}, socket) do
@@ -476,6 +749,20 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   def handle_event("update_create_automation_form_rolling_window_size", %{"value" => value}, socket) do
     {:noreply, assign(socket, create_automation_form_rolling_window_size: value)}
+  end
+
+  def handle_event(event, %{"data" => type}, %{assigns: %{create_automation_form_metric: metric}} = socket)
+      when metric in @project_signals and type not in ["send_slack", "send_webhook"] and
+             event in ["add_create_automation_form_trigger_action", "add_create_automation_form_recovery_action"] do
+    {:noreply, socket}
+  end
+
+  def handle_event(event, _params, %{assigns: %{create_automation_form_metric: metric}} = socket)
+      when metric in @project_signals and event in ~w(
+               update_create_automation_form_action_delivery update_create_automation_form_action_digest_message
+               update_create_automation_form_trigger_action_state update_create_automation_form_recovery_action_state
+             ) do
+    {:noreply, socket}
   end
 
   def handle_event("add_create_automation_form_trigger_action", %{"data" => type}, socket) do
@@ -589,14 +876,18 @@ defmodule TuistWeb.ProjectAutomationsLive do
   end
 
   def handle_event("toggle_create_automation_form_recovery", _params, socket) do
-    {:noreply,
-     assign(socket, create_automation_form_recovery_enabled: not socket.assigns.create_automation_form_recovery_enabled)}
+    enabled =
+      not event_driven_monitor_type?(socket.assigns.create_automation_form_metric) and
+        not socket.assigns.create_automation_form_recovery_enabled
+
+    {:noreply, assign(socket, create_automation_form_recovery_enabled: enabled)}
   end
 
   def handle_event("toggle_create_automation_form_apply_existing_matches", _params, socket) do
     {:noreply,
      assign(socket,
-       create_automation_form_apply_existing_matches: not socket.assigns.create_automation_form_apply_existing_matches
+       create_automation_form_apply_existing_matches:
+         single_target?(socket.assigns.targets) and not socket.assigns.create_automation_form_apply_existing_matches
      )}
   end
 
@@ -695,28 +986,18 @@ defmodule TuistWeb.ProjectAutomationsLive do
   end
 
   def handle_event("save_automation", _params, %{assigns: assigns} = socket) do
-    if condition_inputs_valid?(assigns) and rolling_window_inputs_valid?(assigns) and
-         day_window_inputs_valid?(assigns) and actions_configured?(assigns) do
+    if form_valid?(assigns) do
       save_automation(socket)
     else
       {:noreply, socket}
     end
   end
 
-  def handle_event(
-        "toggle_automation_enabled",
-        %{"id" => id},
-        %{assigns: %{selected_project: project, current_user: current_user}} = socket
-      ) do
-    with :ok <- Authorization.authorize(:automation_alert_update, current_user, project),
-         {:ok, automation} <- Automations.get_alert(id),
-         true <- automation.project_id == project.id,
-         {:ok, _} <-
-           Automations.update_alert(automation, %{enabled: not automation.enabled},
-             actor: current_user,
-             source: "dashboard"
-           ) do
-      {:noreply, socket |> assign(:flash_message, nil) |> assign_automations(project)}
+  def handle_event("toggle_automation_enabled", %{"id" => id}, %{assigns: assigns} = socket) do
+    with :ok <- authorize(assigns, :automation_alert_update),
+         %{} = rule <- find_rule(assigns, id),
+         {:ok, _} <- update_rule(assigns, rule, targets(rule), %{"enabled" => not rule.enabled}) do
+      {:noreply, refresh_rules(socket)}
     else
       {:error, %Ecto.Changeset{}} ->
         {:noreply,
@@ -730,24 +1011,83 @@ defmodule TuistWeb.ProjectAutomationsLive do
             )}
          )}
 
+      {:error, :conflict} ->
+        {:noreply, assign(refresh_rules(socket), flash_message: {"error", conflict_message()})}
+
       _ ->
         {:noreply, socket}
     end
   end
 
-  def handle_event(
-        "delete_automation",
-        %{"id" => id},
-        %{assigns: %{selected_project: project, current_user: current_user}} = socket
-      ) do
-    with :ok <- Authorization.authorize(:automation_alert_delete, current_user, project),
-         {:ok, automation} <- Automations.get_alert(id),
-         true <- automation.project_id == project.id,
-         {:ok, _} <- Automations.delete_alert(automation) do
-      {:noreply, assign_automations(socket, project)}
+  def handle_event("delete_automation", %{"id" => id}, %{assigns: assigns} = socket) do
+    with :ok <- authorize(assigns, :automation_alert_delete),
+         %{} = rule <- find_rule(assigns, id),
+         {:ok, _} <- delete_rule(assigns, rule) do
+      {:noreply, refresh_rules(socket)}
     else
+      {:error, :conflict} -> {:noreply, assign(refresh_rules(socket), flash_message: {"error", conflict_message()})}
       _ -> {:noreply, socket}
     end
+  end
+
+  defp conflict_message do
+    dgettext(
+      "dashboard_projects",
+      "This automation or its projects changed. Reload the page and review the scope before trying again."
+    )
+  end
+
+  defp authorize(assigns, action), do: Authorization.authorize(action, assigns.current_user, assigns.selected_account)
+  defp find_rule(assigns, id), do: Enum.find(assigns.automations, &(&1.id == id))
+
+  defp refresh_rules(socket) do
+    socket |> assign(flash_message: nil) |> load_rules() |> assign_automations(socket.assigns.table_query)
+  end
+
+  defp delete_rule(assigns, %Alert{} = alert) do
+    AccountRules.with_project(assigns.selected_account.id, alert.project_id, fn -> Automations.delete_alert(alert) end)
+  end
+
+  defp delete_rule(_assigns, rule), do: AccountRules.delete(rule)
+
+  defp create_rule(%{targets: [id]} = assigns, attrs) do
+    AccountRules.with_project(assigns.selected_account.id, id, fn ->
+      Automations.create_alert(Map.put(attrs, "project_id", id), actor: assigns.current_user, source: "dashboard")
+    end)
+  end
+
+  defp create_rule(assigns, attrs) do
+    AccountRules.create(assigns.selected_account.id, assigns.targets, attrs,
+      actor: assigns.current_user,
+      source: "dashboard"
+    )
+  end
+
+  defp update_rule(assigns, %Alert{project_id: id} = alert, [id], attrs) do
+    AccountRules.with_project(assigns.selected_account.id, id, fn ->
+      Automations.update_alert(alert, attrs, actor: assigns.current_user, source: "dashboard")
+    end)
+  end
+
+  defp update_rule(assigns, %Alert{} = alert, targets, attrs) do
+    AccountRules.promote(assigns.selected_account.id, alert, targets, attrs,
+      actor: assigns.current_user,
+      source: "dashboard"
+    )
+  end
+
+  defp update_rule(assigns, rule, targets, attrs) do
+    AccountRules.update(rule, targets, attrs, actor: assigns.current_user, source: "dashboard")
+  end
+
+  defp form_valid?(%{create_automation_form_metric: nil}), do: false
+  defp form_valid?(%{targets: []}), do: false
+
+  defp form_valid?(assigns) do
+    assigns.create_automation_form_name != "" and assigns.create_automation_form_trigger_actions != [] and
+      actions_configured?(assigns) and condition_inputs_valid?(assigns) and
+      (project_signal?(assigns.create_automation_form_metric) or
+         (rolling_window_inputs_valid?(assigns) and day_window_inputs_valid?(assigns)))
   end
 
   defp new_action("change_state", :trigger, _metric), do: default_change_state_action("muted")
@@ -763,30 +1103,17 @@ defmodule TuistWeb.ProjectAutomationsLive do
   defp new_action(_, _, _metric), do: default_change_state_action("muted")
 
   defp save_automation(%{assigns: assigns} = socket) do
-    attrs = build_automation_attrs(assigns.selected_project.id, assigns)
+    attrs = build_automation_attrs(assigns)
 
     result =
       case assigns.editing_automation_id do
         nil ->
-          with :ok <-
-                 Authorization.authorize(
-                   :automation_alert_create,
-                   assigns.current_user,
-                   assigns.selected_project
-                 ) do
-            Automations.create_alert(attrs, actor: assigns.current_user, source: "dashboard")
-          end
+          with :ok <- authorize(assigns, :automation_alert_create), do: create_rule(assigns, attrs)
 
         id ->
-          with :ok <-
-                 Authorization.authorize(
-                   :automation_alert_update,
-                   assigns.current_user,
-                   assigns.selected_project
-                 ),
-               {:ok, automation} <- Automations.get_alert(id),
-               true <- automation.project_id == assigns.selected_project.id do
-            Automations.update_alert(automation, attrs, actor: assigns.current_user, source: "dashboard")
+          with :ok <- authorize(assigns, :automation_alert_update),
+               %{} = rule <- find_rule(assigns, id) do
+            update_rule(assigns, rule, assigns.targets, attrs)
           end
       end
 
@@ -796,14 +1123,24 @@ defmodule TuistWeb.ProjectAutomationsLive do
           socket
           |> cancel_match_count()
           |> assign(match_count: :idle, match_count_ref: nil)
-          |> assign_automations(assigns.selected_project)
+          |> refresh_rules()
           |> assign_create_automation_form_defaults()
           |> push_event("close-modal", %{id: "create-automation-modal"})
 
         {:noreply, socket}
 
+      {:error, :conflict} ->
+        {:noreply, assign(socket, save_error: conflict_message())}
+
       _ ->
-        {:noreply, socket}
+        {:noreply,
+         assign(socket,
+           save_error:
+             dgettext(
+               "dashboard_projects",
+               "Could not save this automation. Check the selected projects and actions, then try again."
+             )
+         )}
     end
   end
 
@@ -813,6 +1150,8 @@ defmodule TuistWeb.ProjectAutomationsLive do
       action -> List.replace_at(actions, index, fun.(action))
     end
   end
+
+  defp form_condition_summary(%{create_automation_form_metric: nil}), do: metric_label(nil)
 
   defp form_condition_summary(assigns) do
     if condition_inputs_valid?(assigns) do
@@ -835,17 +1174,25 @@ defmodule TuistWeb.ProjectAutomationsLive do
     end
   end
 
+  defp form_actions_summary(%{create_automation_form_metric: nil}),
+    do: dgettext("dashboard_projects", "Choose a signal first")
+
   defp form_actions_summary(assigns) do
     case configured_actions(assigns.create_automation_form_trigger_actions) do
       [] ->
         dgettext("dashboard_projects", "No actions selected.")
 
       actions ->
-        dgettext("dashboard_projects", "For each matching test: %{actions}.",
-          actions: Enum.map_join(actions, ", ", &form_action_summary/1)
-        )
+        summary = Enum.map_join(actions, ", ", &form_action_summary/1)
+
+        if project_signal?(assigns.create_automation_form_metric),
+          do: dgettext("dashboard_projects", "Notify immediately: %{actions}.", actions: summary),
+          else: dgettext("dashboard_projects", "For each matching test: %{actions}.", actions: summary)
     end
   end
+
+  defp form_recovery_summary(%{create_automation_form_metric: nil}),
+    do: dgettext("dashboard_projects", "Choose a signal first")
 
   defp form_recovery_summary(assigns) do
     if assigns.create_automation_form_recovery_enabled do
@@ -856,17 +1203,25 @@ defmodule TuistWeb.ProjectAutomationsLive do
         |> configured_actions()
         |> Enum.map_join(", ", &form_action_summary/1)
 
-      if recovery_config["condition"] == "no_new_matches" do
-        dgettext("dashboard_projects", "After %{window} %{without_matches}: %{actions}.",
-          window: window_summary(recovery_config),
-          without_matches: without_new_matches_summary(assigns.create_automation_form_metric),
-          actions: actions
-        )
-      else
-        dgettext("dashboard_projects", "After %{window} without a trigger: %{actions}.",
-          window: window_summary(recovery_config),
-          actions: actions
-        )
+      cond do
+        Signals.regression?(assigns.create_automation_form_metric) and actions == "" ->
+          dgettext("dashboard_projects", "Choose a recovery action.")
+
+        Signals.regression?(assigns.create_automation_form_metric) ->
+          dgettext("dashboard_projects", "When the deviation falls below the threshold: %{actions}.", actions: actions)
+
+        recovery_config["condition"] == "no_new_matches" ->
+          dgettext("dashboard_projects", "After %{window} %{without_matches}: %{actions}.",
+            window: window_summary(recovery_config),
+            without_matches: without_new_matches_summary(assigns.create_automation_form_metric),
+            actions: actions
+          )
+
+        true ->
+          dgettext("dashboard_projects", "After %{window} without a trigger: %{actions}.",
+            window: window_summary(recovery_config),
+            actions: actions
+          )
       end
     else
       dgettext("dashboard_projects", "Recovery is disabled.")
@@ -892,7 +1247,9 @@ defmodule TuistWeb.ProjectAutomationsLive do
         do: assigns.create_automation_form_recovery_actions,
         else: []
 
-    not Enum.any?(assigns.create_automation_form_trigger_actions ++ recovery_actions, &unconfigured_action?/1)
+    not (Signals.regression?(assigns.create_automation_form_metric) and assigns.create_automation_form_recovery_enabled and
+           recovery_actions == []) and
+      not Enum.any?(assigns.create_automation_form_trigger_actions ++ recovery_actions, &unconfigured_action?/1)
   end
 
   defp form_action_summary(%{"type" => "add_label", "label" => "flaky"}),
@@ -903,11 +1260,10 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   defp form_action_summary(action), do: action_row_summary(action)
 
-  defp build_automation_attrs(project_id, assigns) do
+  defp build_automation_attrs(assigns) do
     metric = assigns.create_automation_form_metric
 
     base = %{
-      "project_id" => project_id,
       "name" => assigns.create_automation_form_name,
       "monitor_type" => metric,
       "trigger_config" => trigger_config_for(metric, assigns),
@@ -915,13 +1271,28 @@ defmodule TuistWeb.ProjectAutomationsLive do
       "recovery_enabled" => assigns.create_automation_form_recovery_enabled
     }
 
-    if assigns.create_automation_form_recovery_enabled do
-      base
-      |> Map.put("recovery_config", recovery_config_for(metric, assigns))
-      |> Map.put("recovery_actions", assigns.create_automation_form_recovery_actions)
-    else
-      base
+    cond do
+      assigns.create_automation_form_recovery_enabled ->
+        base
+        |> Map.put("recovery_config", recovery_config_for(metric, assigns))
+        |> Map.put("recovery_actions", assigns.create_automation_form_recovery_actions)
+
+      project_signal?(metric) ->
+        Map.merge(base, %{"recovery_config" => %{}, "recovery_actions" => []})
+
+      true ->
+        base
     end
+  end
+
+  defp trigger_config_for(metric, _) when metric in @project_events, do: %{}
+
+  defp trigger_config_for(metric, assigns) when metric in @regressions do
+    Map.new(assigns.regression, fn
+      {"deviation_percentage", value} -> {"deviation_percentage", cast_number(:float, value)}
+      {"rolling_window_size", value} -> {"rolling_window_size", cast_number(:integer, value)}
+      {key, value} -> {key, String.trim(value)}
+    end)
   end
 
   defp trigger_config_for("test_updated", assigns) do
@@ -966,6 +1337,14 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   defp maybe_put_apply_existing_matches(config, false, false), do: config
 
+  defp cast_number(type, value) do
+    case Ecto.Type.cast(type, value) do
+      {:ok, number} -> number
+      _ -> nil
+    end
+  end
+
+  defp recovery_config_for(metric, _) when metric in @regressions, do: %{}
   defp recovery_config_for("test_updated", _assigns), do: %{}
 
   defp recovery_config_for(_metric, assigns) do
@@ -1052,6 +1431,26 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   def event_driven_monitor_type?(monitor_type), do: Alert.event_driven?(monitor_type)
 
+  defp project_signal?(metric), do: Signals.project_event?(metric) or Signals.regression?(metric)
+
+  defp signal_groups do
+    [
+      {dgettext("dashboard_projects", "Tests"),
+       ~w(flakiness_rate flaky_run_count reliability_rate test_duration test_updated test_run_failed test_run_duration)},
+      {dgettext("dashboard_projects", "Builds"), ~w(build_failed build_run_duration)},
+      {dgettext("dashboard_projects", "Cache"), ~w(cache_hit_rate)},
+      {dgettext("dashboard_projects", "Bundles"), ~w(bundle_size)},
+      {dgettext("dashboard_projects", "Previews"), ~w(preview_published)}
+    ]
+  end
+
+  defp regression_metrics("bundle_size"), do: ~w(install_size download_size)
+  defp regression_metrics(_), do: ~w(p50 p90 p99 average)
+
+  defp environment_label("ci"), do: dgettext("dashboard_projects", "CI")
+  defp environment_label("local"), do: dgettext("dashboard_projects", "Local")
+  defp environment_label(_), do: dgettext("dashboard_projects", "Any")
+
   defp parse_threshold(metric, value) when metric in ["flakiness_rate", "reliability_rate"] do
     case Float.parse(value) do
       {n, _} -> n
@@ -1082,13 +1481,23 @@ defmodule TuistWeb.ProjectAutomationsLive do
     end
   end
 
+  def metric_label(nil), do: dgettext("dashboard_projects", "Choose a signal")
   def metric_label("flakiness_rate"), do: dgettext("dashboard_projects", "Flakiness rate")
   def metric_label("flaky_run_count"), do: dgettext("dashboard_projects", "Flaky runs")
   def metric_label("reliability_rate"), do: dgettext("dashboard_projects", "Test reliability")
   def metric_label("test_duration"), do: dgettext("dashboard_projects", "Test duration")
   def metric_label("test_updated"), do: dgettext("dashboard_projects", "Test updated")
+  def metric_label("test_run_failed"), do: dgettext("dashboard_projects", "Test run failed")
+  def metric_label("test_run_duration"), do: dgettext("dashboard_projects", "Test run duration")
+  def metric_label("build_failed"), do: dgettext("dashboard_projects", "Build failed")
+  def metric_label("build_run_duration"), do: dgettext("dashboard_projects", "Build duration")
+  def metric_label("cache_hit_rate"), do: dgettext("dashboard_projects", "Cache hit rate")
+  def metric_label("bundle_size"), do: dgettext("dashboard_projects", "Bundle size")
+  def metric_label("preview_published"), do: dgettext("dashboard_projects", "Preview published")
   def metric_label(_), do: dgettext("dashboard_projects", "Unknown")
 
+  def statistic_label("install_size"), do: dgettext("dashboard_projects", "Install size")
+  def statistic_label("download_size"), do: dgettext("dashboard_projects", "Download size")
   def statistic_label("average"), do: dgettext("dashboard_projects", "Average")
   def statistic_label("p50"), do: dgettext("dashboard_projects", "p50")
   def statistic_label("p90"), do: dgettext("dashboard_projects", "p90")
@@ -1273,6 +1682,54 @@ defmodule TuistWeb.ProjectAutomationsLive do
         labels = Enum.map_join(events, ", ", &test_updated_event_label/1)
         dgettext("dashboard_projects", "When a test is updated: %{events}", events: labels)
     end
+  end
+
+  def automation_summary(%{monitor_type: "build_failed"}), do: dgettext("dashboard_projects", "When a build fails")
+  def automation_summary(%{monitor_type: "test_run_failed"}), do: dgettext("dashboard_projects", "When a test run fails")
+
+  def automation_summary(%{monitor_type: "preview_published"}),
+    do: dgettext("dashboard_projects", "When a preview is published")
+
+  def automation_summary(%{monitor_type: metric, trigger_config: config}) when metric in @regressions do
+    statistic = statistic_label(config["metric"])
+    deviation = format_threshold(config["deviation_percentage"])
+    size = config["rolling_window_size"]
+
+    summary =
+      case metric do
+        "bundle_size" ->
+          dgettext(
+            "dashboard_projects",
+            "When bundle size (%{statistic}) increases by %{deviation}% from the previous bundle",
+            statistic: statistic,
+            deviation: deviation
+          )
+
+        "cache_hit_rate" ->
+          dgettext(
+            "dashboard_projects",
+            "When cache hit rate (%{statistic}) drops by %{deviation}% over the last %{size} builds",
+            statistic: statistic,
+            deviation: deviation,
+            size: size
+          )
+
+        _ ->
+          dgettext(
+            "dashboard_projects",
+            "When %{metric} (%{statistic}) increases by %{deviation}% over the last %{size} runs",
+            metric: metric_label(metric),
+            statistic: statistic,
+            deviation: deviation,
+            size: size
+          )
+      end
+
+    environment = if config["environment"] in ["ci", "local"], do: environment_label(config["environment"])
+
+    [summary, config["git_branch"], config["scheme"], config["bundle_name"], environment]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join(" · ")
   end
 
   def automation_summary(_), do: ""

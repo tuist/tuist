@@ -502,6 +502,9 @@ defmodule TuistWeb.API.PreviewsController do
     # agent's, so it notifies no one.
     if is_nil(RemoteBuilds.preview_upload(Authentication.authenticated_subject(conn))) do
       Tuist.Push.notify_new_preview(app_build.preview)
+
+      data = %{"project_id" => selected_project.id, "preview_id" => app_build.preview.id}
+      Tuist.Automations.ProjectSignals.dispatch("preview.published", selected_project.id, data)
     end
 
     Tuist.Analytics.preview_upload(Authentication.authenticated_subject(conn))

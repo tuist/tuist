@@ -99,18 +99,18 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
     end
   end
 
-  test "shows automations only for build systems that apply quarantine", %{
+  test "keeps automation management out of project settings", %{
     conn: conn,
     organization: organization
   } do
-    for {system, shown?} <- [xcode: true, bazel: true, mix: true, gradle: false, cargo: true] do
+    for system <- [:xcode, :bazel, :mix, :gradle, :cargo] do
       project = ProjectsFixtures.project_fixture(account: organization.account, build_system: system)
       base = "/#{organization.account.name}/#{project.name}"
 
-      for page <- ["/settings", "/settings/integrations", "/settings/automations"] do
+      for page <- ["/settings", "/settings/integrations", "/settings/notifications"] do
         {:ok, lv, _html} = live(conn, base <> page)
 
-        assert has_element?(lv, "a[href='#{base}/settings/automations']", "Automations") == shown?,
+        refute has_element?(lv, "a[href='#{base}/settings/automations']", "Automations"),
                "#{system} #{page}"
       end
     end

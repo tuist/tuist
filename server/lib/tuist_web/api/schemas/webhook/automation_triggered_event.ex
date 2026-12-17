@@ -4,14 +4,14 @@ defmodule TuistWeb.API.Schemas.Webhook.AutomationTriggeredEvent do
   """
   alias OpenApiSpex.Schema
   alias TuistWeb.API.Schemas.Webhook.Automation
-  alias TuistWeb.API.Schemas.Webhook.TestCase
+  alias TuistWeb.API.Schemas.Webhook.ProjectEvent
 
   require OpenApiSpex
 
   OpenApiSpex.schema(%{
     title: "WebhookAutomationTriggeredEvent",
     description:
-      "Fires when the automation's trigger condition started matching the test case (or, for event-driven automations, the subscribed event happened), and the automation has a Send webhook action targeting this endpoint.",
+      "Fires when a test case, project event or regression triggers an automation with a Send webhook action targeting this endpoint.",
     type: :object,
     required: [:id, :type, :created, :object, :automation],
     properties: %{
@@ -30,7 +30,7 @@ defmodule TuistWeb.API.Schemas.Webhook.AutomationTriggeredEvent do
         format: :int64,
         description: "Unix timestamp (seconds) at which Tuist enqueued the delivery."
       },
-      object: TestCase,
+      object: ProjectEvent.automation_object(),
       automation: Automation
     }
   })
