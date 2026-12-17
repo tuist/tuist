@@ -37,7 +37,7 @@ tls:
   mode:
     staging: "only"
     canary: "only"
-    production: "serve"
+    production: "only"
   # Skips the one-step check, for an environment no client reaches yet.
   allowModeJump: false
 sentryWriter:
