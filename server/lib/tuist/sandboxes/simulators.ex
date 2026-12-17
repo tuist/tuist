@@ -164,7 +164,6 @@ defmodule Tuist.Sandboxes.Simulators do
     if host = host_id && Repo.get(Sandbox, host_id), do: delete_empty_host(host)
   end
 
-
   @doc """
   Who created the simulator, for display: `%{name: name, kind: kind}`, where
   `kind` is `:user` (the user's account handle), `:token` (an account
