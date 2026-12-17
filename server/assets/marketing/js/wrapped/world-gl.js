@@ -917,6 +917,8 @@ class GLWorld extends Stage {
       setPoints(1, { u_occlusion: 0 });
       gl.drawArrays(gl.POINTS, 0, count);
     }
+    // Composite the departing grains before taking a single glow pass.
+    if (frame.departing) return this.paintRecap(frame.departing, grainMax, true);
     // The glow is of the cloud alone, so its picture is taken now, before
     // the title is drawn.
     const glowing = frame.glow[0] > 0 || frame.glow[1] > 0;
@@ -988,14 +990,18 @@ class GLWorld extends Stage {
   }
 
   // The miniatures share one projection pass and the world's glow.
-  paintRecap(frame, grainMax) {
+  paintRecap(frame, grainMax, overLogos = false) {
     const gl = this.gl;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.width, this.height);
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST);
+    if (overLogos) {
+      gl.depthMask(true);
+    } else {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.width, this.height);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+    }
     gl.disable(gl.BLEND);
     gl.useProgram(this.mosaic.program);
     setUniforms(gl, this.mosaic, frame.rest, { u_maxSize: grainMax, u_dpr: this.dpr });

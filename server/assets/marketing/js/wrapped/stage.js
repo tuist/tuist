@@ -73,6 +73,8 @@ const TIERS = {
 // The share of a stop's unit of travel that is its walk, if it has one.
 // The rest is the way to the next stop.
 const WALK = 0.5;
+// The last logo grains leave for the recap this far into the transition.
+const RECAP_STAGGER = 0.18;
 // A figure's marker: the places along its formation where the outline is
 // looked at for the room its text needs, from one end to the other, and
 // the share of the canvas's width the line to it always leaves the text.
@@ -1009,12 +1011,16 @@ export class Stage {
     const past = this.travel - index;
     const walked = current.place.walk ? clamp01(past / WALK) : 0;
     const between = current.place.walk ? clamp01((past - WALK) / (1 - WALK)) : past;
-    const destination = between === 0 ? current : this.stops[next];
-    const to = destination.source;
     this.showStops(index, between, walked);
-    if (destination === this.recap) {
-      return this.recapFrame(current === this.recap ? 1 : between);
-    }
+    if (current === this.recap) return this.recapFrame(1);
+    const departing = this.stops[next] === this.recap && between > 0;
+    if (departing && between >= RECAP_STAGGER) return this.recapFrame(between);
+
+    // Keep the grains still in the logos under the original camera and lamp.
+    // IDs are randomly distributed across the marks, so a shrinking prefix
+    // leaves all six in place while the recap draws only grains in flight.
+    const destination = between === 0 || departing ? current : this.stops[next];
+    const to = destination.source;
     const signal = current.place.signal ?? destination.place.signal;
     const gather = current.place.signal ? 1 : between;
     const sand = current.place.sand ?? destination.place.sand;
@@ -1290,7 +1296,8 @@ export class Stage {
       // two stops', by how far the world is on the way between them.
       grainReach: mix(from.place.grainReach ?? 1, to.place.grainReach ?? 1, between),
       lens: mix(from.place.lens ?? 1, to.place.lens ?? 1, between),
-      count: Math.floor(this.count * drawn),
+      count: Math.floor(this.count * drawn * (departing ? 1 - between / RECAP_STAGGER : 1)),
+      departing: departing ? this.recapFrame(between) : null,
       // Whether the flow field takes a step this frame.
       flowing: !reduced && dt > 0,
       // How solid the surface under the first formation still is: it thins
@@ -1517,6 +1524,7 @@ export class Stage {
         u_eyeHeight: this.eyeHeight,
         u_offset: offset,
         u_progress: progress,
+        u_stagger: RECAP_STAGGER,
         u_time: this.time,
         u_white: WHITE,
         u_purple: PURPLE,
@@ -1527,7 +1535,8 @@ export class Stage {
         u_wrung: cache.params.wrung,
         u_far: cache.far,
         u_viewer: [0, 0, 20],
-        u_station: [0, 0, 20],
+        // Camera distance in screen heights, matching the build systems view.
+        u_station: [0, 0, 0.5 / Math.tan((this.render.fov * Math.PI) / 360)],
         u_slats: [0, 0, 1, 1],
         u_sand: [1, this.clock * sand.sand.speed, 1, 1],
         u_systems: [1, 1, 1],

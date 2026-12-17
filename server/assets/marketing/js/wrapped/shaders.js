@@ -1624,9 +1624,11 @@ void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   if (u_progress == 1.0 && abs(box.y - u_screen.y * 0.5) > (u_screen.y + box.w) * 0.5) return;
 
-  vec3 jitter = vec3(hash(id), hash(id + 7919u), hash(id + 104729u)) - 0.5;
   float seed = hash(id + 193u);
-  float phase = smoothstep(0.18 * seed, 0.82 + 0.18 * seed, u_progress);
+  float delay = u_stagger * seed;
+  if (u_progress <= delay) return;
+  float phase = smoothstep(delay, 1.0 - u_stagger + delay, u_progress);
+  vec3 jitter = vec3(hash(id), hash(id + 7919u), hash(id + 104729u)) - 0.5;
   vec3 logo = vec3(0.0);
   vec4 silver = vec4(0.0);
   float lit = 1.0;
@@ -1722,10 +1724,11 @@ void main() {
   float tint = clamp(mix(silver.y, look.y, phase), 0.0, 1.0);
   float light = mix(1.7 * silver.x, max(look.x, tint * 0.94) * lit, phase);
   if (light < 0.025) return;
-  vec2 start = u_screen * 0.5 + logo.xy * vec2(1.0, -1.0) * u_screen.y;
+  // Start at the projected surface of the logo, not its flattened silhouette.
+  vec2 start = u_screen * 0.5 + logo.xy * vec2(1.0, -1.0) * u_screen.y / (1.0 - logo.z / u_station.z);
   vec2 end = box.xy + p.xy * vec2(1.0, -1.0);
   vec2 at = mix(start, end, phase);
-  gl_Position = vec4((at / u_screen - 0.5) * vec2(2.0, -2.0), -0.12 * p.z, 1.0);
+  gl_Position = vec4((at / u_screen - 0.5) * vec2(2.0, -2.0), -mix(logo.z, 0.12 * p.z, phase), 1.0);
   v_size = max(1.0, grainSize(id, u_maxSize));
   gl_PointSize = v_size;
   v_lamp = normalize(vec3(-0.45, 0.6, 1.0));
