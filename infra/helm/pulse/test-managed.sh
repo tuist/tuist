@@ -344,7 +344,7 @@ done
 for environment in staging canary production; do
   values="$chart/values.yaml"
   [[ "$environment" == production ]] && values="$chart/values-production.yaml"
-  for mode in off serve use internal; do
+  for mode in off serve use internal quorum-serve quorum; do
     helm template pulse "$chart" -n observability -f "$values" \
       --set "environment=$environment,storage.bucket=tuist-pulso-$environment,cluster.kafka.tls.mode.$environment=$mode" |
       yq ea -o=json -I=0 '.' | jq -s 'map(select(. != null))' > "$tmp/kafka-$environment-$mode.json"
@@ -400,6 +400,35 @@ for environment in staging canary production; do
         endswith("[wal.tls]\nserver_ca_cert_path = \"/etc/pulse/kafka-ca/ca.crt\"\n"))) and
     all($use[], $serve[]; .kind != "Secret")
   ' > /dev/null || { echo "FAIL: Kafka TLS rendering in $environment" >&2; exit 1; }
+  # quorum-serve adds the SSL controller listener beside 9093 and leaves the
+  # voters there; quorum moves the voters to it. Neither touches the clients.
+  jq -e -n --slurpfile internal "$tmp/kafka-$environment-internal.json" \
+    --slurpfile qs "$tmp/kafka-$environment-quorum-serve.json" --slurpfile q "$tmp/kafka-$environment-quorum.json" '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
+    def kafka: one("StatefulSet"; "pulse-kafka");
+    def clients: [one("Deployment"; "pulse-metasrv"), one("StatefulSet"; "pulse-datanode")];
+    def config: one("ConfigMap"; "pulse-kafka-config").data;
+    $internal[0] as $internal | $qs[0] as $qs | $q[0] as $q |
+    all($qs, $q; ([. | clients[] | .spec.template] == [$internal | clients[] | .spec.template]) and
+      all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+        ($internal | one("ConfigMap"; $name).data) as $want | ($q | one("ConfigMap"; $name).data) == $want)) and
+    ($qs | config | del(.["ssl-quorum-serve.properties"])) == ($internal | config) and
+    ($q | config | del(.["ssl-quorum.properties"])) == ($qs | config) and
+    ($qs | config["ssl-quorum-serve.properties"] |
+      contains("CONTROLLER_SSL://:9095") and contains("CONTROLLER_SSL:SSL") and
+      contains("controller.listener.names=CONTROLLER,CONTROLLER_SSL")) and
+    ($q | config["ssl-quorum.properties"] | contains("controller.listener.names=CONTROLLER_SSL,CONTROLLER") and
+      ([scan("@pulse-kafka-[0-2][.]pulse-kafka[.]observability[.]svc[.]cluster[.]local:9095")] | length == 3)) and
+    all($qs, $q; kafka as $k | ($k.metadata.annotations["tuist.dev/kafka-tls-mode"] | IN("quorum-serve", "quorum")) and
+      ($k.spec.template.spec.containers[0] | any(.ports[]; .containerPort == 9095) and
+        any(.volumeMounts[]; .name == "kafka-ca" and .mountPath == "/etc/kafka-ca") and
+        (.args[0] | contains("PULSE_KAFKA_QUORUM_TLS_CAP") and contains("ssl-internal.properties")))) and
+    ($q | kafka.spec.template.spec.containers[0].args[0] | contains("ssl-quorum.properties")) and
+    ($qs | kafka.spec.template.spec.containers[0].args[0] | contains("ssl-quorum.properties") | not) and
+    ([$qs, $q | kafka.spec.template.metadata.annotations["checksum/config"]] | unique | length == 2) and
+    ($internal | tostring | contains("9095") | not) and
+    all($qs[], $q[]; .kind != "Secret")
+  ' > /dev/null || { echo "FAIL: Kafka controller quorum TLS rendering in $environment" >&2; exit 1; }
 done
 if helm template pulse "$chart" -n observability --set cluster.kafka.tls.mode.staging=only > /dev/null 2>&1 ||
   helm template pulse "$chart" -n observability -f "$chart/values-management.yaml" --set cluster.kafka.tls.mode.management=serve > /dev/null 2>&1; then

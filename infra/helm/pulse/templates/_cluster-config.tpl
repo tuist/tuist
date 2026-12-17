@@ -200,12 +200,30 @@ verify each other's certificate (its names cover every broker's advertised
 host) against the chart CA. A broker moves independently of its peers: on SSL
 it fetches from their 9094, which every broker serves from `serve` on, and
 peers still on PLAINTEXT fetch from its 9092. The KRaft controller quorum on
-9093 stays plaintext: it carries cluster metadata, not WAL records, and its
-voters cannot change protocol one at a time. */}}
+9093 stays plaintext until quorum-serve and quorum below. */}}
 {{- define "pulse.kafkaSslInternalProperties" -}}
 inter.broker.listener.name=SSL
 ssl.truststore.type=PEM
 ssl.truststore.location=/etc/kafka-ca/ca.crt
+{{- end }}
+
+{{/* cluster.kafka.tls quorum-serve (and quorum), appended after
+ssl-internal.properties: every node also serves the controller API on an SSL
+listener, 9095, beside plaintext 9093. The voters stay on 9093, which the
+first name in controller.listener.names selects. */}}
+{{- define "pulse.kafkaSslQuorumServeProperties" -}}
+listeners=PLAINTEXT://:9092,CONTROLLER://:9093,SSL://:9094,CONTROLLER_SSL://:9095
+listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,SSL:SSL,CONTROLLER_SSL:SSL
+controller.listener.names=CONTROLLER,CONTROLLER_SSL
+{{- end }}
+
+{{/* cluster.kafka.tls quorum, appended last: the voters and the brokers'
+controller connections move to 9095 over SSL, verified against the chart CA.
+9093 stays open, so a node still on quorum-serve keeps reaching this one there
+while this one reaches its 9095: either way a roll never splits the quorum. */}}
+{{- define "pulse.kafkaSslQuorumProperties" -}}
+controller.listener.names=CONTROLLER_SSL,CONTROLLER
+controller.quorum.voters=0@pulse-kafka-0.pulse-kafka.observability.svc.cluster.local:9095,1@pulse-kafka-1.pulse-kafka.observability.svc.cluster.local:9095,2@pulse-kafka-2.pulse-kafka.observability.svc.cluster.local:9095
 {{- end }}
 
 {{- define "pulse.kafkaLog4j" -}}

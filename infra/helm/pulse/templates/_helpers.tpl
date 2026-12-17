@@ -45,8 +45,8 @@
 {{- end }}
 {{- end }}
 {{- $kafkaMode := include "pulse.kafkaTlsOverlay" . }}
-{{- if not (has $kafkaMode (list "off" "serve" "use" "internal")) }}
-{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve, use or internal, got %q" .Values.environment $kafkaMode) }}
+{{- if not (has $kafkaMode (list "off" "serve" "use" "internal" "quorum-serve" "quorum")) }}
+{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve, use, internal, quorum-serve or quorum, got %q" .Values.environment $kafkaMode) }}
 {{- end }}
 {{- if and (ne $kafkaMode "off") (ne .Values.topology "cluster") }}
 {{- fail "cluster.kafka.tls.mode applies to the cluster topology only" }}
@@ -54,6 +54,10 @@
 {{- $cap := include "pulse.kafkaTlsCap" . }}
 {{- if not (has $cap (list "" "off" "serve" "use")) }}
 {{- fail (printf "PULSE_KAFKA_TLS_CAP in ConfigMap pulse-kafka-tls-override must be off, serve or use, got %q" $cap) }}
+{{- end }}
+{{- $quorumCap := include "pulse.kafkaQuorumTlsCap" . }}
+{{- if not (has $quorumCap (list "" "off" "serve")) }}
+{{- fail (printf "PULSE_KAFKA_QUORUM_TLS_CAP in ConfigMap pulse-kafka-tls-override must be off or serve, got %q" $quorumCap) }}
 {{- end }}
 {{- /* One step per deploy, compared with what the brokers run (the
 annotation, which the cap script also lowers): off to use would restart the
@@ -65,11 +69,23 @@ clients onto a listener the brokers may not have yet. */}}
 {{- if and (eq $liveKafka "off") (eq $nextKafka "use") }}
 {{- fail "cluster.kafka.tls.mode moves from off to use, which would move the WAL clients to a listener the brokers do not run yet. Deploy serve first (or cap it: mise run k8s:pulse-kafka-tls-cap <env> serve)." }}
 {{- end }}
-{{- if and (has $liveKafka (list "use" "internal")) (eq $nextKafka "off") }}
+{{- if and (has $liveKafka (list "use" "internal" "quorum-serve" "quorum")) (eq $nextKafka "off") }}
 {{- fail (printf "cluster.kafka.tls.mode moves from %s to off, which would stop the brokers' SSL listener while the WAL clients or the other brokers may still use it. Deploy serve first." $liveKafka) }}
 {{- end }}
-{{- if and (eq $nextKafka "internal") (not (has $liveKafka (list "use" "internal"))) }}
-{{- fail (printf "cluster.kafka.tls.mode moves from %s to internal. Deploy use first, so the clients' move and the brokers' move are separate steps." $liveKafka) }}
+{{- if and (eq $nextKafka "internal") (not (has $liveKafka (list "use" "internal" "quorum-serve"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to internal. Deploy use first, so the clients' move and the brokers' move are separate steps; from quorum, deploy quorum-serve first." $liveKafka) }}
+{{- end }}
+{{- /* The controller quorum changes protocol in two rolls: quorum-serve adds
+the SSL controller listener on every node, then quorum moves the voters to it.
+Each roll keeps a majority of voters able to reach each other. */}}
+{{- if and (eq $nextKafka "quorum-serve") (not (has $liveKafka (list "internal" "quorum-serve" "quorum"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to quorum-serve. Deploy internal first." $liveKafka) }}
+{{- end }}
+{{- if and (eq $nextKafka "quorum") (not (has $liveKafka (list "quorum-serve" "quorum"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to quorum, which would move the controller voters to a listener their peers do not run yet. Deploy quorum-serve first." $liveKafka) }}
+{{- end }}
+{{- if and (eq $liveKafka "quorum") (not (has $nextKafka (list "quorum-serve" "quorum"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from quorum to %s, which would drop the SSL controller listener the other voters still use. Deploy quorum-serve first (or cap it: mise run k8s:pulse-kafka-tls-cap <env> quorum-serve)." $nextKafka) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -97,7 +113,8 @@ key_path = "/etc/pulse/tls/tls.key"
 watch = true
 {{- end }}
 
-{{/* This environment's Kafka TLS mode in the values: off, serve, use or internal. */}}
+{{/* This environment's Kafka TLS mode in the values: off, serve, use,
+internal, quorum-serve or quorum. */}}
 {{- define "pulse.kafkaTlsOverlay" -}}
 {{- get (.Values.cluster.kafka.tls.mode | default dict) .Values.environment | default "off" -}}
 {{- end }}
@@ -112,13 +129,26 @@ keeps it. Empty under `helm template`, which has no cluster. */}}
 {{- if $override }}{{ get ($override.data | default dict) "PULSE_KAFKA_TLS_CAP" }}{{ end -}}
 {{- end }}
 
+{{/* The operator's runtime cap on the controller quorum's TLS (off, serve, or
+empty), key PULSE_KAFKA_QUORUM_TLS_CAP of the same ConfigMap: serve keeps the
+SSL controller listener but puts the voters back on plaintext 9093
+(quorum-serve), off also drops the listener (internal). A separate key, so
+brokers rendered at `internal` keep replicating over SSL when it is set. */}}
+{{- define "pulse.kafkaQuorumTlsCap" -}}
+{{- $override := lookup "v1" "ConfigMap" .Release.Namespace "pulse-kafka-tls-override" -}}
+{{- if $override }}{{ get ($override.data | default dict) "PULSE_KAFKA_QUORUM_TLS_CAP" }}{{ end -}}
+{{- end }}
+
 {{/* The Kafka TLS mode this deploy renders: the values' mode, lowered to the cap. */}}
 {{- define "pulse.kafkaTlsMode" -}}
 {{- $mode := include "pulse.kafkaTlsOverlay" . -}}
 {{- $cap := include "pulse.kafkaTlsCap" . -}}
+{{- $quorumCap := include "pulse.kafkaQuorumTlsCap" . -}}
 {{- if eq $cap "off" }}off
-{{- else if and (eq $cap "serve") (has $mode (list "use" "internal")) }}serve
-{{- else if and (eq $cap "use") (eq $mode "internal") }}use
+{{- else if and (eq $cap "serve") (has $mode (list "use" "internal" "quorum-serve" "quorum")) }}serve
+{{- else if and (eq $cap "use") (has $mode (list "internal" "quorum-serve" "quorum")) }}use
+{{- else if and (eq $quorumCap "off") (has $mode (list "quorum-serve" "quorum")) }}internal
+{{- else if and (eq $quorumCap "serve") (eq $mode "quorum") }}quorum-serve
 {{- else }}{{ $mode }}
 {{- end -}}
 {{- end }}

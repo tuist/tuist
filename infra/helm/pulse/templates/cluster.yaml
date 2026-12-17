@@ -2,7 +2,10 @@
 {{- if eq .Values.topology "cluster" }}
 {{- $kafkaTls := include "pulse.kafkaTlsMode" . }}
 {{- /* use and internal both move the WAL clients to 9094. */}}
-{{- $kafkaClientTls := has $kafkaTls (list "use" "internal") }}
+{{- $kafkaClientTls := has $kafkaTls (list "use" "internal" "quorum-serve" "quorum") }}
+{{- /* internal and both quorum modes replicate between brokers over SSL. */}}
+{{- $kafkaInternal := has $kafkaTls (list "internal" "quorum-serve" "quorum") }}
+{{- $kafkaQuorum := has $kafkaTls (list "quorum-serve" "quorum") }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -57,9 +60,17 @@ data:
   ssl.properties: |
     {{- include "pulse.kafkaSslProperties" . | nindent 4 }}
   {{- end }}
-  {{- if eq $kafkaTls "internal" }}
+  {{- if $kafkaInternal }}
   ssl-internal.properties: |
     {{- include "pulse.kafkaSslInternalProperties" . | nindent 4 }}
+  {{- end }}
+  {{- if $kafkaQuorum }}
+  ssl-quorum-serve.properties: |
+    {{- include "pulse.kafkaSslQuorumServeProperties" . | nindent 4 }}
+  {{- end }}
+  {{- if eq $kafkaTls "quorum" }}
+  ssl-quorum.properties: |
+    {{- include "pulse.kafkaSslQuorumProperties" . | nindent 4 }}
   {{- end }}
 ---
 apiVersion: external-secrets.io/v1
@@ -165,6 +176,9 @@ spec:
     - {name: controller, port: 9093}
     {{- if ne $kafkaTls "off" }}
     - {name: broker-tls, port: 9094}
+    {{- end }}
+    {{- if $kafkaQuorum }}
+    - {name: controller-tls, port: 9095}
     {{- end }}
     {{- else }}
     - {name: grpc, port: 3001}
@@ -290,6 +304,8 @@ spec:
         checksum/config: {{ printf "%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) | sha256sum | trunc 16 }}
         {{- else if eq $kafkaTls "internal" }}
         checksum/config: {{ printf "%s\n%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) (include "pulse.kafkaSslInternalProperties" .) | sha256sum | trunc 16 }}
+        {{- else if $kafkaQuorum }}
+        checksum/config: {{ printf "%s\n%s\n%s\n%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) (include "pulse.kafkaSslInternalProperties" .) (include "pulse.kafkaSslQuorumServeProperties" .) (ternary (include "pulse.kafkaSslQuorumProperties" .) "" (eq $kafkaTls "quorum")) | sha256sum | trunc 16 }}
         {{- else }}
         checksum/config: {{ printf "%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) | sha256sum | trunc 16 }}
         {{- end }}
@@ -339,6 +355,24 @@ spec:
               if [ -z "${PULSE_KAFKA_TLS_CAP:-}" ]; then
                 cat /etc/kafka-config/ssl-internal.properties >> "$config"
               fi
+              {{- else if $kafkaQuorum }}
+              # Replicate between brokers over SSL and serve the controller API
+              # on SSL 9095{{ if eq $kafkaTls "quorum" }}, with the voters there{{ end }},
+              # unless a cap lowers it: PULSE_KAFKA_QUORUM_TLS_CAP=serve keeps
+              # the voters on 9093, off drops 9095; any PULSE_KAFKA_TLS_CAP
+              # drops all of it. The cap task lowers the quorum one roll at a time.
+              if [ -z "${PULSE_KAFKA_TLS_CAP:-}" ]; then
+                cat /etc/kafka-config/ssl-internal.properties >> "$config"
+                case "${PULSE_KAFKA_QUORUM_TLS_CAP:-}" in
+                  off) ;;
+                  {{- if eq $kafkaTls "quorum" }}
+                  serve) cat /etc/kafka-config/ssl-quorum-serve.properties >> "$config" ;;
+                  *) cat /etc/kafka-config/ssl-quorum-serve.properties /etc/kafka-config/ssl-quorum.properties >> "$config" ;;
+                  {{- else }}
+                  *) cat /etc/kafka-config/ssl-quorum-serve.properties >> "$config" ;;
+                  {{- end }}
+                esac
+              fi
               {{- end }}
               printf 'node.id=%s\nadvertised.listeners=%s\n' "$POD_INDEX" "$advertised" >> "$config"
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
@@ -363,6 +397,9 @@ spec:
             {{- if ne $kafkaTls "off" }}
             - {name: broker-tls, containerPort: 9094}
             {{- end }}
+            {{- if $kafkaQuorum }}
+            - {name: controller-tls, containerPort: 9095}
+            {{- end }}
           securityContext:
             {{- include "pulse.containerSecurityContext" . | nindent 12 }}
           resources:
@@ -377,7 +414,7 @@ spec:
             {{- if ne $kafkaTls "off" }}
             - {name: tls, mountPath: /etc/kafka-tls, readOnly: true}
             {{- end }}
-            {{- if eq $kafkaTls "internal" }}
+            {{- if $kafkaInternal }}
             - {name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}
             {{- end }}
       volumes:
@@ -393,7 +430,7 @@ spec:
             # The broker waits for cert-manager to issue it rather than failing.
             optional: false
         {{- end }}
-        {{- if eq $kafkaTls "internal" }}
+        {{- if $kafkaInternal }}
         {{- include "pulse.kafkaCaVolume" . | nindent 8 }}
         {{- end }}
         - name: scratch

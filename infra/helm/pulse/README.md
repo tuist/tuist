@@ -372,6 +372,8 @@ which renders byte-identical to the chart before this setting existed.
 | `serve` | PLAINTEXT 9092 and SSL 9094 | 9092 | brokers, one at a time |
 | `use` | unchanged from `serve` | SSL 9094, verifying `ca.crt` of Secret `pulse-tls-ca` | metasrv, then datanodes (`pulse-datanode-rollout.sh`) |
 | `internal` | replicate to each other over SSL 9094, verifying the same `ca.crt` | unchanged from `use` | brokers, one at a time |
+| `quorum-serve` | also serve the KRaft controller API on SSL 9095 beside plaintext 9093; voters stay on 9093 | unchanged | brokers, one at a time |
+| `quorum` | controller voters and the brokers' controller connections move to SSL 9095, verifying the same `ca.crt`; 9093 stays open | unchanged | brokers, one at a time |
 
 Back the same way: `internal` -> `use` moves replication back to 9092,
 `use` -> `serve` moves the clients back to 9092, `serve` -> `off` removes the
@@ -385,9 +387,20 @@ broker's configuration at start. Brokers move one at a time: a broker on SSL
 fetches from its peers' 9094, which every broker serves from `serve` on, and
 peers still on PLAINTEXT fetch from its 9092, so the roll never splits the
 replicas. The broker certificate names every broker's advertised host, so
-hostname verification passes. The KRaft controller quorum (9093) stays
-plaintext in every mode: it carries cluster metadata, not WAL records, and its
-voters cannot change protocol one at a time.
+hostname verification passes.
+
+The KRaft controller quorum moves in two rolls. `quorum-serve` adds a
+`CONTROLLER_SSL` listener on 9095 to every node while
+`controller.listener.names=CONTROLLER,CONTROLLER_SSL` keeps the voters on
+9093. `quorum` lists `CONTROLLER_SSL` first and points
+`controller.quorum.voters` at 9095. Plaintext 9093 stays open in both, so a
+node that has rolled reaches its peers on 9095 while a node that has not
+reaches it on 9093, and the quorum keeps a majority through every restart.
+A local three-node Kafka 4.3.2 rehearsal under continuous `acks=all` writes
+went `internal` -> `quorum-serve` -> `quorum` and back with no failed write,
+only retriable `NOT_LEADER_OR_FOLLOWER` while partition leaders moved. The
+chart refuses `quorum` from anything but `quorum-serve`, and anything but
+`quorum-serve` from `quorum`.
 
 cert-manager issues the broker certificate (Certificate `pulse-kafka-tls`,
 Secret `pulse-kafka-cert`) from the same CA as the frontends (`pulse-ca`),
@@ -413,13 +426,16 @@ classical groups. The brokers run the Temurin 21.0.12 JRE of
 `apache/kafka:4.3.2`, whose TLS 1.3 has no ML-KEM hybrid groups (JEP 527 is in
 JDK 27 and 25.0.5; the 21 backport is 21.0.14), so the handshake negotiates
 X25519. Broker-to-broker TLS in `internal` uses the same JRE on both ends and
-negotiates X25519 too. Treat Kafka WAL TLS as classical-only until the broker
+negotiates X25519 too. The controller quorum in `quorum` negotiates X25519 as well. Treat Kafka WAL TLS as classical-only until the broker
 image's JDK gains JEP 527.
 
 #### Reverting without a deploy
 
 ConfigMap `pulse-kafka-tls-override` (key `PULSE_KAFKA_TLS_CAP`, `use`,
-`serve` or `off`) caps the mode. The chart never renders it. The pods read it
+`serve` or `off`) caps the mode; key `PULSE_KAFKA_QUORUM_TLS_CAP` (`serve` or
+`off`) caps only the controller quorum, to `quorum-serve` or `internal`. The
+task takes `quorum-serve` and `internal` as caps too, and lowers the quorum one
+roll at a time before any lower cap. The chart never renders it. The pods read it
 through `envFrom` when they start: with any cap, brokers start without the
 `internal` replication settings; in `use`, metasrv and the datanodes start on the
 plaintext `config.toml` the chart keeps beside `config-kafka-tls.toml`, and
