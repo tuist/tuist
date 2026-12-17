@@ -407,16 +407,9 @@ defmodule Tuist.Application do
           # Subscribe only after PubSub is running, not while dependencies boot.
           FunWithFlags.Supervisor,
           Tuist.Sandboxes.NodePresence,
-          # Tasks start before the schedulers so they stop after them: a
-          # scheduler stopping mid-rollout still starts and awaits its tasks.
-          {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
-          # Started before the endpoint, so a rollout drains requests first
-          # and then waits for the work they left (`Sandboxes.Commands`).
-          {Task.Supervisor, name: Tuist.Sandboxes.Tasks},
           # Cloud simulators' helper connections, one per simulator a replica drives.
           {Registry, keys: :unique, name: Tuist.Sandboxes.SimulatorHelper.Registry},
           {DynamicSupervisor, name: Tuist.Sandboxes.SimulatorHelper.Supervisor, strategy: :one_for_one},
-          {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
           Tuist.KeyValueStore.Invalidator,
           {Tuist.RateLimit.InMemory, [clean_period: to_timeout(hour: 1)]},
           {Tuist.API.Pipeline, []},
@@ -436,7 +429,15 @@ defmodule Tuist.Application do
           TuistWeb.TrustedProxies,
           TuistWeb.LargeBodyLimiter,
           TuistWeb.Endpoint,
-          {Oban, Application.fetch_env!(:tuist, Oban)}
+          {Oban, Application.fetch_env!(:tuist, Oban)},
+          # After Oban, so they stop before it: their work enqueues jobs.
+          # prep_stop/1 has already drained requests, so a rollout still
+          # waits for the work those requests left (`Sandboxes.Commands`).
+          # Tasks start before the schedulers so they stop after them: a
+          # scheduler stopping mid-rollout still starts and awaits its tasks.
+          {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
+          {Task.Supervisor, name: Tuist.Sandboxes.Tasks},
+          {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one}
         ] ++
         once_events_grpc_children() ++
         RuntimeChildren.readiness_server(Environment.mode()) ++
