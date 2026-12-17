@@ -103,15 +103,15 @@ struct SandboxRemoteTests {
         ).called(1)
     }
 
-    @Test
-    func startDoesNotWaitForAMacThatWasReplaced() async throws {
-        let replaced = SandboxesServiceError.unavailable(.init(message: "The Mac was replaced.", code: "host_replaced"))
+    @Test(arguments: ["host_replaced", "archived_image_downloading"])
+    func startDoesNotWaitForAnUnavailableAnswerThatWaitingDoesNotClear(code: String) async throws {
+        let unavailable = SandboxesServiceError.unavailable(.init(message: "Not now.", code: code))
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
             environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
-        ).willThrow(replaced)
+        ).willThrow(unavailable)
 
-        await #expect(throws: replaced) { _ = try await remote.start("make") }
+        await #expect(throws: unavailable) { _ = try await remote.start("make") }
         verify(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
             environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
