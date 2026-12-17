@@ -1,8 +1,9 @@
 # Community notifications
 
-`workflows/community-notifications.yml` posts newly opened issues and pull
-requests in `tuist/tuist` to `#support` in the Tuist Company Slack workspace
-through the existing GitHub Notifications app's incoming webhook.
+`workflows/community-notifications.yml` posts newly opened pull requests in
+`tuist/tuist` to `#support` in the Tuist Company Slack workspace through the
+existing GitHub Notifications app's incoming webhook. Newly opened issues go only
+to the Amp Support Space (below).
 Draft PRs are included. Edits, pushes, comments, reopening, and marking a PR ready
 do not send another notification. This is an intake feed; GitHub remains the
 place to assign, review, and close work. It does not backfill existing items.

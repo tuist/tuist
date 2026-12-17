@@ -98,8 +98,9 @@ jobs:
             -H "Idempotency-Key: community-issue-$ISSUE_ID" \
             -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
             --data-binary "@$BODY" "$AMP_SUPPORT_WEBHOOK_URL"
+      # Community issues go only to the Amp Support Space; Slack gets pull requests.
       - name: Send to the community triage channel
-        if: steps.notification.outputs.send == 'true'
+        if: steps.notification.outputs.send == 'true' && github.event_name == 'pull_request_target'
         uses: slackapi/slack-github-action@v2
         with:
           errors: true
