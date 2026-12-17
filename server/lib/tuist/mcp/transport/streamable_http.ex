@@ -145,7 +145,7 @@ defmodule Tuist.MCP.Transport.StreamableHTTP do
 
     result
     |> Map.put("protocolVersion", version)
-    |> Map.put("capabilities", %{"tools" => %{}, "prompts" => %{}})
+    |> Map.put("capabilities", %{"tools" => %{}, "prompts" => %{}, "resources" => %{}})
   end
 
   defp decorate_result(result, %{"method" => "tools/list"}, server) do

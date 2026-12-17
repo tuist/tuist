@@ -74,6 +74,8 @@ defmodule Tuist.MCP.Tool do
       # Reads return what builds, tests and jobs uploaded, so they are marked by
       # default. Writes that return such text (command output) opt in.
       @mcp_tool_untrusted_output Keyword.get(unquote(opts), :untrusted_output, @mcp_tool_read_only_hint)
+      # A `ui://` resource that MCP Apps hosts render with the tool's result.
+      @mcp_tool_ui_resource_uri Keyword.get(unquote(opts), :ui_resource_uri)
       @before_compile Tuist.MCP.Tool
 
       @impl EMCP.Tool
@@ -87,6 +89,8 @@ defmodule Tuist.MCP.Tool do
       def output_schema, do: @mcp_tool_output_schema
 
       def resolved_output_schema, do: @mcp_tool_resolved_output_schema
+
+      def ui_resource_uri, do: @mcp_tool_ui_resource_uri
 
       @impl EMCP.Tool
       def annotations do
@@ -226,9 +230,15 @@ defmodule Tuist.MCP.Tool do
   end
 
   def descriptor(module) do
-    module
-    |> EMCP.Tool.to_map()
-    |> Map.put("outputSchema", module.output_schema())
+    descriptor =
+      module
+      |> EMCP.Tool.to_map()
+      |> Map.put("outputSchema", module.output_schema())
+
+    case module.ui_resource_uri() do
+      nil -> descriptor
+      uri -> Map.put(descriptor, "_meta", %{"ui" => %{"resourceUri" => uri}})
+    end
   end
 
   @doc """

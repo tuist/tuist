@@ -31,7 +31,8 @@ base_watchers = [
   esbuild_marketing: {Esbuild, :install_and_run, [:marketing, ~w(--sourcemap --watch)]},
   esbuild_docs: {Esbuild, :install_and_run, [:docs, ~w(--sourcemap --watch)]},
   esbuild_apidocs: {Esbuild, :install_and_run, [:apidocs, ~w(--sourcemap --watch)]},
-  esbuild_zero_to_bazel: {Esbuild, :install_and_run, [:zero_to_bazel, ~w(--sourcemap --watch)]}
+  esbuild_zero_to_bazel: {Esbuild, :install_and_run, [:zero_to_bazel, ~w(--sourcemap --watch)]},
+  esbuild_mcp_apps: {Esbuild, :install_and_run, [:mcp_apps, ~w(--watch)]}
 ]
 
 # ## SSL Support

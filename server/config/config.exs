@@ -231,6 +231,25 @@ config :esbuild,
     cd: Path.expand("../assets/apidocs", __DIR__),
     env: %{"NODE_PATH" => "#{Path.expand("../deps", __DIR__)}:#{node_modules_path}"}
   ],
+  # MCP Apps views (`Tuist.MCP.Components.Resources`). Hosts render them in a
+  # sandbox that blocks outside origins, so fonts, icons and images are inlined
+  # and the server serves the bundle as one HTML document. Output stays out of
+  # priv/static: it is served as an MCP resource, not over HTTP.
+  mcp_apps: [
+    args: [
+      "preview.ts",
+      "--bundle",
+      "--format=esm",
+      "--target=es2020",
+      "--loader:.svg=text",
+      "--loader:.woff2=dataurl",
+      "--outdir=../../priv/mcp_apps",
+      "--alias:noora/icons=#{Path.expand("../../noora/lib/noora/icons", __DIR__)}",
+      "--alias:noora/noora.css=#{noora_static_path}/noora.css"
+    ],
+    cd: Path.expand("../assets/mcp_apps", __DIR__),
+    env: %{"NODE_PATH" => node_modules_path}
+  ],
   # Zero to Bazel stands apart from the Tuist dashboard and marketing site:
   # only the LiveView client and its own stylesheet, no Noora.
   zero_to_bazel: [

@@ -831,8 +831,8 @@ The code coverage tools are available to accounts with code coverage enabled.
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_previews` | List shareable app previews for a project. | `account_handle`, `project_handle` |
-| `get_preview` | Get a preview and temporary download URLs for its builds. | `preview_id` |
-| `get_latest_preview` | Find the latest preview for a running app binary. | `account_handle`, `project_handle`, `binary_id`, `build_version` |
+| `get_preview` | Get a preview and temporary download URLs for its builds. In clients that support MCP Apps, it renders an install card with a QR code. | `preview_id` |
+| `get_latest_preview` | Find the latest preview for a running app binary. In clients that support MCP Apps, it renders the same install card. | `account_handle`, `project_handle`, `binary_id`, `build_version` |
 
 #### Automations
 

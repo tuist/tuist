@@ -3,6 +3,7 @@ defmodule Tuist.MCP.Server do
 
   alias Tuist.Environment
   alias Tuist.MCP.Components.Prompts
+  alias Tuist.MCP.Components.Resources
   alias Tuist.MCP.Components.Tools
   alias Tuist.MCP.Feedback
 
@@ -274,7 +275,8 @@ defmodule Tuist.MCP.Server do
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),
       tools: tools(),
-      prompts: prompts()
+      prompts: prompts(),
+      resources: [Resources.PreviewApp]
     )
   end
 

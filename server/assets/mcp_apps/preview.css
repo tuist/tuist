@@ -1,0 +1,213 @@
+@import "noora/noora.css";
+
+/* The dashboard's self-hosted fonts (server/assets/app/css/fonts.css), inlined.
+   Inter is subset to the Latin range the dashboard's Geist Mono uses, with its
+   weight and optical-size axes kept: 105 KB instead of 352 KB. */
+@font-face {
+  font-style: normal;
+  font-weight: 100 900;
+  src: url("./fonts/InterVariable-latin.woff2") format("woff2");
+  font-family: "Inter Variable";
+  font-display: swap;
+  font-optical-sizing: auto;
+}
+
+@font-face {
+  font-style: normal;
+  font-weight: 400 700;
+  src: url("../../priv/static/fonts/GeistMono-latin.woff2") format("woff2");
+  font-family: "Geist Mono";
+  font-display: swap;
+}
+
+:root * {
+  /* From server/assets/app/app.css: on every element, so var(--size) resolves where the icon sets it. */
+  --tuist-app-icon-radius: calc(var(--size) / 2 * 0.4453125);
+}
+
+html,
+body {
+  margin: 0;
+  background: transparent;
+  font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Page-specific layout, following server/assets/app/css/pages/preview.css. */
+#tuist-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-6);
+  box-sizing: border-box;
+  padding: var(--noora-spacing-4) var(--noora-spacing-2) var(--noora-spacing-2);
+  max-width: 640px;
+
+  & > [data-part="header"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-5);
+
+    & > [data-part="icon"] {
+      --size: 56px;
+      flex: none;
+      box-shadow:
+        0px 20px 6px 0px oklch(0% 0 0 / 0),
+        0px 13px 5px 0px oklch(0% 0 0 / 0.01),
+        0px 7px 4px 0px oklch(0% 0 0 / 0.05),
+        0px 3px 3px 0px oklch(0% 0 0 / 0.09),
+        0px 1px 2px 0px oklch(0% 0 0 / 0.1);
+      border-radius: var(--tuist-app-icon-radius);
+      width: var(--size);
+      height: var(--size);
+      object-fit: cover;
+    }
+
+    & > [data-part="identity"] {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+      min-width: 160px;
+
+      & > [data-part="title"] {
+        margin: var(--noora-spacing-0);
+        overflow: hidden;
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-medium) var(--noora-font-heading-medium);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      & > [data-part="version"] {
+        display: flex;
+        align-items: center;
+        gap: var(--noora-spacing-2);
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+
+        & svg {
+          width: 18px;
+          height: 18px;
+        }
+      }
+    }
+
+    & > [data-part="actions"] {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--noora-spacing-4);
+    }
+  }
+
+  & [data-part="install-card-section"] {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: var(--noora-spacing-8);
+
+    & > [data-part="scan-qr-code"] {
+      display: flex;
+      flex: none;
+      flex-direction: column;
+      align-items: center;
+      gap: var(--noora-spacing-3);
+      width: 144px;
+
+      & > [data-part="qr-code"] {
+        box-sizing: border-box;
+        box-shadow: var(--noora-border-small-default);
+        border-radius: var(--noora-radius-4);
+        background: white;
+        padding: var(--noora-spacing-3);
+        width: 144px;
+        height: 144px;
+
+        & svg {
+          display: block;
+          width: 100%;
+          height: 100%;
+        }
+      }
+    }
+
+    & > [data-part="metadata-grid"] {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  & [data-part="metadata-grid"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--noora-spacing-7);
+
+    & > [data-part="metadata"] {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--noora-spacing-4);
+      min-width: 0;
+
+      & > [data-part="title"] {
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      }
+
+      & > [data-part="label"] {
+        display: flex;
+        align-items: center;
+        gap: var(--noora-spacing-2);
+        max-width: 100%;
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+        overflow-wrap: anywhere;
+
+        & > svg {
+          flex: none;
+          width: var(--noora-icon-size-medium);
+          height: var(--noora-icon-size-medium);
+          color: var(--noora-surface-label-secondary);
+        }
+      }
+
+      & > [data-part="supported-platforms"] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--noora-spacing-2);
+      }
+    }
+  }
+
+  /* The dashboard's "device not available" explanation, used for empty and error states. */
+  & [data-part="explanation"] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+    padding: var(--noora-spacing-5) 0;
+
+    & > [data-part="title"] {
+      margin: var(--noora-spacing-0);
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      text-align: center;
+    }
+
+    & > [data-part="subtitle"] {
+      color: var(--noora-surface-label-tertiary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+      text-align: center;
+    }
+  }
+}
+
+@media (max-width: 480px) {
+  #tuist-preview [data-part="install-card-section"] {
+    flex-direction: column;
+    align-items: stretch;
+
+    & > [data-part="scan-qr-code"] {
+      align-self: center;
+    }
+  }
+}
