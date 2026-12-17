@@ -96,6 +96,9 @@ server:
     mode: "use"
     # Callers use TLS. Revert without a deploy:
     # `mise run k8s:internal-tls-cap canary serve`.
+    # Kura's control plane over TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap canary serve`.
+    kura: true
     # Linux runner Pods poll dispatch over TLS. Revert without a deploy:
     # `mise run k8s:internal-tls-cap canary serve`.
     runnerDispatch: true
