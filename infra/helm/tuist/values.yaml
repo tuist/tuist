@@ -4525,6 +4525,15 @@ postgresql:
     # operator's default (`recreate`: roll the pods, ending with a
     # switchover); `inPlace` resizes them and needs CloudNativePG 1.31+.
     resourcesUpdateStrategy: ""
+    # Whether CNPG switches over to finish a rolling update by itself
+    # (`unsupervised`) or waits for someone to promote a replica
+    # (`supervised`, `kubectl cnpg promote`), which lets the switchover
+    # happen at a chosen time onto a warmed replica.
+    primaryUpdateStrategy: unsupervised
+    # Nodes an instance may run on, rendered into the Cluster's
+    # `spec.affinity`. Empty leaves placement to the hostname anti-affinity.
+    nodeSelector: {}
+    tolerations: []
     # Owner role created by `bootstrap.initdb` and used by migration jobs.
     # Owns every object created by Ecto migrations.
     owner: tuist_app
@@ -4694,6 +4703,11 @@ postgresql:
       # infra/cnpg/README.md.
       plugin:
         name: barman-cloud.cloudnative-pg.io
+      # Resources of the plugin's sidecar in every instance pod. Empty leaves
+      # it unset, which also keeps the pod out of the Guaranteed QoS class
+      # whatever `resources` above says: every container must set requests
+      # equal to limits.
+      sidecarResources: {}
     externalSecrets:
       refreshInterval: "1h"
       storeRef:

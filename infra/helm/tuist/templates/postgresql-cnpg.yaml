@@ -43,7 +43,7 @@ metadata:
 spec:
   instances: {{ .Values.postgresql.cnpg.instances }}
   imageName: {{ include "tuist.cnpgImage" . }}
-  primaryUpdateStrategy: unsupervised
+  primaryUpdateStrategy: {{ .Values.postgresql.cnpg.primaryUpdateStrategy | default "unsupervised" }}
   primaryUpdateMethod: {{ .Values.postgresql.cnpg.primaryUpdateMethod | default "switchover" }}
   smartShutdownTimeout: {{ .Values.postgresql.cnpg.smartShutdownTimeout }}
   {{- with .Values.postgresql.cnpg.resourcesUpdateStrategy }}
@@ -132,6 +132,14 @@ spec:
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: required
+    {{- with .Values.postgresql.cnpg.nodeSelector }}
+    nodeSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with .Values.postgresql.cnpg.tolerations }}
+    tolerations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
 
   {{- if or .Values.postgresql.cnpg.monitoring .Values.postgresql.cnpg.queryStats.enabled }}
   monitoring:
@@ -243,6 +251,11 @@ spec:
     data:
       compression: gzip
       jobs: 2
+  {{- with .Values.postgresql.cnpg.backup.sidecarResources }}
+  instanceSidecarConfiguration:
+    resources:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
 ---
 # Daily base backup at 03:00 UTC. The continuous WAL stream archived by
 # the Cluster above keeps PITR alive between base backups; the
