@@ -49,7 +49,7 @@ Update the connection's tokens and choose **Save changes** to rotate them. Leavi
 
 ## Cache volumes {#cache-volumes}
 
-Keep the Xcode, module and Gradle caches and other directories between jobs with <.localized_link href="/guides/features/runners/cache-volumes">cache volumes</.localized_link>. Add them after checkout and before the commands that use them.
+Keep the Xcode, module and Gradle caches and other directories between jobs with <.localized_link href="/guides/features/runners/cache-volumes">cache volumes</.localized_link>. Add them after checkout and before the commands that use them. The Xcode cache volume keeps compilation outputs on the runner; to share them between runners and with developer machines, also <.localized_link href="/guides/features/runners/cache-volumes#xcode-remote-cache">turn on the remote Xcode cache</.localized_link>.
 
 ### Merge request pipelines {#merge-request-pipelines}
 
