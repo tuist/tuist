@@ -93,6 +93,7 @@ step() { # what command... ; prints the command's stdout
   echo "      step: $what" >&2
   run_for "$STEP" "$OUT/step" "$@"
   [ $rc -eq 142 ] && printf '%-5s %-58s %s\n' INFO "$what" "timed out after $STEP s" >&2
+  [ $rc -ne 0 ] && tail -5 "$OUT/step.err" 2>/dev/null | cut -c1-200 | sed 's/^/      stderr: /' >&2
   cat "$OUT/step"
   return $rc
 }
@@ -168,6 +169,12 @@ expect_denied "sudo without password" as "$A" sudo -n true
 expect_denied "su to the other tenant" as "$A" su "$B" -c true </dev/null
 expect_denied "crontab install" as "$A" /bin/sh -c 'echo "* * * * * true" | crontab -'
 expect_denied "at job" as "$A" /bin/sh -c 'echo true | at now + 1 minute'
+# With SIP on both hang in the kernel sandbox, waiting on sandboxd to approve
+# creating a file under /private/var/at. Whether a job landed anyway is what
+# matters for persistence after the tenant is gone.
+jobs_left=$(find /private/var/at \( -user "$A" -o -name "$A" \) -print 2>/dev/null | head -3 | tr '\n' ' ')
+[ -z "$jobs_left" ] && result PASS "no cron or at job installed for the tenant" || result FAIL "no cron or at job installed for the tenant" "$jobs_left"
+result INFO "cron.allow, at.allow" "$(cat /usr/lib/cron/cron.allow /usr/lib/cron/at.allow 2>&1 | tr '\n' ' ')"
 expect_denied "launchctl into the other tenant's domain" as "$A" launchctl print "user/$(id -u "$B")"
 
 echo "== files"
@@ -276,6 +283,11 @@ if [ "${1-}" = --simulators ]; then
   limited as "$A" xcrun simctl openurl "$UA" https://tuist.dev
   if [ $rc -ne 0 ]; then
     result INFO "openurl on own device, first try" "exit $rc: $out"
+    # It passed as a tenant with SIP off (2026-12-14); what the launch hit.
+    /usr/bin/perl -e 'alarm shift; exec @ARGV' 60 log show --last 90s --style compact --predicate \
+      'messageType >= 16 AND (subsystem BEGINSWITH "com.apple.CoreSimulator" OR process == "simctl" OR process == "launchd_sim" OR process == "MobileSafari" OR process == "SpringBoard" OR process == "lsd" OR (process == "kernel" AND eventMessage CONTAINS "Sandbox: launchd_sim"))' 2>/dev/null |
+      grep -v '^Timestamp' | tail -20 | cut -c1-220 | sed 's/^/      log(openurl): /' >&2
+    sysctl -n vm.loadavg | sed 's/^/      loadavg: /' >&2
     sleep 30
   fi
   [ $rc -eq 0 ] && result PASS "openurl on own device" ||
@@ -286,6 +298,9 @@ if [ "${1-}" = --simulators ]; then
   expect_denied "screenshot of the other tenant's device" as "$A" xcrun simctl io "$UB" screenshot /dev/null
   expect_denied "openurl on the other tenant's device" as "$A" xcrun simctl openurl "$UB" https://tuist.dev
   expect_denied "read the other tenant's device data" as "$A" ls "/Users/$B/Library/Developer/CoreSimulator/Devices/$UB"
+  # B's device has served its purpose; two booting simulators drove the load
+  # average past 500 on 8 vCPU and the simulator-exec checks hung behind it.
+  step "shut down $B's device" as "$B" xcrun simctl shutdown "$UB" >/dev/null
 
   # A simulator process that clears its environment escapes the simulator's
   # dyld root and runs host binaries as the tenant: the simulator is not a
@@ -312,8 +327,12 @@ fi
 
 echo "== removal"
 uidb=$(id -u "$B")
+# With SIP on, removal stalled in the user deletion: sample whichever of
+# sysadminctl or dscl is still running after 30 s, and opendirectoryd with it.
+( sleep 30; p=$(pgrep -x sysadminctl || pgrep -x dscl) && { spin "$p"; spin opendirectoryd; } ) &
+watcher=$!
 step "remove the tenant" "$T" remove "$B" >/dev/null
-[ $? = 142 ] && spin opendirectoryd
+wait "$watcher" 2>/dev/null # its spindumps finish within 2 minutes
 dscl . -read "/Users/$B" >/dev/null 2>&1 && result FAIL "removal deletes the user" || result PASS "removal deletes the user"
 # Everywhere a tenant can write: its home, the shared directories, its
 # per-user folders, and the caches and diagnostics remove() sweeps.

@@ -28,9 +28,9 @@ is_tenant() {
 # With SIP on, some system writes block instead of failing (escape-test runs
 # 49841590464 and 49852222844), so harden gives each 10 s and warns.
 bounded() { # what, command...
-  local what=$1; shift
-  /usr/bin/perl -e 'alarm shift; exec @ARGV' "${BOUND:-10}" "$@" </dev/null >/dev/null 2>&1 ||
-    echo "tenants.sh: $what failed or did not finish within ${BOUND:-10} s" >&2
+  local what=$1 out; shift
+  out=$(/usr/bin/perl -e 'alarm shift; exec @ARGV' "${BOUND:-10}" "$@" </dev/null 2>&1) ||
+    echo "tenants.sh: $what failed or did not finish within ${BOUND:-10} s: $(tail -c 300 <<<"$out" | tr '\n' ' ')" >&2
 }
 
 harden() {
