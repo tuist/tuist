@@ -32,13 +32,21 @@ defmodule Tuist.Images.Registry do
     sign([%{"type" => "repository", "name" => repository(account_id, image_id), "actions" => ["pull", "push"]}], ttl)
   end
 
+  @doc "A pull-only token for one image's repository, valid for `ttl` seconds."
+  def repository_pull_token(account_id, image_id, ttl) do
+    sign([%{"type" => "repository", "name" => repository(account_id, image_id), "actions" => ["pull"]}], ttl)
+  end
+
   @doc """
-  Exchanges the fleet pull password for a pull-only token over the requested
+  Exchanges the fleet pull password (any user but `token`) for a pull-only token over the requested
   `scope` strings (`repository:<name>:<actions>`). Push, delete and catalog
   scopes, and repositories outside `accounts/<account id>/<image id>`, are dropped rather
   than refused, as the registry token protocol expects.
   """
-  def pull_token(password, scopes) do
+  def exchange("token", token, _scopes), do: verified(token)
+  def exchange(_user, password, scopes), do: pull_token(password, scopes)
+
+  defp pull_token(password, scopes) do
     expected = Environment.account_image_registry_pull_password()
 
     if configured?() and is_binary(expected) and expected != "" and is_binary(password) and
@@ -48,6 +56,26 @@ defmodule Tuist.Images.Registry do
       :error
     end
   end
+
+  # A build presents its push token as a password (user `token`), since
+  # Docker clients such as BuildKit only send basic credentials to the realm.
+  # It gets the same token back while it is valid; it never widens.
+  defp verified(token) when is_binary(token) do
+    with true <- configured?(),
+         jwk = JOSE.JWK.to_public(JOSE.JWK.from_pem(Environment.account_image_registry_signing_key())),
+         {true, %JOSE.JWT{fields: %{"iss" => @issuer, "aud" => aud, "exp" => exp}}, _} <-
+           JOSE.JWT.verify_strict(jwk, ["ES256"], token),
+         true <- aud == host(),
+         ttl when ttl > 0 <- exp - System.system_time(:second) do
+      {:ok, token, ttl}
+    else
+      _ -> :error
+    end
+  rescue
+    _ -> :error
+  end
+
+  defp verified(_token), do: :error
 
   defp pull_access(scope) do
     case String.split(scope, ":") do

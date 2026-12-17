@@ -16,9 +16,9 @@ defmodule TuistWeb.API.ImagesRegistryTokenControllerTest do
     %{cert: cert}
   end
 
-  defp token_conn(conn, password, query) do
+  defp token_conn(conn, password, query, user \\ "fleet") do
     conn
-    |> put_req_header("authorization", "Basic " <> Base.encode64("fleet:" <> password))
+    |> put_req_header("authorization", "Basic " <> Base.encode64(user <> ":" <> password))
     |> get("/api/images/registry/token?" <> query)
   end
 
@@ -62,5 +62,44 @@ defmodule TuistWeb.API.ImagesRegistryTokenControllerTest do
     stub(Environment, :account_image_registry_pull_password, fn -> nil end)
 
     assert conn |> token_conn("", "scope=repository:accounts/1/2:pull") |> json_response(401)
+  end
+
+  describe "a source build's push token" do
+    @repository "accounts/7/0190a8a4-7c1e-7b2a-9f00-1a2b3c4d5e6f"
+
+    test "comes back unchanged, so the build can push only its own repository", %{conn: conn} do
+      token = Tuist.Images.Registry.push_token(7, "0190a8a4-7c1e-7b2a-9f00-1a2b3c4d5e6f", 600)
+
+      # The requested scope is ignored: the token never widens.
+      body =
+        conn
+        |> token_conn(token, "scope=repository:accounts/8/0190a8a4-7c1e-7b2a-9f00-000000000000:pull,push", "token")
+        |> json_response(200)
+
+      assert body["token"] == token
+      assert body["expires_in"] in 590..600
+    end
+
+    test "is refused when another key signed it or it expired", %{conn: conn} do
+      other = X509.PrivateKey.new_ec(:secp256r1)
+
+      {_, forged} =
+        other
+        |> X509.PrivateKey.to_pem()
+        |> JOSE.JWK.from_pem()
+        |> JOSE.JWT.sign(%{"alg" => "ES256"}, %{
+          "iss" => "tuist",
+          "aud" => "images.example.com",
+          "exp" => System.system_time(:second) + 600,
+          "access" => [%{"type" => "repository", "name" => @repository, "actions" => ["pull", "push"]}]
+        })
+        |> JOSE.JWS.compact()
+
+      expired = Tuist.Images.Registry.push_token(7, "0190a8a4-7c1e-7b2a-9f00-1a2b3c4d5e6f", -1)
+
+      for token <- [forged, expired, "fleet-secret"] do
+        assert conn |> token_conn(token, "scope=repository:#{@repository}:push", "token") |> json_response(401)
+      end
+    end
   end
 end

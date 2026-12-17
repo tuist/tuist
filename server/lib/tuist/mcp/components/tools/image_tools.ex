@@ -23,7 +23,18 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
       "properties" => %{
         "id" => %{"type" => "string"},
         "name" => %{"type" => "string"},
-        "source" => %{"type" => "string", "description" => "The digest-pinned OCI image reference."},
+        "source" =>
+          Map.put(
+            nullable_string,
+            "description",
+            "The digest-pinned OCI image reference; null until a Dockerfile image's first build pushed it."
+          ),
+        "dockerfile" =>
+          Map.put(
+            nullable_string,
+            "description",
+            "The Dockerfile Tuist builds the image from; null when registered by source."
+          ),
         "source_ref" =>
           Map.put(nullable_string, "description", "The tag source was resolved from; null when registered by digest."),
         "target_platform" => %{"type" => "string"},
@@ -42,14 +53,15 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
           "description" =>
             "A new source being built for the image (update_account_image). The image keeps running source until the update converts, then takes it over; a failed update stays here until the next one.",
           "properties" => %{
-            "source" => %{"type" => "string"},
+            "source" => nullable_string,
             "source_ref" => nullable_string,
+            "dockerfile" => nullable_string,
             "state" => %{"type" => "string"},
             "build_id" => nullable_string,
             "build_error" => nullable_string,
             "build_message" => nullable_string
           },
-          "required" => ["source", "source_ref", "state", "build_id", "build_error", "build_message"],
+          "required" => ["source", "source_ref", "dockerfile", "state", "build_id", "build_error", "build_message"],
           "additionalProperties" => false
         },
         "inserted_at" => %{"type" => "string"},
@@ -60,6 +72,7 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         "name",
         "source",
         "source_ref",
+        "dockerfile",
         "target_platform",
         "state",
         "sandbox_template",
@@ -191,10 +204,15 @@ defmodule Tuist.MCP.Components.Tools.RegisterAccountImage do
         "source" => %{
           "type" => "string",
           "description" =>
-            "A docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04) or pinned by SHA-256 digest. A tag is resolved to its current digest at registration. It must be anonymously pullable and linux/amd64."
+            "A docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04) or pinned by SHA-256 digest. A tag is resolved to its current digest at registration. It must be anonymously pullable and linux/amd64. Pass this or dockerfile."
+        },
+        "dockerfile" => %{
+          "type" => "string",
+          "description" =>
+            "A Dockerfile, up to 64 KiB, for Tuist to build instead of a source. It builds with no context (no COPY of local files), in an isolated VM with public internet access; the result becomes the image's source."
         }
       },
-      "required" => ["account_handle", "name", "source"],
+      "required" => ["account_handle", "name"],
       "additionalProperties" => false
     },
     output_schema: Tuist.MCP.Components.Tools.ImageTools.image_schema()
@@ -206,13 +224,13 @@ defmodule Tuist.MCP.Components.Tools.RegisterAccountImage do
   @impl EMCP.Tool
   def description,
     do:
-      "Register an OCI image on an account, by tag or digest; a tag is pinned to its current digest. Registration doesn't pull or check it; call build_account_image next. Repeating the same name and source returns the same image, and a name can't point to another source. At most 20 images per account. Requires account administrator permission; early access."
+      "Register an OCI image on an account, by tag or digest (a tag is pinned to its current digest), or a Dockerfile for Tuist to build. Registration doesn't pull, build or check it; call build_account_image next. Repeating the same name and source returns the same image, and a name can't point to another source. At most 20 images per account. Requires account administrator permission; early access."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns) do
-      case Images.register(account, Map.take(arguments, ["name", "source"])) do
+      case Images.register(account, Map.take(arguments, ["name", "source", "dockerfile"])) do
         {:ok, image} -> MCPTool.json_response(Images.serialize(image), __MODULE__)
         {:error, changeset} -> EMCP.Tool.error(Images.registration_error_message(changeset))
       end
@@ -348,7 +366,11 @@ defmodule Tuist.MCP.Components.Tools.UpdateAccountImage do
         "source" => %{
           "type" => "string",
           "description" =>
-            "The new docker.io or ghcr.io reference, by tag or digest. Omit it to resolve the image's source_ref tag again. It must be anonymously pullable and linux/amd64."
+            "The new docker.io or ghcr.io reference, by tag or digest. Omit it and dockerfile to resolve the image's source_ref tag again, or build its Dockerfile again. It must be anonymously pullable and linux/amd64."
+        },
+        "dockerfile" => %{
+          "type" => "string",
+          "description" => "A new Dockerfile to build instead of a source, up to 64 KiB."
         }
       },
       "required" => ["account_handle", "image_id"],
@@ -377,7 +399,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateAccountImage do
   end
 
   defp update(account, %{"image_id" => id} = arguments) do
-    case Images.update_source(account, id, %{source: arguments["source"]}) do
+    case Images.update_source(account, id, %{source: arguments["source"], dockerfile: arguments["dockerfile"]}) do
       {:ok, image} -> {:ok, image}
       {:error, %Ecto.Changeset{} = changeset} -> {:error, Images.registration_error_message(changeset)}
       {:error, :not_found} -> {:error, "Image not found."}

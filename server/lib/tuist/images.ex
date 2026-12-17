@@ -71,11 +71,22 @@ defmodule Tuist.Images do
     pending = if pending == :fetch, do: pending_update(image), else: pending
 
     image
-    |> Map.take([:id, :name, :source, :source_ref, :target_platform, :state, :build_id, :build_error, :build_message])
+    |> Map.take([
+      :id,
+      :name,
+      :source,
+      :source_ref,
+      :dockerfile,
+      :target_platform,
+      :state,
+      :build_id,
+      :build_error,
+      :build_message
+    ])
     |> Map.merge(%{
       sandbox_template: sandbox_template(image),
       pending_update:
-        pending && Map.take(pending, [:source, :source_ref, :state, :build_id, :build_error, :build_message]),
+        pending && Map.take(pending, [:source, :source_ref, :dockerfile, :state, :build_id, :build_error, :build_message]),
       inserted_at: DateTime.to_iso8601(image.inserted_at),
       updated_at: DateTime.to_iso8601(image.updated_at)
     })
@@ -266,24 +277,31 @@ defmodule Tuist.Images do
   end
 
   defp candidate_changeset(image, account_id, attrs) do
-    # Without a source, an image registered by tag resolves its tag again.
-    source =
-      case attrs["source"] || attrs[:source] do
-        blank when blank in [nil, ""] -> image.source_ref
-        source -> source
-      end
+    source = blank_to_nil(attrs["source"] || attrs[:source])
+    dockerfile = blank_to_nil(attrs["dockerfile"] || attrs[:dockerfile])
+
+    # Without either, an image registered by tag resolves its tag again, and
+    # one built from a Dockerfile builds it again, picking up newer bases.
+    {source, dockerfile} =
+      if is_nil(source) and is_nil(dockerfile),
+        do: {if(is_nil(image.dockerfile), do: image.source_ref), image.dockerfile},
+        else: {source, dockerfile}
 
     changeset =
       pinned_changeset(%Image{account_id: account_id, replaces_id: image.id}, %{
         name: image.name,
         source: source,
+        dockerfile: dockerfile,
         target_platform: image.target_platform
       })
 
-    if Changeset.get_field(changeset, :source) == image.source,
+    if is_nil(dockerfile) and Changeset.get_field(changeset, :source) == image.source,
       do: Changeset.add_error(changeset, :source, "is already this image's source"),
       else: changeset
   end
+
+  defp blank_to_nil(value) when value in [nil, ""], do: nil
+  defp blank_to_nil(value), do: value
 
   # Resolves a tag source to its digest before the changeset validates it, so
   # no registry request runs inside the transactions that lock the account.
@@ -347,6 +365,7 @@ defmodule Tuist.Images do
           |> Changeset.change(
             source: candidate.source,
             source_ref: candidate.source_ref,
+            dockerfile: candidate.dockerfile,
             artifact: candidate.artifact,
             build_id: candidate.build_id,
             build_requested_at: candidate.build_requested_at,
@@ -517,9 +536,15 @@ defmodule Tuist.Images do
         Repo.one!(from a in Account, where: a.id == ^account_id, lock: "FOR UPDATE")
         name = Changeset.get_field(changeset, :name)
         source = Changeset.get_field(changeset, :source)
+        dockerfile = Changeset.get_field(changeset, :dockerfile)
 
         case Repo.one(from i in Image, where: i.account_id == ^account_id and i.name == ^name and is_nil(i.replaces_id)) do
-          %Image{source: ^source} = image ->
+          # Registering again is idempotent: the same Dockerfile, or the same
+          # source for an image that has none.
+          %Image{dockerfile: ^dockerfile} = image when is_binary(dockerfile) ->
+            image
+
+          %Image{source: ^source, dockerfile: nil} = image when is_nil(dockerfile) ->
             image
 
           %Image{} ->

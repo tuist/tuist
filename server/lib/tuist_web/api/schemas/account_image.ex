@@ -13,7 +13,18 @@ defmodule TuistWeb.API.Schemas.AccountImage do
     properties: %{
       id: %Schema{type: :string, format: :uuid},
       name: %Schema{type: :string},
-      source: %Schema{type: :string, description: "The digest-pinned OCI image the image runs."},
+      source: %Schema{
+        type: :string,
+        nullable: true,
+        description:
+          "The digest-pinned OCI image the image runs. For an image built from a Dockerfile, the image Tuist built into its registry; null until the first build pushed it."
+      },
+      dockerfile: %Schema{
+        type: :string,
+        nullable: true,
+        description:
+          "The Dockerfile Tuist builds this image from, or null for an image registered by source. Each build runs it in an isolated VM with public internet access and pushes the result to Tuist's image registry."
+      },
       source_ref: %Schema{
         type: :string,
         nullable: true,
@@ -49,18 +60,19 @@ defmodule TuistWeb.API.Schemas.AccountImage do
         description:
           "A new source being built for this image (`PATCH` the image). The image keeps running `source` until the update's state is converted, when the update replaces `source` and `sandbox_template` and disappears; a failed update stays here, with its error, until the next update.",
         properties: %{
-          source: %Schema{type: :string},
+          source: %Schema{type: :string, nullable: true},
           source_ref: %Schema{type: :string, nullable: true},
+          dockerfile: %Schema{type: :string, nullable: true},
           state: %Schema{type: :string, description: "registered, queued, building or failed."},
           build_id: %Schema{type: :string, format: :uuid, nullable: true},
           build_error: %Schema{type: :string, nullable: true},
           build_message: %Schema{type: :string, nullable: true}
         },
-        required: [:source, :state]
+        required: [:state]
       },
       inserted_at: %Schema{type: :string, format: :"date-time"},
       updated_at: %Schema{type: :string, format: :"date-time"}
     },
-    required: [:id, :name, :source, :target_platform, :state, :inserted_at, :updated_at]
+    required: [:id, :name, :target_platform, :state, :inserted_at, :updated_at]
   })
 end

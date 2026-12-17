@@ -106,6 +106,188 @@ defmodule Tuist.Images.BuildsTest do
     assert %{state: "expired", artifact: nil} = Repo.get!(Image, image.id)
   end
 
+  describe "an image built from a Dockerfile" do
+    @source_builder "docker.io/moby/buildkit:v0.35.2-rootless@sha256:#{String.duplicate("e", 64)}"
+    @dockerfile "FROM docker.io/library/ubuntu:24.04\nRUN apt-get update && apt-get install -y git\n"
+
+    setup do
+      key = X509.PrivateKey.new_ec(:secp256r1)
+      cert = X509.Certificate.self_signed(key, "/CN=tuist-account-image-registry")
+      stub(Environment, :account_image_registry_host, fn -> "images.example.com" end)
+      stub(Environment, :account_image_registry_signing_key, fn -> X509.PrivateKey.to_pem(key) end)
+      stub(Environment, :account_image_registry_signing_cert, fn -> X509.Certificate.to_pem(cert) end)
+      stub(Environment, :account_image_source_builder, fn -> @source_builder end)
+      %{jwk: cert |> X509.Certificate.public_key() |> JOSE.JWK.from_key()}
+    end
+
+    defp finished_pod(message) do
+      job = %{
+        "metadata" => %{"uid" => "job-uid"},
+        "status" => %{"conditions" => [%{"type" => "Complete", "status" => "True"}]}
+      }
+
+      pod = %{
+        "metadata" => %{"ownerReferences" => [%{"uid" => "job-uid"}]},
+        "status" => %{
+          "containerStatuses" => [
+            %{"name" => "builder", "state" => %{"terminated" => %{"exitCode" => 0, "message" => message}}}
+          ]
+        }
+      }
+
+      {job, pod}
+    end
+
+    defp access(jwk, token) do
+      {true, %JOSE.JWT{fields: %{"access" => access}}, _} = JOSE.JWT.verify_strict(jwk, ["ES256"], token)
+      access
+    end
+
+    test "is refused without a pinned BuildKit, then pushes to its own repository and converts that digest", %{
+      account: account,
+      jwk: jwk
+    } do
+      {:ok, image} = Images.register(account, %{name: "tools", dockerfile: @dockerfile})
+      assert %{source: nil, dockerfile: @dockerfile} = image
+      repository = "accounts/#{account.id}/#{image.id}"
+
+      stub(Environment, :account_image_source_builder, fn -> "docker.io/moby/buildkit:latest" end)
+      assert {:error, :builds_disabled} = Builds.request(account, image.id)
+      stub(Environment, :account_image_source_builder, fn -> @source_builder end)
+
+      {:ok, image} = Builds.request(account, image.id)
+      args = %{"image_id" => image.id, "build_id" => image.build_id, "builder" => @builder}
+      test_pid = self()
+
+      stub(Client, :get, fn path, _ ->
+        send(test_pid, {:get, path})
+        {:error, :not_found}
+      end)
+
+      stub(Client, :apply, fn manifest ->
+        send(test_pid, {:applied, manifest})
+        {:ok, manifest}
+      end)
+
+      assert {:snooze, 15} = Builds.perform(%Oban.Job{args: args})
+      assert_received {:get, path}
+      assert path == Builds.source_job_path(image.build_id)
+
+      assert_received {:applied,
+                       %{"kind" => "Secret", "metadata" => %{"namespace" => "tuist-image-sourcebuilds"}} = secret}
+
+      assert_received {:applied, %{"kind" => "Job", "metadata" => %{"namespace" => "tuist-image-sourcebuilds"}} = job}
+      assert Repo.get!(Image, image.id).state == "building"
+
+      # The build holds a push token for its own repository and nothing else.
+      assert Base.decode64!(secret["data"]["Dockerfile"]) == @dockerfile
+
+      %{"auths" => %{"images.example.com" => %{"auth" => auth}}} =
+        JSON.decode!(Base.decode64!(secret["data"]["config.json"]))
+
+      ["token", push_token] = auth |> Base.decode64!() |> String.split(":", parts: 2)
+      assert access(jwk, push_token) == [%{"type" => "repository", "name" => repository, "actions" => ["pull", "push"]}]
+
+      pod_spec = job["spec"]["template"]["spec"]
+      assert pod_spec["runtimeClassName"] == "kata-qemu"
+      assert pod_spec["automountServiceAccountToken"] == false
+      assert pod_spec["securityContext"]["seccompProfile"] == %{"type" => "RuntimeDefault"}
+      [container] = pod_spec["containers"]
+      assert container["image"] == @source_builder
+      assert Enum.join(container["command"], " ") =~ "name=images.example.com/#{repository},push=true"
+
+      # A message that is not a digest, such as one a RUN step forged, is not a source.
+      {job, pod} = finished_pod("images.example.com/elsewhere@sha256:#{String.duplicate("1", 64)}")
+      stub(Client, :get, fn _, _ -> {:ok, job} end)
+      stub(Client, :list_pods, fn _, _ -> {:ok, [pod]} end)
+      assert {:snooze, 15} = Builds.perform(%Oban.Job{args: args})
+      assert %{state: "building", source: nil} = Repo.get!(Image, image.id)
+
+      digest = "sha256:#{String.duplicate("f", 64)}"
+      {job, pod} = finished_pod(digest <> "\n")
+      stub(Client, :get, fn _, _ -> {:ok, job} end)
+      stub(Client, :list_pods, fn _, _ -> {:ok, [pod]} end)
+
+      stub(Client, :delete, fn path ->
+        send(test_pid, {:deleted, path})
+        :ok
+      end)
+
+      assert {:snooze, 1} = Builds.perform(%Oban.Job{args: args})
+      assert %{state: "queued", source: source} = Repo.get!(Image, image.id)
+      assert source == "images.example.com/#{repository}@#{digest}"
+      assert_received {:deleted, deleted}
+      assert deleted =~ Builds.source_job_path(image.build_id)
+
+      # Then the conversion pulls that digest with a pull-only token.
+      stub(Storage, :generate_upload_url, fn _, _, _ -> "https://storage.example.test/object?signed=hidden" end)
+      stub(Client, :get, fn _, _ -> {:error, :not_found} end)
+
+      stub(Client, :apply, fn manifest ->
+        send(test_pid, {:applied, manifest})
+        {:ok, manifest}
+      end)
+
+      assert {:snooze, 15} = Builds.perform(%Oban.Job{args: args})
+      assert_received {:applied, %{"kind" => "Secret", "metadata" => %{"namespace" => "tuist-image-builds"}} = secret}
+      assert_received {:applied, %{"kind" => "Job", "metadata" => %{"namespace" => "tuist-image-builds"}} = job}
+      pull_token = Base.decode64!(secret["data"]["registry-token"])
+      assert access(jwk, pull_token) == [%{"type" => "repository", "name" => repository, "actions" => ["pull"]}]
+      [container] = job["spec"]["template"]["spec"]["containers"]
+      assert ["-source", ^source | _] = container["args"]
+
+      assert Enum.take(container["args"], -4) == [
+               "-registry-host",
+               "images.example.com",
+               "-registry-token-file",
+               "/upload/registry-token"
+             ]
+    end
+
+    test "a failed build says so and leaves no source", %{account: account} do
+      {:ok, image} = Images.register(account, %{name: "tools", dockerfile: @dockerfile})
+      {:ok, image} = Builds.request(account, image.id)
+      args = %{"image_id" => image.id, "build_id" => image.build_id, "builder" => @builder}
+      {job, pod} = finished_pod("")
+      job = put_in(job, ["status", "conditions"], [%{"type" => "Failed", "status" => "True"}])
+
+      pod =
+        put_in(pod, ["status", "containerStatuses"], [
+          %{"name" => "builder", "state" => %{"terminated" => %{"exitCode" => 1}}}
+        ])
+
+      stub(Client, :get, fn _, _ -> {:ok, job} end)
+      stub(Client, :list_pods, fn _, _ -> {:ok, [pod]} end)
+      stub(Client, :delete, fn _ -> :ok end)
+
+      Repo.update_all(from(i in Image, where: i.id == ^image.id), set: [state: "building"])
+      assert :ok = Builds.perform(%Oban.Job{args: args})
+
+      assert %{
+               state: "failed",
+               build_error: "image_build_failed",
+               build_message: "The Dockerfile build failed.",
+               source: nil
+             } =
+               Repo.get!(Image, image.id)
+    end
+
+    test "an update without a source or Dockerfile builds the same Dockerfile again", %{account: account} do
+      {:ok, image} = Images.register(account, %{name: "tools", dockerfile: @dockerfile})
+
+      image =
+        image
+        |> Ecto.Changeset.change(
+          state: "converted",
+          source: "images.example.com/accounts/#{account.id}/#{image.id}@sha256:#{String.duplicate("f", 64)}"
+        )
+        |> Repo.update!()
+
+      assert {:ok, _} = Images.update_source(account, image.id, %{})
+      assert %{dockerfile: @dockerfile, source: nil, state: "queued"} = Images.pending_update(image)
+    end
+  end
+
   test "an agent environment's image keeps its artifact until no environment selects it", %{
     account: account,
     image: image

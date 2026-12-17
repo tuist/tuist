@@ -1,7 +1,8 @@
 defmodule TuistWeb.API.ImagesRegistryTokenController do
   @moduledoc """
   Token endpoint (`REGISTRY_AUTH_TOKEN_REALM`) of the private account image
-  registry. Only runner nodes call it, with the fleet pull password; see
+  registry. Runner nodes call it with the fleet pull password, and source
+  builds with the push token Tuist gave them (user `token`); see
   `Tuist.Images.Registry`.
   """
   use TuistWeb, :controller
@@ -9,10 +10,10 @@ defmodule TuistWeb.API.ImagesRegistryTokenController do
   alias Tuist.Images.Registry
 
   def show(conn, _params) do
-    password =
+    {user, password} =
       case Plug.BasicAuth.parse_basic_auth(conn) do
-        {_user, password} -> password
-        :error -> nil
+        {user, password} -> {user, password}
+        :error -> {nil, nil}
       end
 
     # `scope` may repeat, and each value may hold several space-separated scopes.
@@ -24,7 +25,7 @@ defmodule TuistWeb.API.ImagesRegistryTokenController do
         _ -> []
       end)
 
-    case Registry.pull_token(password, scopes) do
+    case Registry.exchange(user, password, scopes) do
       {:ok, token, ttl} ->
         json(conn, %{
           token: token,

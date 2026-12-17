@@ -51,7 +51,7 @@ defmodule TuistWeb.API.ImagesController do
     summary: "Register an OCI image source by tag or digest.",
     operation_id: "registerAccountImage",
     description:
-      "Account administrators only. Saves an immutable source for a future image build; does not start a build. Accepts a docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04 for an official Docker Hub image; no tag means latest) or pinned with a lowercase SHA-256 digest. A tag is resolved once, at registration, to the digest its registry serves; the image runs that digest and keeps the tag as `source_ref`. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.",
+      "Account administrators only. Saves an immutable source for a future image build; does not start a build. Accepts a docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04 for an official Docker Hub image; no tag means latest) or pinned with a lowercase SHA-256 digest. A tag is resolved once, at registration, to the digest its registry serves; the image runs that digest and keeps the tag as `source_ref`. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source. Instead of a source, pass a `dockerfile` (up to 64 KiB) for Tuist to build: its build starts with the image's first build, runs in an isolated VM with public internet access and no build context, and pushes to Tuist's image registry, whose digest becomes the image's source.",
     parameters: @account_parameters,
     request_body:
       {"Image source", "application/json",
@@ -61,9 +61,10 @@ defmodule TuistWeb.API.ImagesController do
          properties: %{
            name: %Schema{type: :string, maxLength: 32},
            source: %Schema{type: :string, maxLength: 512},
+           dockerfile: %Schema{type: :string, maxLength: 65_536},
            target_platform: %Schema{type: :string, enum: ["linux/amd64"], default: "linux/amd64"}
          },
-         required: [:name, :source]
+         required: [:name]
        }},
     responses: %{
       created: {"Image registration (also returned on replay)", "application/json", AccountImage},
@@ -138,14 +139,17 @@ defmodule TuistWeb.API.ImagesController do
     summary: "Update an account image to a new source.",
     operation_id: "updateAccountImage",
     description:
-      "Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.",
+      "Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.",
     parameters: @image_parameters,
     request_body:
       {"New source", "application/json",
        %Schema{
          type: :object,
          additionalProperties: false,
-         properties: %{source: %Schema{type: :string, maxLength: 512}}
+         properties: %{
+           source: %Schema{type: :string, maxLength: 512},
+           dockerfile: %Schema{type: :string, maxLength: 65_536}
+         }
        }},
     responses: %{
       accepted: {"Image with its pending update", "application/json", AccountImage},
