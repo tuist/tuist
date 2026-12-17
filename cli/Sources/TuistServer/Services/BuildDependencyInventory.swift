@@ -45,7 +45,12 @@ public struct BuildDependencyInventory: Sendable {
     }
 
     public mutating func add(name: String, version: String, revision: String? = nil, publicRegistry: Bool = false) {
-        add(name: name, version: version, revision: revision, namespace: source.rawValue + (publicRegistry ? ".public" : ".other"))
+        add(
+            name: name,
+            version: version,
+            revision: revision,
+            namespace: source.rawValue + (publicRegistry ? ".public" : ".other")
+        )
     }
 
     mutating func add(name: String, version: String, revision: String?, namespace: String) {

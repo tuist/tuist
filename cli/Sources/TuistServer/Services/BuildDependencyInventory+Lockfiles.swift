@@ -51,7 +51,11 @@ extension BuildDependencyInventory {
             for key in graph.keys.sorted() where key != "<root>" {
                 guard let module = graph[key] as? [String: Any], let name = module["name"] as? String,
                       let version = module["version"] as? String else { continue }
-                result.add(name: name, version: version, publicRegistry: module["registry"] as? String == "https://bcr.bazel.build")
+                result.add(
+                    name: name,
+                    version: version,
+                    publicRegistry: module["registry"] as? String == "https://bcr.bazel.build"
+                )
             }
         } else if let hashes = json["registryFileHashes"] as? [String: String] {
             // MODULE.bazel entries include unselected candidates. Only selected sources have source.json.

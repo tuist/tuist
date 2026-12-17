@@ -44,7 +44,10 @@ public struct RegisterAccountImageService: RegisterAccountImageServicing {
     ) async throws -> ServerAccountImage {
         let client = Client.authenticated(serverURL: serverURL)
         let response = try await client.registerAccountImage(
-            .init(path: .init(account_handle: accountHandle), body: .json(.init(dockerfile: dockerfile, name: name, source: source)))
+            .init(
+                path: .init(account_handle: accountHandle),
+                body: .json(.init(dockerfile: dockerfile, name: name, source: source))
+            )
         )
         switch response {
         case let .created(value): return try value.body.json

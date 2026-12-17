@@ -47,7 +47,10 @@ public struct UpdateAccountImageService: UpdateAccountImageServicing {
     ) async throws -> ServerAccountImage {
         let client = Client.authenticated(serverURL: serverURL)
         let response = try await client.updateAccountImage(
-            .init(path: .init(account_handle: accountHandle, image_id: imageID), body: .json(.init(dockerfile: dockerfile, source: source)))
+            .init(
+                path: .init(account_handle: accountHandle, image_id: imageID),
+                body: .json(.init(dockerfile: dockerfile, source: source))
+            )
         )
         switch response {
         case let .accepted(value): return try value.body.json
