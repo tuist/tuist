@@ -1782,6 +1782,17 @@ socket, the poller and the caller share a replica:
   `error_code`/`error_message`. Waiting for room and a host boot outlasted
   Cloudflare's 100 s (524) in production, so the caller saw a failure for a
   create that succeeded. Without `wait_seconds` the request waits as before.
+  Android creates first claim a warm emulator (`refill_warm/0`, sized by
+  Helm `sandboxes.simulatorsAndroidWarm`). It boots on a host no account
+  owns (`Sandboxes.create_unowned_sandbox/1`): its simulator, sandbox and
+  command rows have a null `account_id`, so no account can reach the VM,
+  the only boundary between accounts, before the one that claims it, and
+  it records no events or usage. The claim (`Sandboxes.adopt/4`) moves all
+  three rows to the caller under its flag, allowance and limits and records
+  `created` and `started` (boot source `warm`), which start its billed
+  session; any refusal boots cold. Never give a warm row an account before
+  a claim. A warm emulator is replaced after an hour, since its command
+  ends six hours after boot.
   A `creating` simulator cannot be deleted: its task would boot a host for a
   gone row.
   An Android emulator (`platform: :android`, default device `pixel_7`) is an

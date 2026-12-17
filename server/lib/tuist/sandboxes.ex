@@ -1026,6 +1026,81 @@ defmodule Tuist.Sandboxes do
     end
   end
 
+  @doc """
+  Boots a simulator host no account owns, for the warm Android pool
+  (`Tuist.Sandboxes.Simulators.refill_warm/0`). No account's flag,
+  allowance or limits apply, and it never waits for room: a refusal deletes
+  its row and answers `:no_capacity`, leaving the room to customers.
+  Nobody reaches it through the API, MCP or dashboard, which all look
+  sandboxes up by account, and it records no events or usage until
+  `adopt/4` gives it one, so Tuist covers its idle time.
+  """
+  def create_unowned_sandbox(attrs) when is_map(attrs) do
+    changeset =
+      Sandbox.create_changeset(%Sandbox{id: Ecto.UUID.generate(), simulator_host: true}, platform_defaults(attrs))
+
+    with {:ok, sandbox} <- Repo.insert(changeset) do
+      result = boot(sandbox, nil)
+
+      if result == {:error, :no_capacity},
+        do: Repo.delete_all(from(s in Sandbox, where: s.id == ^sandbox.id and s.state == :error and is_nil(s.node_name)))
+
+      result
+    end
+  end
+
+  @doc """
+  Gives `sandbox`, a running one no account owns (`create_unowned_sandbox/1`),
+  and its commands to `account` with `creator` (`created_by_user_id`,
+  `created_by_account_token_id`), as `create_sandbox/3` would admit a new
+  one: the platform's flag, the allowance, and the account's limits, under
+  whose lock `also` runs. It answers `also`'s `{:ok, value}`, or its error
+  after undoing the move. Of two callers taking one, only the first does.
+  """
+  def adopt(%Account{id: account_id} = account, %Sandbox{} = sandbox, creator, also) do
+    creator = [
+      created_by_user_id: creator[:created_by_user_id],
+      created_by_account_token_id: creator[:created_by_account_token_id]
+    ]
+
+    requested = struct!(%{sandbox | account_id: account_id}, creator)
+
+    with true <-
+           Tuist.FeatureFlags.sandbox_platform_enabled?(account, sandbox.platform) ||
+             {:error, {:platform_not_enabled, sandbox.platform}},
+         true <- not allowance_exhausted?(account, sandbox) || {:error, :allowance_exhausted},
+         {:ok, value} <-
+           Concurrency.admit(account_id, requested, fn ->
+             moved =
+               Repo.update_all(
+                 from(s in Sandbox,
+                   where:
+                     s.id == ^sandbox.id and is_nil(s.account_id) and s.state == :running and
+                       is_nil(s.delete_requested_at)
+                 ),
+                 set: [account_id: account_id, updated_at: DateTime.utc_now(:second)] ++ creator
+               )
+
+             case moved do
+               {1, _} ->
+                 Repo.update_all(from(c in SandboxCommand, where: c.sandbox_id == ^sandbox.id and is_nil(c.account_id)),
+                   set: [account_id: account_id]
+                 )
+
+                 also.()
+
+               {0, _} ->
+                 {:error, :sandbox_not_found}
+             end
+           end) do
+      # Its sessions, and so its memory billing, start at the claim
+      # (`Analytics.compute/2`).
+      Events.record(requested, "created")
+      Events.record(requested, "started", Events.boot("warm", 0))
+      {:ok, value}
+    end
+  end
+
   # A simulator host spends nothing until simulators are billed, so the
   # allowance refuses it only from then.
   defp allowance_exhausted?(account, %Sandbox{simulator_host: true}),
@@ -2718,7 +2793,9 @@ defmodule Tuist.Sandboxes do
          ) do
       {1, [paused]} ->
         Events.record_transition(sandbox, paused)
-        if usage = pause_usage(sandbox, data), do: UsageEvent.Buffer.insert(usage)
+        usage = pause_usage(sandbox, data)
+        # A warm pool's unowned host bills nobody (`create_unowned_sandbox/1`).
+        if usage && sandbox.account_id, do: UsageEvent.Buffer.insert(usage)
         if Capacity.shared_node?(node_name), do: Capacity.enqueue_reclaim(node_name)
         {:ok, paused}
 
@@ -4135,7 +4212,7 @@ defmodule Tuist.Sandboxes do
 
     if Enum.any?(attrs, fn {key, value} -> Map.get(sandbox, key) != value end) and
          apply_report(sandbox, attrs) == :updated do
-      if usage, do: UsageEvent.Buffer.insert(usage)
+      if usage && sandbox.account_id, do: UsageEvent.Buffer.insert(usage)
       if bursting?(sandbox, attrs), do: Tasks.run_async(fn -> Capacity.grow_for_bursts(node_name) end)
     end
 

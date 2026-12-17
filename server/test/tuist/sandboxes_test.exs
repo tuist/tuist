@@ -577,6 +577,21 @@ defmodule Tuist.SandboxesTest do
       assert {:error, :no_capacity} = Sandboxes.create_sandbox(account, %{})
     end
 
+    test "an unowned simulator host boots for no account, records nothing, and leaves no row when refused" do
+      attrs = %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16}
+      expect(Capacity, :place, fn %{account_id: nil, simulator_host: true} -> {:ok, "node-a"} end)
+      expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+
+      assert {:ok, %Sandbox{state: :running, account_id: nil, node_name: "node-a"} = sandbox} =
+               Sandboxes.create_unowned_sandbox(attrs)
+
+      assert events(sandbox) == []
+
+      expect(Capacity, :place, fn _ -> {:error, :no_capacity} end)
+      assert {:error, :no_capacity} = Sandboxes.create_unowned_sandbox(attrs)
+      assert Repo.all(from(s in Sandbox, where: is_nil(s.account_id), select: s.id)) == [sandbox.id]
+    end
+
     test "marks the sandbox as errored when the node rejects the create" do
       account = account_fixture()
       expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)

@@ -2803,6 +2803,17 @@ defmodule Tuist.Environment do
   """
   def simulators_billing_starts_at, do: datetime_env("TUIST_SIMULATORS_BILLING_STARTS_AT")
 
+  @doc """
+  How many Android emulators the warm pool keeps booted for creates to claim
+  (`Tuist.Sandboxes.Simulators.refill_warm/0`), default 0.
+  """
+  def simulators_android_warm do
+    case Integer.parse(System.get_env("TUIST_SIMULATORS_ANDROID_WARM", "")) do
+      {size, ""} when size > 0 -> size
+      _ -> 0
+    end
+  end
+
   defp datetime_env(name) do
     case DateTime.from_iso8601(System.get_env(name, "")) do
       {:ok, starts_at, _offset} -> starts_at

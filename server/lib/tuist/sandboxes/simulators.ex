@@ -55,6 +55,9 @@ defmodule Tuist.Sandboxes.Simulators do
   # A simulator still `creating` after this lost its create task, such as to
   # a server restart.
   @stuck_seconds 300
+  # A warm emulator is replaced after an hour unclaimed: its command ends six
+  # hours after its boot, so a claimed one keeps at least five.
+  @warm_max_age_seconds 3600
   # Pinned to Xcode 27.2 on macOS 27 (`macos-bundle-27-macos-27-xcode-27-2`),
   # the image the macOS sandbox warm pools hold (production, 2026-12-14: the
   # Mac came warm in 0.7 s, the first simulator call took 2.4 s, and cloning
@@ -114,32 +117,131 @@ defmodule Tuist.Sandboxes.Simulators do
     device_type = device_type || default_device(platform)
 
     with :ok <- platform_enabled(account, platform) do
-      simulator =
-        Repo.insert!(
-          struct!(
-            %Simulator{account_id: account.id, platform: platform, device_type: device_type, last_active_at: now()},
-            Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id])
-          )
-        )
-
-      task = Task.Supervisor.async_nolink(Tuist.Sandboxes.Tasks, fn -> boot(account, simulator, opts) end)
-
-      case Task.yield(task, Keyword.get(opts, :wait_ms, :infinity)) || Task.ignore(task) do
-        {:ok, {:ok, ready}} ->
-          {:ok, ready}
-
-        {:ok, {:error, _reason} = error} ->
-          Repo.delete_all(from(s in Simulator, where: s.id == ^simulator.id))
-          error
-
-        {:exit, reason} ->
-          if crashed = Repo.get(Simulator, simulator.id), do: remove(crashed)
-          exit(reason)
-
-        nil ->
-          {:ok, simulator}
+      case claim_warm(account, platform, device_type, opts) do
+        {:ok, simulator} -> {:ok, simulator}
+        :none -> create_cold(account, platform, device_type, opts)
       end
     end
+  end
+
+  defp create_cold(account, platform, device_type, opts) do
+    simulator =
+      Repo.insert!(
+        struct!(
+          %Simulator{
+            account_id: account && account.id,
+            platform: platform,
+            device_type: device_type,
+            last_active_at: now()
+          },
+          Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id])
+        )
+      )
+
+    task = Task.Supervisor.async_nolink(Tuist.Sandboxes.Tasks, fn -> boot(account, simulator, opts) end)
+
+    case Task.yield(task, Keyword.get(opts, :wait_ms, :infinity)) || Task.ignore(task) do
+      {:ok, {:ok, ready}} ->
+        {:ok, ready}
+
+      {:ok, {:error, _reason} = error} ->
+        Repo.delete_all(from(s in Simulator, where: s.id == ^simulator.id))
+        error
+
+      {:exit, reason} ->
+        if crashed = Repo.get(Simulator, simulator.id), do: remove(crashed)
+        exit(reason)
+
+      nil ->
+        {:ok, simulator}
+    end
+  end
+
+  # Takes a booted emulator of the warm pool (`refill_warm/0`) with its host,
+  # so the create answers in about a second instead of a cold host and
+  # emulator boot (25 s, production, 2026-12-17). The emulator was booted as
+  # the session its row's id names, so moving the rows is all a claim does.
+  # Any refusal, the account's limits included, leaves the create to boot
+  # cold, which waits for them and answers them as it always did.
+  defp claim_warm(%Account{} = account, :android, device_type, opts) do
+    creator = Map.new(Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id]))
+
+    # Oldest first, since they have the least time left; a few, since
+    # concurrent creates race for the oldest.
+    from([s, h] in warm(),
+      where: s.state == :ready and s.device_type == ^device_type and h.state == :running,
+      order_by: [asc: s.inserted_at],
+      limit: 3,
+      select: {s, h}
+    )
+    |> Repo.all()
+    |> Enum.find_value(:none, fn {warm, host} ->
+      case adopt(account, warm, host, creator) do
+        {:ok, simulator} -> {:ok, simulator}
+        {:error, _reason} -> nil
+      end
+    end)
+  end
+
+  defp claim_warm(_account, _platform, _device_type, _opts), do: :none
+
+  defp adopt(account, warm, host, creator) do
+    Sandboxes.adopt(account, host, creator, fn ->
+      moved =
+        Repo.update_all(
+          from(s in Simulator, where: s.id == ^warm.id and is_nil(s.account_id), select: s),
+          set: [
+            account_id: account.id,
+            created_by_user_id: creator[:created_by_user_id],
+            created_by_account_token_id: creator[:created_by_account_token_id],
+            last_active_at: now(),
+            updated_at: now()
+          ]
+        )
+
+      case moved do
+        {1, [simulator]} -> {:ok, simulator}
+        {0, _} -> {:error, :simulator_not_found}
+      end
+    end)
+  end
+
+  @doc """
+  Keeps `Tuist.Environment.simulators_android_warm/0` default Android
+  emulators booted for `create/3` to claim, and removes ready ones past that
+  number. A warm emulator and its host belong to no account until claimed
+  (`Sandboxes.create_unowned_sandbox/1`), so nobody reaches the VM before
+  the account that gets it, and Tuist covers the 8 GiB host it holds while
+  it waits. Refills never wait for room, so at peak they leave the room to
+  customers' creates.
+  Runs every minute after `reap/0`, which recycles warm emulators older than
+  #{div(@warm_max_age_seconds, 60)} minutes.
+  """
+  def refill_warm do
+    size = Environment.simulators_android_warm()
+
+    {kept, surplus} =
+      from([s] in warm(), where: s.state in [:creating, :ready], order_by: [desc: s.inserted_at])
+      |> Repo.all()
+      |> Enum.split(size)
+
+    for %Simulator{state: :ready} = simulator <- surplus, do: remove(simulator)
+
+    for _ <- 1..(size - length(kept))//1 do
+      create_cold(nil, :android, default_device(:android), wait_ms: 0)
+    end
+
+    :ok
+  end
+
+  # The warm pool's Android emulators, which no account owns yet, with their
+  # hosts while they have one.
+  defp warm do
+    from(s in Simulator,
+      left_join: h in Sandbox,
+      on: h.id == s.sandbox_id,
+      where: is_nil(s.account_id) and s.platform == :android
+    )
   end
 
   defp boot(account, simulator, opts) do
@@ -621,16 +723,41 @@ defmodule Tuist.Sandboxes.Simulators do
   (`Tuist.Sandboxes.Workers.ReapSimulatorsWorker`).
   """
   def reap do
-    idle = DateTime.add(now(), -@idle_seconds, :second)
     stuck = DateTime.add(now(), -@stuck_seconds, :second)
 
-    from(s in Simulator,
-      where:
-        (s.state == :ready and s.last_active_at < ^idle) or (s.state == :creating and s.inserted_at < ^stuck) or
+    reaped =
+      dynamic(
+        [s],
+        ^expired() or (s.state == :creating and s.inserted_at < ^stuck) or
           (s.state == :failed and s.updated_at < ^stuck)
-    )
+      )
+
+    from(s in Simulator, where: ^reaped)
     |> Repo.all()
     |> Enum.each(&remove/1)
+  end
+
+  # Ready simulators idle too long. The warm pool's emulators wait unused
+  # until claimed, and are replaced once old.
+  defp expired do
+    idle = DateTime.add(now(), -@idle_seconds, :second)
+
+    recycle = DateTime.add(now(), -@warm_max_age_seconds, :second)
+
+    dynamic(
+      [s],
+      s.state == :ready and
+        ((not is_nil(s.account_id) and s.last_active_at < ^idle) or
+           (is_nil(s.account_id) and s.inserted_at < ^recycle))
+    )
+  end
+
+  # A warm emulator (no account) gets a host of its own that no account
+  # owns, as an Android emulator always does.
+  defp reserve(nil, %Simulator{platform: :android} = simulator, _opts) do
+    with {:ok, host} <- Sandboxes.create_unowned_sandbox(host_attrs(:android)) do
+      simulator |> Ecto.Changeset.change(sandbox_id: host.id) |> Repo.update()
+    end
   end
 
   # Takes a slot on a host of the account and platform that has one, else
@@ -641,14 +768,16 @@ defmodule Tuist.Sandboxes.Simulators do
         {:ok, simulator}
 
       {:error, :no_slot} ->
-        attrs = Map.put(host_shape(platform), :lifetime_seconds, Sandbox.max_lifetime_seconds())
         wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
 
-        with {:ok, host} <- Sandboxes.create_sandbox(account, attrs, capacity_wait_ms: wait, simulator_host: true) do
+        with {:ok, host} <-
+               Sandboxes.create_sandbox(account, host_attrs(platform), capacity_wait_ms: wait, simulator_host: true) do
           take_slot(simulator, host)
         end
     end
   end
+
+  defp host_attrs(platform), do: Map.put(host_shape(platform), :lifetime_seconds, Sandbox.max_lifetime_seconds())
 
   defp host_shape(:ios), do: @host_shape
   defp host_shape(:android), do: Map.put(@android_host_shape, :template, Devices.android_template())
@@ -724,7 +853,10 @@ defmodule Tuist.Sandboxes.Simulators do
   defp delete_empty_host(%Sandbox{} = host) do
     {:ok, empty?} =
       Repo.transaction(fn ->
-        Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, host.account_id])
+        # An unowned (warm) host takes no other simulator, so needs no lock.
+        if host.account_id,
+          do: Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, host.account_id])
+
         empty? = not Repo.exists?(from(s in Simulator, where: s.sandbox_id == ^host.id))
         # `host_with_slot/2` passes over a host whose delete was asked for.
         if empty?, do: Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [delete_requested_at: now()])

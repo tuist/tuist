@@ -369,6 +369,11 @@ environment.
             - name: TUIST_SIMULATORS_BILLING_STARTS_AT
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.sandboxes.simulatorsAndroidWarm }}
+            # Warm Android emulators kept for creates to claim (Tuist.Sandboxes.Simulators).
+            - name: TUIST_SIMULATORS_ANDROID_WARM
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.sandboxes.archiveAfterHours }}
             # Hours an Amp Orb stays paused on its node before its disks move
             # to object storage (Tuist.Sandboxes.Archives).

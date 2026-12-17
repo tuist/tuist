@@ -24,7 +24,13 @@ defmodule Tuist.Sandboxes.Events do
   so slow boots can be told apart by host, and its template, which
   `Tuist.Runners.MacosSandboxWarmPools` learns each image's warm floor from.
   """
-  def record(%Sandbox{} = sandbox, event, extra \\ %{}) when event in @events do
+  def record(sandbox, event, extra \\ %{})
+
+  # A warm pool's host belongs to nobody until claimed, whose claim records
+  # its `created` and `started` (`Sandboxes.adopt/4`).
+  def record(%Sandbox{account_id: nil}, event, _extra) when event in @events, do: :ok
+
+  def record(%Sandbox{} = sandbox, event, extra) when event in @events do
     failed? = event == "failed"
     on_node? = failed? or event == "started"
 

@@ -10,6 +10,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
@@ -525,6 +526,132 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     # Android has no screen recording yet.
     assert {:error, :devices_unsupported} =
              Query.run({:simulator, :record_start}, account, %{"simulator_id" => emulator.id})
+  end
+
+  test "Android creates claim the warm pool's unowned emulators with their hosts, within their own limits" do
+    account = AccountsFixtures.account_fixture()
+    user = AccountsFixtures.user_fixture()
+    test_pid = self()
+    stub(Tuist.Environment, :simulators_android_warm, fn -> 1 end)
+
+    # A warm host boots for no account, and its emulator's command with it.
+    stub(Sandboxes, :create_unowned_sandbox, fn attrs ->
+      assert %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16} = attrs
+      send(test_pid, :warm_host_booted)
+      host = sandbox_fixture(platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, simulator_host: true)
+      Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [account_id: nil])
+      {:ok, %{host | account_id: nil}}
+    end)
+
+    stub(Sandboxes, :create_sandbox, fn account, attrs, _opts ->
+      assert %{platform: :linux, template: "android"} = attrs
+      send(test_pid, {:host_booted, account.id})
+      {:ok, sandbox_fixture(account: account, platform: :linux, template: "android", vcpus: 4, memory_mb: 8192)}
+    end)
+
+    stub(Commands, :start, fn sandbox, _params ->
+      now = DateTime.utc_now()
+
+      Repo.insert_all("sandbox_commands", [
+        %{
+          id: Ecto.UUID.dump!(Ecto.UUID.generate()),
+          sandbox_id: Ecto.UUID.dump!(sandbox.id),
+          account_id: sandbox.account_id,
+          command: "emulator",
+          deadline_at: DateTime.add(now, 6, :hour),
+          inserted_at: now,
+          updated_at: now
+        }
+      ])
+
+      {:ok, %{id: Ecto.UUID.generate()}}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      stdout =
+        case opts[:env] do
+          %{"TUIST_DEVICE" => "pixel" <> _ = type} ->
+            device = %{"name" => type, "udid" => "emulator-5554", "state" => "Booted"}
+            "emulator-5554\n" <> JSON.encode!(%{"devices" => %{"Android-14" => [device]}})
+
+          _ ->
+            ""
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    # The pool boots up to its size, owned by nobody, so no account lists it.
+    assert :ok = Simulators.refill_warm()
+    warm = await_warm()
+    assert_received :warm_host_booted
+    assert Repo.get!(Sandbox, warm.sandbox_id).account_id == nil
+    assert Simulators.list(account) == []
+    assert :ok = Simulators.refill_warm()
+    refute_received :warm_host_booted
+
+    # An account whose limits refuse the host boots its own, cold.
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 4})
+    assert {:ok, cold} = Simulators.create(account, nil, platform: :android)
+    assert cold.id != warm.id
+    assert_received {:host_booted, account_id}
+    assert account_id == account.id
+    assert Repo.get!(Simulator, warm.id).account_id == nil
+    Simulators.delete(cold)
+
+    # Within them, the create takes the warm emulator, its host and its
+    # command, booting none, and its billed session starts at the claim.
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 64, sandbox_memory_gb_limit: 256})
+    assert {:ok, claimed} = Simulators.create(account, nil, platform: :android, created_by_user_id: user.id)
+    refute_received {:host_booted, _}
+
+    assert %{id: id, account_id: account_id, state: :ready, device_id: "emulator-5554", created_by_user_id: user_id} =
+             claimed
+
+    assert {id, account_id, user_id} == {warm.id, account.id, user.id}
+    host = Repo.get!(Sandbox, warm.sandbox_id)
+    assert {host.account_id, host.created_by_user_id} == {account.id, user.id}
+
+    assert Repo.all(
+             from(c in "sandbox_commands", where: c.sandbox_id == type(^host.id, :binary_id), select: c.account_id)
+           ) ==
+             [account.id]
+
+    SandboxEvent.Buffer.flush()
+
+    assert ClickHouseRepo.all(
+             from(e in SandboxEvent,
+               where: e.sandbox_id == ^host.id,
+               order_by: e.event,
+               select: {e.account_id, e.event, e.boot_source}
+             )
+           ) == [{account.id, "created", ""}, {account.id, "started", "warm"}]
+
+    # The pool refills, and its emulators outlive the idle timeout until they
+    # are an hour old.
+    assert :ok = Simulators.refill_warm()
+    next = await_warm()
+    hour_ago = DateTime.add(DateTime.utc_now(:second), -3601, :second)
+    Repo.update_all(from(s in Simulator, where: s.id == ^next.id), set: [last_active_at: hour_ago])
+    Simulators.reap()
+    assert Repo.get(Simulator, next.id)
+
+    Repo.update_all(from(s in Simulator, where: s.id == ^next.id), set: [inserted_at: hour_ago])
+    Simulators.reap()
+    refute Repo.get(Simulator, next.id)
+    refute Repo.get(Sandbox, next.sandbox_id)
+    assert Repo.get!(Simulator, claimed.id).account_id == account.id
+  end
+
+  defp await_warm(attempts \\ 100) do
+    case Repo.one(from(s in Simulator, where: is_nil(s.account_id) and s.state == :ready)) do
+      nil when attempts > 0 ->
+        Process.sleep(20)
+        await_warm(attempts - 1)
+
+      simulator ->
+        simulator
+    end
   end
 
   test "device actions on a Linux sandbox that is not an android host are unsupported" do

@@ -868,8 +868,10 @@ defmodule Tuist.Sandboxes.Devices do
                              """
 
   # Waits for the emulator the command started to finish booting, wakes and
-  # unlocks it, then prints its serial and the session's devices. Two API 34
-  # emulators cold booted in 21 and 23 s on staging.
+  # unlocks it, and keeps its screen on, since a warm one waits up to an hour
+  # for its claim (`Simulators.refill_warm/0`), then prints its serial and the
+  # session's devices. Two API 34 emulators cold booted in 21 and 23 s on
+  # staging.
   @android_await_boot_script @android_prelude <>
                                """
                                for _ in $(seq 20); do [ -s "$dir/port" ] && break; sleep 0.5; done
@@ -884,6 +886,7 @@ defmodule Tuist.Sandboxes.Devices do
                                a shell getprop ro.build.version.release | tr -d '\\r' > "$dir/release"
                                a shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
                                a shell wm dismiss-keyguard >/dev/null 2>&1
+                               a shell svc power stayon true >/dev/null 2>&1
                                printf '%s\\n' "$s"
                                list
                                """

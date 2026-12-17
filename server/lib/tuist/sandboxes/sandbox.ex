@@ -277,6 +277,11 @@ defmodule Tuist.Sandboxes.Sandbox do
     validate_number(changeset, :workspace_gb, greater_than: 0, less_than_or_equal_to: @max_workspace_gb)
   end
 
+  # A simulator host may boot without an account, for the warm pool
+  # (`Tuist.Sandboxes.create_unowned_sandbox/2`).
+  defp required_on_create(%__MODULE__{simulator_host: true}), do: [:template, :vcpus, :memory_mb, :workspace_gb]
+  defp required_on_create(_sandbox), do: [:account_id, :template, :vcpus, :memory_mb, :workspace_gb]
+
   def create_changeset(sandbox, attrs) do
     sandbox
     |> cast(attrs, [
@@ -308,7 +313,7 @@ defmodule Tuist.Sandboxes.Sandbox do
       :created_by_user_id,
       :created_by_account_token_id
     ])
-    |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
+    |> validate_required(required_on_create(sandbox))
     |> validate_egress()
     |> validate_lifetime()
     |> validate_name()

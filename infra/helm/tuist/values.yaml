@@ -3555,6 +3555,11 @@ sandboxes:
   # billed, in ISO 8601. Set it when they are generally available. Empty
   # covers their usage as early access. Tuist.Sandboxes.Pricing.
   simulatorsBillingStartsAt: ""
+  # Android emulators kept booted for creates to claim, in about a second
+  # instead of 25 s (Tuist.Sandboxes.Simulators.refill_warm/0). Each holds
+  # an 8 GiB, 2 vCPU host that no account owns or pays for until a create
+  # claims it. 0 keeps no pool.
+  simulatorsAndroidWarm: 0
   # Hours an Amp Orb stays paused on its node before the server archives its
   # kernel, rootfs and workspace (not its memory image) to the account's
   # object storage and deletes the node copy, releasing its disk reservation.
