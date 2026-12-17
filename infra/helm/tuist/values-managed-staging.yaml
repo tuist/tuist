@@ -1151,7 +1151,7 @@ buildersFleet:
 # non-root Kata Job) on staging before canary and production.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:789e9018c7ce66d2cc512676a38ae1d52a8d0bda95a875cfbc5fc8b1ddb91729
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:2b2f74e39395ae0bb4ac652d44b2213c6108dac20439a1d4dbc010d6abfd8041
   registry:
     enabled: true
     host: images-staging.tuist.dev
