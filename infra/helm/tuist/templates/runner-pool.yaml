@@ -47,6 +47,13 @@ stacked image too.
 {{- with $pool.site }}
 {{- $rackFleets = append $rackFleets (include "tuist.rackSiteFleetName" (dict "root" $ "site" .)) }}
 {{- end }}
+{{- /* A rack host on a fleet of its own (`rackFleet.hosts[].nodeFleet`, such
+as a trial host) holds the rack's stacked images too. */}}
+{{- range $.Values.rackFleet.hosts | default list }}
+{{- with .nodeFleet }}
+{{- $rackFleets = append $rackFleets . }}
+{{- end }}
+{{- end }}
 {{- if and $rackStacked (has ($pool.fleetSelector | default "") $rackFleets) }}
 {{- with include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" .) }}
 {{- $image = . }}

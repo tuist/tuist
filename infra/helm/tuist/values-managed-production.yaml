@@ -2190,6 +2190,15 @@ rackFleet:
       power:
         pdu: larch-pdu-b
         outlet: "7"
+      # The 28 GB guest trial (`runnersFleet.pools` larch-trial-*): a fleet of
+      # its own, so customer jobs and the rack's warm pools stay off it, and
+      # room for two 28 GB guests. Measured on b07 with two CI guests
+      # (2026-12-17): its own processes held 3.8 GB and the kernel 3.6 GB of
+      # the 16 GB host share, disk cache 15 GB. Remove both, and the pools,
+      # once the trial is decided.
+      nodeFleet: tuist-tuist-rack-fleet-trial
+      machine:
+        hostMemoryMB: 57344
     - name: larch-runner-b08
       site: larch
       serial: HTMVK03CK0
@@ -2879,6 +2888,40 @@ runnersFleet:
       pod:
         cpuMilli: 8000
         memoryMB: 24576
+    # The 28 GB guest trial on larch-runner-b07 alone (its `nodeFleet`): the
+    # same host with today's 9 vCPU / 24 GB guests and with 9 vCPU / 28 GB
+    # ones, run one at a time with the runnersbench harness
+    # (`runs-on: tuist-larch-trial-24gb` / `tuist-larch-trial-28gb`) while
+    # the host's swap and compression are watched. Customer jobs never reach
+    # them. Scale to zero; remove them once the trial is decided.
+    - name: larch-trial-24gb
+      site: larch
+      platform: macos
+      xcodeVersion: "bundle-27"
+      dispatchLabel: tuist-larch-trial-24gb
+      fleetSelector: tuist-tuist-rack-fleet-trial
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 2
+        holdRecentPeak: false
+      pod:
+        cpuMilli: 9000
+        memoryMB: 24576
+    - name: larch-trial-28gb
+      site: larch
+      platform: macos
+      xcodeVersion: "bundle-27"
+      dispatchLabel: tuist-larch-trial-28gb
+      fleetSelector: tuist-tuist-rack-fleet-trial
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 2
+        holdRecentPeak: false
+      pod:
+        cpuMilli: 9000
+        memoryMB: 28672
 
 # Bare-metal vm-image-builder fleet — bakes the Tart VM images the
 # macosFleet and runnersFleet hosts run. Production is the only env

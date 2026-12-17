@@ -2361,6 +2361,8 @@ rackFleet:
   #                             # lends the host to another fleet's runner pools:
   #                             # its Node's tuist.dev/fleet label, which the
   #                             # rack fleet's own pools then skip
+  #     machine:                # overrides `machine` below for this host,
+  #       hostMemoryMB: 57344   # field by field
   #     nodeCluster:            # lends the host to another env: its Node
   #       kubeconfigItem: ""    # registers in that env's cluster with the
   #       cacheVolumesURL: ""   # kubeconfig in this 1Password item (field
