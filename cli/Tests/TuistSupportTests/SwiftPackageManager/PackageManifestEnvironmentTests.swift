@@ -82,8 +82,11 @@ struct PackageManifestEnvironmentTests {
             #expect(PackageManifestEnvironment.filtered(variables, forDependencyResolution: true)
                 == credentials.merging(["GITHUB_ACTIONS": "true"], uniquingKeysWith: { _, new in new }))
         }
-        await PackageManifestEnvironment.withConfiguration(.init(excludedVariablePatterns: ["GITHUB_TOKEN", "SSH_*"])) {
-            let native = PackageManifestEnvironment.filtered(variables, forDependencyResolution: true)
+        await PackageManifestEnvironment.withConfiguration(.init(excludedVariablePatterns: ["GITHUB_TOKEN", "SSH_*", "PATH"])) {
+            let withPath = variables.merging(["PATH": "/usr/bin:/bin"], uniquingKeysWith: { _, new in new })
+            #expect(PackageManifestEnvironment.filtered(withPath)?["PATH"] == nil)
+            let native = PackageManifestEnvironment.filtered(withPath, forDependencyResolution: true)
+            #expect(native?["PATH"] == "/usr/bin:/bin")
             #expect(native?["GITHUB_TOKEN"] == nil)
             #expect(native?["SSH_AUTH_SOCK"] == nil)
             #expect(native?["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] == "oidc-token")

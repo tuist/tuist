@@ -41,7 +41,10 @@ public enum PackageManifestEnvironment {
         guard !excludedVariablePatterns.isEmpty else { return nil }
 
         return variables.filter { key, _ in
-            (!matches(key: key, patterns: automaticPatterns) ||
+            // A project may exclude PATH to keep it out of manifest fingerprints, but native
+            // resolution still needs it to find git and unzip.
+            if forDependencyResolution, key == "PATH" { return true }
+            return (!matches(key: key, patterns: automaticPatterns) ||
                 automaticallyRetained(key, forDependencyResolution: forDependencyResolution)) &&
                 !matches(key: key, patterns: configuration.excludedVariablePatterns) ||
                 matches(key: key, patterns: configuration.includedVariablePatterns)

@@ -198,7 +198,12 @@ enum SystemProcess {
     )
         -> Subprocess.Environment
     {
-        if let customEnvironment {
+        if var customEnvironment {
+            // An embedder may leave PATH out of the manifest environment so it stays out of the
+            // fingerprint, but SwiftPM still needs it to find git and unzip.
+            if customEnvironment["PATH"] == nil, let path = Environment.current["PATH"] {
+                customEnvironment["PATH"] = path
+            }
             var values: [Subprocess.Environment.Key: String] = [:]
             var overrides: [Subprocess.Environment.Key: String?] = [:]
             for (key, value) in customEnvironment {

@@ -66,6 +66,21 @@ struct SupportTests {
     }
 
     @Test
+    func customProcessEnvironmentWithoutPathTakesTheProcessPathButNotItsFingerprint() async throws {
+        try await Environment.$values.withValue(["PATH": "/swifterpm-process/bin:/usr/bin", "HOME": "/home"]) {
+            try await Environment.withManifestEnvironment(["PACKAGE_FEATURE": "enabled"]) {
+                let inherited = try await SystemProcess.run("/usr/bin/env", [], customEnvironment: Environment.manifestValues)
+                #expect(inherited.stdoutString.contains("PATH=/swifterpm-process/bin:/usr/bin"))
+                #expect(!inherited.stdoutString.contains("HOME="))
+                #expect(ManifestEnvironmentFingerprint.current()
+                    == ManifestEnvironmentFingerprint.digest(for: ["PACKAGE_FEATURE": "enabled"]))
+            }
+            let own = try await SystemProcess.run("/usr/bin/env", [], customEnvironment: ["PATH": "/own/bin"])
+            #expect(own.stdoutString.contains("PATH=/own/bin\n"))
+        }
+    }
+
+    @Test
     func hashingAndRevisionHelpersAreStable() {
         let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         #expect(Hashing.sha256Hex(Data("abc".utf8)) == expected)
