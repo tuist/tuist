@@ -761,9 +761,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   booting at create saturated the guest during the session's first sync
   (19-31 s for 10 KB against 1.3-2 s, 2026-12-05). It boots the image's
   device itself, never a same-named clone: two devices of one name on one
-  runtime fail every `name=` xcodebuild destination. It boots the device with
-  PosterBoard disabled, whose per-boot wallpaper rendering slowed the
-  session's first test run (see the script's comment). That command first
+  runtime fail every `name=` xcodebuild destination. It boots the device, as
+  `create_device` boots its clones, without the background services in
+  `Devices`' `@disabled_services` (simslim's profile less push, StoreKit,
+  universal links and every service behind a framework an app can call):
+  PosterBoard's per-boot wallpaper rendering slowed the session's first test
+  run, and the rest cut a clone's boot from 10 s to about 5 s and its memory
+  from 10.6 GB to about 6.8 GB (see the list's comment). That command first
   signs the CLI in (`tuist auth token`) as `{:repository_mac, created_by}`
   and starts the `tuist.cas-proxy` launch agent. The creator can run
   commands on the Mac and read its credential, so through the API it is
@@ -1757,9 +1761,10 @@ socket, the poller and the caller share a replica:
   agent asks for a simulator (`create_simulator`, `POST .../simulators`) and
   gets a device in the device set named by the row's id on one of its
   account's Macs, which it drives with the device tools as `session`. Up to
-  three of an account's simulators share an 8 vCPU / 24 GiB Mac, six per
-  rack host (measured 2026-12-14: rendering apps took about two cores each
-  and a fourth restarted the guest); a create past that boots another. Never put two accounts'
+  four of an account's simulators share an 8 vCPU / 24 GiB Mac, eight per
+  rack host (measured 2026-12-17 with `@disabled_services` off: four
+  rendering apps held without swapping, a fifth swapped); a create past
+  that boots another. Never put two accounts'
   simulators on one Mac: simulators are processes of the VM's macOS, and the
   VM is the boundary. The Macs are ordinary `purpose: :agent` sandboxes so
   they keep counting against the account's macOS limit, marked

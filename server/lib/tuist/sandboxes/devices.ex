@@ -79,6 +79,91 @@ defmodule Tuist.Sandboxes.Devices do
   @privacy_services ~w(all calendar contacts-limited contacts location location-always photos-add photos
                        media-library microphone motion reminders siri)
 
+  # The background services a simulator we boot starts without, as launchd
+  # labels: simslim's default profile for iOS 27.2 (MobAI-App/simslim 0.17.0,
+  # MIT), less push (`apsd`), StoreKit testing (`storekitd`) and universal
+  # links (`swcd`), and less every service behind a framework an app can call:
+  # Photos, Contacts, Calendar, Reminders, widgets and Live Activities, App
+  # Intents, Spotlight, CallKit, CloudKit and accounts, Wallet and Apple Pay,
+  # HealthKit, HomeKit, speech, on-device models and MapKit snapshots.
+  # PosterBoard is among them. What stays off is Apple's own apps, analytics,
+  # sync and Siri. On a cloud simulator Mac (8 vCPU / 24 GiB, iOS 27.2 clones
+  # of the image's warm iPhone 18 Pro) a first clone booted in about 5 s
+  # instead of 10 and held about 6.8 GB instead of 10.6 GB. Four held up
+  # while each rendered nonstop; a fifth swapped (2026-12-17).
+  @disabled_services ~w(
+    com.apple.ClipServices.clipserviced com.apple.FamilyControlsAgent
+    com.apple.GameController.gamecontrollerd com.apple.Maps.geocorrectiond
+    com.apple.Maps.mapspushd com.apple.Maps.mapssyncd com.apple.PosterBoard
+    com.apple.RemoteManagementAgent com.apple.Safari.History
+    com.apple.Safari.SafeBrowsing.Service com.apple.Safari.passwordbreachd
+    com.apple.SafariBookmarksSyncAgent com.apple.ScreenTimeAgent
+    com.apple.ScreenTimeSettingsAgent com.apple.SecureBackupDaemon
+    com.apple.StatusKitAgent com.apple.TrustedPeersHelper com.apple.UsageTrackingAgent
+    com.apple.WebBookmarks.webbookmarksd com.apple.accessibility.axassetsd
+    com.apple.activityawardsd com.apple.activitysharingd com.apple.amsaccountsd
+    com.apple.amsengagementd com.apple.amsondevicestoraged com.apple.announced
+    com.apple.ap.adprivacyd com.apple.ap.promotedcontentd
+    com.apple.appleaccounttransparencyd com.apple.appleidsetupd
+    com.apple.appstorecomponentsd com.apple.appstored com.apple.askpermissiond
+    com.apple.asktod com.apple.assetsubscriptiond com.apple.assistant_cdmd
+    com.apple.assistant_service com.apple.avatarsd com.apple.businessservicesd
+    com.apple.carkitd com.apple.cdpd com.apple.ckdiscretionaryd
+    com.apple.cloudsettingssyncagent com.apple.communicationtrustd com.apple.companiond
+    com.apple.contacts.postersyncd com.apple.coreidvd com.apple.countryd
+    com.apple.dataaccess.dataaccessd com.apple.deviceaccessd com.apple.devicecheckd
+    com.apple.diagnosticextensionsd com.apple.email.maild com.apple.exchangesyncd
+    com.apple.facetimemessagestored com.apple.familycircled com.apple.familynotification
+    com.apple.feedbackd com.apple.financed com.apple.findmy.findmylocated
+    com.apple.finhealthd com.apple.fitcore com.apple.fitcore.session
+    com.apple.fitnesscoachingd com.apple.fitnessintelligenced com.apple.followupd
+    com.apple.gamesaved com.apple.generativeexperiencesd com.apple.geoanalyticsd
+    com.apple.healthappd com.apple.healthcontentd com.apple.healtheventsd
+    com.apple.healthrecordsd com.apple.homeeventsd com.apple.icloudmailagent
+    com.apple.icloudsubscriptionoptimizerd com.apple.identityservicesd com.apple.ids_simd
+    com.apple.imautomatichistorydeletionagent com.apple.imcore.imtransferagent
+    com.apple.imdpersistence.IMDPersistenceAgent com.apple.ind com.apple.itunescloudd
+    com.apple.itunesstored com.apple.jetpackassetd com.apple.knowledgeconstructiond
+    com.apple.managedassetsd com.apple.managedconfiguration.passcodenagd
+    com.apple.maps.destinationd com.apple.mediaanalysisd com.apple.mediaanalysisd.service
+    com.apple.medialibraryd com.apple.mediastream.mstreamd com.apple.mlhostd
+    com.apple.musicd com.apple.naturallanguaged com.apple.navd com.apple.newsd
+    com.apple.parsec-fbf com.apple.parsecd com.apple.peopled com.apple.photoanalysisd
+    com.apple.photosface com.apple.proactiveeventtrackerd
+    com.apple.protectedcloudstorage.protectedcloudkeysyncing com.apple.purplebuddy.budd
+    com.apple.rapportd com.apple.remotemanagementd com.apple.replicatord
+    com.apple.rtcreportingd com.apple.safarifetcherd com.apple.searchtoold
+    com.apple.securityuploadd com.apple.siri.acousticsignature
+    com.apple.siri.context.service com.apple.siriinferenced com.apple.siriknowledged
+    com.apple.sociallayerd com.apple.sosd com.apple.speechmodeltrainingd
+    com.apple.spotlightknowledged com.apple.spotlightknowledged.updater
+    com.apple.stickersd com.apple.storagedatad com.apple.suggestd com.apple.syncdefaultsd
+    com.apple.textunderstandingd com.apple.tipsd com.apple.triald com.apple.tvremoted
+    com.apple.videosubscriptionsd com.apple.voicebankingd com.apple.wcd com.apple.weatherd
+    com.apple.webkit.adattributiond com.apple.webkit.webpushd com.apple.webprivacyd
+  )
+
+  # Writes those overrides into the device's launchd store, the
+  # `disabled.plist` that `launchctl disable` would write and that CoreSimulator
+  # keeps on the host (`$overrides`), so the device boots without the services
+  # and keeps them off on its later boots. `simctl clone` does not copy it.
+  # Six services per PlistBuddy: from 15 `-c` commands in one call it
+  # overflows its stack and aborts after saving, leaving a crash report each
+  # time (macOS 27.2, 2026-12-17).
+  @disable_services_script "mkdir -p \"$overrides\"\n" <>
+                             Enum.map_join(
+                               Enum.chunk_every(@disabled_services, 6),
+                               "\n",
+                               fn services ->
+                                 "/usr/libexec/PlistBuddy " <>
+                                   Enum.map_join(
+                                     services,
+                                     " ",
+                                     &"-c 'Delete :#{&1}' -c 'Add :#{&1} bool true'"
+                                   ) <> " \"$overrides/disabled.plist\" >/dev/null 2>&1"
+                               end
+                             )
+
   # With `TUIST_SESSION`, `sim` works in that session's own CoreSimulator
   # device set, so agent sessions sharing a Mac neither list nor drive each
   # other's devices: a convenience between sessions of one account, not a
@@ -243,12 +328,12 @@ defmodule Tuist.Sandboxes.Devices do
                        cat "$err" >&2; exit 1; }
                    fi
                    [ -n "$set_dir" ] || echo "$udid" >> "$created"
-                   # Without PosterBoard, as `boot_in_background/2` boots: a
-                   # clone's first boot saturated all 8 vCPUs for 60 to 90 s,
-                   # slowing the other simulators on its Mac (production,
-                   # 2026-12-14), and PosterBoard only renders wallpapers.
+                   # Without `@disabled_services`, as `boot_in_background/2`
+                   # boots: a clone's first boot saturated all 8 vCPUs for 60
+                   # to 90 s, slowing the other simulators on its Mac
+                   # (production, 2026-12-14).
                    overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
-                   mkdir -p "$overrides" && /usr/libexec/PlistBuddy -c 'Add :com.apple.PosterBoard bool true' "$overrides/disabled.plist" >/dev/null 2>&1
+                   #{@disable_services_script}
                    sim boot "$udid" >&2 || exit 1
                    sim bootstatus "$udid" -b >/dev/null 2>&1 &
                    waiter=$!
@@ -661,17 +746,15 @@ defmodule Tuist.Sandboxes.Devices do
   # under another name leaves that destination on the shut-down original.
   # `create_device` then clones another shut-down device, or creates one.
   # It must come after `@pick_source` is defined.
-  # It boots without PosterBoard, which renders the wallpaper posters on
-  # every boot and kept the device busy for the session's first test:
-  # TuistNavigation's first run 30 s after the boot took 11–26 s with it
-  # (median 13.9 s, 8 runs) and 4–10 s without (median 5.9 s, 6 runs; Xcode
-  # 27.2, measured 2026-12-03). Launching an app after the boot to warm the
-  # device up made that run slower, 14–26 s. The home screen and apps still
-  # render. PosterBoard runs in the device's `user/foreground` domain, which
-  # `simctl boot --disabledJob` does not reach, so the script writes the
-  # override `launchctl disable` would: the device's `disabled.plist`, which
-  # CoreSimulator keeps on the host and the device's launchd reads at boot.
-  # It stays for the device's later boots.
+  # It boots without `@disabled_services`. Among them PosterBoard renders the
+  # wallpaper posters on every boot and kept the device busy for the
+  # session's first test: TuistNavigation's first run 30 s after the boot took
+  # 11–26 s with it (median 13.9 s, 8 runs) and 4–10 s without (median 5.9 s,
+  # 6 runs; Xcode 27.2, measured 2026-12-03). Launching an app after the boot
+  # to warm the device up made that run slower, 14–26 s. The home screen and
+  # apps still render. PosterBoard runs in the device's `user/foreground`
+  # domain, which `simctl boot --disabledJob` does not reach, hence the
+  # `disabled.plist` overrides. They stay for the device's later boots.
   # The boot itself waits until the session's first commands are done (a
   # command started after this one ended and none has run for 3 seconds), a
   # device action asks for it, or #{@background_boot_defer_seconds} seconds
@@ -734,7 +817,7 @@ defmodule Tuist.Sandboxes.Devices do
                             #{@pick_source}
                             [ -n "$src" ] || exit #{@device_not_found}
                             overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$src"
-                            mkdir -p "$overrides" && /usr/libexec/PlistBuddy -c 'Delete :com.apple.PosterBoard' -c 'Add :com.apple.PosterBoard bool true' "$overrides/disabled.plist" >/dev/null 2>&1
+                            #{@disable_services_script}
                             xcrun simctl boot "$src" || exit 1
                             xcrun simctl bootstatus "$src" -b >/dev/null
                             """

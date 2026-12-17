@@ -56,15 +56,15 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     :ok
   end
 
-  test "packs an account's simulators onto its Macs, three to a Mac, and never onto another account's" do
+  test "packs an account's simulators onto its Macs, four to a Mac, and never onto another account's" do
     account = AccountsFixtures.account_fixture()
     other = AccountsFixtures.account_fixture()
 
-    simulators = for _ <- 1..4, do: elem(Simulators.create(account, "iPhone 18 Pro"), 1)
+    simulators = for _ <- 1..5, do: elem(Simulators.create(account, "iPhone 18 Pro"), 1)
     {:ok, others} = Simulators.create(other, "iPhone 18 Pro")
 
     hosts = simulators |> Enum.frequencies_by(& &1.sandbox_id) |> Map.values() |> Enum.sort()
-    assert hosts == [1, 3]
+    assert hosts == [1, 4]
     assert Enum.all?(simulators, &(&1.state == :ready and is_binary(&1.device_id)))
     refute others.sandbox_id in Enum.map(simulators, & &1.sandbox_id)
     assert Repo.get!(Sandbox, others.sandbox_id).account_id == other.id

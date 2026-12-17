@@ -5,7 +5,7 @@ defmodule Tuist.Sandboxes.Simulators do
 
   An iOS simulator is a device `Tuist.Sandboxes.Devices.create/3` clones into
   the device set named by the simulator's own `id`, which the agent passes as
-  `session` to the device tools. Up to three of one account's iOS simulators
+  `session` to the device tools. Up to four of one account's iOS simulators
   share a Mac (`max_per_host/1`, see `@max_per_host`). An Android
   emulator is an AVD named by that `id` on a Linux sandbox of the `android`
   template, three to a host. A create past that boots another host for the
@@ -43,14 +43,16 @@ defmodule Tuist.Sandboxes.Simulators do
 
   require Logger
 
-  # iOS: three per 8 vCPU / 24 GiB VM, so six per rack host, which runs two
-  # such VMs (production, 2026-12-14, iPhone 18 Pro on iOS 27.2, every device
-  # driven at an agent's pace). Apps that sit still between taps held up to
-  # eight, swapping from four. Apps that keep rendering took about two cores
-  # each: two filled the VM, a third's create took up to 143 s and missed its
-  # AXe warm-up, and a fourth restarted the guest. Six was measured on idle
-  # iOS 26.5 home screens (2026-12-01).
-  @max_per_host %{ios: 3, android: 1}
+  # iOS: four per 8 vCPU / 24 GiB VM, so eight per rack host, which runs two
+  # such VMs. Devices boot without `Devices`' `@disabled_services`. With four
+  # iPhone 18 Pro clones (iOS 27.2) each rendering a canvas animation
+  # nonstop, the VM used every core and compressed 11 GB but never swapped,
+  # each create took 13-32 s, and describe-ui, tap and screenshot answered in
+  # 0.5-2.5 s. A fifth swapped 1.8 GB and its boot took 21 s (2026-12-17).
+  # Before the services were disabled, three rendering apps were the most a
+  # VM took: a third's create took up to 143 s and a fourth restarted the
+  # guest (production, 2026-12-14).
+  @max_per_host %{ios: 4, android: 1}
   @idle_seconds 900
   # A simulator still `creating` after this lost its create task, such as to
   # a server restart.
