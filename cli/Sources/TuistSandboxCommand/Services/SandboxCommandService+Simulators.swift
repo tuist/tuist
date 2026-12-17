@@ -32,12 +32,14 @@ extension SandboxCommandService {
         let (accountHandle, serverURL, previewID) = try await resolve(options, preview: previewID)
         let booting = platform == "android" ? "an Android emulator" : device ?? "a simulator"
         let simulator = try await step("Booting \(booting)...", done: "Simulator booted", options: options) {
-            try await simulatorsService.createSimulator(
+            let created = try await simulatorsService.createSimulator(
                 accountHandle: accountHandle,
                 serverURL: serverURL,
                 platform: platform,
-                device: device
+                device: device,
+                waitSeconds: Self.createWaitSeconds
             )
+            return try await awaitSimulator(created, accountHandle: accountHandle, serverURL: serverURL)
         }
         guard let previewID else {
             try output(simulator, options: options) { "\(Self.simulatorLine($0))\n\(Self.exportHint($0))" }
@@ -373,6 +375,39 @@ extension SandboxCommandService {
         return (options.account ?? link.pathComponents[1], serverURL, link.lastPathComponent)
     }
 
+    /// How long one create request waits for the simulator, under the 100 seconds Cloudflare gives a response
+    /// before it answers 524 in the server's place.
+    static let createWaitSeconds = 50
+    /// How long a simulator answered `creating` is followed: the server reaps a create stuck for 5 minutes.
+    static let createPollDeadline: TimeInterval = 6 * 60
+
+    /// Follows a simulator the server answered `creating` until it is `ready`, by listing the account's simulators,
+    /// and fails with the server's error when its create failed.
+    private func awaitSimulator(
+        _ created: ServerSimulator,
+        accountHandle: String,
+        serverURL: URL
+    ) async throws -> ServerSimulator {
+        var simulator = created
+        let deadline = now().addingTimeInterval(Self.createPollDeadline)
+        while simulator.state == "creating" {
+            guard now() < deadline else { throw SimulatorCreateError.timedOut(simulator.id) }
+            try await sleep(5)
+            let simulators = try await simulatorsService.listSimulators(accountHandle: accountHandle, serverURL: serverURL)
+            guard let current = simulators.first(where: { $0.id == simulator.id }) else {
+                throw SimulatorCreateError.gone(simulator.id)
+            }
+            simulator = current
+        }
+        if simulator.state == "failed" {
+            throw SandboxesServiceError.refused(.init(
+                message: simulator.error_message ?? "The simulator's create failed.",
+                code: simulator.error_code
+            ))
+        }
+        return simulator
+    }
+
     private static func exportHint(_ simulator: ServerSimulator) -> String {
         "Run `export \(SimulatorID.environmentVariable)=\(simulator.id)` to leave the ID out of later commands."
     }
@@ -383,6 +418,20 @@ extension SandboxCommandService {
         let host = simulator.sandbox_id.map { "  on sandbox \($0)" } ?? ""
         let error = simulator.error_message.map { ": \($0)" } ?? ""
         return "\(simulator.id)  \(simulator.device_type)\(runtime)  \(simulator.state)\(error)\(host)"
+    }
+}
+
+enum SimulatorCreateError: LocalizedError, Equatable {
+    case timedOut(String)
+    case gone(String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .timedOut(id):
+            return "Simulator \(id) is still booting after \(Int(SandboxCommandService.createPollDeadline / 60)) minutes. Check it with `tuist simulator list`."
+        case let .gone(id):
+            return "Simulator \(id) was deleted before it booted. Create another one."
+        }
     }
 }
 

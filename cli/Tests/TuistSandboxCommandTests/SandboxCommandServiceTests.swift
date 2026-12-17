@@ -49,6 +49,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             configLoader: configLoader,
             serverEnvironmentService: serverEnvironmentService,
             sandboxesService: sandboxesService,
+            simulatorsService: simulatorsService,
             now: { clock.now },
             sleep: { clock.advance($0) },
             onWait: { clock.notice($0) }
@@ -130,6 +131,51 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             options: Self.values(account: "other-account"), sandboxID: Self.id, port: 4000
         )
         #expect(ui().contains("HTTPS URL revoked"))
+    }
+
+    private static func simulator(state: String, sandbox: Bool = true, error: Bool = false) -> String {
+        let host = sandbox ? #""sandbox_id":"\#(id)","device_id":"UDID","runtime":"iOS 27.2","# : ""
+        let failure = error ? #""error_code":"fleet_busy","error_message":"Every sandbox host is busy.","# : ""
+        return """
+        {"id":"\(id)","platform":"ios",\(host)\(failure)"session":"\(id)","device_type":"iPhone 18 Pro",\
+        "state":"\(state)","last_active_at":"2026-12-17T10:00:00Z","inserted_at":"2026-12-17T10:00:00Z"}
+        """
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func aSimulatorAnsweredCreatingIsFollowedUntilItIsReady() async throws {
+        let clock = FakeClock()
+        given(simulatorsService).createSimulator(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            platform: .value("ios"),
+            device: .value(nil),
+            waitSeconds: .value(SandboxCommandService.createWaitSeconds)
+        ).willReturn(try Self.decode(Self.simulator(state: "creating", sandbox: false)))
+        given(simulatorsService).listSimulators(accountHandle: .any, serverURL: .any)
+            .willReturn([try Self.decode(Self.simulator(state: "creating", sandbox: false))])
+            .listSimulators(accountHandle: .any, serverURL: .any)
+            .willReturn([try Self.decode(Self.simulator(state: "ready"))])
+
+        try await subject(clock: clock).createSimulator(options: Self.values(json: true), platform: "ios", device: nil)
+
+        #expect(clock.elapsed == 10)
+        #expect(ui().contains("ready"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func aSimulatorWhoseCreateFailedAfterAnsweringFailsWithTheServersError() async throws {
+        given(simulatorsService).createSimulator(
+            accountHandle: .any, serverURL: .any, platform: .any, device: .any, waitSeconds: .any
+        ).willReturn(try Self.decode(Self.simulator(state: "creating", sandbox: false)))
+        given(simulatorsService).listSimulators(accountHandle: .any, serverURL: .any)
+            .willReturn([try Self.decode(Self.simulator(state: "failed", sandbox: false, error: true))])
+
+        await #expect(throws: SandboxesServiceError.refused(.init(message: "Every sandbox host is busy.", code: "fleet_busy"))) {
+            try await self.subject(clock: FakeClock()).createSimulator(
+                options: Self.values(json: true), platform: "ios", device: nil
+            )
+        }
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

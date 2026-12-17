@@ -27,9 +27,16 @@ public protocol SimulatorsServicing: Sendable {
     func listSimulators(accountHandle: String, serverURL: URL) async throws -> [ServerSimulator]
     /// Boots a simulator of `platform` (`ios`, the server's default, or `android`) and the device type, such as
     /// `iPhone 18 Pro` or `pixel_7` (the platform's default when nil), on a host of the account: a Mac, or for Android
-    /// a Linux sandbox, booting a new one when the account's are full. It answers once the simulator is ready.
-    func createSimulator(accountHandle: String, serverURL: URL, platform: String?, device: String?) async throws
-        -> ServerSimulator
+    /// a Linux sandbox, booting a new one when the account's are full. It answers once the simulator is ready, or,
+    /// with `waitSeconds`, after that long with the simulator still `creating`, which keeps booting on the server
+    /// (servers before it ignore the field and wait).
+    func createSimulator(
+        accountHandle: String,
+        serverURL: URL,
+        platform: String?,
+        device: String?,
+        waitSeconds: Int?
+    ) async throws -> ServerSimulator
     func deleteSimulator(accountHandle: String, serverURL: URL, simulatorID: String) async throws
     func sendSimulatorInput(
         accountHandle: String,
@@ -99,13 +106,14 @@ public struct SimulatorsService: SimulatorsServicing { // swiftlint:disable:this
         accountHandle: String,
         serverURL: URL,
         platform: String?,
-        device: String?
+        device: String?,
+        waitSeconds: Int?
     ) async throws -> ServerSimulator {
         let platform = platform.flatMap(Operations.createSimulator.Input.Body.jsonPayload.platformPayload.init(rawValue:))
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).createSimulator(.init(
                 path: .init(account_handle: accountHandle),
-                body: .json(.init(device: device, platform: platform))
+                body: .json(.init(device: device, platform: platform, wait_seconds: waitSeconds))
             ))
         }
         switch response {
