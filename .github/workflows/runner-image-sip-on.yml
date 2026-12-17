@@ -56,6 +56,7 @@ jobs:
     timeout-minutes: 120
     outputs:
       image: ${{ steps.source.outputs.target }}
+      source: ${{ steps.source.outputs.ref }}
     env:
       VM_NAME: sip-on-${{ github.run_id }}-${{ github.run_attempt }}
       CHECK_NAME: sip-check-${{ github.run_id }}-${{ github.run_attempt }}
@@ -135,6 +136,7 @@ jobs:
           guest 60 "ls -ldO $ww 2>&1; true"
           # Loaded at every boot from here on.
           guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist'
+          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-volumes.plist /Library/LaunchDaemons/dev.tuist.tenant-volumes.plist'
           # With SIP on, root run through the guest agent gets EPERM deleting a
           # tenant's /var/folders entries and parts of its home, so removal
           # stops. tart exec is the control plane; grant it Full Disk Access
@@ -206,4 +208,15 @@ jobs:
     uses: ./.github/workflows/shared-tenant-escape-test.yml
     with:
       image: ${{ needs.derive.outputs.image }}
+    secrets: inherit
+
+  # TEMPORARY control, remove before landing: the same suite on the SIP-off
+  # release on the same builder. openurl and screenshots failed on the SIP-on
+  # image even as runner; this tells SIP from the builder's capacity.
+  escape-test-sip-off-control:
+    needs: [derive, escape-test]
+    if: always() && inputs.escape_test && needs.derive.result == 'success'
+    uses: ./.github/workflows/shared-tenant-escape-test.yml
+    with:
+      image: ${{ needs.derive.outputs.source }}
     secrets: inherit
