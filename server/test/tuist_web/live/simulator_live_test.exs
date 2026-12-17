@@ -86,4 +86,14 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     assert_raise NotFoundError, fn -> live(conn, ~p"/#{account.name}/simulators/#{foreign.id}") end
   end
+
+  test "is not found without the account's cloud simulators flag", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn ^account -> false end)
+
+    assert_raise NotFoundError, fn -> live(conn, ~p"/#{account.name}/simulators/#{simulator.id}") end
+  end
 end

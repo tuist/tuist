@@ -308,11 +308,12 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     {:ok, mac_simulator} = Simulators.create(account, "iPhone 18 Pro")
 
     # Closed until the account's flag opens it, before any host boots.
-    stub(Tuist.FeatureFlags, :android_emulators_enabled?, fn ^account -> false end)
+    stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn ^account -> false end)
     assert {:error, {:platform_not_enabled, :android}} = Simulators.create(account, nil, platform: :android)
+    assert {:error, {:platform_not_enabled, :ios}} = Simulators.create(account, "iPhone 18 Pro")
     refute_received {:emulator, _}
 
-    stub(Tuist.FeatureFlags, :android_emulators_enabled?, fn ^account -> true end)
+    stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn ^account -> true end)
     emulators = for _ <- 1..2, do: elem(Simulators.create(account, nil, platform: :android), 1)
 
     assert emulators |> Enum.map(& &1.sandbox_id) |> Enum.uniq() |> length() == 2

@@ -3391,7 +3391,7 @@ sandboxes:
   # and always installed on demand by sandboxd, on a node's first android
   # sandbox. Emulator disks live on the workspace, so the rootfs is the
   # default's plus the SDK. Off by default; the server's
-  # `:android_emulators` account flag gates who may create emulators.
+  # `:cloud_simulators` account flag gates who may create emulators.
   androidTemplate:
     enabled: false
     tagSuffix: "-android"

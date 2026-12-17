@@ -2943,7 +2943,7 @@ sandboxes:
     enabled: true
     onDemand: true
   # Android emulator hosts. Installed on demand by the node a host lands on;
-  # only accounts with the :android_emulators flag create them.
+  # only accounts with the :cloud_simulators flag create them.
   androidTemplate:
     enabled: true
   nodePools:
