@@ -28,10 +28,11 @@ defmodule Tuist.Tests.Workers.CorrectTestCaseRunFlakyStateWorkerTest do
 
     insert_correction(run)
 
-    args = %{batch_id: "one-run", test_case_run_ids: [run.id]}
+    args = %{batch_id: "one-run"}
+    meta = %{test_case_run_ids: [run.id]}
 
-    assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, args)
-    assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, args)
+    assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, args, meta: meta)
+    assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, args, meta: meta)
 
     assert physical_tuple_count(project.id, test_case_id, run.id) == 2
     assert latest_flaky_state(project.id, test_case_id, run.id)
