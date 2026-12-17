@@ -543,6 +543,7 @@ impl AuthEngine {
     /// Where the credential that authorized a request was issued, when it
     /// carried a signed origin. For usage attribution only.
     pub fn origin(&self, authorization: &str) -> Option<Arc<str>> {
+        let authorization = policy::trim_field_value(authorization);
         if authorization.is_empty() {
             return None;
         }
