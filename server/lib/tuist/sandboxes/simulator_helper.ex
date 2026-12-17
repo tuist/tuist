@@ -13,12 +13,16 @@ defmodule Tuist.Sandboxes.SimulatorHelper do
   message with a result per op that ran and, on failure, the failed op's
   index and error code (`infra/simstream`, `Batch.swift`).
 
-  Each replica keeps at most one connection per simulator, in a process
-  registered under the simulator's ID, and runs batches on it one at a time.
-  It is disposable: losing it costs the next action a new connection (0.2 to
-  0.8 s). An open relay connection holds the Mac awake, so the connection
-  closes 10 seconds after its last batch, the grace a
-  created or resumed Mac gets, and the Mac still pauses between bursts.
+  The cluster keeps at most one connection per simulator, in a process
+  registered with `:global` under the simulator's ID, and runs batches on it
+  one at a time; every replica sends its batches there. With a connection per
+  replica, an agent acting every few seconds reconnected on most actions (210
+  to 300 ms a tap against 115 to 160 ms warm, 8 replicas, production,
+  2026-12-17). It is disposable: losing it, or its replica, costs the next
+  action a new connection (0.2 to 0.8 s). An open relay connection holds the
+  Mac awake, so the connection closes 10 seconds after its last batch, the
+  grace a created or resumed Mac gets, and the Mac still pauses between
+  bursts.
   """
   use GenServer, restart: :temporary
 
@@ -75,11 +79,11 @@ defmodule Tuist.Sandboxes.SimulatorHelper do
   end
 
   defp session(simulator, host) do
-    case Registry.lookup(__MODULE__.Registry, simulator.id) do
-      [{pid, _}] ->
+    case :global.whereis_name(name(simulator.id)) do
+      pid when is_pid(pid) ->
         {:ok, pid}
 
-      [] ->
+      :undefined ->
         args = %{id: simulator.id, host: host, token: token(simulator)}
 
         case DynamicSupervisor.start_child(__MODULE__.Supervisor, {__MODULE__, args}) do
@@ -90,7 +94,9 @@ defmodule Tuist.Sandboxes.SimulatorHelper do
     end
   end
 
-  def start_link(args), do: GenServer.start_link(__MODULE__, args, name: {:via, Registry, {__MODULE__.Registry, args.id}})
+  def start_link(args), do: GenServer.start_link(__MODULE__, args, name: {:global, name(args.id)})
+
+  def name(simulator_id), do: {__MODULE__, simulator_id}
 
   @impl GenServer
   def init(args), do: {:ok, Map.merge(args, %{socket: nil, buffer: "", next_id: 1})}

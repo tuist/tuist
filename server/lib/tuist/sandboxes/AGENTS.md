@@ -1851,7 +1851,8 @@ socket, the poller and the caller share a replica:
   `batch.py`'s `replace_text`, since selecting the old text takes Cmd+A,
   which the helper lacks.
   Never run it as a sandbox command: a running command keeps the Mac from
-  pausing. `SimulatorHelper` keeps one WebSocket per simulator per replica
+  pausing. `SimulatorHelper` keeps one WebSocket per simulator in the
+  cluster (a `:global` name, so every replica's batches reach one session)
   through `Sandboxes.open_port` and closes it after 10 s idle, so the Mac
   still pauses between bursts; it is a disposable cache. An answer of
   `helper_unavailable` (no helper, an older image, text or buttons SimEngine

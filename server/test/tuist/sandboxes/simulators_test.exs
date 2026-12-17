@@ -17,6 +17,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Simulators
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
@@ -791,7 +792,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert simulator.helper_port in 3400..3499
     assert_received {:exec, %{"TUIST_HELPER_PORT" => port, "TUIST_HELPER_TOKEN" => token}}
     assert port == to_string(simulator.helper_port)
-    assert token == Tuist.Sandboxes.SimulatorHelper.token(simulator)
+    assert token == SimulatorHelper.token(simulator)
 
     button = %{
       "type" => "Button",
@@ -893,7 +894,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     # The session keeps its connection for the next batch; stop it while this
     # test still owns what its idle close records.
-    [{session, _}] = Registry.lookup(Tuist.Sandboxes.SimulatorHelper.Registry, simulator.id)
+    session = :global.whereis_name(SimulatorHelper.name(simulator.id))
     Ecto.Adapters.SQL.Sandbox.allow(Repo, self(), session)
     Mimic.allow(Sandboxes, self(), session)
     GenServer.stop(session)

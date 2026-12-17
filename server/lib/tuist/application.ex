@@ -408,8 +408,8 @@ defmodule Tuist.Application do
           # Subscribe only after PubSub is running, not while dependencies boot.
           FunWithFlags.Supervisor,
           Tuist.Sandboxes.NodePresence,
-          # Cloud simulators' helper connections, one per simulator a replica drives.
-          {Registry, keys: :unique, name: Tuist.Sandboxes.SimulatorHelper.Registry},
+          # Cloud simulators' helper connections, one per simulator in the
+          # cluster, registered with :global.
           {DynamicSupervisor, name: Tuist.Sandboxes.SimulatorHelper.Supervisor, strategy: :one_for_one},
           Tuist.KeyValueStore.Invalidator,
           {Tuist.RateLimit.InMemory, [clean_period: to_timeout(hour: 1)]},
