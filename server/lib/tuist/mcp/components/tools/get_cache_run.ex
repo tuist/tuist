@@ -21,7 +21,7 @@ defmodule Tuist.MCP.Components.Tools.GetCacheRun do
       "type" => "object",
       "properties" => %{
         "id" => %{"type" => "string"},
-        "duration" => %{"type" => "integer"},
+        "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
         "status" => %{"type" => "string"},
         "tuist_version" => %{"type" => "string"},
         "swift_version" => %{"type" => "string"},
@@ -70,11 +70,8 @@ defmodule Tuist.MCP.Components.Tools.GetCacheRun do
   @impl EMCP.Tool
   def description,
     do:
-      "Get detailed information about a specific cache run, including a temporary download URL (valid for 15 minutes) " <>
-        "for its session archive, the CLI's logs of the run. The URL is presigned and not checked for existence: a " <>
-        "run whose session was never uploaded, or has since been pruned, answers 404 on download. The cache_run_id " <>
-        "can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/runs/{id}. " <>
-        "It is null for callers who are not members of the project, such as visitors of a public project."
+      "Get one `tuist cache` run's arguments, duration (ms) and targets hit locally or remotely. " <>
+        "Only project members get a 15-minute CLI log URL. Missing or pruned archives return 404."
 
   def execute(conn, %{"cache_run_id" => cache_run_id}) do
     cache_run_id = MCPTool.resource_id(cache_run_id)

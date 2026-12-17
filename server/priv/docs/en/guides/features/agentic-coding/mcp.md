@@ -336,17 +336,14 @@ Every tool publishes a human-readable description together with explicit input a
 
 Tools that take the identifier of a single record, such as `build_run_id`, `test_run_id`, `test_case_id`, `bundle_id`, `run_id`, `generation_id`, or `cache_run_id`, also accept the Tuist dashboard URL of that record. Paste the URL straight from the browser instead of extracting the identifier from it.
 
-`get_xcode_build`, `get_test_run`, `get_gradle_build`, and `get_project` can include `side_quests`: Tuist capabilities the project isn't using that the record shows would help. Each has an `id`, a `tip` stating the evidence it is based on, and a `docs` link. Agents are asked to finish the user's request first, mention the side quests that apply, and act on one only when the user agrees. They are only returned to members of the project's account, whether they connect with a user session, an MCP token, or an agent identity:
+#### Organization analytics
 
-| ID | Tool | Suggested when |
-|----|------|----------------|
-| `xcode_compilation_cache` | `get_xcode_build` | A processed clean build with Xcode 26 or later ran no cacheable compilation tasks. |
-| `gradle_build_cache` | `get_gradle_build` | A build executed cacheable tasks without Gradle's build cache computing a key for any of them, meaning the build cache was off. |
-| `flaky_test_quarantine` | `get_test_run` | A run had flaky tests and no enabled automation in the project mutes or skips them. Not suggested for Struo projects. |
-| `test_sharding` | `get_test_run` | An unsharded CI run took 10 minutes or more, in a build system Tuist can shard. The tip says how many tests selective testing already skipped, when it did. |
-| `tuist_runners` | `get_xcode_build`, `get_test_run` | A CI run used GitHub Actions, Bitrise, GitLab CI, or Buildkite machines and the account has never run a job on Tuist Runners. Only on tuist.dev. |
-| `pull_request_comments` | `get_xcode_build`, `get_test_run` | A GitHub Actions run belongs to a project that isn't connected to its GitHub repository. |
-| `other_build_systems` | `get_project` | The account doesn't use Tuist with every supported build system. The tip lists the files that identify the others, so the agent can check the repository. |
+Call `get_organization_context` with an `account_handle` to compare the last seven days of activity across build systems. The optional `domains` list limits the result to `testing` or `builds`. By default the tool returns both when permitted.
+
+- `testing` counts completed CI runs, runs with flaky tests, sharded runs, and successful unsharded runs lasting at least ten minutes. It also reports how many projects contributed runs.
+- `builds` counts clean Xcode builds, builds with cache hits, and clean builds on Xcode 26 or later that took at least two minutes and reported no cacheable tasks. Cache hits include incremental builds.
+
+The caller needs organization-wide project access and permission to read the corresponding tests or builds. Restricted project tokens, public visitors, WebMCP and Atlas operators receive no organization context. Self-hosted installations [opt in](/guides/server/self-host/server#organization-context). Tuist refreshes counts daily and omits groups with no recent data.
 
 #### Documentation and community search
 
@@ -389,8 +386,8 @@ Every operation has fixed limits for concurrency, duration, traversal, bytes rea
 | `add_organization_member` | Update an existing member's role, or add a user who signed in through the organization's single sign-on. Anyone else must be invited with `invite_organization_member` and joins only after accepting; the tool answers the same way whether or not the email belongs to a Tuist user. Accepts `user` (the default), `admin`, or `viewer`, where a viewer can read dashboards and runs but cannot change anything. | `organization_handle`, `email` |
 | `invite_organization_member` | Invite an email address to an organization, whether or not it belongs to an existing Tuist user. Tuist emails an acceptance link that expires after 14 days; when the server cannot send email, `email_sent` is `false` and the link must be copied from the dashboard. Accepts `user` (the default), `admin`, or `viewer`. Requires organization administrator permission. | `organization_handle`, `email` |
 | `cancel_organization_invitation` | Cancel a pending organization invitation so its link can no longer be accepted. Requires organization administrator permission. | `organization_handle`, `email` |
-| `list_projects` | List all projects accessible to the authenticated user. | None |
-| `get_project` | Get a project's configuration, connected repository URL, and sandbox prebuild schedule. | `account_handle`, `project_handle` |
+| `list_projects` | List accessible projects with their full handles, build systems and default branches. | None |
+| `get_project` | Get a project's visibility, default branch, build system, connected repository URL and sandbox prebuild schedule. | `account_handle`, `project_handle` |
 | `update_project` | Update default branch, visibility, or `sandbox_prebuild_interval_hours` (6, 24, 168, or 0 to disable). Omitted fields stay unchanged. Requires project update permission; scheduled Linux and macOS prebuilds incur sandbox usage charges. | `account_handle`, `project_handle` |
 | `connect_project_repository` | Link a project to a GitHub repository that the account's GitHub App installation can access. The project adopts the repository's default branch. Requires project administrator permission. | `account_handle`, `project_handle`, `repository_full_handle` |
 | `disconnect_project_repository` | Remove a project's link to its GitHub repository. Requires project administrator permission. | `account_handle`, `project_handle` |
@@ -420,10 +417,10 @@ These tools manage the authenticated user's own notification rules: when an even
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
-| `list_runner_jobs` | List continuous-integration runner jobs for an account. | `account_handle` |
+| `list_runner_jobs` | Compare enqueue, claim, start and completion times to distinguish queue delays from slow jobs. | `account_handle` |
 | `get_runner_job` | Get a continuous-integration runner job, including whether its machine ran out of memory, what it stopped, and what to change. | `account_handle`, `workflow_job_id` |
-| `list_runner_job_steps` | List the steps recorded for a continuous-integration runner job. | `account_handle`, `workflow_job_id` |
-| `list_runner_job_metrics` | List machine metrics recorded for a continuous-integration runner job. | `account_handle`, `workflow_job_id` |
+| `list_runner_job_steps` | Inspect step names, timings and outcomes for one job. | `account_handle`, `workflow_job_id` |
+| `list_runner_job_metrics` | Inspect CPU, memory, disk, network and out-of-memory events for one job. | `account_handle`, `workflow_job_id` |
 | `list_runner_job_logs` | List up to 500 captured log lines for a continuous-integration runner job. | `account_handle`, `workflow_job_id` |
 | `start_remote_build` | Build or test a project at a commit pushed to its connected GitHub repository on the account's runners, as `tuist xcodebuild --remote` (`action` `build` or `test`, with `scheme`) and `tuist gradle --remote` (`action` `gradle`, with `arguments`) do, and return the job. A built app becomes a private Preview; a Gradle build shares its APK with the newest Tuist release. Requires account administration or the `account:remote_builds:write` scope. | `account_handle`, `project_handle`, `action`, `commit_sha` |
 | `run_runner_job_command` | Run a bash command in a claimed or running runner job's VM, as the job's user, through the job's interactive shell, and return its exit status and up to 64 KiB of output. Times out after `timeout_seconds` (default 30, at most 120). Refused while a person has a terminal open on the job; after one closes, it first waits up to 60 seconds for them to reconnect. Requires a signed-in account member with interactive runner access; every call is logged. | `account_handle`, `workflow_job_id`, `command` |
@@ -597,11 +594,11 @@ Build-detail tools for Xcode, Gradle, Bazel, Mix and Cargo expose the existing `
 | `list_xcode_builds` | List Xcode build runs for a project. | `account_handle`, `project_handle` |
 | `get_xcode_build` | Get detailed information about a specific Xcode build run, including a temporary download URL for the archive holding the raw `.xcactivitylog`. | `build_run_id` |
 | `list_xcode_build_targets` | List build targets for a specific Xcode build run. | `build_run_id` |
-| `list_xcode_build_files` | List compiled files for a specific Xcode build run. | `build_run_id` |
+| `list_xcode_build_files` | List files by compilation duration in milliseconds, slowest first by default. | `build_run_id` |
 | `list_xcode_build_steps` | List recorded build steps with timings and outcomes, without log text. | `build_run_id` |
 | `get_xcode_build_step` | Get one recorded build step, including its log and truncation flag. | `build_run_id`, `step_id` |
 | `list_xcode_build_issues` | List build issues (warnings and errors) for a specific build run. | `build_run_id` |
-| `list_xcode_build_cache_tasks` | List cacheable tasks (cache hits/misses) for a specific Xcode build run. | `build_run_id` |
+| `list_xcode_build_cache_tasks` | Inspect compilation cache hits, misses, read/write times in milliseconds and CAS node IDs for one build. | `build_run_id` |
 | `list_xcode_build_cas_outputs` | List [content-addressable storage](https://en.wikipedia.org/wiki/Content-addressable_storage) outputs for a specific Xcode build run. | `build_run_id` |
 
 `list_xcode_build_steps` returns pages of 20 steps by default (maximum 100 via `page_size`), with `page` and `pagination_metadata` for navigation. Use `search` to match titles, projects, or targets, or filter exact `project`, `target`, `category` (for example, `swiftCompilation`), and `status` (`success` or `failure`). Sort by `duration_ms` for slowest first (the default) or `start_ms` for chronological order. Step IDs break ties and are returned as decimal strings to preserve their full 64-bit precision. IDs are scoped to a build and should not be matched across builds.
@@ -769,15 +766,19 @@ New observations are indexed after deployment; this feature does not backfill ex
 
 #### Tests
 
+Test durations are in milliseconds. A `null` selective testing summary means Tuist has no summary for that run. It doesn't tell you whether the project disabled selective testing.
+
+A flaky test can pass and fail across separate runs. To check for a pass on retry, use `get_test_case_run`. Look for a failure followed by success in `repetition_number` order for the same `test_case_run_argument_id` with `source: run`. Tuist lists stress reruns separately as `source: stress`. Empty `repetitions` means the report has no attempt history.
+
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_test_runs` | List test runs for a project, each with its `selective_testing_strategy`. Filter by `selective_testing` (`coverage`, which includes coverage-based selection's fallbacks, or `module_hash`). The `query` fields are `git_branch`, `scheme`, `status`, and `selective_testing`: `field:"value"` matches exactly, `field~"value"` matches a case-insensitive substring (not on `selective_testing`), and a leading `-` negates either operator. For example, `-git_branch~"gh-readonly-queue"` excludes merge-queue branches. Whitespace-separated query filters and explicit arguments combine with AND semantics. | `account_handle`, `project_handle` |
 | `get_test_run` | Get detailed metrics for a test run, including its own code coverage (`coverage`: whether it measured any, its lines and figure, and whether it was partial or ran from a dirty checkout), its selective testing summary (`selective_testing`: strategy, baseline commit, and requested, selected, skipped and estimated test counts, the ones test selection effectiveness is computed from), and temporary download URLs for its result bundle (`.xcresult`) and for the session archive (CLI logs) of the command that ran it, or `null` when no command is linked to the run or you are not a member of the project. A sharded run's `result_bundle_url` is the first reporting shard's bundle; `shard_result_bundles` lists a bundle for every shard report, CI retries included, with its shard index and status, so a shard that failed without a failing test can be inspected. | `test_run_id` |
 | `list_test_module_runs` | List test module runs for a specific test run. | `test_run_id` |
 | `list_test_suite_runs` | List test suite runs for a specific test run, optionally filtered by module. | `test_run_id` |
-| `list_test_cases` | List test cases for a project (supports filters like `flaky`). | `account_handle`, `project_handle` |
+| `list_test_cases` | Filter tests by their current flaky flag and state (enabled, muted or skipped). | `account_handle`, `project_handle` |
 | `get_test_case` | Get detailed metrics for a test case including reliability rate, flakiness rate, and run counts. | `test_case_id` or `identifier` + `account_handle` + `project_handle` |
-| `list_test_case_runs` | List test case runs, optionally filtered by test case or test run. | `account_handle`, `project_handle` |
+| `list_test_case_runs` | Find executions marked flaky in one run with `test_run_id` and `flaky: true`, or inspect one test's history with `test_case_id`. | `account_handle`, `project_handle` |
 | `get_test_case_run` | Get failure details and repetitions for a specific test case run and, when its run's coverage-based selection kept the test, why (`selective_testing`: decision, reason, the changed file that matched, and shard). | `test_case_run_id` |
 | `list_test_case_run_attachments` | List attachments for a test case run. Each attachment includes a temporary download URL. | `test_case_run_id` |
 | `list_test_case_events` | List state changes for a test case, such as muting or skipping it. | `test_case_id` |

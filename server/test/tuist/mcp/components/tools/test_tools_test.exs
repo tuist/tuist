@@ -973,7 +973,12 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
                issue_type: "assertion_failure"
              }
            ],
-           repetitions: []
+           repetitions: [
+             %{test_case_run_argument_id: "b", source: "run", repetition_number: 1, status: "success", duration: 30},
+             %{test_case_run_argument_id: "a", source: "stress", repetition_number: 1, status: "success", duration: 40},
+             %{test_case_run_argument_id: "a", source: "run", repetition_number: 2, status: "failure", duration: 50},
+             %{test_case_run_argument_id: "a", source: "run", repetition_number: 1, status: "failure", duration: 60}
+           ]
          }}
       end)
 
@@ -996,6 +1001,16 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       assert length(result["failures"]) == 1
       assert hd(result["failures"])["message"] == "XCTAssertEqual failed"
       assert result["selective_testing"]["reason"] == "impacted"
+
+      assert Enum.map(
+               result["repetitions"],
+               &{&1["test_case_run_argument_id"], &1["source"], &1["repetition_number"], &1["status"]}
+             ) == [
+               {"a", "run", 1, "failure"},
+               {"a", "run", 2, "failure"},
+               {"a", "stress", 1, "success"},
+               {"b", "run", 1, "success"}
+             ]
     end
 
     test "requires :test_read authorization" do

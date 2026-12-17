@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
   @moduledoc """
-  Update mutable fields on a test case. Supports changing `state` between `enabled`, `muted`, and `skipped`, and toggling `is_flaky`. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  Update mutable fields on a test case. Supports changing `state` between `enabled`, `muted`, and `skipped`, and toggling `is_flaky`.
   """
 
   use Tuist.MCP.Tool,
@@ -22,7 +22,8 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle. Required for identifier lookup."
+          "description" =>
+            "Project segment of the dashboard path /{account_handle}/{project_handle}. Required for identifier lookup."
         },
         "identifier" => %{
           "type" => "string",
@@ -70,7 +71,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
   @impl EMCP.Tool
   def description,
     do:
-      "Update mutable fields on a test case. Supports changing `state` between `enabled`, `muted`, and `skipped`, and toggling `is_flaky`. A change can dispatch a test-case event to webhook endpoints configured by the account, including external services. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Update mutable fields on a test case. Supports changing `state` between `enabled`, `muted`, and `skipped`, and toggling `is_flaky`. A change can dispatch a test-case event to webhook endpoints configured by the account, including external services."
 
   @impl EMCP.Tool
   def call(conn, args) do

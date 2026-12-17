@@ -66,7 +66,7 @@ defmodule Tuist.MCP.Components.Tools.ListSelectiveTestingTests do
   @impl EMCP.Tool
   def description,
     do:
-      "List the tests a test run's coverage-based selection decided, selected and skipped, each with the reason for its decision (a fallback's reason when coverage couldn't decide), the changed file that selected it, its shard and its outcome in the run. Empty when the run had no coverage-based selection. The test_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/tests/test-runs/{id}."
+      "Explain why coverage-based selection selected or skipped each test, including fallback reasons, matching files, shards and outcomes. Empty without coverage-based selection; Xcode module hashes are separate."
 
   def execute(conn, %{"test_run_id" => test_run_id} = args) do
     SelectiveTestingTools.with_test_run(conn, test_run_id, fn test_run, _project ->
@@ -108,7 +108,7 @@ defmodule Tuist.MCP.Components.Tools.ListSelectiveTestingChangedFiles do
   @impl EMCP.Tool
   def description,
     do:
-      "List the files that changed between a test run's coverage-based selection baseline and its checkout, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back, and whether it was an uncommitted change of a dirty checkout. Empty when the run had no baseline or its diff expired. The test_run_id can also be a Tuist dashboard URL."
+      "Rank changed files since the coverage baseline by tests selected. Flags uncommitted changes and files that trigger fallback. An absent baseline or expired diff also returns an empty list."
 
   def execute(conn, %{"test_run_id" => test_run_id} = args) do
     SelectiveTestingTools.with_test_run(conn, test_run_id, fn test_run, project ->

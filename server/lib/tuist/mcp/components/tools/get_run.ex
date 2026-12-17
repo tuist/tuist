@@ -24,7 +24,7 @@ defmodule Tuist.MCP.Components.Tools.GetRun do
         "name" => %{"type" => "string"},
         "subcommand" => %{"type" => ["string", "null"]},
         "command_arguments" => %{"type" => ["string", "null"]},
-        "duration" => %{"type" => "integer"},
+        "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
         "status" => %{"type" => "string"},
         "tuist_version" => %{"type" => "string"},
         "is_ci" => %{"type" => "boolean"},
@@ -68,12 +68,8 @@ defmodule Tuist.MCP.Components.Tools.GetRun do
   @impl EMCP.Tool
   def description,
     do:
-      "Get a CLI run of any Tuist command (e.g. build, test, cache, generate), including a temporary download URL " <>
-        "(valid for 15 minutes) for its session archive, the CLI's logs of the run. Use it for runs no other tool " <>
-        "reaches, such as a `tuist test` run without a linked test run. The URL is presigned and not checked for " <>
-        "existence: a run whose session was never uploaded, or has since been pruned, answers 404 on download. The " <>
-        "run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/runs/{id}. " <>
-        "It is null for callers who are not members of the project, such as visitors of a public project."
+      "Get any Tuist CLI command's status and duration (ms), even `tuist test` without a linked test run. " <>
+        "Only project members get a 15-minute CLI log URL. Missing or pruned archives return 404."
 
   def execute(conn, %{"run_id" => run_id}) do
     run_id = MCPTool.resource_id(run_id)

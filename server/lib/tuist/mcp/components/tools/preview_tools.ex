@@ -219,7 +219,7 @@ defmodule Tuist.MCP.Components.Tools.ListPreviews do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "display_name" => %{
           "type" => "string",
@@ -272,7 +272,7 @@ defmodule Tuist.MCP.Components.Tools.ListPreviews do
   @impl EMCP.Tool
   def description,
     do:
-      "List previews (shareable app builds) for a project. Each preview includes temporary download URLs for its builds, valid for #{div(PreviewSerializer.download_url_expires_in(), 60)} minutes. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}. To show the user an install card for a preview, call get_preview with its id."
+      "List previews (shareable app builds) for a project. Each preview includes temporary download URLs for its builds, valid for #{div(PreviewSerializer.download_url_expires_in(), 60)} minutes. To show the user an install card for a preview, call get_preview with its id."
 
   def execute(_conn, args, project) do
     with {:ok, supported_platforms} <- PreviewSerializer.cast_supported_platforms(Map.get(args, "supported_platforms")) do
@@ -406,7 +406,7 @@ defmodule Tuist.MCP.Components.Tools.GetLatestPreview do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "binary_id" => %{
           "type" => "string",
@@ -435,7 +435,7 @@ defmodule Tuist.MCP.Components.Tools.GetLatestPreview do
   @impl EMCP.Tool
   def description,
     do:
-      "Given the binary ID and build version of a running app, get the latest preview on the same track (same bundle identifier and git branch). Returns null when no matching build is known. In clients that support MCP Apps, the result also renders as an install card with a QR code; you cannot tell whether the client showed it, so also give the user the preview's url. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Given the binary ID and build version of a running app, get the latest preview on the same track (same bundle identifier and git branch). Returns null when no matching build is known. In clients that support MCP Apps, the result also renders as an install card with a QR code; you cannot tell whether the client showed it, so also give the user the preview's url."
 
   def execute(_conn, %{"binary_id" => binary_id, "build_version" => build_version}, project) do
     case AppBuilds.latest_preview_for_binary_id_and_build_version(binary_id, build_version, project,

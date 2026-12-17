@@ -573,7 +573,9 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobs do
   alias Tuist.Runners.Jobs
 
   @impl EMCP.Tool
-  def description, do: "List CI runner jobs for an account."
+  def description,
+    do:
+      "Find CI jobs by repository, workflow, branch or status. Compare enqueue, claim, start and completion times to separate waiting from execution."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -629,7 +631,8 @@ defmodule Tuist.MCP.Components.Tools.GetRunnerJob do
 
   @impl EMCP.Tool
   def description,
-    do: "Get a CI runner job for an account, including whether its machine ran out of memory and what to change."
+    do:
+      "Get one CI job's enqueue, claim, start and completion times, machine size and outcome, including out-of-memory diagnostics and suggested fixes."
 
   @impl EMCP.Tool
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do
@@ -688,7 +691,7 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerWorkflows do
   alias Tuist.Runners.Jobs
 
   @impl EMCP.Tool
-  def description, do: "List CI runner workflows for an account."
+  def description, do: "Compare CI workflows by repository, job outcome counts, average duration and last run."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -749,7 +752,8 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerProfiles do
   alias Tuist.Runners.Profiles
 
   @impl EMCP.Tool
-  def description, do: "List CI runner profiles for an account."
+  def description,
+    do: "List configured runner profiles with runs-on labels, CPU, memory, OS, Xcode version and cache write policy."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -1012,7 +1016,7 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobSteps do
   alias Tuist.Runners.JobSteps
 
   @impl EMCP.Tool
-  def description, do: "List the steps recorded for a CI runner job."
+  def description, do: "Find slow or failed steps in one CI job by name, start and completion times and conclusion."
 
   @impl EMCP.Tool
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do
@@ -1063,7 +1067,9 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobMetrics do
   alias Tuist.Runners.JobMetrics
 
   @impl EMCP.Tool
-  def description, do: "List machine metrics recorded for a CI runner job."
+  def description,
+    do:
+      "Inspect CPU, memory, disk and network samples during a CI job, including recorded out-of-memory kills and victim processes."
 
   @impl EMCP.Tool
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do
@@ -1117,7 +1123,7 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobLogs do
   alias Tuist.Runners.JobLogs
 
   @impl EMCP.Tool
-  def description, do: "List captured log lines for a CI runner job."
+  def description, do: "Read captured CI job output by line offset, up to 500 lines per call."
 
   @impl EMCP.Tool
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do

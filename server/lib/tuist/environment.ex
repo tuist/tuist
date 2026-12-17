@@ -325,6 +325,10 @@ defmodule Tuist.Environment do
       truthy?(System.get_env("TUIST_HOSTED", "0"))
   end
 
+  def organization_context_opt_in? do
+    truthy?(System.get_env("TUIST_ORGANIZATION_CONTEXT_ENABLED"))
+  end
+
   @doc """
   Whether this deployment offers Tuist Runners, which every account on it can
   use. Every deployment does except self-hosted installations, which have no

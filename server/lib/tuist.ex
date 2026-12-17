@@ -332,6 +332,7 @@ defmodule Tuist do
       Analytics,
       Draining,
       Environment,
+      OrganizationContext,
       FeatureFlags,
       Pulse,
       Pulse.LuftTelemetry,

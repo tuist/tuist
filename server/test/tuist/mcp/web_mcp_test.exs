@@ -80,7 +80,8 @@ defmodule Tuist.MCP.WebMCPTest do
       ~w(list_sandbox_devices get_sandbox_device_ui get_sandbox_screenshot list_sandbox_commands get_simulator_logs list_simulator_crashes get_simulator_crash
          get_simulator_clipboard list_simulator_apps)
 
-    not_offered = account_spanning ++ admin_only ++ guest_commands
+    # Browser tools inherit page access; organization-wide analytics are exclusive to explicit MCP connections.
+    not_offered = account_spanning ++ admin_only ++ guest_commands ++ ["get_organization_context"]
 
     assert read_only -- (not_offered ++ List.flatten(page_tools)) == []
     assert not_offered -- List.flatten(page_tools) == not_offered

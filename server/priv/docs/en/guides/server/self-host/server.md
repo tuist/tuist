@@ -284,6 +284,12 @@ The configuration of the service is done at runtime through environment variable
 > The necessary variables are verified at startup. If any are missing, the launch will fail and the error message will detail the absent variables.
 
 
+### Organization analytics {#organization-context}
+
+Self-hosted servers disable organization analytics by default. Set `TUIST_ORGANIZATION_CONTEXT_ENABLED=1` and restart the server and workers to compute daily counts locally. Authorized agents can request the counts through the [`get_organization_context` MCP tool](/guides/features/agentic-coding/mcp).
+
+At 04:17 UTC each day, a background job reads the past seven days of CI test and Xcode build activity from ClickHouse and replaces a snapshot in PostgreSQL. Context becomes available after the first refresh. Tuist ignores snapshots older than 48 hours.
+
 ### License configuration {#license-configuration}
 
 As an on-premise user, you'll receive a license that you'll need to expose as an environment variable. The license is used to validate the deployment and ensure that the service is running within the terms of the agreement.

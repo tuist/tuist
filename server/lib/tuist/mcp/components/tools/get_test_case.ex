@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.GetTestCase do
   @moduledoc """
-  Get detailed information about a test case including reliability and flakiness metrics. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  Get detailed information about a test case including reliability and flakiness metrics.
   """
 
   use Tuist.MCP.Tool,
@@ -20,7 +20,8 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle. Required for identifier lookup."
+          "description" =>
+            "Project segment of the dashboard path /{account_handle}/{project_handle}. Required for identifier lookup."
         },
         "identifier" => %{
           "type" => "string",
@@ -42,8 +43,8 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
         "is_flaky" => %{"type" => "boolean"},
         "state" => %{"type" => "string"},
         "last_status" => %{"type" => "string"},
-        "last_duration" => %{"type" => "integer"},
-        "avg_duration" => %{"type" => "integer"},
+        "last_duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
+        "avg_duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
         "reliability_rate" => %{"type" => ["number", "null"]},
         "flakiness_rate" => %{"type" => "number"},
         "total_runs" => %{"type" => "integer"},
@@ -77,7 +78,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
   @impl EMCP.Tool
   def description,
     do:
-      "Get detailed information about a test case including reliability and flakiness metrics. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Get one test's current state, run and failure counts, reliability, flakiness rate and last and average durations in ms."
 
   @impl EMCP.Tool
   def call(conn, %{"test_case_id" => test_case_id}) when is_binary(test_case_id) do

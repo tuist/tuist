@@ -23,7 +23,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
         "id" => %{"type" => "string"},
         "actor" => Tuist.MCP.Tool.report_actor_schema(),
         "status" => %{"type" => "string"},
-        "duration" => %{"type" => "integer"},
+        "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
         "is_ci" => %{"type" => "boolean"},
         "is_flaky" => %{"type" => "boolean"},
         "scheme" => %{"type" => "string"},
@@ -33,7 +33,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
         "total_test_count" => %{"type" => "integer"},
         "failed_test_count" => %{"type" => "integer"},
         "flaky_test_count" => %{"type" => "integer"},
-        "avg_test_duration" => %{"type" => "number"},
+        "avg_test_duration" => %{"type" => "number", "description" => "Duration in milliseconds."},
         "result_bundle_url" => %{"type" => "string"},
         "shard_result_bundles" => %{
           "type" => "array",
@@ -51,8 +51,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
         },
         "session_url" => %{"type" => ["string", "null"]},
         "coverage" => Tuist.MCP.Tool.json_schema(Tuist.Tests.Coverage.Schemas.run_coverage()),
-        "selective_testing" => Tuist.MCP.Tool.json_schema(Tuist.Tests.Selections.Schemas.test_run()),
-        "side_quests" => Tuist.MCP.SideQuests.schema()
+        "selective_testing" => Tuist.MCP.Tool.json_schema(Tuist.Tests.Selections.Schemas.test_run())
       },
       "required" => [
         "id",
@@ -80,7 +79,6 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
   alias Tuist.CommandEvents
   alias Tuist.MCP.Authorization
   alias Tuist.MCP.Formatter
-  alias Tuist.MCP.SideQuests
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Storage
   alias Tuist.Tests
@@ -96,17 +94,11 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
   @impl EMCP.Tool
   def description,
     do:
-      "Get detailed metrics for a specific test run, including its own code coverage, its selective testing " <>
-        "summary (strategy, baseline, and requested, selected, skipped and estimated test counts, the ones test selection effectiveness is computed from), and temporary download URLs (valid for 15 minutes) for its " <>
-        "result bundle — the .xcresult holding the failure details, attachments and timings Xcode recorded — and " <>
-        "the session archive (CLI logs) of the command that ran it, or null when no command is linked to the run or " <>
-        "the caller is not a member of the project, such as a visitor of a public project. " <>
-        "A sharded run's result_bundle_url is its first reporting shard's bundle; shard_result_bundles lists one bundle " <>
-        "per shard report, retries included, with that report's status, so a shard that failed without a failing test " <>
-        "(such as a test runner that never launched) can be inspected. It is empty for unsharded runs and for shards " <>
-        "reported before the server recorded their upload. " <>
-        "Those URLs are presigned and not checked for existence: a run whose artifacts were never uploaded, or " <>
-        "have since been pruned, answers 404 on download."
+      "Get one test run's status, duration (ms), failed and flaky counts, coverage and selective testing strategy, baseline and counts. " <>
+        "A null selective_testing means the summary is unavailable, not that selection was disabled. Flaky counts alone don't explain a failure. " <>
+        "The .xcresult includes failure details, attachments and timings. For sharded runs result_bundle_url points to the first reporting shard; " <>
+        "shard_result_bundles lists recorded reports with status, including retries. Session logs require a linked CLI command and project membership. " <>
+        "Download URLs expire in 15 minutes and may return 404 for missing or pruned artifacts."
 
   def execute(conn, %{"test_run_id" => test_run_id}) do
     with {:ok, run, project} <-
@@ -120,33 +112,27 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
       metrics = Analytics.get_test_run_metrics(run)
 
       {:ok,
-       SideQuests.put_for_test_run(
-         %{
-           id: run.id,
-           actor: Tuist.ReportActor.actor(run),
-           status: to_string(run.status),
-           duration: run.duration,
-           is_ci: run.is_ci,
-           is_flaky: run.is_flaky,
-           scheme: run.scheme,
-           git_branch: run.git_branch,
-           git_commit_sha: run.git_commit_sha,
-           ran_at: Formatter.iso8601(run.ran_at, naive: :utc),
-           total_test_count: metrics.total_count,
-           failed_test_count: metrics.failed_count,
-           flaky_test_count: metrics.flaky_count,
-           avg_test_duration: metrics.avg_duration,
-           result_bundle_url: artifact_url(CommandEvents.get_result_bundle_key(run.id, project), project.account),
-           shard_result_bundles: shard_result_bundles(run, project),
-           session_url: session_url(conn.assigns, run, project),
-           coverage: CoverageQuery.test_run(run),
-           selective_testing: SelectionQuery.test_run(run)
-         },
-         conn.assigns,
-         project,
-         run,
-         metrics.flaky_count
-       )}
+       %{
+         id: run.id,
+         actor: Tuist.ReportActor.actor(run),
+         status: to_string(run.status),
+         duration: run.duration,
+         is_ci: run.is_ci,
+         is_flaky: run.is_flaky,
+         scheme: run.scheme,
+         git_branch: run.git_branch,
+         git_commit_sha: run.git_commit_sha,
+         ran_at: Formatter.iso8601(run.ran_at, naive: :utc),
+         total_test_count: metrics.total_count,
+         failed_test_count: metrics.failed_count,
+         flaky_test_count: metrics.flaky_count,
+         avg_test_duration: metrics.avg_duration,
+         result_bundle_url: artifact_url(CommandEvents.get_result_bundle_key(run.id, project), project.account),
+         shard_result_bundles: shard_result_bundles(run, project),
+         session_url: session_url(conn.assigns, run, project),
+         coverage: CoverageQuery.test_run(run),
+         selective_testing: SelectionQuery.test_run(run)
+       }}
     end
   end
 

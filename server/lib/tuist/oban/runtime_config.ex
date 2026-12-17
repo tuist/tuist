@@ -36,6 +36,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"15 * * * *", Tuist.Slack.Workers.TokenRotationWorker},
     {"*/10 * * * *", Tuist.Alerts.Workers.AlertWorker},
     {"@hourly", Tuist.Tests.Workers.ExpireStaleTestRunsWorker},
+    {"17 4 * * *", Tuist.OrganizationContext.Workers.RefreshSignalsWorker},
     {"@hourly", Tuist.OnceEvents.Workers.ExpireStaleRunsWorker},
     {"* * * * *", Tuist.OnceEvents.Workers.ScanDependenciesWorker},
     {"* * * * *", Tuist.OnceEvents.Workers.DependencyFreshnessWorker},

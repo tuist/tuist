@@ -47,7 +47,7 @@ defmodule Tuist.MCP.Components.Tools.ListProjects do
   alias Tuist.Projects
 
   @impl EMCP.Tool
-  def description, do: "List all projects accessible to the authenticated subject."
+  def description, do: "List accessible projects with their full handles, build systems and default branches."
 
   @impl EMCP.Tool
   def call(conn, _args) do

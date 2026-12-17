@@ -102,7 +102,7 @@ defmodule Tuist.MCP.Components.Tools.ListAutomationAlerts do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         }
       },
       "required" => ["account_handle", "project_handle"],
@@ -126,7 +126,7 @@ defmodule Tuist.MCP.Components.Tools.ListAutomationAlerts do
   @impl EMCP.Tool
   def description,
     do:
-      "List automation alerts for a project. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "List project automation rules, including automatic quarantine for recurring flaky tests. Muted or skipped tests don't establish that a rule is enabled. An access error leaves configuration unknown."
 
   def execute(_conn, _args, project) do
     {:ok,
@@ -303,7 +303,10 @@ defmodule Tuist.MCP.Components.Tools.AutomationAlertWriteTools do
 
     %{
       "account_handle" => %{"type" => "string", "description" => "The account handle."},
-      "project_handle" => %{"type" => "string", "description" => "The project handle."},
+      "project_handle" => %{
+        "type" => "string",
+        "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
+      },
       "name" => %{"type" => "string"},
       "enabled" => %{"type" => "boolean"},
       "monitor_type" => %{
