@@ -1264,9 +1264,9 @@ components:
           x-struct:
           x-validate:
       required:
-        - page_size
         - page
         - end_at
+        - page_size
         - total_count
         - total_pages
         - has_next_page
@@ -1467,8 +1467,8 @@ components:
                 - git_branch
                 - build_id
                 - is_ci
-                - project_id
                 - build_system
+                - project_id
               type: object
               x-struct:
               x-validate:
@@ -1509,8 +1509,8 @@ components:
               required:
                 - git_branch
                 - is_ci
-                - project_id
                 - test_run_id
+                - project_id
               type: object
               x-struct:
               x-validate:
@@ -6325,6 +6325,12 @@ components:
           type: string
           x-struct:
           x-validate:
+        dockerfile:
+          description: The Dockerfile Tuist builds this image from, or null for an image registered by source. Each build runs it in an isolated VM with public internet access and pushes the result to Tuist's image registry.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         id:
           format: uuid
           type: string
@@ -6359,7 +6365,18 @@ components:
               type: string
               x-struct:
               x-validate:
+            dockerfile:
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
             source:
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            source_ref:
+              nullable: true
               type: string
               x-struct:
               x-validate:
@@ -6369,7 +6386,6 @@ components:
               x-struct:
               x-validate:
           required:
-            - source
             - state
           type: object
           x-struct:
@@ -6381,6 +6397,14 @@ components:
           x-struct:
           x-validate:
         source:
+          description: The digest-pinned OCI image the image runs. For an image built from a Dockerfile, the image Tuist built into its registry; null until the first build pushed it.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        source_ref:
+          description: The tag `source` was resolved from, such as docker.io/library/ubuntu:24.04; null when the image was registered by digest. An update without a source resolves it again.
+          nullable: true
           type: string
           x-struct:
           x-validate:
@@ -6402,7 +6426,6 @@ components:
       required:
         - id
         - name
-        - source
         - target_platform
         - state
         - inserted_at
@@ -8026,8 +8049,8 @@ components:
                 - git_branch
                 - build_id
                 - is_ci
-                - project_id
                 - build_system
+                - project_id
               type: object
               x-struct:
               x-validate:
@@ -8068,8 +8091,8 @@ components:
               required:
                 - git_branch
                 - is_ci
-                - project_id
                 - test_run_id
+                - project_id
               type: object
               x-struct:
               x-validate:
@@ -8164,8 +8187,8 @@ components:
         - id
         - unit
         - value
-        - points
         - previous_value
+        - points
       title: PulseWidget
       type: object
       x-struct:
@@ -8510,9 +8533,9 @@ components:
               x-struct:
               x-validate:
           required:
-            - page_size
             - page
             - end_at
+            - page_size
             - total_count
             - total_pages
             - has_next_page
@@ -9312,8 +9335,8 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - status_code
               - mnemonic
+              - status_code
               - execution_path
               - cached_result
               - queued_at
@@ -11875,8 +11898,8 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - status_code
         - mnemonic
+        - status_code
         - execution_path
         - cached_result
         - queued_at
@@ -13034,8 +13057,8 @@ components:
             - git_branch
             - build_id
             - is_ci
-            - project_id
             - build_system
+            - project_id
           type: object
           x-struct:
           x-validate:
@@ -17208,9 +17231,9 @@ components:
               x-struct:
               x-validate:
           required:
-            - page_size
             - page
             - end_at
+            - page_size
             - total_count
             - total_pages
             - has_next_page
@@ -17587,8 +17610,8 @@ components:
           required:
             - git_branch
             - is_ci
-            - project_id
             - test_run_id
+            - project_id
           type: object
           x-struct:
           x-validate:
@@ -20013,8 +20036,8 @@ components:
               - id
               - unit
               - value
-              - points
               - previous_value
+              - points
             title: PulseWidget
             type: object
             x-struct:
@@ -21759,44 +21782,44 @@ components:
           x-validate:
       required:
         - platform
-        - arguments_truncated
-        - status_code
-        - timeout_ms
-        - stdout_size_bytes
-        - queued_at
-        - memory_gb
-        - action_digest
-        - target
-        - worker
-        - timestamps
-        - cached_result
-        - status_message
-        - mnemonic
-        - stdout_truncated
-        - do_not_cache
-        - invocation_id
-        - configuration_id
-        - output_count
-        - working_directory
-        - stderr
-        - stderr_truncated
-        - execution_ms
-        - environment
-        - exit_code
-        - tool_name
-        - stdout
-        - errors
         - output_upload_ms
-        - output_paths
-        - id
-        - arguments
-        - sandbox_id
-        - tool_version
-        - execution_path
+        - mnemonic
+        - stdout_size_bytes
         - duration_ms
-        - input_fetch_ms
-        - stderr_size_bytes
+        - execution_path
+        - action_digest
+        - invocation_id
+        - timeout_ms
+        - stderr_truncated
+        - output_count
+        - stderr
+        - queued_at
+        - arguments_truncated
+        - configuration_id
+        - do_not_cache
+        - sandbox_id
+        - timestamps
         - queue_ms
+        - stdout
+        - exit_code
+        - output_paths
+        - arguments
+        - input_fetch_ms
+        - status_code
+        - id
+        - environment
+        - worker
+        - errors
+        - stdout_truncated
+        - working_directory
+        - cached_result
+        - tool_version
+        - target
+        - stderr_size_bytes
+        - tool_name
+        - execution_ms
+        - status_message
+        - memory_gb
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -29947,7 +29970,7 @@ paths:
         - Images
     patch:
       callbacks: {}
-      description: Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+      description: Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
       operationId: updateAccountImage
       parameters:
         - description: ''
@@ -29972,13 +29995,16 @@ paths:
             schema:
               additionalProperties: false
               properties:
+                dockerfile:
+                  maxLength: 65536
+                  type: string
+                  x-struct:
+                  x-validate:
                 source:
                   maxLength: 512
                   type: string
                   x-struct:
                   x-validate:
-              required:
-                - source
               type: object
               x-struct:
               x-validate:
@@ -36075,7 +36101,7 @@ paths:
         - Images
     post:
       callbacks: {}
-      description: Account administrators only. Saves an immutable source for a future image build; does not start a build. Only fully qualified docker.io and ghcr.io references with a lowercase SHA-256 digest are accepted. Use docker.io/library/ubuntu@sha256:… for an official Docker Hub image. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.
+      description: "Account administrators only. Saves an immutable source for a future image build; does not start a build. Accepts a docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04 for an official Docker Hub image; no tag means latest) or pinned with a lowercase SHA-256 digest. A tag is resolved once, at registration, to the digest its registry serves; the image runs that digest and keeps the tag as `source_ref`. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source. Instead of a source, pass a `dockerfile` (up to 64 KiB) for Tuist to build: its build starts with the image's first build, runs in an isolated VM with public internet access and no build context, and pushes to Tuist's image registry, whose digest becomes the image's source."
       operationId: registerAccountImage
       parameters:
         - description: ''
@@ -36092,6 +36118,11 @@ paths:
             schema:
               additionalProperties: false
               properties:
+                dockerfile:
+                  maxLength: 65536
+                  type: string
+                  x-struct:
+                  x-validate:
                 name:
                   maxLength: 32
                   type: string
@@ -36111,7 +36142,6 @@ paths:
                   x-validate:
               required:
                 - name
-                - source
               type: object
               x-struct:
               x-validate:
@@ -36163,7 +36193,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Register a digest-pinned OCI image source.
+      summary: Register an OCI image source by tag or digest.
       tags:
         - Images
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}:
@@ -38170,8 +38200,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - points
                         - previous_value
+                        - points
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -47396,9 +47426,9 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page_size
                       - page
                       - end_at
+                      - page_size
                       - total_count
                       - total_pages
                       - has_next_page
@@ -50180,44 +50210,44 @@ paths:
                     x-validate:
                 required:
                   - platform
-                  - arguments_truncated
-                  - status_code
-                  - timeout_ms
-                  - stdout_size_bytes
-                  - queued_at
-                  - memory_gb
-                  - action_digest
-                  - target
-                  - worker
-                  - timestamps
-                  - cached_result
-                  - status_message
-                  - mnemonic
-                  - stdout_truncated
-                  - do_not_cache
-                  - invocation_id
-                  - configuration_id
-                  - output_count
-                  - working_directory
-                  - stderr
-                  - stderr_truncated
-                  - execution_ms
-                  - environment
-                  - exit_code
-                  - tool_name
-                  - stdout
-                  - errors
                   - output_upload_ms
-                  - output_paths
-                  - id
-                  - arguments
-                  - sandbox_id
-                  - tool_version
-                  - execution_path
+                  - mnemonic
+                  - stdout_size_bytes
                   - duration_ms
-                  - input_fetch_ms
-                  - stderr_size_bytes
+                  - execution_path
+                  - action_digest
+                  - invocation_id
+                  - timeout_ms
+                  - stderr_truncated
+                  - output_count
+                  - stderr
+                  - queued_at
+                  - arguments_truncated
+                  - configuration_id
+                  - do_not_cache
+                  - sandbox_id
+                  - timestamps
                   - queue_ms
+                  - stdout
+                  - exit_code
+                  - output_paths
+                  - arguments
+                  - input_fetch_ms
+                  - status_code
+                  - id
+                  - environment
+                  - worker
+                  - errors
+                  - stdout_truncated
+                  - working_directory
+                  - cached_result
+                  - tool_version
+                  - target
+                  - stderr_size_bytes
+                  - tool_name
+                  - execution_ms
+                  - status_message
+                  - memory_gb
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -52243,8 +52273,8 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - status_code
                         - mnemonic
+                        - status_code
                         - execution_path
                         - cached_result
                         - queued_at
@@ -58555,9 +58585,9 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page_size
                       - page
                       - end_at
+                      - page_size
                       - total_count
                       - total_pages
                       - has_next_page

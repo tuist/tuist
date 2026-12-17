@@ -44,6 +44,32 @@ struct RunnerImageCommandTests {
         #expect(throws: (any Error).self) { try RunnerImageDeleteCommand.parse([Self.id]) }
         #expect(try RunnerImageDeleteCommand.parse([Self.id, "--yes"]).yes)
         #expect(try RunnerImageRegisterCommand.parse(["ubuntu", "--source", Self.source]).source == Self.source)
+        #expect(throws: (any Error).self) { try RunnerImageRegisterCommand.parse(["ubuntu"]) }
+        #expect(throws: (any Error).self) {
+            try RunnerImageRegisterCommand.parse(["ubuntu", "--source", Self.source, "--dockerfile", "Dockerfile"])
+        }
+        #expect(try RunnerImageUpdateCommand.parse([Self.id]).source == nil)
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func showsADockerfileImageBeforeItsFirstBuild() async throws {
+        let get = MockGetAccountImageServicing()
+        let image: ServerAccountImage = try RunnerVolumeTestData.decode("""
+        {"id":"\(Self.id)","name":"tools","source":null,"dockerfile":"FROM ubuntu:24.04","target_platform":"linux/amd64",
+         "state":"building","sandbox_template":null,"build_id":null,"build_error":null,"build_message":null,
+         "pending_update":null,"inserted_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:05:00Z"}
+        """)
+        given(get).getAccountImage(accountHandle: .any, serverURL: .any, imageID: .any).willReturn(image)
+        let subject = RunnerImageShowCommandService(
+            configLoader: try await RunnerVolumeTestData.configLoader(),
+            serverEnvironmentService: RunnerVolumeTestData.serverEnvironmentService(),
+            getAccountImageService: get
+        )
+
+        try await subject.run(imageID: Self.id, account: "acme", path: "/project", json: false)
+
+        #expect(ui().contains("Source: not built yet"))
+        #expect(ui().contains("Built from: a Dockerfile"))
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora, arguments: [false, true])
@@ -141,7 +167,8 @@ struct RunnerImageCommandTests {
             accountHandle: .value("acme"),
             serverURL: .value(RunnerVolumeTestData.serverURL),
             imageID: .value(Self.id),
-            source: .value(Self.newSource)
+            source: .value(Self.newSource),
+            dockerfile: .value(nil)
         ).willReturn(try Self.image(state: "converted", pending: Self.pending(state: "queued")))
         given(get).getAccountImage(accountHandle: .any, serverURL: .any, imageID: .any)
             .willReturn(try Self.image(state: "converted", template: "img-new"))
@@ -156,6 +183,7 @@ struct RunnerImageCommandTests {
         try await subject.run(
             imageID: Self.id,
             source: Self.newSource,
+            dockerfile: nil,
             wait: true,
             account: "acme",
             path: "/project",
@@ -169,7 +197,7 @@ struct RunnerImageCommandTests {
     @Test(.withMockedEnvironment(), .withMockedNoora)
     func reportsAFailedUpdateAsAnError() async throws {
         let update = MockUpdateAccountImageServicing()
-        given(update).updateAccountImage(accountHandle: .any, serverURL: .any, imageID: .any, source: .any)
+        given(update).updateAccountImage(accountHandle: .any, serverURL: .any, imageID: .any, source: .any, dockerfile: .any)
             .willReturn(try Self.image(state: "converted", pending: Self.pending(state: "failed", message: "no /bin/sh")))
         let subject = RunnerImageUpdateCommandService(
             configLoader: try await RunnerVolumeTestData.configLoader(),
@@ -184,6 +212,7 @@ struct RunnerImageCommandTests {
             try await subject.run(
                 imageID: Self.id,
                 source: Self.newSource,
+                dockerfile: nil,
                 wait: true,
                 account: "acme",
                 path: "/project",

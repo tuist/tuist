@@ -5,12 +5,14 @@ import TuistHTTP
 
 @Mockable
 public protocol RegisterAccountImageServicing {
-    /// Registers a digest-pinned OCI image. Registering the same name and source again returns the same image.
+    /// Registers an OCI image by tag or digest, or a Dockerfile for Tuist to build. Registering the same name and
+    /// source or Dockerfile again returns the same image.
     func registerAccountImage(
         accountHandle: String,
         serverURL: URL,
         name: String,
-        source: String
+        source: String?,
+        dockerfile: String?
     ) async throws -> ServerAccountImage
 }
 
@@ -37,11 +39,12 @@ public struct RegisterAccountImageService: RegisterAccountImageServicing {
         accountHandle: String,
         serverURL: URL,
         name: String,
-        source: String
+        source: String?,
+        dockerfile: String?
     ) async throws -> ServerAccountImage {
         let client = Client.authenticated(serverURL: serverURL)
         let response = try await client.registerAccountImage(
-            .init(path: .init(account_handle: accountHandle), body: .json(.init(name: name, source: source)))
+            .init(path: .init(account_handle: accountHandle), body: .json(.init(dockerfile: dockerfile, name: name, source: source)))
         )
         switch response {
         case let .created(value): return try value.body.json

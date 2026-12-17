@@ -5,12 +5,14 @@ import TuistHTTP
 
 @Mockable
 public protocol UpdateAccountImageServicing {
-    /// Starts building a new source for the image. The image keeps its source until the update converts.
+    /// Starts building a new source or Dockerfile for the image; with neither, its tag resolves again or its
+    /// Dockerfile builds again. The image keeps its source until the update converts.
     func updateAccountImage(
         accountHandle: String,
         serverURL: URL,
         imageID: String,
-        source: String
+        source: String?,
+        dockerfile: String?
     ) async throws -> ServerAccountImage
 }
 
@@ -40,11 +42,12 @@ public struct UpdateAccountImageService: UpdateAccountImageServicing {
         accountHandle: String,
         serverURL: URL,
         imageID: String,
-        source: String
+        source: String?,
+        dockerfile: String?
     ) async throws -> ServerAccountImage {
         let client = Client.authenticated(serverURL: serverURL)
         let response = try await client.updateAccountImage(
-            .init(path: .init(account_handle: accountHandle, image_id: imageID), body: .json(.init(source: source)))
+            .init(path: .init(account_handle: accountHandle, image_id: imageID), body: .json(.init(dockerfile: dockerfile, source: source)))
         )
         switch response {
         case let .accepted(value): return try value.body.json

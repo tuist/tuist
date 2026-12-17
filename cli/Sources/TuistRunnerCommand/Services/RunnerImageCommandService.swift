@@ -17,20 +17,26 @@ enum RunnerImageOutput {
         return "\(source[..<range.lowerBound])@\(source[range.upperBound...].prefix(12))"
     }
 
+    /// What an update builds: its source, or its Dockerfile before that has pushed one.
+    static func updateTarget(_ source: String?) -> String {
+        source ?? "its Dockerfile"
+    }
+
     static func details(_ image: ServerAccountImage) -> String {
         var lines = [
             "Image".bold(),
             "ID: \(image.id)",
             "Name: \(image.name)",
-            "Source: \(image.source)",
+            "Source: \(image.source ?? "not built yet")",
             "Platform: \(image.target_platform)",
             "State: \(image.state)",
         ]
+        if image.dockerfile != nil { lines.insert("Built from: a Dockerfile", at: 4) }
         if let template = image.sandbox_template { lines.append("Sandbox template: \(template)") }
         if let error = image.build_error { lines.append("Build error: \(error)") }
         if let message = image.build_message { lines.append("Build message: \(message)") }
         if let pending = image.pending_update {
-            lines.append("Pending update: \(pending.source) (\(pending.state))")
+            lines.append("Pending update: \(updateTarget(pending.source)) (\(pending.state))")
             if let reason = pending.build_message ?? pending.build_error { lines.append("Update error: \(reason)") }
         }
         lines.append("Updated: \(Formatters.formatDate(image.updated_at))")
@@ -146,7 +152,7 @@ struct RunnerImageShowCommandService: RunnerImageShowCommandServicing {
 }
 
 protocol RunnerImageRegisterCommandServicing {
-    func run(name: String, source: String, account: String?, path: String?, json: Bool) async throws
+    func run(name: String, source: String?, dockerfile: String?, account: String?, path: String?, json: Bool) async throws
 }
 
 struct RunnerImageRegisterCommandService: RunnerImageRegisterCommandServicing {
@@ -167,7 +173,7 @@ struct RunnerImageRegisterCommandService: RunnerImageRegisterCommandServicing {
         self.registerAccountImageService = registerAccountImageService
     }
 
-    func run(name: String, source: String, account: String?, path: String?, json: Bool) async throws {
+    func run(name: String, source: String?, dockerfile: String?, account: String?, path: String?, json: Bool) async throws {
         let (accountHandle, serverURL) = try await RunnerAccount.resolve(
             account: account,
             path: path,
@@ -179,7 +185,8 @@ struct RunnerImageRegisterCommandService: RunnerImageRegisterCommandServicing {
             accountHandle: accountHandle,
             serverURL: serverURL,
             name: name,
-            source: source
+            source: source,
+            dockerfile: dockerfile
         )
         if json {
             try Noora.current.json(image)
@@ -323,7 +330,15 @@ struct RunnerImageDeleteCommandService: RunnerImageDeleteCommandServicing {
 }
 
 protocol RunnerImageUpdateCommandServicing {
-    func run(imageID: String, source: String, wait: Bool, account: String?, path: String?, json: Bool) async throws
+    func run(
+        imageID: String,
+        source: String?,
+        dockerfile: String?,
+        wait: Bool,
+        account: String?,
+        path: String?,
+        json: Bool
+    ) async throws
 }
 
 struct RunnerImageUpdateCommandService: RunnerImageUpdateCommandServicing {
@@ -353,7 +368,15 @@ struct RunnerImageUpdateCommandService: RunnerImageUpdateCommandServicing {
         self.sleep = sleep
     }
 
-    func run(imageID: String, source: String, wait: Bool, account: String?, path: String?, json: Bool) async throws {
+    func run(
+        imageID: String,
+        source: String?,
+        dockerfile: String?,
+        wait: Bool,
+        account: String?,
+        path: String?,
+        json: Bool
+    ) async throws {
         let (accountHandle, serverURL) = try await RunnerAccount.resolve(
             account: account,
             path: path,
@@ -365,7 +388,8 @@ struct RunnerImageUpdateCommandService: RunnerImageUpdateCommandServicing {
             accountHandle: accountHandle,
             serverURL: serverURL,
             imageID: imageID,
-            source: source
+            source: source,
+            dockerfile: dockerfile
         )
         if wait {
             // The update lands when the image no longer has it pending.
@@ -384,7 +408,7 @@ struct RunnerImageUpdateCommandService: RunnerImageUpdateCommandServicing {
         if let pending = image.pending_update, pending.state == "failed" {
             throw RunnerImageError.updateFailed(
                 name: image.name,
-                source: pending.source,
+                source: RunnerImageOutput.updateTarget(pending.source),
                 reason: pending.build_message ?? pending.build_error
             )
         }
@@ -394,12 +418,12 @@ struct RunnerImageUpdateCommandService: RunnerImageUpdateCommandServicing {
     private static func alert(_ image: ServerAccountImage) -> SuccessAlert {
         if let pending = image.pending_update {
             return .alert(
-                "Image \(image.name) is building \(pending.source). It runs its current source until the update converts.",
+                "Image \(image.name) is building \(RunnerImageOutput.updateTarget(pending.source)). It runs its current source until the update converts.",
                 takeaways: ["Follow it with \(.command("tuist runner image show \(image.id)"))"]
             )
         }
         return .alert(
-            "Image \(image.name) now runs \(image.source).",
+            "Image \(image.name) now runs \(image.source ?? "its new build").",
             takeaways: ["Runner profiles run it on their next job, and agent environments boot it on their next session"]
         )
     }

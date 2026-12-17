@@ -86,7 +86,7 @@ public protocol APIProtocol: Sendable {
     func getAccountImage(_ input: Operations.getAccountImage.Input) async throws -> Operations.getAccountImage.Output
     /// Update an account image to a new source.
     ///
-    /// Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
@@ -334,9 +334,9 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/images`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)`.
     func listAccountImages(_ input: Operations.listAccountImages.Input) async throws -> Operations.listAccountImages.Output
-    /// Register a digest-pinned OCI image source.
+    /// Register an OCI image source by tag or digest.
     ///
-    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Only fully qualified docker.io and ghcr.io references with a lowercase SHA-256 digest are accepted. Use docker.io/library/ubuntu@sha256:… for an official Docker Hub image. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.
+    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Accepts a docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04 for an official Docker Hub image; no tag means latest) or pinned with a lowercase SHA-256 digest. A tag is resolved once, at registration, to the digest its registry serves; the image runs that digest and keeps the tag as `source_ref`. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source. Instead of a source, pass a `dockerfile` (up to 64 KiB) for Tuist to build: its build starts with the image's first build, runs in an isolated VM with public internet access and no build context, and pushes to Tuist's image registry, whose digest becomes the image's source.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/images`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)`.
@@ -2402,7 +2402,7 @@ extension APIProtocol {
     }
     /// Update an account image to a new source.
     ///
-    /// Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
@@ -2992,9 +2992,9 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Register a digest-pinned OCI image source.
+    /// Register an OCI image source by tag or digest.
     ///
-    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Only fully qualified docker.io and ghcr.io references with a lowercase SHA-256 digest are accepted. Use docker.io/library/ubuntu@sha256:… for an official Docker Hub image. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.
+    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Accepts a docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04 for an official Docker Hub image; no tag means latest) or pinned with a lowercase SHA-256 digest. A tag is resolved once, at registration, to the digest its registry serves; the image runs that digest and keeps the tag as `source_ref`. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source. Instead of a source, pass a `dockerfile` (up to 64 KiB) for Tuist to build: its build starts with the image's first build, runs in an isolated VM with public internet access and no build context, and pushes to Tuist's image registry, whose digest becomes the image's source.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/images`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)`.
@@ -16896,6 +16896,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/build_message`.
             public var build_message: Swift.String?
+            /// The Dockerfile Tuist builds this image from, or null for an image registered by source. Each build runs it in an isolated VM with public internet access and pushes the result to Tuist's image registry.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/dockerfile`.
+            public var dockerfile: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AccountImage/id`.
             public var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/AccountImage/inserted_at`.
@@ -16912,8 +16916,12 @@ public enum Components {
                 public var build_id: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/build_message`.
                 public var build_message: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/dockerfile`.
+                public var dockerfile: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/source`.
-                public var source: Swift.String
+                public var source: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/source_ref`.
+                public var source_ref: Swift.String?
                 /// registered, queued, building or failed.
                 ///
                 /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/state`.
@@ -16924,26 +16932,34 @@ public enum Components {
                 ///   - build_error:
                 ///   - build_id:
                 ///   - build_message:
+                ///   - dockerfile:
                 ///   - source:
+                ///   - source_ref:
                 ///   - state: registered, queued, building or failed.
                 public init(
                     build_error: Swift.String? = nil,
                     build_id: Swift.String? = nil,
                     build_message: Swift.String? = nil,
-                    source: Swift.String,
+                    dockerfile: Swift.String? = nil,
+                    source: Swift.String? = nil,
+                    source_ref: Swift.String? = nil,
                     state: Swift.String
                 ) {
                     self.build_error = build_error
                     self.build_id = build_id
                     self.build_message = build_message
+                    self.dockerfile = dockerfile
                     self.source = source
+                    self.source_ref = source_ref
                     self.state = state
                 }
                 public enum CodingKeys: String, CodingKey {
                     case build_error
                     case build_id
                     case build_message
+                    case dockerfile
                     case source
+                    case source_ref
                     case state
                 }
             }
@@ -16955,8 +16971,14 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/sandbox_template`.
             public var sandbox_template: Swift.String?
+            /// The digest-pinned OCI image the image runs. For an image built from a Dockerfile, the image Tuist built into its registry; null until the first build pushed it.
+            ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/source`.
-            public var source: Swift.String
+            public var source: Swift.String?
+            /// The tag `source` was resolved from, such as docker.io/library/ubuntu:24.04; null when the image was registered by digest. An update without a source resolves it again.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/source_ref`.
+            public var source_ref: Swift.String?
             /// registered, queued, building, converted, failed or expired. A converted image boots Linux sandboxes through `sandbox_template`, and Linux runner profiles can run it through `account_image_id`. Its sandbox artifact expires seven days after the build; an expired image can no longer start sandboxes but still runs on runners.
             ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/state`.
@@ -16973,12 +16995,14 @@ public enum Components {
             ///   - build_error: Why the last build failed, as a stable code such as conversion_failed or build_deadline_exceeded.
             ///   - build_id:
             ///   - build_message: The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one.
+            ///   - dockerfile: The Dockerfile Tuist builds this image from, or null for an image registered by source. Each build runs it in an isolated VM with public internet access and pushes the result to Tuist's image registry.
             ///   - id:
             ///   - inserted_at:
             ///   - name:
             ///   - pending_update: A new source being built for this image (`PATCH` the image). The image keeps running `source` until the update's state is converted, when the update replaces `source` and `sandbox_template` and disappears; a failed update stays here, with its error, until the next update.
             ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
-            ///   - source:
+            ///   - source: The digest-pinned OCI image the image runs. For an image built from a Dockerfile, the image Tuist built into its registry; null until the first build pushed it.
+            ///   - source_ref: The tag `source` was resolved from, such as docker.io/library/ubuntu:24.04; null when the image was registered by digest. An update without a source resolves it again.
             ///   - state: registered, queued, building, converted, failed or expired. A converted image boots Linux sandboxes through `sandbox_template`, and Linux runner profiles can run it through `account_image_id`. Its sandbox artifact expires seven days after the build; an expired image can no longer start sandboxes but still runs on runners.
             ///   - target_platform: Requested build platform, currently linux/amd64.
             ///   - updated_at:
@@ -16986,12 +17010,14 @@ public enum Components {
                 build_error: Swift.String? = nil,
                 build_id: Swift.String? = nil,
                 build_message: Swift.String? = nil,
+                dockerfile: Swift.String? = nil,
                 id: Swift.String,
                 inserted_at: Foundation.Date,
                 name: Swift.String,
                 pending_update: Components.Schemas.AccountImage.pending_updatePayload? = nil,
                 sandbox_template: Swift.String? = nil,
-                source: Swift.String,
+                source: Swift.String? = nil,
+                source_ref: Swift.String? = nil,
                 state: Swift.String,
                 target_platform: Swift.String,
                 updated_at: Foundation.Date
@@ -16999,12 +17025,14 @@ public enum Components {
                 self.build_error = build_error
                 self.build_id = build_id
                 self.build_message = build_message
+                self.dockerfile = dockerfile
                 self.id = id
                 self.inserted_at = inserted_at
                 self.name = name
                 self.pending_update = pending_update
                 self.sandbox_template = sandbox_template
                 self.source = source
+                self.source_ref = source_ref
                 self.state = state
                 self.target_platform = target_platform
                 self.updated_at = updated_at
@@ -17013,12 +17041,14 @@ public enum Components {
                 case build_error
                 case build_id
                 case build_message
+                case dockerfile
                 case id
                 case inserted_at
                 case name
                 case pending_update
                 case sandbox_template
                 case source
+                case source_ref
                 case state
                 case target_platform
                 case updated_at
@@ -56241,7 +56271,7 @@ public enum Operations {
     }
     /// Update an account image to a new source.
     ///
-    /// Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
@@ -56288,25 +56318,38 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/requestBody/json/dockerfile`.
+                    public var dockerfile: Swift.String?
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/requestBody/json/source`.
-                    public var source: Swift.String
+                    public var source: Swift.String?
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - dockerfile:
                     ///   - source:
-                    public init(source: Swift.String) {
+                    public init(
+                        dockerfile: Swift.String? = nil,
+                        source: Swift.String? = nil
+                    ) {
+                        self.dockerfile = dockerfile
                         self.source = source
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case dockerfile
                         case source
                     }
                     public init(from decoder: any Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.source = try container.decode(
+                        self.dockerfile = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .dockerfile
+                        )
+                        self.source = try container.decodeIfPresent(
                             Swift.String.self,
                             forKey: .source
                         )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "dockerfile",
                             "source"
                         ])
                     }
@@ -75613,9 +75656,9 @@ public enum Operations {
             }
         }
     }
-    /// Register a digest-pinned OCI image source.
+    /// Register an OCI image source by tag or digest.
     ///
-    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Only fully qualified docker.io and ghcr.io references with a lowercase SHA-256 digest are accepted. Use docker.io/library/ubuntu@sha256:… for an official Docker Hub image. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.
+    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Accepts a docker.io or ghcr.io reference by tag (docker.io/library/ubuntu:24.04, or ubuntu:24.04 for an official Docker Hub image; no tag means latest) or pinned with a lowercase SHA-256 digest. A tag is resolved once, at registration, to the digest its registry serves; the image runs that digest and keeps the tag as `source_ref`. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source. Instead of a source, pass a `dockerfile` (up to 64 KiB) for Tuist to build: its build starts with the image's first build, runs in an isolated VM with public internet access and no build context, and pushes to Tuist's image registry, whose digest becomes the image's source.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/images`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)`.
@@ -75653,10 +75696,12 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json/dockerfile`.
+                    public var dockerfile: Swift.String?
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json/name`.
                     public var name: Swift.String
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json/source`.
-                    public var source: Swift.String
+                    public var source: Swift.String?
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json/target_platform`.
                     @frozen public enum target_platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                         case linux_sol_amd64 = "linux/amd64"
@@ -75666,30 +75711,38 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - dockerfile:
                     ///   - name:
                     ///   - source:
                     ///   - target_platform:
                     public init(
+                        dockerfile: Swift.String? = nil,
                         name: Swift.String,
-                        source: Swift.String,
+                        source: Swift.String? = nil,
                         target_platform: Operations.registerAccountImage.Input.Body.jsonPayload.target_platformPayload? = nil
                     ) {
+                        self.dockerfile = dockerfile
                         self.name = name
                         self.source = source
                         self.target_platform = target_platform
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case dockerfile
                         case name
                         case source
                         case target_platform
                     }
                     public init(from decoder: any Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.dockerfile = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .dockerfile
+                        )
                         self.name = try container.decode(
                             Swift.String.self,
                             forKey: .name
                         )
-                        self.source = try container.decode(
+                        self.source = try container.decodeIfPresent(
                             Swift.String.self,
                             forKey: .source
                         )
@@ -75698,6 +75751,7 @@ public enum Operations {
                             forKey: .target_platform
                         )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "dockerfile",
                             "name",
                             "source",
                             "target_platform"
