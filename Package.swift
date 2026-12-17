@@ -2226,7 +2226,7 @@ let package = Package(
         ),
         .package(id: "tuist.Path", .upToNextMajor(from: "0.3.8")),
         .package(id: "p-x9.MachOKit", .upToNextMajor(from: "0.46.1")),
-        .package(id: "tuist.FileSystem", .upToNextMajor(from: "0.19.1")),
+        .package(id: "tuist.FileSystem", .upToNextMajor(from: "0.19.5")),
         .package(id: "apple.swift-system", from: "1.5.0"),
         .package(id: "apple.swift-crypto", from: "3.0.0"),
         .package(id: "swiftlang.swift-subprocess", exact: "0.4.0"),
