@@ -74,12 +74,13 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
               "project_id" => project_id
             } = args,
           attempt: attempt,
-          max_attempts: max_attempts
+          max_attempts: max_attempts,
+          meta: meta
         } = job
       ) do
     run = Run.number(job)
     xcode_cache_upload_enabled = Map.get(args, "xcode_cache_upload_enabled", false)
-    build_metadata = Map.get(args, "build_metadata", %{})
+    build_metadata = from_meta(meta, args, "build_metadata")
 
     consume = fn parsed_data ->
       parsed_data = Map.put(parsed_data, "project_id", project_id)
@@ -89,7 +90,7 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
 
     case process_build(build_id, storage_key, project_id, xcode_cache_upload_enabled, consume) do
       {:ok, :processed} ->
-        case Map.get(args, "vcs_comment_params", %{}) do
+        case from_meta(meta, args, "vcs_comment_params") do
           params when params != %{} -> Tuist.VCS.enqueue_vcs_pull_request_comment(params)
           _ -> :ok
         end
@@ -116,6 +117,14 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
 
         {:error, reason}
     end
+  end
+
+  # The build's metadata and comment parameters travel in the job's `meta`,
+  # which has no index, rather than its `args`, whose GIN index records every
+  # key and value of every row; `custom_values` alone is open-ended. Jobs
+  # enqueued before that carry them in `args`.
+  defp from_meta(meta, args, key) do
+    Map.get(meta || %{}, key) || Map.get(args, key) || %{}
   end
 
   # Storage routes per account, so the download backend must be the project's

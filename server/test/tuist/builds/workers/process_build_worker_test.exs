@@ -334,9 +334,9 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
         {:ok, %{}}
       end)
 
-      args = build.id |> job_args(account.id, project.id) |> Map.put("vcs_comment_params", vcs_params)
+      job = %{oban_job(job_args(build.id, account.id, project.id)) | meta: %{"vcs_comment_params" => vcs_params}}
 
-      assert ProcessBuildWorker.perform(oban_job(args))
+      assert ProcessBuildWorker.perform(job)
     end
 
     test "does not enqueue VCS comment when vcs_comment_params not present", %{
@@ -435,12 +435,12 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
         {:ok, %{id: non_existent_build_id}}
       end)
 
-      args =
-        non_existent_build_id
-        |> job_args(account.id, project.id)
-        |> Map.put("build_metadata", build_metadata)
+      job = %{
+        oban_job(job_args(non_existent_build_id, account.id, project.id), 3, 3)
+        | meta: %{"build_metadata" => build_metadata}
+      }
 
-      assert {:error, _} = ProcessBuildWorker.perform(oban_job(args, 3, 3))
+      assert {:error, _} = ProcessBuildWorker.perform(job)
     end
   end
 
