@@ -3,6 +3,7 @@ package linux
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -216,5 +217,67 @@ func TestKataAVICScriptParses(t *testing.T) {
 				t.Fatalf("invalid script: %v: %s", err, out)
 			}
 		}
+	}
+}
+
+// A host joins on --kata-avic: the join reloads kvm_amd before the kubelet
+// starts, so reconcileKataAVIC has nothing to drain. A module something holds
+// is left as it is without failing the join.
+func TestKataAVICJoinReloadsKVMBeforeTheKubelet(t *testing.T) {
+	join := renderLinuxBootstrapScript(linuxCloudInitOptions{NodeName: "n", KubeconfigYAML: "x\n", K8sMinor: "v1.36", KataRuntime: true, KataAVIC: KataAVICOn})
+	step := kataAVICJoinSetup("", true, KataAVICOn)
+	at, guard, kubelet := strings.Index(join, step), strings.Index(join, "already joined as"), strings.Index(join, "systemctl enable --now kubelet")
+	if at < 0 || at < guard || at > kubelet {
+		t.Fatalf("the AVIC step must run after the joined guard (%d) and before the kubelet starts (%d); it is at %d", guard, kubelet, at)
+	}
+	for _, opts := range []linuxCloudInitOptions{{KataRuntime: true}, {KataAVIC: KataAVICOn}} {
+		if kataAVICJoinSetup("", opts.KataRuntime, opts.KataAVIC) != "" {
+			t.Fatalf("%+v rendered an AVIC step", opts)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, mode, before string
+		busy               bool
+		want               string
+	}{
+		{"off to on", KataAVICOn, "N", false, "Y"},
+		{"on to off", KataAVICOff, "Y", false, "N"},
+		{"already on", KataAVICOn, "Y", false, "Y"},
+		{"held by a VM", KataAVICOn, "N", true, "N"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			params, conf, bin := dir+"/params", dir+"/modprobe.d", dir+"/bin"
+			for _, d := range []string{params, conf, bin} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(params+"/avic", []byte(tc.before+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			busy := "0"
+			if tc.busy {
+				busy = "1"
+			}
+			// The fake modprobe loads kvm_amd with what the conf file says.
+			fake := "#!/bin/bash\nif [ \"$1\" = -r ]; then [ " + busy + " = 0 ] && echo unloaded > " + dir + "/state; exit " + busy + "; fi\n" +
+				"[ \"$(cat " + dir + "/state)\" = unloaded ] || exit 1\n" +
+				"case \"$(cat " + conf + "/tuist-kvm-amd.conf)\" in *avic=1) echo Y ;; *) echo N ;; esac > " + params + "/avic\n"
+			if err := os.WriteFile(bin+"/modprobe", []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			script := strings.NewReplacer("/sys/module/kvm_amd/parameters", params, "/etc/modprobe.d", conf).Replace(kataAVICJoinSetup("", true, tc.mode))
+			cmd := exec.Command("/bin/bash", "-c", "set -euo pipefail\n"+script)
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("join step failed: %v: %s", err, out)
+			}
+			got, _ := os.ReadFile(params + "/avic")
+			if strings.TrimSpace(string(got)) != tc.want {
+				t.Fatalf("avic = %q, want %q", strings.TrimSpace(string(got)), tc.want)
+			}
+		})
 	}
 }

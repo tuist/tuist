@@ -127,6 +127,40 @@ func (r *OVHDedicatedMachineReconciler) runKataAVICScript(ctx context.Context, m
 	return runScriptOverSSH(ctx, ovhBootstrapUser, host, key, script, bootstrap.NewHostKeyState(creds.HostFingerprint))
 }
 
+// kataAVICJoinSetup brings a joining Kata host's kvm_amd onto --kata-avic
+// before its kubelet starts. The module loaded at boot, before the option
+// existed, and once the kubelet runs, Pods start VMs that hold it, so without
+// this every new host joined on the other setting and reconcileKataAVIC had to
+// drain it straight away. No VM exists yet, so the unload succeeds; if
+// something does hold the module, the host keeps its setting and reconcileKataAVIC's
+// drained reload still applies.
+func kataAVICJoinSetup(sudo string, kataRuntime bool, mode string) string {
+	want := kataAVICWant(mode)
+	if !kataRuntime || want == "" {
+		return ""
+	}
+	option := "1"
+	if want == "N" {
+		option = "0"
+	}
+	return strings.NewReplacer("@SUDO@", sudo, "@WANT@", want, "@OPTION@", option).Replace(`@SUDO@bash -s <<'TUIST_KATA_AVIC_JOIN'
+set -euo pipefail
+p=/sys/module/kvm_amd/parameters
+if [ -r $p/avic ]; then
+  echo 'options kvm_amd avic=@OPTION@' > /etc/modprobe.d/tuist-kvm-amd.conf
+  if [ "$(cat $p/avic)" != @WANT@ ]; then
+    if modprobe -r kvm_amd; then
+      modprobe kvm_amd
+    else
+      echo "kvm_amd is in use; avic=@OPTION@ applies once the host is drained"
+    fi
+  fi
+  echo "kvm_amd avic=$(cat $p/avic)"
+fi
+TUIST_KATA_AVIC_JOIN
+`)
+}
+
 // reconcileKataAVIC brings the host onto --kata-avic, one drained host per
 // rollout slot. It returns how soon to look again while the host waits for a
 // slot or drains.

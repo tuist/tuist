@@ -827,7 +827,7 @@ set -euxo pipefail
 %[4]s
 %[5]s
 %[6]s
-%[7]s
+%[16]s%[7]s
 %[15]s%[13]s`,
 		sudo,
 		kubeletCredentialWrite(sudo, opts, heredoc),
@@ -844,6 +844,7 @@ set -euxo pipefail
 		joinedMarker(sudo, opts.NodeName),
 		kuraLVMSetup(sudo, opts.KuraLVM && hostsKuraLVMVolumes(opts.Taints)),
 		kubeletCertificateWait(sudo, opts.NodeCertificates),
+		kataAVICJoinSetup(sudo, opts.KataRuntime, opts.KataAVIC),
 	)
 }
 
