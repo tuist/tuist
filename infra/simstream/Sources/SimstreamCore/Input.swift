@@ -35,7 +35,19 @@ public enum Input: Equatable {
 }
 
 /// Which way the device turns, as Simulator's Rotate Left and Rotate Right do.
-public enum Rotation: String { case left, right }
+public enum Rotation: String {
+    case left, right
+
+    private static let counterclockwise = ["portrait", "landscapeLeft", "portraitUpsideDown", "landscapeRight"]
+
+    /// The orientation a turn from `orientation` ends in. A just-booted simulator reports "unknown", which counts
+    /// as portrait.
+    public func orientation(after orientation: String) -> String {
+        let all = Self.counterclockwise
+        let index = all.firstIndex(of: orientation) ?? 0
+        return all[(index + (self == .left ? 1 : all.count - 1)) % all.count]
+    }
+}
 
 public enum TouchPhase: UInt64 { case start = 0, move = 1, end = 2 }
 

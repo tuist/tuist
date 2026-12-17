@@ -46,7 +46,9 @@ Client to server, JSON text:
 - `{"t":"shake"}`: what Simulator's Device > Shake does (posts `com.apple.UIKit.SimulatorShake`).
 - `{"t":"appswitcher"}`: Home pressed twice.
 - `{"t":"rotate","dir":"left"|"right"}`: turns the device through `dtmotiond`, the service
-  behind Simulator's Rotate Left and Rotate Right.
+  behind Simulator's Rotate Left and Rotate Right. The daemon sets the orientation the turn
+  ends in: `dtmotiond`'s relative rotate leaves the interface unturned on a simulator that
+  booted in the `unknown` orientation, which counts as portrait.
 - `{"t":"logs","app":"dev.tuist.app"}`: streams that app's log to this viewer, filtered to its
   own process as `tuist simulator logs` does, until `{"t":"logs","app":null}`, another
   `logs` message or the viewer leaving.

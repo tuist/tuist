@@ -51,6 +51,15 @@ final class InputMessageTests: XCTestCase {
         }
     }
 
+    func test_rotation_turnsLikeSimulatorAndTreatsUnknownAsPortrait() {
+        XCTAssertEqual(Rotation.left.orientation(after: "portrait"), "landscapeLeft")
+        XCTAssertEqual(Rotation.right.orientation(after: "portrait"), "landscapeRight")
+        XCTAssertEqual(Rotation.right.orientation(after: "landscapeLeft"), "portrait")
+        XCTAssertEqual(Rotation.left.orientation(after: "landscapeRight"), "portrait")
+        XCTAssertEqual(Rotation.left.orientation(after: "landscapeLeft"), "portraitUpsideDown")
+        XCTAssertEqual(Rotation.right.orientation(after: "unknown"), "landscapeRight")
+    }
+
     func test_ack() {
         XCTAssertEqual(String(decoding: ackJSON(id: 3, ok: false, error: "x"), as: UTF8.self), #"{"ack":3,"error":"x","ok":false}"#)
     }
