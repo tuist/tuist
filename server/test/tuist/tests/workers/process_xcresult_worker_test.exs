@@ -44,8 +44,8 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
   defp process(job) do
     result = ProcessXcresultWorker.perform(job)
 
-    for %{args: args} <- all_enqueued(worker: IngestTestReportWorker) do
-      perform_job(IngestTestReportWorker, args)
+    for %{args: args, meta: meta} <- all_enqueued(worker: IngestTestReportWorker) do
+      perform_job(IngestTestReportWorker, args, meta: meta)
     end
 
     result

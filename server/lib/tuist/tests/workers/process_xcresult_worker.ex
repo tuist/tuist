@@ -99,8 +99,15 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
   def perform(%Oban.Job{args: %{"test_run_id" => test_run_id}} = job) do
     OpenTelemetry.Tracer.with_span "xcresult.process" do
       OpenTelemetry.Tracer.set_attribute("test_run_id", test_run_id)
-      perform_job(job)
+      perform_job(with_attrs(job))
     end
+  end
+
+  # `XcresultProcessing.enqueue/1` keeps the run's identifiers in `args` and its
+  # other attributes in `meta`, which has no index. Jobs enqueued before that
+  # carry everything in `args` and no `meta` attributes.
+  defp with_attrs(%Oban.Job{args: args, meta: meta} = job) do
+    %{job | args: Map.merge(Map.get(meta || %{}, "attrs", %{}), args)}
   end
 
   defp perform_job(%Oban.Job{args: args, attempt: attempt}) when attempt > @processing_attempts do

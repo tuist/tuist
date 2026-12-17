@@ -106,8 +106,13 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
 
       project ->
         Tuist.Observability.set_selection(%{selected_project: project})
-        perform_with_project(project, job)
+        perform_with_project(project, with_meta(job))
     end
+  end
+
+  # Jobs enqueued before `accept/3` moved these keys to `meta` carry them in `args`.
+  defp with_meta(%Oban.Job{args: args, meta: meta} = job) do
+    %{job | args: Map.merge(Map.take(meta || %{}, ["vcs_comment_params", "failed_processing"]), args)}
   end
 
   defp perform_with_project(project, %Oban.Job{args: args} = job) do

@@ -33,7 +33,7 @@ defmodule TuistTestSupport.TestReports do
     |> Oban.Testing.all_enqueued()
     |> order.()
     |> Enum.each(fn job ->
-      assert :ok = Oban.Testing.perform_job(IngestTestReportWorker, job.args, repo: Tuist.Repo)
+      assert :ok = Oban.Testing.perform_job(IngestTestReportWorker, job.args, meta: job.meta, repo: Tuist.Repo)
       Tuist.Repo.delete!(job)
     end)
   end
