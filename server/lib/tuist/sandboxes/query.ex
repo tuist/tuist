@@ -1585,6 +1585,9 @@ defmodule Tuist.Sandboxes.Query do
       :inserted_at
     ])
     |> Map.put(:session, simulator.id)
+    # Released CLIs decode a simulator strictly and predate these keys, so
+    # only a failed simulator carries them; those CLIs never create one.
+    |> Map.reject(fn {key, value} -> key in [:error_code, :error_message] and is_nil(value) end)
   end
 
   # An identifier that is not a UUID names no sandbox.

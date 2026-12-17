@@ -127,8 +127,32 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     assert log =~
              "sandboxes: simulator #{id} (iPhone 18 Pro) created on #{sandbox_id} of account #{account.id} by account token (exchanged) of account #{account.id}"
 
-    assert %{"simulators" => [%{"id" => ^id}]} =
+    # Released CLIs reject keys they don't know, so a ready simulator keeps
+    # the shape they were generated from.
+    refute Map.has_key?(response, "error_code") or Map.has_key?(response, "error_message")
+
+    failed =
+      Repo.insert!(%Tuist.Sandboxes.Simulator{
+        account_id: account.id,
+        device_type: "iPhone 18 Pro",
+        state: :failed,
+        error_code: "fleet_busy",
+        error_message: "No Mac had room.",
+        last_active_at: DateTime.utc_now(:second)
+      })
+
+    failed_id = failed.id
+
+    assert %{"simulators" => listed} =
              ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators") |> json_response(:ok)
+
+    assert [ready] = Enum.filter(listed, &(&1["id"] == id))
+    refute Map.has_key?(ready, "error_code")
+
+    assert [%{"state" => "failed", "error_code" => "fleet_busy", "error_message" => "No Mac had room."}] =
+             Enum.filter(listed, &(&1["id"] == failed_id))
+
+    Repo.delete!(failed)
 
     log =
       capture_log([level: :info], fn ->
