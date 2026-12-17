@@ -235,9 +235,11 @@ defmodule Tuist.MCP.Tool do
       |> EMCP.Tool.to_map()
       |> Map.put("outputSchema", module.output_schema())
 
-    case module.ui_resource_uri() do
-      nil -> descriptor
-      uri -> Map.put(descriptor, "_meta", %{"ui" => %{"resourceUri" => uri}})
+    # Tools that implement `EMCP.Tool` directly, without `use Tuist.MCP.Tool`, have no view.
+    if function_exported?(module, :ui_resource_uri, 0) && module.ui_resource_uri() do
+      Map.put(descriptor, "_meta", %{"ui" => %{"resourceUri" => module.ui_resource_uri()}})
+    else
+      descriptor
     end
   end
 
