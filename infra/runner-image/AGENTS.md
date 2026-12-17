@@ -802,7 +802,10 @@ rebuild the database by itself, and each clone xcodebuild makes for
 parallel testing copied the dead paths (bundle-26, 2026-12-16). Packer's
 shell runs as admin, which cannot list runner's home, so the step reaches
 the devices only through sudo. It fails the build if either file still
-names admin's device set.
+names admin's device set. The boot, settle wait and shutdown are each bounded by
+wall-clock time. macOS 27 guests skip the step: there a busy warmed device
+took over two hours to shut down (bundle-27-macos-27, 2026-12-17), and the
+clone failure was only seen on bundle-26.
 
 ### Stacked images
 
