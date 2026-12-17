@@ -212,11 +212,11 @@ public struct Environment: Environmenting {
 
     /// Manifest loading variables that cache keys leave out: a Tuist sandbox sets them afresh for
     /// every command, only on the Mac building a repository's disk snapshot, or per region (the
-    /// cache endpoint) and per run (verbose logging), so keying on them reused no manifest or
-    /// helpers module across commands or across the Macs that boot from one snapshot.
+    /// cache endpoint), so keying on them reused no manifest or helpers module across commands or
+    /// across the Macs that boot from one snapshot.
     public static let perInvocationVariableKeys: Set<String> = [
         "TUIST_COMMAND_ID", "TUIST_OIDC_TOKEN", "TUIST_SANDBOX_SNAPSHOT",
-        "TUIST_CACHE_ENDPOINT", "TUIST_CONFIG_VERBOSE",
+        "TUIST_CACHE_ENDPOINT",
         // A remote build gets a new account token and presigned source URL for every job.
         "TUIST_TOKEN", "TUIST_REMOTE_BUILD_SOURCE_URL",
     ]
@@ -393,7 +393,10 @@ public struct Environment: Environmenting {
         let additionalVariables = additionalPatterns.isEmpty ? [:] : variables.filter { key, _ in
             Self.matches(key: key, patterns: additionalPatterns)
         }
+        // `--verbose` and `--quiet` only configure the CLI's own logging. Manifests don't see
+        // them, so they can't change a manifest's result or split the manifest and helpers caches.
         return tuistVariables
+            .filter { $0.key != "TUIST_CONFIG_VERBOSE" && $0.key != "TUIST_CONFIG_QUIET" }
             .merging(allowedVariables, uniquingKeysWith: { $1 })
             .merging(additionalVariables, uniquingKeysWith: { $1 })
     }

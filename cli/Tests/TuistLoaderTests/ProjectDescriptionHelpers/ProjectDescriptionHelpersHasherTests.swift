@@ -81,7 +81,7 @@ struct ProjectDescriptionHelpersHasherTests {
         let prebuild = try await subject.hash(helpersDirectory: temporaryDir)
         environmentMock.manifestLoadingVariables = [
             "TUIST_VARIABLE": "TEST", "TUIST_COMMAND_ID": "command", "TUIST_OIDC_TOKEN": "token",
-            "TUIST_CACHE_ENDPOINT": "https://ber1.example", "TUIST_CONFIG_VERBOSE": "true",
+            "TUIST_CACHE_ENDPOINT": "https://ber1.example",
         ]
         let session = try await subject.hash(helpersDirectory: temporaryDir)
         environmentMock.manifestLoadingVariables = ["TUIST_VARIABLE": "OTHER"]

@@ -164,10 +164,14 @@ struct EnvironmentTests {
             "DEVELOPER_DIR": "/some/xcode",
             "OPENSWIFTUI_LIBRARY_TYPE": "dynamic",
             "OTHER": "ignored",
+            "TUIST_CONFIG_VERBOSE": "true",
+            "TUIST_CONFIG_QUIET": "true",
         ])
 
         let result = subject.manifestLoadingVariables
 
+        #expect(result["TUIST_CONFIG_VERBOSE"] == nil)
+        #expect(result["TUIST_CONFIG_QUIET"] == nil)
         #expect(result["TUIST_FOO"] == "1")
         #expect(result["CI"] == "true")
         #expect(result["DEVELOPER_DIR"] == "/some/xcode")
