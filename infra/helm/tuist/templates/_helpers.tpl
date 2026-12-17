@@ -10,7 +10,7 @@ they name in `tuistRelease`.
 {{- end -}}
 
 {{- define "tuist.releaseName" -}}
-{{- if has .Chart.Name (list "xcresult-processor" "runner-nodes") -}}
+{{- if has .Chart.Name (list "xcresult-processor" "runner-nodes" "cnpg-cluster") -}}
 {{- required (printf "tuistRelease is required: the name of the tuist release whose objects the %s release installs" .Chart.Name) .Values.tuistRelease -}}
 {{- else -}}
 {{- .Release.Name -}}
@@ -62,6 +62,18 @@ outside it (`ne .Chart.Name "runner-nodes"`).
 */}}
 {{- define "tuist.rendersRunnerNodeDaemonSets" -}}
 {{- if eq ((.Values.runnerNodes).ownRelease | default false) (eq .Chart.Name "runner-nodes") -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+Whether this render owns the CloudNativePG Cluster. With
+`postgresql.cnpg.ownRelease`, infra/helm/cnpg-cluster renders it and the tuist
+release leaves it out. That chart symlinks postgresql-cnpg.yaml, so every
+other object in it renders only outside it (`ne .Chart.Name "cnpg-cluster"`).
+*/}}
+{{- define "tuist.rendersCnpgCluster" -}}
+{{- if eq (.Values.postgresql.cnpg.ownRelease | default false) (eq .Chart.Name "cnpg-cluster") -}}
 true
 {{- end -}}
 {{- end -}}

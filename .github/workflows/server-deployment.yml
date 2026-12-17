@@ -1848,6 +1848,7 @@ jobs:
           recover_release "$HELM_RELEASE_NAME"
           recover_release "$HELM_RELEASE_NAME-xcresult-processor"
           recover_release "$HELM_RELEASE_NAME-runner-nodes"
+          recover_release "$HELM_RELEASE_NAME-cnpg-cluster"
       - name: Clean up stale migration Jobs
         # The chart's pre-upgrade migration hook is named
         # `tuist-tuist-server-migrate` (stable across revisions). Any
@@ -2424,6 +2425,67 @@ jobs:
           echo "Runner node DaemonSets belong to: $runner_nodes_owner"
           echo "::endgroup::"
 
+          # The CloudNativePG Cluster ships in the cnpg-cluster release
+          # (infra/helm/cnpg-cluster) when the values set
+          # `postgresql.cnpg.ownRelease`, and nothing waits on it: Helm's wait
+          # reads the Cluster's Ready condition, which is False for the whole
+          # of a rolling update, and a supervised one waits for a manual
+          # promote. Inside this release's `--atomic --wait` it held a
+          # production deploy for the full timeout and rolled it back
+          # (2026-12-17).
+          #
+          # Deleting the Cluster deletes the database, so every live Cluster
+          # either release holds gets `keep` before any upgrade, and keeps it:
+          # the chart renders it too once the Cluster has its own release.
+          # Unlike the processor above, the move to the cnpg-cluster release
+          # happens only after this release's upgrade has succeeded, so an
+          # --atomic rollback to a revision that still renders the Cluster
+          # finds it with this release's ownership. A deploy of a commit
+          # without the chart takes the Cluster back before the upgrade.
+          cnpg_release="$HELM_RELEASE_NAME-cnpg-cluster"
+          cnpg_args=(
+            --namespace "$NAMESPACE"
+            "${helm_values_args[@]}"
+            "${image_sets[@]}"
+            --set tuistRelease="$HELM_RELEASE_NAME"
+          )
+          cnpg_owned=false
+          if [ -d infra/helm/cnpg-cluster ]; then
+            cnpg_render="$(helm template "$cnpg_release" infra/helm/cnpg-cluster "${cnpg_args[@]}")"
+            if grep -q '^kind: Cluster$' <<< "$cnpg_render"; then
+              cnpg_owned=true
+            fi
+          fi
+          # Every managed cluster runs CloudNativePG; a failed list fails the
+          # deploy rather than skip `keep`.
+          cnpg_list="$(kubectl -n "$NAMESPACE" get clusters.postgresql.cnpg.io -o json)"
+          mapfile -t cnpg_clusters < <(
+            jq -r --arg a "$HELM_RELEASE_NAME" --arg b "$cnpg_release" \
+              '.items[] | select(.metadata.annotations["meta.helm.sh/release-name"] as $r | $r == $a or $r == $b) | .metadata.name' <<< "$cnpg_list"
+          )
+          echo "::group::CNPG Cluster release ownership"
+          for cluster in "${cnpg_clusters[@]}"; do
+            kubectl -n "$NAMESPACE" annotate --overwrite "clusters.postgresql.cnpg.io/$cluster" helm.sh/resource-policy=keep
+            current_owner="$(kubectl -n "$NAMESPACE" get "clusters.postgresql.cnpg.io/$cluster" \
+              -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')"
+            if [ "$cnpg_owned" != true ] && [ "$current_owner" != "$HELM_RELEASE_NAME" ]; then
+              echo "Handing Cluster $cluster from release $current_owner back to $HELM_RELEASE_NAME."
+              kubectl -n "$NAMESPACE" annotate --overwrite "clusters.postgresql.cnpg.io/$cluster" \
+                "meta.helm.sh/release-name=$HELM_RELEASE_NAME" "meta.helm.sh/release-namespace=$NAMESPACE"
+            fi
+          done
+          echo "CNPG Cluster belongs to: $([ "$cnpg_owned" = true ] && echo "$cnpg_release (after this release's upgrade)" || echo "$HELM_RELEASE_NAME")"
+          echo "::endgroup::"
+          # The Cluster is handed to the cnpg-cluster release only after this
+          # release's upgrade, so its server-side dry run can run only once a
+          # previous deploy did that.
+          cnpg_preflight=false
+          if [ "$cnpg_owned" = true ] && [ "${#cnpg_clusters[@]}" -gt 0 ] &&
+            [ "$(kubectl -n "$NAMESPACE" get "clusters.postgresql.cnpg.io/${cnpg_clusters[0]}" \
+              -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')" = "$cnpg_release" ]; then
+            cnpg_preflight=true
+          fi
+
           # The release Secret holds the chart and the rendered release and
           # cannot exceed 1 MiB. Warn early, with the deploy's own values;
           # helm.yml fails pull requests that bring it near the limit.
@@ -2507,6 +2569,10 @@ jobs:
                 helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
                   "${runner_nodes_args[@]}" \
                   --force-conflicts \
+                  --dry-run=server >>"$preflight_log" 2>&1; } &&
+              { [ "$cnpg_preflight" != true ] ||
+                helm upgrade --install "$cnpg_release" infra/helm/cnpg-cluster \
+                  "${cnpg_args[@]}" \
                   --dry-run=server >>"$preflight_log" 2>&1; }; then
               rm -f "$preflight_log"
               echo "Preflight passed; the API server accepts the rendered releases."
@@ -2759,6 +2825,25 @@ jobs:
               --wait=hookOnly
           fi
           clear_runner_nodes_keep
+
+          if [ "$cnpg_owned" = true ]; then
+            for cluster in "${cnpg_clusters[@]}"; do
+              current_owner="$(kubectl -n "$NAMESPACE" get "clusters.postgresql.cnpg.io/$cluster" \
+                -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')"
+              if [ "$current_owner" != "$cnpg_release" ]; then
+                echo "Handing Cluster $cluster from release $current_owner to $cnpg_release."
+                kubectl -n "$NAMESPACE" annotate --overwrite "clusters.postgresql.cnpg.io/$cluster" \
+                  "meta.helm.sh/release-name=$cnpg_release" "meta.helm.sh/release-namespace=$NAMESPACE"
+              fi
+            done
+            helm upgrade --install "$cnpg_release" infra/helm/cnpg-cluster \
+              "${cnpg_args[@]}" \
+              --wait=hookOnly
+            # Not a gate: a rolling update, supervised in production, can
+            # take until someone promotes a replica.
+            kubectl -n "$NAMESPACE" get clusters.postgresql.cnpg.io \
+              -o custom-columns='CLUSTER:.metadata.name,PHASE:.status.phase,READY:.status.readyInstances,INSTANCES:.spec.instances' || true
+          fi
       - name: Plan runner image line probes
         # The macOS catalog lines this deploy moved to an image some host
         # already holds, one probe job each (runner-image-line-probes.yml,

@@ -4530,6 +4530,13 @@ postgresql:
     # (`supervised`, `kubectl cnpg promote`), which lets the switchover
     # happen at a chosen time onto a warmed replica.
     primaryUpdateStrategy: unsupervised
+    # Render the Cluster in a release of its own (infra/helm/cnpg-cluster)
+    # rather than in this one. Helm's wait reads the Cluster's Ready
+    # condition, which stays False for the whole of a rolling update; a
+    # supervised one waits for a manual promote, so inside this release's
+    # `--wait` it would hold and roll back every deploy until then. Managed
+    # deploys install that release without waiting on it.
+    ownRelease: false
     # Nodes an instance may run on, rendered into the Cluster's
     # `spec.affinity`. Empty leaves placement to the hostname anti-affinity.
     nodeSelector: {}

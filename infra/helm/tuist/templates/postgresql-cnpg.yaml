@@ -16,6 +16,7 @@
 {{- $opsRoSecretName := include "tuist.componentName" (dict "root" . "component" "pg-tuist-ops-ro") -}}
 {{- $grafanaRoSecretName := include "tuist.componentName" (dict "root" . "component" "pg-tuist-grafana-ro") -}}
 {{- $swiftRegistrySyncRoleSecretName := include "tuist.componentName" (dict "root" . "component" "pg-tuist-swift-registry-sync") -}}
+{{- if include "tuist.rendersCnpgCluster" . }}
 # CloudNativePG Cluster. The `cloudnative-pg` operator owns the primary,
 # the synchronous replicas, instance scheduling, role provisioning, and
 # WAL archiving. The chart only declares intent: replica count, storage
@@ -40,6 +41,13 @@ metadata:
   labels:
     {{- include "tuist.labels" . | nindent 4 }}
     app.kubernetes.io/component: postgresql
+  {{- if .Values.postgresql.cnpg.ownRelease }}
+  # Moving the Cluster between releases must never delete it (and with it
+  # the instances' volumes): Helm leaves an object with `keep` in place when
+  # a release stops rendering it.
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
 spec:
   instances: {{ .Values.postgresql.cnpg.instances }}
   imageName: {{ include "tuist.cnpgImage" . }}
@@ -222,6 +230,8 @@ spec:
       parameters:
         barmanObjectName: {{ $objectStoreName | quote }}
         serverName: {{ $clusterName | quote }}
+{{- end }}
+{{- if ne .Chart.Name "cnpg-cluster" }}
 ---
 # Barman Cloud Plugin object-store config: bucket, credentials, wal/data
 # compression, and retention for the archive the plugin reads and writes.
@@ -474,4 +484,5 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "tuist.componentServiceAccountName" (dict "root" . "component" "server") }}
     namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- end }}
