@@ -112,7 +112,13 @@ function installCard(preview: Preview): HTMLElement {
   const createdBy =
     preview.created_from_ci || !preview.created_by
       ? badge({ label: "CI", icon: "settings", color: "information", style: "light-fill", size: "medium" })
-      : badge({ label: preview.created_by.handle, icon: "user", color: "primary", style: "light-fill", size: "medium" });
+      : badge({
+          label: preview.created_by.handle,
+          icon: "user",
+          color: "primary",
+          style: "light-fill",
+          size: "medium",
+        });
   const ranAt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
     new Date(preview.inserted_at),
   );
@@ -130,10 +136,7 @@ function installCard(preview: Preview): HTMLElement {
   if (preview.track) grid.append(metadata("Track", label(preview.track)));
 
   return card({ icon: "devices-down", title: "Install" }, [
-    cardSection({ "data-part": "install-card-section" }, [
-      el("div", { "data-part": "scan-qr-code" }, [qr]),
-      grid,
-    ]),
+    cardSection({ "data-part": "install-card-section" }, [el("div", { "data-part": "scan-qr-code" }, [qr]), grid]),
   ]);
 }
 

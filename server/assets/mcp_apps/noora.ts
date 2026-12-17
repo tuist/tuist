@@ -35,12 +35,12 @@ const iconsByName: Record<string, string> = {
   "device-vision-pro-share": device_vision_pro_share,
   "device-watch": device_watch,
   "device-watch-share": device_watch_share,
-  "devices": devices,
+  devices: devices,
   "devices-down": devices_down,
   "external-link": external_link,
   "git-branch": git_branch,
-  "settings": settings,
-  "user": user,
+  settings: settings,
+  user: user,
 };
 
 function fromHTML(html: string): Element {
