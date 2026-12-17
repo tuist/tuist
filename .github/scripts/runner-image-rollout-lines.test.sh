@@ -64,4 +64,15 @@ if [ "$got" != '["26.6.stacked","27.1-macos-27.standalone","26.6.stacked","27.1-
   echo "held: got $got" >&2
   exit 1
 fi
+# A line the server holds is left out as well, alongside the file's.
+out="$(HELD_LINES_FILE="$tmp/held.json" SERVER_HELD_LINES='{"26.6.stacked": "rolled back"}' \
+  bash runner-image-rollout-lines.sh "$tmp/pools.json" \
+  "{\"27.1-macos-27\": \"$b\"}" \
+  "{\"26.6\": \"$b\", \"bundle-27\": \"$c\", \"26.3\": \"$b\", \"26.1\": \"$b\"}" \
+  "$tmp/bundles.json")"
+got="$(jq -c '[.lines[].line, .probes[].line]' <<< "$out")"
+if [ "$got" != '["27.1-macos-27.standalone","27.1-macos-27.standalone"]' ]; then
+  echo "server held: got $got" >&2
+  exit 1
+fi
 echo "runner-image-rollout-lines.sh: ok"

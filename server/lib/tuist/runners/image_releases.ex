@@ -27,6 +27,7 @@ defmodule Tuist.Runners.ImageReleases do
   alias Tuist.Repo
   alias Tuist.Runners.ImageRollout
   alias Tuist.Runners.ImageRollouts
+  alias Tuist.Runners.LineHolds
   alias Tuist.Runners.LineImages
 
   require Logger
@@ -53,9 +54,20 @@ defmodule Tuist.Runners.ImageReleases do
   def report(token, params) do
     with {:ok, claims} <- verify(token, [@workflow_ref, @linux_workflow_ref]),
          platform = if(claims["job_workflow_ref"] == @linux_workflow_ref, do: :linux, else: :macos),
-         {:ok, release, lines, mode} <- parse(platform, params) do
+         {:ok, release, lines, mode} <- parse(platform, params),
+         {:ok, lines} <- unheld(lines) do
       Logger.info("[Runners.ImageReleases] #{platform} #{release} reported by run #{claims["run_id"]}")
       ensure_rollout(platform, release, lines, mode)
+    end
+  end
+
+  # A held line (`LineHolds`) is neither pinned nor rolled out: the workflow
+  # leaves it out too, but reads the holds before it reports, and pinning
+  # the image it read then could undo a rollback that switched meanwhile.
+  defp unheld(lines) do
+    case Enum.reject(lines, &LineHolds.held?(&1.line)) do
+      [] -> {:error, :invalid, "every line of the release is held"}
+      lines -> {:ok, lines}
     end
   end
 

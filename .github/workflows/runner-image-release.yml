@@ -826,7 +826,11 @@ jobs:
             "$chart/values.yaml" "$chart/values-managed-common.yaml" "$chart/values-managed-production.yaml" -o=json |
             jq -c 'map({key: (if (.osVersion // "macos-26") == "macos-26" then .name else "\(.name)-\(.osVersion)" end), value: (.xcodeVersions | map(tostring))}) | from_entries' \
             > "$RUNNER_TEMP/bundles.json"
-          out="$(.github/scripts/runner-image-rollout-lines.sh "$RUNNER_TEMP/pools.json" "$digests" "$stacked" "$RUNNER_TEMP/bundles.json")"
+          # The lines the server holds (Tuist.Runners.LineHolds), which the
+          # release neither rolls out nor probes.
+          held="$(kubectl --request-timeout=30s --namespace tuist-runners get configmap tuist-upcoming-runner-images \
+            --ignore-not-found -o json | jq -c '(.metadata.annotations["tuist.dev/runner-image-held-lines"] // "{}") | fromjson')"
+          out="$(SERVER_HELD_LINES="$held" .github/scripts/runner-image-rollout-lines.sh "$RUNNER_TEMP/pools.json" "$digests" "$stacked" "$RUNNER_TEMP/bundles.json")"
           echo "Lines: $(jq -c .lines <<< "$out")"
           body="$(jq -c --arg release "$VERSION" --argjson skip "$SKIP_STAGING" \
             '{release: $release, skip_staging: $skip, lines: .lines}' <<< "$out")"

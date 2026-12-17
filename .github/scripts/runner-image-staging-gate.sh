@@ -63,8 +63,10 @@ set -euo pipefail
 digests="${1:?usage: runner-image-staging-gate.sh <digests-json> <stacked-digests-json>}"
 stacked="${2:?usage: runner-image-staging-gate.sh <digests-json> <stacked-digests-json>}"
 timeout="${RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS:-3600}"
-# A held line (`.github/runner-image-held-lines.json`, see
-# runner-image-rollout-lines.sh) is neither moved, held nor announced here:
+# A held line (`.github/runner-image-held-lines.json`, or the
+# `tuist.dev/runner-image-held-lines` annotation the server keeps on the
+# announcement for a line an operator rolled back, Tuist.Runners.LineHolds;
+# see runner-image-rollout-lines.sh) is neither moved, held nor announced here:
 # its catalog pools render the image `tuist-runner-line-images` records, and
 # the release's digest passes through for what does not read that ConfigMap
 # (the line's sandbox warm pools), so a deploy never re-announces the release
@@ -89,6 +91,8 @@ configmaps_labeled() { # configmaps_labeled <label selector>
 }
 announcements="$(configmaps_labeled tuist.dev/upcoming-runner-images=true)"
 budgets="$(configmaps_labeled tuist.dev/runner-golden-budgets=true)"
+held="$(jq -c --argjson file "$held" '[.items[].metadata.annotations["tuist.dev/runner-image-held-lines"] // "{}"
+  | try fromjson catch {}] | add // {} | $file + .' <<< "$announcements")"
 
 golden_label() {
   local sum

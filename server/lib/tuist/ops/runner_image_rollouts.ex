@@ -1,10 +1,11 @@
 defmodule Tuist.Ops.RunnerImageRollouts do
   @moduledoc """
-  Read-only view of a runner image rollout (`Tuist.Runners.ImageRollouts`)
-  for Atlas: its state and pause reason, each line's probe, candidate pool
-  and promotion with the gate's verdict, how many accounts each wave holds,
-  and its newest audit events. It reads only the database, so it outlives
-  the server logs of the replicas that ran the rollout.
+  A runner image rollout (`Tuist.Runners.ImageRollouts`) for Atlas: its
+  state and pause reason, each line's probe, candidate pool and promotion
+  with the gate's verdict, how many accounts each wave holds, its newest
+  audit events and the line holds in force. It reads only the database, so
+  it outlives the server logs of the replicas that ran the rollout. Its
+  writes are a line's rollback and lifting a hold (`LineHolds`).
   """
   import Ecto.Query
 
@@ -13,18 +14,103 @@ defmodule Tuist.Ops.RunnerImageRollouts do
   alias Tuist.Runners.ImageRolloutEvent
   alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.ImageRolloutWaveAssignment
+  alias Tuist.Runners.LineHolds
 
   @event_limit 50
+  @rollback_fields ~w(image now reason actor interface)
+  @lift_fields ~w(reason actor interface)
 
   @doc """
   Reads the rollout with `id`, or without one the platform's active (running
-  or paused) rollout, falling back to its latest.
+  or paused) rollout, falling back to its latest, with the platform's line
+  holds in force (`LineHolds`).
   """
   def get(id, platform \\ :macos) do
     case fetch(id, platform) do
-      %ImageRollout{} = rollout -> {:ok, snapshot(rollout)}
+      %ImageRollout{} = rollout -> {:ok, rollout |> snapshot() |> Map.put(:holds, holds(platform))}
       nil -> {:error, :resource_not_found}
     end
+  end
+
+  @doc """
+  Rolls `line` back to `image` and holds it there (`LineHolds.rollback_line/5`)
+  with the Atlas caller's email as actor. `now: true` switches without
+  waiting for the hosts to stage the image. Returns the line's hold.
+  """
+  def rollback(line, params) do
+    with {:ok, actor, reason} <- validate(params, @rollback_fields),
+         image when is_binary(image) <- params["image"] || {:error, :invalid_request},
+         now when is_boolean(now) <- Map.get(params, "now", false) || false,
+         {:ok, hold} <- LineHolds.rollback_line(line, image, actor, reason, now: now) do
+      {:ok, hold_view(hold)}
+    else
+      {:error, %Ecto.Changeset{}} -> {:error, :invalid_request}
+      {:error, _reason} = error -> error
+      _ -> {:error, :invalid_request}
+    end
+  end
+
+  @doc "Lifts the hold on `line` (`LineHolds.lift/3`), so the next release moves it again."
+  def lift(line, params) do
+    with {:ok, actor, reason} <- validate(params, @lift_fields),
+         {:ok, hold} <- LineHolds.lift(line, actor, reason) do
+      {:ok, hold_view(hold)}
+    end
+  end
+
+  defp validate(params, fields) when is_map(params) do
+    with true <- Enum.all?(Map.keys(params), &(&1 in fields)),
+         true <- params["interface"] in ~w(mcp worker api),
+         reason when is_binary(reason) and byte_size(reason) in 1..1000 <- params["reason"],
+         true <- String.trim(reason) != "",
+         %{"id" => id, "email" => email} = actor when map_size(actor) == 2 <- params["actor"],
+         {:ok, _} <- Ecto.UUID.cast(id),
+         true <- is_binary(email) and byte_size(email) in 1..320 do
+      {:ok, email, reason}
+    else
+      _ -> {:error, :invalid_request}
+    end
+  end
+
+  defp validate(_params, _fields), do: {:error, :invalid_request}
+
+  defp holds(platform) do
+    for hold <- LineHolds.in_force(), String.starts_with?(hold.line, "linux.") == (platform == :linux) do
+      hold_view(hold)
+    end
+  end
+
+  # `status`: `staging` while the hosts pull a rollback's image
+  # (`hosts_holding` of `hosts_serving`), `blocked` once a release run wrote
+  # another image over the line's upcoming key (stop that run), `held` once
+  # the line runs it, and `lifted` once an operator let releases move it
+  # again.
+  defp hold_view(hold) do
+    status =
+      cond do
+        hold.lifted_at -> "lifted"
+        hold.switched_at -> "held"
+        hold.upcoming_lost_at -> "blocked"
+        true -> "staging"
+      end
+
+    hold
+    |> Map.take([
+      :line,
+      :image,
+      :previous_image,
+      :immediate,
+      :reason,
+      :held_by,
+      :hosts_holding,
+      :hosts_serving,
+      :upcoming_lost_at,
+      :switched_at,
+      :lifted_at,
+      :lifted_by,
+      :inserted_at
+    ])
+    |> Map.put(:status, status)
   end
 
   defp fetch(nil, platform), do: ImageRollouts.active_rollout(platform) || latest(platform)

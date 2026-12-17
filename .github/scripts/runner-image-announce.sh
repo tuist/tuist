@@ -27,17 +27,25 @@ images="${2:?usage: runner-image-announce.sh <namespace> <images-json> <version>
 version="${3:?usage: runner-image-announce.sh <namespace> <images-json> <version> <staging>}"
 staging="${4:?usage: runner-image-announce.sh <namespace> <images-json> <version> <staging>}"
 profiles_file="${PROFILES_FILE:-infra/runner-image/profiles.json}"
-# A held line (runner-image-rollout-lines.sh) keeps the image announced for
-# it, so hosts do not stage a release it will not move to.
-held_file="${HELD_LINES_FILE:-$(dirname "$0")/../runner-image-held-lines.json}"
-held='{}'
-[ ! -f "$held_file" ] || held="$(jq -c . "$held_file")"
-images="$(jq -c --argjson held "$held" 'with_entries(select($held[.key] == null))' <<< "$images")"
 now="${NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 name=tuist-upcoming-runner-images
 
 existing="$(kubectl --request-timeout=30s --namespace "$namespace" get configmap "$name" --ignore-not-found -o json)"
 [ -n "$existing" ] || existing='{}'
+
+# A held line (runner-image-rollout-lines.sh) keeps the image announced for
+# it, so hosts do not stage a release it will not move to. Holds come from
+# the file and from the server (`Tuist.Runners.LineHolds`), which keeps them
+# in this ConfigMap's `tuist.dev/runner-image-held-lines` annotation, which
+# this apply's field manager does not own and so leaves alone. A rollback's
+# image, which the server writes under the line's key, stays as any key the
+# release does not name stays.
+held_file="${HELD_LINES_FILE:-$(dirname "$0")/../runner-image-held-lines.json}"
+held='{}'
+[ ! -f "$held_file" ] || held="$(jq -c . "$held_file")"
+held="$(jq -c --argjson file "$held" '$file + ((.metadata.annotations["tuist.dev/runner-image-held-lines"] // "{}")
+  | try fromjson catch {})' <<< "$existing")"
+images="$(jq -c --argjson held "$held" 'with_entries(select($held[.key] == null))' <<< "$images")"
 
 plan="$(jq -cn --argjson existing "$existing" --argjson images "$images" \
   --argjson profiles "$(jq -c . "$profiles_file")" --arg now "$now" '

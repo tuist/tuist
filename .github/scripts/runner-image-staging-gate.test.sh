@@ -176,6 +176,14 @@ expect_write patch tuist-runners "26.6.stacked" "$repo@$new_stacked" "$((announc
 echo '{"26.6.stacked": "held"}' > "$scratch/held.json"
 HELD_LINES_FILE="$scratch/held.json" expect "$new" "$new_stacked" "a held stacked line" 7200
 expect_no_writes "a held stacked line"
+# The server holds a line an operator rolled back through the announcement's
+# held-lines annotation, the same way.
+jq '.items[0].metadata.annotations["tuist.dev/runner-image-held-lines"] =
+  ({"26.6.stacked": {image: "rolled back image", reason: "clone failures"}} | tojson)' \
+  "$scratch/announcements.json" > "$scratch/server-held.json"
+mv "$scratch/server-held.json" "$scratch/announcements.json"
+expect "$new" "$new_stacked" "a stacked line the server holds" 7200
+expect_no_writes "a stacked line the server holds"
 
 # A newer release announced another image for the line (2026-12-03: canary
 # deploys from before 0.81.0 announced 0.80.0's bundles over it every minute):

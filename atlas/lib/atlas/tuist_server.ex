@@ -183,6 +183,22 @@ defmodule Atlas.TuistServer do
     request(:post, "/api/internal/atlas/kura/rollout/#{encode_segment(id)}/resume", [json: attrs, retry: false], opts)
   end
 
+  @doc "Roll a runner image line back to an image it ran before and hold it there; a held line is refused (409)."
+  def rollback_runner_image_line(line, attrs, opts \\ []) when is_binary(line) and is_map(attrs) do
+    path = "/api/internal/atlas/runners/image-lines/#{encode_segment(line)}/rollback"
+    request(:post, path, [json: attrs, retry: false], opts)
+  end
+
+  @doc "Lift a runner image line's hold, so the next release moves it; a line that is not held is refused (409)."
+  def lift_runner_image_line_hold(line, attrs, opts \\ []) when is_binary(line) and is_map(attrs) do
+    request(
+      :post,
+      "/api/internal/atlas/runners/image-lines/#{encode_segment(line)}/lift",
+      [json: attrs, retry: false],
+      opts
+    )
+  end
+
   @doc "Activate a paid runner credit grant once; reconcile partial effects with the same change ID and payload."
   def activate_runner_prepaid_pool(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
     request(:put, "/api/internal/atlas/accounts/#{account_id}/runner-billing", [json: attrs, retry: false], opts)

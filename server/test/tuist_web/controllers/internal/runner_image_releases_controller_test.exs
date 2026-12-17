@@ -5,6 +5,7 @@ defmodule TuistWeb.Internal.RunnerImageReleasesControllerTest do
   alias Tuist.Environment
   alias Tuist.OIDC
   alias Tuist.Repo
+  alias Tuist.Runners.ImageLineHold
   alias Tuist.Runners.ImageRollout
   alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.LineImages
@@ -93,6 +94,29 @@ defmodule TuistWeb.Internal.RunnerImageReleasesControllerTest do
 
     assert %{"id" => id} = build_conn() |> report("token:release", body("0.84.0")) |> json_response(200)
     assert id == created["id"]
+  end
+
+  test "a line an operator holds is neither pinned nor rolled out", %{conn: conn} do
+    %{line: "bundle-pre.stacked", image: image("c"), reason: "clone failures", held_by: "marek@tuist.dev"}
+    |> ImageLineHold.create_changeset()
+    |> Repo.insert!()
+
+    expect(LineImages, :pin, fn images ->
+      assert images == %{"bundle-27.stacked" => image("a")}
+      :ok
+    end)
+
+    held = %{
+      "line" => "bundle-pre.stacked",
+      "candidate_pool" => "tuist-runner-pool-macos-ber1-bundle-pre-candidate",
+      "baseline_image" => image("c"),
+      "target_image" => image("d")
+    }
+
+    release = body("0.92.0")
+    created = conn |> report("token:release", %{release | "lines" => release["lines"] ++ [held]}) |> json_response(201)
+
+    assert [%{line: "bundle-27.stacked"}] = ImageRollouts.lines(Repo.get!(ImageRollout, created["id"]))
   end
 
   test "a release whose images changed supersedes its rollout", %{conn: conn} do

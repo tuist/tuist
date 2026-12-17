@@ -7,6 +7,8 @@ defmodule TuistWeb.Internal.AtlasRunnerImageRolloutsControllerTest do
   alias Tuist.Runners.ImageRollout
   alias Tuist.Runners.ImageRolloutEvent
   alias Tuist.Runners.ImageRolloutLine
+  alias Tuist.Runners.ImageStaging
+  alias Tuist.Runners.LineImages
   alias TuistWeb.RateLimit
 
   @path "/api/internal/atlas/runners/image-rollout"
@@ -70,6 +72,74 @@ defmodule TuistWeb.Internal.AtlasRunnerImageRolloutsControllerTest do
 
     assert %{"rollout" => %{"release" => "0.88.2"}} =
              conn |> authed() |> get(@path, id: macos.id, platform: "linux") |> json_response(200)
+  end
+
+  describe "a line's rollback" do
+    @actor %{"id" => "6f0c2d1e-0f3a-4f63-9b8e-3f6f8e1d2c4b", "email" => "marek@tuist.dev"}
+    @baseline "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("b", 64)
+    @current "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("c", 64)
+
+    setup do
+      macos = rollout(:macos, "0.91.3")
+
+      %{
+        runner_image_rollout_id: macos.id,
+        line: "bundle-26.stacked",
+        candidate_pool: "pool-bundle-26-candidate",
+        baseline_image: @baseline,
+        target_image: @current
+      }
+      |> ImageRolloutLine.create_changeset()
+      |> Repo.insert!()
+
+      complete(macos)
+      stub(LineImages, :image, fn "bundle-26.stacked" -> {:ok, @current} end)
+      stub(LineImages, :upcoming, fn -> {:ok, nil} end)
+      stub(LineImages, :sync_upcoming, fn _config_map, _staged, _held -> :ok end)
+      stub(LineImages, :promote, fn _line, _image -> :ok end)
+      stub(ImageStaging, :holding, fn _image, _current -> {:ok, {3, 20}} end)
+      :ok
+    end
+
+    test "holds the line while its hosts stage the image, shows it in the rollout, and lifts once", %{conn: conn} do
+      rollback = "/api/internal/atlas/runners/image-lines/bundle-26.stacked/rollback"
+      body = %{"image" => @baseline, "reason" => "clone failures", "actor" => @actor, "interface" => "mcp"}
+
+      assert %{
+               "hold" => %{
+                 "status" => "staging",
+                 "hosts_holding" => 3,
+                 "hosts_serving" => 20,
+                 "held_by" => "marek@tuist.dev"
+               }
+             } =
+               conn |> authed() |> post(rollback, body) |> json_response(200)
+
+      assert %{"error" => "already_held"} = conn |> authed() |> post(rollback, body) |> json_response(409)
+
+      assert %{"holds" => [%{"line" => "bundle-26.stacked", "status" => "staging"}]} =
+               conn |> authed() |> get(@path) |> json_response(200)
+
+      lift = "/api/internal/atlas/runners/image-lines/bundle-26.stacked/lift"
+      lift_body = %{"reason" => "fixed", "actor" => @actor, "interface" => "mcp"}
+      assert %{"hold" => %{"status" => "lifted"}} = conn |> authed() |> post(lift, lift_body) |> json_response(200)
+      assert %{"error" => "not_held"} = conn |> authed() |> post(lift, lift_body) |> json_response(409)
+    end
+
+    test "refuses an image the line never ran", %{conn: conn} do
+      body = %{
+        "image" => "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("e", 64),
+        "reason" => "typo",
+        "actor" => @actor,
+        "interface" => "mcp"
+      }
+
+      assert %{"error" => "not_in_history"} =
+               conn
+               |> authed()
+               |> post("/api/internal/atlas/runners/image-lines/bundle-26.stacked/rollback", body)
+               |> json_response(422)
+    end
   end
 
   defp rollout(platform, release) do

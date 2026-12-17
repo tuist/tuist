@@ -156,6 +156,22 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   refuses a pool still terminating and retries on the next tick.
   `Catalog.candidate_pool_name/1` knows these pools from the database, not
   `TUIST_RUNNERS_SITE_POOLS`; `Catalog.fleet_site/1` gives one its line's site.
+- Roll a line back with `LineHolds.rollback_line/5` (Atlas
+  `rollback_tuist_runner_image_line`), never by patching pools: the image
+  must be one rollout history shows the line ran, it is staged as the line's
+  upcoming image and the line switches once three quarters of its hosts hold
+  it (`now: true` switches at once and accepts the pull). The line then stays
+  held until `lift/3`: `ImageReleases` drops it, its active rollout skips it,
+  its watch ends, and `tuist.dev/runner-image-held-lines` on
+  `tuist-upcoming-runner-images` tells the release workflow, next to
+  `.github/runner-image-held-lines.json`; tart-kubelet stages a held line
+  from that annotation over its data key. The data key is written once per
+  rollback, for hosts that read only data keys; when a release run overwrites
+  it the hold records `upcoming_lost_at`, shows as `blocked` and raises the
+  attention alert instead of writing it back each minute, since a key that
+  flips makes hosts drop and pull the image again. `LineImages.promote/2` never moves a
+  sandbox warm pool (`tuist.dev/macos-sandbox-warm`): its VMs boot only the
+  hosts' prepared templates, which follow the chart's values.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.

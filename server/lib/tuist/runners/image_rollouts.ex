@@ -63,6 +63,7 @@ defmodule Tuist.Runners.ImageRollouts do
   alias Tuist.Runners.ImageRollouts.Notifier
   alias Tuist.Runners.ImageRolloutWaveAssignment
   alias Tuist.Runners.ImageStaging
+  alias Tuist.Runners.LineHolds
   alias Tuist.Runners.LineImages
   alias Tuist.Runners.WorkflowJob
 
@@ -369,6 +370,7 @@ defmodule Tuist.Runners.ImageRollouts do
     close_drained_candidates()
     Enum.each(@platforms, &sync_platform/1)
     watch_promoted()
+    LineHolds.sync()
   end
 
   defp sync_platform(platform) do
@@ -734,13 +736,38 @@ defmodule Tuist.Runners.ImageRollouts do
   def withdrawn_image?(image) when is_binary(image) do
     ImageRolloutLine
     |> where([l], l.target_image == ^image and l.watch_status == :reverted)
-    |> Repo.exists?()
+    |> Repo.exists?() or LineHolds.withdrawn_image?(image)
+  end
+
+  @doc """
+  Takes `line` out of the rollouts that would move it, for an operator's
+  hold (`LineHolds`): its platform's active rollout skips it if it has not
+  promoted it yet, and a watch on it ends, so neither the promotion nor the
+  watch's revert to its baseline moves the line off the held image.
+  """
+  def exclude_line(line, reason) when is_binary(line) and is_binary(reason) do
+    platform = if String.starts_with?(line, "linux."), do: :linux, else: :macos
+
+    with %ImageRollout{} = rollout <- active_rollout(platform),
+         %ImageRolloutLine{promoted_at: nil, skipped_reason: nil} <-
+           Repo.get_by(ImageRolloutLine, runner_image_rollout_id: rollout.id, line: line) do
+      skip_line(rollout, line, reason)
+    end
+
+    ImageRolloutLine
+    |> join(:inner, [l], r in ImageRollout, on: r.id == l.runner_image_rollout_id)
+    |> where([l], l.line == ^line and l.watch_status == :watching)
+    |> select([l, r], {r, l})
+    |> Repo.all()
+    |> Enum.each(fn {rollout, watched} -> end_watch(rollout, watched, :cleared, %{reason: reason}) end)
   end
 
   @doc """
   How many things about the platform's runner image rollouts need an
-  operator: a paused rollout, and lines of its newest rollout the watch
-  found regressed but could not revert. The attention alert reads it.
+  operator: a paused rollout, lines of its newest rollout the watch found
+  regressed but could not revert, and rollbacks whose hosts have not staged
+  their image within two hours (`LineHolds.stalled/1`). The attention alert
+  reads it.
   """
   def attention(platform) when platform in @platforms do
     paused = ImageRollout |> where([r], r.platform == ^platform and r.status == :paused) |> Repo.aggregate(:count)
@@ -757,7 +784,7 @@ defmodule Tuist.Runners.ImageRollouts do
       |> where([l], l.watch_status == :regressed and l.runner_image_rollout_id in subquery(newest))
       |> Repo.aggregate(:count)
 
-    paused + regressed
+    paused + regressed + LineHolds.stalled(platform)
   end
 
   defp watch_promoted do

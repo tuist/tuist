@@ -207,6 +207,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ImportFinancingSchedule
   alias Atlas.MCP.Tools.ImportPublicHolidays
   alias Atlas.MCP.Tools.InstallAssetInDataCenter
+  alias Atlas.MCP.Tools.LiftTuistRunnerImageLineHold
   alias Atlas.MCP.Tools.LinkAssetToInsuranceClaim
   alias Atlas.MCP.Tools.LinkProjectDomain
   alias Atlas.MCP.Tools.LinkProjectRepository
@@ -326,6 +327,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ReturnFinancing
   alias Atlas.MCP.Tools.ReviewGTMOpportunity
   alias Atlas.MCP.Tools.ReviewHoliday
+  alias Atlas.MCP.Tools.RollbackTuistRunnerImageLine
   alias Atlas.MCP.Tools.RotateDomainErrorDsn
   alias Atlas.MCP.Tools.RotateProjectErrorDsn
   alias Atlas.MCP.Tools.RunGTMSignalSearch
@@ -669,6 +671,8 @@ defmodule Atlas.MCP.Server do
     GetTuistKuraRollout,
     GetTuistRunnerImageRollout,
     ResumeTuistKuraRollout,
+    RollbackTuistRunnerImageLine,
+    LiftTuistRunnerImageLineHold,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
     GetTuistMCPAnalytics,
@@ -692,7 +696,9 @@ defmodule Atlas.MCP.Server do
     ActivateTuistRunnerPrepaidPool,
     TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
-    ResumeTuistKuraRollout
+    ResumeTuistKuraRollout,
+    RollbackTuistRunnerImageLine,
+    LiftTuistRunnerImageLineHold
   ]
   @error_alert_read_tools [ListErrorAlertRules, PreviewErrorAlertRule]
   @error_alert_write_tools [SaveErrorAlertRule, DeleteErrorAlertRule]
@@ -997,6 +1003,8 @@ defmodule Atlas.MCP.Server do
     GetTuistKuraRollout,
     GetTuistRunnerImageRollout,
     ResumeTuistKuraRollout,
+    RollbackTuistRunnerImageLine,
+    LiftTuistRunnerImageLineHold,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
     GetTuistMCPAnalytics,

@@ -58,11 +58,28 @@ defmodule Tuist.Runners.ImageStaging do
 
   @doc false
   def cached_on?(holding_baseline, holding_target) do
-    names = fn nodes -> nodes |> Enum.filter(&serving?/1) |> MapSet.new(&get_in(&1, ["metadata", "name"])) end
-    baseline = names.(holding_baseline)
-    serving = MapSet.union(baseline, names.(holding_target))
+    {holding, serving} = count_holding(holding_baseline, holding_target)
+    holding > 0 and holding * 4 >= serving * 3
+  end
 
-    MapSet.size(baseline) > 0 and MapSet.size(baseline) * 4 >= MapSet.size(serving) * 3
+  @doc """
+  How far a line's hosts staged `image` while they run `current`: `{:ok,
+  {holding, serving}}`, the Ready, schedulable hosts holding `image` among
+  those holding either, counted as `baseline_cached?/2` counts. A rolled
+  back line (`LineHolds`) switches once three quarters hold it.
+  """
+  def holding(image, current) do
+    with {:ok, %{"items" => holding_image}} <- Client.list_nodes(golden_label(image), timeout: @read_timeout),
+         {:ok, %{"items" => holding_current}} <- Client.list_nodes(golden_label(current), timeout: @read_timeout) do
+      {:ok, count_holding(holding_image, holding_current)}
+    end
+  end
+
+  @doc false
+  def count_holding(holding_image, holding_other) do
+    names = fn nodes -> nodes |> Enum.filter(&serving?/1) |> MapSet.new(&get_in(&1, ["metadata", "name"])) end
+    image = names.(holding_image)
+    {MapSet.size(image), image |> MapSet.union(names.(holding_other)) |> MapSet.size()}
   end
 
   defp serving?(node), do: ready?(node) and get_in(node, ["spec", "unschedulable"]) != true

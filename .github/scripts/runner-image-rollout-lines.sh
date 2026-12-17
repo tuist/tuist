@@ -22,6 +22,10 @@
 # {"<line>": "<reason>"}, is left out: a release never moves it, and the
 # chart keeps rendering its pools on the image `tuist-runner-line-images`
 # records for it. Remove the entry to let the next release move it again.
+# `SERVER_HELD_LINES` adds the lines the server holds (`Tuist.Runners.LineHolds`,
+# the `tuist.dev/runner-image-held-lines` annotation of
+# `tuist-upcoming-runner-images`) in the same shape; an operator lifts those
+# in Atlas, not here.
 set -euo pipefail
 
 pools="${1:?usage: runner-image-rollout-lines.sh <pools.json> <digests-json> <stacked-digests-json> <bundles.json>}"
@@ -31,6 +35,9 @@ bundles="${4:?}"
 held_file="${HELD_LINES_FILE:-$(dirname "$0")/../runner-image-held-lines.json}"
 held='{}'
 [ ! -f "$held_file" ] || held="$(jq -c . "$held_file")"
+server_held="${SERVER_HELD_LINES:-}"
+[ -n "$server_held" ] || server_held='{}'
+held="$(jq -cn --argjson file "$held" --argjson server "$server_held" '$file + $server')"
 
 jq -c --argjson standalone "$digests" --argjson stacked "$stacked" --slurpfile bundles "$bundles" --argjson held "$held" '
   [.items[]

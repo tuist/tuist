@@ -2,6 +2,7 @@ package podagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
@@ -56,8 +57,44 @@ const stageJobWaitCap = 20 * time.Minute
 // pools of that Xcode and variant.
 type upcomingImages map[string]string
 
+// heldLinesAnnotation is where the Tuist server (`Tuist.Runners.LineHolds`)
+// names the lines an operator holds, as JSON
+// `{"<xcode>.<variant>": {"image": "<image>", "reason": "..."}}`. A held line
+// stages the image the hold names, whatever the release wrote under its
+// data key: on 2026-12-17 release 0.91.4's announce step, checked out before
+// the holds existed, rewrote bundle-26's key from the rollback's image to
+// the one it ran, and hosts holding the rollback's image fell from 20 to 10
+// of 38. No release write touches this annotation.
+const heldLinesAnnotation = "tuist.dev/runner-image-held-lines"
+
 func listUpcomingImages(ctx context.Context, k8s client.Reader, namespace string) (upcomingImages, error) {
-	return listImageAnnouncements(ctx, k8s, namespace, upcomingImagesLabel)
+	list := &corev1.ConfigMapList{}
+	if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{upcomingImagesLabel: "true"}); err != nil {
+		return nil, err
+	}
+	return upcomingFrom(list.Items), nil
+}
+
+// upcomingFrom merges the announcements' data keys, then puts each held
+// line's image over its key. An annotation that does not parse, or an
+// entry without an image, changes nothing.
+func upcomingFrom(items []corev1.ConfigMap) upcomingImages {
+	out := imagesFrom(items)
+	for _, cm := range items {
+		held := map[string]struct {
+			Image string `json:"image"`
+		}{}
+		raw, ok := cm.Annotations[heldLinesAnnotation]
+		if !ok || json.Unmarshal([]byte(raw), &held) != nil {
+			continue
+		}
+		for line, hold := range held {
+			if hold.Image != "" {
+				out[line] = hold.Image
+			}
+		}
+	}
+	return out
 }
 
 func listImageAnnouncements(ctx context.Context, k8s client.Reader, namespace, label string) (upcomingImages, error) {
@@ -65,13 +102,17 @@ func listImageAnnouncements(ctx context.Context, k8s client.Reader, namespace, l
 	if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{label: "true"}); err != nil {
 		return nil, err
 	}
+	return imagesFrom(list.Items), nil
+}
+
+func imagesFrom(items []corev1.ConfigMap) upcomingImages {
 	out := upcomingImages{}
-	for _, cm := range list.Items {
+	for _, cm := range items {
 		for key, image := range cm.Data {
 			out[key] = image
 		}
 	}
-	return out, nil
+	return out
 }
 
 // forPool returns the image pool moves to next, or "" when it stays on its

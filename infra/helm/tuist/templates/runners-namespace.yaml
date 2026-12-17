@@ -66,6 +66,8 @@ rules:
     resources: [configmaps]
     # `tuist-runner-line-images`: the images rollouts promoted, which
     # the chart renders the lines' pools on (`templates/runner-pool.yaml`).
+    # `tuist-upcoming-runner-images`: a rolled-back line's image for the
+    # hosts to stage, and the held lines (`Tuist.Runners.LineHolds`).
     verbs: [get, create, patch]
   - apiGroups: [""]
     resources: [serviceaccounts]

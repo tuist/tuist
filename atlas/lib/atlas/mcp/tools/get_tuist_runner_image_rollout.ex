@@ -30,7 +30,8 @@ defmodule Atlas.MCP.Tools.GetTuistRunnerImageRollout do
         "rollout" => %{"type" => "object"},
         "lines" => %{"type" => "array", "items" => %{"type" => "object"}},
         "waves" => %{"type" => "array", "items" => %{"type" => "object"}},
-        "events" => %{"type" => "array", "items" => %{"type" => "object"}}
+        "events" => %{"type" => "array", "items" => %{"type" => "object"}},
+        "holds" => %{"type" => "array", "items" => %{"type" => "object"}}
       }
     }
 
@@ -46,7 +47,9 @@ defmodule Atlas.MCP.Tools.GetTuistRunnerImageRollout do
       "pool, baseline and target images, when it was staged, its probe's result and run URL, when its candidate pool " <>
       "opened and closed, and when it was promoted with the gate's verdict (gate judged or soak_only, and the candidate " <>
       "and control job and failure counts it saw). Also the number of accounts in each wave and the 50 newest audit " <>
-      "events. Read-only."
+      "events, and the platform's line holds in force (holds): each held line's image, the image it replaced, who " <>
+      "held it and why, and its status: staging while a rollback's image downloads to the line's hosts (hosts_holding " <>
+      "of hosts_serving; it switches at three quarters), then held. Read-only."
   end
 
   def execute(_conn, args) do

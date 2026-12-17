@@ -327,6 +327,30 @@ func TestUpcomingImagesApplyOnlyToCatalogPoolsInTheirRepository(t *testing.T) {
 	}
 }
 
+// A held line stages the image its hold names, even after a release run
+// wrote another image under the line's key; a hold without an image, or an
+// annotation that does not parse, leaves the key as written.
+func TestHeldLineStagesTheHoldsImageOverTheReleasesKey(t *testing.T) {
+	release := corev1.ConfigMap{Data: map[string]string{"26.6.stacked": img266, "27.0.standalone": img270}}
+	release.SetAnnotations(map[string]string{heldLinesAnnotation: `{"26.6.stacked": {"image": "` + stackedNext + `", "reason": "rollback"}, "27.0.standalone": {"reason": "file hold"}}`})
+	garbled := corev1.ConfigMap{}
+	garbled.SetAnnotations(map[string]string{heldLinesAnnotation: "not json"})
+
+	got := upcomingFrom([]corev1.ConfigMap{release, garbled})
+	if want := (upcomingImages{"26.6.stacked": stackedNext, "27.0.standalone": img270}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("upcoming = %v, want %v", got, want)
+	}
+	pools, err := listRunnerPools(context.Background(), &poolLister{pools: []unstructured.Unstructured{
+		catalogPool("held", img266, "26.6", "stacked", 0, 0),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next := got.forPool(pools[0]); next != stackedNext {
+		t.Fatalf("held pool moves to %q next, want the hold's %q", next, stackedNext)
+	}
+}
+
 func runnerPodOnHost(name string, labels, annotations map[string]string) corev1.Pod {
 	pod := corev1.Pod{}
 	pod.Name = name

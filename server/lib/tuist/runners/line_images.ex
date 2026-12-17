@@ -40,6 +40,8 @@ defmodule Tuist.Runners.LineImages do
   require Logger
 
   @config_map "tuist-runner-line-images"
+  @upcoming_config_map "tuist-upcoming-runner-images"
+  @held_annotation "tuist.dev/runner-image-held-lines"
   @candidate_suffix "-candidate"
   @timeout 15_000
 
@@ -157,9 +159,14 @@ defmodule Tuist.Runners.LineImages do
 
   defp line_pool?(_pool, _shape, :linux), do: false
 
+  # Never a macOS sandbox warm pool: its VMs boot only the images the hosts
+  # prepared as sandbox templates, which follow the chart's values, so a
+  # line moved to another image (a rollback, `LineHolds`) would fail every
+  # warm VM with WarmVMUnsupported, as bundle-26's did on 2026-12-17.
   defp line_pool?(%{"metadata" => %{"labels" => labels}}, line_key, variant) when is_map(labels) do
     (labels["tuist.dev/xcode-version"] == line_key or labels["tuist.dev/xcode-bundle"] == line_key) and
-      labels["tuist.dev/runner-image-variant"] == variant and labels["tuist.dev/runner-image-candidate"] != "true"
+      labels["tuist.dev/runner-image-variant"] == variant and labels["tuist.dev/runner-image-candidate"] != "true" and
+      labels["tuist.dev/macos-sandbox-warm"] != "true"
   end
 
   defp line_pool?(_pool, _line_key, _variant), do: false
@@ -178,6 +185,127 @@ defmodule Tuist.Runners.LineImages do
         error
     end
   end
+
+  @doc "Whether `line` names a line: `<xcode or bundle>.<stacked|standalone>` or `linux.<vcpus>vcpu-<gb>gb`."
+  def line?(line) when is_binary(line), do: match?({:ok, _key, _variant}, split_line(line))
+
+  @doc "The image `tuist-runner-line-images` records for `line`: `{:ok, image}`, `{:ok, nil}`, or an error."
+  def image(line) when is_binary(line) do
+    path = "/api/v1/namespaces/#{Environment.runners_namespace()}/configmaps/#{@config_map}"
+
+    case Client.get(path, timeout: @timeout) do
+      {:ok, %{"data" => %{} = data}} -> {:ok, data[line]}
+      {:ok, _config_map} -> {:ok, nil}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, _} = error -> error
+    end
+  end
+
+  @doc """
+  The `tuist-upcoming-runner-images` ConfigMap, the images tart-kubelet
+  stages ahead of a switch: `{:ok, config_map}`, `{:ok, nil}` before any
+  release wrote it, or an error.
+  """
+  def upcoming do
+    case Client.get(upcoming_path(Environment.runners_namespace()), timeout: @timeout) do
+      {:ok, config_map} -> {:ok, config_map}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, _} = error -> error
+    end
+  end
+
+  @doc """
+  Brings `config_map`, as `upcoming/0` read it, in line with the held lines
+  (`LineHolds`): `held` (`%{line => %{"image" => image, "reason" => reason}}`)
+  becomes the `tuist.dev/runner-image-held-lines` annotation, and `staged`
+  (`%{line => image}`) sets those lines' data keys. tart-kubelet stages a
+  held line's image from the annotation over its data key, and the release
+  workflow reads the annotation (`runner-image-announce.sh`,
+  `runner-image-rollout-lines.sh`, `runner-image-staging-gate.sh`) so it
+  neither announces nor rolls out a held line. No release write changes the
+  annotation: the release's server-side apply does not own it, and the
+  gate's merge patch does not name it. Writes only what differs, through a
+  JSON patch.
+  """
+  def sync_upcoming(config_map, staged, held) when is_map(staged) and is_map(held) do
+    namespace = Environment.runners_namespace()
+
+    case config_map do
+      nil when map_size(staged) == 0 and map_size(held) == 0 ->
+        :ok
+
+      nil ->
+        %{
+          "apiVersion" => "v1",
+          "kind" => "ConfigMap",
+          "metadata" => %{
+            "name" => @upcoming_config_map,
+            "namespace" => namespace,
+            "labels" => %{"tuist.dev/upcoming-runner-images" => "true"},
+            "annotations" => %{@held_annotation => JSON.encode!(held)}
+          },
+          "data" => staged
+        }
+        |> Client.apply()
+        |> ok()
+
+      config_map ->
+        case upcoming_operations(config_map, staged, held) do
+          [] -> :ok
+          operations -> namespace |> upcoming_path() |> Client.patch(operations, timeout: @timeout) |> ok()
+        end
+    end
+  end
+
+  defp upcoming_path(namespace), do: "/api/v1/namespaces/#{namespace}/configmaps/#{@upcoming_config_map}"
+
+  @doc false
+  def upcoming_operations(config_map, staged, held) do
+    data = config_map["data"]
+    annotations = get_in(config_map, ["metadata", "annotations"])
+    changed = Map.reject(staged, fn {line, image} -> is_map(data) and data[line] == image end)
+
+    data_operations =
+      cond do
+        changed == %{} -> []
+        not is_map(data) -> [%{"op" => "add", "path" => "/data", "value" => changed}]
+        true -> Enum.map(changed, fn {line, image} -> %{"op" => "add", "path" => "/data/#{line}", "value" => image} end)
+      end
+
+    held_operations =
+      cond do
+        is_map(annotations) and held_annotation(annotations) == held ->
+          []
+
+        is_map(annotations) ->
+          [
+            %{
+              "op" => "add",
+              "path" => "/metadata/annotations/#{escape_pointer(@held_annotation)}",
+              "value" => JSON.encode!(held)
+            }
+          ]
+
+        true ->
+          [%{"op" => "add", "path" => "/metadata/annotations", "value" => %{@held_annotation => JSON.encode!(held)}}]
+      end
+
+    data_operations ++ held_operations
+  end
+
+  defp held_annotation(annotations) do
+    with value when is_binary(value) <- annotations[@held_annotation],
+         {:ok, %{} = held} <- JSON.decode(value) do
+      held
+    else
+      _ -> nil
+    end
+  end
+
+  defp escape_pointer(segment), do: segment |> String.replace("~", "~0") |> String.replace("/", "~1")
+
+  defp ok({:ok, _}), do: :ok
+  defp ok({:error, _} = error), do: error
 
   @doc """
   Records `images` (`%{line => image}`) as the lines' images, so the chart

@@ -17,6 +17,29 @@ defmodule TuistWeb.Internal.AtlasRunnerImageRolloutsController do
     end
   end
 
+  def rollback(conn, %{"line" => line}) do
+    respond(conn, RunnerImageRollouts.rollback(line, conn.body_params))
+  end
+
+  def lift(conn, %{"line" => line}) do
+    respond(conn, RunnerImageRollouts.lift(line, conn.body_params))
+  end
+
+  defp respond(conn, {:ok, hold}), do: json(conn, %{hold: hold})
+
+  defp respond(conn, {:error, reason}) when reason in [:already_held, :not_held] do
+    conn |> put_status(:conflict) |> json(%{error: Atom.to_string(reason)})
+  end
+
+  defp respond(conn, {:error, reason}) when reason in [:invalid_request, :invalid_line, :unknown_line, :not_in_history] do
+    conn |> put_status(:unprocessable_entity) |> json(%{error: Atom.to_string(reason)})
+  end
+
+  # The cluster refused to tell the line's image.
+  defp respond(conn, {:error, _reason}) do
+    conn |> put_status(:service_unavailable) |> json(%{error: "cluster_unavailable"})
+  end
+
   defp platform(nil), do: {:ok, :macos}
   defp platform("macos"), do: {:ok, :macos}
   defp platform("linux"), do: {:ok, :linux}

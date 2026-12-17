@@ -87,7 +87,8 @@ defmodule Tuist.Runners.LineImagesTest do
          pool("bundle-27-candidate", line_labels("stacked", %{"tuist.dev/runner-image-candidate" => "true"})),
          pool("bundle-27-standalone", line_labels("standalone")),
          pool("xcode-26-6", %{"tuist.dev/xcode-version" => "26.6", "tuist.dev/runner-image-variant" => "stacked"}),
-         pool("bundle-27-moved", line_labels("stacked"), %{"image" => @new})
+         pool("bundle-27-moved", line_labels("stacked"), %{"image" => @new}),
+         pool("sandbox-warm-bundle-27", line_labels("stacked", %{"tuist.dev/macos-sandbox-warm" => "true"}))
        ]}
     end)
 
@@ -104,6 +105,37 @@ defmodule Tuist.Runners.LineImagesTest do
     assert_received {:moved, "bundle-27"}
     assert_received {:moved, "bundle-27-16vcpu"}
     refute_received {:moved, _other}
+  end
+
+  test "the upcoming images take a held line's staged image and the holds, and nothing when they already say so" do
+    config_map = %{
+      "metadata" => %{"annotations" => %{"tuist.dev/runner-image-release" => "0.91.3"}},
+      "data" => %{"bundle-26.stacked" => @new, "bundle-27.stacked" => @new}
+    }
+
+    assert LineImages.upcoming_operations(config_map, %{"bundle-26.stacked" => @old}, %{
+             "bundle-26.stacked" => %{"image" => @old, "reason" => "why"}
+           }) ==
+             [
+               %{"op" => "add", "path" => "/data/bundle-26.stacked", "value" => @old},
+               %{
+                 "op" => "add",
+                 "path" => "/metadata/annotations/tuist.dev~1runner-image-held-lines",
+                 "value" => JSON.encode!(%{"bundle-26.stacked" => %{"image" => @old, "reason" => "why"}})
+               }
+             ]
+
+    synced =
+      config_map
+      |> put_in(["data", "bundle-26.stacked"], @old)
+      |> put_in(
+        ["metadata", "annotations", "tuist.dev/runner-image-held-lines"],
+        JSON.encode!(%{"bundle-26.stacked" => %{"image" => @old, "reason" => "why"}})
+      )
+
+    assert LineImages.upcoming_operations(synced, %{"bundle-26.stacked" => @old}, %{
+             "bundle-26.stacked" => %{"image" => @old, "reason" => "why"}
+           }) == []
   end
 
   test "opening a candidate that is still being deleted is refused until it is gone" do

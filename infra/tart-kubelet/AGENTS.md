@@ -135,7 +135,11 @@ workflow code runs in the guest. Never expose host credentials or masters.
   `tuist.dev/upcoming-runner-images=true`, keyed `<xcode>.<variant>`, which
   the `announce` job of `runner-image-release.yml` writes into canary and
   production as the release publishes each image
-  (`.github/scripts/runner-image-announce.sh`). A key the release has not
+  (`.github/scripts/runner-image-announce.sh`). A line named in their
+  `tuist.dev/runner-image-held-lines` annotation, which only the server's
+  line holds write, stages the hold's image over its data key, so a release
+  run checked out before a rollback cannot make hosts drop the rollback's
+  image (`upcomingFrom`). A key the release has not
   resolved yet keeps its current image: the GC (`expectedSet`) treats a
   staged golden no announcement names as superseded and deletes it. Staging
   pulls run in the background with a 3-hour deadline instead of the hour a
