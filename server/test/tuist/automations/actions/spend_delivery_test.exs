@@ -1,10 +1,13 @@
 defmodule Tuist.Automations.Actions.SpendDeliveryTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
+  use Bamboo.Test
 
   alias Tuist.Automations.AccountRules
+  alias Tuist.Automations.ActionExecutor
   alias Tuist.Automations.Actions.SendSlackAction
   alias Tuist.Automations.Actions.SendWebhookAction
+  alias Tuist.Automations.Workers.EmailNotificationWorker
   alias Tuist.Automations.Workers.SlackNotificationWorker
   alias Tuist.Slack
   alias Tuist.Slack.Client
@@ -38,6 +41,19 @@ defmodule Tuist.Automations.Actions.SpendDeliveryTest do
     }
 
     %{rule: rule, entity: %{type: :spend, data: data}, action: action}
+  end
+
+  test "emails the billing contact the amount, threshold and usage link", %{rule: rule, entity: entity} do
+    action = %{"type" => "send_email", "recipient" => "billing"}
+    rule = Repo.update!(Ecto.Changeset.change(rule, trigger_actions: [action]))
+    account = Repo.get!(Tuist.Accounts.Account, rule.account_id)
+    Repo.update!(Ecto.Changeset.change(account, billing_email: "finance@example.com"))
+    assert :ok = ActionExecutor.execute_actions([action], rule, entity)
+    assert [job] = all_enqueued(worker: EmailNotificationWorker)
+    assert :ok = EmailNotificationWorker.perform(job)
+    assert_delivered_email_matches(%{to: [{_, "finance@example.com"}], text_body: text})
+    assert text =~ "Projected spend of $123.05 exceeds your $100.00 threshold."
+    assert text =~ "/#{account.name}/usage"
   end
 
   test "queues the spend summary and resolves credentials only at delivery", %{rule: rule, entity: entity, action: action} do

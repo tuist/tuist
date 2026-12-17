@@ -277,7 +277,11 @@ defmodule Tuist.MCP.Components.Tools.AutomationAlertWriteTools do
       "properties" => %{
         "type" => %{
           "type" => "string",
-          "enum" => ["change_state", "add_label", "remove_label", "send_slack", "send_webhook"]
+          "enum" => ["change_state", "add_label", "remove_label", "send_slack", "send_email", "send_webhook"]
+        },
+        "recipient" => %{
+          "type" => "string",
+          "description" => "For send_email: a member's @handle. Sends one email per match."
         },
         "state" => %{"type" => "string", "enum" => ["enabled", "muted", "skipped"], "description" => "For change_state."},
         "label" => %{"type" => "string", "description" => "For add_label and remove_label."},
@@ -306,7 +310,7 @@ defmodule Tuist.MCP.Components.Tools.AutomationAlertWriteTools do
         "type" => "string",
         "enum" => Alert.monitor_types(),
         "description" =>
-          "What the automation watches. Use an empty trigger_config for build_failed, test_run_failed and preview_published. For regressions set metric, deviation_percentage and rolling_window_size (except bundles). These project signals support immediate send_slack and send_webhook only."
+          "What the automation watches. Use an empty trigger_config for build_failed, test_run_failed and preview_published. For regressions set metric, deviation_percentage and rolling_window_size (except bundles). These project signals support immediate send_slack, send_email and send_webhook only."
       },
       "trigger_config" => %{
         "type" => "object",

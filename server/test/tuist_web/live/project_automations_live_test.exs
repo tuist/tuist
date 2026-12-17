@@ -33,6 +33,24 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       %{lv: lv, endpoint_id: endpoint.id}
     end
 
+    test "requires an email recipient and saves it alongside a webhook", %{
+      lv: lv,
+      endpoint_id: id,
+      organization: organization
+    } do
+      render_hook(lv, "update_create_automation_form_metric", %{"data" => "spend"})
+      add_webhook(lv, "trigger", id)
+      html = render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "send_email"})
+      assert html =~ "Select recipient"
+      render_hook(lv, "save_automation", %{})
+      assert AccountRules.list(organization.account.id) == []
+      [recipient | _] = Automations.email_recipients(organization.account)
+      render_hook(lv, "select_email_recipient", %{"data" => recipient, "context" => "trigger", "index" => "1"})
+      render_hook(lv, "save_automation", %{})
+      assert [rule] = AccountRules.list(organization.account.id)
+      assert [%{"type" => "send_webhook"}, %{"type" => "send_email", "recipient" => ^recipient}] = rule.trigger_actions
+    end
+
     test "spend skips projects and saves decimal amounts as cents", %{lv: lv, endpoint_id: id, organization: organization} do
       html = render_hook(lv, "update_create_automation_form_metric", %{"data" => "spend"})
       assert html =~ "Exceeds (USD)"

@@ -3,6 +3,7 @@ defmodule Tuist.Automations do
   import Ecto.Query
 
   alias Ecto.Multi
+  alias Tuist.Accounts
   alias Tuist.Automations.ActionExecutor
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Automations.Alerts.BaselineAttempt
@@ -313,6 +314,34 @@ defmodule Tuist.Automations do
   defp revision_value(_field, value), do: value
 
   def redact_action(action) when is_map(action), do: Map.delete(action, "webhook_url_encrypted")
+
+  def email_recipients(account) do
+    account = Repo.preload(account, [:organization, :user])
+    users = if account.organization, do: Accounts.get_organization_members(account.organization), else: [account.user]
+
+    for %{confirmed_at: confirmed} = user <- users, not is_nil(confirmed), uniq: true do
+      "@" <> if(account.organization, do: user.account.name, else: account.name)
+    end
+  end
+
+  def project_notification_link(project, automation, data) do
+    case data do
+      %{"build_system" => "bazel", "build_id" => id} ->
+        {"#{project.name}/builds/invocations/#{URI.encode_www_form(id)}", "View invocation"}
+
+      %{"build_id" => id} ->
+        {"#{project.name}/builds/build-runs/#{URI.encode_www_form(id)}", "View build"}
+
+      %{"test_run_id" => id} ->
+        {"#{project.name}/tests/test-runs/#{URI.encode_www_form(id)}", "View test run"}
+
+      %{"preview_id" => id} ->
+        {"#{project.name}/previews/#{id}", "View preview"}
+
+      %{"metric" => metric, "previous" => previous, "current" => current, "deviation" => deviation} ->
+        {"automations/rules/#{automation.id}", "#{metric}: #{previous} → #{current} (#{deviation}%)"}
+    end
+  end
 
   defp redact_webhook_url(action) do
     case Map.pop(action, "webhook_url_encrypted") do

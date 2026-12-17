@@ -14,6 +14,7 @@ defmodule Tuist.Automations.ActionExecutor do
   them sequentially could revert earlier writes when the read had not yet
   observed them.
   """
+  alias Tuist.Automations.Actions.SendEmailAction
   alias Tuist.Automations.Actions.SendSlackAction
   alias Tuist.Automations.Actions.SendWebhookAction
   alias Tuist.Tests
@@ -89,6 +90,10 @@ defmodule Tuist.Automations.ActionExecutor do
           {:halt, {:error, reason}}
       end
     end)
+  end
+
+  defp execute_action(%{"type" => "send_email"} = action, automation, entity, phase) do
+    SendEmailAction.execute(automation, entity, action, phase)
   end
 
   defp execute_action(%{"type" => "send_slack"} = action, automation, entity, phase) do

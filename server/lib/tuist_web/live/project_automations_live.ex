@@ -51,6 +51,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
       |> assign(:head_title, "#{dgettext("dashboard_projects", "Automations")} · #{account.name} · Tuist")
       |> assign(:selected_tab, "automations")
       |> assign(:slack_configured, Environment.slack_configured?())
+      |> assign(:email_recipients, if(manager?, do: Automations.email_recipients(account), else: []))
       |> assign(:webhook_endpoints, if(manager?, do: Webhooks.list_endpoints(account.id), else: []))
       |> assign(:automation_channel_selection_url, SlackOAuthController.alert_channel_selection_url(account.id))
       |> load_rules()
@@ -228,6 +229,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
         {"add_label", dgettext("dashboard_projects", "Mark test as flaky")},
         {"remove_label", dgettext("dashboard_projects", "Unmark test as flaky")},
         {"send_slack", dgettext("dashboard_projects", "Send to Slack")},
+        {"send_email", dgettext("dashboard_projects", "Send email")},
         {"send_webhook", dgettext("dashboard_projects", "Send webhook")}
       ]),
       option_filter("enabled", dgettext("dashboard_projects", "Enabled"), [
@@ -776,7 +778,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
   end
 
   def handle_event(event, %{"data" => type}, %{assigns: %{create_automation_form_metric: metric}} = socket)
-      when metric in @notification_signals and type not in ["send_slack", "send_webhook"] and
+      when metric in @notification_signals and type not in ["send_slack", "send_email", "send_webhook"] and
              event in ["add_create_automation_form_trigger_action", "add_create_automation_form_recovery_action"] do
     {:noreply, socket}
   end
@@ -851,6 +853,25 @@ defmodule TuistWeb.ProjectAutomationsLive do
       end)
 
     {:noreply, assign(socket, create_automation_form_trigger_actions: actions)}
+  end
+
+  def handle_event("select_email_recipient", %{"context" => context, "index" => index, "data" => recipient}, socket)
+      when context in ["trigger", "recovery"] do
+    key = String.to_existing_atom("create_automation_form_#{context}_actions")
+
+    options =
+      email_options(
+        socket.assigns.email_recipients,
+        socket.assigns.create_automation_form_metric,
+        socket.assigns.selected_account
+      )
+
+    if recipient in options do
+      actions = update_action_at(socket.assigns[key], String.to_integer(index), &Map.put(&1, "recipient", recipient))
+      {:noreply, assign(socket, key, actions)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event(
@@ -1121,6 +1142,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
   defp new_action("change_state", :trigger, _metric), do: default_change_state_action("muted")
   defp new_action("change_state", :recovery, _metric), do: default_change_state_action("enabled")
   defp new_action("send_slack", context, metric), do: default_send_slack_action(context, metric)
+  defp new_action("send_email", _context, _metric), do: %{"type" => "send_email", "recipient" => ""}
 
   defp new_action("send_webhook", _context, _metric),
     do: %{"type" => "send_webhook", "webhook_endpoint_id" => "", "webhook_endpoint_name" => ""}
@@ -1266,6 +1288,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
   defp configured_actions(actions), do: Enum.reject(actions, &unconfigured_action?/1)
 
   defp unconfigured_action?(%{"type" => "send_slack"} = action), do: action["channel"] in [nil, ""]
+  defp unconfigured_action?(%{"type" => "send_email"} = action), do: action["recipient"] in [nil, ""]
   defp unconfigured_action?(%{"type" => "send_webhook"} = action), do: action["webhook_endpoint_id"] in [nil, ""]
   defp unconfigured_action?(_action), do: false
 
@@ -1472,11 +1495,47 @@ defmodule TuistWeb.ProjectAutomationsLive do
     end)
   end
 
-  defp strip_redundant_actions(actions, _), do: actions
+  defp strip_redundant_actions(actions, "spend"), do: actions
+
+  defp strip_redundant_actions(actions, _),
+    do: Enum.reject(actions, &(&1["type"] == "send_email" and &1["recipient"] == "billing"))
 
   def event_driven_monitor_type?(monitor_type), do: monitor_type == "spend" or Alert.event_driven?(monitor_type)
 
   defp notification_only?(metric), do: metric in @notification_signals
+
+  defp email_options(members, "spend", %{billing_email: email}) when email not in [nil, ""], do: ["billing" | members]
+  defp email_options(members, _, _), do: members
+
+  defp email_label("billing"), do: dgettext("dashboard_projects", "Billing contact")
+  defp email_label(""), do: dgettext("dashboard_projects", "Select recipient")
+  defp email_label(handle), do: handle
+
+  defp email_action(assigns) do
+    ~H"""
+    <span data-part="action-label">{dgettext("dashboard_projects", "Send email to")}</span>
+    <.dropdown
+      :if={@options != []}
+      id={"automation-#{@context}-email-#{@index}"}
+      label={email_label(@recipient)}
+    >
+      <.menu_item
+        :for={option <- @options}
+        value={option}
+        label={email_label(option)}
+        on_click="select_email_recipient"
+        phx-value-data={option}
+        phx-value-index={@index}
+        phx-value-context={@context}
+        selected={@recipient == option}
+      />
+    </.dropdown>
+    <span :if={@options == []} data-part="action-hint">{dgettext(
+      "dashboard_projects",
+      "No email recipients available."
+    )}</span>
+    """
+  end
 
   defp signal_groups(editing_id) do
     organization = if editing_id, do: [], else: [{dgettext("dashboard_projects", "Organization"), ["spend"]}]
@@ -1640,6 +1699,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   def action_type_label("change_state"), do: dgettext("dashboard_projects", "Change state")
   def action_type_label("send_slack"), do: dgettext("dashboard_projects", "Send Slack notification")
+  def action_type_label("send_email"), do: dgettext("dashboard_projects", "Send email")
   def action_type_label("send_webhook"), do: dgettext("dashboard_projects", "Send webhook")
   def action_type_label("add_label"), do: dgettext("dashboard_projects", "Add label")
   def action_type_label("remove_label"), do: dgettext("dashboard_projects", "Remove label")
@@ -1660,6 +1720,9 @@ defmodule TuistWeb.ProjectAutomationsLive do
   def action_row_summary(%{"type" => "send_slack", "channel" => channel}) when channel != "", do: "Slack: #{channel}"
 
   def action_row_summary(%{"type" => "send_slack"}), do: dgettext("dashboard_projects", "Slack: not configured")
+
+  def action_row_summary(%{"type" => "send_email", "recipient" => recipient}),
+    do: dgettext("dashboard_projects", "Email: %{recipient}", recipient: email_label(recipient))
 
   def action_row_summary(%{"type" => "send_webhook", "webhook_endpoint_name" => name})
       when is_binary(name) and name != "", do: dgettext("dashboard_projects", "Webhook: %{name}", name: name)

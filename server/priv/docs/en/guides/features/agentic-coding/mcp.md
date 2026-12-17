@@ -836,6 +836,8 @@ The code coverage tools are available to accounts with code coverage enabled.
 
 #### Automations
 
+For email notifications, add `{"type":"send_email","recipient":"@handle"}` to trigger or recovery actions. Use a current member's Tuist handle. Each match sends a separate email.
+
 These tools work with one project at a time. To manage a rule across projects, use <.localized_link href="/guides/features/automations#existing-rules">Automations</.localized_link> in the organization's sidebar.
 
 | Tool | Description | Required parameters |

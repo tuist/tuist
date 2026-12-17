@@ -28816,6 +28816,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/message`.
             public var message: Swift.String?
+            /// Member @handle for send_email. Sends one email per match.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/recipient`.
+            public var recipient: Swift.String?
             /// Required for change_state actions.
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/state`.
@@ -28831,6 +28835,7 @@ public enum Components {
             @frozen public enum _typePayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case change_state = "change_state"
                 case send_slack = "send_slack"
+                case send_email = "send_email"
                 case send_webhook = "send_webhook"
                 case add_label = "add_label"
                 case remove_label = "remove_label"
@@ -28854,6 +28859,7 @@ public enum Components {
             ///   - digest_message: For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
             ///   - label: Label name. Required for add_label and remove_label actions.
             ///   - message: Message template. Required for send_slack actions. Supports {{variable}} interpolation.
+            ///   - recipient: Member @handle for send_email. Sends one email per match.
             ///   - state: Required for change_state actions.
             ///   - _type:
             ///   - webhook_endpoint_id: Webhook endpoint of the project's account. Required for send_webhook actions. Trigger actions send automation.triggered and recovery actions send automation.recovered, if the endpoint subscribes to that event.
@@ -28865,6 +28871,7 @@ public enum Components {
                 digest_message: Swift.String? = nil,
                 label: Swift.String? = nil,
                 message: Swift.String? = nil,
+                recipient: Swift.String? = nil,
                 state: Components.Schemas.AutomationAlertAction.statePayload? = nil,
                 _type: Components.Schemas.AutomationAlertAction._typePayload,
                 webhook_endpoint_id: Swift.String? = nil,
@@ -28876,6 +28883,7 @@ public enum Components {
                 self.digest_message = digest_message
                 self.label = label
                 self.message = message
+                self.recipient = recipient
                 self.state = state
                 self._type = _type
                 self.webhook_endpoint_id = webhook_endpoint_id
@@ -28888,6 +28896,7 @@ public enum Components {
                 case digest_message
                 case label
                 case message
+                case recipient
                 case state
                 case _type = "type"
                 case webhook_endpoint_id

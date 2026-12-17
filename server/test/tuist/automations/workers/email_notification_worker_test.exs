@@ -1,0 +1,92 @@
+defmodule Tuist.Automations.Workers.EmailNotificationWorkerTest do
+  use TuistTestSupport.Cases.DataCase, async: true
+  use Bamboo.Test
+  use Mimic
+
+  alias Tuist.Accounts
+  alias Tuist.Automations.ActionExecutor
+  alias Tuist.Automations.Alerts.Alert
+  alias Tuist.Automations.Workers.EmailNotificationWorker
+  alias Tuist.Tests
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AutomationsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
+
+  setup do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    organization = AccountsFixtures.organization_fixture()
+    Accounts.add_user_to_organization(user, organization)
+    project = ProjectsFixtures.project_fixture(account: organization.account)
+    action = %{"type" => "send_email", "recipient" => "@#{user.account.name}"}
+    %{action: action, user: user, organization: organization, project: project}
+  end
+
+  test "rechecks membership before sending and never queues an address", %{
+    action: action,
+    project: project,
+    user: user,
+    organization: org
+  } do
+    alert =
+      AutomationsFixtures.automation_alert_fixture(
+        project: project,
+        monitor_type: "build_failed",
+        trigger_config: %{},
+        trigger_actions: [action]
+      )
+
+    entity = %{type: :project, id: project.id, data: %{"build_id" => "build-42"}}
+    assert :ok = ActionExecutor.execute_actions([action], alert, entity)
+    assert [job] = all_enqueued(worker: EmailNotificationWorker)
+    refute JSON.encode!(job.args) =~ user.email
+    assert :ok = EmailNotificationWorker.perform(job)
+    email = user.email
+    assert_delivered_email_matches(%{to: [{_, ^email}], text_body: text})
+    assert text =~ "/#{project.name}/builds/build-runs/build-42"
+    Accounts.remove_user_from_organization(user, org)
+    assert :ok = EmailNotificationWorker.perform(job)
+    assert_no_emails_delivered()
+  end
+
+  test "recovery jobs require the recovery action even when the same trigger remains", %{action: action, project: project} do
+    alert =
+      AutomationsFixtures.automation_alert_fixture(
+        project: project,
+        trigger_actions: [action],
+        recovery_enabled: true,
+        recovery_actions: [action],
+        recovery_config: %{"condition" => "no_new_matches", "window_type" => "last_days", "window" => "7d"}
+      )
+
+    id = Ecto.UUID.generate()
+
+    expect(Tests, :get_test_case_by_id, fn ^id ->
+      {:ok, %{project_id: project.id, module_name: "App", suite_name: "Login", name: "test<login>"}}
+    end)
+
+    assert :ok = ActionExecutor.execute_actions([action], alert, %{type: :test_case, id: id}, :recovered)
+    assert [job] = all_enqueued(worker: EmailNotificationWorker)
+    assert :ok = EmailNotificationWorker.perform(job)
+    assert_delivered_email_matches(%{subject: subject, html_body: html})
+    assert subject =~ "Automation recovered"
+    assert html =~ "test&lt;login&gt;"
+    assert html =~ "/tests/test-cases/#{id}"
+    Repo.update!(Ecto.Changeset.change(alert, recovery_enabled: false))
+    assert :ok = EmailNotificationWorker.perform(job)
+    assert_no_emails_delivered()
+  end
+
+  test "rejects outsiders, billing for project rules, duplicates and grouped email", %{project: project, action: action} do
+    alert = AutomationsFixtures.automation_alert_fixture(project: project)
+    other = AccountsFixtures.account_fixture()
+
+    for actions <- [
+          [%{action | "recipient" => "@#{other.name}"}],
+          [%{action | "recipient" => "billing"}],
+          [action, action],
+          [Map.put(action, "delivery", "grouped")]
+        ] do
+      refute Alert.changeset(alert, %{"trigger_actions" => actions}).valid?
+    end
+  end
+end

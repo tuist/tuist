@@ -14,6 +14,18 @@ defmodule Tuist.Accounts.UserNotifier do
   alias Tuist.Runners.Prepaid
   alias Tuist.Utilities.ByteFormatter
 
+  def deliver_automation_notification(email, phase, name, paragraphs, button) do
+    title =
+      case phase do
+        "triggered" -> dgettext("dashboard_projects", "Automation triggered: %{name}", name: name)
+        "recovered" -> dgettext("dashboard_projects", "Automation recovered: %{name}", name: name)
+      end
+
+    email
+    |> build_email(String.replace(title, ~r/[\r\n]/, " "), %{title: title, paragraphs: paragraphs, button: button})
+    |> Mailer.deliver_now()
+  end
+
   # Delivers the email using the application mailer.
   defp deliver(recipient, subject, body) do
     recipient |> build_email(subject, body) |> Mailer.deliver_now!()

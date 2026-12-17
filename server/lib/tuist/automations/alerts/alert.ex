@@ -4,7 +4,9 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   import Ecto.Changeset
 
+  alias Tuist.Automations.Actions.SendEmailAction
   alias Tuist.Automations.Regressions
+  alias Tuist.Projects
   alias Tuist.Projects.Project
   alias Tuist.Signals
   alias Tuist.Webhooks
@@ -183,6 +185,7 @@ defmodule Tuist.Automations.Alerts.Alert do
     |> validate_actions(:trigger_actions, require_present: true)
     |> validate_actions(:recovery_actions, require_present: false)
     |> validate_webhook_endpoints(account_id)
+    |> validate_email_recipients(account_id)
     |> validate_config()
   end
 
@@ -238,7 +241,7 @@ defmodule Tuist.Automations.Alerts.Alert do
         add_error(changeset, field, "contains invalid actions")
 
       monitor in notification_signals() and not Enum.all?(actions, &immediate_notification?/1) ->
-        add_error(changeset, field, "only immediate Slack messages and webhooks are available for this signal")
+        add_error(changeset, field, "only immediate Slack messages, emails and webhooks are available for this signal")
 
       Enum.count(actions, &change_state_action?/1) > 1 ->
         add_error(changeset, field, "can only contain one change_state action")
@@ -255,10 +258,13 @@ defmodule Tuist.Automations.Alerts.Alert do
   end
 
   defp immediate_notification?(action) do
-    action["type"] in ["send_slack", "send_webhook"] and action["delivery"] != "grouped"
+    action["type"] in ["send_slack", "send_email", "send_webhook"] and action["delivery"] != "grouped"
   end
 
   defp valid_action?(%{"type" => "change_state", "state" => state}) when state in @valid_states, do: true
+
+  defp valid_action?(%{"type" => "send_email", "recipient" => recipient} = action),
+    do: is_binary(recipient) and recipient != "" and Map.get(action, "delivery", "immediate") == "immediate"
 
   defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message} = action)
        when is_binary(channel) and channel != "" and is_binary(message) and message != "",
@@ -274,6 +280,33 @@ defmodule Tuist.Automations.Alerts.Alert do
   defp valid_action?(_), do: false
 
   defp valid_digest_message?(message), do: is_nil(message) or is_binary(message)
+
+  defp validate_email_recipients(%{valid?: false} = changeset, _account_id), do: changeset
+
+  defp validate_email_recipients(changeset, account_id) do
+    Enum.reduce([:trigger_actions, :recovery_actions], changeset, fn field, acc ->
+      recipients = for %{"type" => "send_email", "recipient" => r} <- get_field(acc, field) || [], do: r
+
+      cond do
+        recipients == [] ->
+          acc
+
+        Enum.uniq(recipients) != recipients ->
+          add_error(acc, field, "contains duplicate email recipients")
+
+        true ->
+          owner = account_id || email_owner(get_field(acc, :project_id))
+
+          if owner && Enum.all?(recipients, &SendEmailAction.address(owner, get_field(acc, :monitor_type), &1)),
+            do: acc,
+            else: add_error(acc, field, "select a current email recipient for this account")
+      end
+    end)
+  end
+
+  defp email_owner(project_id) do
+    if project = Projects.get_project_by_id(project_id), do: project.account_id
+  end
 
   # A send_webhook action must target an endpoint of the project's own account.
   # Delivery checks this again, since endpoints can be deleted after saving.

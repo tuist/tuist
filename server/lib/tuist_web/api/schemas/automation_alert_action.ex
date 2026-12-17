@@ -14,6 +14,7 @@ defmodule TuistWeb.API.Schemas.AutomationAlertAction do
       of `grouped` collects the tests for five minutes after the first match
       and sends them in one message instead of sending `message` for each
       test. `digest_message` optionally sets the template of each test's line.
+    * `send_email` — requires `recipient`, a member's @handle.
     * `send_webhook` — requires `webhook_endpoint_id`, an endpoint of the
       project's account subscribed to `automation.triggered` (trigger
       actions) or `automation.recovered` (recovery actions).
@@ -27,7 +28,11 @@ defmodule TuistWeb.API.Schemas.AutomationAlertAction do
     description: "An action run when an automation alert triggers or recovers.",
     type: :object,
     properties: %{
-      type: %Schema{type: :string, enum: ["change_state", "send_slack", "send_webhook", "add_label", "remove_label"]},
+      type: %Schema{
+        type: :string,
+        enum: ["change_state", "send_slack", "send_email", "send_webhook", "add_label", "remove_label"]
+      },
+      recipient: %Schema{type: :string, description: "Member @handle for send_email. Sends one email per match."},
       state: %Schema{type: :string, enum: ["enabled", "muted"], description: "Required for change_state actions."},
       label: %Schema{type: :string, description: "Label name. Required for add_label and remove_label actions."},
       channel: %Schema{type: :string, description: "Slack channel ID. Required for send_slack actions."},

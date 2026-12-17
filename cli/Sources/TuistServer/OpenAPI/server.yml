@@ -13911,6 +13911,11 @@ components:
           type: string
           x-struct:
           x-validate:
+        recipient:
+          description: Member @handle for send_email. Sends one email per match.
+          type: string
+          x-struct:
+          x-validate:
         state:
           description: Required for change_state actions.
           enum:
@@ -13923,6 +13928,7 @@ components:
           enum:
             - change_state
             - send_slack
+            - send_email
             - send_webhook
             - add_label
             - remove_label

@@ -1,5 +1,6 @@
 defmodule Tuist.Automations.Actions.SendSlackAction do
   @moduledoc false
+  alias Tuist.Automations
   alias Tuist.Automations.AccountRules
   alias Tuist.Automations.SlackDigestEntry
   alias Tuist.Automations.Workers.SlackDigestWorker
@@ -60,23 +61,7 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
       |> String.replace("{{event}}", Atom.to_string(phase))
       |> String.replace("{{automation.name}}", escape_mrkdwn(automation.name))
 
-    {path, label} =
-      case data do
-        %{"build_system" => "bazel", "build_id" => id} ->
-          {"#{project.name}/builds/invocations/#{URI.encode_www_form(id)}", "View invocation"}
-
-        %{"build_id" => id} ->
-          {"#{project.name}/builds/build-runs/#{URI.encode_www_form(id)}", "View build"}
-
-        %{"test_run_id" => id} ->
-          {"#{project.name}/tests/test-runs/#{URI.encode_www_form(id)}", "View test run"}
-
-        %{"preview_id" => id} ->
-          {"#{project.name}/previews/#{id}", "View preview"}
-
-        %{"metric" => metric, "previous" => previous, "current" => current, "deviation" => deviation} ->
-          {"automations/rules/#{automation.id}", "#{metric}: #{previous} → #{current} (#{deviation}%)"}
-      end
+    {path, label} = Automations.project_notification_link(project, automation, data)
 
     enqueue(automation, action, "#{message}\n<#{base}/#{path}|#{label}>")
   end

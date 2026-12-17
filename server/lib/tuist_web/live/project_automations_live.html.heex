@@ -675,6 +675,12 @@
                           phx-value-data="send_slack"
                         />
                         <.menu_item
+                          value="send_email"
+                          label={dgettext("dashboard_projects", "Send email")}
+                          on_click="add_create_automation_form_trigger_action"
+                          phx-value-data="send_email"
+                        />
+                        <.menu_item
                           value="send_webhook"
                           label={dgettext("dashboard_projects", "Send webhook")}
                           on_click="add_create_automation_form_trigger_action"
@@ -901,6 +907,19 @@
                                 </div>
                               </div>
                             </div>
+                          <% "send_email" -> %>
+                            <.email_action
+                              context="trigger"
+                              index={index}
+                              recipient={action["recipient"]}
+                              options={
+                                email_options(
+                                  @email_recipients,
+                                  @create_automation_form_metric,
+                                  @selected_account
+                                )
+                              }
+                            />
                           <% "send_webhook" -> %>
                             <span data-part="action-label">
                               {dgettext("dashboard_projects", "Send webhook")}
@@ -1150,6 +1169,12 @@
                           label={dgettext("dashboard_projects", "Send Slack notification")}
                           on_click="add_create_automation_form_recovery_action"
                           phx-value-data="send_slack"
+                        />
+                        <.menu_item
+                          value="send_email"
+                          label={dgettext("dashboard_projects", "Send email")}
+                          on_click="add_create_automation_form_recovery_action"
+                          phx-value-data="send_email"
                         />
                         <.menu_item
                           value="send_webhook"
@@ -1528,6 +1553,13 @@
                                 </div>
                               </div>
                             </div>
+                          <% "send_email" -> %>
+                            <.email_action
+                              context="recovery"
+                              index={index}
+                              recipient={action["recipient"]}
+                              options={@email_recipients}
+                            />
                           <% "send_webhook" -> %>
                             <span data-part="action-label">
                               {dgettext("dashboard_projects", "Send webhook")}
