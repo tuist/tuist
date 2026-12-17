@@ -110,11 +110,41 @@ defmodule Tuist.Automations.Workers.SpendWorkerTest do
     assert Repo.reload!(rule).last_spend_period_start == renewal
   end
 
-  test "a rule created in the final hour uses the mirrored cycle on its first check" do
-    account = AccountsFixtures.account_fixture()
-    renewal = DateTime.add(DateTime.utc_now(:second), 1800)
-    start = DateTime.add(renewal, -31, :day)
-    BillingFixtures.subscription_fixture(account_id: account.id, current_period_start: start, current_period_end: renewal)
+  for mirror <- [:current, :missing, :expired] do
+    test "a rule created in the final hour checks the previous cycle with a #{mirror} mirror" do
+      renewal = DateTime.add(DateTime.utc_now(:second), 1800)
+      start = DateTime.add(renewal, -31, :day)
+
+      stub(Billing, :current_billing_period, fn account ->
+        Mimic.call_original(Billing, :current_billing_period, [account])
+      end)
+
+      {from, to} =
+        case unquote(mirror) do
+          :current -> {start, renewal}
+          :missing -> {nil, nil}
+          :expired -> {DateTime.add(start, -30, :day), start}
+        end
+
+      account = AccountsFixtures.account_fixture()
+
+      subscription =
+        BillingFixtures.subscription_fixture(account_id: account.id, current_period_start: from, current_period_end: to)
+
+      if to == renewal do
+        reject(Stripe.Subscription, :retrieve, 1)
+      else
+        expect(Stripe.Subscription, :retrieve, fn id ->
+          assert id == subscription.subscription_id
+          {:ok, %{current_period_start: DateTime.to_unix(start), current_period_end: DateTime.to_unix(renewal)}}
+        end)
+      end
+
+      assert_final_hour_notification(account, start, renewal)
+    end
+  end
+
+  defp assert_final_hour_notification(account, start, renewal) do
     {:ok, rule} = AccountRules.create(account.id, :account, put_in(@attrs, ["trigger_config", "measure"], "actual"))
     stub(DateTime, :utc_now, fn -> DateTime.add(renewal, 60) end)
     stub(Billing, :current_billing_period, fn _ -> {renewal, DateTime.add(renewal, 28, :day)} end)

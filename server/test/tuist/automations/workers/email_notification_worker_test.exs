@@ -4,6 +4,8 @@ defmodule Tuist.Automations.Workers.EmailNotificationWorkerTest do
   use Mimic
 
   alias Tuist.Accounts
+  alias Tuist.Automations
+  alias Tuist.Automations.AccountRules
   alias Tuist.Automations.ActionExecutor
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Automations.Workers.EmailNotificationWorker
@@ -13,12 +15,61 @@ defmodule Tuist.Automations.Workers.EmailNotificationWorkerTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup do
-    user = AccountsFixtures.user_fixture(preload: [:account])
+    user = AccountsFixtures.user_fixture(handle: "member#{TuistTestSupport.Utilities.unique_integer()}")
     organization = AccountsFixtures.organization_fixture()
     Accounts.add_user_to_organization(user, organization)
     project = ProjectsFixtures.project_fixture(account: organization.account)
     action = %{"type" => "send_email", "recipient" => "@#{user.account.name}"}
     %{action: action, user: user, organization: organization, project: project}
+  end
+
+  test "a departed recipient does not prevent disabling a project alert", %{
+    project: project,
+    action: action,
+    user: user,
+    organization: org
+  } do
+    alert = AutomationsFixtures.automation_alert_fixture(project: project, trigger_actions: [action])
+    Accounts.remove_user_from_organization(user, org)
+
+    assert {:ok, %{enabled: false} = disabled} = Automations.update_alert(alert, %{"enabled" => false})
+    assert {:error, _} = Automations.update_alert(disabled, %{"enabled" => true})
+  end
+
+  test "a shared rule with a departed recipient can only be disabled without other edits", %{
+    project: project,
+    action: action,
+    user: user,
+    organization: org
+  } do
+    attrs = %{
+      "name" => "Builds",
+      "monitor_type" => "build_failed",
+      "trigger_config" => %{},
+      "trigger_actions" => [action]
+    }
+
+    {:ok, rule} = AccountRules.create(project.account_id, [project.id], attrs)
+    Accounts.remove_user_from_organization(user, org)
+
+    assert {:error, _} = AccountRules.update(rule, [project.id], %{enabled: false, name: "Updated"})
+    assert {:error, _} = AccountRules.update(rule, :all, %{enabled: false})
+
+    assert {:ok, %{enabled: false, alerts: [%{enabled: false}]} = disabled} =
+             AccountRules.update(rule, [project.id], %{enabled: false})
+
+    assert {:error, _} = AccountRules.update(disabled, [project.id], %{enabled: true})
+  end
+
+  test "rejects case variants of the same recipient within one phase", %{project: project, action: action} do
+    alert = AutomationsFixtures.automation_alert_fixture(project: project, trigger_actions: [action])
+    uppercase = Map.update!(action, "recipient", &String.upcase/1)
+    assert Alert.changeset(alert, %{"trigger_actions" => [uppercase]}).valid?
+
+    for field <- [:trigger_actions, :recovery_actions] do
+      changeset = Alert.changeset(alert, %{field => [action, uppercase]})
+      assert {"contains duplicate email recipients", _} = changeset.errors[field]
+    end
   end
 
   test "rechecks membership before sending and never queues an address", %{

@@ -66,21 +66,20 @@ defmodule Tuist.Automations.AccountRules do
   end
 
   def create(account_id, targets, attrs, opts \\ []) do
-    write(account_id, fn ->
-      rule = %__MODULE__{account_id: account_id}
-      rule = if targets == :account, do: initial_spend_period(rule), else: rule
-      save(rule, [], targets, attrs, opts)
-    end)
+    rule = %__MODULE__{account_id: account_id}
+    rule = if targets == :account, do: initial_spend_period(rule), else: rule
+    write(account_id, fn -> save(rule, [], targets, attrs, opts) end)
   end
 
   # A rule created in the last hour may not run until after renewal.
   defp initial_spend_period(rule) do
-    case Billing.get_current_active_subscription(%Account{id: rule.account_id}) do
-      %{plan: plan, current_period_start: start, current_period_end: finish} when plan in [:pro, :enterprise] ->
-        %{rule | spend_period_start: start, spend_period_end: finish}
+    account = %Account{id: rule.account_id}
 
-      _ ->
-        rule
+    with true <- Billing.effective_plan(account) in [:pro, :enterprise],
+         {start, finish} <- Billing.current_billing_period(account) do
+      %{rule | spend_period_start: start, spend_period_end: finish}
+    else
+      _ -> rule
     end
   end
 
@@ -158,7 +157,9 @@ defmodule Tuist.Automations.AccountRules do
     if rule.id && account_rule? != (targets == :account), do: Repo.rollback(:invalid_targets)
 
     ids = project_ids(rule.account_id, targets)
-    template = struct!(%Alert{}, definition(rule))
+    # A scope change is an edit, even when the only definition change is disabling the rule.
+    same_scope? = rule.all_projects == (targets == :all) and ids == Enum.map(alerts, & &1.project_id)
+    template = struct!(%Alert{id: if(same_scope?, do: rule.id)}, definition(rule))
 
     changeset =
       template |> Alert.definition_changeset(attrs, rule.account_id, targets) |> Changeset.validate_required(@fields)

@@ -185,8 +185,15 @@ defmodule Tuist.Automations.Alerts.Alert do
     |> validate_actions(:trigger_actions, require_present: true)
     |> validate_actions(:recovery_actions, require_present: false)
     |> validate_webhook_endpoints(account_id)
-    |> validate_email_recipients(account_id)
-    |> validate_config()
+    |> validate_definition(account_id)
+  end
+
+  defp validate_definition(changeset, account_id) do
+    if disabling_only?(changeset) do
+      changeset
+    else
+      changeset |> validate_email_recipients(account_id) |> validate_config()
+    end
   end
 
   # An alert stays in the project it was created in. Callers authorize the
@@ -291,7 +298,7 @@ defmodule Tuist.Automations.Alerts.Alert do
         recipients == [] ->
           acc
 
-        Enum.uniq(recipients) != recipients ->
+        Enum.uniq_by(recipients, &String.downcase/1) != recipients ->
           add_error(acc, field, "contains duplicate email recipients")
 
         true ->
@@ -351,9 +358,6 @@ defmodule Tuist.Automations.Alerts.Alert do
     monitor = get_field(changeset, :monitor_type)
 
     cond do
-      disabling_only?(changeset) ->
-        changeset
-
       monitor == "spend" ->
         changeset =
           if valid_spend_config?(get_field(changeset, :trigger_config)),
