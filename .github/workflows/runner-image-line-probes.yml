@@ -135,8 +135,12 @@ jobs:
           echo "runner : ${RUNNER_NAME}"
           echo "image  : ${TUIST_RUNNER_IMAGE:-unknown}"
           echo "macOS  : $(sw_vers -productVersion)"
+          # A pool's runners from before the roll keep taking jobs until the
+          # controller drains them in waves, often for 10+ minutes. The title
+          # lets runner-image-line-probes.sh probe the line again instead of
+          # calling it broken.
           if [ "${TUIST_RUNNER_IMAGE:-}" != "${EXPECTED_IMAGE}" ]; then
-            echo "::error title=Line ${LINE}::ran on ${TUIST_RUNNER_IMAGE:-unknown}, not the deployed ${EXPECTED_IMAGE}"
+            echo "::error title=Stale runner ${LINE}::ran on ${TUIST_RUNNER_IMAGE:-unknown}, not the deployed ${EXPECTED_IMAGE}"
             exit 1
           fi
       - name: Each Xcode of the line
