@@ -725,14 +725,15 @@ defmodule Tuist.Sandboxes.Devices do
                            """
 
   # An APK is itself a zip; an archive holding one (a zip or gzipped tar,
-  # as uploads may be) is unpacked first.
+  # as uploads may be) is unpacked first. The download is named `.apk`
+  # because `adb install` refuses any other file name.
   @android_install_script @android_prelude <>
                             """
                             require_emulator
                             work="$(mktemp -d /tmp/tuist-install.XXXXXX)" || exit 1
                             trap 'rm -rf "$work"' EXIT
-                            curl -fsS --retry 3 -o "$work/archive" "$TUIST_APP_URL" >&2 || { echo "Downloading the app failed." >&2; exit 1; }
-                            apk="$work/archive"
+                            curl -fsS --retry 3 -o "$work/download.apk" "$TUIST_APP_URL" >&2 || { echo "Downloading the app failed." >&2; exit 1; }
+                            apk="$work/download.apk"
                             if ! unzip -l "$apk" AndroidManifest.xml >/dev/null 2>&1; then
                               mkdir "$work/app" || exit 1
                               if [ "$(head -c 2 "$apk")" = PK ]; then unzip -q "$apk" -d "$work/app" >&2
