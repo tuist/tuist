@@ -966,6 +966,7 @@ stage_managed_cache_volumes() {
     printf 'COMPILATION_CACHE_CAS_PATH = %s\n' "${MANAGED_XCODE_CACHE}"
     printf 'COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES\n'
     printf 'COMPILATION_CACHE_LIMIT_SIZE = %s\n' "${MANAGED_XCODE_CACHE_LIMIT_BYTES}"
+    printf 'COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES\n'
   } >"${MANAGED_XCCONFIG}" 2>/dev/null; then
     printf 'tuist-xcode\t%s\n' "${MANAGED_XCODE_CACHE}" >"${RUNNER_CACHES_DIR}/xcode.volume" 2>/dev/null || true
     {

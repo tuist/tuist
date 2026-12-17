@@ -479,7 +479,13 @@ added to catch that failed on `admin`'s unwritable cache instead.
   (`COMPILATION_CACHE_*` exported as plain env vars does nothing). The xcconfig
   deliberately does **not** set `COMPILATION_CACHE_ENABLE_CACHING`: enabling the
   cache stays the project's opt-in, and this only says *where* an
-  already-caching build keeps its store. `XCODE_XCCONFIG_FILE` is an OVERRIDES
+  already-caching build keeps its store. It does set
+  `COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS`: a local-only cache logs no
+  caching steps, so without these remarks its builds report no cacheable tasks
+  and read as uncached. Both compilers leave the remarks out of cache keys
+  (Swift's `-Rcache-compile-job` is `CacheInvariant`; clang drops
+  `compile-job-cache*` remarks when it builds a key), so keys do not change.
+  `XCODE_XCCONFIG_FILE` is an OVERRIDES
   layer (swift-build's `environmentConfigPath`), so it FORCES the CAS path over
   project and target settings, `-xcconfig` and the command line alike. The
   escape hatches are a workflow's own xcconfig, which `tuist-runner-cache`
