@@ -289,10 +289,16 @@
 			// The Tigris-backed VM image registry (infra/helm/vm-image-registry),
 			// read-only and without authentication: this grant is who may pull
 			// the Xcode images. Layer downloads redirect to signed Tigris URLs,
-			// so only manifests cross the tailnet. Staging only, until the
-			// staging cold-pull test passes.
+			// so only manifests cross the tailnet.
 			"src": ["tag:tuist-macmini-staging", "tag:tuist-runner-host-staging"],
 			"dst": ["svc:tuist-vm-images-staging"],
+			"ip":  ["tcp:5000"],
+		},
+		{
+			// Production's: the rented and rack Macs, and the rack image caches
+			// (zot on the storage nodes), which sync from it.
+			"src": ["tag:tuist-macmini-production", "tag:tuist-runner-host-production", "tag:tuist-rack-node"],
+			"dst": ["svc:tuist-vm-images-production"],
 			"ip":  ["tcp:5000"],
 		},
 		{
@@ -861,6 +867,7 @@
 			"svc:tuist-clickhouse-production": ["tag:tuist-k8s-production"],
 			"svc:tuist-clickhouse-staging":    ["tag:tuist-k8s-staging"],
 			"svc:tuist-vm-images-staging":     ["tag:tuist-k8s-staging"],
+			"svc:tuist-vm-images-production":  ["tag:tuist-k8s-production"],
 			"svc:tuist-clickhouse-canary":     ["tag:tuist-k8s-canary"],
 			"svc:tuist-pg-pooler-production": ["tag:tuist-k8s-production"],
 		},

@@ -32,15 +32,15 @@ Per environment, done once by a person:
    1Password vault `tuist-k8s-<env>` as item `VM_IMAGE_REGISTRY_S3`, with
    fields `access_key_id` and `secret_access_key`.
 3. Apply the namespace and deployer binding
-   (`infra/k8s/mgmt/ci-deployers-staging.yaml`, through
+   (`infra/k8s/mgmt/ci-deployers-<env>.yaml`, through
    `ci-deployers-apply.yml`) and re-apply the `onepassword` ClusterSecretStore
    (`infra/k8s/mgmt/bootstrap/onepassword-secretstore.yaml`) so the namespace
    may read the vault.
 4. Merge the tailnet grant and Service auto-approval in
    `infra/tailscale/acls.json` (`tailscale-policy.yml`).
 
-Then run `vm-registry-deployment.yml`, with `copy_images` to fill the
-registry.
+Then run `vm-registry-deployment.yml` for the env (a push to `main` deploys
+staging only), with `copy_images` to fill the registry.
 
 ## Checks
 
