@@ -385,6 +385,26 @@ defmodule Tuist.Kura.PlacementProposalsTest do
       assert %PlacementProposal{kind: :expand, to_region: "eu-west"} = PlacementProposals.open_proposal_for(account)
     end
 
+    test "places an account beside the Linux compute when it first asks for remote execution" do
+      account = paid_account()
+      other = paid_account()
+      insert_server!(account, "us-east", held_for_days: 60)
+      insert_server!(other, "us-east", held_for_days: 60)
+
+      assert %PlacementProposal{kind: :expand, to_region: "eu-west", evidence: %{"signal" => "linux_compute"}} =
+               PlacementProposals.sweep_compute_account(account.id, @today)
+
+      assert PlacementProposals.open_proposal_for(other) == nil
+    end
+
+    test "keeps a US-resident account out of Europe when it asks for remote execution" do
+      account = paid_account()
+      {:ok, account} = account |> Ecto.Changeset.change(region: :usa) |> Repo.update()
+      insert_server!(account, "us-east", held_for_days: 60)
+
+      assert PlacementProposals.sweep_compute_account(account.id, @today) == nil
+    end
+
     test "keeps a US-resident account running Linux CI out of Europe" do
       account = paid_account()
       {:ok, account} = account |> Ecto.Changeset.change(region: :usa) |> Repo.update()

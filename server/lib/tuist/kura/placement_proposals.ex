@@ -50,6 +50,27 @@ defmodule Tuist.Kura.PlacementProposals do
   end
 
   @doc """
+  Converges one account's proposal as the sweep would, counting it as a user
+  of the Linux compute whether or not it has run anything there yet. Remote
+  execution calls this when an account first asks for it, so its first builds
+  read a cache beside the compute instead of waiting for the hourly sweep to
+  see their usage. Returns the account's open proposal, or nil.
+  """
+  def sweep_compute_account(account_id, today \\ Date.utc_today()) do
+    case placeable_accounts(account_id) do
+      [account] ->
+        {policy, served_policy} = {Placement.default_policy(), Placement.served_policy()}
+        inputs = sweep_inputs([account], today, policy, served_policy)
+        inputs = %{inputs | linux_compute: MapSet.put(inputs.linux_compute, account.id)}
+        converge_account(account, inputs, today, {policy, served_policy})
+        open_proposal_for(account)
+
+      [] ->
+        nil
+    end
+  end
+
+  @doc """
   Where the account is served from right now, as the placer reads it: its
   placement rows when it has them, and otherwise the regions its live
   instances are in.
@@ -482,7 +503,7 @@ defmodule Tuist.Kura.PlacementProposals do
   end
 
   # Accounts with a live public instance, minus the ones an operator pinned.
-  defp placeable_accounts do
+  defp placeable_accounts(account_id \\ nil) do
     pinned =
       AccountRegionPolicy
       |> where([policy], is_nil(policy.superseded_at))
@@ -490,6 +511,7 @@ defmodule Tuist.Kura.PlacementProposals do
 
     Server
     |> where([server], server.region in ^public_region_ids())
+    |> then(&if(account_id, do: where(&1, [server], server.account_id == ^account_id), else: &1))
     |> where([server], server.status not in ^Tuist.Kura.volumeless_statuses())
     |> where([server], server.account_id not in subquery(pinned))
     |> join(:inner, [server], account in Account, on: account.id == server.account_id)

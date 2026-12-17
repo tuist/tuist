@@ -335,6 +335,21 @@ func TestExecuteUsesBoundedStateChangeWait(t *testing.T) {
 	}
 }
 
+func TestRefusalsCarryTheServersReason(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		code   codes.Code
+	}{{402, codes.FailedPrecondition}, {429, codes.ResourceExhausted}} {
+		_, caps := gatewayWith(t, New("https://control.example"), func(*http.Request) (*http.Response, error) {
+			return response(c.status, `{"message":"Upgrade to Tuist Pro."}`), nil
+		})
+		_, err := caps.GetCapabilities(authenticated(), &re.GetCapabilitiesRequest{InstanceName: "app"})
+		if status.Code(err) != c.code || status.Convert(err).Message() != "Tuist remote execution: Upgrade to Tuist Pro." {
+			t.Fatalf("%d: %v", c.status, err)
+		}
+	}
+}
+
 func TestOldControlPlaneCannotCauseBusyPolling(t *testing.T) {
 	var reads atomic.Int32
 	client, _ := gateway(t, func(r *http.Request) (*http.Response, error) {

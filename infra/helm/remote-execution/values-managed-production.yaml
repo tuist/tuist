@@ -33,7 +33,8 @@ workers:
   # week to 2026-11-25.
   diskGiB: 300
   # Only the runners-linux hosts labelled tuist.dev/remote-execution-host=true,
-  # three of them: up to 6 VMs each (25 GiB) ahead of queued CI, 18 slots.
+  # six of them since 2026-12-17 (three until then): up to 6 VMs each
+  # (25 GiB) ahead of queued CI, 36 slots.
   # A host whose worker holds warm slots or a build's VMs cannot also hold a
   # 16 vCPU runner, which pins 30 of its 31 CPUs. On every host, the learned
   # floor's bursts (60 slots on 2026-12-08 10:25 to 11:00) left none of the

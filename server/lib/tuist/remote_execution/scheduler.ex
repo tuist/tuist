@@ -62,6 +62,16 @@ defmodule Tuist.RemoteExecution.Scheduler do
   @lease_margin_ms 5_000
   # How long starting a scheduler waits for peers to report their uptime.
   @host_lookup_ms 1_000
+  # When an action has waited this long for node room, the fleet will not
+  # clear its backlog well within `@queue_timeout_ms`, so the scheduler tells
+  # every scheduler, at most every `@fleet_report_ms`, to refuse new builds
+  # for `@fleet_full_hold_ms`. A build that already sent actions keeps going:
+  # refusing those would only waste what it already ran.
+  @fleet_full_after_ms 300_000
+  @fleet_report_ms 20_000
+  @fleet_full_hold_ms 60_000
+  # How long after its last action a build still counts as running.
+  @invocation_memory_ms 600_000
 
   def name(account_id), do: {:global, {__MODULE__, account_id}}
 
@@ -215,7 +225,13 @@ defmodule Tuist.RemoteExecution.Scheduler do
              warm_peak: 0,
              warm_peak_at: now_ms(),
              # Size => when the account last asked for it, monotonic.
-             sizes_seen: %{}
+             sizes_seen: %{},
+             # Bazel invocation => when it last submitted an action, monotonic.
+             invocations: %{},
+             # Wall-clock milliseconds until which new builds are refused,
+             # from the last report that the fleet is full.
+             fleet_full_until: 0,
+             fleet_reported_at: nil
            },
            :sizes_seen,
            fn -> Usage.memory_sizes_gb(account_id, since) end
@@ -256,6 +272,10 @@ defmodule Tuist.RemoteExecution.Scheduler do
             state = state |> put_op(op) |> complete(op.id, {:error, 9, message})
             wait_for(state, op.id, from, :done, wait_ms)
 
+          new_build_refused?(state, attrs.invocation_id) ->
+            submitted("fleet_full")
+            {:reply, {:error, :fleet_full}, state}
+
           :queue.len(state.queue) >= queue_limit(state.settings) ->
             submitted("queue_full")
             {:reply, {:error, :queue_full}, state}
@@ -272,7 +292,8 @@ defmodule Tuist.RemoteExecution.Scheduler do
                   queue: :queue.in(op.id, state.queue),
                   inflight: inflight,
                   arrivals: :queue.in(state.active_at, state.arrivals),
-                  sizes_seen: Map.put(state.sizes_seen, op.memory_gb, state.active_at)
+                  sizes_seen: Map.put(state.sizes_seen, op.memory_gb, state.active_at),
+                  invocations: remember_invocation(state.invocations, attrs.invocation_id, state.active_at)
               })
 
             wait_for(state, op.id, from, :done, wait_ms)
@@ -373,6 +394,9 @@ defmodule Tuist.RemoteExecution.Scheduler do
 
   def handle_info({:remote_execution_room, _node}, state), do: {:noreply, state}
 
+  def handle_info({:remote_execution_fleet_full, until}, state),
+    do: {:noreply, %{state | fleet_full_until: max(state.fleet_full_until, until)}}
+
   # A placement found no room until a carve-out grows: the operations that
   # wait for its VM wait for node room from now on.
   def handle_info({:growing, placeholder}, state) do
@@ -431,7 +455,8 @@ defmodule Tuist.RemoteExecution.Scheduler do
         op.state == :completed and op.waiters == [] and now - op.completed_mono > @retain_completed_ms
       end)
 
-    state = reconcile(%{state | ops: ops, blocked_on: nil})
+    invocations = Map.filter(state.invocations, fn {_id, at} -> now - at <= @invocation_memory_ms end)
+    state = %{state | ops: ops, blocked_on: nil, invocations: invocations} |> reconcile() |> report_fleet_full(now)
 
     if idle?(state, now), do: {:stop, :normal, state}, else: {:noreply, state}
   end
@@ -1098,6 +1123,33 @@ defmodule Tuist.RemoteExecution.Scheduler do
 
   defp idle?(state, now) do
     state.ops == %{} and state.vms == %{} and state.tasks == %{} and now - state.active_at > @idle_stop_ms
+  end
+
+  # Actions without an invocation cannot be told apart from a running build's,
+  # so they are never refused.
+  defp new_build_refused?(_state, nil), do: false
+
+  defp new_build_refused?(state, invocation_id),
+    do: System.system_time(:millisecond) < state.fleet_full_until and not Map.has_key?(state.invocations, invocation_id)
+
+  defp remember_invocation(invocations, nil, _now), do: invocations
+  defp remember_invocation(invocations, invocation_id, now), do: Map.put(invocations, invocation_id, now)
+
+  # Waits on node room only: the account's own limits and its preparations
+  # say nothing about the fleet.
+  defp report_fleet_full(state, now) do
+    full =
+      Enum.any?(state.ops, fn {_id, op} ->
+        op.state == :queued and Map.get(op.waits, :node_capacity, 0) >= @fleet_full_after_ms
+      end)
+
+    if full and (is_nil(state.fleet_reported_at) or now - state.fleet_reported_at >= @fleet_report_ms) do
+      until = System.system_time(:millisecond) + @fleet_full_hold_ms
+      Phoenix.PubSub.broadcast(Tuist.PubSub, VMs.room_topic(), {:remote_execution_fleet_full, until})
+      %{state | fleet_reported_at: now}
+    else
+      state
+    end
   end
 
   # Telemetry carries no account or project: the outcome sets are fixed.

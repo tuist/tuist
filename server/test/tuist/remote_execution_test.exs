@@ -142,6 +142,30 @@ defmodule Tuist.RemoteExecutionTest do
   defp submit(project, params \\ %{}, opts \\ [wait: 5_000]),
     do: RemoteExecution.submit(project, Map.merge(%{"hash" => @hash, "size" => 10}, params), opts)
 
+  test "refuses new builds, but not running ones, while the fleet reports it is full", %{project: project} do
+    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
+
+    assert {:ok, %{done: false}} = submit(project, %{"invocation_id" => "running"}, wait: 0)
+    assert_receive {:holding, _task}, 2_000
+
+    until = System.system_time(:millisecond) + 60_000
+    Phoenix.PubSub.broadcast(Tuist.PubSub, VMs.room_topic(), {:remote_execution_fleet_full, until})
+
+    assert {:error, :fleet_full} = submit(project, %{"size" => 11, "invocation_id" => "new"}, wait: 0)
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 12, "invocation_id" => "running"}, wait: 0)
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 13}, wait: 0)
+  end
+
+  test "admits new builds again once the fleet's report lapses", %{project: project} do
+    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
+    assert {:ok, %{done: false}} = submit(project, %{"invocation_id" => "running"}, wait: 0)
+
+    lapsed = System.system_time(:millisecond) - 1
+    Phoenix.PubSub.broadcast(Tuist.PubSub, VMs.room_topic(), {:remote_execution_fleet_full, lapsed})
+
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 11, "invocation_id" => "new"}, wait: 0)
+  end
+
   test "refuses new work once a free account has spent its free minutes", %{project: project} do
     account_id = project.account_id
     stub(Allowance, :exhausted?, fn %{id: ^account_id} -> true end)

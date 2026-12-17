@@ -13,6 +13,7 @@ defmodule Tuist.RemoteExecution do
   alias Tuist.FeatureFlags
   alias Tuist.KeyValueStore
   alias Tuist.Kura
+  alias Tuist.Kura.Workers.ComputePlacementWorker
   alias Tuist.OAuth.Introspection
   alias Tuist.Projects
   alias Tuist.Projects.Project
@@ -93,6 +94,23 @@ defmodule Tuist.RemoteExecution do
       {:image, nil} -> {:error, :no_execution_image}
       _ -> {:error, :unavailable}
     end
+  end
+
+  @doc """
+  Asks for the account's cache to be placed beside the Linux compute
+  (`Tuist.Kura.Workers.ComputePlacementWorker`) when it asks for remote
+  execution, at most once an hour per account: the hourly placement sweep
+  only sees an account once it has run remote actions.
+  """
+  def place_near_compute(account_id) do
+    if Environment.tuist_hosted?() do
+      KeyValueStore.get_or_update([__MODULE__, :place_near_compute, account_id], [ttl: to_timeout(hour: 1)], fn ->
+        {:ok, _job} = %{"account_id" => account_id} |> ComputePlacementWorker.new() |> Oban.insert()
+        :ok
+      end)
+    end
+
+    :ok
   end
 
   # Kura serves gRPC on the same port as HTTP. Both routes must address the
