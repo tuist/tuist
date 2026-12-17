@@ -6,6 +6,8 @@
 #   tenants.sh create <name>       new tenant with a never-reused UID
 #   tenants.sh exec <name> cmd...  run a command as the tenant
 #   tenants.sh remove <name>       kill, delete the user and every file it owns
+#   tenants.sh grant-control-plane Full Disk Access for tart exec (image
+#                                  build, SIP off)
 set -euo pipefail
 
 TENANT_UID_MIN=${TENANT_UID_MIN:-600}
@@ -83,6 +85,21 @@ harden() {
   done
 }
 
+# With SIP on, root started through the guest agent gets EPERM on a tenant's
+# /var/folders entries and parts of its home, so remove() can't finish. The
+# guest agent is the control plane (tart exec); give it Full Disk Access in the
+# system TCC.db, which only SIP off can write. Tenant commands started through
+# exec inherit the grant; Unix permissions still keep them out of other homes.
+grant_control_plane() {
+  local db="/Library/Application Support/com.apple.TCC/TCC.db" a
+  for a in /opt/tuist/tart-guest-agent $(cat /var/tmp/tuist-base-guest-agent-path 2>/dev/null); do
+    [ -x "$a" ] || continue
+    /usr/bin/sqlite3 -cmd '.timeout 10000' "$db" \
+      "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('kTCCServiceSystemPolicyAllFiles', '$a', 1, 2, 4, 1, NULL, NULL, 'UNUSED', NULL, 0, CAST(strftime('%s','now') AS INTEGER));"
+  done
+  /usr/bin/sqlite3 "$db" "SELECT client, auth_value FROM access WHERE service = 'kTCCServiceSystemPolicyAllFiles';"
+}
+
 next_uid() {
   # UIDs are never reused within a VM's life, so a file a removal missed still
   # belongs to no live tenant.
@@ -158,7 +175,8 @@ remove() {
 
   local userdir
   userdir=$(dirname "$(sudo -u "$name" getconf DARWIN_USER_DIR)")
-  rm -rf "/Users/$name" "$userdir" "/private/var/db/mds/messages/$uid"
+  rm -rf "/Users/$name" "$userdir" "/private/var/db/mds/messages/$uid" ||
+    echo "tenants.sh: could not delete all of $name's home and folders" >&2
   rm -f "/private/var/db/com.apple.xpc.launchd/disabled.$uid.plist" \
     "/private/var/db/com.apple.xpc.launchd/loginitems.$uid.plist"
   for d in "${SHARED_DIRS[@]}" /private/var/folders /Library/Caches /private/var/db/diagnostics; do
@@ -187,5 +205,6 @@ case "${1-}" in
   create) create "${2:?name}" ;;
   exec) shift; exec_as "${1:?name}" "${@:2}" ;;
   remove) remove "${2:?name}" ;;
+  grant-control-plane) grant_control_plane ;;
   *) die "usage: tenants.sh harden | create <name> | exec <name> cmd... | remove <name>" ;;
 esac

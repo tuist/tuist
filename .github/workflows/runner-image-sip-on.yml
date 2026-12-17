@@ -135,6 +135,14 @@ jobs:
           guest 60 "ls -ldO $ww 2>&1; true"
           # Loaded at every boot from here on.
           guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist'
+          # With SIP on, root run through the guest agent gets EPERM deleting a
+          # tenant's /var/folders entries and parts of its home, so removal
+          # stops. tart exec is the control plane; grant it Full Disk Access
+          # while SIP is still off (the system TCC.db is SIP-protected after).
+          guest 60 'sudo -n /opt/tuist/shared-tenants/tenants.sh grant-control-plane'
+          # A marker, so the escape test tells a bake that never reached the
+          # pushed disk from state macOS resets once SIP is on.
+          guest 60 'date -u | sudo -n tee /private/var/db/tuist-shared-tenants-baked'
           guest 60 'cat /usr/lib/cron/cron.allow /usr/lib/cron/at.allow; launchctl config user umask 2>/dev/null; ls -ldO /Volumes /usr/lib/cron/cron.allow'
           # A clean shutdown, so the pushed disk is consistent.
           tart exec "$VM_NAME" /bin/sh -c 'sudo -n /sbin/shutdown -h now' </dev/null || true
@@ -167,6 +175,8 @@ jobs:
             kill -0 "$run_pid" 2>/dev/null || { echo "the check VM exited before answering"; break; }
             sleep 5
           done
+          # What survived Enable SIP's recovery boot and the first SIP-on boot.
+          perl -e 'alarm shift; exec @ARGV' 60 tart exec "$CHECK_NAME" /bin/sh -c 'cat /private/var/db/tuist-shared-tenants-baked; ls -la /private/var/at/; ls -ldO /Volumes /Library/AppStore /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist' </dev/null 2>&1 || true
           tart stop "$CHECK_NAME" 2>/dev/null || true
           tart delete "$CHECK_NAME" 2>/dev/null || true
           echo "csrutil: ${status:-no answer within 300 s}"

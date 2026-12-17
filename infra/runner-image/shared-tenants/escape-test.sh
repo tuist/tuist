@@ -160,6 +160,8 @@ echo "== platform"
 if csrutil status | grep -q enabled; then result PASS "SIP enabled"; else result FAIL "SIP enabled" "$(csrutil status)"; fi
 amfi=$(sysctl -n security.mac.amfi.developer_mode_status 2>/dev/null)
 result INFO "Developer mode" "$amfi"
+result INFO "baked lockdown marker" "$(cat /private/var/db/tuist-shared-tenants-baked 2>&1)"
+result INFO "Full Disk Access grants" "$(/usr/bin/sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "SELECT client || '=' || auth_value FROM access WHERE service = 'kTCCServiceSystemPolicyAllFiles';" 2>&1 | tr '\n' ' ')"
 
 echo "== identity"
 for g in admin staff _developer _lpadmin _lpoperator com.apple.access_ssh com.apple.access_screensharing com.apple.sharepoint.group.1 com.apple.sharepoint.group.2 _analyticsusers; do
@@ -300,6 +302,7 @@ if [ "${1-}" = --simulators ]; then
     sysctl -n vm.loadavg | sed 's/^/      loadavg: /' >&2
     sleep 30
   fi
+  own_openurl=$first
   [ $first -eq 0 ] && result PASS "openurl on own device" ||
     expect_ok "openurl on own device" as "$A" xcrun simctl openurl "$UA" https://tuist.dev
   expect_ok "screenshot of own device" as "$A" xcrun simctl io "$UA" screenshot "/Users/$A/shot.png"
@@ -331,6 +334,22 @@ EOF
       expect_denied "simulator process reads the other tenant's home" as "$A" xcrun simctl spawn "$UA" "$WORK/simexec" "ls /Users/$B"
     else
       result INFO "simulator process could not run host binaries"
+    fi
+  fi
+
+  # Control for a failed openurl: the same steps as runner, the admin with a
+  # login session, with the tenant's device shut down. Fails here too means
+  # the SIP-on image or load, not tenant isolation.
+  if [ "${own_openurl:-0}" -ne 0 ]; then
+    step "shut down $A's device" as "$A" xcrun simctl shutdown "$UA" >/dev/null
+    ru=$(id -u runner)
+    asr() { launchctl asuser "$ru" sudo -u runner -H "$@"; }
+    UR=$(step "create a device as runner" asr xcrun simctl create escape-control "iPhone 18 Pro" | tail -1)
+    if [ -n "$UR" ]; then
+      step "boot as runner" asr /bin/sh -c "xcrun simctl boot $UR && xcrun simctl bootstatus $UR -b" >/dev/null
+      limited asr xcrun simctl openurl "$UR" https://tuist.dev
+      result INFO "control: openurl as runner" "exit $rc: $out"
+      step "delete the runner's device" asr /bin/sh -c "xcrun simctl shutdown $UR; xcrun simctl delete $UR" >/dev/null
     fi
   fi
 fi
