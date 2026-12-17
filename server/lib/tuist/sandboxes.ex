@@ -36,6 +36,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.Egress
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
@@ -1099,9 +1100,13 @@ defmodule Tuist.Sandboxes do
     }
 
     # The node holds a bursting guest at its request with its balloon.
-    if Sandbox.boot_memory_mb(sandbox) > sandbox.memory_mb,
-      do: Map.put(args, :memory_request_mb, sandbox.memory_mb),
-      else: args
+    args =
+      if Sandbox.boot_memory_mb(sandbox) > sandbox.memory_mb,
+        do: Map.put(args, :memory_request_mb, sandbox.memory_mb),
+        else: args
+
+    # `create_call/3` turns it into the node's policy once it knows the node.
+    if sandbox.egress, do: Map.put(args, :egress_sandbox, sandbox), else: args
   end
 
   defp boot(%Sandbox{} = sandbox, source, prefer \\ [], cache \\ nil, capacity_wait_ms \\ 0) do
@@ -2341,7 +2346,8 @@ defmodule Tuist.Sandboxes do
   defp do_resume(%Sandbox{state: :paused, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
     started = System.monotonic_time(:millisecond)
 
-    with {:ok, sandbox} <- Capacity.admit(sandbox, opts) do
+    with :ok <- egress_enforced(sandbox),
+         {:ok, sandbox} <- Capacity.admit(sandbox, opts) do
       admitted = System.monotonic_time(:millisecond)
 
       case node_call(sandbox, "resume", %{sandbox_id: sandbox.id}, timeout: @resume_timeout) do
@@ -4544,6 +4550,7 @@ defmodule Tuist.Sandboxes do
   # under "cache".
   defp create_call(node_name, args, opts) do
     {cache, args} = Map.pop(args, :cache)
+    args = with_egress(args, node_name)
 
     case cache_grant(node_name, args, cache) do
       nil ->
@@ -4567,6 +4574,34 @@ defmodule Tuist.Sandboxes do
               error
             end
         end
+    end
+  end
+
+  # A restricted sandbox's commands still reach the Tuist URL and the cache
+  # endpoint they get on this node (`tuist_env/2`), so the node's policy
+  # names their hosts too (`Tuist.Sandboxes.Egress`).
+  defp with_egress(args, node_name) do
+    case Map.pop(args, :egress_sandbox) do
+      {nil, args} ->
+        args
+
+      {sandbox, args} ->
+        sandbox = Repo.preload(%{sandbox | node_name: node_name}, :account)
+        urls = sandbox.account |> tuist_env(sandbox) |> Map.values()
+        Map.put(args, :egress, Egress.node_policy(sandbox.egress, urls))
+    end
+  end
+
+  # sandboxd keeps the policy in the sandbox's metadata, but a daemon without
+  # egress support would drop it and resume the guest open.
+  defp egress_enforced(%Sandbox{egress: nil}), do: :ok
+
+  defp egress_enforced(%Sandbox{node_name: node_name}) do
+    case Nodes.lookup(node_name) do
+      {:ok, _pid, %{egress: true}} -> :ok
+      {:ok, _pid, _node} -> {:error, :egress_unsupported}
+      # The resume's own call answers for a node that is away.
+      _not_connected -> :ok
     end
   end
 

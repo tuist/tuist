@@ -1434,7 +1434,7 @@ defmodule Tuist.Sandboxes.Capacity do
         end
       end
       |> Nodes.await(Nodes.presence_wait_ms())
-      |> Enum.filter(node_filter)
+      |> Enum.filter(&(node_filter.(&1) and enforces_egress?(&1, sandbox)))
 
     candidates =
       Enum.filter(ready, &(disk_space?(&1, sandbox) and new_disk_room?(&1, sandbox) and cpu_room?(&1, sandbox)))
@@ -1510,6 +1510,11 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # A sandbox with an egress policy (`Tuist.Sandboxes.Egress`) runs only on
+  # a node whose daemon enforces it.
+  defp enforces_egress?(_node, %Sandbox{egress: nil}), do: true
+  defp enforces_egress?(node, _sandbox), do: Map.get(node, :egress) == true
+
   @doc """
   `place/1` restricted to the nodes that hold a copy of the disk snapshot a
   sandbox is cloned from. Answers `{:error, :no_node}` when none of them is
@@ -1517,7 +1522,7 @@ defmodule Tuist.Sandboxes.Capacity do
   `place/1`.
   """
   def place_on_node(%Sandbox{node_name: nil, template: template} = sandbox, node_names) when is_list(node_names) do
-    case Enum.filter(ready_nodes(template), &(&1.name in node_names)) do
+    case Enum.filter(ready_nodes(template), &(&1.name in node_names and enforces_egress?(&1, sandbox))) do
       [] ->
         {:error, :no_node}
 

@@ -36,7 +36,7 @@ defmodule Tuist.Sandboxes.Query do
 
   @max_range_seconds 90 * 86_400
   @no_filters %{"search" => nil, "status" => nil, "vcpus" => nil, "name" => nil, "labels" => nil}
-  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds name labels)
+  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds name labels egress)
   @capacity_wait_ms 25_000
   # A read answers well inside an MCP client's 60-second tool timeout, and
   # returns as soon as new output arrives.
@@ -567,6 +567,7 @@ defmodule Tuist.Sandboxes.Query do
                expires_at: expires_at,
                name: params["name"],
                guest_grant: found.guest_grant || CommandCredentials.creator_grant(created_by, account),
+               egress: found.egress,
                created_by_user_id: creator_user_id(created_by),
                created_by_account_token_id: creator_token_id(created_by)
              },
@@ -631,6 +632,7 @@ defmodule Tuist.Sandboxes.Query do
          # One the creator did not choose reads better in `ssh <name>@tuist.run` than an id.
          attrs = if(attrs[:name], do: attrs, else: Map.put(attrs, :name, Names.generate(account))),
          {:ok, user_snapshot} <- snapshot_source(account, params, created_by),
+         :ok <- snapshot_egress(user_snapshot, params),
          {:ok, source} <-
            if(user_snapshot,
              do: {:ok, nil},
@@ -771,14 +773,28 @@ defmodule Tuist.Sandboxes.Query do
 
   defp snapshot_source(_account, _params, _created_by), do: {:ok, nil}
 
+  # A sandbox created from a snapshot, however the create named it, runs the
+  # snapshot's egress policy (`from_snapshot/2`), so one asked for is refused
+  # rather than ignored.
+  defp snapshot_egress(%DiskSnapshot{}, %{"egress" => egress}) when not is_nil(egress),
+    do:
+      {:error,
+       {:invalid_input,
+        "A sandbox created from a snapshot runs the egress policy of the sandbox the snapshot was taken of: leave out `egress`."}}
+
+  defp snapshot_egress(_user_snapshot, _params), do: :ok
+
   # A sandbox created from a snapshot holds what the snapshot's guest held,
-  # so its guest grant is the snapshot's, which the caller must cover.
+  # so its guest grant is the snapshot's, which the caller must cover, and
+  # its egress policy is the snapshot's, so a copy never reaches more than
+  # its source could.
   defp from_snapshot(attrs, %DiskSnapshot{} = found) do
     Map.merge(attrs, %{
       platform: found.platform,
       template: found.template,
       workspace_gb: found.workspace_gb,
-      guest_grant: found.guest_grant
+      guest_grant: found.guest_grant,
+      egress: found.egress
     })
   end
 
@@ -812,6 +828,7 @@ defmodule Tuist.Sandboxes.Query do
       platform: found.platform,
       template: found.template,
       workspace_gb: found.workspace_gb,
+      egress: found.egress,
       status: snapshot_status(found),
       size_bytes: found.archive_bytes || found.disk_bytes,
       created_at: found.inserted_at,
@@ -1283,6 +1300,12 @@ defmodule Tuist.Sandboxes.Query do
       {:conflict, "sandbox_busy",
        "The sandbox has a running exec or a worker, and is paused only once they end. Retry after they finish."}
 
+  # Only while a node's daemon is rolled back below egress support.
+  defp describe(:egress_unsupported),
+    do:
+      {:service_unavailable, "node_rejected",
+       "The sandbox's host no longer enforces its egress policy, so it is not resumed there. Retry in a few minutes."}
+
   defp describe(reason) when is_binary(reason),
     do: {:bad_gateway, "node_rejected", "The sandbox node rejected the operation: #{reason}"}
 
@@ -1368,6 +1391,7 @@ defmodule Tuist.Sandboxes.Query do
     ])
     |> Map.put(:status, status(sandbox))
     |> Map.put(:labels, sandbox.labels || %{})
+    |> Map.put(:egress, sandbox.egress)
     |> Map.put(:guaranteed_vcpus, Sandbox.vcpus(Sandbox.guaranteed_cpu_milli(sandbox)))
   end
 

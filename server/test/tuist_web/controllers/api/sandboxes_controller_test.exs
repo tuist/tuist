@@ -3287,6 +3287,55 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> json_response(:not_found)
     end
 
+    test "a sandbox created from a snapshot takes its source's egress policy, which the caller cannot change", %{
+      conn: conn,
+      account: account
+    } do
+      egress = %{"cidrs" => ["203.0.113.0/24"], "domains" => ["api.example.com"]}
+      source = sandbox_fixture(account: account, state: :running, node_name: "node-a", egress: egress)
+      # The resume after the save goes to a node that enforces the policy.
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true}} end)
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+      expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{"bytes" => 123}} end)
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+
+      assert %{"id" => snapshot_id, "egress" => ^egress} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:created)
+
+      DiskSnapshot
+      |> Repo.get!(snapshot_id)
+      |> Ecto.Changeset.change(archived_at: DateTime.utc_now(:second))
+      |> Repo.update!()
+
+      assert %{"code" => "invalid_input", "message" => message} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id, egress: %{}})
+               |> json_response(:bad_request)
+
+      assert message =~ "`egress`"
+
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+      app_host = URI.parse(Environment.app_url()).host
+
+      expect(Nodes, :call, fn "node-a", "create", %{from_disk_snapshot: ^snapshot_id, egress: sent}, _opts ->
+        # The node also lets the guest reach Tuist.
+        assert sent.cidrs == ["203.0.113.0/24"]
+        assert sent.domains -- [app_host] == ["api.example.com"]
+        assert app_host in sent.domains or "#{app_host}/32" in sent.cidrs
+        {:ok, %{"template_tag" => "sha-abc"}}
+      end)
+
+      assert %{"id" => copy_id, "egress" => ^egress} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id})
+               |> json_response(:created)
+
+      assert Repo.get!(Sandbox, copy_id).egress == egress
+    end
+
     test "frees disk on the source's node for a snapshot, and says so when the node has none", %{
       conn: conn,
       account: account

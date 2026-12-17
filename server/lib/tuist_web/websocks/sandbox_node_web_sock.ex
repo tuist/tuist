@@ -88,7 +88,8 @@ defmodule TuistWeb.SandboxNodeWebSock do
       cache_drive_in_template: false,
       cache_grants_from_archive: false,
       account_images: false,
-      exec_holds: false
+      exec_holds: false,
+      egress: false
     }
   end
 
@@ -440,6 +441,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:cache_grants_from_archive, frame["cache_grants_from_archive"], &(&1 == true))
     |> maybe_merge(:account_images, frame["account_images"], &(&1 == true))
     |> maybe_merge(:exec_holds, frame["exec_holds"], &(&1 == true))
+    |> maybe_merge(:egress, frame["egress"], &(&1 == true))
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
     |> maybe_merge(:port_relay_endpoint, frame["port_relay_endpoint"], &port_relay_endpoint/1)
     |> maybe_merge(:installable_templates, frame["installable_templates"], &installable_templates/1)

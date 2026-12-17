@@ -428,6 +428,24 @@ An Xcode can be offered on more than one macOS release, so the Xcode alone doesn
 - **A pair Tuist doesn't offer is refused**, and the error lists each release with the Xcodes it runs, as the [table above](#xcode) does.
 - **A sandbox keeps its macOS for life.** `sw_vers` shows which one a Mac runs.
 
+## Restrict network access {#egress}
+
+A Linux sandbox reaches the internet by default. To limit what it can reach, give it an egress allowlist when you create it: IPv4 addresses or CIDRs, and domains. An empty allowlist turns the internet off.
+
+| Where | How |
+| --- | --- |
+| CLI | `tuist sandbox create --egress-allow api.github.com --egress-allow '*.githubusercontent.com' --egress-allow 203.0.113.0/24`, or `--no-internet` |
+| API and MCP `create_sandbox` | `"egress": {"domains": ["api.github.com", "*.githubusercontent.com"], "cidrs": ["203.0.113.0/24"]}`, or `"egress": {}` |
+
+- **A domain is an exact name or `*.` and a domain.** `api.github.com` allows that name only. `*.githubusercontent.com` allows `githubusercontent.com` and its subdomains, such as `raw.githubusercontent.com`. The sandbox resolves names through its host, which answers only allowed names and lets the sandbox reach the addresses it answered with, until those answers expire.
+- **Everything else is refused.** A connection to another address fails at once, and a lookup of another name answers that the name doesn't exist, so the name never leaves the host.
+- **Tuist keeps working.** The sandbox always reaches the Tuist server and your account's cache, so `tuist` commands and the Tuist cache work whatever the allowlist says. [Port URLs](#https-ports) and [SSH](#ssh) reach the sandbox through its host, not its network, so they keep working too.
+- **An allowlist can't be changed after the sandbox is created yet.** It stays through pauses, resumes and archives. To change it, create a new sandbox.
+- **[Snapshots](#snapshots) carry it.** A sandbox created from a snapshot takes the allowlist of the sandbox the snapshot was taken of, and a create from a snapshot can't pass its own.
+- **Allow everything your work fetches.** Package managers reach several hosts, such as a registry and its CDN. Run the work once with the internet on and note what it reaches, or start from `--no-internet` and add what fails.
+- **IPv4 only.** Sandboxes have no IPv6 address. An allowlist takes up to 500 entries.
+- **macOS sandboxes don't take an allowlist yet.**
+
 ## Snapshots {#snapshots}
 
 A snapshot saves a sandbox's files, so you can create new sandboxes that start with them: set up a project once, then give each agent task a fresh copy of it. It holds the sandbox's disks, not its memory, so processes in a new sandbox start afresh.
@@ -441,7 +459,7 @@ A snapshot saves a sandbox's files, so you can create new sandboxes that start w
 
 - **The sandbox keeps going.** A running Linux sandbox is paused briefly while its disks are saved, and its processes carry on. A running Mac restarts, so its processes stop.
 - **A snapshot is saved on the host the sandbox runs on.** When that host is short of disk, the server spends up to 25 seconds freeing room there. If the host still has no room, the request fails with `host_disk_full` and the sandbox is unchanged. Try again in a few minutes.
-- **A new sandbox runs the snapshot's platform, image and disk size.** You can still choose its shape and lifetime.
+- **A new sandbox runs the snapshot's platform, image, disk size and [egress allowlist](#egress).** You can still choose its shape and lifetime.
 - **A sandbox created from a snapshot always has its files.** A snapshot's status is `saving` until it's uploaded to storage, usually within a few minutes, and `ready` once any host can restore it. While it's `saving`, only the host that saved it can: if that host has no room, the create waits up to 25 seconds and then fails with `snapshot_host_busy`. Wait for `ready` before creating several sandboxes from a new snapshot. Any other failure answers `snapshot_restore_failed`. Neither creates an empty sandbox in its place.
 - **A snapshot is kept for a week by default.** Set `expires_in_seconds` to keep it from an hour to 30 days. An account holds up to 20 snapshots.
 - **Only sandboxes you create with the CLI, the API or MCP can be snapshotted**, by someone who can run commands in them. Creating a sandbox from a snapshot follows the same rule as reaching inside the sandbox it was taken of, including [creator-only access](#creator-only).
@@ -498,7 +516,8 @@ Compare total charges for the same workload, including running sandbox usage, pr
 
 - Each sandbox is its own virtual machine with its own kernel. Sandboxes don't share a file system, memory or processes with each other or with CI jobs.
 - Sandboxes run on dedicated machines Tuist manages, the same fleet as <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>.
-- A sandbox can reach the internet. Treat what an agent can access from it the way you would treat a CI job.
+- A sandbox can reach the internet unless you give it an [egress allowlist](#egress), which limits a Linux sandbox to the addresses and domains you name, or turns its internet off. Treat what an agent can access from it the way you would treat a CI job.
+- Sandboxes can't reach each other, the hosts they run on, or Tuist's internal services.
 
 ### Encryption {#security-encryption}
 

@@ -159,6 +159,18 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, ^free} = Capacity.place(new_sandbox(template))
     end
 
+    test "places a sandbox with an egress policy only on a node that enforces it", %{template: template} do
+      open = connect(node_name(), template)
+      policy = %{"cidrs" => [], "domains" => []}
+
+      assert {:error, :no_node} = Capacity.place(new_sandbox(template, egress: policy))
+      assert {:ok, ^open} = Capacity.place(new_sandbox(template))
+      assert {:error, :no_node} = Capacity.place_on_node(new_sandbox(template, egress: policy), [open])
+
+      enforcing = connect(node_name(), template, %{egress: true})
+      assert {:ok, ^enforcing} = Capacity.place(new_sandbox(template, egress: policy))
+    end
+
     test "place/3 takes a preferred node with room over a freer one, and passes over a full one", %{template: template} do
       free = connect(node_name(), template)
       holder = connect(node_name(), template)

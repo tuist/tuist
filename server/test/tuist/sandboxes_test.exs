@@ -432,6 +432,66 @@ defmodule Tuist.SandboxesTest do
                Sandboxes.create_sandbox(account, %{vcpus: 8, memory_mb: 16_384, memory_limit_mb: 45_056})
     end
 
+    test "sends a Linux sandbox's egress policy with the Tuist URL's host, and refuses an invalid or macOS one" do
+      account = account_fixture()
+      expect(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+      app_host = URI.parse(Tuist.Environment.app_url()).host
+
+      expect(Nodes, :call, fn "node-a", "create", %{egress: egress}, _opts ->
+        assert egress.cidrs -- ["#{app_host}/32"] == ["10.1.0.0/16"]
+        assert egress.domains -- [app_host] == ["api.example.com", "*.example.org"]
+        {:ok, %{"boot_ms" => 180}}
+      end)
+
+      assert {:ok, %Sandbox{egress: stored}} =
+               Sandboxes.create_sandbox(account, %{
+                 egress: %{"cidrs" => ["10.1.2.3/16"], "domains" => ["API.Example.com.", "*.example.org"]}
+               })
+
+      # Stored normalized: the network of the CIDR, lowercase names.
+      assert stored == %{"cidrs" => ["10.1.0.0/16"], "domains" => ["api.example.com", "*.example.org"]}
+
+      for bad <- [
+            %{"cidrs" => ["example.com"]},
+            %{"cidrs" => ["2001:db8::/32"]},
+            %{"domains" => ["exa mple.com"]},
+            %{"domains" => ["*"]},
+            %{"ports" => [443]},
+            %{"domains" => List.duplicate("a.example.com", Tuist.Sandboxes.Egress.max_entries() + 1)}
+          ] do
+        assert {:error, %Ecto.Changeset{errors: [egress: _]}} = Sandboxes.create_sandbox(account, %{egress: bad})
+      end
+
+      assert {:error, %Ecto.Changeset{errors: errors}} =
+               Sandboxes.create_sandbox(account, %{platform: :darwin, vcpus: 8, memory_mb: 8192, egress: %{}})
+
+      assert {"is Linux only for now", _} = errors[:egress]
+    end
+
+    test "creates a sandbox without internet that still reaches Tuist" do
+      account = account_fixture()
+      expect(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{egress: egress}, _opts ->
+        assert egress.cidrs ++ egress.domains != []
+        {:ok, %{"boot_ms" => 180}}
+      end)
+
+      assert {:ok, %Sandbox{egress: %{"cidrs" => [], "domains" => []}}} =
+               Sandboxes.create_sandbox(account, %{egress: %{}})
+    end
+
+    test "does not resume a restricted sandbox on a node that no longer enforces egress" do
+      sandbox =
+        sandbox_fixture(state: :paused, node_name: "node-a", egress: %{"cidrs" => [], "domains" => []})
+
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: false}} end)
+      reject(&Nodes.call/4)
+
+      assert {:error, :egress_unsupported} = Sandboxes.resume(sandbox)
+      assert Repo.reload!(sandbox).state == :paused
+    end
+
     test "records a claimed warm VM as the boot source" do
       account = account_fixture()
       expect(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)

@@ -2,6 +2,7 @@ defmodule Tuist.Sandboxes.Schemas do
   @moduledoc "Shared HTTP and MCP contracts for the public sandbox surface (`Tuist.Sandboxes.Query`)."
   alias OpenApiSpex.Schema
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.Egress
   alias Tuist.Sandboxes.Sandbox
 
   @statuses ["active", "idle", "starting", "resuming", "paused", "archived", "failed"]
@@ -162,6 +163,12 @@ defmodule Tuist.Sandboxes.Schemas do
             "The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted."
         },
         labels: %{labels() | description: "The labels its creator gave it. Empty when it has none."},
+        egress: %{
+          egress()
+          | nullable: true,
+            description:
+              "What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create."
+        },
         error_message: %Schema{type: :string, nullable: true},
         inserted_at: %Schema{type: :string, format: "date-time"},
         updated_at: %Schema{type: :string, format: "date-time"}
@@ -223,11 +230,16 @@ defmodule Tuist.Sandboxes.Schemas do
         "Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: #{Enum.join(choices, ", ")}. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life."
     })
     |> Map.put(:os_version, os_version())
+    |> Map.put(:egress, %{
+      egress()
+      | description:
+          "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most #{Egress.max_entries()} entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it."
+    })
     |> Map.put(:snapshot_id, %Schema{
       type: :string,
       format: "uuid",
       description:
-        "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+        "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
     })
     |> Map.put(:repository, %Schema{
       type: :string,
@@ -252,6 +264,11 @@ defmodule Tuist.Sandboxes.Schemas do
       platform: %Schema{type: :string, enum: ["linux", "darwin"]},
       template: %Schema{type: :string, description: "The image its sandboxes run."},
       workspace_gb: integer(),
+      egress: %{
+        egress()
+        | nullable: true,
+          description: "The egress policy of the sandbox it was taken of, which its sandboxes take; null for open."
+      },
       status: %Schema{
         type: :string,
         description:
@@ -284,6 +301,25 @@ defmodule Tuist.Sandboxes.Schemas do
       minLength: 1,
       maxLength: Sandbox.max_name_length(),
       pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    }
+
+  defp egress,
+    do: %Schema{
+      type: :object,
+      properties: %{
+        cidrs: %Schema{
+          type: :array,
+          items: %Schema{type: :string},
+          description: "IPv4 addresses or CIDRs, such as `203.0.113.0/24`."
+        },
+        domains: %Schema{
+          type: :array,
+          items: %Schema{type: :string},
+          description: "Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains."
+        }
+      },
+      required: [],
+      additionalProperties: false
     }
 
   defp labels,

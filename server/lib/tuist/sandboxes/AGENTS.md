@@ -614,10 +614,23 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   one build and a failed script waits an hour. `delete_expired/0` drops
   builds older than 90 minutes with their builder and failed rows after an
   hour.
+- Egress allowlists (`Sandbox.egress`, `Egress`): a Linux create may take
+  `egress` (`cidrs`, `domains`; `{}` is no internet), normalized by the
+  changeset; nothing changes it after create yet. Placement (`Capacity.place/3`,
+  `place_on_node/2`) takes only nodes whose hello says `egress`, and a resume
+  on a connected node that stopped saying it is refused (`egress_unsupported`)
+  rather than run open. `create_call/3` sends the node the policy plus the
+  hosts of `tuist_env/2` for that node (the app URL and the cache endpoint),
+  so `tuist` and the cache always work; every Linux create, restores
+  included, goes through it. Port URLs and SSH ride vsock and need nothing.
+  sandboxd enforces it (`infra/sandboxd/AGENTS.md`, "Egress"). macOS refuses
+  `egress` until tart-kubelet enforces it: the host's pf VM guard keyed on
+  the vmnet guest range is where a per-VM anchor and a gateway DNS filter
+  would go.
 - User snapshots (`Sandboxes.snapshot/2`, `Query.run(:create_snapshot)`,
   `POST .../sandboxes/:sandbox_id/snapshots`; `GET`/`DELETE .../snapshots`):
   a `DiskSnapshot` row with `expires_at` (which marks the kind), an optional
-  `name`, the source's `guest_grant` and its creator. The save is the Orb
+  `name`, the source's `guest_grant` and `egress`, and its creator. The save is the Orb
   path (`DiskSnapshots.save_user/3` into `do_save/3`: `save_disks`, the
   node's reservation, `Archives.queue_disk_snapshot/1`), under the
   sandbox's lock. The source keeps its reservation, so the node must take
@@ -640,8 +653,8 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   as soon as its node copy is ready.
   On 2026-12-11 every restore of a fresh one found its node full, had no
   archive yet and answered 201 with an empty sandbox;
-  the snapshot fixes platform, template and workspace, and the new sandbox's
-  `guest_grant` is the snapshot's. Creating from one is checked as reaching
+  the snapshot fixes platform, template, workspace and `egress`, and the new
+  sandbox's `guest_grant` and `egress` are the snapshot's. Creating from one is checked as reaching
   inside its source (`snapshot_access/3`: `creator_access?/2`, then
   `CommandCredentials.guest_access?/2` against the snapshot's grant), and
   taking one is a guest action in the controller. No row records who took,

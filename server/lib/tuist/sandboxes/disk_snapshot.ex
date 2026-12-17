@@ -86,6 +86,8 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :expires_at, :utc_datetime
     field :name, :string
     field :guest_grant, :map
+    # The source sandbox's egress policy, which sandboxes created from it take.
+    field :egress, :map
     field :created_by_account_token_id, Ecto.UUID
 
     belongs_to :account, Account
@@ -118,6 +120,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :expires_at,
       :name,
       :guest_grant,
+      :egress,
       :created_by_user_id,
       :created_by_account_token_id
     ])

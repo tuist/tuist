@@ -133,7 +133,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   Saves a paused sandbox's disks as a user snapshot that expires at
   `attrs.expires_at`, then queues its upload to object storage like any
   snapshot (`Archives.queue_disk_snapshot/1`). `attrs` also carries the
-  optional `name`, the source's `guest_grant` and the creator. Its last pause
+  optional `name`, the source's `guest_grant` and `egress`, and the creator. Its last pause
   must have synced its disks, which every pause does.
 
   The source keeps its disks, so its node must take the snapshot's ceiling
@@ -148,7 +148,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
   def save_user(%Sandbox{state: :paused, node_name: node_name} = sandbox, %{expires_at: %DateTime{}} = attrs, opts)
       when is_binary(node_name) do
-    key = Map.take(attrs, [:expires_at, :name, :guest_grant, :created_by_user_id, :created_by_account_token_id])
+    key = Map.take(attrs, [:expires_at, :name, :guest_grant, :egress, :created_by_user_id, :created_by_account_token_id])
     save_user_making_room(sandbox, key, System.monotonic_time(:millisecond) + Keyword.get(opts, :room_wait_ms, 0))
   end
 

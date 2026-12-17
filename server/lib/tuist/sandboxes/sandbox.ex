@@ -20,6 +20,7 @@ defmodule Tuist.Sandboxes.Sandbox do
 
   alias Tuist.Accounts.Account
   alias Tuist.Sandboxes.AgentEnvironment
+  alias Tuist.Sandboxes.Egress
 
   @states [:creating, :running, :resuming, :paused, :archived, :error, :deleted]
   # The shapes (vcpus, memory_mb) accounts can request. Each one costs a
@@ -150,6 +151,8 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :archive_seal, :map
     # See `Tuist.Sandboxes.CommandCredentials`: set once, never by a caller's params.
     field :guest_grant, :map
+    # What the guest may reach (`Tuist.Sandboxes.Egress`); nil is open.
+    field :egress, :map
     field :archive_attempted_at, :utc_datetime
     field :archived_at, :utc_datetime
     # Set when a paused sandbox's archive was uploaded and its jail kept on
@@ -301,10 +304,12 @@ defmodule Tuist.Sandboxes.Sandbox do
       :name,
       :labels,
       :guest_grant,
+      :egress,
       :created_by_user_id,
       :created_by_account_token_id
     ])
     |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
+    |> validate_egress()
     |> validate_lifetime()
     |> validate_name()
     |> validate_labels()
@@ -377,6 +382,21 @@ defmodule Tuist.Sandboxes.Sandbox do
 
   defp label_key?(key), do: is_binary(key) and String.length(key) <= @max_label_key_length and key =~ @label_key_format
   defp label_value?(value), do: is_binary(value) and String.length(value) <= @max_label_value_length
+
+  defp validate_egress(changeset) do
+    case Egress.normalize(get_change(changeset, :egress)) do
+      {:ok, nil} ->
+        changeset
+
+      {:ok, egress} ->
+        if get_field(changeset, :platform) == :darwin,
+          do: add_error(changeset, :egress, "is Linux only for now"),
+          else: put_change(changeset, :egress, egress)
+
+      {:error, message} ->
+        add_error(changeset, :egress, message)
+    end
+  end
 
   defp validate_labels(changeset) do
     validate_change(changeset, :labels, fn :labels, labels ->

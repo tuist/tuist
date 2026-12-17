@@ -540,7 +540,7 @@ defmodule Tuist.MCP.Components.Tools.CreateSandbox do
 
     Create one when the user asks for a sandbox, a remote machine or a cloud simulator, or when the task needs what the machine you run on lacks, such as Xcode on Linux. When the user asks to build, test or run a project that the machine you run on can build, run it there instead: a sandbox bills the account while it runs, and it starts without the user's local changes. When you are unsure, ask the user before creating one.
 
-    With `snapshot_id`, leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`: the snapshot fixes them. Linux sandboxes take 2x4096, 4x8192 or 8x16384 vCPUs x memory MB (default 2x4096); macOS sandboxes take 8x8192, 8x16384 or 8x24576 (default 8x8192). It counts toward the account's sandbox limits. Requires an account member.
+    With `snapshot_id`, leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: the snapshot fixes them. On Linux, `egress` limits what the sandbox reaches to `cidrs` and `domains` (`{}` turns the internet off); pass it only when the user asks to restrict the sandbox's network, and list every host its work needs, such as package registries. `tuist`, the cache, port URLs and SSH keep working whatever it says. Linux sandboxes take 2x4096, 4x8192 or 8x16384 vCPUs x memory MB (default 2x4096); macOS sandboxes take 8x8192, 8x16384 or 8x24576 (default 8x8192). It counts toward the account's sandbox limits. Requires an account member.
 
     #{xcode_guidance()}
 
