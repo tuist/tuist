@@ -61,7 +61,11 @@
   and is the only form off macOS. The window opens before the view does, with a spinner until the first
   frame, and draws the device's frame from Xcode's DeviceKit chrome (`DeviceChrome`, read from the device
   type's `capabilities.plist` and `chrome.json`), so a Mac without Xcode gets a plain rounded screen.
-  `simulator create --open` opens it after the create.
+  `simulator create --open` opens it after the create. A Device menu and the toolbar press Home and Lock,
+  rotate, shake and open the app switcher with Simulator.app's shortcuts; menu shortcuts are tried before a Cmd
+  key goes to iOS. simstream's framebuffer stays portrait, so `RotatingView` turns the whole device by the
+  orientation simstream sends and AppKit maps clicks back. `SimulatorAppIdentity` names the process "Tuist
+  Simulator" and sets the Tuist app's icon before AppKit starts, since the `tuist` executable has no bundle.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
