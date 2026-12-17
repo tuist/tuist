@@ -35,6 +35,11 @@ Code coverage tells you which lines of your code your tests executed. Tuist uplo
     details="Upload the code coverage of Gradle projects, with which files each test executed."
     link="/guides/features/test-code-coverage/gradle"
 />
+  <.home_card
+    title="Struo"
+    details="Upload the per-test line coverage of Struo test targets with struo test --coverage-report."
+    link="/guides/features/test-code-coverage/struo"
+/>
 </.home_cards>
 
 ## Pull request comments {#pull-request-comments}

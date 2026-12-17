@@ -207,7 +207,7 @@ defmodule TuistWeb.TestsLiveTest do
     conn: conn,
     organization: organization
   } do
-    for {build_system, selects?} <- [xcode: true, gradle: true, mix: true, cargo: true, bazel: false, once: false],
+    for {build_system, selects?} <- [xcode: true, gradle: true, mix: true, cargo: true, bazel: false, once: true],
         flag? <- [true, false] do
       stub(Tuist.FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> flag? end)
       project = ProjectsFixtures.project_fixture(account: organization.account, build_system: build_system)

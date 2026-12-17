@@ -40,4 +40,9 @@ Tuist decides what a change can affect in one of two ways:
     details="Skip the Cargo tests a change can't affect, with the coverage each test recorded under tuist cargo test."
     link="/guides/features/selective-testing/rust"
 />
+  <.home_card
+    title="Struo"
+    details="Narrow Struo's graph-selected tests to the ones a change can affect, with struo test --coverage-selection."
+    link="/guides/features/selective-testing/struo"
+/>
 </.home_cards>

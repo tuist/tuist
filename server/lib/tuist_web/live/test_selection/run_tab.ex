@@ -19,7 +19,9 @@ defmodule TuistWeb.TestSelection.RunTab do
     inside them by default, the ones selection considered; the Files filter
     lists every changed file instead.
   - Config: the coverage paths the run was scoped to, and the tracked-file
-    patterns it used, each with where it comes from.
+    patterns it used, each with where it comes from, warning when either
+    list reached the 1,000 patterns a runs request takes, past which a
+    client drops patterns.
   - Debug, for Tuist operators only: the trace of the rules that decided it.
 
   A fallback without a baseline shows the outcome and the Config tab only.
@@ -37,6 +39,9 @@ defmodule TuistWeb.TestSelection.RunTab do
   alias Tuist.Tests.Selections
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Utilities.Query
+
+  # The most `tracked_files` or `paths` a runs request takes.
+  @pattern_limit 1000
 
   @tabs ~w(tests modules files config debug)
   @sort_fields ~w(decision name shard duration)
@@ -803,7 +808,7 @@ defmodule TuistWeb.TestSelection.RunTab do
   defp config_card(assigns) do
     page = (assigns.uri.query || "") |> URI.decode_query() |> Map.get("selection-page") |> parse_page()
     {patterns, meta} = Selections.tracked_patterns(assigns.project, assigns.selection_run, page: page)
-    assigns = assign(assigns, tracked_patterns: patterns, tracked_patterns_meta: meta)
+    assigns = assign(assigns, tracked_patterns: patterns, tracked_patterns_meta: meta, pattern_limit: @pattern_limit)
 
     ~H"""
     <.card
@@ -835,6 +840,17 @@ defmodule TuistWeb.TestSelection.RunTab do
             </.link>
           </span>
         </div>
+        <.pattern_limit_alert
+          :if={length(@selection_run.paths) >= @pattern_limit}
+          id="selection-coverage-paths-limit"
+          title={
+            dgettext(
+              "dashboard_tests",
+              "The run sent %{limit} coverage paths, the most a run takes. The client may have dropped the rest.",
+              limit: format_number(@pattern_limit)
+            )
+          }
+        />
         <div :if={@selection_run.paths != []} data-part="selection-table">
           <.table id="selection-coverage-paths-table" rows={@selection_run.paths} row_key={& &1}>
             <:col :let={path} label={dgettext("dashboard_tests", "Pattern")}>
@@ -863,6 +879,17 @@ defmodule TuistWeb.TestSelection.RunTab do
             </.link>
           </span>
         </div>
+        <.pattern_limit_alert
+          :if={length(@selection_run.tracked_files) >= @pattern_limit}
+          id="selection-tracked-files-limit"
+          title={
+            dgettext(
+              "dashboard_tests",
+              "The run sent %{limit} tracked-file patterns, the most a run takes. The client may have dropped the rest, so changes to their files no longer run every test.",
+              limit: format_number(@pattern_limit)
+            )
+          }
+        />
         <div data-part="selection-table">
           <.table id="selection-tracked-files-table" rows={@tracked_patterns} row_key={& &1.pattern}>
             <:col :let={tracked} label={dgettext("dashboard_tests", "Pattern")}>
@@ -892,6 +919,15 @@ defmodule TuistWeb.TestSelection.RunTab do
         </div>
       </.card_section>
     </.card>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+
+  defp pattern_limit_alert(assigns) do
+    ~H"""
+    <.alert id={@id} type="secondary" status="warning" size="small" title={@title} />
     """
   end
 

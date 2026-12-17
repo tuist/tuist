@@ -744,6 +744,35 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       refute has_element?(lv, "#selection-tracked-files-table tr", "**/Project.swift")
     end
 
+    test "warns in Config when a run sent as many patterns as a run takes", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      config = fn tracked, paths ->
+        %{test_run: test_run} =
+          selection(project, outcome: "fallback", reason: "no_baseline", tracked_files: tracked, paths: paths)
+
+        {:ok, lv, _html} =
+          live(
+            conn,
+            ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations&selection-tab=config"
+          )
+
+        lv
+      end
+
+      patterns = fn prefix, count -> for index <- 1..count, do: "#{prefix}/#{index}.rs" end
+
+      lv = config.(patterns.("inputs", 1000), patterns.("src", 999))
+      assert has_element?(lv, "#selection-tracked-files-limit", "1,000 tracked-file patterns")
+      refute has_element?(lv, "#selection-coverage-paths-limit")
+
+      lv = config.(patterns.("inputs", 999), patterns.("src", 1000))
+      refute has_element?(lv, "#selection-tracked-files-limit")
+      assert has_element?(lv, "#selection-coverage-paths-limit", "1,000 coverage paths")
+    end
+
     test "shows no Debug card for a fallback without a baseline", %{
       conn: conn,
       organization: organization,

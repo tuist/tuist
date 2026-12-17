@@ -332,7 +332,8 @@ defmodule Tuist.Docs.Sidebar do
                 icon: "brand_elixir"
               },
               %Item{label: "Gradle", slug: "/en/guides/features/selective-testing/gradle", icon: "brand_gradle"},
-              %Item{label: "Rust", slug: "/en/guides/features/selective-testing/rust", icon: "brand_rust"}
+              %Item{label: "Rust", slug: "/en/guides/features/selective-testing/rust", icon: "brand_rust"},
+              %Item{label: "Struo", slug: "/en/guides/features/selective-testing/struo", icon: "brand_once"}
             ]
           },
           %Item{
@@ -413,7 +414,8 @@ defmodule Tuist.Docs.Sidebar do
                 label: "Gradle",
                 slug: "/en/guides/features/test-code-coverage/gradle",
                 icon: "brand_gradle"
-              }
+              },
+              %Item{label: "Struo", slug: "/en/guides/features/test-code-coverage/struo", icon: "brand_once"}
             ]
           },
           %Item{
