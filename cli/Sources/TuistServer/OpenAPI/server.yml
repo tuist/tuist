@@ -918,6 +918,32 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              egress:
+                additionalProperties: false
+                description: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                nullable: true
+                properties:
+                  cidrs:
+                    description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    items:
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  domains:
+                    description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    items:
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                type: object
+                x-struct:
+                x-validate:
               expires_at:
                 description: When it is deleted.
                 format: date-time
@@ -970,6 +996,7 @@ components:
                 x-validate:
             required:
               - created_at
+              - egress
               - expires_at
               - id
               - name
@@ -18943,6 +18970,31 @@ components:
       x-validate:
     CreateSandbox:
       properties:
+        egress:
+          additionalProperties: false
+          description: "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it."
+          properties:
+            cidrs:
+              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            domains:
+              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
         guaranteed_vcpus:
           description: 'Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.'
           maximum: 8
@@ -19008,7 +19060,7 @@ components:
           x-struct:
           x-validate:
         snapshot_id:
-          description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+          description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
           format: uuid
           type: string
           x-struct:
@@ -21378,6 +21430,32 @@ components:
           type: string
           x-struct:
           x-validate:
+        egress:
+          additionalProperties: false
+          description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+          nullable: true
+          properties:
+            cidrs:
+              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            domains:
+              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
         error_message:
           nullable: true
           type: string
@@ -23744,6 +23822,32 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              egress:
+                additionalProperties: false
+                description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                nullable: true
+                properties:
+                  cidrs:
+                    description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    items:
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  domains:
+                    description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    items:
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                type: object
+                x-struct:
+                x-validate:
               error_message:
                 nullable: true
                 type: string
@@ -25297,6 +25401,32 @@ components:
           type: string
           x-struct:
           x-validate:
+        egress:
+          additionalProperties: false
+          description: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+          nullable: true
+          properties:
+            cidrs:
+              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            domains:
+              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
         expires_at:
           description: When it is deleted.
           format: date-time
@@ -25349,6 +25479,7 @@ components:
           x-validate:
       required:
         - created_at
+        - egress
         - expires_at
         - id
         - name
@@ -29926,6 +30057,32 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        egress:
+                          additionalProperties: false
+                          description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                          nullable: true
+                          properties:
+                            cidrs:
+                              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                              items:
+                                type: string
+                                x-struct:
+                                x-validate:
+                              type: array
+                              x-struct:
+                              x-validate:
+                            domains:
+                              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                              items:
+                                type: string
+                                x-struct:
+                                x-validate:
+                              type: array
+                              x-struct:
+                              x-validate:
+                          type: object
+                          x-struct:
+                          x-validate:
                         error_message:
                           nullable: true
                           type: string
@@ -30138,6 +30295,31 @@ paths:
           application/json:
             schema:
               properties:
+                egress:
+                  additionalProperties: false
+                  description: "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it."
+                  properties:
+                    cidrs:
+                      description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                      items:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      type: array
+                      x-struct:
+                      x-validate:
+                    domains:
+                      description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                      items:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      type: array
+                      x-struct:
+                      x-validate:
+                  type: object
+                  x-struct:
+                  x-validate:
                 guaranteed_vcpus:
                   description: 'Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.'
                   maximum: 8
@@ -30203,7 +30385,7 @@ paths:
                   x-struct:
                   x-validate:
                 snapshot_id:
-                  description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+                  description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
                   format: uuid
                   type: string
                   x-struct:
@@ -30280,6 +30462,32 @@ paths:
                     format: date-time
                     nullable: true
                     type: string
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    type: object
                     x-struct:
                     x-validate:
                   error_message:
@@ -36984,6 +37192,32 @@ paths:
                     format: date-time
                     nullable: true
                     type: string
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    type: object
                     x-struct:
                     x-validate:
                   error_message:
@@ -44678,6 +44912,32 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
                   error_message:
                     nullable: true
                     type: string
@@ -52019,6 +52279,32 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
                   error_message:
                     nullable: true
                     type: string
@@ -57318,6 +57604,32 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
                   expires_at:
                     description: When it is deleted.
                     format: date-time
@@ -57370,6 +57682,7 @@ paths:
                     x-validate:
                 required:
                   - created_at
+                  - egress
                   - expires_at
                   - id
                   - name
@@ -57511,6 +57824,32 @@ paths:
                     format: date-time
                     nullable: true
                     type: string
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    type: object
                     x-struct:
                     x-validate:
                   error_message:
@@ -65721,6 +66060,32 @@ paths:
                     format: date-time
                     nullable: true
                     type: string
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    type: object
                     x-struct:
                     x-validate:
                   error_message:
@@ -76284,6 +76649,32 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        egress:
+                          additionalProperties: false
+                          description: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                          nullable: true
+                          properties:
+                            cidrs:
+                              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                              items:
+                                type: string
+                                x-struct:
+                                x-validate:
+                              type: array
+                              x-struct:
+                              x-validate:
+                            domains:
+                              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                              items:
+                                type: string
+                                x-struct:
+                                x-validate:
+                              type: array
+                              x-struct:
+                              x-validate:
+                          type: object
+                          x-struct:
+                          x-validate:
                         expires_at:
                           description: When it is deleted.
                           format: date-time
@@ -76336,6 +76727,7 @@ paths:
                           x-validate:
                       required:
                         - created_at
+                        - egress
                         - expires_at
                         - id
                         - name
@@ -77230,6 +77622,32 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
                   expires_at:
                     description: When it is deleted.
                     format: date-time
@@ -77282,6 +77700,7 @@ paths:
                     x-validate:
                 required:
                   - created_at
+                  - egress
                   - expires_at
                   - id
                   - name

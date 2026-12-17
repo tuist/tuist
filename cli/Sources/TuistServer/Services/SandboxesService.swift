@@ -9,6 +9,7 @@ import TuistHTTP
 public typealias SandboxesPage = Operations.listSandboxes.Output.Ok.Body.jsonPayload
 public typealias ServerSandbox = Components.Schemas.Sandbox
 public typealias ServerSandboxPlatform = Operations.createSandbox.Input.Body.jsonPayload.platformPayload
+public typealias ServerSandboxEgress = Operations.createSandbox.Input.Body.jsonPayload.egressPayload
 public typealias SandboxAnalytics = Operations.getSandboxAnalytics.Output.Ok.Body.jsonPayload
 public typealias SandboxUsage = Operations.getSandboxUsage.Output.Ok.Body.jsonPayload
 public typealias ServerSandboxSettings = Components.Schemas.SandboxSettings
@@ -72,6 +73,7 @@ public protocol SandboxesServicing: Sendable {
         repository: String?,
         name: String?,
         labels: [String: String],
+        egress: ServerSandboxEgress?,
         snapshotID: String?
     ) async throws -> ServerSandbox
     /// Starts the sandbox's lifetime again from now, for `lifetimeSeconds` when given, else for its current lifetime.
@@ -411,6 +413,7 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         repository: String?,
         name: String?,
         labels: [String: String],
+        egress: ServerSandboxEgress?,
         snapshotID: String?
     ) async throws -> ServerSandbox {
         typealias Body = Operations.createSandbox.Input.Body.jsonPayload
@@ -422,6 +425,7 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
             try await Client.authenticated(serverURL: serverURL).createSandbox(.init(
                 path: .init(account_handle: accountHandle),
                 body: .json(.init(
+                    egress: egress,
                     guaranteed_vcpus: guaranteedVCPUs,
                     labels: labels.isEmpty ? nil : .init(additionalProperties: labels),
                     lifetime_seconds: lifetimeSeconds,

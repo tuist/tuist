@@ -86,11 +86,29 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         name: .long,
         help: """
         A snapshot ID (`tuist sandbox snapshots list`) to boot from instead of a template: the sandbox runs the \
-        snapshot's platform, image and workspace with the files it holds, and its processes start afresh. \
-        Leave out --platform, --xcode, --os, --repository, --template and --workspace-gb.
+        snapshot's platform, image, workspace and egress policy with the files it holds, and its processes \
+        start afresh. Leave out --platform, --xcode, --os, --repository, --template, --workspace-gb, --egress-allow \
+        and --no-internet.
         """
     )
     var snapshot: String?
+
+    @Option(
+        name: .customLong("egress-allow"),
+        help: """
+        Linux: limits what the sandbox reaches over the network to these destinations: an IPv4 address or CIDR \
+        (203.0.113.0/24), a domain (api.github.com) or a domain and its subdomains (*.githubusercontent.com). Repeat it for \
+        several. Tuist, its cache, port URLs and SSH keep working. The policy can't be changed after create yet, and \
+        sandboxes created from its snapshots take it.
+        """
+    )
+    var egressAllow: [String] = []
+
+    @Flag(
+        name: .customLong("no-internet"),
+        help: "Linux: the sandbox reaches no internet, only Tuist, its cache and the --egress-allow destinations."
+    )
+    var noInternet = false
 
     @Option(name: .long, help: "Template name. Defaults to the server's default template for the platform.")
     var template: String?
@@ -175,14 +193,32 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         [
             ("--platform", platform != nil), ("--xcode", xcode != nil), ("--os", os != nil),
             ("--repository", repository != nil), ("--template", template != nil), ("--workspace-gb", workspaceGb != nil),
+            ("--egress-allow", !egressAllow.isEmpty), ("--no-internet", noInternet),
         ].filter(\.1).map(\.0)
+    }
+
+    /// The egress policy to send: none leaves the sandbox open. Addresses and CIDRs go to `cidrs`, names to
+    /// `domains`; the server validates both.
+    var egress: ServerSandboxEgress? {
+        guard noInternet || !egressAllow.isEmpty else { return nil }
+        let (cidrs, domains) = egressAllow.reduce(into: ([String](), [String]())) { result, entry in
+            if Self.isIPv4OrCIDR(entry) { result.0.append(entry) } else { result.1.append(entry) }
+        }
+        return ServerSandboxEgress(cidrs: cidrs, domains: domains)
+    }
+
+    static func isIPv4OrCIDR(_ entry: String) -> Bool {
+        let parts = entry.split(separator: "/", omittingEmptySubsequences: false)
+        guard (1 ... 2).contains(parts.count) else { return false }
+        let octets = parts[0].split(separator: ".", omittingEmptySubsequences: false)
+        return octets.count == 4 && octets.allSatisfy { UInt8($0) != nil }
     }
 
     public func validate() throws {
         if let snapshot {
             guard UUID(uuidString: snapshot) != nil else { throw ValidationError("--snapshot must be a snapshot UUID.") }
             if let flag = snapshotFixedFlags.first {
-                throw ValidationError("The snapshot fixes the platform, image and workspace; drop \(flag).")
+                throw ValidationError("The snapshot fixes the platform, image, workspace and egress policy; drop \(flag).")
             }
             try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
             _ = try SandboxLabels.parse(labels)
@@ -210,6 +246,9 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             throw ValidationError(
                 "Pass --vcpus and --memory-gb together as one of \(offered.joined(separator: ", ")) for \(platform.rawValue)."
             )
+        }
+        if egress != nil, platform != .linux {
+            throw ValidationError("--egress-allow and --no-internet are for Linux sandboxes.")
         }
         if let workspaceGb, !(1 ... 100).contains(workspaceGb) {
             throw ValidationError("Workspace size must be 1–100 GB.")
@@ -242,6 +281,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             repository: repository,
             name: name,
             labels: try SandboxLabels.parse(labels),
+            egress: egress,
             snapshotID: snapshot,
             waitTimeout: try waitTimeoutSeconds
         )

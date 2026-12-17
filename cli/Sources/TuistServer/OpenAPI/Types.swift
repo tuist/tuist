@@ -9211,6 +9211,54 @@ public enum Components {
             public struct snapshotsPayloadPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/created_at`.
                 public var created_at: Foundation.Date
+                /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress`.
+                public struct egressPayload: Codable, Hashable, Sendable {
+                    /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress/cidrs`.
+                    public var cidrs: [Swift.String]?
+                    /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress/domains`.
+                    public var domains: [Swift.String]?
+                    /// Creates a new `egressPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    public init(
+                        cidrs: [Swift.String]? = nil,
+                        domains: [Swift.String]? = nil
+                    ) {
+                        self.cidrs = cidrs
+                        self.domains = domains
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case cidrs
+                        case domains
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.cidrs = try container.decodeIfPresent(
+                            [Swift.String].self,
+                            forKey: .cidrs
+                        )
+                        self.domains = try container.decodeIfPresent(
+                            [Swift.String].self,
+                            forKey: .domains
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "cidrs",
+                            "domains"
+                        ])
+                    }
+                }
+                /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress`.
+                public var egress: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload?
                 /// When it is deleted.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/expires_at`.
@@ -9248,6 +9296,7 @@ public enum Components {
                 ///
                 /// - Parameters:
                 ///   - created_at:
+                ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
                 ///   - expires_at: When it is deleted.
                 ///   - id:
                 ///   - name:
@@ -9259,6 +9308,7 @@ public enum Components {
                 ///   - workspace_gb:
                 public init(
                     created_at: Foundation.Date,
+                    egress: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload? = nil,
                     expires_at: Foundation.Date,
                     id: Swift.String,
                     name: Swift.String? = nil,
@@ -9270,6 +9320,7 @@ public enum Components {
                     workspace_gb: Swift.Int
                 ) {
                     self.created_at = created_at
+                    self.egress = egress
                     self.expires_at = expires_at
                     self.id = id
                     self.name = name
@@ -9282,6 +9333,7 @@ public enum Components {
                 }
                 public enum CodingKeys: String, CodingKey {
                     case created_at
+                    case egress
                     case expires_at
                     case id
                     case name
@@ -9297,6 +9349,10 @@ public enum Components {
                     self.created_at = try container.decode(
                         Foundation.Date.self,
                         forKey: .created_at
+                    )
+                    self.egress = try container.decodeIfPresent(
+                        Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload.self,
+                        forKey: .egress
                     )
                     self.expires_at = try container.decode(
                         Foundation.Date.self,
@@ -9336,6 +9392,7 @@ public enum Components {
                     )
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                         "created_at",
+                        "egress",
                         "expires_at",
                         "id",
                         "name",
@@ -37087,6 +37144,54 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateSandbox`.
         public struct CreateSandbox: Codable, Hashable, Sendable {
+            /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress`.
+            public struct egressPayload: Codable, Hashable, Sendable {
+                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress/cidrs`.
+                public var cidrs: [Swift.String]?
+                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress/domains`.
+                public var domains: [Swift.String]?
+                /// Creates a new `egressPayload`.
+                ///
+                /// - Parameters:
+                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                public init(
+                    cidrs: [Swift.String]? = nil,
+                    domains: [Swift.String]? = nil
+                ) {
+                    self.cidrs = cidrs
+                    self.domains = domains
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case cidrs
+                    case domains
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.cidrs = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .cidrs
+                    )
+                    self.domains = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .domains
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "cidrs",
+                        "domains"
+                    ])
+                }
+            }
+            /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress`.
+            public var egress: Components.Schemas.CreateSandbox.egressPayload?
             /// Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/guaranteed_vcpus`.
@@ -37151,7 +37256,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/repository`.
             public var repository: Swift.String?
-            /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+            /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/snapshot_id`.
             public var snapshot_id: Swift.String?
@@ -37184,6 +37289,7 @@ public enum Components {
             /// Creates a new `CreateSandbox`.
             ///
             /// - Parameters:
+            ///   - egress: Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
             ///   - guaranteed_vcpus: Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
             ///   - labels: Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
             ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
@@ -37192,13 +37298,14 @@ public enum Components {
             ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
             ///   - repository: The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
-            ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+            ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
             ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
             ///   - workspace_gb:
             ///   - xcode_version: macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
             public init(
+                egress: Components.Schemas.CreateSandbox.egressPayload? = nil,
                 guaranteed_vcpus: Swift.Double? = nil,
                 labels: Components.Schemas.CreateSandbox.labelsPayload? = nil,
                 lifetime_seconds: Swift.Int? = nil,
@@ -37214,6 +37321,7 @@ public enum Components {
                 workspace_gb: Swift.Int? = nil,
                 xcode_version: Swift.String? = nil
             ) {
+                self.egress = egress
                 self.guaranteed_vcpus = guaranteed_vcpus
                 self.labels = labels
                 self.lifetime_seconds = lifetime_seconds
@@ -37230,6 +37338,7 @@ public enum Components {
                 self.xcode_version = xcode_version
             }
             public enum CodingKeys: String, CodingKey {
+                case egress
                 case guaranteed_vcpus
                 case labels
                 case lifetime_seconds
@@ -40619,6 +40728,54 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Sandbox/archived_at`.
             public var archived_at: Foundation.Date?
+            /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Sandbox/egress`.
+            public struct egressPayload: Codable, Hashable, Sendable {
+                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandbox/egress/cidrs`.
+                public var cidrs: [Swift.String]?
+                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandbox/egress/domains`.
+                public var domains: [Swift.String]?
+                /// Creates a new `egressPayload`.
+                ///
+                /// - Parameters:
+                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                public init(
+                    cidrs: [Swift.String]? = nil,
+                    domains: [Swift.String]? = nil
+                ) {
+                    self.cidrs = cidrs
+                    self.domains = domains
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case cidrs
+                    case domains
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.cidrs = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .cidrs
+                    )
+                    self.domains = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .domains
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "cidrs",
+                        "domains"
+                    ])
+                }
+            }
+            /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Sandbox/egress`.
+            public var egress: Components.Schemas.Sandbox.egressPayload?
             /// - Remark: Generated from `#/components/schemas/Sandbox/error_message`.
             public var error_message: Swift.String?
             /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -40724,6 +40881,7 @@ public enum Components {
             ///   - anthropic_session_id:
             ///   - archive_bytes: Size of the stored archive in bytes.
             ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+            ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
             ///   - error_message:
             ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
             ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -40753,6 +40911,7 @@ public enum Components {
                 anthropic_session_id: Swift.String? = nil,
                 archive_bytes: Swift.Int? = nil,
                 archived_at: Foundation.Date? = nil,
+                egress: Components.Schemas.Sandbox.egressPayload? = nil,
                 error_message: Swift.String? = nil,
                 expires_at: Foundation.Date? = nil,
                 guaranteed_vcpus: Swift.Double? = nil,
@@ -40782,6 +40941,7 @@ public enum Components {
                 self.anthropic_session_id = anthropic_session_id
                 self.archive_bytes = archive_bytes
                 self.archived_at = archived_at
+                self.egress = egress
                 self.error_message = error_message
                 self.expires_at = expires_at
                 self.guaranteed_vcpus = guaranteed_vcpus
@@ -40812,6 +40972,7 @@ public enum Components {
                 case anthropic_session_id
                 case archive_bytes
                 case archived_at
+                case egress
                 case error_message
                 case expires_at
                 case guaranteed_vcpus
@@ -43945,6 +44106,54 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/archived_at`.
                 public var archived_at: Foundation.Date?
+                /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress`.
+                public struct egressPayload: Codable, Hashable, Sendable {
+                    /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress/cidrs`.
+                    public var cidrs: [Swift.String]?
+                    /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress/domains`.
+                    public var domains: [Swift.String]?
+                    /// Creates a new `egressPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    public init(
+                        cidrs: [Swift.String]? = nil,
+                        domains: [Swift.String]? = nil
+                    ) {
+                        self.cidrs = cidrs
+                        self.domains = domains
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case cidrs
+                        case domains
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.cidrs = try container.decodeIfPresent(
+                            [Swift.String].self,
+                            forKey: .cidrs
+                        )
+                        self.domains = try container.decodeIfPresent(
+                            [Swift.String].self,
+                            forKey: .domains
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "cidrs",
+                            "domains"
+                        ])
+                    }
+                }
+                /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress`.
+                public var egress: Components.Schemas.Sandboxes.sandboxesPayloadPayload.egressPayload?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/error_message`.
                 public var error_message: Swift.String?
                 /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -44050,6 +44259,7 @@ public enum Components {
                 ///   - anthropic_session_id:
                 ///   - archive_bytes: Size of the stored archive in bytes.
                 ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
                 ///   - error_message:
                 ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                 ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -44079,6 +44289,7 @@ public enum Components {
                     anthropic_session_id: Swift.String? = nil,
                     archive_bytes: Swift.Int? = nil,
                     archived_at: Foundation.Date? = nil,
+                    egress: Components.Schemas.Sandboxes.sandboxesPayloadPayload.egressPayload? = nil,
                     error_message: Swift.String? = nil,
                     expires_at: Foundation.Date? = nil,
                     guaranteed_vcpus: Swift.Double? = nil,
@@ -44108,6 +44319,7 @@ public enum Components {
                     self.anthropic_session_id = anthropic_session_id
                     self.archive_bytes = archive_bytes
                     self.archived_at = archived_at
+                    self.egress = egress
                     self.error_message = error_message
                     self.expires_at = expires_at
                     self.guaranteed_vcpus = guaranteed_vcpus
@@ -44138,6 +44350,7 @@ public enum Components {
                     case anthropic_session_id
                     case archive_bytes
                     case archived_at
+                    case egress
                     case error_message
                     case expires_at
                     case guaranteed_vcpus
@@ -46455,6 +46668,54 @@ public enum Components {
         public struct SandboxSnapshot: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/created_at`.
             public var created_at: Foundation.Date
+            /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress`.
+            public struct egressPayload: Codable, Hashable, Sendable {
+                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress/cidrs`.
+                public var cidrs: [Swift.String]?
+                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress/domains`.
+                public var domains: [Swift.String]?
+                /// Creates a new `egressPayload`.
+                ///
+                /// - Parameters:
+                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                public init(
+                    cidrs: [Swift.String]? = nil,
+                    domains: [Swift.String]? = nil
+                ) {
+                    self.cidrs = cidrs
+                    self.domains = domains
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case cidrs
+                    case domains
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.cidrs = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .cidrs
+                    )
+                    self.domains = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .domains
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "cidrs",
+                        "domains"
+                    ])
+                }
+            }
+            /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress`.
+            public var egress: Components.Schemas.SandboxSnapshot.egressPayload?
             /// When it is deleted.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/expires_at`.
@@ -46492,6 +46753,7 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - created_at:
+            ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
             ///   - expires_at: When it is deleted.
             ///   - id:
             ///   - name:
@@ -46503,6 +46765,7 @@ public enum Components {
             ///   - workspace_gb:
             public init(
                 created_at: Foundation.Date,
+                egress: Components.Schemas.SandboxSnapshot.egressPayload? = nil,
                 expires_at: Foundation.Date,
                 id: Swift.String,
                 name: Swift.String? = nil,
@@ -46514,6 +46777,7 @@ public enum Components {
                 workspace_gb: Swift.Int
             ) {
                 self.created_at = created_at
+                self.egress = egress
                 self.expires_at = expires_at
                 self.id = id
                 self.name = name
@@ -46526,6 +46790,7 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case created_at
+                case egress
                 case expires_at
                 case id
                 case name
@@ -46541,6 +46806,10 @@ public enum Components {
                 self.created_at = try container.decode(
                     Foundation.Date.self,
                     forKey: .created_at
+                )
+                self.egress = try container.decodeIfPresent(
+                    Components.Schemas.SandboxSnapshot.egressPayload.self,
+                    forKey: .egress
                 )
                 self.expires_at = try container.decode(
                     Foundation.Date.self,
@@ -46580,6 +46849,7 @@ public enum Components {
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "created_at",
+                    "egress",
                     "expires_at",
                     "id",
                     "name",
@@ -55996,6 +56266,54 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/archived_at`.
                             public var archived_at: Foundation.Date?
+                            /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress`.
+                            public struct egressPayload: Codable, Hashable, Sendable {
+                                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress/cidrs`.
+                                public var cidrs: [Swift.String]?
+                                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress/domains`.
+                                public var domains: [Swift.String]?
+                                /// Creates a new `egressPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                                public init(
+                                    cidrs: [Swift.String]? = nil,
+                                    domains: [Swift.String]? = nil
+                                ) {
+                                    self.cidrs = cidrs
+                                    self.domains = domains
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case cidrs
+                                    case domains
+                                }
+                                public init(from decoder: any Decoder) throws {
+                                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                                    self.cidrs = try container.decodeIfPresent(
+                                        [Swift.String].self,
+                                        forKey: .cidrs
+                                    )
+                                    self.domains = try container.decodeIfPresent(
+                                        [Swift.String].self,
+                                        forKey: .domains
+                                    )
+                                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                        "cidrs",
+                                        "domains"
+                                    ])
+                                }
+                            }
+                            /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress`.
+                            public var egress: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.egressPayload?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/error_message`.
                             public var error_message: Swift.String?
                             /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -56101,6 +56419,7 @@ public enum Operations {
                             ///   - anthropic_session_id:
                             ///   - archive_bytes: Size of the stored archive in bytes.
                             ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                            ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
                             ///   - error_message:
                             ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                             ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -56130,6 +56449,7 @@ public enum Operations {
                                 anthropic_session_id: Swift.String? = nil,
                                 archive_bytes: Swift.Int? = nil,
                                 archived_at: Foundation.Date? = nil,
+                                egress: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.egressPayload? = nil,
                                 error_message: Swift.String? = nil,
                                 expires_at: Foundation.Date? = nil,
                                 guaranteed_vcpus: Swift.Double? = nil,
@@ -56159,6 +56479,7 @@ public enum Operations {
                                 self.anthropic_session_id = anthropic_session_id
                                 self.archive_bytes = archive_bytes
                                 self.archived_at = archived_at
+                                self.egress = egress
                                 self.error_message = error_message
                                 self.expires_at = expires_at
                                 self.guaranteed_vcpus = guaranteed_vcpus
@@ -56189,6 +56510,7 @@ public enum Operations {
                                 case anthropic_session_id
                                 case archive_bytes
                                 case archived_at
+                                case egress
                                 case error_message
                                 case expires_at
                                 case guaranteed_vcpus
@@ -56552,6 +56874,54 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress`.
+                    public struct egressPayload: Codable, Hashable, Sendable {
+                        /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress/cidrs`.
+                        public var cidrs: [Swift.String]?
+                        /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress/domains`.
+                        public var domains: [Swift.String]?
+                        /// Creates a new `egressPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        public init(
+                            cidrs: [Swift.String]? = nil,
+                            domains: [Swift.String]? = nil
+                        ) {
+                            self.cidrs = cidrs
+                            self.domains = domains
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case cidrs
+                            case domains
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.cidrs = try container.decodeIfPresent(
+                                [Swift.String].self,
+                                forKey: .cidrs
+                            )
+                            self.domains = try container.decodeIfPresent(
+                                [Swift.String].self,
+                                forKey: .domains
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "cidrs",
+                                "domains"
+                            ])
+                        }
+                    }
+                    /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress`.
+                    public var egress: Operations.createSandbox.Input.Body.jsonPayload.egressPayload?
                     /// Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/guaranteed_vcpus`.
@@ -56616,7 +56986,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/repository`.
                     public var repository: Swift.String?
-                    /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+                    /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/snapshot_id`.
                     public var snapshot_id: Swift.String?
@@ -56649,6 +57019,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - egress: Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
                     ///   - guaranteed_vcpus: Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
                     ///   - labels: Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
                     ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
@@ -56657,13 +57028,14 @@ public enum Operations {
                     ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
                     ///   - repository: The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
-                    ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+                    ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
                     ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
                     ///   - workspace_gb:
                     ///   - xcode_version: macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
                     public init(
+                        egress: Operations.createSandbox.Input.Body.jsonPayload.egressPayload? = nil,
                         guaranteed_vcpus: Swift.Double? = nil,
                         labels: Operations.createSandbox.Input.Body.jsonPayload.labelsPayload? = nil,
                         lifetime_seconds: Swift.Int? = nil,
@@ -56679,6 +57051,7 @@ public enum Operations {
                         workspace_gb: Swift.Int? = nil,
                         xcode_version: Swift.String? = nil
                     ) {
+                        self.egress = egress
                         self.guaranteed_vcpus = guaranteed_vcpus
                         self.labels = labels
                         self.lifetime_seconds = lifetime_seconds
@@ -56695,6 +57068,7 @@ public enum Operations {
                         self.xcode_version = xcode_version
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case egress
                         case guaranteed_vcpus
                         case labels
                         case lifetime_seconds
@@ -56753,6 +57127,54 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/archived_at`.
                         public var archived_at: Foundation.Date?
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains"
+                                ])
+                            }
+                        }
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress`.
+                        public var egress: Operations.createSandbox.Output.Created.Body.jsonPayload.egressPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -56858,6 +57280,7 @@ public enum Operations {
                         ///   - anthropic_session_id:
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -56887,6 +57310,7 @@ public enum Operations {
                             anthropic_session_id: Swift.String? = nil,
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
+                            egress: Operations.createSandbox.Output.Created.Body.jsonPayload.egressPayload? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -56916,6 +57340,7 @@ public enum Operations {
                             self.anthropic_session_id = anthropic_session_id
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
+                            self.egress = egress
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -56946,6 +57371,7 @@ public enum Operations {
                             case anthropic_session_id
                             case archive_bytes
                             case archived_at
+                            case egress
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -77663,6 +78089,54 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/archived_at`.
                         public var archived_at: Foundation.Date?
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains"
+                                ])
+                            }
+                        }
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress`.
+                        public var egress: Operations.getSandbox.Output.Ok.Body.jsonPayload.egressPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -77768,6 +78242,7 @@ public enum Operations {
                         ///   - anthropic_session_id:
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -77797,6 +78272,7 @@ public enum Operations {
                             anthropic_session_id: Swift.String? = nil,
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
+                            egress: Operations.getSandbox.Output.Ok.Body.jsonPayload.egressPayload? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -77826,6 +78302,7 @@ public enum Operations {
                             self.anthropic_session_id = anthropic_session_id
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
+                            self.egress = egress
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -77856,6 +78333,7 @@ public enum Operations {
                             case anthropic_session_id
                             case archive_bytes
                             case archived_at
+                            case egress
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -101875,6 +102353,54 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/archived_at`.
                         public var archived_at: Foundation.Date?
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains"
+                                ])
+                            }
+                        }
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress`.
+                        public var egress: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.egressPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -101980,6 +102506,7 @@ public enum Operations {
                         ///   - anthropic_session_id:
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -102009,6 +102536,7 @@ public enum Operations {
                             anthropic_session_id: Swift.String? = nil,
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
+                            egress: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.egressPayload? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -102038,6 +102566,7 @@ public enum Operations {
                             self.anthropic_session_id = anthropic_session_id
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
+                            self.egress = egress
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -102068,6 +102597,7 @@ public enum Operations {
                             case anthropic_session_id
                             case archive_bytes
                             case archived_at
+                            case egress
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -122756,6 +123286,54 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/archived_at`.
                         public var archived_at: Foundation.Date?
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains"
+                                ])
+                            }
+                        }
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress`.
+                        public var egress: Operations.extendSandbox.Output.Ok.Body.jsonPayload.egressPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -122861,6 +123439,7 @@ public enum Operations {
                         ///   - anthropic_session_id:
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -122890,6 +123469,7 @@ public enum Operations {
                             anthropic_session_id: Swift.String? = nil,
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
+                            egress: Operations.extendSandbox.Output.Ok.Body.jsonPayload.egressPayload? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -122919,6 +123499,7 @@ public enum Operations {
                             self.anthropic_session_id = anthropic_session_id
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
+                            self.egress = egress
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -122949,6 +123530,7 @@ public enum Operations {
                             case anthropic_session_id
                             case archive_bytes
                             case archived_at
+                            case egress
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -136827,6 +137409,54 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/created_at`.
                         public var created_at: Foundation.Date
+                        /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains"
+                                ])
+                            }
+                        }
+                        /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress`.
+                        public var egress: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload?
                         /// When it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/expires_at`.
@@ -136864,6 +137494,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - created_at:
+                        ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
                         ///   - expires_at: When it is deleted.
                         ///   - id:
                         ///   - name:
@@ -136875,6 +137506,7 @@ public enum Operations {
                         ///   - workspace_gb:
                         public init(
                             created_at: Foundation.Date,
+                            egress: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload? = nil,
                             expires_at: Foundation.Date,
                             id: Swift.String,
                             name: Swift.String? = nil,
@@ -136886,6 +137518,7 @@ public enum Operations {
                             workspace_gb: Swift.Int
                         ) {
                             self.created_at = created_at
+                            self.egress = egress
                             self.expires_at = expires_at
                             self.id = id
                             self.name = name
@@ -136898,6 +137531,7 @@ public enum Operations {
                         }
                         public enum CodingKeys: String, CodingKey {
                             case created_at
+                            case egress
                             case expires_at
                             case id
                             case name
@@ -136913,6 +137547,10 @@ public enum Operations {
                             self.created_at = try container.decode(
                                 Foundation.Date.self,
                                 forKey: .created_at
+                            )
+                            self.egress = try container.decodeIfPresent(
+                                Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload.self,
+                                forKey: .egress
                             )
                             self.expires_at = try container.decode(
                                 Foundation.Date.self,
@@ -136952,6 +137590,7 @@ public enum Operations {
                             )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "created_at",
+                                "egress",
                                 "expires_at",
                                 "id",
                                 "name",
@@ -137612,6 +138251,54 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/archived_at`.
                         public var archived_at: Foundation.Date?
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains"
+                                ])
+                            }
+                        }
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress`.
+                        public var egress: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.egressPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -137717,6 +138404,7 @@ public enum Operations {
                         ///   - anthropic_session_id:
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -137746,6 +138434,7 @@ public enum Operations {
                             anthropic_session_id: Swift.String? = nil,
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
+                            egress: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.egressPayload? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -137775,6 +138464,7 @@ public enum Operations {
                             self.anthropic_session_id = anthropic_session_id
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
+                            self.egress = egress
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -137805,6 +138495,7 @@ public enum Operations {
                             case anthropic_session_id
                             case archive_bytes
                             case archived_at
+                            case egress
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -161896,6 +162587,54 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/archived_at`.
                         public var archived_at: Foundation.Date?
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains"
+                                ])
+                            }
+                        }
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress`.
+                        public var egress: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.egressPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -162001,6 +162740,7 @@ public enum Operations {
                         ///   - anthropic_session_id:
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -162030,6 +162770,7 @@ public enum Operations {
                             anthropic_session_id: Swift.String? = nil,
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
+                            egress: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.egressPayload? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -162059,6 +162800,7 @@ public enum Operations {
                             self.anthropic_session_id = anthropic_session_id
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
+                            self.egress = egress
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -162089,6 +162831,7 @@ public enum Operations {
                             case anthropic_session_id
                             case archive_bytes
                             case archived_at
+                            case egress
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -192133,6 +192876,54 @@ public enum Operations {
                         public struct snapshotsPayloadPayload: Codable, Hashable, Sendable {
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/created_at`.
                             public var created_at: Foundation.Date
+                            /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress`.
+                            public struct egressPayload: Codable, Hashable, Sendable {
+                                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress/cidrs`.
+                                public var cidrs: [Swift.String]?
+                                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress/domains`.
+                                public var domains: [Swift.String]?
+                                /// Creates a new `egressPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                                public init(
+                                    cidrs: [Swift.String]? = nil,
+                                    domains: [Swift.String]? = nil
+                                ) {
+                                    self.cidrs = cidrs
+                                    self.domains = domains
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case cidrs
+                                    case domains
+                                }
+                                public init(from decoder: any Decoder) throws {
+                                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                                    self.cidrs = try container.decodeIfPresent(
+                                        [Swift.String].self,
+                                        forKey: .cidrs
+                                    )
+                                    self.domains = try container.decodeIfPresent(
+                                        [Swift.String].self,
+                                        forKey: .domains
+                                    )
+                                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                        "cidrs",
+                                        "domains"
+                                    ])
+                                }
+                            }
+                            /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress`.
+                            public var egress: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload?
                             /// When it is deleted.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/expires_at`.
@@ -192170,6 +192961,7 @@ public enum Operations {
                             ///
                             /// - Parameters:
                             ///   - created_at:
+                            ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
                             ///   - expires_at: When it is deleted.
                             ///   - id:
                             ///   - name:
@@ -192181,6 +192973,7 @@ public enum Operations {
                             ///   - workspace_gb:
                             public init(
                                 created_at: Foundation.Date,
+                                egress: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload? = nil,
                                 expires_at: Foundation.Date,
                                 id: Swift.String,
                                 name: Swift.String? = nil,
@@ -192192,6 +192985,7 @@ public enum Operations {
                                 workspace_gb: Swift.Int
                             ) {
                                 self.created_at = created_at
+                                self.egress = egress
                                 self.expires_at = expires_at
                                 self.id = id
                                 self.name = name
@@ -192204,6 +192998,7 @@ public enum Operations {
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case created_at
+                                case egress
                                 case expires_at
                                 case id
                                 case name
@@ -192219,6 +193014,10 @@ public enum Operations {
                                 self.created_at = try container.decode(
                                     Foundation.Date.self,
                                     forKey: .created_at
+                                )
+                                self.egress = try container.decodeIfPresent(
+                                    Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload.self,
+                                    forKey: .egress
                                 )
                                 self.expires_at = try container.decode(
                                     Foundation.Date.self,
@@ -192258,6 +193057,7 @@ public enum Operations {
                                 )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "created_at",
+                                    "egress",
                                     "expires_at",
                                     "id",
                                     "name",
@@ -194457,6 +195257,54 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/created_at`.
                         public var created_at: Foundation.Date
+                        /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains"
+                                ])
+                            }
+                        }
+                        /// The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress`.
+                        public var egress: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload?
                         /// When it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/expires_at`.
@@ -194494,6 +195342,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - created_at:
+                        ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
                         ///   - expires_at: When it is deleted.
                         ///   - id:
                         ///   - name:
@@ -194505,6 +195354,7 @@ public enum Operations {
                         ///   - workspace_gb:
                         public init(
                             created_at: Foundation.Date,
+                            egress: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload? = nil,
                             expires_at: Foundation.Date,
                             id: Swift.String,
                             name: Swift.String? = nil,
@@ -194516,6 +195366,7 @@ public enum Operations {
                             workspace_gb: Swift.Int
                         ) {
                             self.created_at = created_at
+                            self.egress = egress
                             self.expires_at = expires_at
                             self.id = id
                             self.name = name
@@ -194528,6 +195379,7 @@ public enum Operations {
                         }
                         public enum CodingKeys: String, CodingKey {
                             case created_at
+                            case egress
                             case expires_at
                             case id
                             case name
@@ -194543,6 +195395,10 @@ public enum Operations {
                             self.created_at = try container.decode(
                                 Foundation.Date.self,
                                 forKey: .created_at
+                            )
+                            self.egress = try container.decodeIfPresent(
+                                Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload.self,
+                                forKey: .egress
                             )
                             self.expires_at = try container.decode(
                                 Foundation.Date.self,
@@ -194582,6 +195438,7 @@ public enum Operations {
                             )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "created_at",
+                                "egress",
                                 "expires_at",
                                 "id",
                                 "name",

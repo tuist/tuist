@@ -32,6 +32,10 @@ enum SandboxOutput {
         if let labels = sandbox.labels?.additionalProperties, !labels.isEmpty {
             lines.append("Labels: \(SandboxLabels.format(labels))")
         }
+        if let egress = sandbox.egress {
+            let allowed = (egress.cidrs ?? []) + (egress.domains ?? [])
+            lines.append("Egress: \(allowed.isEmpty ? "no internet" : allowed.joined(separator: ", ")) (and Tuist)")
+        }
         if let lifetime = sandbox.lifetime_seconds {
             let expiry = sandbox.expires_at.map { ", expires \(Formatters.formatDate($0))" } ?? ""
             lines.append("Lifetime: \(minutes(lifetime))\(expiry)")

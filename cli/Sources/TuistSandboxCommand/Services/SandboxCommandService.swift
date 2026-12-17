@@ -274,6 +274,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         repository: String? = nil,
         name: String? = nil,
         labels: [String: String] = [:],
+        egress: ServerSandboxEgress? = nil,
         snapshotID: String? = nil,
         waitTimeout: TimeInterval? = nil
     ) async throws {
@@ -294,6 +295,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 repository: repository,
                 name: name,
                 labels: labels,
+                egress: egress,
                 snapshotID: snapshotID
             )
         }
