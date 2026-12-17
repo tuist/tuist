@@ -5,13 +5,17 @@ import Network
 /// `[type][payload]`: 1 avcC config, 2 key frame, 3 delta frame (AVCC). Client → server text
 /// messages are JSON input: {"t":"touch","x":0.5,"y":0.6,"p":0|1|2,"x2":..,"y2":..,"id":7},
 /// {"t":"key","u":4,"d":true}, {"t":"button","b":"home","d":true}. Messages with an "id" get
-/// {"ack":7,"ok":true} once dtuhidd has taken the event.
+/// {"ack":7,"ok":true} once dtuhidd has taken the event. Other server → client text
+/// messages are JSON too, such as {"orientation":"landscapeLeft"} and {"log":"..."}.
 final class Server {
     private let queue = DispatchQueue(label: "net", qos: .userInteractive)
     private let listener: NWListener
     private var clients: [ObjectIdentifier: Viewer] = [:]
-    private let input: (Data, @escaping (Data) -> Void) -> Void
-    var onViewerJoined: (() -> Void)?
+    private let input: (Data, ViewerID, @escaping (Data) -> Void) -> Void
+    var onViewerJoined: ((ViewerID) -> Void)?
+    var onViewerLeft: ((ViewerID) -> Void)?
+
+    typealias ViewerID = ObjectIdentifier
 
     private final class Viewer {
         let conn: NWConnection
@@ -20,7 +24,7 @@ final class Server {
         init(_ conn: NWConnection) { self.conn = conn }
     }
 
-    init(port: UInt16, token: String, input: @escaping (Data, @escaping (Data) -> Void) -> Void) throws {
+    init(port: UInt16, token: String, input: @escaping (Data, ViewerID, @escaping (Data) -> Void) -> Void) throws {
         self.input = input
         let ws = NWProtocolWebSocket.Options()
         ws.autoReplyPing = true
@@ -55,10 +59,10 @@ final class Server {
             case .ready:
                 self?.clients[id] = v
                 log("[net] viewer joined (\(self?.clients.count ?? 0))")
-                self?.onViewerJoined?()
+                self?.onViewerJoined?(id)
                 self?.receive(v)
             case .failed, .cancelled:
-                self?.clients[id] = nil
+                if self?.clients.removeValue(forKey: id) != nil { self?.onViewerLeft?(id) }
             default: break
             }
         }
@@ -69,7 +73,7 @@ final class Server {
         v.conn.receiveMessage { [weak self] data, _, _, error in
             guard let self, error == nil else { v.conn.cancel(); return }
             if let data, !data.isEmpty {
-                self.input(data) { reply in self.queue.async { self.send(v, reply, binary: false) } }
+                self.input(data, ObjectIdentifier(v)) { reply in self.send(to: ObjectIdentifier(v), reply) }
             }
             self.receive(v)
         }
@@ -99,6 +103,15 @@ final class Server {
             }
         }
         return wantKey
+    }
+
+    /// Sends a text message to one viewer, if it is still connected.
+    func send(to id: ViewerID, _ text: Data) {
+        queue.async { if let v = self.clients[id] { self.send(v, text, binary: false) } }
+    }
+
+    func broadcastText(_ text: Data) {
+        queue.async { for v in self.clients.values { self.send(v, text, binary: false) } }
     }
 
     var viewerCount: Int { queue.sync { clients.count } }

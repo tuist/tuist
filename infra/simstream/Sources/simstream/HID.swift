@@ -26,25 +26,9 @@ final class DTUHID {
     }
 
     private init(device: NSObject) throws {
-        typealias EndpointFn = @convention(c) (mach_port_t, UInt64, UInt64) -> xpc_object_t?
-        typealias ConnFn = @convention(c) (xpc_object_t) -> xpc_connection_t?
-        typealias EnableFn = @convention(c) (xpc_connection_t) -> Void
-        let h = dlopen(nil, RTLD_NOW)
-        guard let e = dlsym(h, "xpc_endpoint_create_mach_port_4sim"),
-              let c = dlsym(h, "xpc_connection_create_from_endpoint"),
-              let s = dlsym(h, "xpc_connection_enable_sim2host_4sim")
-        else { throw err("private XPC symbols missing") }
-        let port = Sim.lookupPort(device, "com.apple.coredevice.feature.remote.hid.digitizer")
-        guard port != 0 else { throw err("digitizer service not found") }
-        guard let endpoint = unsafeBitCast(e, to: EndpointFn.self)(port, 0, 0),
-              let conn = unsafeBitCast(c, to: ConnFn.self)(endpoint)
-        else { throw err("XPC connection failed") }
-        unsafeBitCast(s, to: EnableFn.self)(conn)
-        self.conn = conn
-        xpc_connection_set_event_handler(conn) { [weak self] ev in
-            if xpc_get_type(ev) == XPC_TYPE_ERROR { log("[hid] connection error"); self?.dead = true }
-        }
-        xpc_connection_resume(conn)
+        var onError: () -> Void = {}
+        conn = try Sim.connect(device, service: "com.apple.coredevice.feature.remote.hid.digitizer") { onError() }
+        onError = { [weak self] in log("[hid] connection error"); self?.dead = true }
     }
 
     func cancel() { dead = true; xpc_connection_cancel(conn) }

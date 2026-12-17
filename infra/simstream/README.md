@@ -43,10 +43,27 @@ Client to server, JSON text:
   as "é" or an emoji) fails the whole message, and nothing is typed; send it as paste.
 - `{"t":"paste","s":"café"}`: set with `simctl pbcopy`, then Cmd+V. iOS asks the user to
   allow a paste from outside the app.
+- `{"t":"shake"}`: what Simulator's Device > Shake does (posts `com.apple.UIKit.SimulatorShake`).
+- `{"t":"appswitcher"}`: Home pressed twice.
+- `{"t":"rotate","dir":"left"|"right"}`: turns the device through `dtmotiond`, the service
+  behind Simulator's Rotate Left and Rotate Right.
+- `{"t":"logs","app":"dev.tuist.app"}`: streams that app's log to this viewer, filtered to its
+  own process as `tuist simulator logs` does, until `{"t":"logs","app":null}`, another
+  `logs` message or the viewer leaving.
 
 Coordinates outside 0 to 1 are clamped to the screen's edge. Inputs run one at a time in
 arrival order. A message with `"id":n` gets `{"ack":n,"ok":true}` once `dtuhidd` has taken
-it, or `{"ack":n,"ok":false,"error":"..."}`. A malformed message is logged and dropped.
+it (or, for shake, rotate and logs, once it was done), or
+`{"ack":n,"ok":false,"error":"..."}`. A malformed message is logged and dropped.
+
+Server to client, text JSON besides acks:
+
+- `{"orientation":"portrait"|"landscapeLeft"|"landscapeRight"|"portraitUpsideDown"}`: sent to
+  a viewer when it joins and to every viewer after a rotation. The framebuffer stays
+  portrait and draws a turned app on its side, as a real iPhone's panel does, so a viewer
+  turns the picture (landscapeLeft by −90°, landscapeRight by +90°) and maps touches back.
+- `{"log":"<lines>"}`: whole lines of the app's log in `log stream --style compact` form.
+- `{"logs":"ended"}`: the log stream ended on its own, such as when the simulator shut down.
 
 The daemon rebuilds its encoder when the framebuffer changes size, reconnects to `dtuhidd`
 when the connection drops, and exits with status 3 when the simulator stops being booted,

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import XPC
 
 func err(_ s: String) -> NSError { NSError(domain: "simstream", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
 func log(_ s: String) { fputs(s + "\n", stderr) }
@@ -48,6 +49,31 @@ enum Sim {
         typealias Fn = @convention(c) (AnyObject, Selector, NSString, UnsafeMutablePointer<NSError?>?) -> UInt32
         let sel = NSSelectorFromString("lookup:error:")
         return unsafeBitCast(device.method(for: sel), to: Fn.self)(device, sel, name as NSString, nil)
+    }
+
+    /// A connection to one of the CoreDevice services inside the simulator, such as
+    /// `com.apple.coredevice.feature.remote.hid.digitizer`, resumed with `onError` called
+    /// when XPC reports it gone.
+    static func connect(_ device: NSObject, service: String, onError: @escaping () -> Void) throws -> xpc_connection_t {
+        typealias EndpointFn = @convention(c) (mach_port_t, UInt64, UInt64) -> xpc_object_t?
+        typealias ConnFn = @convention(c) (xpc_object_t) -> xpc_connection_t?
+        typealias EnableFn = @convention(c) (xpc_connection_t) -> Void
+        let h = dlopen(nil, RTLD_NOW)
+        guard let e = dlsym(h, "xpc_endpoint_create_mach_port_4sim"),
+              let c = dlsym(h, "xpc_connection_create_from_endpoint"),
+              let s = dlsym(h, "xpc_connection_enable_sim2host_4sim")
+        else { throw err("private XPC symbols missing") }
+        let port = lookupPort(device, service)
+        guard port != 0 else { throw err("\(service) not found") }
+        guard let endpoint = unsafeBitCast(e, to: EndpointFn.self)(port, 0, 0),
+              let conn = unsafeBitCast(c, to: ConnFn.self)(endpoint)
+        else { throw err("XPC connection failed") }
+        unsafeBitCast(s, to: EnableFn.self)(conn)
+        xpc_connection_set_event_handler(conn) { ev in
+            if xpc_get_type(ev) == XPC_TYPE_ERROR { onError() }
+        }
+        xpc_connection_resume(conn)
+        return conn
     }
 
     /// The main screen's size in pixels.
