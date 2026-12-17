@@ -272,7 +272,9 @@ added to catch that failed on `admin`'s unwritable cache instead.
 - `/opt/simstream/simstream` — a cloud simulator's live view daemon,
   built from `infra/simstream` by `build-runner-image-binaries`. The
   server's view scripts start it per simulator as a sandbox command; it
-  sends input through dtuhidd, as AXe does, so the two coexist.
+  sends input through dtuhidd, as AXe does, so the two coexist. A change
+  under `infra/simstream` releases the image: it is in the release
+  workflow's paths and the plan's sources.
 - `/opt/tuist/buildkite-agent` — Buildkite agent binary, for jobs
   dispatched from a customer's Buildkite cluster. Both agents live in
   the one image because which one runs is decided per job at dispatch,

@@ -22,6 +22,8 @@ on:
       - infra/certificate-trust/controls/**
       - infra/linux-runner-image/cmd/tuist-cache-volume/**
       - infra/linux-runner-image/job-runner/**
+      - infra/simstream/**
+      - '!infra/simstream/**/*.md'
       - .github/actions/build-runner-image-binaries/**
       - .github/scripts/runner-image-release-plan.sh
       - .github/scripts/ghcr-mount-base.sh
