@@ -1464,8 +1464,8 @@ components:
                   x-struct:
                   x-validate:
               required:
-                - git_branch
                 - build_id
+                - git_branch
                 - is_ci
                 - build_system
                 - project_id
@@ -8046,8 +8046,8 @@ components:
                   x-struct:
                   x-validate:
               required:
-                - git_branch
                 - build_id
+                - git_branch
                 - is_ci
                 - build_system
                 - project_id
@@ -9335,8 +9335,8 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - mnemonic
               - status_code
+              - mnemonic
               - execution_path
               - cached_result
               - queued_at
@@ -11898,8 +11898,8 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - mnemonic
         - status_code
+        - mnemonic
         - execution_path
         - cached_result
         - queued_at
@@ -13054,8 +13054,8 @@ components:
               x-struct:
               x-validate:
           required:
-            - git_branch
             - build_id
+            - git_branch
             - is_ci
             - build_system
             - project_id
@@ -13467,8 +13467,8 @@ components:
         - server_name
         - release
         - environment
-        - account_handle
         - trace_id
+        - account_handle
         - event_id
       title: PulseErrorEvent
       type: object
@@ -15863,6 +15863,13 @@ components:
           type: string
           x-struct:
           x-validate:
+        wait_seconds:
+          description: How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
+          maximum: 60
+          minimum: 0
+          type: integer
+          x-struct:
+          x-validate:
       title: CreateSimulator
       type: object
       x-struct:
@@ -16916,6 +16923,11 @@ components:
           type: string
           x-struct:
           x-validate:
+        dashboard_url:
+          description: The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret.
+          type: string
+          x-struct:
+          x-validate:
         simulator_id:
           format: uuid
           type: string
@@ -16938,6 +16950,7 @@ components:
           x-validate:
       required:
         - access_token
+        - dashboard_url
         - simulator_id
         - stream_token
         - url
@@ -17042,8 +17055,8 @@ components:
               - server_name
               - release
               - environment
-              - account_handle
               - trace_id
+              - account_handle
               - event_id
             title: PulseErrorEvent
             type: object
@@ -19762,6 +19775,18 @@ components:
           type: string
           x-struct:
           x-validate:
+        error_code:
+          description: "Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`."
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        error_message:
+          description: "What a `failed` simulator's create failed with, as an error's `message`."
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         id:
           format: uuid
           type: string
@@ -19788,8 +19813,9 @@ components:
           x-struct:
           x-validate:
         sandbox_id:
-          description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+          description: "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`."
           format: uuid
+          nullable: true
           type: string
           x-struct:
           x-validate:
@@ -19799,7 +19825,7 @@ components:
           x-struct:
           x-validate:
         state:
-          description: '`creating` or `ready`; an open string.'
+          description: '`creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.'
           type: string
           x-struct:
           x-validate:
@@ -20164,6 +20190,18 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              error_code:
+                description: "Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`."
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              error_message:
+                description: "What a `failed` simulator's create failed with, as an error's `message`."
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
               id:
                 format: uuid
                 type: string
@@ -20190,8 +20228,9 @@ components:
                 x-struct:
                 x-validate:
               sandbox_id:
-                description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                description: "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`."
                 format: uuid
+                nullable: true
                 type: string
                 x-struct:
                 x-validate:
@@ -20201,7 +20240,7 @@ components:
                 x-struct:
                 x-validate:
               state:
-                description: '`creating` or `ready`; an open string.'
+                description: '`creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.'
                 type: string
                 x-struct:
                 x-validate:
@@ -21782,44 +21821,44 @@ components:
           x-validate:
       required:
         - platform
-        - output_upload_ms
-        - mnemonic
-        - stdout_size_bytes
-        - duration_ms
-        - execution_path
-        - action_digest
-        - invocation_id
-        - timeout_ms
-        - stderr_truncated
-        - output_count
-        - stderr
-        - queued_at
-        - arguments_truncated
-        - configuration_id
-        - do_not_cache
-        - sandbox_id
-        - timestamps
-        - queue_ms
-        - stdout
-        - exit_code
-        - output_paths
-        - arguments
-        - input_fetch_ms
-        - status_code
-        - id
-        - environment
-        - worker
-        - errors
         - stdout_truncated
-        - working_directory
-        - cached_result
-        - tool_version
-        - target
         - stderr_size_bytes
-        - tool_name
-        - execution_ms
+        - invocation_id
+        - stdout_size_bytes
         - status_message
+        - queue_ms
+        - tool_name
+        - output_upload_ms
+        - cached_result
+        - stderr
+        - output_paths
+        - stdout
+        - input_fetch_ms
+        - action_digest
+        - environment
+        - mnemonic
+        - exit_code
+        - timestamps
+        - id
+        - timeout_ms
+        - do_not_cache
+        - errors
+        - sandbox_id
+        - duration_ms
+        - target
+        - worker
+        - execution_ms
+        - working_directory
+        - configuration_id
+        - execution_path
+        - tool_version
+        - stderr_truncated
         - memory_gb
+        - output_count
+        - queued_at
+        - status_code
+        - arguments_truncated
+        - arguments
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -28114,6 +28153,18 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        error_code:
+                          description: "Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`."
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        error_message:
+                          description: "What a `failed` simulator's create failed with, as an error's `message`."
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
                         id:
                           format: uuid
                           type: string
@@ -28140,8 +28191,9 @@ paths:
                           x-struct:
                           x-validate:
                         sandbox_id:
-                          description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                          description: "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`."
                           format: uuid
+                          nullable: true
                           type: string
                           x-struct:
                           x-validate:
@@ -28151,7 +28203,7 @@ paths:
                           x-struct:
                           x-validate:
                         state:
-                          description: '`creating` or `ready`; an open string.'
+                          description: '`creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.'
                           type: string
                           x-struct:
                           x-validate:
@@ -28211,7 +28263,7 @@ paths:
         - Sandbox simulators
     post:
       callbacks: {}
-      description: Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+      description: 'Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.'
       operationId: createSimulator
       parameters:
         - description: The account handle.
@@ -28243,6 +28295,13 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                wait_seconds:
+                  description: How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
+                  maximum: 60
+                  minimum: 0
+                  type: integer
+                  x-struct:
+                  x-validate:
               title: CreateSimulator
               type: object
               x-struct:
@@ -28263,6 +28322,18 @@ paths:
                     x-struct:
                     x-validate:
                   device_type:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  error_code:
+                    description: "Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`."
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  error_message:
+                    description: "What a `failed` simulator's create failed with, as an error's `message`."
+                    nullable: true
                     type: string
                     x-struct:
                     x-validate:
@@ -28292,8 +28363,9 @@ paths:
                     x-struct:
                     x-validate:
                   sandbox_id:
-                    description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                    description: "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`."
                     format: uuid
+                    nullable: true
                     type: string
                     x-struct:
                     x-validate:
@@ -28303,7 +28375,7 @@ paths:
                     x-struct:
                     x-validate:
                   state:
-                    description: '`creating` or `ready`; an open string.'
+                    description: '`creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.'
                     type: string
                     x-struct:
                     x-validate:
@@ -47237,8 +47309,8 @@ paths:
                         - server_name
                         - release
                         - environment
-                        - account_handle
                         - trace_id
+                        - account_handle
                         - event_id
                       title: PulseErrorEvent
                       type: object
@@ -50210,44 +50282,44 @@ paths:
                     x-validate:
                 required:
                   - platform
-                  - output_upload_ms
-                  - mnemonic
-                  - stdout_size_bytes
-                  - duration_ms
-                  - execution_path
-                  - action_digest
-                  - invocation_id
-                  - timeout_ms
-                  - stderr_truncated
-                  - output_count
-                  - stderr
-                  - queued_at
-                  - arguments_truncated
-                  - configuration_id
-                  - do_not_cache
-                  - sandbox_id
-                  - timestamps
-                  - queue_ms
-                  - stdout
-                  - exit_code
-                  - output_paths
-                  - arguments
-                  - input_fetch_ms
-                  - status_code
-                  - id
-                  - environment
-                  - worker
-                  - errors
                   - stdout_truncated
-                  - working_directory
-                  - cached_result
-                  - tool_version
-                  - target
                   - stderr_size_bytes
-                  - tool_name
-                  - execution_ms
+                  - invocation_id
+                  - stdout_size_bytes
                   - status_message
+                  - queue_ms
+                  - tool_name
+                  - output_upload_ms
+                  - cached_result
+                  - stderr
+                  - output_paths
+                  - stdout
+                  - input_fetch_ms
+                  - action_digest
+                  - environment
+                  - mnemonic
+                  - exit_code
+                  - timestamps
+                  - id
+                  - timeout_ms
+                  - do_not_cache
+                  - errors
+                  - sandbox_id
+                  - duration_ms
+                  - target
+                  - worker
+                  - execution_ms
+                  - working_directory
+                  - configuration_id
+                  - execution_path
+                  - tool_version
+                  - stderr_truncated
                   - memory_gb
+                  - output_count
+                  - queued_at
+                  - status_code
+                  - arguments_truncated
+                  - arguments
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -52273,8 +52345,8 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - mnemonic
                         - status_code
+                        - mnemonic
                         - execution_path
                         - cached_result
                         - queued_at
@@ -76781,6 +76853,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  dashboard_url:
+                    description: The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret.
+                    type: string
+                    x-struct:
+                    x-validate:
                   simulator_id:
                     format: uuid
                     type: string
@@ -76803,6 +76880,7 @@ paths:
                     x-validate:
                 required:
                   - access_token
+                  - dashboard_url
                   - simulator_id
                   - stream_token
                   - url

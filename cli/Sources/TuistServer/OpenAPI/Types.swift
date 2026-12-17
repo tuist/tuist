@@ -36,7 +36,7 @@ public protocol APIProtocol: Sendable {
     func listSimulators(_ input: Operations.listSimulators.Input) async throws -> Operations.listSimulators.Output
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
@@ -2278,7 +2278,7 @@ extension APIProtocol {
     }
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
@@ -31737,21 +31737,29 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSimulator/platform`.
             public var platform: Components.Schemas.CreateSimulator.platformPayload?
+            /// How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSimulator/wait_seconds`.
+            public var wait_seconds: Swift.Int?
             /// Creates a new `CreateSimulator`.
             ///
             /// - Parameters:
             ///   - device: The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
             ///   - platform: `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+            ///   - wait_seconds: How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
             public init(
                 device: Swift.String? = nil,
-                platform: Components.Schemas.CreateSimulator.platformPayload? = nil
+                platform: Components.Schemas.CreateSimulator.platformPayload? = nil,
+                wait_seconds: Swift.Int? = nil
             ) {
                 self.device = device
                 self.platform = platform
+                self.wait_seconds = wait_seconds
             }
             public enum CodingKeys: String, CodingKey {
                 case device
                 case platform
+                case wait_seconds
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -31763,9 +31771,14 @@ public enum Components {
                     Components.Schemas.CreateSimulator.platformPayload.self,
                     forKey: .platform
                 )
+                self.wait_seconds = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .wait_seconds
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "device",
-                    "platform"
+                    "platform",
+                    "wait_seconds"
                 ])
             }
         }
@@ -33268,6 +33281,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorView/access_token`.
             public var access_token: Swift.String
+            /// The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorView/dashboard_url`.
+            public var dashboard_url: Swift.String
             /// - Remark: Generated from `#/components/schemas/SimulatorView/simulator_id`.
             public var simulator_id: Swift.String
             /// The simulator's stream secret, the same for every viewer.
@@ -33286,18 +33303,21 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - access_token: Admits the caller through the gateway while they keep access to the simulator. A secret.
+            ///   - dashboard_url: The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret.
             ///   - simulator_id:
             ///   - stream_token: The simulator's stream secret, the same for every viewer.
             ///   - url: The view's HTTPS URL on the sandbox-ports domain.
             ///   - websocket_url: Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames and takes touch, key, button, text and paste messages as JSON.
             public init(
                 access_token: Swift.String,
+                dashboard_url: Swift.String,
                 simulator_id: Swift.String,
                 stream_token: Swift.String,
                 url: Swift.String,
                 websocket_url: Swift.String
             ) {
                 self.access_token = access_token
+                self.dashboard_url = dashboard_url
                 self.simulator_id = simulator_id
                 self.stream_token = stream_token
                 self.url = url
@@ -33305,6 +33325,7 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case access_token
+                case dashboard_url
                 case simulator_id
                 case stream_token
                 case url
@@ -33315,6 +33336,10 @@ public enum Components {
                 self.access_token = try container.decode(
                     Swift.String.self,
                     forKey: .access_token
+                )
+                self.dashboard_url = try container.decode(
+                    Swift.String.self,
+                    forKey: .dashboard_url
                 )
                 self.simulator_id = try container.decode(
                     Swift.String.self,
@@ -33334,6 +33359,7 @@ public enum Components {
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "access_token",
+                    "dashboard_url",
                     "simulator_id",
                     "stream_token",
                     "url",
@@ -37825,6 +37851,14 @@ public enum Components {
             public var device_id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Simulator/device_type`.
             public var device_type: Swift.String
+            /// Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Simulator/error_code`.
+            public var error_code: Swift.String?
+            /// What a `failed` simulator's create failed with, as an error's `message`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Simulator/error_message`.
+            public var error_message: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Simulator/id`.
             public var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/Simulator/inserted_at`.
@@ -37837,15 +37871,15 @@ public enum Components {
             public var platform: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Simulator/runtime`.
             public var runtime: Swift.String?
-            /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+            /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`.
             ///
             /// - Remark: Generated from `#/components/schemas/Simulator/sandbox_id`.
-            public var sandbox_id: Swift.String
+            public var sandbox_id: Swift.String?
             /// The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
             ///
             /// - Remark: Generated from `#/components/schemas/Simulator/session`.
             public var session: Swift.String
-            /// `creating` or `ready`; an open string.
+            /// `creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.
             ///
             /// - Remark: Generated from `#/components/schemas/Simulator/state`.
             public var state: Swift.String
@@ -37854,28 +37888,34 @@ public enum Components {
             /// - Parameters:
             ///   - device_id: The simulator's UDID, or the emulator's adb serial, once created.
             ///   - device_type:
+            ///   - error_code: Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`.
+            ///   - error_message: What a `failed` simulator's create failed with, as an error's `message`.
             ///   - id:
             ///   - inserted_at:
             ///   - last_active_at:
             ///   - platform: `ios` or `android`; an open string.
             ///   - runtime:
-            ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+            ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`.
             ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
-            ///   - state: `creating` or `ready`; an open string.
+            ///   - state: `creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.
             public init(
                 device_id: Swift.String? = nil,
                 device_type: Swift.String,
+                error_code: Swift.String? = nil,
+                error_message: Swift.String? = nil,
                 id: Swift.String,
                 inserted_at: Foundation.Date,
                 last_active_at: Foundation.Date,
                 platform: Swift.String? = nil,
                 runtime: Swift.String? = nil,
-                sandbox_id: Swift.String,
+                sandbox_id: Swift.String? = nil,
                 session: Swift.String,
                 state: Swift.String
             ) {
                 self.device_id = device_id
                 self.device_type = device_type
+                self.error_code = error_code
+                self.error_message = error_message
                 self.id = id
                 self.inserted_at = inserted_at
                 self.last_active_at = last_active_at
@@ -37888,6 +37928,8 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case device_id
                 case device_type
+                case error_code
+                case error_message
                 case id
                 case inserted_at
                 case last_active_at
@@ -37906,6 +37948,14 @@ public enum Components {
                 self.device_type = try container.decode(
                     Swift.String.self,
                     forKey: .device_type
+                )
+                self.error_code = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .error_code
+                )
+                self.error_message = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .error_message
                 )
                 self.id = try container.decode(
                     Swift.String.self,
@@ -37927,7 +37977,7 @@ public enum Components {
                     Swift.String.self,
                     forKey: .runtime
                 )
-                self.sandbox_id = try container.decode(
+                self.sandbox_id = try container.decodeIfPresent(
                     Swift.String.self,
                     forKey: .sandbox_id
                 )
@@ -37942,6 +37992,8 @@ public enum Components {
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "device_id",
                     "device_type",
+                    "error_code",
+                    "error_message",
                     "id",
                     "inserted_at",
                     "last_active_at",
@@ -38573,6 +38625,14 @@ public enum Components {
                 public var device_id: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/device_type`.
                 public var device_type: Swift.String
+                /// Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/error_code`.
+                public var error_code: Swift.String?
+                /// What a `failed` simulator's create failed with, as an error's `message`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/error_message`.
+                public var error_message: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/id`.
                 public var id: Swift.String
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/inserted_at`.
@@ -38585,15 +38645,15 @@ public enum Components {
                 public var platform: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/runtime`.
                 public var runtime: Swift.String?
-                /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`.
                 ///
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/sandbox_id`.
-                public var sandbox_id: Swift.String
+                public var sandbox_id: Swift.String?
                 /// The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
                 ///
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/session`.
                 public var session: Swift.String
-                /// `creating` or `ready`; an open string.
+                /// `creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.
                 ///
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/state`.
                 public var state: Swift.String
@@ -38602,28 +38662,34 @@ public enum Components {
                 /// - Parameters:
                 ///   - device_id: The simulator's UDID, or the emulator's adb serial, once created.
                 ///   - device_type:
+                ///   - error_code: Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`.
+                ///   - error_message: What a `failed` simulator's create failed with, as an error's `message`.
                 ///   - id:
                 ///   - inserted_at:
                 ///   - last_active_at:
                 ///   - platform: `ios` or `android`; an open string.
                 ///   - runtime:
-                ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`.
                 ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
-                ///   - state: `creating` or `ready`; an open string.
+                ///   - state: `creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.
                 public init(
                     device_id: Swift.String? = nil,
                     device_type: Swift.String,
+                    error_code: Swift.String? = nil,
+                    error_message: Swift.String? = nil,
                     id: Swift.String,
                     inserted_at: Foundation.Date,
                     last_active_at: Foundation.Date,
                     platform: Swift.String? = nil,
                     runtime: Swift.String? = nil,
-                    sandbox_id: Swift.String,
+                    sandbox_id: Swift.String? = nil,
                     session: Swift.String,
                     state: Swift.String
                 ) {
                     self.device_id = device_id
                     self.device_type = device_type
+                    self.error_code = error_code
+                    self.error_message = error_message
                     self.id = id
                     self.inserted_at = inserted_at
                     self.last_active_at = last_active_at
@@ -38636,6 +38702,8 @@ public enum Components {
                 public enum CodingKeys: String, CodingKey {
                     case device_id
                     case device_type
+                    case error_code
+                    case error_message
                     case id
                     case inserted_at
                     case last_active_at
@@ -38654,6 +38722,14 @@ public enum Components {
                     self.device_type = try container.decode(
                         Swift.String.self,
                         forKey: .device_type
+                    )
+                    self.error_code = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .error_code
+                    )
+                    self.error_message = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .error_message
                     )
                     self.id = try container.decode(
                         Swift.String.self,
@@ -38675,7 +38751,7 @@ public enum Components {
                         Swift.String.self,
                         forKey: .runtime
                     )
-                    self.sandbox_id = try container.decode(
+                    self.sandbox_id = try container.decodeIfPresent(
                         Swift.String.self,
                         forKey: .sandbox_id
                     )
@@ -38690,6 +38766,8 @@ public enum Components {
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                         "device_id",
                         "device_type",
+                        "error_code",
+                        "error_message",
                         "id",
                         "inserted_at",
                         "last_active_at",
@@ -51035,6 +51113,14 @@ public enum Operations {
                             public var device_id: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/device_type`.
                             public var device_type: Swift.String
+                            /// Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/error_code`.
+                            public var error_code: Swift.String?
+                            /// What a `failed` simulator's create failed with, as an error's `message`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/error_message`.
+                            public var error_message: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/id`.
                             public var id: Swift.String
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/inserted_at`.
@@ -51047,15 +51133,15 @@ public enum Operations {
                             public var platform: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/runtime`.
                             public var runtime: Swift.String?
-                            /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                            /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/sandbox_id`.
-                            public var sandbox_id: Swift.String
+                            public var sandbox_id: Swift.String?
                             /// The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/session`.
                             public var session: Swift.String
-                            /// `creating` or `ready`; an open string.
+                            /// `creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/state`.
                             public var state: Swift.String
@@ -51064,28 +51150,34 @@ public enum Operations {
                             /// - Parameters:
                             ///   - device_id: The simulator's UDID, or the emulator's adb serial, once created.
                             ///   - device_type:
+                            ///   - error_code: Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`.
+                            ///   - error_message: What a `failed` simulator's create failed with, as an error's `message`.
                             ///   - id:
                             ///   - inserted_at:
                             ///   - last_active_at:
                             ///   - platform: `ios` or `android`; an open string.
                             ///   - runtime:
-                            ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                            ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`.
                             ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
-                            ///   - state: `creating` or `ready`; an open string.
+                            ///   - state: `creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.
                             public init(
                                 device_id: Swift.String? = nil,
                                 device_type: Swift.String,
+                                error_code: Swift.String? = nil,
+                                error_message: Swift.String? = nil,
                                 id: Swift.String,
                                 inserted_at: Foundation.Date,
                                 last_active_at: Foundation.Date,
                                 platform: Swift.String? = nil,
                                 runtime: Swift.String? = nil,
-                                sandbox_id: Swift.String,
+                                sandbox_id: Swift.String? = nil,
                                 session: Swift.String,
                                 state: Swift.String
                             ) {
                                 self.device_id = device_id
                                 self.device_type = device_type
+                                self.error_code = error_code
+                                self.error_message = error_message
                                 self.id = id
                                 self.inserted_at = inserted_at
                                 self.last_active_at = last_active_at
@@ -51098,6 +51190,8 @@ public enum Operations {
                             public enum CodingKeys: String, CodingKey {
                                 case device_id
                                 case device_type
+                                case error_code
+                                case error_message
                                 case id
                                 case inserted_at
                                 case last_active_at
@@ -51116,6 +51210,14 @@ public enum Operations {
                                 self.device_type = try container.decode(
                                     Swift.String.self,
                                     forKey: .device_type
+                                )
+                                self.error_code = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .error_code
+                                )
+                                self.error_message = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .error_message
                                 )
                                 self.id = try container.decode(
                                     Swift.String.self,
@@ -51137,7 +51239,7 @@ public enum Operations {
                                     Swift.String.self,
                                     forKey: .runtime
                                 )
-                                self.sandbox_id = try container.decode(
+                                self.sandbox_id = try container.decodeIfPresent(
                                     Swift.String.self,
                                     forKey: .sandbox_id
                                 )
@@ -51152,6 +51254,8 @@ public enum Operations {
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "device_id",
                                     "device_type",
+                                    "error_code",
+                                    "error_message",
                                     "id",
                                     "inserted_at",
                                     "last_active_at",
@@ -51401,7 +51505,7 @@ public enum Operations {
     }
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
@@ -51454,21 +51558,29 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/platform`.
                     public var platform: Operations.createSimulator.Input.Body.jsonPayload.platformPayload?
+                    /// How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/wait_seconds`.
+                    public var wait_seconds: Swift.Int?
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
                     ///   - device: The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
                     ///   - platform: `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+                    ///   - wait_seconds: How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
                     public init(
                         device: Swift.String? = nil,
-                        platform: Operations.createSimulator.Input.Body.jsonPayload.platformPayload? = nil
+                        platform: Operations.createSimulator.Input.Body.jsonPayload.platformPayload? = nil,
+                        wait_seconds: Swift.Int? = nil
                     ) {
                         self.device = device
                         self.platform = platform
+                        self.wait_seconds = wait_seconds
                     }
                     public enum CodingKeys: String, CodingKey {
                         case device
                         case platform
+                        case wait_seconds
                     }
                     public init(from decoder: any Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -51480,9 +51592,14 @@ public enum Operations {
                             Operations.createSimulator.Input.Body.jsonPayload.platformPayload.self,
                             forKey: .platform
                         )
+                        self.wait_seconds = try container.decodeIfPresent(
+                            Swift.Int.self,
+                            forKey: .wait_seconds
+                        )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
                             "device",
-                            "platform"
+                            "platform",
+                            "wait_seconds"
                         ])
                     }
                 }
@@ -51518,6 +51635,14 @@ public enum Operations {
                         public var device_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/device_type`.
                         public var device_type: Swift.String
+                        /// Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/error_code`.
+                        public var error_code: Swift.String?
+                        /// What a `failed` simulator's create failed with, as an error's `message`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/error_message`.
+                        public var error_message: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/id`.
                         public var id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/inserted_at`.
@@ -51530,15 +51655,15 @@ public enum Operations {
                         public var platform: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/runtime`.
                         public var runtime: Swift.String?
-                        /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                        /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/sandbox_id`.
-                        public var sandbox_id: Swift.String
+                        public var sandbox_id: Swift.String?
                         /// The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/session`.
                         public var session: Swift.String
-                        /// `creating` or `ready`; an open string.
+                        /// `creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/state`.
                         public var state: Swift.String
@@ -51547,28 +51672,34 @@ public enum Operations {
                         /// - Parameters:
                         ///   - device_id: The simulator's UDID, or the emulator's adb serial, once created.
                         ///   - device_type:
+                        ///   - error_code: Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`.
+                        ///   - error_message: What a `failed` simulator's create failed with, as an error's `message`.
                         ///   - id:
                         ///   - inserted_at:
                         ///   - last_active_at:
                         ///   - platform: `ios` or `android`; an open string.
                         ///   - runtime:
-                        ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
+                        ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`.
                         ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
-                        ///   - state: `creating` or `ready`; an open string.
+                        ///   - state: `creating`, `ready`, or `failed` when its create failed after the create request answered; an open string.
                         public init(
                             device_id: Swift.String? = nil,
                             device_type: Swift.String,
+                            error_code: Swift.String? = nil,
+                            error_message: Swift.String? = nil,
                             id: Swift.String,
                             inserted_at: Foundation.Date,
                             last_active_at: Foundation.Date,
                             platform: Swift.String? = nil,
                             runtime: Swift.String? = nil,
-                            sandbox_id: Swift.String,
+                            sandbox_id: Swift.String? = nil,
                             session: Swift.String,
                             state: Swift.String
                         ) {
                             self.device_id = device_id
                             self.device_type = device_type
+                            self.error_code = error_code
+                            self.error_message = error_message
                             self.id = id
                             self.inserted_at = inserted_at
                             self.last_active_at = last_active_at
@@ -51581,6 +51712,8 @@ public enum Operations {
                         public enum CodingKeys: String, CodingKey {
                             case device_id
                             case device_type
+                            case error_code
+                            case error_message
                             case id
                             case inserted_at
                             case last_active_at
@@ -51599,6 +51732,14 @@ public enum Operations {
                             self.device_type = try container.decode(
                                 Swift.String.self,
                                 forKey: .device_type
+                            )
+                            self.error_code = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .error_code
+                            )
+                            self.error_message = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .error_message
                             )
                             self.id = try container.decode(
                                 Swift.String.self,
@@ -51620,7 +51761,7 @@ public enum Operations {
                                 Swift.String.self,
                                 forKey: .runtime
                             )
-                            self.sandbox_id = try container.decode(
+                            self.sandbox_id = try container.decodeIfPresent(
                                 Swift.String.self,
                                 forKey: .sandbox_id
                             )
@@ -51635,6 +51776,8 @@ public enum Operations {
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "device_id",
                                 "device_type",
+                                "error_code",
+                                "error_message",
                                 "id",
                                 "inserted_at",
                                 "last_active_at",
@@ -193937,6 +194080,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/access_token`.
                         public var access_token: Swift.String
+                        /// The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/dashboard_url`.
+                        public var dashboard_url: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/simulator_id`.
                         public var simulator_id: Swift.String
                         /// The simulator's stream secret, the same for every viewer.
@@ -193955,18 +194102,21 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - access_token: Admits the caller through the gateway while they keep access to the simulator. A secret.
+                        ///   - dashboard_url: The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret.
                         ///   - simulator_id:
                         ///   - stream_token: The simulator's stream secret, the same for every viewer.
                         ///   - url: The view's HTTPS URL on the sandbox-ports domain.
                         ///   - websocket_url: Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames and takes touch, key, button, text and paste messages as JSON.
                         public init(
                             access_token: Swift.String,
+                            dashboard_url: Swift.String,
                             simulator_id: Swift.String,
                             stream_token: Swift.String,
                             url: Swift.String,
                             websocket_url: Swift.String
                         ) {
                             self.access_token = access_token
+                            self.dashboard_url = dashboard_url
                             self.simulator_id = simulator_id
                             self.stream_token = stream_token
                             self.url = url
@@ -193974,6 +194124,7 @@ public enum Operations {
                         }
                         public enum CodingKeys: String, CodingKey {
                             case access_token
+                            case dashboard_url
                             case simulator_id
                             case stream_token
                             case url
@@ -193984,6 +194135,10 @@ public enum Operations {
                             self.access_token = try container.decode(
                                 Swift.String.self,
                                 forKey: .access_token
+                            )
+                            self.dashboard_url = try container.decode(
+                                Swift.String.self,
+                                forKey: .dashboard_url
                             )
                             self.simulator_id = try container.decode(
                                 Swift.String.self,
@@ -194003,6 +194158,7 @@ public enum Operations {
                             )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "access_token",
+                                "dashboard_url",
                                 "simulator_id",
                                 "stream_token",
                                 "url",

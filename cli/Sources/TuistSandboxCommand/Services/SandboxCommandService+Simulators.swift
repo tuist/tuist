@@ -379,7 +379,10 @@ extension SandboxCommandService {
 
     private static func simulatorLine(_ simulator: ServerSimulator) -> String {
         let runtime = simulator.runtime.map { " (\($0))" } ?? ""
-        return "\(simulator.id)  \(simulator.device_type)\(runtime)  \(simulator.state)  on sandbox \(simulator.sandbox_id)"
+        // A simulator still waiting for a Mac, or whose create failed, has none.
+        let host = simulator.sandbox_id.map { "  on sandbox \($0)" } ?? ""
+        let error = simulator.error_message.map { ": \($0)" } ?? ""
+        return "\(simulator.id)  \(simulator.device_type)\(runtime)  \(simulator.state)\(error)\(host)"
     }
 }
 
