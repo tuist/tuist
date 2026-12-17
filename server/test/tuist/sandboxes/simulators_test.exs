@@ -199,7 +199,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert {:error, :not_recording} = Query.run({:simulator, :record_stop}, account, args)
   end
 
-  test "Android emulators pack three to an account's android Linux host, apart from its Macs, and install APK Previews" do
+  test "each Android emulator gets its own android Linux host, apart from the account's Macs, and installs APK Previews" do
     account = AccountsFixtures.account_fixture()
     test_pid = self()
 
@@ -208,7 +208,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
         {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
 
       account, attrs, opts ->
-        assert %{platform: :linux, template: "android", vcpus: 8, memory_mb: 16_384} = attrs
+        assert %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 12} = attrs
         assert opts[:simulator_host]
         {:ok, sandbox_fixture(account: account, platform: :linux, template: "android")}
     end)
@@ -251,9 +251,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     refute_received {:emulator, _}
 
     stub(Tuist.FeatureFlags, :android_emulators_enabled?, fn ^account -> true end)
-    emulators = for _ <- 1..4, do: elem(Simulators.create(account, nil, platform: :android), 1)
+    emulators = for _ <- 1..2, do: elem(Simulators.create(account, nil, platform: :android), 1)
 
-    assert emulators |> Enum.frequencies_by(& &1.sandbox_id) |> Map.values() |> Enum.sort() == [1, 3]
+    assert emulators |> Enum.map(& &1.sandbox_id) |> Enum.uniq() |> length() == 2
     refute mac_simulator.sandbox_id in Enum.map(emulators, & &1.sandbox_id)
 
     assert Enum.all?(

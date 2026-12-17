@@ -1730,10 +1730,12 @@ socket, the poller and the caller share a replica:
   `ReapSimulatorsWorker` (every minute) deletes simulators idle 15 minutes and
   creates stuck 5.
   An Android emulator (`platform: :android`, default device `pixel_7`) is an
-  AVD named by the row's id on an 8 vCPU / 16 GiB Linux sandbox of the
-  `android` template, three to a host (one idle API 34 emulator held 3.6 GiB
-  and needs 7.2 GB of disk to start); its host never holds the account's iOS
-  simulators, and an install from a Preview takes its APK build.
+  AVD named by the row's id on its own 8 GiB Linux sandbox of the `android`
+  template (2 guaranteed vCPUs, 12 GB workspace; one idle API 34 emulator held
+  about 4 GiB and needs 7.2 GB of disk to start). Three to a 16 GiB host needed
+  4 guaranteed vCPUs on one node, which peak hours refused for minutes. Its
+  host never holds the account's iOS simulators, and an install from a
+  Preview takes its APK build.
   What the app did comes back through simulator-only actions (`logs`,
   `crashes`, `crash`, `record_start`, `record_stop`): logs are always one
   app's process (the whole device logs about 70 MB/s), crash reports are the

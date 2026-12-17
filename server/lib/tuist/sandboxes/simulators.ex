@@ -45,7 +45,7 @@ defmodule Tuist.Sandboxes.Simulators do
   # each: two filled the VM, a third's create took up to 143 s and missed its
   # AXe warm-up, and a fourth restarted the guest. Six was measured on idle
   # iOS 26.5 home screens (2026-12-01).
-  @max_per_host %{ios: 3, android: 3}
+  @max_per_host %{ios: 3, android: 1}
   @idle_seconds 900
   # A simulator still `creating` after this lost its caller.
   @stuck_seconds 300
@@ -58,14 +58,17 @@ defmodule Tuist.Sandboxes.Simulators do
   # `os_version` alone keeps the default Xcode, so both are pinned.
   @host_shape %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-27"}
   # Android emulators run on a Linux sandbox of the `android` template, whose
-  # KVM guest kernel exposes /dev/kvm (infra/sandbox-kvm-kernel). On staging
-  # (2026-12-14) one idle API 34 emulator held 3.6 GiB and two took 4.4 GiB
-  # of a 4 vCPU / 8 GiB sandbox, so three share 8 vCPU / 16 GiB. Each
-  # emulator's AVD keeps a 6 GB data partition and needs 7.2 GB free to
-  # start, so 24 GB holds three. A larger workspace only raised the host's
-  # disk ceiling: production (2026-12-16) refused a 40 GB one on every node
-  # for disk while it still placed Orbs.
-  @android_host_shape %{platform: :linux, vcpus: 8, memory_mb: 16_384, workspace_gb: 24}
+  # KVM guest kernel exposes /dev/kvm (infra/sandbox-kvm-kernel), one
+  # emulator to a host. One idle API 34 emulator held 3.6 GiB of an 8 GiB
+  # sandbox (staging, 2026-12-14) and 3.9 GiB in production (2026-12-17), so
+  # 8 GiB leaves it headroom without leaning on bursting, and the host is
+  # guaranteed 2 vCPUs (`Sandbox.guaranteed_cpu_milli/1`). Three to a
+  # 16 GiB host needed 4 guaranteed vCPUs on one node, which peak hours in
+  # production refused for minutes (2026-12-16 and 17). The emulator's AVD
+  # keeps a 6 GB data partition and needs 7.2 GB free to start, so 12 GB
+  # holds it; a larger workspace only raises the host's disk ceiling
+  # (production refused a 40 GB one on every node, 2026-12-16).
+  @android_host_shape %{platform: :linux, vcpus: 4, memory_mb: 8192, workspace_gb: 12}
   @default_device %{ios: "iPhone 18 Pro", android: "pixel_7"}
   @host_states [:creating, :running, :resuming, :paused]
   # Every create looks for a host under this lock, so two creates do not
