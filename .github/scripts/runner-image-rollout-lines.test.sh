@@ -53,4 +53,15 @@ if [ "$out" != "$want" ]; then
   echo "want: $want" >&2
   exit 1
 fi
+# A held line is left out of the rollout and the probes; the others still move.
+echo '{"bundle-27.stacked": "held"}' > "$tmp/held.json"
+out="$(HELD_LINES_FILE="$tmp/held.json" bash runner-image-rollout-lines.sh "$tmp/pools.json" \
+  "{\"27.1-macos-27\": \"$b\"}" \
+  "{\"26.6\": \"$b\", \"bundle-27\": \"$c\", \"26.3\": \"$b\", \"26.1\": \"$b\"}" \
+  "$tmp/bundles.json")"
+got="$(jq -c '[.lines[].line, .probes[].line]' <<< "$out")"
+if [ "$got" != '["26.6.stacked","27.1-macos-27.standalone","26.6.stacked","27.1-macos-27.standalone"]' ]; then
+  echo "held: got $got" >&2
+  exit 1
+fi
 echo "runner-image-rollout-lines.sh: ok"

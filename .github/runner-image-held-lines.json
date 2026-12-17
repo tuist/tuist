@@ -1,0 +1,3 @@
+{
+  "bundle-26.stacked": "Zocdoc's UI shards fail when xcodebuild clones a pre-booted simulator (\"denied by service delegate ... Busy\"). Hold the line on the image it runs until the durable fix ships; see https://ampcode.com/threads/T-01a284a3-673a-74bd-a856-3a66dc25e8af."
+}

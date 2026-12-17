@@ -17,14 +17,22 @@
 #   {"<bundle key>": ["<xcode>", ...]}. Prints {"lines": [...], "probes": [...]}:
 #   the rollout's lines ({line, candidate_pool, baseline_image, target_image})
 #   and the probe plan ({line, pool, dispatch_label, image, xcodes}).
+#
+# A line named in `.github/runner-image-held-lines.json` (`HELD_LINES_FILE`),
+# {"<line>": "<reason>"}, is left out: a release never moves it, and the
+# chart keeps rendering its pools on the image `tuist-runner-line-images`
+# records for it. Remove the entry to let the next release move it again.
 set -euo pipefail
 
 pools="${1:?usage: runner-image-rollout-lines.sh <pools.json> <digests-json> <stacked-digests-json> <bundles.json>}"
 digests="${2:?}"
 stacked="${3:?}"
 bundles="${4:?}"
+held_file="${HELD_LINES_FILE:-$(dirname "$0")/../runner-image-held-lines.json}"
+held='{}'
+[ ! -f "$held_file" ] || held="$(jq -c . "$held_file")"
 
-jq -c --argjson standalone "$digests" --argjson stacked "$stacked" --slurpfile bundles "$bundles" '
+jq -c --argjson standalone "$digests" --argjson stacked "$stacked" --slurpfile bundles "$bundles" --argjson held "$held" '
   [.items[]
    | (.metadata.labels // {}) as $l
    | select((.spec.os // "darwin") == "darwin")
@@ -34,6 +42,7 @@ jq -c --argjson standalone "$digests" --argjson stacked "$stacked" --slurpfile b
    | ($l["tuist.dev/xcode-version"] // "") as $xcode
    | (if $bundle != "" then $bundle else $xcode end) as $key
    | select($variant != "" and $key != "" and (.spec.dispatchLabel // "") != "")
+   | select($held["\($key).\($variant)"] == null)
    | select(.spec.image | test("@sha256:[a-f0-9]{64}$"))
    | ((if $variant == "stacked" then $stacked else $standalone end)[$key] // "") as $digest
    | select($digest != "")

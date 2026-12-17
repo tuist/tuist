@@ -27,6 +27,12 @@ images="${2:?usage: runner-image-announce.sh <namespace> <images-json> <version>
 version="${3:?usage: runner-image-announce.sh <namespace> <images-json> <version> <staging>}"
 staging="${4:?usage: runner-image-announce.sh <namespace> <images-json> <version> <staging>}"
 profiles_file="${PROFILES_FILE:-infra/runner-image/profiles.json}"
+# A held line (runner-image-rollout-lines.sh) keeps the image announced for
+# it, so hosts do not stage a release it will not move to.
+held_file="${HELD_LINES_FILE:-$(dirname "$0")/../runner-image-held-lines.json}"
+held='{}'
+[ ! -f "$held_file" ] || held="$(jq -c . "$held_file")"
+images="$(jq -c --argjson held "$held" 'with_entries(select($held[.key] == null))' <<< "$images")"
 now="${NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 name=tuist-upcoming-runner-images
 
