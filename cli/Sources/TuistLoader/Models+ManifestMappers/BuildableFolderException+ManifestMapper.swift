@@ -12,17 +12,8 @@ extension XcodeGraph.BuildableFolderException {
         buildableFolder: AbsolutePath,
         fileSystem: FileSysteming
     ) async throws -> Self {
-        var excluded: [AbsolutePath] = []
-        for pattern in manifest.excluded {
-            let expandedPaths = try await fileSystem.manifestGlob(directory: buildableFolder, include: [pattern]).collect()
-            excluded.append(contentsOf: expandedPaths.sorted())
-        }
-
-        var included: [AbsolutePath] = []
-        for pattern in manifest.included {
-            let expandedPaths = try await fileSystem.manifestGlob(directory: buildableFolder, include: [pattern]).collect()
-            included.append(contentsOf: expandedPaths.sorted())
-        }
+        let excluded = try await paths(matching: manifest.excluded, in: buildableFolder, fileSystem: fileSystem)
+        let included = try await paths(matching: manifest.included, in: buildableFolder, fileSystem: fileSystem)
 
         let compilerFlags = Dictionary(uniqueKeysWithValues: try manifest.compilerFlags.map {
             (buildableFolder.appending(try RelativePath(validating: $0.0)), $0.1)
@@ -43,5 +34,17 @@ extension XcodeGraph.BuildableFolderException {
             target: manifest.target,
             included: included
         )
+    }
+
+    /// Expands the patterns in one glob, so patterns that start from the same directory (such as several `**/…` ones)
+    /// share a single walk of the folder. The paths are sorted and deduplicated, so generated projects don't depend on
+    /// the glob's order or on how many patterns match a path.
+    private static func paths(
+        matching patterns: [String],
+        in buildableFolder: AbsolutePath,
+        fileSystem: FileSysteming
+    ) async throws -> [AbsolutePath] {
+        guard !patterns.isEmpty else { return [] }
+        return Set(try await fileSystem.manifestGlob(directory: buildableFolder, include: patterns).collect()).sorted()
     }
 }
