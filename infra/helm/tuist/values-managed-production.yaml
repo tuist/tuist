@@ -862,20 +862,57 @@ postgresql:
     walStorage:
       size: "50Gi"
       storageClass: "scw-local-nvme"
-    # Requests sized to fit three instances under hard pod anti-affinity
-    # alongside the rest of the pool tenants; limits left generous so
-    # Postgres runtime peaks aren't capped by the scheduling budget. At
-    # 4 CPUs the primary, averaging 2, was throttled 15-17% of the time and
-    # single writes stalled for up to a second (December 2026).
+    # Every instance runs on the dedicated md-postgres pool (ccx33, 8 vCPU /
+    # 32 GB, tainted tuist.dev/stateful=postgres). On 2026-12-17 a switchover
+    # put the primary on a 16 GB general node; the scheduler only saw its
+    # 6Gi request, the 16Gi limit was the whole node, and the node ran out of
+    # memory with the database on it.
+    #
+    # Moving an instance means re-cloning it: its WAL is on its old node's
+    # local disk, so after this change its new pod stays Pending until its
+    # two PVCs and its pod are deleted and CNPG rebuilds it on the pool.
+    # CNPG rolls replicas before the primary, so its closing switchover
+    # always lands on an instance that already moved.
+    #
+    # Supervised, so that switchover waits for someone to promote a replica
+    # off-peak, after warming its cache: a switchover onto a cold primary set
+    # off the 2026-12-16 outage. Every later rolling update (image bumps,
+    # preloaded libraries) also waits for a manual promote.
+    primaryUpdateStrategy: supervised
+    nodeSelector:
+      node.cluster.x-k8s.io/pool: postgres
+    tolerations:
+      - key: tuist.dev/stateful
+        operator: Equal
+        value: postgres
+        effect: NoSchedule
+    # Guaranteed QoS (requests = limits), as CloudNativePG recommends: the
+    # scheduler reserves what a primary really uses (10-14 GiB, every
+    # instance sized for it since any can be promoted), a runaway backend is
+    # killed inside the container rather than taking the node, and CNPG
+    # keeps the postmaster's low OOM score. shared_buffers (4GB) is the
+    # suggested 25% of it. 6 of the node's 8 dedicated CPUs leaves room for
+    # the DaemonSets; at 4 CPUs the primary, averaging 2, was throttled
+    # 15-17% of the time and single writes stalled for up to a second.
     resources:
       requests:
-        cpu: "1500m"
-        memory: "6Gi"
+        cpu: "6000m"
+        memory: "16Gi"
       limits:
-        cpu: "8000m"
+        cpu: "6000m"
         memory: "16Gi"
     backup:
       destinationPath: s3://tuist-prod-pg-backups/
+      # Requests = limits so the instance pods are Guaranteed (see
+      # `resources` above). The sidecar used at most 0.21 GiB in December
+      # 2026; one CPU paces the daily base backup's two gzip jobs.
+      sidecarResources:
+        requests:
+          cpu: "1000m"
+          memory: "1Gi"
+        limits:
+          cpu: "1000m"
+          memory: "1Gi"
 
 clickhouse:
   managed:
