@@ -66,7 +66,13 @@ for env in staging canary production; do
     web_connections=$((2 * replicas * web_pool))
     pooled_connections=$((2 * pooler_instances * 3 * (backend_pool + reserve_pool)))
     required_connections=$((web_connections + pooled_connections + 30))
-    postgres="$(jq -c '.[] | select(.apiVersion == "postgresql.cnpg.io/v1" and .kind == "Cluster")' "$WORK/tuist-$env.json")"
+    # Managed values render the Cluster in its own release (infra/helm/cnpg-cluster).
+    render "cnpg-cluster-$env" tuist-cnpg-cluster "$HELM/cnpg-cluster" --set tuistRelease=tuist \
+      -f "$HELM/tuist/values-managed-common.yaml" \
+      -f "$HELM/tuist/values-managed-$env.yaml" \
+      -f "$HELM/tuist/values-ci.yaml"
+    postgres="$(jq -c '.[] | select(.apiVersion == "postgresql.cnpg.io/v1" and .kind == "Cluster")' "$WORK/tuist-$env.json" "$WORK/cnpg-cluster-$env.json")"
+    [ -n "$postgres" ] || fail "$env: neither the tuist nor the cnpg-cluster release renders the CNPG Cluster"
     max_connections="$(jq -r '.spec.postgresql.parameters.max_connections | tonumber' <<<"$postgres")"
     [ "$max_connections" -ge "$required_connections" ] ||
       fail "$env: max_connections $max_connections < rollout budget $required_connections ($web_connections web + $pooled_connections pooled + 30 operational reserve)"
