@@ -69,11 +69,13 @@ defmodule Tuist.Sandboxes.Simulators do
   # 8 GiB leaves it headroom without leaning on bursting, and the host is
   # guaranteed 2 vCPUs (`Sandbox.guaranteed_cpu_milli/1`). Three to a
   # 16 GiB host needed 4 guaranteed vCPUs on one node, which peak hours in
-  # production refused for minutes (2026-12-16 and 17). The emulator's AVD
-  # keeps a 6 GB data partition and needs 7.2 GB free to start, so 12 GB
-  # holds it; a larger workspace only raises the host's disk ceiling
-  # (production refused a 40 GB one on every node, 2026-12-16).
-  @android_host_shape %{platform: :linux, vcpus: 4, memory_mb: 8192, workspace_gb: 12}
+  # production refused for minutes (2026-12-16 and 17). The workspace holds
+  # the AVD: emulator 37.3.10 refuses to start pixel_7 with less than 12 GiB
+  # free there ("need 12288.00 MB"; a 12 GB workspace had 11.1 GiB,
+  # production 2026-12-17), and a running emulator used 6.2 GB of a 24 GB
+  # one, so 16 GB holds it. A larger workspace only raises the host's disk
+  # ceiling (production refused a 40 GB one on every node, 2026-12-16).
+  @android_host_shape %{platform: :linux, vcpus: 4, memory_mb: 8192, workspace_gb: 16}
   @default_device %{ios: "iPhone 18 Pro", android: "pixel_7"}
   @host_states [:creating, :running, :resuming, :paused]
   # Every create looks for a host under this lock, so two creates do not

@@ -270,7 +270,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
         {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
 
       account, attrs, opts ->
-        assert %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 12} = attrs
+        assert %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16} = attrs
         assert opts[:simulator_host]
         {:ok, sandbox_fixture(account: account, platform: :linux, template: "android")}
     end)

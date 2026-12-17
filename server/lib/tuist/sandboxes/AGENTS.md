@@ -1748,8 +1748,8 @@ socket, the poller and the caller share a replica:
   gone row.
   An Android emulator (`platform: :android`, default device `pixel_7`) is an
   AVD named by the row's id on its own 8 GiB Linux sandbox of the `android`
-  template (2 guaranteed vCPUs, 12 GB workspace; one idle API 34 emulator held
-  about 4 GiB and needs 7.2 GB of disk to start). Three to a 16 GiB host needed
+  template (2 guaranteed vCPUs, 16 GB workspace; one idle API 34 emulator held
+  about 4 GiB, and the emulator refuses to start with under 12 GiB free). Three to a 16 GiB host needed
   4 guaranteed vCPUs on one node, which peak hours refused for minutes. Its
   host never holds the account's iOS simulators, and an install from a
   Preview takes its APK build.
