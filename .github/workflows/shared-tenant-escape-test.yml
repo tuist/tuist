@@ -53,11 +53,17 @@ jobs:
           set -euo pipefail
           tart delete "$VM_NAME" 2>/dev/null || true
           tart clone "$IMAGE" "$VM_NAME"
-          # The macOS sandbox shape, where the SIP-off results were measured:
-          # at the image's default size two booting simulators starved the
-          # guest until even a tenant's ls took minutes.
+          # As close to the macOS sandbox shape (8 vCPU / 24 GiB), where the
+          # SIP-off results were measured, as the builder allows: at the image's
+          # default (4 vCPU / 8 GiB) two booting simulators starved the guest
+          # until even a tenant's ls took minutes.
           echo "default: $(tart get "$VM_NAME" --format json | tr -d '\n' | cut -c1-200)"
-          tart set "$VM_NAME" --cpu 8 --memory 24576
+          # Virtualization.framework refuses more than the host allows, so leave
+          # the host 8 GiB when it has less than 32.
+          host_mb=$(( $(sysctl -n hw.memsize) / 1048576 ))
+          mem=$(( host_mb - 8192 < 24576 ? host_mb - 8192 : 24576 ))
+          echo "host ${host_mb} MiB, guest 8 vCPU ${mem} MiB"
+          tart set "$VM_NAME" --cpu 8 --memory "$mem"
           env_dir="$RUNNER_TEMP/escape-test-env"
           mkdir -p "$env_dir"
           echo "TUIST_SANDBOX=1" > "$env_dir/tuist.env"
