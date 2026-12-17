@@ -54,19 +54,38 @@ Reported, not failures: every user's process arguments are visible (macOS has no
 mode is on. A second tenant's simulator boots in 24 to 86 s because the tenant
 has no login session.
 
-### With SIP on (2026-12-16, partial)
+### With SIP on (2026-12-17, partial)
 
-Image `tuist-runner:macos-bundle-27-macos-27-0.90.1-stacked-sip-on`, run
-[49863491240](https://github.com/tuist/tuist/actions/runs/49863491240).
-`harden` finishes in about 2.5 min, but with SIP on these writes don't fail,
-they block, so `bounded` gave up on each after 10 s:
+Image `tuist-runner:macos-bundle-27-macos-27-0.90.1-stacked-sip-on`, runs
+[49863491240](https://github.com/tuist/tuist/actions/runs/49863491240) and
+[50009819611](https://github.com/tuist/tuist/actions/runs/50009819611). Each
+check gets 60 s; one that runs out fails as hung.
 
-- `launchctl config user umask 077`
-- writing `/usr/lib/cron/cron.allow` and `/usr/lib/cron/at.allow`
+`harden` finishes in about 2.5 min, but with SIP on three writes block instead
+of failing, and `bounded` gives up on each after 10 s: `launchctl config user
+umask 077`, and writing `/usr/lib/cron/cron.allow` and `/usr/lib/cron/at.allow`.
+After the network wall's LaunchDaemon started, `pfctl -a tuist-tenants -s
+rules` printed no rules 3 s later, so it is unverified that the wall loads with
+SIP on.
 
-The escape test passed SIP enabled, every group check, `sudo -n` and `su`, then
-hung on the next check, a tenant running `crontab -`, until the 25 min limit.
-So no file, process, network or simulator check has run with SIP on yet. The
-crontab hang is in the same `/usr/lib/cron` path as the blocked `cron.allow`
-write. Why writes there block instead of failing is unverified.
+Passed: SIP enabled, the ten group checks, `sudo`, `su`, launchctl into the
+other tenant's domain, every home, `/tmp`, `/var/tmp` and `/Users/Shared`
+check, and tenant files defaulting to `600`.
 
+Failed:
+
+- **`crontab -` and `at` hang** as a tenant instead of being refused. Whether
+  the entry is installed after all is unverified.
+- **World-writable paths `harden` fixes with SIP off stay open**:
+  directories without the sticky bit (`/Library/Preferences/Audio/Data`,
+  `/Library/AppStore`, `/System/Library/AssetsV2/locks/...`) and files
+  (`/Library/Apple/System/Library/Receipts/com.apple.files.data-template.plist`,
+  `/private/var/db/spindump/UUIDToBinaryLocations`). Presumably SIP refuses
+  the chmod; unverified.
+- **The host share is listable**: `/Volumes/My Shared Files` shows `env`. On a
+  sandbox that share holds `tuist.env`, so a shared VM must not mount it where
+  tenants can read it.
+
+The suite then hung for 20 minutes in the setuid/setgid `find /` run as root,
+which has no time limit, so no process, network or simulator check has run with
+SIP on.
