@@ -39,7 +39,8 @@ body {
   flex-direction: column;
   gap: var(--noora-spacing-6);
   box-sizing: border-box;
-  padding: var(--noora-spacing-4) var(--noora-spacing-2) var(--noora-spacing-2);
+  /* Hosts draw the frame edge-to-edge in the chat column, so the card brings its own inset. */
+  padding: var(--noora-spacing-4) var(--noora-spacing-6) var(--noora-spacing-2);
   max-width: 640px;
 
   & > [data-part="header"] {
