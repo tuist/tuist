@@ -11,6 +11,30 @@ defmodule Tuist.Application.RuntimeChildren do
   """
 
   alias Tuist.Processor.XCResultTempDirs
+  alias Tuist.Tests.TestCaseRun
+
+  # Each test report flush fans out to many materialized views. Coalesce
+  # concurrent pods' writes before they fill the fetch pool that Struo's
+  # quorum inserts need. Attachment authorization still waits for the flush.
+  def test_case_run_buffer(hosted?) do
+    opts =
+      if hosted? do
+        [
+          settings: [
+            async_insert: 1,
+            wait_for_async_insert: 1,
+            async_insert_use_adaptive_busy_timeout: 0,
+            async_insert_busy_timeout_ms: 750,
+            async_insert_deduplicate: 1,
+            deduplicate_blocks_in_dependent_materialized_views: 1
+          ]
+        ]
+      else
+        []
+      end
+
+    Supervisor.child_spec({TestCaseRun.Buffer, opts}, id: TestCaseRun.Buffer)
+  end
 
   def cluster([]), do: []
 

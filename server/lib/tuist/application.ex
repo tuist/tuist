@@ -41,7 +41,6 @@ defmodule Tuist.Application do
   alias Tuist.Tests.TestCase
   alias Tuist.Tests.TestCaseEvent
   alias Tuist.Tests.TestCaseFailure
-  alias Tuist.Tests.TestCaseRun
   alias Tuist.Tests.TestCaseRunArgument
   alias Tuist.Tests.TestCaseRunAttachment
   alias Tuist.Tests.TestCaseRunRepetition
@@ -366,7 +365,7 @@ defmodule Tuist.Application do
           Supervisor.child_spec(TestRunDestination.Buffer, id: TestRunDestination.Buffer),
           Supervisor.child_spec(TestRunError.Buffer, id: TestRunError.Buffer),
           Supervisor.child_spec(TestRunStressCandidate.Buffer, id: TestRunStressCandidate.Buffer),
-          Supervisor.child_spec(TestCaseRun.Buffer, id: TestCaseRun.Buffer),
+          RuntimeChildren.test_case_run_buffer(Environment.tuist_hosted?()),
           Supervisor.child_spec(TestModuleRun.Buffer, id: TestModuleRun.Buffer),
           Supervisor.child_spec(TestSuiteRun.Buffer, id: TestSuiteRun.Buffer),
           Supervisor.child_spec(TestCase.Buffer, id: TestCase.Buffer),

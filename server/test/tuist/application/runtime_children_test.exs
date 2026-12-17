@@ -6,6 +6,17 @@ defmodule Tuist.Application.RuntimeChildrenTest do
   alias Tuist.Environment
   alias Tuist.Processor.XCResultTempDirs
 
+  test "only hosted case buffers coalesce writes and wait for a deduplicated flush" do
+    %{start: {_, _, [hosted]}} = RuntimeChildren.test_case_run_buffer(true)
+    %{start: {_, _, [self_hosted]}} = RuntimeChildren.test_case_run_buffer(false)
+    settings = hosted[:insert_opts][:settings]
+    assert settings[:async_insert] == 1
+    assert settings[:wait_for_async_insert] == 1
+    assert settings[:async_insert_deduplicate] == 1
+    assert settings[:deduplicate_blocks_in_dependent_materialized_views] == 1
+    assert Keyword.delete(hosted[:insert_opts], :settings) == self_hosted[:insert_opts]
+  end
+
   describe "cluster/1" do
     test "starts discovery whenever a topology is configured" do
       topologies = [kubernetes: [strategy: DNS]]
