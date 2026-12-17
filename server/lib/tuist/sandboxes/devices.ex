@@ -598,12 +598,19 @@ defmodule Tuist.Sandboxes.Devices do
     a shell pm path "$1" 2>/dev/null | grep -q '^package:' || exit #{@app_not_found}
   }
   # Installs the APK at $1 (replacing a copy, test-only builds allowed) and
-  # prints its package name.
+  # prints its package name: the third-party package whose APK path is new,
+  # since every install, a reinstall too, gets a fresh code path. The
+  # template has no build-tools, so `apkanalyzer manifest` cannot read it.
   install_apk() {
-    id="$(apkanalyzer manifest application-id "$1" 2>/dev/null)" || { echo "The file is not an APK." >&2; exit #{@not_simulator_app}; }
+    before="$(a shell pm list packages -f -3 | tr -d '\\r')"
     out="$(a install -r -t "$1" 2>&1)" || {
-      case "$out" in *INSTALL_FAILED_NO_MATCHING_ABIS*) exit #{@not_simulator_app} ;; esac
+      case "$out" in
+        *INSTALL_FAILED_NO_MATCHING_ABIS*) exit #{@not_simulator_app} ;;
+        *INSTALL_PARSE_FAILED*|*INSTALL_FAILED_INVALID_APK*) echo "The file is not an APK." >&2; exit #{@not_simulator_app} ;;
+      esac
       printf '%s\\n' "$out" >&2; exit 1; }
+    id="$(a shell pm list packages -f -3 | tr -d '\\r' | grep -vxF -e "$before" | sed -n 's/^package:.*=//p' | head -n 1)"
+    [ -n "$id" ] || { echo "The APK installed, but its package was not found." >&2; exit 1; }
     printf '%s' "$id"
   }
   # Restarts the app at its launcher activity.
