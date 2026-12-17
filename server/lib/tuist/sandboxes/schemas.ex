@@ -1,6 +1,7 @@
 defmodule Tuist.Sandboxes.Schemas do
   @moduledoc "Shared HTTP and MCP contracts for the public sandbox surface (`Tuist.Sandboxes.Query`)."
   alias OpenApiSpex.Schema
+  alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Sandbox
 
   @statuses ["active", "idle", "starting", "resuming", "paused", "archived", "failed"]
@@ -429,6 +430,79 @@ defmodule Tuist.Sandboxes.Schemas do
           )
       })
 
+  def response(:set_simulator_location),
+    do:
+      object("SimulatorLocation", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        mode: %Schema{type: :string, description: "`point`, `route`, `scenario` or `cleared`."}
+      })
+
+  def response(:push_simulator_notification),
+    do:
+      object("SimulatorNotificationSent", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        app_id: %Schema{type: :string}
+      })
+
+  def response(:simulator_settings),
+    do:
+      object("SimulatorSettings", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        appearance: %Schema{type: :string, nullable: true, description: "`light` or `dark`."},
+        increase_contrast: %Schema{type: :boolean, nullable: true},
+        content_size: %Schema{type: :string, nullable: true, description: "The Dynamic Type text size."}
+      })
+
+  def response(:simulator_status_bar),
+    do:
+      object("SimulatorStatusBar", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        cleared: %Schema{type: :boolean, description: "Whether every override was dropped."},
+        overrides: %Schema{
+          type: :object,
+          additionalProperties: true,
+          description: "The overrides this call set; earlier ones of other fields stay."
+        }
+      })
+
+  def response(:simulator_clipboard),
+    do:
+      object("SimulatorClipboard", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        text: %Schema{type: :string, description: "The pasteboard's text."},
+        truncated: %Schema{type: :boolean, description: "Whether the text was cut to its first 900 KB."}
+      })
+
+  def response(:set_simulator_clipboard), do: response(:simulator_clipboard)
+
+  def response(:simulator_privacy),
+    do:
+      object("SimulatorPrivacy", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        action: %Schema{type: :string},
+        service: %Schema{type: :string},
+        app_id: %Schema{type: :string, nullable: true}
+      })
+
+  def response(:simulator_apps),
+    do:
+      object("SimulatorApps", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        apps:
+          array(
+            object("SimulatorApp", %{
+              app_id: %Schema{type: :string, description: "The bundle identifier."},
+              name: %Schema{type: :string, nullable: true},
+              version: %Schema{type: :string, nullable: true},
+              url_schemes: %Schema{
+                type: :array,
+                items: %Schema{type: :string},
+                description: "The URL schemes the app registered, which open its deep links."
+              }
+            })
+          )
+      })
+
   def response(:simulator_crash),
     do:
       object("SimulatorCrash", %{
@@ -721,6 +795,21 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  @doc """
+  The body of a simulator-only action, such as `:set_simulator_location`: its
+  fields without the account and simulator, which come from the path.
+  """
+  def simulator_body(action) do
+    schema = inputs(action)
+
+    %{
+      schema
+      | title: Macro.camelize(Atom.to_string(action)),
+        properties: Map.drop(schema.properties, [:account_handle, :simulator_id]),
+        required: schema.required -- [:account_handle, :simulator_id]
+    }
+  end
+
   def simulator_install,
     do: %{
       object("SimulatorInstall", %{
@@ -903,6 +992,117 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp fields(:install_simulator_app), do: Map.put(simulator_install().properties, :simulator_id, uuid())
 
+  defp fields(action) when action in [:simulator_clipboard, :simulator_apps], do: %{simulator_id: uuid()}
+
+  defp fields(:set_simulator_location) do
+    coordinate = %{
+      latitude: %Schema{type: :number, minimum: -90, maximum: 90},
+      longitude: %Schema{type: :number, minimum: -180, maximum: 180}
+    }
+
+    Map.merge(coordinate, %{
+      simulator_id: uuid(),
+      route: %Schema{
+        type: :array,
+        minItems: 2,
+        maxItems: 1000,
+        items: %{object("SimulatorRoutePoint", coordinate) | required: [:latitude, :longitude]},
+        description: "Points the device travels between, in order, at `speed_mps`; it keeps the last one."
+      },
+      speed_mps: %Schema{
+        type: :number,
+        minimum: 0.1,
+        maximum: 1000,
+        description: "A route's speed in meters a second. Defaults to 20."
+      },
+      scenario: %Schema{
+        type: :string,
+        enum: Devices.location_scenarios(),
+        description: "One of Xcode's moving location scenarios, which loops."
+      },
+      clear: %Schema{type: :boolean, description: "Stop any route and drop the simulated location."}
+    })
+  end
+
+  defp fields(:push_simulator_notification) do
+    %{
+      simulator_id: uuid(),
+      app_id: %Schema{type: :string, minLength: 1, maxLength: 255, description: "The installed app's bundle identifier."},
+      payload: %Schema{
+        type: :object,
+        additionalProperties: true,
+        description:
+          ~s(The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.)
+      }
+    }
+  end
+
+  defp fields(:simulator_settings) do
+    %{
+      simulator_id: uuid(),
+      appearance: %Schema{type: :string, enum: ["light", "dark"]},
+      increase_contrast: %Schema{type: :boolean, description: "The Increase Contrast accessibility setting."},
+      content_size: %Schema{
+        type: :string,
+        enum: Devices.content_sizes(),
+        description: "The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes."
+      }
+    }
+  end
+
+  defp fields(:simulator_status_bar) do
+    %{
+      simulator_id: uuid(),
+      time: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 64,
+        description: "The time shown, such as `9:41`; an ISO 8601 date and time sets the date too."
+      },
+      data_network: %Schema{
+        type: :string,
+        enum: ~w(hide wifi 3g 4g lte lte-a lte+ 5g 5g+ 5g-uwb 5g-uc)
+      },
+      wifi_mode: %Schema{type: :string, enum: ~w(searching failed active)},
+      wifi_bars: %Schema{type: :integer, minimum: 0, maximum: 3},
+      cellular_mode: %Schema{type: :string, enum: ~w(notSupported searching failed active)},
+      cellular_bars: %Schema{type: :integer, minimum: 0, maximum: 4},
+      operator_name: %Schema{type: :string, maxLength: 64, description: "The carrier's name; empty hides it."},
+      battery_state: %Schema{type: :string, enum: ~w(charging charged discharging)},
+      battery_level: %Schema{type: :integer, minimum: 0, maximum: 100},
+      clear: %Schema{type: :boolean, description: "Drop every override instead of setting any."}
+    }
+  end
+
+  defp fields(:set_simulator_clipboard) do
+    %{
+      simulator_id: uuid(),
+      text: %Schema{type: :string, maxLength: 100_000, description: "The text to put on the pasteboard."}
+    }
+  end
+
+  defp fields(:simulator_privacy) do
+    %{
+      simulator_id: uuid(),
+      action: %Schema{
+        type: :string,
+        enum: ~w(grant revoke reset),
+        description: "`grant` or `revoke` without a prompt, or `reset` so the app asks again."
+      },
+      service: %Schema{
+        type: :string,
+        enum: Devices.privacy_services(),
+        description: "The permission; `all` is every one."
+      },
+      app_id: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 255,
+        description: "The installed app's bundle identifier. Optional only for `reset`, which then resets every app."
+      }
+    }
+  end
+
   defp fields(:create_device) do
     %{
       sandbox_id: uuid(),
@@ -965,9 +1165,20 @@ defmodule Tuist.Sandboxes.Schemas do
       device: device_input("A booted device, by name or ID. Defaults to the booted one."),
       input: %Schema{
         type: :string,
-        enum: ["tap", "swipe", "type", "key", "button"],
+        enum: ["tap", "swipe", "type", "key", "button", "pinch", "rotate"],
         description:
-          "`tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`) or `button` (`button`)."
+          "`tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
+      },
+      scale: %Schema{
+        type: :number,
+        minimum: 0.05,
+        maximum: 10,
+        description: "A pinch's end distance between the fingers over their start: above 1 zooms in, below 1 out."
+      },
+      direction: %Schema{
+        type: :string,
+        enum: ["left", "right"],
+        description: "Which way `rotate` turns the device, a quarter turn."
       },
       x: point.("Points from the left, as the accessibility tree's frames give them; not screenshot pixels."),
       y: point.("Points from the top."),
@@ -1166,6 +1377,18 @@ defmodule Tuist.Sandboxes.Schemas do
   defp required(:install_simulator_app), do: [:account_handle, :simulator_id]
   defp required(:simulator_logs), do: [:account_handle, :simulator_id, :app_id]
   defp required(:simulator_crash), do: [:account_handle, :simulator_id, :name]
+  defp required(:push_simulator_notification), do: [:account_handle, :simulator_id, :app_id, :payload]
+  defp required(:set_simulator_clipboard), do: [:account_handle, :simulator_id, :text]
+  defp required(:simulator_privacy), do: [:account_handle, :simulator_id, :action, :service]
+
+  defp required(action)
+       when action in [
+              :simulator_clipboard,
+              :simulator_apps,
+              :set_simulator_location,
+              :simulator_settings,
+              :simulator_status_bar
+            ], do: [:account_handle, :simulator_id]
 
   defp required(action)
        when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording, :open_simulator_view],

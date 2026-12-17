@@ -51,6 +51,33 @@ defmodule Tuist.Sandboxes.Devices do
   @recording_stop_wait_seconds 20
   @emulator_boot_seconds 120
   @android_template "android"
+  # What `simctl` on Xcode 27.2 offers (`simctl location <device> list`,
+  # `simctl help ui`, `simctl help privacy`; there is no camera service).
+  @location_scenarios %{
+    "city_run" => "City Run",
+    "city_bicycle_ride" => "City Bicycle Ride",
+    "freeway_drive" => "Freeway Drive"
+  }
+  @default_route_speed 20
+  @max_route_points 1000
+  @max_push_bytes 4096
+  @appearances ~w(light dark)
+  @content_sizes ~w(extra-small small medium large extra-large extra-extra-large extra-extra-extra-large
+                    accessibility-medium accessibility-large accessibility-extra-large
+                    accessibility-extra-extra-large accessibility-extra-extra-extra-large)
+  @status_bar_fields %{
+    "time" => "TUIST_TIME",
+    "data_network" => "TUIST_DATA_NETWORK",
+    "wifi_mode" => "TUIST_WIFI_MODE",
+    "wifi_bars" => "TUIST_WIFI_BARS",
+    "cellular_mode" => "TUIST_CELLULAR_MODE",
+    "cellular_bars" => "TUIST_CELLULAR_BARS",
+    "operator_name" => "TUIST_OPERATOR_NAME",
+    "battery_state" => "TUIST_BATTERY_STATE",
+    "battery_level" => "TUIST_BATTERY_LEVEL"
+  }
+  @privacy_services ~w(all calendar contacts-limited contacts location location-always photos-add photos
+                       media-library microphone motion reminders siri)
 
   # With `TUIST_SESSION`, `sim` works in that session's own CoreSimulator
   # device set, so agent sessions sharing a Mac neither list nor drive each
@@ -333,6 +360,14 @@ defmodule Tuist.Sandboxes.Devices do
                       out="$(printf '%s' "$TUIST_TEXT" | "$axe" --output json type --stdin --udid "$udid" 2>&1)" || { printf '%s\\n' "$out" >&2; exit 1; } ;;
                     key) run key "$TUIST_KEY" ;;
                     button) run button "$TUIST_BUTTON" ;;
+                    # AXe builds before the runner image's staging pin have neither.
+                    pinch)
+                      "$axe" gesture --help 2>&1 | grep -q pinch || exit #{@input_unavailable}
+                      if [ -n "${TUIST_X:-}" ]; then run gesture pinch --scale "$TUIST_SCALE" -x "$TUIST_X" -y "$TUIST_Y"
+                      else run gesture pinch --scale "$TUIST_SCALE"; fi ;;
+                    rotate)
+                      "$axe" rotate --help >/dev/null 2>&1 || exit #{@input_unavailable}
+                      run rotate "$TUIST_DIRECTION" ;;
                     *) exit 1 ;;
                   esac
                   printf '%s' "$udid"
@@ -491,6 +526,125 @@ defmodule Tuist.Sandboxes.Devices do
                         wc -c < "$rec/video.mp4" | tr -d ' '
                         rm -f "$rec/video.mp4"
                         """
+
+  # The simulated world and the device's settings, one `simctl` verb each.
+  # simctl answers some failures with exit status 0: `location set` when the
+  # device's location service timed out, and `ui content_size` given a size it
+  # does not know (Xcode 27.2, 2026-12-17). So `checked` fails on its
+  # messages too, and prints the output of a run that succeeded.
+  @checked """
+  checked() {
+    local out status
+    out="$(sim "$@" 2>&1)"; status=$?
+    case "$out" in *"An error was encountered"* | *"Invalid argument"*) status=1 ;; esac
+    [ "$status" -eq 0 ] || { printf '%s\\n' "$out" >&2; exit 1; }
+    printf '%s' "$out"
+  }
+  """
+
+  # `privacy grant` for an app that is not installed succeeds doing nothing, and
+  # `push` to one fails with "Source is not authorized", so both check first.
+  @require_app """
+  require_app() { sim get_app_container "$TUIST_DEVICE" "$1" >/dev/null 2>&1 || exit #{@app_not_found}; }
+  """
+
+  # `start` and `run` return at once and the device follows the route until
+  # the next location action.
+  @location_script @prelude <>
+                     @require_booted <>
+                     @checked <>
+                     """
+                     case "$TUIST_LOCATION" in
+                       set) checked location "$TUIST_DEVICE" set "$TUIST_POINTS" >/dev/null ;;
+                       route) printf '%s\\n' "$TUIST_POINTS" | checked location "$TUIST_DEVICE" start --speed="$TUIST_SPEED" - >/dev/null ;;
+                       scenario) checked location "$TUIST_DEVICE" run "$TUIST_SCENARIO" >/dev/null ;;
+                       clear) checked location "$TUIST_DEVICE" clear >/dev/null ;;
+                       *) exit 1 ;;
+                     esac
+                     """
+
+  @push_script @prelude <>
+                 @require_booted <>
+                 @checked <>
+                 @require_app <>
+                 """
+                 require_app "$TUIST_APP_ID"
+                 printf '%s' "$TUIST_PAYLOAD" | checked push "$TUIST_DEVICE" "$TUIST_APP_ID" - >/dev/null
+                 """
+
+  # Sets the options given, then prints all three, one per line.
+  @settings_script @prelude <>
+                     @require_booted <>
+                     @checked <>
+                     """
+                     [ -z "${TUIST_APPEARANCE:-}" ] || checked ui "$TUIST_DEVICE" appearance "$TUIST_APPEARANCE" >/dev/null
+                     [ -z "${TUIST_CONTRAST:-}" ] || checked ui "$TUIST_DEVICE" increase_contrast "$TUIST_CONTRAST" >/dev/null
+                     [ -z "${TUIST_CONTENT_SIZE:-}" ] || checked ui "$TUIST_DEVICE" content_size "$TUIST_CONTENT_SIZE" >/dev/null
+                     for option in appearance increase_contrast content_size; do checked ui "$TUIST_DEVICE" "$option"; echo; done
+                     """
+
+  # Each override arrives as its own variable, set only when the caller gave
+  # it; an operator name may be empty, which hides it.
+  @status_bar_script @prelude <>
+                       @require_booted <>
+                       @checked <>
+                       """
+                       if [ "${TUIST_CLEAR:-}" = 1 ]; then checked status_bar "$TUIST_DEVICE" clear >/dev/null; exit 0; fi
+                       args=()
+                       [ -z "${TUIST_TIME:-}" ] || args+=(--time "$TUIST_TIME")
+                       [ -z "${TUIST_DATA_NETWORK:-}" ] || args+=(--dataNetwork "$TUIST_DATA_NETWORK")
+                       [ -z "${TUIST_WIFI_MODE:-}" ] || args+=(--wifiMode "$TUIST_WIFI_MODE")
+                       [ -z "${TUIST_WIFI_BARS:-}" ] || args+=(--wifiBars "$TUIST_WIFI_BARS")
+                       [ -z "${TUIST_CELLULAR_MODE:-}" ] || args+=(--cellularMode "$TUIST_CELLULAR_MODE")
+                       [ -z "${TUIST_CELLULAR_BARS:-}" ] || args+=(--cellularBars "$TUIST_CELLULAR_BARS")
+                       [ -z "${TUIST_OPERATOR_NAME+x}" ] || args+=(--operatorName "$TUIST_OPERATOR_NAME")
+                       [ -z "${TUIST_BATTERY_STATE:-}" ] || args+=(--batteryState "$TUIST_BATTERY_STATE")
+                       [ -z "${TUIST_BATTERY_LEVEL:-}" ] || args+=(--batteryLevel "$TUIST_BATTERY_LEVEL")
+                       [ "${#args[@]}" -gt 0 ] || exit 1
+                       checked status_bar "$TUIST_DEVICE" override "${args[@]}" >/dev/null
+                       """
+
+  # The text goes through stdin, never the command line.
+  @set_clipboard_script @prelude <>
+                          @require_booted <>
+                          @checked <>
+                          ~s(printf '%s' "$TUIST_TEXT" | checked pbcopy "$TUIST_DEVICE" >/dev/null\n)
+
+  # Prints 1 when the text was cut to its first bytes, else 0, then the text.
+  @clipboard_script @prelude <>
+                      @require_booted <>
+                      """
+                      out="$(mktemp /tmp/tuist-clipboard.XXXXXX)" || exit 1; trap 'rm -f "$out" "$out.err"' EXIT
+                      sim pbpaste "$TUIST_DEVICE" >"$out" 2>"$out.err" && ! grep -q "An error was encountered" "$out.err" ||
+                        { cat "$out.err" >&2; exit 1; }
+                      if [ "$(wc -c < "$out")" -gt #{@max_output_bytes} ]; then echo 1; head -c #{@max_output_bytes} "$out"
+                      else echo 0; cat "$out"; fi
+                      """
+
+  @privacy_script @prelude <>
+                    @require_booted <>
+                    @checked <>
+                    @require_app <>
+                    """
+                    [ -z "${TUIST_APP_ID:-}" ] || require_app "$TUIST_APP_ID"
+                    checked privacy "$TUIST_DEVICE" "$TUIST_PRIVACY" "$TUIST_SERVICE" ${TUIST_APP_ID:+"$TUIST_APP_ID"} >/dev/null
+                    """
+
+  # The apps installed on the device, read from their bundles, so a device
+  # that is shut down lists them too: one per line, the bundle ID, name,
+  # version and the `CFBundleURLTypes` as JSON, separated by tabs.
+  @apps_script @prelude <>
+                 """
+                 case "$TUIST_DEVICE" in "" | *[!0-9A-F-]*) exit #{@device_not_found} ;; esac
+                 sim list devices | grep -qF "($TUIST_DEVICE)" || exit #{@device_not_found}
+                 key() { printf '%s' "$(/usr/bin/plutil -extract "$1" raw -o - "$app/Info.plist" 2>/dev/null)" | tr '\\t\\n' '  '; }
+                 for app in "${set_dir:-$HOME/Library/Developer/CoreSimulator/Devices}/$TUIST_DEVICE"/data/Containers/Bundle/Application/*/*.app; do
+                   [ -f "$app/Info.plist" ] || continue
+                   name="$(key CFBundleDisplayName)"; [ -n "$name" ] || name="$(key CFBundleName)"
+                   types="$(/usr/bin/plutil -extract CFBundleURLTypes json -o - "$app/Info.plist" 2>/dev/null | tr -d '\\n')"
+                   printf '%s\\t%s\\t%s\\t%s\\n' "$(key CFBundleIdentifier)" "$name" "$(key CFBundleShortVersionString)" "${types:-[]}"
+                 done
+                 """
 
   # The compilation cache proxy's launch agent ran at login, before the Mac
   # had a Tuist session (its snapshot's build removes the one it stored), and
@@ -937,7 +1091,15 @@ defmodule Tuist.Sandboxes.Devices do
     record_stop: @record_stop_script,
     screenshot: @screenshot_script,
     view_status: @view_status_script,
-    view_wait: @view_wait_script
+    view_wait: @view_wait_script,
+    location: @location_script,
+    push: @push_script,
+    settings: @settings_script,
+    status_bar: @status_bar_script,
+    clipboard: @clipboard_script,
+    set_clipboard: @set_clipboard_script,
+    privacy: @privacy_script,
+    apps: @apps_script
   }
 
   @android_scripts %{
@@ -1168,7 +1330,12 @@ defmodule Tuist.Sandboxes.Devices do
   label or ID waits up to 5 seconds for the element, as the script's does.
   """
   def helper_op(params) do
-    with {:ok, _env} <- input_env(params), do: {:ok, helper_op(params["input"], params)}
+    with {:ok, _env} <- input_env(params) do
+      # Pinch and rotate are AXe gestures the helper does not send yet, so they run the script.
+      if params["input"] in ~w(pinch rotate),
+        do: {:error, :helper_unavailable},
+        else: {:ok, helper_op(params["input"], params)}
+    end
   end
 
   defp helper_op("tap", params) do
@@ -1325,6 +1492,320 @@ defmodule Tuist.Sandboxes.Devices do
     end
   end
 
+  # The simulated world and the device's settings. Each takes the caller's
+  # string-keyed `params` and `opts` naming the `device` (a UDID, or `booted`)
+  # and `session`, validates the values before any exec, and runs one script.
+
+  @doc "Xcode's moving location scenarios, by the names `set_location/3` takes."
+  def location_scenarios, do: Map.keys(@location_scenarios)
+
+  @doc """
+  Simulates `device`'s location with exactly one of: `latitude` and
+  `longitude`, a fixed point; `route`, at least two points the device
+  travels between at `speed_mps` meters a second (default #{@default_route_speed});
+  `scenario`, one of Xcode's moving scenarios (`location_scenarios/0`); or
+  `clear: true`, which stops any route and the simulated location. A route
+  or scenario keeps going until the next call. Returns the `mode` it set.
+  """
+  def set_location(%Sandbox{} = sandbox, params, opts) do
+    with {:ok, mode, env} <- location_env(params),
+         {:ok, _} <- run(sandbox, :location, device_env(env, opts), @background_boot_wait_seconds + 60, opts[:device]),
+         do: {:ok, %{device: device(opts), mode: mode}}
+  end
+
+  @doc """
+  Delivers `payload`, an APNs payload object with an `aps` key, of at most
+  #{@max_push_bytes} bytes as JSON, to the installed app `app_id` as a remote
+  notification. The simulator refuses it (`:simulator_failed`, "Source is not
+  authorized") for an app that never asked for notification permission.
+  """
+  def push(%Sandbox{} = sandbox, params, opts) do
+    with {:ok, payload} <- push_payload(Map.update(params, "payload", nil, &stringify/1)),
+         env = %{"TUIST_APP_ID" => params["app_id"], "TUIST_PAYLOAD" => payload},
+         {:ok, _} <- run(sandbox, :push, device_env(env, opts), @background_boot_wait_seconds + 60, opts[:device]),
+         do: {:ok, %{device: device(opts), app_id: params["app_id"]}}
+  end
+
+  def content_sizes, do: @content_sizes
+
+  @doc """
+  Sets the given `appearance` (`light`, `dark`), `increase_contrast` (a
+  boolean) and `content_size` (the Dynamic Type size, `content_sizes/0`), and
+  returns all three; without any it only reads them. A value the runtime does
+  not report is nil.
+  """
+  def settings(%Sandbox{} = sandbox, params, opts) do
+    with {:ok, env} <- settings_env(params),
+         {:ok, stdout} <-
+           run(sandbox, :settings, device_env(env, opts), @background_boot_wait_seconds + 60, opts[:device]),
+         [appearance, contrast, size] <- stdout |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) do
+      {:ok,
+       %{
+         device: device(opts),
+         appearance: if(appearance in @appearances, do: appearance),
+         increase_contrast: Map.get(%{"enabled" => true, "disabled" => false}, contrast),
+         content_size: if(size in @content_sizes, do: size)
+       }}
+    else
+      {:error, _reason} = error -> error
+      _ -> {:error, {:simulator_failed, "The sandbox did not report the device's settings."}}
+    end
+  end
+
+  def status_bar_fields, do: Map.keys(@status_bar_fields)
+
+  @doc """
+  Overrides what the status bar shows with the fields of `status_bar_fields/0`
+  given in `params`, such as `time` and `battery_level`, keeping earlier
+  overrides of the others, or with `clear: true` drops every override.
+  Returns the overrides this call set.
+  """
+  def status_bar(%Sandbox{} = sandbox, params, opts) do
+    overrides = Map.filter(Map.take(params, Map.keys(@status_bar_fields)), fn {_key, value} -> value != nil end)
+    clear? = params["clear"] == true
+
+    env =
+      if clear?,
+        do: %{"TUIST_CLEAR" => "1"},
+        else: Map.new(overrides, fn {key, value} -> {@status_bar_fields[key], to_string(value)} end)
+
+    cond do
+      clear? and overrides != %{} ->
+        {:error, {:invalid_input, "Pass status bar overrides or `clear: true`, not both."}}
+
+      env == %{} ->
+        {:error, {:invalid_input, "Pass at least one status bar override, or `clear: true`."}}
+
+      true ->
+        with {:ok, _} <- run(sandbox, :status_bar, device_env(env, opts), 60, opts[:device]),
+             do: {:ok, %{device: device(opts), cleared: clear?, overrides: overrides}}
+    end
+  end
+
+  @doc "The text on `device`'s pasteboard, its first #{@max_output_bytes} bytes (`truncated: true` past them)."
+  def clipboard(%Sandbox{} = sandbox, opts) do
+    with {:ok, stdout} <- run(sandbox, :clipboard, device_env(%{}, opts), 60, opts[:device]) do
+      case stdout do
+        "0\n" <> text -> {:ok, %{device: device(opts), text: text, truncated: false}}
+        "1\n" <> text -> {:ok, %{device: device(opts), text: valid_prefix(text), truncated: true}}
+        _ -> {:error, {:simulator_failed, "The sandbox did not report the pasteboard."}}
+      end
+    end
+  end
+
+  @doc "Puts `text` on `device`'s pasteboard, for the app to paste."
+  def set_clipboard(%Sandbox{} = sandbox, text, opts) when is_binary(text) do
+    with {:ok, _} <- run(sandbox, :set_clipboard, device_env(%{"TUIST_TEXT" => text}, opts), 60, opts[:device]),
+         do: {:ok, %{device: device(opts), text: text, truncated: false}}
+  end
+
+  def set_clipboard(%Sandbox{}, _text, _opts), do: {:error, {:invalid_input, "Setting the clipboard needs `text`."}}
+
+  def privacy_services, do: @privacy_services
+
+  @doc """
+  Grants, revokes or resets (`action`) the app `app_id`'s access to a
+  privacy `service` (`privacy_services/0`) without the system prompt. A reset
+  without `app_id` resets every app's. Some changes terminate the app.
+  """
+  def privacy(%Sandbox{} = sandbox, params, opts) do
+    %{"action" => action, "service" => service} = Map.merge(%{"action" => nil, "service" => nil}, params)
+    app_id = params["app_id"]
+
+    cond do
+      action not in ~w(grant revoke reset) ->
+        {:error, {:invalid_input, "`action` is one of grant, revoke or reset."}}
+
+      service not in @privacy_services ->
+        {:error, {:invalid_input, "`service` is one of #{Enum.join(@privacy_services, ", ")}."}}
+
+      action != "reset" and not present?(app_id) ->
+        {:error, {:invalid_input, "Granting or revoking access needs the app's `app_id`."}}
+
+      true ->
+        env = %{"TUIST_PRIVACY" => action, "TUIST_SERVICE" => service, "TUIST_APP_ID" => app_id || ""}
+
+        with {:ok, _} <- run(sandbox, :privacy, device_env(env, opts), @background_boot_wait_seconds + 60, opts[:device]),
+             do: {:ok, %{device: device(opts), action: action, service: service, app_id: app_id}}
+    end
+  end
+
+  @doc """
+  The apps installed on `device`, a UDID, with each one's `app_id`, `name`,
+  `version` and the `url_schemes` it registered, which `open_url/4` opens.
+  """
+  def apps(%Sandbox{} = sandbox, opts) do
+    with {:ok, stdout} <- run(sandbox, :apps, device_env(%{}, opts), 60, opts[:device]) do
+      apps =
+        for line <- String.split(stdout, "\n", trim: true),
+            [id, name, version, types] <- [String.split(line, "\t", parts: 4)],
+            id = String.trim(id),
+            id != "" do
+          %{app_id: id, name: blank_to_nil(name), version: blank_to_nil(version), url_schemes: url_schemes(types)}
+        end
+
+      {:ok, %{device: device(opts), apps: Enum.sort_by(apps, & &1.app_id)}}
+    end
+  end
+
+  defp device_env(env, opts), do: Map.merge(env, with_session(%{"TUIST_DEVICE" => device(opts)}, opts[:session]))
+
+  defp device(opts), do: opts[:device] || "booted"
+
+  defp location_env(params) do
+    point? = params["latitude"] != nil or params["longitude"] != nil
+
+    modes = [
+      point: point?,
+      route: params["route"] != nil,
+      scenario: params["scenario"] != nil,
+      clear: params["clear"] == true
+    ]
+
+    case for({mode, true} <- modes, do: mode) do
+      [mode] ->
+        location_env(mode, params)
+
+      _ ->
+        {:error,
+         {:invalid_input, "Pass exactly one of `latitude` and `longitude`, `route`, `scenario` or `clear: true`."}}
+    end
+  end
+
+  defp location_env(:point, params) do
+    case coordinate(params) do
+      {:ok, point} -> {:ok, "point", %{"TUIST_LOCATION" => "set", "TUIST_POINTS" => point}}
+      :error -> {:error, {:invalid_input, "A location needs `latitude` (-90 to 90) and `longitude` (-180 to 180)."}}
+    end
+  end
+
+  defp location_env(:route, params), do: route_env(params)
+
+  defp location_env(:scenario, params) do
+    case Map.fetch(@location_scenarios, params["scenario"]) do
+      {:ok, name} -> {:ok, "scenario", %{"TUIST_LOCATION" => "scenario", "TUIST_SCENARIO" => name}}
+      :error -> {:error, {:invalid_input, "`scenario` is one of #{Enum.join(location_scenarios(), ", ")}."}}
+    end
+  end
+
+  defp location_env(:clear, _params), do: {:ok, "cleared", %{"TUIST_LOCATION" => "clear"}}
+
+  defp route_env(params) do
+    speed = params["speed_mps"] || @default_route_speed
+    points = if is_list(params["route"]), do: Enum.map(params["route"], &coordinate(stringify(&1))), else: [:error]
+
+    cond do
+      length(points) not in 2..@max_route_points or :error in points ->
+        {:error,
+         {:invalid_input,
+          "A `route` needs 2 to #{@max_route_points} points, each with `latitude` (-90 to 90) and `longitude` (-180 to 180)."}}
+
+      not (is_number(speed) and speed > 0 and speed <= 1000) ->
+        {:error, {:invalid_input, "`speed_mps` must be above 0 and at most 1000 meters a second."}}
+
+      true ->
+        {:ok, "route",
+         %{
+           "TUIST_LOCATION" => "route",
+           "TUIST_POINTS" => Enum.map_join(points, "\n", fn {:ok, point} -> point end),
+           "TUIST_SPEED" => decimal(speed, 2)
+         }}
+    end
+  end
+
+  # simctl reads '.' decimals and a ',' between latitude and longitude.
+  defp coordinate(%{"latitude" => lat, "longitude" => lon})
+       when is_number(lat) and lat >= -90 and lat <= 90 and is_number(lon) and lon >= -180 and lon <= 180,
+       do: {:ok, "#{decimal(lat, 7)},#{decimal(lon, 7)}"}
+
+  defp coordinate(_point), do: :error
+
+  defp decimal(value, decimals), do: :erlang.float_to_binary(value * 1.0, [:compact, decimals: decimals])
+
+  defp push_payload(%{"app_id" => app_id, "payload" => %{"aps" => %{}} = payload})
+       when is_binary(app_id) and app_id != "" do
+    json = JSON.encode!(payload)
+
+    if byte_size(json) <= @max_push_bytes,
+      do: {:ok, json},
+      else:
+        {:error,
+         {:invalid_input,
+          "The push `payload` is #{byte_size(json)} bytes as JSON; APNs takes at most #{@max_push_bytes}."}}
+  end
+
+  defp push_payload(_params),
+    do:
+      {:error,
+       {:invalid_input,
+        ~s(A push needs `app_id` and `payload`, an object with an `aps` object, such as {"aps": {"alert": "Hello"}}.)}}
+
+  defp settings_env(params) do
+    errors =
+      [
+        params["appearance"] not in [nil | @appearances] && "`appearance` is light or dark.",
+        params["increase_contrast"] not in [nil, true, false] && "`increase_contrast` is true or false.",
+        params["content_size"] not in [nil | @content_sizes] &&
+          "`content_size` is one of #{Enum.join(@content_sizes, ", ")}."
+      ]
+
+    case Enum.find(errors, & &1) do
+      nil ->
+        {:ok,
+         Map.reject(
+           %{
+             "TUIST_APPEARANCE" => params["appearance"],
+             "TUIST_CONTRAST" =>
+               case params["increase_contrast"] do
+                 true -> "enabled"
+                 false -> "disabled"
+                 nil -> nil
+               end,
+             "TUIST_CONTENT_SIZE" => params["content_size"]
+           },
+           fn {_key, value} -> is_nil(value) end
+         )}
+
+      message ->
+        {:error, {:invalid_input, message}}
+    end
+  end
+
+  defp url_schemes(json) do
+    case JSON.decode(json) do
+      {:ok, types} when is_list(types) ->
+        types
+        |> Enum.flat_map(fn
+          %{"CFBundleURLSchemes" => schemes} when is_list(schemes) -> Enum.filter(schemes, &is_binary/1)
+          _type -> []
+        end)
+        |> Enum.uniq()
+
+      _ ->
+        []
+    end
+  end
+
+  defp blank_to_nil(value) do
+    case String.trim(value) do
+      "" -> nil
+      value -> value
+    end
+  end
+
+  # The API's validation casts nested objects' keys to atoms; MCP leaves them strings.
+  defp stringify(%{} = map), do: Map.new(map, fn {key, value} -> {to_string(key), stringify(value)} end)
+  defp stringify(list) when is_list(list), do: Enum.map(list, &stringify/1)
+  defp stringify(value), do: value
+
+  # A cut at a byte count can split a character.
+  defp valid_prefix(text) do
+    case :unicode.characters_to_binary(text) do
+      valid when is_binary(valid) -> valid
+      {_error, valid, _rest} -> valid
+    end
+  end
+
   @doc """
   Makes `device`'s live view serve on `port` of the Mac, starting simstream
   as a sandbox command unless it already serves there, and answers once it
@@ -1426,7 +1907,30 @@ defmodule Tuist.Sandboxes.Devices do
       else: {:error, "A button needs `button`: one of #{Enum.join(@buttons, ", ")}."}
   end
 
-  defp input_env(_input, _params), do: {:error, "`input` is one of tap, swipe, type, key or button."}
+  defp input_env("pinch", params) do
+    scale = params["scale"]
+
+    cond do
+      not (is_number(scale) and scale > 0 and scale != 1) ->
+        {:error, "A pinch needs `scale`, the fingers' end distance over their start: above 1 zooms in, below 1 out."}
+
+      params["x"] == nil and params["y"] == nil ->
+        {:ok, %{"TUIST_SCALE" => decimal(scale, 3)}}
+
+      points?(params, ["x", "y"]) ->
+        {:ok, Map.put(points(params, x: "x", y: "y"), "TUIST_SCALE", decimal(scale, 3))}
+
+      true ->
+        {:error, "A pinch's center needs both `x` and `y`, or neither for the screen's center."}
+    end
+  end
+
+  defp input_env("rotate", %{"direction" => direction}) when direction in ~w(left right),
+    do: {:ok, %{"TUIST_DIRECTION" => direction}}
+
+  defp input_env("rotate", _params), do: {:error, "Rotating needs `direction`: left or right."}
+
+  defp input_env(_input, _params), do: {:error, "`input` is one of tap, swipe, type, key, button, pinch or rotate."}
 
   defp present?(value), do: is_binary(value) and value != ""
   defp points?(params, keys), do: Enum.all?(keys, &(is_number(params[&1]) and params[&1] >= 0))

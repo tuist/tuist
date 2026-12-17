@@ -43,7 +43,16 @@ defmodule TuistWeb.API.SandboxesController do
     :simulator_crash,
     :simulator_view,
     :start_simulator_recording,
-    :stop_simulator_recording
+    :stop_simulator_recording,
+    :set_simulator_location,
+    :push_simulator_notification,
+    :show_simulator_settings,
+    :update_simulator_settings,
+    :set_simulator_status_bar,
+    :get_simulator_clipboard,
+    :set_simulator_clipboard,
+    :set_simulator_privacy,
+    :list_simulator_apps
   ]
 
   # Members, and account tokens with `account:sandboxes:write`, use and
@@ -1233,6 +1242,157 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def stop_simulator_recording(conn, params), do: simulator_action(conn, :record_stop, params)
+
+  # The simulated world and the device's settings: each runs one fixed script
+  # on the simulator's Mac (`Tuist.Sandboxes.Devices`), iOS only.
+  operation(:set_simulator_location,
+    tags: ["Sandbox simulators"],
+    summary: "Simulate a simulator's location.",
+    description:
+      "Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call.",
+    operation_id: "setSimulatorLocation",
+    parameters: @simulator_parameters,
+    request_body: {"Location", "application/json", SandboxSchemas.simulator_body(:set_simulator_location)},
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Location set", "application/json", SandboxSchemas.response(:set_simulator_location)}
+      )
+  )
+
+  def set_simulator_location(conn, params), do: simulator_action(conn, :set_location, params)
+
+  operation(:push_simulator_notification,
+    tags: ["Sandbox simulators"],
+    summary: "Send a push notification to a simulator's app.",
+    description:
+      "Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.",
+    operation_id: "pushSimulatorNotification",
+    parameters: @simulator_parameters,
+    request_body: {"Notification", "application/json", SandboxSchemas.simulator_body(:push_simulator_notification)},
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Notification sent", "application/json", SandboxSchemas.response(:push_simulator_notification)}
+      )
+  )
+
+  def push_simulator_notification(conn, params), do: simulator_action(conn, :push, params)
+
+  operation(:show_simulator_settings,
+    tags: ["Sandbox simulators"],
+    summary: "Get a simulator's appearance, contrast and text size.",
+    operation_id: "getSimulatorSettings",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Settings", "application/json", SandboxSchemas.response(:simulator_settings)}
+      )
+  )
+
+  def show_simulator_settings(conn, params), do: simulator_action(conn, :settings, params)
+
+  operation(:update_simulator_settings,
+    tags: ["Sandbox simulators"],
+    summary: "Change a simulator's appearance, contrast or text size.",
+    description: "Sets the settings given and returns all of them. Running apps see the change at once.",
+    operation_id: "updateSimulatorSettings",
+    parameters: @simulator_parameters,
+    request_body: {"Settings", "application/json", SandboxSchemas.simulator_body(:simulator_settings)},
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Settings", "application/json", SandboxSchemas.response(:simulator_settings)}
+      )
+  )
+
+  def update_simulator_settings(conn, params), do: simulator_action(conn, :settings, params)
+
+  operation(:set_simulator_status_bar,
+    tags: ["Sandbox simulators"],
+    summary: "Override what a simulator's status bar shows.",
+    description:
+      "Overrides the fields given, such as `time: \"9:41\"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.",
+    operation_id: "setSimulatorStatusBar",
+    parameters: @simulator_parameters,
+    request_body: {"Status bar", "application/json", SandboxSchemas.simulator_body(:simulator_status_bar)},
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Status bar", "application/json", SandboxSchemas.response(:simulator_status_bar)}
+      )
+  )
+
+  def set_simulator_status_bar(conn, params), do: simulator_action(conn, :status_bar, params)
+
+  operation(:get_simulator_clipboard,
+    tags: ["Sandbox simulators"],
+    summary: "Read a simulator's pasteboard.",
+    operation_id: "getSimulatorClipboard",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Pasteboard", "application/json", SandboxSchemas.response(:simulator_clipboard)}
+      )
+  )
+
+  def get_simulator_clipboard(conn, params), do: simulator_action(conn, :clipboard, params)
+
+  operation(:set_simulator_clipboard,
+    tags: ["Sandbox simulators"],
+    summary: "Put text on a simulator's pasteboard.",
+    description: "Puts `text` on the pasteboard, so a paste in the app inserts it.",
+    operation_id: "setSimulatorClipboard",
+    parameters: @simulator_parameters,
+    request_body: {"Text", "application/json", SandboxSchemas.simulator_body(:set_simulator_clipboard)},
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Pasteboard", "application/json", SandboxSchemas.response(:set_simulator_clipboard)}
+      )
+  )
+
+  def set_simulator_clipboard(conn, params), do: simulator_action(conn, :set_clipboard, params)
+
+  operation(:set_simulator_privacy,
+    tags: ["Sandbox simulators"],
+    summary: "Grant, revoke or reset an app's privacy permission on a simulator.",
+    description:
+      "Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.",
+    operation_id: "setSimulatorPrivacy",
+    parameters: @simulator_parameters,
+    request_body: {"Permission", "application/json", SandboxSchemas.simulator_body(:simulator_privacy)},
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Permission", "application/json", SandboxSchemas.response(:simulator_privacy)}
+      )
+  )
+
+  def set_simulator_privacy(conn, params), do: simulator_action(conn, :privacy, params)
+
+  operation(:list_simulator_apps,
+    tags: ["Sandbox simulators"],
+    summary: "List the apps installed on a simulator.",
+    description:
+      "Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links.",
+    operation_id: "listSimulatorApps",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"Apps", "application/json", SandboxSchemas.response(:simulator_apps)})
+  )
+
+  def list_simulator_apps(conn, params), do: simulator_action(conn, :apps, params)
 
   defp simulator_action(%{assigns: %{selected_account: account}} = conn, action, params) do
     body = if is_map(conn.body_params), do: string_keys(conn.body_params), else: %{}

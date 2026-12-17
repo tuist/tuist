@@ -267,6 +267,72 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     refute_received {:exec, _, _}
   end
 
+  test "a cloud simulator's world, settings and apps change through the API, with nested values intact", %{
+    account: account
+  } do
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+    devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      env = opts[:env]
+      send(test_pid, {:exec, env})
+
+      stdout =
+        cond do
+          env["TUIST_DEVICE"] == "iPhone 18 Pro" -> udid <> "\n0\n" <> JSON.encode!(devices)
+          Map.has_key?(env, "TUIST_APPEARANCE") -> "light\ndisabled\nlarge\n"
+          true -> ~s(dev.tuist.App\tApp\t1.0\t[{"CFBundleURLSchemes":["tuist"]}]\n)
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    ci = token_conn(account, ["account:sandboxes:write"])
+    base = "/api/accounts/#{account.name}/sandboxes/simulators"
+    %{"id" => id} = ci |> post(base, %{device: "iPhone 18 Pro"}) |> json_response(:created)
+    assert_received {:exec, _}
+
+    assert %{"mode" => "route", "device" => ^udid} =
+             ci
+             |> put("#{base}/#{id}/location", %{
+               route: [%{latitude: 52.52, longitude: 13.405}, %{latitude: 52.53, longitude: 13.41}],
+               speed_mps: 3
+             })
+             |> json_response(:ok)
+
+    assert_received {:exec, %{"TUIST_LOCATION" => "route", "TUIST_POINTS" => "52.52,13.405\n52.53,13.41"}}
+
+    # The payload's nested keys reach the device as the JSON the caller sent.
+    assert %{"app_id" => "dev.tuist.App"} =
+             ci
+             |> post("#{base}/#{id}/push", %{app_id: "dev.tuist.App", payload: %{aps: %{alert: %{title: "Hi"}}}})
+             |> json_response(:ok)
+
+    assert_received {:exec, %{"TUIST_PAYLOAD" => payload}}
+    assert JSON.decode!(payload) == %{"aps" => %{"alert" => %{"title" => "Hi"}}}
+
+    assert %{"appearance" => "light", "increase_contrast" => false, "content_size" => "large"} =
+             ci |> patch("#{base}/#{id}/settings", %{appearance: "dark"}) |> json_response(:ok)
+
+    assert_received {:exec, %{"TUIST_APPEARANCE" => "dark"}}
+
+    assert %{"input" => "pinch"} =
+             ci |> post("#{base}/#{id}/input", %{input: "pinch", scale: 2}) |> json_response(:ok)
+
+    assert_received {:exec, %{"TUIST_INPUT" => "pinch", "TUIST_SCALE" => "2.0"}}
+
+    assert %{"apps" => [%{"app_id" => "dev.tuist.App", "url_schemes" => ["tuist"]}]} =
+             ci |> get("#{base}/#{id}/apps") |> json_response(:ok)
+
+    assert %{"code" => "invalid_input"} =
+             ci |> put("#{base}/#{id}/status-bar", %{clear: true, time: "9:41"}) |> json_response(:bad_request)
+  end
+
   test "a cloud simulator installs only simulator builds of its account's Previews, or its own uploads", %{
     account: account
   } do

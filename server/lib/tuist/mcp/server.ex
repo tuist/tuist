@@ -111,6 +111,14 @@ defmodule Tuist.MCP.Server do
     Tools.OpenSimulatorView,
     Tools.StartSimulatorRecording,
     Tools.StopSimulatorRecording,
+    Tools.SetSimulatorLocation,
+    Tools.PushSimulatorNotification,
+    Tools.UpdateSimulatorSettings,
+    Tools.SetSimulatorStatusBar,
+    Tools.GetSimulatorClipboard,
+    Tools.SetSimulatorClipboard,
+    Tools.SetSimulatorPrivacy,
+    Tools.ListSimulatorApps,
     Tools.DeleteSimulator,
     Tools.DeleteSandbox,
     Tools.StartSandboxCommand,
@@ -261,7 +269,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.122.0",
+      version: "1.123.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

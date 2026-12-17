@@ -232,6 +232,150 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert {:error, :crash_not_found} = Query.run({:simulator, :crash}, account, Map.put(args, "name", "../x.ips"))
   end
 
+  test "the simulated world and settings reach only the simulator's own device, with checked values as environment" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    args = %{"simulator_id" => simulator.id, "device" => "booted", "session" => "other"}
+    test_pid = self()
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:env, opts[:env]})
+
+      stdout =
+        case opts[:env] do
+          %{"TUIST_APPEARANCE" => _} -> "dark\nenabled\naccessibility-large\n"
+          %{"TUIST_TEXT" => _} -> ""
+          %{"TUIST_LOCATION" => _} -> ""
+          %{"TUIST_PRIVACY" => _} -> ""
+          _other -> ""
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    own = fn env ->
+      assert {env["TUIST_DEVICE"], env["TUIST_SESSION"]} == {simulator.device_id, simulator.id}
+      env
+    end
+
+    # A route's points go one per line, '.' decimals and ',' between, whatever their type.
+    assert {:ok, %{mode: "route", device: device}} =
+             Query.run(
+               {:simulator, :set_location},
+               account,
+               Map.merge(args, %{
+                 "route" => [%{latitude: 52, longitude: 13.4049999}, %{"latitude" => -33.8688, "longitude" => 151.2093}],
+                 "speed_mps" => 1.5
+               })
+             )
+
+    assert device == simulator.device_id
+    assert_received {:env, env}
+
+    assert %{"TUIST_LOCATION" => "route", "TUIST_POINTS" => "52.0,13.4049999\n-33.8688,151.2093", "TUIST_SPEED" => "1.5"} =
+             own.(env)
+
+    for bad <- [
+          %{"latitude" => 91, "longitude" => 0},
+          %{"latitude" => 1},
+          %{"latitude" => 1, "longitude" => 2, "clear" => true},
+          %{"route" => [%{"latitude" => 1, "longitude" => 2}]},
+          %{"scenario" => "City Run"},
+          %{}
+        ] do
+      assert {:error, {:invalid_input, _}} = Query.run({:simulator, :set_location}, account, Map.merge(args, bad))
+    end
+
+    assert {:ok, %{mode: "scenario"}} =
+             Query.run({:simulator, :set_location}, account, Map.put(args, "scenario", "city_run"))
+
+    assert_received {:env, %{"TUIST_SCENARIO" => "City Run"}}
+
+    # Every setting the device reports comes back, whatever this call changed.
+    assert {:ok, %{appearance: "dark", increase_contrast: true, content_size: "accessibility-large"}} =
+             Query.run(
+               {:simulator, :settings},
+               account,
+               Map.merge(args, %{"appearance" => "dark", "increase_contrast" => false})
+             )
+
+    assert_received {:env, env}
+    assert %{"TUIST_APPEARANCE" => "dark", "TUIST_CONTRAST" => "disabled"} = own.(env)
+    refute Map.has_key?(env, "TUIST_CONTENT_SIZE")
+
+    assert {:error, {:invalid_input, _}} =
+             Query.run({:simulator, :settings}, account, Map.put(args, "content_size", "huge"))
+
+    # An empty operator name is an override (it hides the carrier), not a missing one.
+    assert {:ok, %{cleared: false}} =
+             Query.run(
+               {:simulator, :status_bar},
+               account,
+               Map.merge(args, %{"time" => "9:41", "operator_name" => "", "battery_level" => 100})
+             )
+
+    assert_received {:env, env}
+    assert %{"TUIST_TIME" => "9:41", "TUIST_OPERATOR_NAME" => "", "TUIST_BATTERY_LEVEL" => "100"} = own.(env)
+
+    assert {:error, {:invalid_input, _}} = Query.run({:simulator, :status_bar}, account, args)
+
+    assert {:error, {:invalid_input, _}} =
+             Query.run({:simulator, :status_bar}, account, Map.merge(args, %{"clear" => true, "time" => "9:41"}))
+
+    assert {:error, {:invalid_input, _}} =
+             Query.run(
+               {:simulator, :push},
+               account,
+               Map.merge(args, %{"app_id" => "dev.tuist.App", "payload" => %{"alert" => "x"}})
+             )
+
+    big = %{"aps" => %{"alert" => String.duplicate("a", 4096)}}
+
+    assert {:error, {:invalid_input, message}} =
+             Query.run({:simulator, :push}, account, Map.merge(args, %{"app_id" => "dev.tuist.App", "payload" => big}))
+
+    assert message =~ "4096"
+
+    assert {:error, {:invalid_input, _}} =
+             Query.run({:simulator, :privacy}, account, Map.merge(args, %{"action" => "grant", "service" => "photos"}))
+
+    assert {:error, {:invalid_input, _}} =
+             Query.run(
+               {:simulator, :privacy},
+               account,
+               Map.merge(args, %{"action" => "grant", "service" => "camera", "app_id" => "a"})
+             )
+
+    assert {:ok, %{app_id: nil}} =
+             Query.run({:simulator, :privacy}, account, Map.merge(args, %{"action" => "reset", "service" => "all"}))
+
+    assert_received {:env, %{"TUIST_PRIVACY" => "reset", "TUIST_SERVICE" => "all", "TUIST_APP_ID" => ""}}
+
+    # The pasteboard holds more than a response carries, cut inside "é".
+    expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 0, stdout: "1\nh\u00E9llo \xC3", stderr: ""}}
+    end)
+
+    assert {:ok, %{text: "h\u00E9llo ", truncated: true}} = Query.run({:simulator, :clipboard}, account, args)
+
+    apps_stdout =
+      ~s(dev.tuist.App\tTuist\t1.2\t[{"CFBundleURLSchemes":["tuist","tuist-dev"]},{"CFBundleURLName":"x"}]\n) <>
+        "dev.tuist.Bare\t\t\t[]\n"
+
+    expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: apps_stdout, stderr: ""}} end)
+
+    assert {:ok,
+            %{
+              apps: [%{app_id: "dev.tuist.App", name: "Tuist", version: "1.2", url_schemes: ["tuist", "tuist-dev"]}, bare]
+            }} =
+             Query.run({:simulator, :apps}, account, args)
+
+    assert bare == %{app_id: "dev.tuist.Bare", name: nil, version: nil, url_schemes: []}
+
+    # Rejected inputs never reached the Mac.
+    refute_received {:env, %{"TUIST_LOCATION" => "set"}}
+  end
+
   test "a stopped recording goes to the account's storage, and stopping without one is not_recording" do
     account = AccountsFixtures.account_fixture()
     {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
@@ -542,6 +686,11 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     Ecto.Adapters.SQL.Sandbox.allow(Repo, self(), session)
     Mimic.allow(Sandboxes, self(), session)
     GenServer.stop(session)
+
+    # Pinch and rotate, which the helper does not send, run the script even with one.
+    pinch = %{"simulator_id" => simulator.id, "input" => "pinch", "scale" => 2}
+    assert {:ok, %{input: "pinch"}} = Query.run({:simulator, :device_input}, account, pinch)
+    assert_received {:exec, %{"TUIST_INPUT" => "pinch", "TUIST_SCALE" => "2.0"}}
 
     # Without a helper, the script runs as before.
     Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [helper_port: nil])

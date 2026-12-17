@@ -1191,6 +1191,15 @@ defmodule TuistWeb.Router do
         post "/simulators/:simulator_id/view", SandboxesController, :simulator_view
         post "/simulators/:simulator_id/recording", SandboxesController, :start_simulator_recording
         delete "/simulators/:simulator_id/recording", SandboxesController, :stop_simulator_recording
+        put "/simulators/:simulator_id/location", SandboxesController, :set_simulator_location
+        post "/simulators/:simulator_id/push", SandboxesController, :push_simulator_notification
+        get "/simulators/:simulator_id/settings", SandboxesController, :show_simulator_settings
+        patch "/simulators/:simulator_id/settings", SandboxesController, :update_simulator_settings
+        put "/simulators/:simulator_id/status-bar", SandboxesController, :set_simulator_status_bar
+        get "/simulators/:simulator_id/clipboard", SandboxesController, :get_simulator_clipboard
+        put "/simulators/:simulator_id/clipboard", SandboxesController, :set_simulator_clipboard
+        post "/simulators/:simulator_id/privacy", SandboxesController, :set_simulator_privacy
+        get "/simulators/:simulator_id/apps", SandboxesController, :list_simulator_apps
         get "/settings", SandboxesController, :show_settings
         patch "/settings", SandboxesController, :update_settings
         get "/", SandboxesController, :index

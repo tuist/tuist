@@ -233,6 +233,23 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # The simulated world and the device's settings.
+  def run({:simulator, action}, account, params)
+      when action in [:set_location, :push, :settings, :status_bar, :clipboard, :set_clipboard, :privacy, :apps] do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+      case action do
+        :set_location -> Simulators.set_location(found, params)
+        :push -> Simulators.push(found, params)
+        :settings -> Simulators.settings(found, params)
+        :status_bar -> Simulators.status_bar(found, params)
+        :clipboard -> Simulators.clipboard(found)
+        :set_clipboard -> Simulators.set_clipboard(found, params["text"])
+        :privacy -> Simulators.privacy(found, params)
+        :apps -> Simulators.apps(found)
+      end
+    end
+  end
+
   def run({:simulator, :upload}, account, params) do
     with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.upload(found)
   end

@@ -298,6 +298,40 @@ defmodule Tuist.Sandboxes.Simulators do
   def crash(%Simulator{} = simulator, name),
     do: on_device(simulator, &Devices.crash(&1, simulator.device_id, name, simulator.id))
 
+  # The simulated world and the device's settings, iOS only: each runs one
+  # `Devices` script on the simulator's own device.
+
+  @doc "Simulates the simulator's location: a point, a route, a scenario, or none (`Devices.set_location/3`)."
+  def set_location(%Simulator{} = simulator, params),
+    do: on_device(simulator, &Devices.set_location(&1, params, device_opts(simulator)))
+
+  @doc "Delivers a remote notification to an installed app (`Devices.push/3`)."
+  def push(%Simulator{} = simulator, params), do: on_device(simulator, &Devices.push(&1, params, device_opts(simulator)))
+
+  @doc "Reads, and with values sets, appearance, contrast and text size (`Devices.settings/3`)."
+  def settings(%Simulator{} = simulator, params),
+    do: on_device(simulator, &Devices.settings(&1, params, device_opts(simulator)))
+
+  @doc "Overrides or clears what the status bar shows (`Devices.status_bar/3`)."
+  def status_bar(%Simulator{} = simulator, params),
+    do: on_device(simulator, &Devices.status_bar(&1, params, device_opts(simulator)))
+
+  @doc "The text on the simulator's pasteboard (`Devices.clipboard/2`)."
+  def clipboard(%Simulator{} = simulator), do: on_device(simulator, &Devices.clipboard(&1, device_opts(simulator)))
+
+  @doc "Puts text on the simulator's pasteboard (`Devices.set_clipboard/3`)."
+  def set_clipboard(%Simulator{} = simulator, text),
+    do: on_device(simulator, &Devices.set_clipboard(&1, text, device_opts(simulator)))
+
+  @doc "Grants, revokes or resets an app's privacy permission (`Devices.privacy/3`)."
+  def privacy(%Simulator{} = simulator, params),
+    do: on_device(simulator, &Devices.privacy(&1, params, device_opts(simulator)))
+
+  @doc "The installed apps and the URL schemes they registered (`Devices.apps/2`)."
+  def apps(%Simulator{} = simulator), do: on_device(simulator, &Devices.apps(&1, device_opts(simulator)))
+
+  defp device_opts(%Simulator{} = simulator), do: [device: simulator.device_id, session: simulator.id]
+
   @doc """
   Opens the simulator's live view and returns how `viewer` reaches it.
 

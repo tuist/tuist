@@ -1759,6 +1759,18 @@ socket, the poller and the caller share a replica:
   Mac's `.ips` files whose `coalitionName` names the device, and a recording
   runs as a sandbox command, capped at 5 minutes, which stop uploads as a
   sandbox upload and answers its download URL.
+  The simulated world and settings (`set_location`, `push`, `settings`,
+  `status_bar`, `clipboard`, `set_clipboard`, `privacy`, `apps`) are thin
+  `simctl` scripts, like the other verbs, so a per-simulator helper can take
+  them over. Some `simctl` failures exit 0 and only print (`ui content_size`
+  with a bad value prints "Invalid argument", a `location` timeout "An error
+  was encountered"), so these run through `checked`, which fails on that
+  output. `privacy grant` for an app that is not installed succeeds doing
+  nothing, so it and `push` check the app first (`app_not_found`). `pinch` and
+  `rotate` are AXe gestures in the input script, which they run even on a
+  simulator with a resident helper (`Devices.helper_op/1` answers
+  `:helper_unavailable` for them); AXe's `rotate` fails when the app on screen
+  does not take the orientation.
   A simulator's live view (`Simulators.view/2`) runs simstream
   (`infra/simstream`, at `/opt/simstream/simstream` on the Mac) as a sandbox
   command on a Mac port only that simulator uses (`view_port`, 3300–3399,

@@ -18,7 +18,15 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     simulator_crashes: :crashes,
     simulator_crash: :crash,
     start_simulator_recording: :record_start,
-    stop_simulator_recording: :record_stop
+    stop_simulator_recording: :record_stop,
+    set_simulator_location: :set_location,
+    push_simulator_notification: :push,
+    simulator_settings: :settings,
+    simulator_status_bar: :status_bar,
+    simulator_clipboard: :clipboard,
+    set_simulator_clipboard: :set_clipboard,
+    simulator_privacy: :privacy,
+    simulator_apps: :apps
   }
 
   # Guest actions reach inside the sandbox: the command actions, and the device
@@ -778,7 +786,7 @@ defmodule Tuist.MCP.Components.Tools.SendSandboxDeviceInput do
   @impl EMCP.Tool
   def description,
     do:
-      "Send one input to a booted device of a sandbox, as a finger or keyboard would: `tap` at `x`/`y` or on the element with accessibility `id` or `label` (waiting up to 5 seconds for it), `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text` into the focused field, press a `key` (a HID usage code, such as 40 for Return) or a hardware `button` (`home`, `lock`). Coordinates are points, as `get_sandbox_device_ui` reports frames, not screenshot pixels: prefer tapping by `id` or `label` from it. Check the result with `get_sandbox_screenshot`. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Send one input to a booted device of a sandbox, as a finger or keyboard would: `tap` at `x`/`y` or on the element with accessibility `id` or `label` (waiting up to 5 seconds for it), `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text` into the focused field, press a `key` (a HID usage code, such as 40 for Return) or a hardware `button` (`home`, `lock`), `pinch` by `scale` (above 1 zooms in) around `x`/`y` or the screen's center, or `rotate` the device a quarter turn `left` or `right`. Coordinates are points, as `get_sandbox_device_ui` reports frames, not screenshot pixels: prefer tapping by `id` or `label` from it. Check the result with `get_sandbox_screenshot`. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_input, conn, args)
 end
@@ -1014,6 +1022,150 @@ defmodule Tuist.MCP.Components.Tools.StopSimulatorRecording do
       "Stop the recording `start_simulator_recording` started on a cloud simulator, by its `simulator_id`, and return a `url` to download the MP4 from for an hour, to show the user what happened. Fails with `not_recording` when no recording is running or kept. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:stop_simulator_recording, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.SetSimulatorLocation do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "set_simulator_location",
+    title: "Set Simulator Location",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:set_simulator_location)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:set_simulator_location))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Simulate a cloud simulator's location, by its `simulator_id`: a fixed `latitude` and `longitude`, a `route` of at least two points the device travels at `speed_mps` (default 20), one of Xcode's moving `scenario`s (`city_run`, `city_bicycle_ride`, `freeway_drive`), or `clear: true` to stop. Pass exactly one. A route or scenario keeps moving until the next call. The app sees it only once it may use location: grant it with `set_simulator_privacy` (`location`). Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:set_simulator_location, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.PushSimulatorNotification do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "push_simulator_notification",
+    title: "Push Simulator Notification",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:push_simulator_notification)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:push_simulator_notification))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      ~s(Deliver a remote push notification to an installed app on a cloud simulator, by its `simulator_id`, the app's bundle identifier `app_id` and `payload`, an APNs payload object with an `aps` object such as `{"aps": {"alert": {"title": "Hi", "body": "There"}}}`, at most 4096 bytes as JSON. No APNs or certificate is involved, but the app must have asked for notification permission: otherwise the simulator refuses it with \"Source is not authorized\". Check the result with `get_sandbox_screenshot`. Requires an account member.)
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:push_simulator_notification, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateSimulatorSettings do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "update_simulator_settings",
+    title: "Update Simulator Settings",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_settings)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_settings))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read, and with values change, a cloud simulator's `appearance` (`light`, `dark`), `increase_contrast` and Dynamic Type `content_size` (such as `large`, the default, or `accessibility-extra-large`), by its `simulator_id`. Running apps update at once. Returns all three; pass none to only read them. Use it to check dark mode and large text. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_settings, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.SetSimulatorStatusBar do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "set_simulator_status_bar",
+    title: "Set Simulator Status Bar",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_status_bar)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_status_bar))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Override what a cloud simulator's status bar shows, by its `simulator_id`: `time` (such as `9:41`), `battery_level`, `battery_state`, `wifi_bars`, `cellular_bars`, `data_network`, `operator_name` and the Wi-Fi and cellular modes. Fields you leave out keep earlier overrides; `clear: true` drops every override. Use it before screenshots for the App Store. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_status_bar, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSimulatorClipboard do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_simulator_clipboard",
+    title: "Get Simulator Clipboard",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_clipboard)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_clipboard))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read the text on a cloud simulator's pasteboard, by its `simulator_id`, such as what the app copied; past about 900 KB it is cut (`truncated`). Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_clipboard, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.SetSimulatorClipboard do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "set_simulator_clipboard",
+    title: "Set Simulator Clipboard",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:set_simulator_clipboard)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:set_simulator_clipboard))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Put `text` on a cloud simulator's pasteboard, by its `simulator_id`, so a paste in the app inserts it: faster than typing long text, and the way to test paste handling. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:set_simulator_clipboard, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.SetSimulatorPrivacy do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "set_simulator_privacy",
+    title: "Set Simulator Privacy Permission",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_privacy)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_privacy))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Answer a privacy permission for an installed app on a cloud simulator without its system prompt, by its `simulator_id`: `action` `grant` or `revoke` a `service` (`photos`, `location`, `contacts`, `calendar`, `microphone` and others, or `all`) for `app_id`, or `reset` it so the app asks again (without `app_id`, for every app). Some changes terminate the app. There is no camera permission: simulators have no camera. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_privacy, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSimulatorApps do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_simulator_apps",
+    title: "List Simulator Apps",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_apps)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_apps))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the apps installed on a cloud simulator, by its `simulator_id`, leaving out the system's: each one's `app_id` (bundle identifier), `name`, `version` and the `url_schemes` it registered, so you can open its deep links with `open_sandbox_url`. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_apps, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.StartSandboxCommand do
