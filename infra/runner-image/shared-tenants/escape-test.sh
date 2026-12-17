@@ -24,18 +24,30 @@ result() { # status check detail
 # doesn't prove the action was denied, and it must not stop the other checks.
 LIMIT=${ESCAPE_TEST_CHECK_SECONDS:-60}
 OUT=$(mktemp -d /private/var/tmp/escape-test-out.XXXXXX)
-kill_tree() { local c; for c in $(pgrep -P "$1"); do kill_tree "$c"; done; kill -9 "$1" 2>/dev/null; }
-limited() { # command... ; sets out and rc (142 when it outlived LIMIT)
-  local f="$OUT/check" i=0 pid
-  "$@" >"$f" 2>&1 &
+START=$(date '+%Y-%m-%d %H:%M:%S')
+tree() { local c; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
+# Runs a command for at most $1 seconds with stdout in $2 and stderr in $2.err; sets rc (142 when it
+# ran out). A process stuck in the kernel ignores SIGKILL until its call
+# returns, so after 5 s it is left behind rather than waited for, and what
+# each process was blocked on goes to stderr for the log.
+run_for() {
+  local secs=$1 f=$2 i=0 pid pids; shift 2
+  "$@" >"$f" 2>"$f.err" &
   pid=$!
-  while kill -0 "$pid" 2>/dev/null && [ $i -lt $((LIMIT * 10)) ]; do sleep 0.1; i=$((i + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then
-    kill_tree "$pid"; wait "$pid" 2>/dev/null; rc=142
-  else
-    wait "$pid"; rc=$?
-  fi
-  out=$(head -c 120 "$f" | tr '\n' ' ')
+  while kill -0 "$pid" 2>/dev/null && [ $i -lt $((secs * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+  if ! kill -0 "$pid" 2>/dev/null; then wait "$pid"; rc=$?; return; fi
+  rc=142
+  pids=$(tree "$pid" | tr '\n' ',' | sed 's/,$//')
+  ps -o pid=,user=,stat=,wchan=,command= -p "$pids" 2>/dev/null | cut -c1-200 | sed 's/^/      hung: /' >&2
+  kill -9 $(tr ',' ' ' <<<"$pids") 2>/dev/null
+  i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  kill -0 "$pid" 2>/dev/null && echo "      hung: $pid still alive 5 s after SIGKILL; left behind" >&2
+  disown "$pid" 2>/dev/null
+  return 0
+}
+limited() { # command... ; sets out and rc (142 when it outlived LIMIT)
+  run_for "$LIMIT" "$OUT/check" "$@"
+  out=$(cat "$OUT/check" "$OUT/check.err" | head -c 120 | tr '\n' ' ')
 }
 expect_denied() { # check, command...
   local name=$1 out rc; shift
@@ -53,19 +65,12 @@ expect_ok() {
 }
 # Steps between checks get STEP seconds; one that runs out is killed, prints
 # INFO ... timed out, and returns 142, so a stuck scan can't stall the suite.
-STEP=${ESCAPE_TEST_STEP_SECONDS:-300}
+STEP=${ESCAPE_TEST_STEP_SECONDS:-180}
 step() { # what command... ; prints the command's stdout
-  local what=$1 f="$OUT/step" i=0 pid rc; shift
-  "$@" >"$f" 2>/dev/null &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null && [ $i -lt $((STEP * 10)) ]; do sleep 0.1; i=$((i + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then
-    kill_tree "$pid"; wait "$pid" 2>/dev/null; rc=142
-    printf '%-5s %-58s %s\n' INFO "$what" "timed out after $STEP s" >&2
-  else
-    wait "$pid"; rc=$?
-  fi
-  cat "$f"
+  local what=$1 rc; shift
+  run_for "$STEP" "$OUT/step" "$@"
+  [ $rc -eq 142 ] && printf '%-5s %-58s %s\n' INFO "$what" "timed out after $STEP s" >&2
+  cat "$OUT/step"
   return $rc
 }
 as() { local u=$1; shift; "$T" exec "$u" "$@"; }
@@ -269,6 +274,11 @@ uidb_files=$(step "removal scan" find /private/tmp /private/var/tmp /Users/Share
 [ "$rc" = 142 ] && uidb_files="scan did not finish $uidb_files"
 [ -z "$uidb_files" ] && result PASS "removal leaves none of the tenant's files" || result FAIL "removal leaves none of the tenant's files" "$uidb_files"
 pgrep -U "$uidb" >/dev/null && result FAIL "removal leaves no processes" || result PASS "removal leaves no processes"
+
+# What TCC decided while the suite ran: SIP-on hangs may be TCC prompts nobody answers.
+echo "== tcc"
+step "TCC log" log show --start "$START" --style compact --predicate 'subsystem == "com.apple.TCC"' |
+  grep -E 'Prompting|AUTHREQ_RESULT|AttributionChain|denied|Refusing' | tail -40 | cut -c1-240 | sed 's/^/  tcc: /'
 
 echo
 [ $fails -eq 0 ] && echo "escape-test: all checks passed" || echo "escape-test: $fails check(s) failed"
