@@ -194,12 +194,17 @@ defmodule Tuist.Webhooks.Dispatcher do
         "created" => System.system_time(:second)
       })
 
-    DeliveryWorker.new(%{
-      "webhook_endpoint_id" => endpoint.id,
-      "event_id" => event_id,
-      "event_type" => event_type,
-      "payload" => payload
-    })
+    # The payload travels in `meta`, which has no index: `args`' GIN index
+    # records every key and value of every row, and a job stays for up to
+    # a day of retries.
+    DeliveryWorker.new(
+      %{
+        "webhook_endpoint_id" => endpoint.id,
+        "event_id" => event_id,
+        "event_type" => event_type
+      },
+      meta: %{"payload" => payload}
+    )
   end
 
   # Keep all batches atomic; a later failure must not leave a partial fan-out.

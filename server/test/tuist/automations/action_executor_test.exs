@@ -82,9 +82,9 @@ defmodule Tuist.Automations.ActionExecutorTest do
 
     [job] = Tuist.Repo.all(from(j in Oban.Job, where: j.worker == "Tuist.Webhooks.Workers.DeliveryWorker"))
     assert job.args["event_type"] == "automation.recovered"
-    assert job.args["payload"]["object"]["id"] == test_case.id
-    assert job.args["payload"]["object"]["is_flaky"] == false
-    assert job.args["payload"]["automation"]["id"] == alert.id
+    assert job.meta["payload"]["object"]["id"] == test_case.id
+    assert job.meta["payload"]["object"]["is_flaky"] == false
+    assert job.meta["payload"]["automation"]["id"] == alert.id
   end
 
   test "dispatches send_slack to SendSlackAction" do

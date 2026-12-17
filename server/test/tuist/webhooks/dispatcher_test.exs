@@ -61,7 +61,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert job.args["webhook_endpoint_id"] == subscribed.id
       assert job.args["event_type"] == "test_case.updated"
 
-      payload = job.args["payload"]
+      payload = job.meta["payload"]
       assert payload["type"] == "test_case.updated"
       assert payload["events"] == ["marked_flaky", "muted"]
       assert payload["object"]["id"] == test_case.id
@@ -121,8 +121,8 @@ defmodule Tuist.Webhooks.DispatcherTest do
                )
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert job.args["payload"]["actor_id"] == 42
-      assert job.args["payload"]["alert_id"] == alert_id
+      assert job.meta["payload"]["actor_id"] == 42
+      assert job.meta["payload"]["alert_id"] == alert_id
     end
   end
 
@@ -158,7 +158,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
 
       [job] = Tuist.Repo.all(Oban.Job)
       assert job.args["webhook_endpoint_id"] == targeted.id
-      payload = job.args["payload"]
+      payload = job.meta["payload"]
       assert payload["type"] == "automation.recovered"
       assert payload["object"]["id"] == test_case.id
       assert payload["automation"] == %{"id" => alert.id, "name" => alert.name, "monitor_type" => "flaky_run_count"}
@@ -213,7 +213,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       jobs = Tuist.Repo.all(Oban.Job)
       assert length(jobs) == length(test_cases) * length(endpoints)
 
-      assert MapSet.new(jobs, &{&1.args["webhook_endpoint_id"], &1.args["payload"]["object"]["id"]}) ==
+      assert MapSet.new(jobs, &{&1.args["webhook_endpoint_id"], &1.meta["payload"]["object"]["id"]}) ==
                MapSet.new(for endpoint <- endpoints, test_case <- test_cases, do: {endpoint.id, test_case.id})
     end
 
@@ -235,7 +235,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       jobs = Tuist.Repo.all(Oban.Job)
       assert length(jobs) == 2
       assert Enum.all?(jobs, &(&1.args["event_type"] == "test_case.created"))
-      ids = jobs |> Enum.map(& &1.args["payload"]["object"]["id"]) |> Enum.sort()
+      ids = jobs |> Enum.map(& &1.meta["payload"]["object"]["id"]) |> Enum.sort()
       assert ids == Enum.sort([a.id, b.id])
     end
 
@@ -262,7 +262,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
 
       [job] = Tuist.Repo.all(Oban.Job)
       assert job.args["event_type"] == "preview.deleted"
-      assert job.args["payload"]["object"]["id"] == preview.id
+      assert job.meta["payload"]["object"]["id"] == preview.id
     end
   end
 
@@ -284,7 +284,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert job.args["webhook_endpoint_id"] == subscribed.id
       assert job.args["event_type"] == "preview.created"
 
-      payload = job.args["payload"]
+      payload = job.meta["payload"]
       assert payload["type"] == "preview.created"
       assert payload["object"]["id"] == preview.id
       assert payload["object"]["project_id"] == project.id
@@ -327,7 +327,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert :ok = Dispatcher.dispatch_test_case_created(project.id, [test_case])
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert_payload_matches_schema!(job.args["payload"], "WebhookTestCaseCreatedEvent")
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookTestCaseCreatedEvent")
     end
 
     test "test_case.updated" do
@@ -349,7 +349,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
                )
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert_payload_matches_schema!(job.args["payload"], "WebhookTestCaseUpdatedEvent")
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookTestCaseUpdatedEvent")
     end
 
     # `last_status` is `Enum8('success' = 0, 'failure' = 1, 'skipped' = 2)`
@@ -371,8 +371,8 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert :ok = Dispatcher.dispatch_test_case_event(test_case, [:skipped])
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert job.args["payload"]["object"]["last_status"] == "skipped"
-      assert_payload_matches_schema!(job.args["payload"], "WebhookTestCaseUpdatedEvent")
+      assert job.meta["payload"]["object"]["last_status"] == "skipped"
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookTestCaseUpdatedEvent")
     end
 
     test "preview.created" do
@@ -389,7 +389,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert :ok = Dispatcher.dispatch_preview_created(preview)
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert_payload_matches_schema!(job.args["payload"], "WebhookPreviewCreatedEvent")
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookPreviewCreatedEvent")
     end
 
     test "preview.deleted" do
@@ -406,7 +406,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert :ok = Dispatcher.dispatch_preview_deleted(preview)
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert_payload_matches_schema!(job.args["payload"], "WebhookPreviewDeletedEvent")
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookPreviewDeletedEvent")
     end
   end
 end

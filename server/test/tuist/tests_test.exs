@@ -1836,7 +1836,7 @@ defmodule Tuist.TestsTest do
 
       delivered_names =
         jobs
-        |> Enum.map(& &1.args["payload"]["object"]["name"])
+        |> Enum.map(& &1.meta["payload"]["object"]["name"])
         |> Enum.sort()
 
       assert delivered_names == ["testNew1", "testNew2"]

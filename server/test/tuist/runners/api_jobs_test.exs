@@ -58,7 +58,7 @@ defmodule Tuist.Runners.APIJobsTest do
     Oban.Job
     |> where([j], j.worker == ^inspect(DeliveryWorker))
     |> Repo.all()
-    |> Enum.map(& &1.args)
+    |> Enum.map(&Map.put(&1.args, "payload", &1.meta["payload"]))
   end
 
   defp subscribe(account) do
