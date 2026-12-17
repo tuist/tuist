@@ -247,7 +247,8 @@ profiles in the disposable validation directory, outside uploaded artifacts.
 ## Community notifications
 
 `workflows/community-notifications.yml` sends new community issues and PRs to
-Slack. Filtering and payload construction live in
+Slack, and community issues to the Amp listener in
+`.amp/plugins/github-community-issues.ts`. Filtering and payload construction live in
 `scripts/community-notifications.cjs`; setup and operational limitations are
 documented in `COMMUNITY_NOTIFICATIONS.md`.
 
