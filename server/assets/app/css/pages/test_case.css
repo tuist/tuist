@@ -326,13 +326,13 @@
       gap: var(--noora-spacing-3);
 
       &::before {
-        content: "";
         flex-shrink: 0;
         align-self: center;
-        width: var(--noora-spacing-3);
-        height: var(--noora-spacing-3);
         border-radius: 50%;
         background: var(--noora-surface-label-destructive);
+        width: var(--noora-spacing-3);
+        height: var(--noora-spacing-3);
+        content: "";
       }
 
       &[data-status="success"]::before {
