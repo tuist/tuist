@@ -110,4 +110,34 @@ struct BuildableFolderExceptionManifestMapperTests {
             buildableFolder.appending(components: "Sources", "README.md"),
         ])
     }
+
+    @Test(.inTemporaryDirectory) func from_withFolderPaths_matchesLikeTheGlob() async throws {
+        let buildableFolder = try #require(FileSystem.temporaryTestDirectory)
+        for path in [
+            "Sources/A.swift", "Sources/Feature A/B.swift", "Sources/Feature A/README.md", "Sources/Feature A/Generated/G.swift",
+            "Sources/notes.txt", "Sources/.DS_Store", "Header.h", "Sources/Impl.hpp",
+        ] {
+            let file = buildableFolder.appending(try RelativePath(validating: path))
+            try await fileSystem.makeDirectory(at: file.parentDirectory)
+            try await fileSystem.touch(file)
+        }
+        let manifest = ProjectDescription.BuildableFolderException.exception(
+            excluded: ["**/*.{md,txt}", "**/Generated/**", "*.h", "Sources/*.hpp", "Sources/A.swift", "Sources/Missing.swift"]
+        )
+        let folderPaths = try await fileSystem.glob(directory: buildableFolder, include: ["**/*"]).collect()
+
+        let matched = try await XcodeGraph.BuildableFolderException.from(
+            manifest: manifest, buildableFolder: buildableFolder, folderPaths: folderPaths, fileSystem: fileSystem
+        )
+        let globbed = try await XcodeGraph.BuildableFolderException.from(
+            manifest: manifest, buildableFolder: buildableFolder, fileSystem: fileSystem
+        )
+
+        let expected = try [
+            "Header.h", "Sources/A.swift", "Sources/Feature A/Generated/G.swift", "Sources/Feature A/README.md",
+            "Sources/Impl.hpp", "Sources/notes.txt",
+        ].map { buildableFolder.appending(try RelativePath(validating: $0)) }.sorted()
+        #expect(globbed.excluded == expected)
+        #expect(matched.excluded == expected)
+    }
 }
