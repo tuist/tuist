@@ -1737,7 +1737,7 @@ defmodule Tuist.Sandboxes.Capacity do
         with true <- admit_phase(:disk, fn -> disk_space?(node, sandbox) and resume_disk_room?(node, sandbox) end),
              :no_capacity <- reserve.(node),
              {:error, :no_capacity} <- admit_phase(:reclaim, fn -> reclaim_and_reserve(node, charge, reserve) end),
-             {:ok, grown} <- admit_phase(:grow, fn -> grow_for_resume(node, charge) end),
+             {:ok, grown} <- admit_phase(:grow, fn -> grow_for_resume(Map.put(node, :resuming, sandbox.id), charge) end),
              :ok <- reserve.(grown) do
           admitted(sandbox)
         else
@@ -1772,6 +1772,8 @@ defmodule Tuist.Sandboxes.Capacity do
   # resumes at once with 409 `account_busy` (production, 2026-12-11). Each
   # attempt is a whole transaction, so nothing is held between them.
   defp reserve_resume(node, sandbox, charge, quota?) do
+    node = Map.put(node, :resuming, sandbox.id)
+
     Concurrency.retry_busy(fn ->
       reserve(node, charge, fn -> mark_resuming(sandbox, quota?) end, fn -> resume_disk_room?(node, sandbox) end)
     end)
@@ -2204,7 +2206,7 @@ defmodule Tuist.Sandboxes.Capacity do
   defp ask_for_growth(%{name: node_name, elastic: elastic} = node, charge) do
     fn ->
       lock(node_name)
-      held = reserved_bytes(node_name) + @daemon_reserve_bytes
+      held = reserved_bytes(node_name) + held_resume_bytes(node) + @daemon_reserve_bytes
       needed = held + charge
 
       if needed > elastic.memory_ceiling_bytes or not allocation_allows?(node, round_up_to_step(needed)),
@@ -2468,6 +2470,29 @@ defmodule Tuist.Sandboxes.Capacity do
         where: s.node_name == ^node_name and s.purpose == :agent and s.state == :paused,
         where: s.paused_at > ago(@shrink_hold_seconds, "second")
     )
+  end
+
+  # The memory the hold keeps for those sandboxes, taken for every placement
+  # on the node except the resume of the one it is kept for (a node map
+  # carries that sandbox's id as `:resuming`). Kept only in the shrink, the
+  # room went to whatever came next: from 13:05 to 14:05 UTC on 2026-12-17,
+  # 14 of 16 resumes that grew the carve-out (150 to 340 ms) followed another
+  # create or resume on their node since their pause, against 8 of 22 that
+  # did not grow. CI pressure takes it, as it does in the shrink. A sandbox
+  # a placement paused for room (`paused_for_room`) holds none: its memory
+  # went to that placement.
+  defp held_resume_bytes(%{name: node_name} = node) do
+    if execution_daemon?(node) or ci_reclaim?(node_name) do
+      0
+    else
+      resuming = Map.get(node, :resuming)
+
+      node_name
+      |> recently_paused()
+      |> Enum.reject(&(&1.id == resuming or &1.paused_for_room == true))
+      |> Enum.map(&charge_bytes/1)
+      |> Enum.sum()
+    end
   end
 
   # Room kept for resumes: the sandboxes paused within the hold, and at
@@ -2800,10 +2825,10 @@ defmodule Tuist.Sandboxes.Capacity do
   defp growable(nodes, charge) do
     nodes
     |> Enum.filter(&elastic?/1)
-    |> Enum.map(&{&1, &1.elastic.memory_ceiling_bytes - @daemon_reserve_bytes - reserved_bytes(&1.name)})
-    |> Enum.filter(fn {node, room} ->
-      room >= charge and
-        allocation_allows?(node, round_up_to_step(reserved_bytes(node.name) + charge + @daemon_reserve_bytes))
+    |> Enum.map(&{&1, reserved_bytes(&1.name) + held_resume_bytes(&1)})
+    |> Enum.filter(fn {node, reserved} ->
+      node.elastic.memory_ceiling_bytes - @daemon_reserve_bytes - reserved >= charge and
+        allocation_allows?(node, round_up_to_step(reserved + charge + @daemon_reserve_bytes))
     end)
     |> Enum.sort_by(fn {node, _room} ->
       row = Repo.get(SandboxNode, node.name)
@@ -2969,7 +2994,7 @@ defmodule Tuist.Sandboxes.Capacity do
   defp reserve(node, charge, apply, disk_fits, grant? \\ true, lock \\ :wait) do
     fn ->
       take_lock(node.name, lock)
-      reserved = reserved_bytes(node.name)
+      reserved = reserved_bytes(node.name) + held_resume_bytes(node)
 
       if memory_fits?(node, reserved, charge) and
            (not grant? or allocation_allows?(node, reserved + charge + @daemon_reserve_bytes)) and
@@ -3035,7 +3060,17 @@ defmodule Tuist.Sandboxes.Capacity do
   # idle anyway.
   defp reclaim_one(node, sandbox) do
     case Sandboxes.pause_idle(sandbox.id, wait: false) do
-      {:ok, %Sandbox{state: :paused}} ->
+      {:ok, %Sandbox{state: :paused} = paused} ->
+        # Its memory is what this placement paused it for, so the room held
+        # for recent pauses (`held_resume_bytes/1`) leaves it out. The epoch
+        # keeps a later pause or resume from being marked.
+        Repo.update_all(
+          from(s in Sandbox,
+            where: s.id == ^paused.id and s.state == :paused and s.residency_epoch == ^paused.residency_epoch
+          ),
+          set: [paused_for_room: true]
+        )
+
         Logger.info("sandboxes: paused an idle sandbox to make room",
           sandbox_id: sandbox.id,
           node: node.name,

@@ -1010,8 +1010,9 @@ defmodule Tuist.Sandboxes.CapacityTest do
       expect(Nodes, :call, fn ^node, "pause", %{sandbox_id: ^idle_id}, _opts -> {:ok, %{}} end)
       reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
 
+      # The paused sandbox holds no resume room: its memory went to the newcomer.
       assert {:ok, ^node} = Capacity.place(new_sandbox(template))
-      assert %Sandbox{state: :paused} = Repo.reload!(idle)
+      assert %Sandbox{state: :paused, paused_for_room: true} = Repo.reload!(idle)
     end
 
     test "grows instead of pausing a sandbox its client used in the last seconds", %{template: template} do
@@ -1168,6 +1169,25 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
       assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
       assert Capacity.memory_limit_bytes(node_info(node)) == 9 * @gib
+    end
+
+    test "a placement leaves the room held for a sandbox that paused a moment ago to its resume", %{template: template} do
+      node = connect_elastic(template, %{capacity: %{memory_bytes: 9 * @gib, cpus: 16}})
+      resident(template, node)
+      apply_resizes(node)
+      paused_at = DateTime.add(DateTime.utc_now(:second), -60, :second)
+
+      paused =
+        sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096, paused_at: paused_at)
+
+      # 9 GiB holds the running guest and one more (2 × 4160 MiB plus the
+      # reserve), and that one is the paused sandbox's: a new sandbox grows
+      # the carve-out to 13 GiB, and the resume then needs no growth.
+      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+      assert Capacity.memory_limit_bytes(node_info(node)) == 13 * @gib
+
+      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
+      assert Capacity.memory_limit_bytes(node_info(node)) == 13 * @gib
     end
 
     test "a resume goes ahead once the kubelet applied its growth, before the daemon reports it", %{

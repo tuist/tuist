@@ -129,6 +129,8 @@ defmodule Tuist.Sandboxes.Sandbox do
     # (`Capacity.charge_bytes/1`), and a resume brings that memory back.
     field :metered_memory_bytes, :integer
     field :paused_at, :utc_datetime
+    # Set by `Capacity.reclaim_one/2`; every pause write resets it.
+    field :paused_for_room, :boolean, default: false
     # When the sandbox last started running; nil while it is not running.
     # `Tuist.Sandboxes.pause_long_running/0` pauses Orbs and agent sandboxes
     # that ran too long by it.
@@ -470,6 +472,7 @@ defmodule Tuist.Sandboxes.Sandbox do
       :last_active_at,
       :guest_cpu_ms,
       :paused_at,
+      :paused_for_room,
       :error_message,
       :delete_requested_at,
       :archive_key,

@@ -2395,7 +2395,7 @@ defmodule Tuist.Sandboxes do
           reason: sandbox.error_message
         )
 
-        update_sandbox(sandbox, %{state: :paused, paused_at: now(), error_message: nil})
+        update_sandbox(sandbox, %{state: :paused, paused_at: now(), paused_for_room: false, error_message: nil})
 
       {:error, reason} ->
         Logger.warning("sandboxes: could not recover a sandbox whose VM died",
@@ -2781,6 +2781,7 @@ defmodule Tuist.Sandboxes do
            set: [
              state: :paused,
              paused_at: now(),
+             paused_for_room: false,
              running_since: nil,
              residency_work_id: nil,
              guest_cpu_ms: nil,
@@ -3338,6 +3339,7 @@ defmodule Tuist.Sandboxes do
            set: [
              state: :paused,
              paused_at: now(),
+             paused_for_room: false,
              running_since: nil,
              residency_work_id: nil,
              guest_cpu_ms: nil,
