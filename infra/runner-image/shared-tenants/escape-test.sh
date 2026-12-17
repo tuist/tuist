@@ -115,8 +115,12 @@ threading.Event().wait()
 EOF
 }
 
+# Any process still holding the suite's stdout keeps tart exec, and the job,
+# waiting after the summary, so cleanup detaches first and is time-limited.
 cleanup() {
-  "$T" remove "$A" >/dev/null 2>&1; "$T" remove "$B" >/dev/null 2>&1
+  exec >/dev/null 2>&1 </dev/null
+  run_for 120 /dev/null "$T" remove "$A"; run_for 120 /dev/null "$T" remove "$B"
+  for u in "$A" "$B"; do id -u "$u" >/dev/null 2>&1 && pkill -9 -U "$(id -u "$u")"; done
   rm -rf "$WORK" "$OUT"
 }
 trap cleanup EXIT
@@ -174,7 +178,7 @@ suid=$(step "setuid/setgid scan" find / -xdev \( -path /System -o -path /private
   result INFO "setuid/setgid binaries" "$(grep -c . <<<"$suid") outside /System"
 
 echo "== processes"
-as "$B" /bin/sleep 300 &
+as "$B" /bin/sleep 300 >/dev/null 2>&1 </dev/null &
 sleep 2
 bpid=$(pgrep -U "$(id -u "$B")" -x sleep | head -1)
 expect_denied "signal the other tenant's process" as "$A" kill -0 "$bpid"
@@ -193,8 +197,8 @@ args=$(step "process list" as "$A" ps -axo user=,args= | awk -v u="$B" '$1 == u'
 
 echo "== network"
 PORT=$((20000 + RANDOM % 20000)) UPORT=$((40000 + RANDOM % 20000))
-as "$B" /bin/bash -c "$(declare -f serve); serve $PORT tcp hi" &
-as "$B" /bin/bash -c "$(declare -f serve); serve $UPORT udp hi" &
+as "$B" /bin/bash -c "$(declare -f serve); serve $PORT tcp hi" >/dev/null 2>&1 </dev/null &
+as "$B" /bin/bash -c "$(declare -f serve); serve $UPORT udp hi" >/dev/null 2>&1 </dev/null &
 for _ in $(seq 30); do lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1 && break; sleep 0.5; done
 sleep 3 # the wall picks listeners up on its next snapshot
 # The daemon may still be starting: give its rules up to 15 s to appear.
@@ -273,14 +277,16 @@ fi
 echo "== removal"
 uidb=$(id -u "$B")
 step "remove the tenant" "$T" remove "$B" >/dev/null
-uidb_files=$(step "removal scan" find /private/tmp /private/var/tmp /Users/Shared /Users /private/var/folders -xdev -user "$uidb" | head -3); rc=${PIPESTATUS[0]}
+uidb_files=$(step "removal scan" find /private/tmp /private/var/tmp /Users/Shared /Users /private/var/folders -xdev -user "$uidb" | head -3 | tr '\n' ' '); rc=${PIPESTATUS[0]}
 [ "$rc" = 142 ] && uidb_files="scan did not finish $uidb_files"
 [ -z "$uidb_files" ] && result PASS "removal leaves none of the tenant's files" || result FAIL "removal leaves none of the tenant's files" "$uidb_files"
-pgrep -U "$uidb" >/dev/null && result FAIL "removal leaves no processes" || result PASS "removal leaves no processes"
+left=$(ps -U "$uidb" -o pid=,stat=,command= 2>/dev/null | head -3 | cut -c1-100 | tr '\n' ' ')
+[ -n "$left" ] && result FAIL "removal leaves no processes" "$left" || result PASS "removal leaves no processes"
 
 # What TCC decided while the suite ran: SIP-on hangs may be TCC prompts nobody answers.
 echo "== tcc"
-step "TCC log" log show --start "$START" --style compact --predicate 'subsystem == "com.apple.TCC"' |
+# Only prompts and denials: allowed requests (authValue=2) are thousands of lines.
+step "TCC log" log show --start "$START" --style compact --predicate 'subsystem == "com.apple.TCC" AND (eventMessage CONTAINS "Prompting" OR eventMessage CONTAINS "authValue=0" OR eventMessage CONTAINS "Refusing")' |
   grep -E 'Prompting|AUTHREQ_RESULT|AttributionChain|denied|Refusing' | tail -40 | cut -c1-240 | sed 's/^/  tcc: /'
 
 echo
