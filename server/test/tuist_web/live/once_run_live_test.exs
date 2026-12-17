@@ -391,10 +391,16 @@ defmodule TuistWeb.OnceRunLiveTest do
       assert Enum.count(labels, &(Floki.text(&1) != "—")) == 3
     end
 
-    [action] = OnceEvents.list_actions(run, search: "src/file-3000.c")
-    action |> Ecto.Changeset.change(source_files: Enum.take(files, 4)) |> Repo.update!()
+    {:ok, _} =
+      OnceEvents.ingest_action(run, %{
+        target_execution_id: "small-source-target",
+        capability: "build",
+        source_files: Enum.take(files, 4),
+        result: "succeeded",
+        finished_at: DateTime.utc_now()
+      })
 
-    for suffix <- ["?search=src%2Ffile-4.c", "/cache?cache_search=src%2Ffile-4.c"] do
+    for suffix <- ["?search=small-source-target", "/cache?cache_search=small-source-target"] do
       {:ok, view, _} = live(conn, path <> suffix)
       assert has_element?(view, "[data-source-files]", "1 more file")
       refute has_element?(view, "[data-source-files]", "1 more files")

@@ -66,6 +66,7 @@ Bazel indexed profile steps include nullable per-action remote queue, input-fetc
 | --- | --- |
 | Gradle build records, task records and the failure messages of failed tasks and configuration steps, cache event records, Mix build records, compiled file records, build step records and diagnostics, Cargo build records (including aggregate compilation-cache measurements) and compiler observations, Bazel invocations, Bazel trace profiles, indexed profile steps and action diagnostics, pending Bazel profile and test ingestion records, Bazel invocation logs, Bazel remote action-cache observations, and records of remotely executed actions (command, environment, platform, exit code and the start of their output) | 90 days |
 | Starts of Bazel invocations, which list them as running until they finish | 2 days |
+| Struo action details, cache events and machine samples in ClickHouse | 90 days from when the server first records the run. Replays do not restart this period. Run summaries remain until project deletion. |
 | Xcode module compilation and cache history on persistent module detail pages | 30 days |
 | Task, declared Struo action, Bazel BEP action, compiled file and module observations on persistent detail pages | 90 days, except Xcode modules above |
 | Persistent task/action/module/file identity metadata | 365 days without an observation |

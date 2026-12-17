@@ -49,6 +49,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Kura.StableEndpoint
   alias Tuist.Kura.Workers.ProvisionOnDemandWorker
   alias Tuist.Marketing.Attribution
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.RateLimit
   alias Tuist.Repo
   alias Tuist.Runners.Concurrency, as: RunnerConcurrency
@@ -1001,6 +1002,7 @@ defmodule Tuist.Accounts do
       result =
       Multi.new()
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
+      |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
       |> Multi.run(:delete_command_events, fn _repo, _changes ->
         CommandEvents.delete_account_events(account.id)
         {:ok, :deleted}
@@ -1020,6 +1022,7 @@ defmodule Tuist.Accounts do
     {:ok, %{delete_organization: deleted}} =
       Multi.new()
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
+      |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
       |> Multi.delete(:delete_organization, organization)
       |> Repo.transaction()
 

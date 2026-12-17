@@ -41,6 +41,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Kura.Workers.ProvisionOnDemandWorker
   alias Tuist.Marketing.Attribution
   alias Tuist.Marketing.Attribution.SignupAttribution
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Runners.Profiles, as: RunnerProfiles
@@ -4990,6 +4991,7 @@ defmodule Tuist.AccountsTest do
       # Given
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
 
       # When
       Accounts.delete_account!(account)
@@ -4997,6 +4999,7 @@ defmodule Tuist.AccountsTest do
       # Then
       assert Accounts.get_user_by_id(user.id) == nil
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
+      assert_enqueued(worker: DeleteDetailsWorker, args: %{project_ids: [project.id]})
       assert_enqueued(worker: DeleteAccountArtifactsWorker, args: %{account_id: account.id})
     end
 
@@ -5005,6 +5008,7 @@ defmodule Tuist.AccountsTest do
       user = AccountsFixtures.user_fixture()
       {:ok, organization} = Accounts.create_organization(%{name: "test-org", creator: user})
       account = Accounts.get_account_from_organization(organization)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
 
       # When
       Accounts.delete_account!(account)
@@ -5012,6 +5016,7 @@ defmodule Tuist.AccountsTest do
       # Then
       assert Accounts.get_organization_by_id(organization.id) == {:error, :not_found}
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
+      assert_enqueued(worker: DeleteDetailsWorker, args: %{project_ids: [project.id]})
       assert_enqueued(worker: DeleteAccountArtifactsWorker, args: %{account_id: account.id})
     end
 
@@ -5020,11 +5025,15 @@ defmodule Tuist.AccountsTest do
       organization = AccountsFixtures.organization_fixture()
       accounts = [Accounts.get_account_from_user(user), Accounts.get_account_from_organization(organization)]
 
-      expect(Oban, :insert, 2, fn multi, :delete_account_artifacts, _changeset ->
-        Ecto.Multi.run(multi, :delete_account_artifacts, fn _repo, _changes -> {:error, :queue_unavailable} end)
-      end)
+      for account <- accounts, unavailable <- [:delete_account_artifacts, :delete_once_details] do
+        expect(Oban, :insert, 2, fn
+          multi, ^unavailable, _ ->
+            Ecto.Multi.run(multi, unavailable, fn _repo, _changes -> {:error, :queue_unavailable} end)
 
-      for account <- accounts do
+          multi, name, changeset ->
+            Mimic.call_original(Oban, :insert, [multi, name, changeset])
+        end)
+
         assert_raise MatchError, fn -> Accounts.delete_account!(account) end
         assert {:ok, _account} = Accounts.get_account_by_id(account.id)
         refute_enqueued(worker: DeleteAccountArtifactsWorker, args: %{account_id: account.id})
