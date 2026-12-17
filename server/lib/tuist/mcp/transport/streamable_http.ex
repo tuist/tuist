@@ -6,6 +6,7 @@ defmodule Tuist.MCP.Transport.StreamableHTTP do
 
   alias EMCP.Transport.StreamableHTTP, as: EMCPTransport
   alias Tuist.MCP.Analytics
+  alias Tuist.MCP.Server
   alias Tuist.MCP.Tool
   alias Tuist.MCP.Transport.Stateless
 
@@ -151,6 +152,8 @@ defmodule Tuist.MCP.Transport.StreamableHTTP do
   defp decorate_result(result, %{"method" => "tools/list"}, server) do
     Map.put(result, "tools", Enum.map(result["tools"], &Tool.descriptor(Map.fetch!(server.tools, &1["name"]))))
   end
+
+  defp decorate_result(result, %{"method" => "resources/read"}, server), do: Server.put_resource_meta(result, server)
 
   defp decorate_result(result, _request, _server), do: result
 

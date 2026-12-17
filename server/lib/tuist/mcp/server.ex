@@ -270,7 +270,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.125.0",
+      version: "1.126.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),
@@ -278,6 +278,25 @@ defmodule Tuist.MCP.Server do
       prompts: prompts(),
       resources: [Resources.PreviewApp]
     )
+  end
+
+  @doc """
+  Adds each resource's `_meta`, such as the MCP Apps CSP a view needs, to a
+  `resources/read` result. EMCP's resource contents carry no `_meta`.
+  """
+  def put_resource_meta(%{"contents" => contents} = result, server) do
+    contents =
+      Enum.map(contents, fn content ->
+        case Map.fetch(server.resources, content["uri"]) do
+          {:ok, module} ->
+            if function_exported?(module, :meta, 0), do: Map.put(content, "_meta", module.meta()), else: content
+
+          :error ->
+            content
+        end
+      end)
+
+    Map.put(result, "contents", contents)
   end
 
   defp tools do

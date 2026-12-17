@@ -4,6 +4,7 @@ defmodule Tuist.MCP.ToolTest do
 
   import ExUnit.CaptureLog
 
+  alias Tuist.Environment
   alias Tuist.MCP.Components.Resources.PreviewApp
   alias Tuist.MCP.Components.Tools.GetLatestPreview
   alias Tuist.MCP.Components.Tools.GetPreview
@@ -97,8 +98,8 @@ defmodule Tuist.MCP.ToolTest do
     end
 
     test "logs an error and still serves the payload outside dev and test" do
-      stub(Tuist.Environment, :dev?, fn -> false end)
-      stub(Tuist.Environment, :test?, fn -> false end)
+      stub(Environment, :dev?, fn -> false end)
+      stub(Environment, :test?, fn -> false end)
 
       payload = put_in(valid_payload(), [:bundles, Access.at(0), :install_size], nil)
 
@@ -161,6 +162,12 @@ defmodule Tuist.MCP.ToolTest do
       end
 
       assert %{resources: %{^uri => _}} = Server.server()
+    end
+
+    test "lets the preview card load icons from the server's origin" do
+      stub(Environment, :app_url, fn _opts -> "https://tuist.example:8443/" end)
+
+      assert PreviewApp.meta() == %{"ui" => %{"csp" => %{"resourceDomains" => ["https://tuist.example:8443"]}}}
     end
   end
 

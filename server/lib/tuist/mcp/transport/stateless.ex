@@ -246,6 +246,7 @@ defmodule Tuist.MCP.Transport.Stateless do
           result =
             result
             |> maybe_add_tool_descriptors(method, server)
+            |> maybe_add_resource_meta(method, server)
             |> maybe_add_cache_hints(method)
 
           Map.put(response, "result", complete_result(result))
@@ -270,6 +271,9 @@ defmodule Tuist.MCP.Transport.Stateless do
   end
 
   defp maybe_add_tool_descriptors(result, _method, _server), do: result
+
+  defp maybe_add_resource_meta(result, "resources/read", server), do: Server.put_resource_meta(result, server)
+  defp maybe_add_resource_meta(result, _method, _server), do: result
 
   defp maybe_add_cache_hints(result, method)
        when method in ["tools/list", "prompts/list", "resources/list", "resources/templates/list", "resources/read"] do

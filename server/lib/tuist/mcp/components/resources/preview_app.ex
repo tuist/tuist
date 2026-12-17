@@ -9,6 +9,8 @@ defmodule Tuist.MCP.Components.Resources.PreviewApp do
   """
   @behaviour EMCP.Resource
 
+  alias Tuist.Environment
+
   @impl EMCP.Resource
   def uri, do: "ui://tuist/preview.html"
 
@@ -20,6 +22,18 @@ defmodule Tuist.MCP.Components.Resources.PreviewApp do
 
   @impl EMCP.Resource
   def mime_type, do: "text/html;profile=mcp-app"
+
+  @doc """
+  MCP Apps metadata for the resource's contents. The card loads the app icon
+  from the server's `icon.png` route, which hosts block unless the resource
+  declares the server's origin.
+  """
+  def meta do
+    %URI{scheme: scheme, host: host, port: port} = URI.parse(Environment.app_url(path: "/"))
+    origin = URI.to_string(%URI{scheme: scheme, host: host, port: port})
+
+    %{"ui" => %{"csp" => %{"resourceDomains" => [origin]}}}
+  end
 
   @impl EMCP.Resource
   def read(_conn) do
