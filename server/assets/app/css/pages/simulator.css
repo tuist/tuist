@@ -90,6 +90,8 @@
     display: flex;
     justify-content: center;
     align-items: center;
+    /* A device on its side is as wide as the stage allows. */
+    container-type: inline-size;
     border-radius: var(--noora-radius-4);
     background-image: radial-gradient(
       color-mix(in srgb, var(--noora-surface-label-tertiary) 35%, transparent) 1px,
@@ -99,6 +101,27 @@
     background-color: var(--noora-surface-background-secondary);
     padding: var(--noora-spacing-8) var(--noora-spacing-6);
     overflow: hidden;
+  }
+
+  /* Holds the room the turned device takes; the hook sizes it when the device
+     lies on its side, and the device then turns about the frame's center. */
+  & [data-part="frame"] {
+    position: relative;
+
+    &[data-sideways="true"] > [data-part="device"] {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      translate: -50% -50%;
+      height: min(clamp(420px, calc(100vh - 430px), 820px), calc(100cqw - 2 * var(--bezel) - 16px));
+    }
+  }
+
+  & [data-part="device-actions"] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--noora-spacing-3);
   }
 
   & [data-part="shortcuts"] {
@@ -121,8 +144,11 @@
      ratio, set by the hook once the first frame arrives. */
   & [data-part="device"] {
     --simulator-aspect: 1206 / 2622;
+    --simulator-rotation: 0deg;
     --bezel: 12px;
     position: relative;
+    rotate: var(--simulator-rotation);
+    transition: rotate 0.35s ease;
     box-sizing: content-box;
     outline: none;
     box-shadow:
@@ -239,7 +265,11 @@
     }
 
     & [data-part="device"] {
-      height: calc(100vh - 200px);
+      height: calc(100vh - 230px);
+    }
+
+    & [data-part="frame"][data-sideways="true"] > [data-part="device"] {
+      height: min(calc(100vh - 230px), calc(100cqw - 2 * var(--bezel) - 16px));
     }
   }
 
@@ -291,6 +321,7 @@
     border-radius: var(--noora-radius-3);
     background: light-dark(var(--noora-neutral-light-200), var(--noora-neutral-dark-1200));
     padding: var(--noora-spacing-5);
+    min-height: 120px;
     max-height: 360px;
     overflow: auto;
     overscroll-behavior: contain;
@@ -300,14 +331,25 @@
     white-space: pre;
   }
 
-  & [data-part="logs-empty"],
-  & [data-part="logs-error"] {
+  & [data-part="logs-status"] {
     margin: var(--noora-spacing-5) 0 0;
     color: var(--noora-surface-label-secondary);
     font: var(--noora-font-weight-regular) var(--noora-font-body-small);
   }
 
-  & [data-part="logs-error"] {
+  & [data-simulator-logs][data-state="following"] [data-part="logs-status"]::before {
+    display: inline-block;
+    vertical-align: middle;
+    animation: simulator-pulse 2s ease-in-out infinite;
+    margin-inline-end: var(--noora-spacing-3);
+    border-radius: 50%;
+    background: var(--noora-green-500);
+    width: 8px;
+    height: 8px;
+    content: "";
+  }
+
+  & [data-simulator-logs][data-state="failed"] [data-part="logs-status"] {
     color: var(--noora-red-500);
   }
 }
@@ -326,7 +368,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   #simulator [data-part="spinner"],
-  #simulator [data-part="dot"] {
+  #simulator [data-part="dot"],
+  #simulator [data-part="logs-status"]::before {
     animation: none !important;
+  }
+
+  #simulator [data-part="device"] {
+    transition: none;
   }
 }

@@ -94,32 +94,71 @@
           <%!-- LiveView still patches an ignored element's own attributes, which
           would drop the state the hook sets on it, so the hook sits inside. --%>
           <div id="simulator-device-container" phx-update="ignore">
-            <div
-              id="simulator-device"
-              data-part="device"
-              phx-hook="SimulatorScreen"
-              data-status-connecting={dgettext("dashboard_sandboxes", "Starting the stream…")}
-              data-status-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting…")}
-              data-status-unsupported={
-                dgettext(
-                  "dashboard_sandboxes",
-                  "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
-                )
-              }
-              data-label-connecting={dgettext("dashboard_sandboxes", "Connecting")}
-              data-label-streaming={dgettext("dashboard_sandboxes", "Live")}
-              data-label-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting")}
-              data-label-failed={dgettext("dashboard_sandboxes", "Unavailable")}
-              data-screenshot-name={"#{@simulator.device_type}-#{short_id(@simulator.id)}"}
-              tabindex="0"
-            >
-              <canvas data-part="screen"></canvas>
-              <div data-part="status">
-                <span data-part="spinner"></span>
-                <span data-part="label">{dgettext("dashboard_sandboxes", "Starting the stream…")}</span>
+            <%!-- Holds the space the device takes once turned, which the hook sets. --%>
+            <div data-part="frame">
+              <div
+                id="simulator-device"
+                data-part="device"
+                phx-hook="SimulatorScreen"
+                data-status-connecting={dgettext("dashboard_sandboxes", "Starting the stream…")}
+                data-status-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting…")}
+                data-status-unsupported={
+                  dgettext(
+                    "dashboard_sandboxes",
+                    "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
+                  )
+                }
+                data-label-connecting={dgettext("dashboard_sandboxes", "Connecting")}
+                data-label-streaming={dgettext("dashboard_sandboxes", "Live")}
+                data-label-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting")}
+                data-label-failed={dgettext("dashboard_sandboxes", "Unavailable")}
+                data-screenshot-name={"#{@simulator.device_type}-#{short_id(@simulator.id)}"}
+                tabindex="0"
+              >
+                <canvas data-part="screen"></canvas>
+                <div data-part="status">
+                  <span data-part="spinner"></span>
+                  <span data-part="label">{dgettext("dashboard_sandboxes", "Starting the stream…")}</span>
+                </div>
               </div>
             </div>
           </div>
+        </div>
+        <div data-part="device-actions">
+          <.button
+            id="simulator-rotate-left"
+            variant="secondary"
+            size="small"
+            label={dgettext("dashboard_sandboxes", "Rotate left")}
+            title={dgettext("dashboard_sandboxes", "Rotate left (⌘←)")}
+            data-simulator-action="rotate"
+            data-direction="left"
+          />
+          <.button
+            id="simulator-rotate-right"
+            variant="secondary"
+            size="small"
+            label={dgettext("dashboard_sandboxes", "Rotate right")}
+            title={dgettext("dashboard_sandboxes", "Rotate right (⌘→)")}
+            data-simulator-action="rotate"
+            data-direction="right"
+          />
+          <.button
+            id="simulator-shake"
+            variant="secondary"
+            size="small"
+            label={dgettext("dashboard_sandboxes", "Shake")}
+            title={dgettext("dashboard_sandboxes", "Shake (⌃⌘Z)")}
+            data-simulator-action="shake"
+          />
+          <.button
+            id="simulator-app-switcher"
+            variant="secondary"
+            size="small"
+            label={dgettext("dashboard_sandboxes", "App switcher")}
+            title={dgettext("dashboard_sandboxes", "App switcher (⌃⇧⌘H)")}
+            data-simulator-action="appswitcher"
+          />
         </div>
         <div data-part="shortcuts">
           <span><.shortcut_key size="small">Click</.shortcut_key>
@@ -132,6 +171,8 @@
           </span>
           <span><.shortcut_key size="small">⌘V</.shortcut_key>
           {dgettext("dashboard_sandboxes", "Paste")}</span>
+          <span><.shortcut_key size="small">⌘← ⌘→</.shortcut_key>
+          {dgettext("dashboard_sandboxes", "Rotate")}</span>
         </div>
       </.card_section>
     </.card>
@@ -149,11 +190,12 @@
               <dd id="simulator-creator">
                 <.badge
                   label={@creator.name || dgettext("dashboard", "Unknown")}
-                  icon={if @creator.kind == :user, do: "user", else: nil}
                   color={if @creator.kind == :user, do: "primary", else: "neutral"}
                   style="light-fill"
                   size="small"
-                />
+                >
+                  <:icon :if={@creator.kind == :user}><.icon name="user" /></:icon>
+                </.badge>
               </dd>
             </div>
             <div>
@@ -200,37 +242,54 @@
         data-part="logs-card"
       >
         <.card_section>
-          <form id="simulator-logs-form" phx-submit="fetch_logs" data-part="logs-form">
-            <.text_input
-              id="simulator-logs-app-id"
-              name="app_id"
-              value={@log_app_id}
-              placeholder="dev.tuist.app"
-              autocomplete="off"
-            />
-            <.button
-              type="submit"
-              variant="secondary"
-              size="medium"
-              label={
-                if @logs_loading,
-                  do: dgettext("dashboard_sandboxes", "Reading…"),
-                  else: dgettext("dashboard_sandboxes", "Read log")
-              }
-              disabled={@logs_loading}
-            />
-          </form>
-          <p :if={@logs_error} id="simulator-logs-error" data-part="logs-error">{@logs_error}</p>
-          <pre :if={@logs && @logs.logs != ""} id="simulator-logs" data-part="logs">{@logs.logs}</pre>
-          <p :if={@logs && @logs.logs == ""} data-part="logs-empty">
-            {dgettext("dashboard_sandboxes", "The app logged nothing in the last 5 minutes.")}
-          </p>
-          <p :if={is_nil(@logs) and is_nil(@logs_error)} data-part="logs-empty">
-            {dgettext(
-              "dashboard_sandboxes",
-              "Enter a bundle ID to read the app's last 5 minutes of logs."
-            )}
-          </p>
+          <%!-- The SimulatorScreen hook asks simstream for the app's log over the
+          stream's socket and fills this in, so LiveView leaves it alone. --%>
+          <div
+            id="simulator-logs"
+            phx-update="ignore"
+            data-simulator-logs
+            data-state="idle"
+            data-label-follow={dgettext("dashboard_sandboxes", "Follow")}
+            data-label-stop={dgettext("dashboard_sandboxes", "Stop")}
+            data-status-idle={
+              dgettext("dashboard_sandboxes", "Enter a bundle ID to follow the app's log live.")
+            }
+            data-status-following={
+              dgettext("dashboard_sandboxes", "Following the log of %{app}.", app: "{app}")
+            }
+            data-status-waiting={
+              dgettext(
+                "dashboard_sandboxes",
+                "Waiting for the live view before following the log."
+              )
+            }
+            data-status-ended={
+              dgettext("dashboard_sandboxes", "The log stopped. Follow it again to resume.")
+            }
+            data-status-missing={dgettext("dashboard_sandboxes", "Enter the app's bundle ID.")}
+          >
+            <form data-part="logs-form">
+              <.text_input
+                id="simulator-logs-app-id"
+                name="app_id"
+                value=""
+                placeholder="dev.tuist.app"
+                autocomplete="off"
+                aria-label={dgettext("dashboard_sandboxes", "Bundle ID")}
+              />
+              <.button
+                type="submit"
+                variant="secondary"
+                size="medium"
+                label={dgettext("dashboard_sandboxes", "Follow")}
+                data-part="logs-toggle"
+              />
+            </form>
+            <p data-part="logs-status">
+              {dgettext("dashboard_sandboxes", "Enter a bundle ID to follow the app's log live.")}
+            </p>
+            <pre data-part="logs" hidden></pre>
+          </div>
         </.card_section>
       </.card>
     </div>
