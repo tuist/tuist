@@ -29,8 +29,8 @@ is_tenant() {
 # 49841590464 and 49852222844), so harden gives each 10 s and warns.
 bounded() { # what, command...
   local what=$1; shift
-  /usr/bin/perl -e 'alarm shift; exec @ARGV' 10 "$@" >/dev/null 2>&1 ||
-    echo "tenants.sh: $what failed or did not finish within 10 s" >&2
+  /usr/bin/perl -e 'alarm shift; exec @ARGV' "${BOUND:-10}" "$@" </dev/null >/dev/null 2>&1 ||
+    echo "tenants.sh: $what failed or did not finish within ${BOUND:-10} s" >&2
 }
 
 harden() {
@@ -59,9 +59,9 @@ harden() {
   # nobody, so only what an unprivileged user reaches. Under SIP some paths
   # stay as Apple ships them; the escape test reports those.
   sudo -u nobody find / -xdev \( -path /dev -o -path /Users \) -prune -o \
-    -type d -perm -0002 ! -perm -1000 -print0 2>/dev/null | xargs -0 chmod +t 2>/dev/null || true
+    -type d -perm -0002 ! -perm -1000 -print0 2>/dev/null | xargs -0 chmod +t 2>&1 | sed 's/^/tenants.sh: /' >&2 || true
   sudo -u nobody find / -xdev \( -path /dev -o -path /Users \) -prune -o \
-    -type f -perm -0002 -print0 2>/dev/null | xargs -0 chmod o-w 2>/dev/null || true
+    -type f -perm -0002 -print0 2>/dev/null | xargs -0 chmod o-w 2>&1 | sed 's/^/tenants.sh: /' >&2 || true
 
   # Default umask for every launchd user domain (applies from the next boot);
   # exec sets it for commands started before then.
@@ -158,8 +158,16 @@ remove() {
 
   local userdir
   userdir=$(dirname "$(sudo -u "$name" getconf DARWIN_USER_DIR)")
-  dscl . -delete "/Users/$name"
-  dscl . -delete "/Groups/$name"
+  # With SIP on, dscl . -delete of a user didn't return in 180 s. sysadminctl
+  # goes through the supported path (it also clears the user's secure token
+  # and keychain state); dscl stays as the fallback, time-limited.
+  BOUND=120 bounded "sysadminctl -deleteUser $name" sysadminctl -deleteUser "$name" -keepHome
+  if dscl . -read "/Users/$name" >/dev/null 2>&1; then
+    BOUND=120 bounded "dscl . -delete /Users/$name" dscl . -delete "/Users/$name"
+  fi
+  dscl . -read "/Users/$name" >/dev/null 2>&1 && die "could not delete the user $name"
+  dscl . -read "/Groups/$name" >/dev/null 2>&1 &&
+    BOUND=60 bounded "dscl . -delete /Groups/$name" dscl . -delete "/Groups/$name"
   rm -rf "/Users/$name" "$userdir" "/private/var/db/mds/messages/$uid"
   rm -f "/private/var/db/com.apple.xpc.launchd/disabled.$uid.plist" \
     "/private/var/db/com.apple.xpc.launchd/loginitems.$uid.plist"

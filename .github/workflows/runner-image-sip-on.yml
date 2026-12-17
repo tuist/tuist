@@ -126,7 +126,13 @@ jobs:
           payload="$(tar -C infra/runner-image -czf - shared-tenants | base64 | tr -d '\n')"
           guest 60 "echo '${payload}' | /usr/bin/base64 -D > /tmp/shared-tenants.tgz"
           guest 60 'sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xzf /tmp/shared-tenants.tgz && rm -f /tmp/shared-tenants.tgz && sudo -n chown -R root:wheel /opt/tuist/shared-tenants'
+          # Apple ships these world-writable; harden fixes them with SIP off. Listed
+          # before and after, so the escape test (after a boot, SIP on) tells a
+          # chmod that failed from a path a daemon resets at boot.
+          ww='/Library/AppStore /Library/Preferences/Audio/Data /System/Library/AssetsV2/locks /Library/Apple/System/Library/Receipts/com.apple.files.data-template.plist /private/var/db/spindump/UUIDToBinaryLocations'
+          guest 60 "ls -ldO $ww 2>&1; true"
           guest 1800 'sudo -n /opt/tuist/shared-tenants/tenants.sh harden'
+          guest 60 "ls -ldO $ww 2>&1; true"
           # Loaded at every boot from here on.
           guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist'
           guest 60 'cat /usr/lib/cron/cron.allow /usr/lib/cron/at.allow; launchctl config user umask 2>/dev/null; ls -ldO /Volumes /usr/lib/cron/cron.allow'

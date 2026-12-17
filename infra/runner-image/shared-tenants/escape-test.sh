@@ -42,6 +42,7 @@ run_for() {
   pids=$(tree "$pid" | tr '\n' ',' | sed 's/,$//')
   ps -o pid=,user=,stat=,wchan=,command= -p "$pids" 2>/dev/null | cut -c1-200 | sed 's/^/      hung: /' >&2
   spin "$(tr ',' '\n' <<<"$pids" | tail -1)"
+  recent_log "$(ps -o comm= -p "$(tr ',' '\n' <<<"$pids" | tail -1)" 2>/dev/null | xargs basename 2>/dev/null)"
   kill -9 $(tr ',' ' ' <<<"$pids") 2>/dev/null
   end=$((SECONDS + 5)); while kill -0 "$pid" 2>/dev/null && [ $SECONDS -lt $end ]; do sleep 0.2; done
   kill -0 "$pid" 2>/dev/null && echo "      hung: $pid still alive 5 s after SIGKILL; left behind" >&2
@@ -49,12 +50,22 @@ run_for() {
   return 0
 }
 # Where a hung process is blocked: spindump works with SIP on, where sample and
-# lldb can't attach to Apple's binaries. Prints the heaviest stack.
+# lldb can't attach to Apple's binaries. Prints the target's first thread.
 spin() { # pid or process name
   local f="$OUT/spin.txt"
   rm -f "$f"
-  /usr/bin/perl -e 'alarm shift; exec @ARGV' 60 spindump "$1" 1 -file "$f" >/dev/null 2>&1
-  grep -A 24 -m 1 'Heaviest stack' "$f" 2>/dev/null | cut -c1-160 | sed "s/^/      stack($1): /" >&2
+  /usr/bin/perl -e 'alarm shift; exec @ARGV' 60 spindump "$1" 2 -onlyTarget -noBinary -timelimit 50 -o "$f" >/dev/null 2>&1
+  awk '/^ *Thread 0x/ { n++ } n == 1' "$f" 2>/dev/null | head -30 | cut -c1-160 | sed "s/^/      stack($1): /" >&2
+  [ -s "$f" ] || echo "      stack($1): spindump wrote no report" >&2
+}
+# What the system logged while a check hung: TCC prompts nobody can answer,
+# sandbox denials, and the hung process and opendirectoryd's own errors.
+recent_log() { # process name
+  /usr/bin/perl -e 'alarm shift; exec @ARGV' 60 log show --last 75s --style compact --predicate \
+    "(subsystem == \"com.apple.TCC\" AND (eventMessage CONTAINS \"Prompting\" OR eventMessage CONTAINS \"Refusing\" OR eventMessage CONTAINS \"SysAdmin\" OR eventMessage CONTAINS \"FullDisk\")) OR (process == \"kernel\" AND eventMessage CONTAINS \"Sandbox\") OR process == \"${1:-none}\" OR (process == \"opendirectoryd\" AND messageType >= 16)" 2>/dev/null |
+    grep -v '^Timestamp' | tail -15 | cut -c1-220 | sed "s/^/      log(${1:-?}): /" >&2
+  memory_pressure -Q 2>/dev/null | tail -1 | sed 's/^/      /' >&2
+  sysctl -n vm.loadavg | sed 's/^/      loadavg: /' >&2
 }
 limited() { # command... ; sets out and rc (142 when it outlived LIMIT)
   run_for "$LIMIT" "$OUT/check" "$@"
@@ -260,7 +271,15 @@ if [ "${1-}" = --simulators ]; then
   # The tenant's own device first, while it's the only one booting: in two runs
   # openurl timed out right after the second boot.
   boot "$A"
-  expect_ok "openurl on own device" as "$A" xcrun simctl openurl "$UA" https://tuist.dev
+  # Safari's first launch right after bootstatus can outlast simctl's own
+  # 60 s wait (NSPOSIXErrorDomain 60); a second try tells slow from broken.
+  limited as "$A" xcrun simctl openurl "$UA" https://tuist.dev
+  if [ $rc -ne 0 ]; then
+    result INFO "openurl on own device, first try" "exit $rc: $out"
+    sleep 30
+  fi
+  [ $rc -eq 0 ] && result PASS "openurl on own device" ||
+    expect_ok "openurl on own device" as "$A" xcrun simctl openurl "$UA" https://tuist.dev
   expect_ok "screenshot of own device" as "$A" xcrun simctl io "$UA" screenshot "/Users/$A/shot.png"
   boot "$B"
   step "list devices" as "$A" xcrun simctl list devices | grep -q "$UB" && result FAIL "other tenant's device listed" || result PASS "other tenant's device not listed"
@@ -306,9 +325,10 @@ left=$(ps -U "$uidb" -o pid=,stat=,command= 2>/dev/null | head -3 | cut -c1-100 
 
 # What TCC decided while the suite ran: SIP-on hangs may be TCC prompts nobody answers.
 echo "== tcc"
-# Only prompts and denials: allowed requests (authValue=2) are thousands of lines.
-step "TCC log" log show --start "$START" --style compact --predicate 'subsystem == "com.apple.TCC" AND (eventMessage CONTAINS "Prompting" OR eventMessage CONTAINS "authValue=0" OR eventMessage CONTAINS "Refusing")' |
-  grep -E 'Prompting|AUTHREQ_RESULT|AttributionChain|denied|Refusing' | tail -40 | cut -c1-240 | sed 's/^/  tcc: /'
+# Only prompts and refusals, with the service: bare AUTHREQ_RESULT lines don't
+# name one and crowded out the cron window in earlier runs.
+step "TCC log" log show --start "$START" --style compact --predicate 'subsystem == "com.apple.TCC" AND (eventMessage CONTAINS "Prompting" OR eventMessage CONTAINS "Refusing" OR eventMessage CONTAINS "SysAdmin")' |
+  grep -E 'Prompting|Refusing|SysAdmin' | head -40 | cut -c1-240 | sed 's/^/  tcc: /'
 
 echo
 [ $fails -eq 0 ] && echo "escape-test: all checks passed" || echo "escape-test: $fails check(s) failed"
