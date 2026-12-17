@@ -16,14 +16,20 @@ do {
         if a.hasPrefix("--") { opts[String(a.dropFirst(2))] = it.next() ?? "" } else { positional.append(a) }
     }
 }
+// Lets the create script tell a simstream that has `agent` from an older one.
+if positional.first == "capabilities" {
+    print("agent")
+    exit(0)
+}
 guard let command = positional.first, let udid = opts["udid"] else {
-    log("usage: simstream serve|tap --udid <udid> [options]")
+    log("usage: simstream serve|agent|engine|tap --udid <udid> [options]")
     exit(2)
 }
 let deviceSet = opts["device-set"]
 guard let device = Sim.device(udid: udid, deviceSet: deviceSet) else {
     log("device \(udid) not found")
-    exit(1)
+    // The helper's launch agent restarts it only after a failure; a deleted device is not one.
+    exit(command == "agent" ? 0 : 1)
 }
 
 let hidLock = NSLock()
@@ -181,6 +187,12 @@ func send(_ input: Input, from viewer: Server.ViewerID) throws {
 switch command {
 case "engine":
     runEngine(udid: udid, deviceSet: deviceSet)
+
+case "agent":
+    guard let port = opts["control-port"].flatMap(UInt16.init),
+          let token = ProcessInfo.processInfo.environment["SIMSTREAM_TOKEN"], !token.isEmpty
+    else { log("usage: SIMSTREAM_TOKEN=<token> simstream agent --udid <udid> --control-port <port>"); exit(2) }
+    runAgent(udid: udid, deviceSet: deviceSet, port: port, token: token)
 
 case "tap":
     guard positional.count == 3, let x = Double(positional[1]), let y = Double(positional[2]) else { exit(2) }

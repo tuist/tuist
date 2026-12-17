@@ -95,3 +95,44 @@ final class AVCCTests: XCTestCase {
         XCTAssertNil(AVCC.decoderConfiguration(sps: Data([0x67]), pps: pps))
     }
 }
+
+final class BatchTests: XCTestCase {
+    private func parse(_ json: String) throws -> Batch {
+        try Batch.parse(JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any])
+    }
+
+    func test_parsesOpsInOrderWithDefaults() throws {
+        let b = try parse(#"{"id":3,"ops":[{"op":"tap","label":"Sign in"},{"op":"tap","x":10.5,"y":20},{"op":"swipe","x":1,"y":2,"end_x":3,"end_y":4},{"op":"settle"},{"op":"describe_ui"}]}"#)
+        XCTAssertEqual(b, Batch(id: 3, ops: [
+            .tapElement(label: "Sign in", id: nil, waitMs: 5000),
+            .tapPoint(x: 10.5, y: 20),
+            .swipe(x: 1, y: 2, endX: 3, endY: 4, durationMs: 300),
+            .settle(quietMs: 300, timeoutMs: 3000),
+            .describeUI,
+        ]))
+    }
+
+    func test_waitsAreCapped() throws {
+        let b = try parse(#"{"id":1,"ops":[{"op":"tap","id":"ok","wait_ms":999999},{"op":"settle","quiet_ms":-5,"timeout_ms":60000}]}"#)
+        XCTAssertEqual(b.ops, [.tapElement(label: nil, id: "ok", waitMs: 30000), .settle(quietMs: 0, timeoutMs: 30000)])
+    }
+
+    func test_anInvalidOpNamesItsIndex() {
+        XCTAssertThrowsError(try parse(#"{"id":1,"ops":[{"op":"type","text":"a"},{"op":"tap","x":-1,"y":2}]}"#)) {
+            XCTAssertEqual(($0 as? BatchError)?.index, 1)
+            XCTAssertEqual(($0 as? BatchError)?.code, "invalid_op")
+        }
+        XCTAssertThrowsError(try parse(#"{"id":1,"ops":[{"op":"button","button":"volume"}]}"#))
+        XCTAssertThrowsError(try parse(#"{"id":1,"ops":[{"op":"key","key":256}]}"#))
+        XCTAssertThrowsError(try parse(#"{"ops":[{"op":"describe_ui"}]}"#)) { XCTAssertEqual(($0 as? BatchError)?.index, nil) }
+        XCTAssertThrowsError(try parse(#"{"id":1,"ops":[]}"#))
+    }
+
+    func test_replyCarriesTheFailedIndex() throws {
+        let data = batchReplyJSON(id: 4, results: [["op": "tap"]], error: BatchError(code: "element_not_found", message: "x", index: 1), device: "U", ms: 12.34)
+        let o = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(o["ok"] as? Bool, false)
+        XCTAssertEqual((o["error"] as? [String: Any])?["index"] as? Int, 1)
+        XCTAssertEqual(o["ms"] as? Double, 12.3)
+    }
+}

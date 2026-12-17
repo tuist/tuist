@@ -57,6 +57,20 @@ A read is cached until the screen draws a new frame or input is sent; `fresh` sk
 `tools/bench-rivals.py <udid>` times the same verbs through AXe, baguette, agent-device and the
 engine.
 
+## Agent
+
+`SIMSTREAM_TOKEN=<t> simstream agent --udid <udid> --device-set <path> --control-port <port>`
+is the resident helper a cloud simulator's launch agent runs (`Tuist.Sandboxes.Devices` installs
+it, `Tuist.Sandboxes.SimulatorHelper` talks to it through the port relay). It holds a
+`SimEngine.Device` open and serves no video. A WebSocket message is a batch,
+`{"id":7,"ops":[{"op":"tap","label":"Sign in"},{"op":"describe_ui"}]}`, run in order until an
+op fails; ops are `tap` (`x`/`y`, or `label`/`id` with `wait_ms`), `swipe`, `type`, `key`,
+`button`, `describe_ui` and `settle` (`quiet_ms`, `timeout_ms`). The reply holds each op's
+result and, on failure, `error` with `code`, `message` and the op's `index`. `{"cancel":true}`
+cancels the running op; closing the connection cancels it and everything queued. The agent exits
+0 when its device is gone or shut down, so launchd (`KeepAlive` on failure only) leaves it.
+`simstream capabilities` prints `agent` so the install script can tell this build from older ones.
+
 ## Protocol
 
 Clients authenticate with `Authorization: Bearer <token>`, or, from a browser, the
