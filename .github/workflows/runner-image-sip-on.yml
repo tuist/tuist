@@ -131,7 +131,7 @@ jobs:
           guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist'
           guest 60 'cat /usr/lib/cron/cron.allow /usr/lib/cron/at.allow; launchctl config user umask 2>/dev/null; ls -ldO /Volumes /usr/lib/cron/cron.allow'
           # A clean shutdown, so the pushed disk is consistent.
-          tart exec "$VM_NAME" /bin/sh -c 'sudo -n shutdown -h now' </dev/null || true
+          tart exec "$VM_NAME" /bin/sh -c 'sudo -n /sbin/shutdown -h now' </dev/null || true
           for _ in $(seq 1 60); do kill -0 "$run_pid" 2>/dev/null || break; sleep 5; done
           if kill -0 "$run_pid" 2>/dev/null; then echo "::error::the VM did not shut down within 300 s"; tart stop "$VM_NAME" || true; exit 1; fi
 
