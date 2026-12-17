@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 #MISE description="Revert Pulse's Kafka WAL TLS (cluster.kafka.tls) at runtime, without a deploy, and cap the mode on later deploys"
 #USAGE arg "<env>" help="staging | canary | production"
-#USAGE arg "<cap>" help="serve (WAL clients back to plaintext 9092) | off (also stop the brokers' SSL listener) | clear (remove the cap)"
+#USAGE arg "<cap>" help="use (brokers replicate over plaintext 9092 again) | serve (also WAL clients back to plaintext 9092) | off (also stop the brokers' SSL listener) | clear (remove the cap)"
 set -euo pipefail
 
 # The runtime revert of cluster.kafka.tls (infra/helm/pulse/README.md, "Kafka
 # WAL TLS"). It never needs a push, an image or a deploy:
 #
+#   use    brokers running `internal` restart one at a time and replicate over
+#          plaintext 9092 again, each waiting until no partition is
+#          under-replicated. The WAL clients stay on 9094. Every lower cap
+#          does this first.
 #   serve  metasrv and the datanodes restart onto config.toml, which reaches
 #          the brokers on plaintext 9092. The brokers keep their SSL listener.
 #   off    serve, then the brokers restart one at a time without the SSL
@@ -25,7 +29,7 @@ set -euo pipefail
 env=$1
 cap=$2
 case "$env" in staging | canary | production) ;; *) echo "unknown env $env" >&2; exit 2 ;; esac
-case "$cap" in serve | off | clear) ;; *) echo "cap must be serve, off or clear" >&2; exit 2 ;; esac
+case "$cap" in use | serve | off | clear) ;; *) echo "cap must be use, serve, off or clear" >&2; exit 2 ;; esac
 
 ROOT="${ROOT:-$(git rev-parse --show-toplevel)}"
 namespace=observability
@@ -44,30 +48,12 @@ if [ "$cap" = clear ]; then
 fi
 
 previous=$(k get configmap "$override" -o jsonpath='{.data.PULSE_KAFKA_TLS_CAP}' 2>/dev/null || true)
-# The cap first: a deploy that starts now already renders it, and every pod
-# that starts from here on reads it.
-k get configmap "$override" >/dev/null 2>&1 || k create configmap "$override" >/dev/null
-k patch configmap "$override" --type merge -p "{\"data\":{\"PULSE_KAFKA_TLS_CAP\":\"$cap\"}}" >/dev/null
-say "cap $cap set in $namespace/$override"
-
-# The WAL clients. Only a `use` render gives them config-kafka-tls.toml.
-if [ -n "$(k get configmap pulse-metasrv-config -o jsonpath='{.data.config-kafka-tls\.toml}' 2>/dev/null)" ]; then
-  k rollout restart deployment/pulse-metasrv >/dev/null
-  k rollout status deployment/pulse-metasrv --timeout=15m >/dev/null
-  say "metasrv restarted onto plaintext 9092"
-  # Where the chart holds the datanodes (drainedRolloutEnvironments), the
-  # restart waits for pulse-datanode-rollout.sh, which moves each datanode's
-  # regions away first; elsewhere the StatefulSet rolls itself. The rollout
-  # script runs bare `kubectl`: give it this context through a wrapper.
-  k rollout restart statefulset/pulse-datanode >/dev/null
-  bin=$(mktemp -d)
-  trap 'rm -rf "$bin"' EXIT
-  printf '#!/bin/sh\nexec %s %s "$@"\n' "$(command -v kubectl)" "${context:+--context $context}" > "$bin/kubectl"
-  chmod +x "$bin/kubectl"
-  PATH="$bin:$PATH" PULSE_NAMESPACE=$namespace bash "$ROOT/.github/scripts/pulse-datanode-rollout.sh" rollout
-  k rollout status statefulset/pulse-datanode --timeout=60m >/dev/null
-  say "datanodes restarted onto plaintext 9092"
-fi
+set_cap() { # <cap>; the cap first: a deploy that starts now already renders it,
+  # and every pod that starts from here on reads it.
+  k get configmap "$override" >/dev/null 2>&1 || k create configmap "$override" >/dev/null
+  k patch configmap "$override" --type merge -p "{\"data\":{\"PULSE_KAFKA_TLS_CAP\":\"$1\"}}" >/dev/null
+  say "cap $1 set in $namespace/$override"
+}
 
 # The brokers, one at a time from the highest ordinal. Deleting a pod restarts it
 # on the same template, so it only rereads the cap.
@@ -78,8 +64,8 @@ under_replicated() { # <pod>; prints a count, or "unknown" when Kafka did not an
     { echo unknown; return 0; }
   grep -c 'Topic:' <<< "$out" || true
 }
-if [ "$cap" = off ] && [ "$previous" != off ] &&
-  [ -n "$(k get configmap pulse-kafka-config -o jsonpath='{.data.ssl\.properties}' 2>/dev/null)" ]; then
+roll_brokers() { # <what the restarted broker no longer does>
+  local replicas ordinal pod uid now left
   replicas=$(k get statefulset pulse-kafka -o jsonpath='{.spec.replicas}')
   for ((ordinal = replicas - 1; ordinal >= 0; ordinal--)); do
     pod=pulse-kafka-$ordinal
@@ -99,13 +85,49 @@ if [ "$cap" = off ] && [ "$previous" != off ] &&
     done
     left=$(under_replicated "$pod")
     [ "$left" = 0 ] || { say "$pod: $left partitions still under-replicated; stopping before the next broker" >&2; exit 1; }
-    say "$pod restarted without the SSL listener"
+    say "$pod restarted $1"
   done
+}
+live() { k get statefulset pulse-kafka -o jsonpath='{.metadata.annotations.tuist\.dev/kafka-tls-mode}'; }
+
+# Brokers replicating over SSL (internal) go back to plaintext replication
+# before anything else: a broker that later drops its SSL listener must not
+# have peers still fetching from it there.
+if [ "$(live)" = internal ]; then
+  set_cap use
+  roll_brokers "replicating over plaintext 9092"
+  k annotate statefulset pulse-kafka tuist.dev/kafka-tls-mode=use --overwrite >/dev/null
+  [ "$cap" = use ] || set_cap "$cap"
+else
+  set_cap "$cap"
+fi
+
+# The WAL clients. Only a `use` or `internal` render gives them config-kafka-tls.toml.
+if [ "$cap" != use ] && [ -n "$(k get configmap pulse-metasrv-config -o jsonpath='{.data.config-kafka-tls\.toml}' 2>/dev/null)" ]; then
+  k rollout restart deployment/pulse-metasrv >/dev/null
+  k rollout status deployment/pulse-metasrv --timeout=15m >/dev/null
+  say "metasrv restarted onto plaintext 9092"
+  # Where the chart holds the datanodes (drainedRolloutEnvironments), the
+  # restart waits for pulse-datanode-rollout.sh, which moves each datanode's
+  # regions away first; elsewhere the StatefulSet rolls itself. The rollout
+  # script runs bare `kubectl`: give it this context through a wrapper.
+  k rollout restart statefulset/pulse-datanode >/dev/null
+  bin=$(mktemp -d)
+  trap 'rm -rf "$bin"' EXIT
+  printf '#!/bin/sh\nexec %s %s "$@"\n' "$(command -v kubectl)" "${context:+--context $context}" > "$bin/kubectl"
+  chmod +x "$bin/kubectl"
+  PATH="$bin:$PATH" PULSE_NAMESPACE=$namespace bash "$ROOT/.github/scripts/pulse-datanode-rollout.sh" rollout
+  k rollout status statefulset/pulse-datanode --timeout=60m >/dev/null
+  say "datanodes restarted onto plaintext 9092"
+fi
+
+if [ "$cap" = off ] && [ "$previous" != off ] &&
+  [ -n "$(k get configmap pulse-kafka-config -o jsonpath='{.data.ssl\.properties}' 2>/dev/null)" ]; then
+  roll_brokers "without the SSL listener"
 fi
 
 # The annotation the chart's one-step check reads: lower it to the cap.
-live=$(k get statefulset pulse-kafka -o jsonpath='{.metadata.annotations.tuist\.dev/kafka-tls-mode}')
-if [ "$cap" = off ] || [ "$live" = use ]; then
-  k annotate statefulset pulse-kafka tuist.dev/kafka-tls-mode="$cap" --overwrite >/dev/null
-fi
+case "$cap:$(live)" in
+  off:* | serve:use) k annotate statefulset pulse-kafka tuist.dev/kafka-tls-mode="$cap" --overwrite >/dev/null ;;
+esac
 say "done: Pulse Kafka TLS capped at $cap in $env"

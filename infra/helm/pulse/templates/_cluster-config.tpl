@@ -180,7 +180,8 @@ log.segment.bytes=134217728
 
 {{/* The SSL listener (cluster.kafka.tls serve and use), appended to
 server.properties at start unless PULSE_KAFKA_TLS_CAP is off; the later keys
-win. Inter-broker and controller traffic stay on PLAINTEXT 9092 and 9093.
+win. Inter-broker traffic stays on PLAINTEXT 9092 until `internal`, and
+controller traffic on PLAINTEXT 9093 in every mode.
 Kafka reads the PEM key unencrypted only as PKCS#8, which the Certificate
 asks cert-manager for, and loads the file once: see README.md for renewals. */}}
 {{- define "pulse.kafkaSslProperties" -}}
@@ -191,6 +192,20 @@ ssl.keystore.location=/tmp/kafka-tls/keystore.pem
 ssl.client.auth=none
 ssl.enabled.protocols=TLSv1.3
 ssl.protocol=TLSv1.3
+{{- end }}
+
+{{/* cluster.kafka.tls internal, appended after ssl.properties unless any cap
+is set: brokers replicate WAL records to each other over the SSL listener and
+verify each other's certificate (its names cover every broker's advertised
+host) against the chart CA. A broker moves independently of its peers: on SSL
+it fetches from their 9094, which every broker serves from `serve` on, and
+peers still on PLAINTEXT fetch from its 9092. The KRaft controller quorum on
+9093 stays plaintext: it carries cluster metadata, not WAL records, and its
+voters cannot change protocol one at a time. */}}
+{{- define "pulse.kafkaSslInternalProperties" -}}
+inter.broker.listener.name=SSL
+ssl.truststore.type=PEM
+ssl.truststore.location=/etc/kafka-ca/ca.crt
 {{- end }}
 
 {{- define "pulse.kafkaLog4j" -}}

@@ -344,17 +344,34 @@ done
 for environment in staging canary production; do
   values="$chart/values.yaml"
   [[ "$environment" == production ]] && values="$chart/values-production.yaml"
-  for mode in off serve use; do
+  for mode in off serve use internal; do
     helm template pulse "$chart" -n observability -f "$values" \
       --set "environment=$environment,storage.bucket=tuist-pulso-$environment,cluster.kafka.tls.mode.$environment=$mode" |
       yq ea -o=json -I=0 '.' | jq -s 'map(select(. != null))' > "$tmp/kafka-$environment-$mode.json"
   done
   jq -e -n --slurpfile off "$tmp/kafka-$environment-off.json" --slurpfile serve "$tmp/kafka-$environment-serve.json" \
-    --slurpfile use "$tmp/kafka-$environment-use.json" '
+    --slurpfile use "$tmp/kafka-$environment-use.json" --slurpfile internal "$tmp/kafka-$environment-internal.json" '
     def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
     def kafka: one("StatefulSet"; "pulse-kafka");
     def clients: [one("Deployment"; "pulse-metasrv"), one("StatefulSet"; "pulse-datanode")];
-    $off[0] as $off | $serve[0] as $serve | $use[0] as $use |
+    $off[0] as $off | $serve[0] as $serve | $use[0] as $use | $internal[0] as $internal |
+    # internal leaves the clients as use renders them and only adds broker
+    # replication over SSL, verified against the CA (never its key).
+    ([$internal | clients[] | .spec.template] == [$use | clients[] | .spec.template]) and
+    all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+      ($internal | one("ConfigMap"; $name).data) == ($use | one("ConfigMap"; $name).data)) and
+    ($internal | one("ConfigMap"; "pulse-kafka-config").data as $d |
+      ($d | del(.["ssl-internal.properties"])) == ($use | one("ConfigMap"; "pulse-kafka-config").data) and
+      ($d["ssl-internal.properties"] | contains("inter.broker.listener.name=SSL") and
+        contains("ssl.truststore.location=/etc/kafka-ca/ca.crt"))) and
+    ($use | one("ConfigMap"; "pulse-kafka-config").data | has("ssl-internal.properties") | not) and
+    ($internal | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "internal" and
+      (.spec.template.metadata.annotations["checksum/config"] != ($use | kafka.spec.template.metadata.annotations["checksum/config"])) and
+      any(.spec.template.spec.volumes[]; .name == "kafka-ca" and .secret.secretName == "pulse-tls-ca" and
+        .secret.items == [{key: "ca.crt", path: "ca.crt"}]) and
+      (.spec.template.spec.containers[0] | any(.volumeMounts[]; .name == "kafka-ca" and .mountPath == "/etc/kafka-ca") and
+        (.args[0] | contains("ssl-internal.properties")))) and
+    all($internal[]; .kind != "Secret") and
     ($off | tostring | contains("pulse-kafka-tls") or contains("9094") | not) and
     ($serve | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "serve" and
       (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-tls-override", optional: true}}] and

@@ -45,15 +45,15 @@
 {{- end }}
 {{- end }}
 {{- $kafkaMode := include "pulse.kafkaTlsOverlay" . }}
-{{- if not (has $kafkaMode (list "off" "serve" "use")) }}
-{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve or use, got %q" .Values.environment $kafkaMode) }}
+{{- if not (has $kafkaMode (list "off" "serve" "use" "internal")) }}
+{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve, use or internal, got %q" .Values.environment $kafkaMode) }}
 {{- end }}
 {{- if and (ne $kafkaMode "off") (ne .Values.topology "cluster") }}
 {{- fail "cluster.kafka.tls.mode applies to the cluster topology only" }}
 {{- end }}
 {{- $cap := include "pulse.kafkaTlsCap" . }}
-{{- if not (has $cap (list "" "off" "serve")) }}
-{{- fail (printf "PULSE_KAFKA_TLS_CAP in ConfigMap pulse-kafka-tls-override must be off or serve, got %q" $cap) }}
+{{- if not (has $cap (list "" "off" "serve" "use")) }}
+{{- fail (printf "PULSE_KAFKA_TLS_CAP in ConfigMap pulse-kafka-tls-override must be off, serve or use, got %q" $cap) }}
 {{- end }}
 {{- /* One step per deploy, compared with what the brokers run (the
 annotation, which the cap script also lowers): off to use would restart the
@@ -65,8 +65,11 @@ clients onto a listener the brokers may not have yet. */}}
 {{- if and (eq $liveKafka "off") (eq $nextKafka "use") }}
 {{- fail "cluster.kafka.tls.mode moves from off to use, which would move the WAL clients to a listener the brokers do not run yet. Deploy serve first (or cap it: mise run k8s:pulse-kafka-tls-cap <env> serve)." }}
 {{- end }}
-{{- if and (eq $liveKafka "use") (eq $nextKafka "off") }}
-{{- fail "cluster.kafka.tls.mode moves from use to off, which would stop the brokers' SSL listener while the WAL clients may still use it. Deploy serve first." }}
+{{- if and (has $liveKafka (list "use" "internal")) (eq $nextKafka "off") }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to off, which would stop the brokers' SSL listener while the WAL clients or the other brokers may still use it. Deploy serve first." $liveKafka) }}
+{{- end }}
+{{- if and (eq $nextKafka "internal") (not (has $liveKafka (list "use" "internal"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to internal. Deploy use first, so the clients' move and the brokers' move are separate steps." $liveKafka) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -94,12 +97,12 @@ key_path = "/etc/pulse/tls/tls.key"
 watch = true
 {{- end }}
 
-{{/* This environment's Kafka TLS mode in the values: off, serve or use. */}}
+{{/* This environment's Kafka TLS mode in the values: off, serve, use or internal. */}}
 {{- define "pulse.kafkaTlsOverlay" -}}
 {{- get (.Values.cluster.kafka.tls.mode | default dict) .Values.environment | default "off" -}}
 {{- end }}
 
-{{/* The operator's runtime cap on the Kafka TLS mode (off, serve, or empty),
+{{/* The operator's runtime cap on the Kafka TLS mode (off, serve, use, or empty),
 from ConfigMap `pulse-kafka-tls-override`, which the chart never renders. The
 pods read the same key through envFrom when they start, so a cap applies
 without a deploy (mise run k8s:pulse-kafka-tls-cap) and every later deploy
@@ -114,7 +117,8 @@ keeps it. Empty under `helm template`, which has no cluster. */}}
 {{- $mode := include "pulse.kafkaTlsOverlay" . -}}
 {{- $cap := include "pulse.kafkaTlsCap" . -}}
 {{- if eq $cap "off" }}off
-{{- else if and (eq $cap "serve") (eq $mode "use") }}serve
+{{- else if and (eq $cap "serve") (has $mode (list "use" "internal")) }}serve
+{{- else if and (eq $cap "use") (eq $mode "internal") }}use
 {{- else }}{{ $mode }}
 {{- end -}}
 {{- end }}

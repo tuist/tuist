@@ -1,6 +1,8 @@
 {{- include "pulse.validate" . }}
 {{- if eq .Values.topology "cluster" }}
 {{- $kafkaTls := include "pulse.kafkaTlsMode" . }}
+{{- /* use and internal both move the WAL clients to 9094. */}}
+{{- $kafkaClientTls := has $kafkaTls (list "use" "internal") }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,7 +10,7 @@ metadata:
 data:
   config.toml: |
     {{- include "pulse.metasrvConfig" . | nindent 4 }}
-  {{- if eq $kafkaTls "use" }}
+  {{- if $kafkaClientTls }}
   config-kafka-tls.toml: |
     {{- include "pulse.kafkaTlsClientConfig" (include "pulse.metasrvConfig" .) | nindent 4 }}
   {{- end }}
@@ -20,7 +22,7 @@ metadata:
 data:
   config.toml: |
     {{- include "pulse.datanodeConfig" . | nindent 4 }}
-  {{- if eq $kafkaTls "use" }}
+  {{- if $kafkaClientTls }}
   config-kafka-tls.toml: |
     {{- include "pulse.kafkaTlsClientConfig" (include "pulse.datanodeConfig" .) | nindent 4 }}
   {{- end }}
@@ -54,6 +56,10 @@ data:
   {{- if ne $kafkaTls "off" }}
   ssl.properties: |
     {{- include "pulse.kafkaSslProperties" . | nindent 4 }}
+  {{- end }}
+  {{- if eq $kafkaTls "internal" }}
+  ssl-internal.properties: |
+    {{- include "pulse.kafkaSslInternalProperties" . | nindent 4 }}
   {{- end }}
 ---
 apiVersion: external-secrets.io/v1
@@ -282,8 +288,12 @@ spec:
       annotations:
         {{- if eq $kafkaTls "off" }}
         checksum/config: {{ printf "%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) | sha256sum | trunc 16 }}
+        {{- else if eq $kafkaTls "internal" }}
+        checksum/config: {{ printf "%s\n%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) (include "pulse.kafkaSslInternalProperties" .) | sha256sum | trunc 16 }}
         {{- else }}
         checksum/config: {{ printf "%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) | sha256sum | trunc 16 }}
+        {{- end }}
+        {{- if ne $kafkaTls "off" }}
         # Kafka loads its certificate only at start. A renewal bumps the
         # Certificate's revision, so the next deploy rolls the brokers onto it.
         {{- $cert := lookup "cert-manager.io/v1" "Certificate" .Release.Namespace "pulse-kafka-tls" }}
@@ -323,6 +333,13 @@ spec:
                 cat /etc/kafka-config/ssl.properties >> "$config"
                 advertised="$advertised,SSL://$host:9094"
               fi
+              {{- if eq $kafkaTls "internal" }}
+              # Replicate between brokers over SSL too, unless any cap (use,
+              # serve or off) is set.
+              if [ -z "${PULSE_KAFKA_TLS_CAP:-}" ]; then
+                cat /etc/kafka-config/ssl-internal.properties >> "$config"
+              fi
+              {{- end }}
               printf 'node.id=%s\nadvertised.listeners=%s\n' "$POD_INDEX" "$advertised" >> "$config"
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
               exec /opt/kafka/bin/kafka-server-start.sh "$config"
@@ -360,6 +377,9 @@ spec:
             {{- if ne $kafkaTls "off" }}
             - {name: tls, mountPath: /etc/kafka-tls, readOnly: true}
             {{- end }}
+            {{- if eq $kafkaTls "internal" }}
+            - {name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: pulse-kafka-config}
@@ -372,6 +392,9 @@ spec:
             defaultMode: 0440
             # The broker waits for cert-manager to issue it rather than failing.
             optional: false
+        {{- end }}
+        {{- if eq $kafkaTls "internal" }}
+        {{- include "pulse.kafkaCaVolume" . | nindent 8 }}
         {{- end }}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
@@ -403,7 +426,7 @@ spec:
         app.kubernetes.io/instance: pulse
         app.kubernetes.io/component: metasrv
       annotations:
-        checksum/config: {{ if ne $kafkaTls "use" }}{{ include "pulse.metasrvConfig" . | sha256sum | trunc 16 }}{{ else }}{{ include "pulse.kafkaTlsClientConfig" (include "pulse.metasrvConfig" .) | sha256sum | trunc 16 }}{{ end }}
+        checksum/config: {{ if not $kafkaClientTls }}{{ include "pulse.metasrvConfig" . | sha256sum | trunc 16 }}{{ else }}{{ include "pulse.kafkaTlsClientConfig" (include "pulse.metasrvConfig" .) | sha256sum | trunc 16 }}{{ end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -421,7 +444,7 @@ spec:
           image: {{ .Values.cluster.kafka.image | quote }}
           command: [sh, -ec]
           args:
-            {{- if ne $kafkaTls "use" }}
+            {{- if not $kafkaClientTls }}
             - |
               servers={{ include "pulse.peers" (list "pulse-kafka" 9092) | replace "\"" "" | trimPrefix "[" | trimSuffix "]" | replace ", " "," }}
               until /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$servers" --list 2>/dev/null | grep -q '^{{ include "pulse.walTopicPrefix" . }}_' ||
@@ -459,13 +482,13 @@ spec:
             limits: {memory: 256Mi}
           volumeMounts:
             - {name: scratch, mountPath: /tmp}
-            {{- if eq $kafkaTls "use" }}
+            {{- if $kafkaClientTls }}
             - {name: kafka-ca, mountPath: /etc/pulse/kafka-ca, readOnly: true}
             {{- end }}
       containers:
         - name: metasrv
           image: {{ .Values.image | quote }}
-          {{- if ne $kafkaTls "use" }}
+          {{- if not $kafkaClientTls }}
           args: [metasrv, start, --config-file, /etc/pulse/config/config.toml, --grpc-server-addr, "$(POD_IP):3002"]
           {{- else }}
           # The WAL over SSL (config-kafka-tls.toml), or over plaintext
@@ -495,13 +518,13 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/pulse/config, readOnly: true}
             - {name: scratch, mountPath: /tmp}
-            {{- if eq $kafkaTls "use" }}
+            {{- if $kafkaClientTls }}
             - {name: kafka-ca, mountPath: /etc/pulse/kafka-ca, readOnly: true}
             {{- end }}
       volumes:
         - name: config
           configMap: {name: pulse-metasrv-config}
-        {{- if eq $kafkaTls "use" }}
+        {{- if $kafkaClientTls }}
         {{- include "pulse.kafkaCaVolume" . | nindent 8 }}
         {{- end }}
         - name: scratch
@@ -538,7 +561,7 @@ spec:
         app.kubernetes.io/instance: pulse
         app.kubernetes.io/component: datanode
       annotations:
-        checksum/config: {{ if ne $kafkaTls "use" }}{{ include "pulse.datanodeConfig" . | sha256sum | trunc 16 }}{{ else }}{{ include "pulse.kafkaTlsClientConfig" (include "pulse.datanodeConfig" .) | sha256sum | trunc 16 }}{{ end }}
+        checksum/config: {{ if not $kafkaClientTls }}{{ include "pulse.datanodeConfig" . | sha256sum | trunc 16 }}{{ else }}{{ include "pulse.kafkaTlsClientConfig" (include "pulse.datanodeConfig" .) | sha256sum | trunc 16 }}{{ end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -554,7 +577,7 @@ spec:
           # process's spill quota. This volume is this datanode's alone.
           command: [sh, -ec]
           args:
-            {{- if ne $kafkaTls "use" }}
+            {{- if not $kafkaClientTls }}
             - |
               rm -rf /data/pulse/spill
               exec pulse datanode start --config-file /etc/pulse/config/config.toml \
@@ -579,7 +602,7 @@ spec:
           envFrom:
             - secretRef:
                 name: pulse-credentials
-            {{- if eq $kafkaTls "use" }}
+            {{- if $kafkaClientTls }}
             - configMapRef: {name: pulse-kafka-tls-override, optional: true}
             {{- end }}
           ports:
@@ -600,13 +623,13 @@ spec:
             - {name: data, mountPath: /data/pulse}
             - {name: config, mountPath: /etc/pulse/config, readOnly: true}
             - {name: scratch, mountPath: /tmp}
-            {{- if eq $kafkaTls "use" }}
+            {{- if $kafkaClientTls }}
             - {name: kafka-ca, mountPath: /etc/pulse/kafka-ca, readOnly: true}
             {{- end }}
       volumes:
         - name: config
           configMap: {name: pulse-datanode-config}
-        {{- if eq $kafkaTls "use" }}
+        {{- if $kafkaClientTls }}
         {{- include "pulse.kafkaCaVolume" . | nindent 8 }}
         {{- end }}
         - name: scratch

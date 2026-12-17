@@ -371,18 +371,23 @@ which renders byte-identical to the chart before this setting existed.
 | `off` | PLAINTEXT 9092 | 9092 | - |
 | `serve` | PLAINTEXT 9092 and SSL 9094 | 9092 | brokers, one at a time |
 | `use` | unchanged from `serve` | SSL 9094, verifying `ca.crt` of Secret `pulse-tls-ca` | metasrv, then datanodes (`pulse-datanode-rollout.sh`) |
+| `internal` | replicate to each other over SSL 9094, verifying the same `ca.crt` | unchanged from `use` | brokers, one at a time |
 
-Back the same way: `use` -> `serve` moves the clients back to 9092,
-`serve` -> `off` removes the listener. The chart refuses `off` to `use` and
-back in one deploy, reading the live `pulse-kafka` StatefulSet's
-`tuist.dev/kafka-tls-mode` annotation.
+Back the same way: `internal` -> `use` moves replication back to 9092,
+`use` -> `serve` moves the clients back to 9092, `serve` -> `off` removes the
+listener. The chart refuses `off` to `use`, anything below `use` to
+`internal`, and `use` or `internal` to `off` in one deploy, reading the live
+`pulse-kafka` StatefulSet's `tuist.dev/kafka-tls-mode` annotation.
 
-Inter-broker replication (PLAINTEXT 9092) and the KRaft controller quorum
-(9093) stay plaintext in both steps. Moving them is a separate later step:
-changing `inter.broker.listener.name` or the controller listener's protocol
-needs its own rolling restart in which brokers on both settings still reach
-each other, and reverting it is not a client-side switch. The `use` step keeps
-every revert to a client restart.
+`internal` appends `inter.broker.listener.name=SSL` and a PEM truststore
+(`/etc/kafka-ca/ca.crt`, only `ca.crt` of Secret `pulse-tls-ca`) to the
+broker's configuration at start. Brokers move one at a time: a broker on SSL
+fetches from its peers' 9094, which every broker serves from `serve` on, and
+peers still on PLAINTEXT fetch from its 9092, so the roll never splits the
+replicas. The broker certificate names every broker's advertised host, so
+hostname verification passes. The KRaft controller quorum (9093) stays
+plaintext in every mode: it carries cluster metadata, not WAL records, and its
+voters cannot change protocol one at a time.
 
 cert-manager issues the broker certificate (Certificate `pulse-kafka-tls`,
 Secret `pulse-kafka-cert`) from the same CA as the frontends (`pulse-ca`),
@@ -407,14 +412,16 @@ feature, so the client offers X25519 first and lists X25519MLKEM768 after the
 classical groups. The brokers run the Temurin 21.0.12 JRE of
 `apache/kafka:4.3.2`, whose TLS 1.3 has no ML-KEM hybrid groups (JEP 527 is in
 JDK 27 and 25.0.5; the 21 backport is 21.0.14), so the handshake negotiates
-X25519. Treat Kafka WAL TLS as classical-only until the broker image's JDK
-gains JEP 527.
+X25519. Broker-to-broker TLS in `internal` uses the same JRE on both ends and
+negotiates X25519 too. Treat Kafka WAL TLS as classical-only until the broker
+image's JDK gains JEP 527.
 
 #### Reverting without a deploy
 
-ConfigMap `pulse-kafka-tls-override` (key `PULSE_KAFKA_TLS_CAP`, `serve` or
-`off`) caps the mode. The chart never renders it. The pods read it through
-`envFrom` when they start: in `use`, metasrv and the datanodes start on the
+ConfigMap `pulse-kafka-tls-override` (key `PULSE_KAFKA_TLS_CAP`, `use`,
+`serve` or `off`) caps the mode. The chart never renders it. The pods read it
+through `envFrom` when they start: with any cap, brokers start without the
+`internal` replication settings; in `use`, metasrv and the datanodes start on the
 plaintext `config.toml` the chart keeps beside `config-kafka-tls.toml`, and
 `wait-for-wal` uses 9092; with `off`, the brokers start without the SSL
 listener. The chart reads the cap with `lookup` and renders the capped mode, so
@@ -423,12 +430,15 @@ affects, and lowers the StatefulSet's annotation (`observability` write;
 canary and production need an elevation):
 
 ```sh
+mise -C infra run k8s:pulse-kafka-tls-cap <env> use    # brokers replicate over plaintext 9092 again, one at a time
 mise -C infra run k8s:pulse-kafka-tls-cap <env> serve  # WAL clients back to plaintext 9092; brokers keep 9094
 mise -C infra run k8s:pulse-kafka-tls-cap <env> off    # also restarts the brokers one at a time without 9094
 mise -C infra run k8s:pulse-kafka-tls-cap <env> clear  # deletes the cap once the values match it
 ```
 
-`serve` restarts metasrv, then the datanodes through
+Any cap first restarts brokers that run `internal`, one at a time with the
+same under-replication wait as `off` below, so no broker later drops 9094 while
+a peer still replicates from it there. `serve` restarts metasrv, then the datanodes through
 `pulse-datanode-rollout.sh` (regions move away first). `off` then deletes
 `pulse-kafka-2`, `-1`, `-0` in turn and waits until no partition is
 under-replicated before the next, because `min.insync.replicas=2` refuses

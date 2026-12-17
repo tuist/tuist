@@ -158,14 +158,17 @@ cluster:
     # KRaft cluster ID, fixed at first format. Never change it on a live cluster.
     clusterId: BU3lmXwlRG6RgWY0S-ihGg
     # TLS on the WAL's client traffic, per environment and one step per deploy:
-    # off -> serve -> use. Back the same way.
+    # off -> serve -> use -> internal. Back the same way.
     #   serve: brokers add an SSL listener on 9094 beside PLAINTEXT 9092; the
     #          clients stay on 9092. Rolls the brokers.
     #   use:   metasrv, the datanodes and metasrv's wait-for-wal connect to 9094
     #          and verify the broker certificate against `ca.crt` in Secret
     #          `pulse-tls-ca`. 9092 stays open for a revert. Rolls the clients.
-    # Brokers and controllers keep talking to each other over plaintext (9092
-    # and 9093) in both. ConfigMap `pulse-kafka-tls-override`, which only an
+    #   internal: the brokers also replicate to each other over 9094 and
+    #          verify each other against the same CA. Rolls the brokers.
+    # The KRaft controllers keep talking over plaintext 9093 in every mode, and
+    # brokers replicate over plaintext 9092 until internal. ConfigMap
+    # `pulse-kafka-tls-override`, which only an
     # operator creates (mise run k8s:pulse-kafka-tls-cap), caps the mode at
     # runtime and on every later deploy. See README.md, "Kafka WAL TLS".
     tls:
