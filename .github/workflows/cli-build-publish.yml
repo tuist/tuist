@@ -189,10 +189,16 @@ jobs:
           key: cli-linux-release-swiftpm
           path: ~/.cache/org.swift.swiftpm
 
+      # When a registry identity lookup times out, SwiftPM still exits 0 but
+      # fetches that package from source control next to its registry copy, and
+      # the build then fails on duplicate targets. Treat those warnings as a
+      # failed attempt so the retry below handles them.
       - name: Resolve dependencies
         run: |
+          log="$RUNNER_TEMP/swiftpm-resolve.log"
           for attempt in 1 2 3; do
-            if swift package resolve --replace-scm-with-registry; then
+            { status=0; swift package resolve --replace-scm-with-registry 2>&1 || status=$?; echo "$status" > "$log.status"; } | tee "$log"
+            if [ "$(cat "$log.status")" -eq 0 ] && ! grep -q "failed querying registry identity" "$log"; then
               exit 0
             fi
 
