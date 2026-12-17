@@ -68,7 +68,7 @@ Struo: coverage-based test selection: 5 of 231 tests selected, 226 skipped
 Sometimes coverage isn't applied: the target's graph-selected tests all run, and Struo says why. That happens without a recent baseline, when a tracked file changed, or when Tuist doesn't have the files of the checked-out commit or the baseline to compare them (`commit_files_pending`, `commit_files_unavailable`, `diff_unavailable`):
 
 ```text
-Struo: coverage-based test selection not applied to cargo_core_unit_tests: tracked_file_changed (mise.toml)
+Struo: coverage-based test selection not applied to cargo_core_unit_tests: tracked_file_changed (Cargo.lock)
 ```
 
 Selection never fails your run: if Tuist can't be reached or the checkout has uncommitted changes, every graph-selected test runs, with a warning.
@@ -77,16 +77,16 @@ Selection never fails your run: if Tuist can't be reached or the checkout has un
 
 Some files affect tests without showing in coverage. A change to one runs every test of the targets it concerns:
 
-- **Workspace-wide**, matching at any depth: `struo.toml`, Starlark rules (`*.star`), Go module and workspace files (`go.mod`, `go.sum`, `go.work`, `go.work.sum`) and toolchain pins (`.tool-versions`, `mise.toml`, `.mise.toml`).
+- **Workspace-wide**: the files Struo read to load the graph, such as `struo.toml` files, your Starlark modules and the manifests the target kinds read (for a Cargo workspace, `Cargo.toml` and `Cargo.lock`), and the workspace files a target kind declares, such as `rust-toolchain.toml` and `.cargo/config.toml`.
 - **Per target**: the target's inputs outside its `coverage_sources`, such as manifests, data files and Rust files without functions, which coverage records nothing for. A target's test files aren't tracked: each test's coverage names the test files it ran.
 
 To keep a file from making every test run, move it out of the target's inputs or into its `coverage_sources`, or exclude it in the root `struo.toml`. The same table adds files of your own:
 
 ```toml
 [test_selection]
-# Changing these runs every test, on top of the defaults above.
-# A leading "!" excludes files, defaults included.
-tracked_files = ["crates/core/migrations/**", "!mise.toml"]
+# Changing these runs every test, on top of the files Struo tracks.
+# A leading "!" excludes files, Struo's included.
+tracked_files = ["crates/core/migrations/**", "!docs/**"]
 ```
 
 Patterns are relative to the workspace root and use `*`, `**`, `?` and `[...]`.
