@@ -157,7 +157,16 @@ defmodule Tuist.OnceEvents.Details do
         |> Map.merge(%{retention_at: retention_at, version: version})
       end)
 
-    IngestRepo.insert_all(table, rows, types: types)
+    # Wait for replication inside the insert. Polling immediately after a local
+    # write can exhaust the confirmation retries before the other replica fetches
+    # the part, and each client replay then creates another part to replicate.
+    settings =
+      case Inserts.replicas() do
+        n when n > 1 -> [async_insert: 0, insert_quorum: n, insert_quorum_timeout: 5_000]
+        _ -> [async_insert: 0]
+      end
+
+    IngestRepo.insert_all(table, rows, types: types, settings: settings)
   end
 
   defp column_type(field, _) when field in [:result, :kind, :capability], do: {:low_cardinality, :string}

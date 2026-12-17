@@ -34,6 +34,7 @@ defmodule Tuist.OnceEventsTest do
   alias Tuist.BuildMetrics
   alias Tuist.ClickHouse.Inserts
   alias Tuist.Dependencies
+  alias Tuist.IngestRepo
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.Analytics
   alias Tuist.OnceEvents.DependencyInventory
@@ -464,6 +465,12 @@ defmodule Tuist.OnceEventsTest do
   test "equal sample counts with different winning versions require resync", %{run: run, project: project} do
     stub(Inserts, :replicas, fn -> 2 end)
 
+    expect(IngestRepo, :insert_all, 2, fn "once_system_samples" = table, rows, opts ->
+      assert opts[:settings][:async_insert] == 0
+      assert opts[:settings][:insert_quorum] == 2
+      Mimic.call_original(IngestRepo, :insert_all, [table, rows, opts])
+    end)
+
     stub(Inserts, :on_every_replica, fn sql ->
       "SELECT 1, * FROM (#{sql}) UNION ALL SELECT 2, received, bitNot(fingerprint) FROM (#{sql})"
     end)
@@ -538,7 +545,7 @@ defmodule Tuist.OnceEventsTest do
   test "account cleanup bounds each ClickHouse parameter and covers every project in each table" do
     ids = Enum.to_list(9_000_000_000_000_000_000..9_000_000_000_000_007_000)
 
-    expect(Tuist.IngestRepo, :query!, 6, fn sql, %{ids: chunk} ->
+    expect(IngestRepo, :query!, 6, fn sql, %{ids: chunk} ->
       assert length(chunk) <= 5_000
       send(self(), {:deleted, Enum.at(String.split(sql), 2), chunk})
     end)
