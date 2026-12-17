@@ -279,6 +279,11 @@ defmodule Tuist.Sandboxes.Schemas do
         nullable: true,
         description: "What it stores: the archive's size once uploaded, else what its host measured; null until known."
       },
+      memory: %Schema{
+        type: :boolean,
+        description:
+          "Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks."
+      },
       created_at: timestamp(),
       expires_at: %Schema{type: :string, format: "date-time", description: "When it is deleted."}
     })
@@ -1407,6 +1412,12 @@ defmodule Tuist.Sandboxes.Schemas do
         maximum: 30 * 86_400,
         default: 7 * 86_400,
         description: "How long the snapshot is kept, in seconds: a week by default, an hour to 30 days."
+      },
+      memory: %Schema{
+        type: :boolean,
+        default: false,
+        description:
+          "Linux only: keep the sandbox's memory too, so sandboxes created from the snapshot on the host that saved it start with its processes (a dev server, a warm build) still running instead of booting its disks. Off, only the disks are kept."
       }
     }
   end

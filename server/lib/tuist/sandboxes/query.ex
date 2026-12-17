@@ -563,6 +563,8 @@ defmodule Tuist.Sandboxes.Query do
     with :ok <- snapshots_available(),
          {:ok, found} <- find(account, params),
          true <- Sandboxes.member_sandbox?(found) || {:error, :snapshot_not_supported},
+         # Checked before the save pauses the sandbox for nothing.
+         :ok <- if(params["memory"] == true, do: DiskSnapshots.memory_supported(found), else: :ok),
          {:ok, expires_at} <- snapshot_expiry(params["expires_in_seconds"]),
          true <- DiskSnapshots.count_user(account.id) < @snapshots_per_account || {:error, :snapshot_limit},
          {:ok, saved} <-
@@ -574,7 +576,8 @@ defmodule Tuist.Sandboxes.Query do
                guest_grant: found.guest_grant || CommandCredentials.creator_grant(created_by, account),
                egress: found.egress,
                created_by_user_id: creator_user_id(created_by),
-               created_by_account_token_id: creator_token_id(created_by)
+               created_by_account_token_id: creator_token_id(created_by),
+               memory: params["memory"] == true
              },
              room_wait_ms: capacity_wait_ms()
            ) do
@@ -836,6 +839,7 @@ defmodule Tuist.Sandboxes.Query do
       egress: found.egress,
       status: snapshot_status(found),
       size_bytes: found.archive_bytes || found.disk_bytes,
+      memory: DiskSnapshot.memory?(found),
       created_at: found.inserted_at,
       expires_at: found.expires_at
     }
@@ -933,6 +937,16 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:service_unavailable, "snapshot_host_busy",
        "The snapshot is only on the host that saved it until its upload to storage completes, usually within a few minutes, and that host has no room right now. Its status turns `ready` once any host can restore it: wait for that, then retry."}
+
+  defp describe(:snapshot_memory_unsupported),
+    do:
+      {:unprocessable_entity, "snapshot_memory_unsupported",
+       "The host this sandbox runs on cannot keep its memory in a snapshot (macOS hosts never do). Leave out `memory` to snapshot its disks."}
+
+  defp describe(:snapshot_memory_unavailable),
+    do:
+      {:conflict, "snapshot_memory_unavailable",
+       "The paused sandbox's memory cannot be kept: its host was updated since it paused, or it boots fresh on its next resume. Run a command in it, which resumes it, then snapshot it again."}
 
   defp describe(:snapshots_unavailable),
     do:

@@ -148,7 +148,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
   def save_user(%Sandbox{state: :paused, node_name: node_name} = sandbox, %{expires_at: %DateTime{}} = attrs, opts)
       when is_binary(node_name) do
-    key = Map.take(attrs, [:expires_at, :name, :guest_grant, :egress, :created_by_user_id, :created_by_account_token_id])
+    key = Map.take(attrs, [:expires_at, :name, :guest_grant, :egress, :created_by_user_id, :created_by_account_token_id, :memory])
     save_user_making_room(sandbox, key, System.monotonic_time(:millisecond) + Keyword.get(opts, :room_wait_ms, 0))
   end
 
@@ -450,10 +450,12 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
       last_used_at: now()
     }
 
-    attrs = Map.merge(attrs, key)
+    {memory, key} = Map.pop(key, :memory, false)
+    attrs = attrs |> Map.merge(key) |> with_memory(sandbox, memory)
 
     with {:ok, node} <- connected_node(node_name),
-         attrs = Map.put(attrs, :disk_bytes, measured_disk_bytes(sandbox)),
+         :ok <- if(memory, do: memory_supported(sandbox), else: :ok),
+         attrs = Map.put(attrs, :disk_bytes, measured_disk_bytes(sandbox, attrs[:memory_mb])),
          insert = fn -> %DiskSnapshot{} |> DiskSnapshot.create_changeset(attrs) |> Repo.insert() end,
          {:ok, snapshot} <- reserve_disk(sandbox, node, attrs, insert, opts) do
       case Nodes.call(node_name, "save_disks", save_args(sandbox, snapshot, opts), timeout: @save_timeout) do
@@ -463,7 +465,8 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
             |> DiskSnapshot.update_changeset(%{
               state: :ready,
               last_used_at: now(),
-              disk_bytes: if(sandbox.platform == :darwin, do: data["bytes"], else: snapshot.disk_bytes)
+              disk_bytes: if(sandbox.platform == :darwin, do: data["bytes"], else: snapshot.disk_bytes),
+              memory_bytes: data["memory_bytes"]
             })
             |> Repo.update()
 
@@ -474,7 +477,8 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
             sandbox_id: sandbox.id,
             node: node_name,
             duration_ms: data["duration_ms"],
-            bytes: data["bytes"]
+            bytes: data["bytes"],
+            memory_bytes: data["memory_bytes"]
           )
 
           delete_superseded(ready, sandbox)
@@ -483,8 +487,30 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
         {:error, reason} ->
           delete(snapshot)
-          {:error, reason}
+          {:error, save_refusal(reason)}
       end
+    end
+  end
+
+  # sandboxd's `ErrNoMemoryImage`: the paused sandbox's image is stale.
+  defp save_refusal("sandbox has no current memory image" <> _detail), do: :snapshot_memory_unavailable
+  defp save_refusal(reason), do: reason
+
+  # A snapshot with memory keeps the guest's image at the shape it booted,
+  # which a sandbox created from it must take.
+  defp with_memory(attrs, sandbox, true),
+    do: Map.merge(attrs, %{vcpus: sandbox.vcpus, memory_mb: Sandbox.boot_memory_mb(sandbox)})
+
+  defp with_memory(attrs, _sandbox, _memory), do: attrs
+
+  @doc """
+  Whether the sandbox's node can keep its memory in a snapshot: a Linux
+  daemon that says so (sandboxd's `memory_snapshots`).
+  """
+  def memory_supported(%Sandbox{node_name: node_name}) do
+    case connected_node(node_name) do
+      {:ok, %{memory_snapshots: true}} -> :ok
+      _ -> {:error, :snapshot_memory_unsupported}
     end
   end
 
@@ -497,15 +523,25 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   # template and the snapshot it was created from diverge or go. The jail's
   # reported use is not: it leaves out the blocks shared with that snapshot.
   # A node that does not measure them (an older daemon) leaves `disk_bytes`
-  # unset and the ceiling reserved.
-  defp measured_disk_bytes(%Sandbox{platform: :darwin}), do: nil
+  # unset and the ceiling reserved. A snapshot with memory adds the blocks
+  # the paused guest's image allocates (`mem_bytes`), which the balloon keeps
+  # to what the guest held, or the guest's whole memory unmeasured: on hosts
+  # short of disk (2026-12-15) the 16 GiB ceiling alone could refuse a save.
+  defp measured_disk_bytes(%Sandbox{platform: :darwin}, _memory_mb), do: nil
 
-  defp measured_disk_bytes(%Sandbox{id: id, node_name: node_name}) do
+  defp measured_disk_bytes(%Sandbox{id: id, node_name: node_name}, memory_mb) do
     case Nodes.call(node_name, "status", %{sandbox_id: id}, []) do
-      {:ok, %{"state" => "paused", "disks_bytes" => bytes}} when is_integer(bytes) and bytes > 0 -> bytes
-      _status -> nil
+      {:ok, %{"state" => "paused", "disks_bytes" => bytes} = status} when is_integer(bytes) and bytes > 0 ->
+        bytes + memory_reservation(status, memory_mb)
+
+      _status ->
+        nil
     end
   end
+
+  defp memory_reservation(_status, nil), do: 0
+  defp memory_reservation(%{"mem_bytes" => bytes}, _memory_mb) when is_integer(bytes) and bytes > 0, do: bytes
+  defp memory_reservation(_status, memory_mb), do: memory_mb * 1024 * 1024
 
   # A macOS snapshot holds only the blocks its overlay wrote, which only the
   # host can measure: the host admits the save against its disk budget and
@@ -1323,6 +1359,9 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     args = %{sandbox_id: sandbox.id, snapshot_id: snapshot.id, node_uid: sandbox.node_uid}
     if opts[:shutdown], do: Map.put(args, :shutdown, true), else: args
   end
+
+  defp save_args(sandbox, %DiskSnapshot{memory_mb: memory_mb} = snapshot, _opts) when is_integer(memory_mb),
+    do: %{sandbox_id: sandbox.id, snapshot_id: snapshot.id, memory: true}
 
   defp save_args(sandbox, snapshot, _opts), do: %{sandbox_id: sandbox.id, snapshot_id: snapshot.id}
 

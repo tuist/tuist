@@ -1244,6 +1244,7 @@ defmodule Tuist.Sandboxes do
           template: sandbox.template,
           disk_snapshot_id: data["disk_snapshot_id"],
           disk_snapshot_copy: data["disk_snapshot_copy"],
+          memory_restored: data["memory_restored"] == true,
           from_archive: match?({:archive, _}, source),
           cache_offered: Map.has_key?(args, :cache),
           cache_attached: not is_nil(attached_cache),
@@ -1441,7 +1442,10 @@ defmodule Tuist.Sandboxes do
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_poll_ms, @capacity_poll_ms)
 
   # Only a new Linux sandbox takes a cache; `create_call/3` attaches it on a
-  # node that can.
+  # node that can. A snapshot's memory restores a guest that never had one,
+  # and a cache would make its node cold boot the disks instead.
+  defp with_cache(args, _sandbox, %DiskSnapshot{memory_mb: memory_mb}, _cache) when is_integer(memory_mb), do: args
+
   defp with_cache(args, %Sandbox{platform: :linux}, source, cache) when not is_nil(cache) and not is_tuple(source),
     do: Map.put(args, :cache, cache)
 
@@ -1470,6 +1474,8 @@ defmodule Tuist.Sandboxes do
   # A disk snapshot clone that failed fell back to its archive or the template.
   defp boot_source({:archive, _source}, _data), do: "archive"
   defp boot_source(_source, %{"disk_snapshot_archive" => true}), do: "disk_snapshot_archive"
+  # A disk snapshot's memory resumed its source's guest instead of a boot.
+  defp boot_source(_source, %{"memory_restored" => true}), do: "memory_snapshot"
   # A repository's warm VM already booted its disk snapshot: the claim is warm.
   defp boot_source(_source, %{"disk_snapshot_id" => id, "warm" => true}) when is_binary(id), do: "warm"
   defp boot_source(_source, %{"disk_snapshot_id" => id}) when is_binary(id), do: "disk_snapshot"

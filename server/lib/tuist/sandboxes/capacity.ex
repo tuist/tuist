@@ -933,10 +933,12 @@ defmodule Tuist.Sandboxes.Capacity do
 
   @doc """
   The most disk a disk snapshot can take: full copies of its rootfs and
-  workspace once the sandboxes they were cloned from or into diverge.
+  workspace once the sandboxes they were cloned from or into diverge, and
+  of its memory image when it keeps one.
   """
-  def disk_snapshot_ceiling_bytes(%{workspace_gb: workspace_gb, template: template}, node) do
-    (workspace_gb || 0) * @gib + rootfs_bytes(node, template) + @sandbox_disk_overhead_bytes
+  def disk_snapshot_ceiling_bytes(%{workspace_gb: workspace_gb, template: template} = snapshot, node) do
+    (workspace_gb || 0) * @gib + rootfs_bytes(node, template) + @sandbox_disk_overhead_bytes +
+      (Map.get(snapshot, :memory_mb) || 0) * @mib
   end
 
   # What a disk snapshot reserves on its node: the source's disks as the
@@ -959,12 +961,17 @@ defmodule Tuist.Sandboxes.Capacity do
       from(c in DiskSnapshotCopy,
         join: s in assoc(c, :disk_snapshot),
         where: c.node_name == ^node_name,
-        select: %{workspace_gb: s.workspace_gb, template: s.template, disk_bytes: type(^nil, :integer)}
+        select: %{
+          workspace_gb: s.workspace_gb,
+          template: s.template,
+          disk_bytes: type(^nil, :integer),
+          memory_mb: type(^nil, :integer)
+        }
       )
 
     from(s in DiskSnapshot,
       where: s.node_name == ^node_name,
-      select: %{workspace_gb: s.workspace_gb, template: s.template, disk_bytes: s.disk_bytes}
+      select: %{workspace_gb: s.workspace_gb, template: s.template, disk_bytes: s.disk_bytes, memory_mb: s.memory_mb}
     )
     |> union_all(^copies)
     |> Repo.all()
