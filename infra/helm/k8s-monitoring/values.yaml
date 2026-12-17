@@ -2368,6 +2368,13 @@ k8s-monitoring:
           - key: tuist.dev/stable-egress
             operator: Exists
             effect: NoSchedule
+          # And from the dedicated Postgres pool (md-postgres), whose logs
+          # are the database's. Equal, so the ClickHouse nodes' own
+          # `tuist.dev/stateful=clickhouse` taint keeps its current behavior.
+          - key: tuist.dev/stateful
+            operator: Equal
+            value: postgres
+            effect: NoSchedule
     # Pod logs and Kura metrics from a rack's Linux nodes (its edges and
     # storage nodes, see infra/rack-nodes/AGENTS.md), which alloy-logs and
     # alloy-metrics cannot collect. The Cilium agent never runs on a rack node,
