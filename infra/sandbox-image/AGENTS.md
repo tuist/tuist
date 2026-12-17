@@ -245,6 +245,16 @@ libarchive: the Dockerfile's `imagebuild` stage (Debian trixie) carries it,
 the binaries and `template-prepare.sh`.
 `metadata.json` adds `image_digest`.
 
+The conversion is reproducible: the same image, template name and builder
+produce the same `rootfs.ext4`, `metadata.json` and artifact SHA-256, so a
+rebuild that pushes an unchanged image keeps its `img-<sha256>` sandbox
+template and the copies nodes installed. Every time it writes (file mtimes,
+shadow's last-changed day, `built_at`, mke2fs's `SOURCE_DATE_EPOCH`) is the
+image config's `created`, never before 2025-01-01, since a shadow entry
+changed on day 0 forces a password change and breaks sudo. The filesystem
+UUID and directory hash seed are derived from the image digest and template
+name.
+
 `scripts/imagebuild-parity.sh` builds a template both ways and fails unless
 their inventories (`scripts/rootfs-inventory.py`: mode, owner, size, content
 hash, hard links, symlink targets and xattrs) match, apart from useradd's

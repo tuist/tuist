@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Media types the builder reads. zstd layers are refused rather than guessed
@@ -56,6 +57,7 @@ type manifest struct {
 type imageConfig struct {
 	OS           string `json:"os"`
 	Architecture string `json:"architecture"`
+	Created      string `json:"created"`
 	Config       struct {
 		Env []string `json:"Env"`
 	} `json:"config"`
@@ -66,6 +68,7 @@ type image struct {
 	dir                            string
 	digest                         string
 	config                         imageConfig
+	now                            time.Time // every timestamp the build writes
 	layers                         []descriptor
 	ctx                            context.Context
 	maxExpanded, remainingExpanded int64

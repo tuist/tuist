@@ -47,6 +47,9 @@ inventory() {
   sudo python3 -I "$context/scripts/rootfs-inventory.py" "$mnt"
   # Kept to explain an ENV difference; the inventory only hashes it.
   cat "$mnt/etc/profile.d/00-image-env.sh" > "$evidence/image-env-${mnt##*-}.sh"
+  # useradd stamps today as the last password change and sbx-imagebuild the
+  # image's creation day (reproducible builds), so that field is blanked.
+  sudo awk -F: -v OFS=: '{ $3 = "" } 1' "$mnt/etc/shadow" > "$evidence/shadow-${mnt##*-}.txt"
 }
 inventory "$work/dockerfile/template/rootfs.ext4" "$work/mnt-dockerfile" > "$evidence/inventory-dockerfile.txt"
 inventory "$work/imagebuild/rootfs.ext4" "$work/mnt-imagebuild" > "$evidence/inventory-imagebuild.txt"
@@ -58,12 +61,17 @@ cp "$work/imagebuild/metadata.json" "$evidence/metadata-imagebuild.json"
 
 # useradd's backups (passwd- and the like) record whichever edit came last,
 # so they differ by construction; the builder makes one edit per file. The
-# image environment script is compared on its own below.
-skip='^/etc/((passwd|group|shadow|gshadow|subuid|subgid)-|profile\.d/00-image-env\.sh)\t'
+# image environment script is compared on its own below, and /etc/shadow
+# apart from its last-changed days.
+skip='^/etc/((passwd|group|shadow|gshadow|subuid|subgid)-|shadow|profile\.d/00-image-env\.sh)\t'
 diff <(grep -Pv "$skip" "$evidence/inventory-dockerfile.txt") \
   <(grep -Pv "$skip" "$evidence/inventory-imagebuild.txt") > "$evidence/inventory.diff" || {
   echo "inventories differ ($(grep -c '^[<>]' "$evidence/inventory.diff") lines):" >&2
   head -100 "$evidence/inventory.diff" >&2
+  exit 1
+}
+diff "$evidence/shadow-dockerfile.txt" "$evidence/shadow-imagebuild.txt" >&2 || {
+  echo "/etc/shadow differs beyond last-changed days" >&2
   exit 1
 }
 
