@@ -585,15 +585,20 @@ defmodule Tuist.Sandboxes.Devices do
                        checked status_bar "$TUIST_DEVICE" override "${args[@]}" >/dev/null
                        """
 
-  # The text goes through stdin, never the command line.
+  # The text goes through stdin, never the command line. Sandbox commands run
+  # without a locale, and pbcopy then stores UTF-8 text as MacRoman.
+  @utf8_locale "export LANG=en_US.UTF-8\n"
+
   @set_clipboard_script @prelude <>
                           @require_booted <>
                           @checked <>
+                          @utf8_locale <>
                           ~s(printf '%s' "$TUIST_TEXT" | checked pbcopy "$TUIST_DEVICE" >/dev/null\n)
 
   # Prints 1 when the text was cut to its first bytes, else 0, then the text.
   @clipboard_script @prelude <>
                       @require_booted <>
+                      @utf8_locale <>
                       """
                       out="$(mktemp /tmp/tuist-clipboard.XXXXXX)" || exit 1; trap 'rm -f "$out" "$out.err"' EXIT
                       sim pbpaste "$TUIST_DEVICE" >"$out" 2>"$out.err" && ! grep -q "An error was encountered" "$out.err" ||

@@ -351,6 +351,16 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     assert_received {:env, %{"TUIST_PRIVACY" => "reset", "TUIST_SERVICE" => "all", "TUIST_APP_ID" => ""}}
 
+    # Without a UTF-8 locale, pbcopy stores "é" as MacRoman "√©".
+    expect(Sandboxes, :exec, fn _sandbox, cmd, opts ->
+      send(test_pid, {:set_clipboard, cmd, opts[:env]})
+      {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+    end)
+
+    assert {:ok, _} = Query.run({:simulator, :set_clipboard}, account, Map.put(args, "text", "h\u00E9llo"))
+    assert_received {:set_clipboard, cmd, %{"TUIST_TEXT" => "h\u00E9llo"}}
+    assert inspect(cmd) =~ "export LANG=en_US.UTF-8"
+
     # The pasteboard holds more than a response carries, cut inside "é".
     expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
       {:ok, %{exit_code: 0, stdout: "1\nh\u00E9llo \xC3", stderr: ""}}
