@@ -688,9 +688,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   (16 vCPUs, 16 GiB) whatever its request, so a create from it always
   matches and the node restores the memory (`memory_restored`, boot source
   `memory_snapshot`) instead of cold booting. Such a create never offers a
-  cache, which would make the node cold boot. The memory lives only in the
-  node copy: archives and copies on other nodes hold the disks, so a create
-  elsewhere cold boots.
+  cache, which would make the node cold boot. The archive carries the
+  memory too (`archive_disks` answers `compat`, kept in `archive_tail`), so
+  a create from it is placed like an Orb's warm restore, on a node with the
+  same `snapshot_compat` (`Archives.memory_compat/1`), and cold boots the
+  synced disks elsewhere. Copies on other nodes (`copy_disks` with
+  `memory_mb`, only to nodes with `memory_snapshots`) hold the disks only,
+  to keep memory off nodes that are short of disk.
   On 2026-12-11 every restore of a fresh one found its node full, had no
   archive yet and answered 201 with an empty sandbox;
   the snapshot fixes platform, template, workspace and `egress`, and the new

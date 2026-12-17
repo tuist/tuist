@@ -1124,7 +1124,8 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     site = Archives.restore_site(snapshot)
 
     (is_nil(site) or Sites.shard_storage_site(node.name) == site) and
-      (not Archives.lazy_disks?(snapshot) or Map.get(node, :lazy_disk_snapshots) == true)
+      (not Archives.lazy_disks?(snapshot) or Map.get(node, :lazy_disk_snapshots) == true) and
+      (not DiskSnapshot.memory?(snapshot) or Map.get(node, :memory_snapshots) == true)
   end
 
   defp wanted_holders(snapshot, peak, peers) do
@@ -1207,6 +1208,9 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
         do: Map.merge(args, %{bytes: snapshot.disk_bytes, template_tag: snapshot.template_tag}),
         else: args
 
+    # The archive of a snapshot saved with memory carries its image's index;
+    # the copy keeps the disks only.
+    args = if is_integer(snapshot.memory_mb), do: Map.put(args, :memory_mb, snapshot.memory_mb), else: args
     args = Nodes.command_args(node_name, args)
 
     with {:ok, source} <- Archives.restore_source(snapshot),

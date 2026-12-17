@@ -78,8 +78,9 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :archive_sha256, :string
     # `%{"key_version" => v, "id" => id}` of a sealed archive (`Archives`).
     field :archive_seal, :map
-    # `%{"tail_offset" => o, "tail_sha256" => s, "lazy_disks" => true}` of an
-    # archive whose disks are chunked ahead of its disk stream (`Archives`).
+    # `%{"tail_offset" => o, "tail_sha256" => s}` of an archive whose disks
+    # are chunked ahead of its disk stream (`"lazy_disks" => true`) or whose
+    # memory image is (`"compat"`, the nodes that restore it warm; `Archives`).
     field :archive_tail, :map
     field :archived_at, :utc_datetime
     field :archive_attempted_at, :utc_datetime
