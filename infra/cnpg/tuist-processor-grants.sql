@@ -48,8 +48,9 @@ GRANT USAGE ON SCHEMA :"tuist_schema" TO tuist_processor;
 -- Oban coordination. DELETE is needed for Oban.Plugins.Pruner. The flaky
 -- correction table is written while processing xcresult test runs. The Bazel
 -- tables are the bounded durable staging area consumed by the Bazel test
--- processor.
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE :"tuist_schema".oban_jobs, :"tuist_schema".oban_peers, :"tuist_schema".test_case_run_flaky_corrections, :"tuist_schema".bazel_test_invocations, :"tuist_schema".bazel_test_results, :"tuist_schema".bazel_test_summaries, :"tuist_schema".snapshot_builds, :"tuist_schema".snapshot_images, :"tuist_schema".snapshot_commits, :"tuist_schema".clickhouse_inserts, :"tuist_schema".coverage_receipts TO tuist_processor;
+-- processor. Test ingestion records each coverage report in coverage_receipts
+-- and, once ClickHouse replicas hold its rows, its totals in coverage_reports.
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE :"tuist_schema".oban_jobs, :"tuist_schema".oban_peers, :"tuist_schema".test_case_run_flaky_corrections, :"tuist_schema".bazel_test_invocations, :"tuist_schema".bazel_test_results, :"tuist_schema".bazel_test_summaries, :"tuist_schema".snapshot_builds, :"tuist_schema".snapshot_images, :"tuist_schema".snapshot_commits, :"tuist_schema".clickhouse_inserts, :"tuist_schema".coverage_receipts, :"tuist_schema".coverage_reports TO tuist_processor;
 GRANT USAGE, SELECT ON SEQUENCE :"tuist_schema".oban_jobs_id_seq TO tuist_processor;
 
 -- Read-only lookups the workers perform. These rows are not written by the

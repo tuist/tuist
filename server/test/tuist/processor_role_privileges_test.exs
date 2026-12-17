@@ -19,9 +19,12 @@ defmodule Tuist.ProcessorRolePrivilegesTest do
   alias Tuist.Repo
   alias Tuist.Snapshots
   alias Tuist.Storage
+  alias Tuist.Tests.Coverage.Workers.TotalsWorker
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.Workers.ProcessXcresultWorker
   alias Tuist.VCS.Workers.CommentWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
   alias TuistTestSupport.ProcessorRole
@@ -85,7 +88,7 @@ defmodule Tuist.ProcessorRolePrivilegesTest do
   @tag :tmp_dir
   test "a run whose coverage the processor read is written with processor privileges", %{tmp_dir: tmp_dir} = context do
     coverage_path = Path.join(tmp_dir, "coverage.ndjson")
-    File.write!(coverage_path, "")
+    File.write!(coverage_path, JSON.encode!(CoverageFixtures.file("Sources/A.swift", [1, 0])) <> "\n")
 
     assert :ok ==
              process_xcresult_as_processor(context, "success", [], coverage_path: coverage_path, write_reports: false)
@@ -93,6 +96,11 @@ defmodule Tuist.ProcessorRolePrivilegesTest do
     # Written on the processor: nothing was handed off, and the comment follows the write.
     refute_enqueued(worker: Tuist.Tests.Workers.IngestTestReportWorker)
     assert_enqueued(worker: CommentWorker, args: %{"project_id" => context.project.id})
+
+    # The totals reach the ledger from the processor itself, not from a job
+    # the web tier runs after the processor's write was denied.
+    refute_enqueued(worker: TotalsWorker)
+    assert [%{covered_lines: 1, executable_lines: 2}] = Repo.all(CoverageReport)
   end
 
   test "the xcresult ingestion path reads the account's commit graph to classify new test cases", context do
