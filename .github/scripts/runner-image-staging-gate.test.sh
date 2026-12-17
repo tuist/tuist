@@ -171,6 +171,11 @@ expect_no_writes "keys every announcement already names"
 announce wait "$announced_at" "" "$old_stacked"
 expect "$new" "$old_stacked" "an announcement naming another stacked digest" 7200
 expect_write patch tuist-runners "26.6.stacked" "$repo@$new_stacked" "$((announced_epoch + 7200))"
+# A held line keeps what is announced for it and passes the release's digest
+# through, while the line's other variant is still gated.
+echo '{"26.6.stacked": "held"}' > "$scratch/held.json"
+HELD_LINES_FILE="$scratch/held.json" expect "$new" "$new_stacked" "a held stacked line" 7200
+expect_no_writes "a held stacked line"
 
 # A newer release announced another image for the line (2026-12-03: canary
 # deploys from before 0.81.0 announced 0.80.0's bundles over it every minute):

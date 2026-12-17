@@ -63,6 +63,15 @@ set -euo pipefail
 digests="${1:?usage: runner-image-staging-gate.sh <digests-json> <stacked-digests-json>}"
 stacked="${2:?usage: runner-image-staging-gate.sh <digests-json> <stacked-digests-json>}"
 timeout="${RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS:-3600}"
+# A held line (`.github/runner-image-held-lines.json`, see
+# runner-image-rollout-lines.sh) is neither moved, held nor announced here:
+# its catalog pools render the image `tuist-runner-line-images` records, and
+# the release's digest passes through for what does not read that ConfigMap
+# (the line's sandbox warm pools), so a deploy never re-announces the release
+# over an image an operator is staging for the line.
+held_file="${HELD_LINES_FILE:-$(dirname "$0")/../runner-image-held-lines.json}"
+held='{}'
+[ ! -f "$held_file" ] || held="$(jq -c . "$held_file")"
 now="${NOW:-$(date -u +%s)}"
 
 pools="$(kubectl --request-timeout=30s get runnerpools.tuist.dev --all-namespaces -l tuist.dev/runner-image-variant -o json)"
@@ -179,7 +188,7 @@ announce() {
 # A line's candidate pool (`tuist.dev/runner-image-candidate`) runs the image
 # the deploy names as its candidate, not the release's digest, so it neither
 # moves nor holds the line here.
-transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked" '
+transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked" --argjson held "$held" '
   [.items[] | select(.metadata.labels["tuist.dev/runner-image-candidate"] != "true") | {
     namespace: .metadata.namespace,
     xcode: (.metadata.labels["tuist.dev/xcode-version"] // .metadata.labels["tuist.dev/xcode-bundle"]),
@@ -187,6 +196,7 @@ transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked
     current: .spec.image
   }]
   | unique[]
+  | select($held[.xcode + "." + .variant] == null)
   | select(.current | test("@sha256:[a-f0-9]{64}$"))
   | .digest = ((if .variant == "stacked" then $stacked else $standalone end)[.xcode] // "")
   | select(.digest != "")
