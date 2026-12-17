@@ -637,6 +637,20 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       assert [%ImageRolloutLine{candidate_closed_at: nil}] = ImageRollouts.lines(second)
       assert ImageRollouts.open_candidate_pool?(@candidate_pool)
     end
+
+    test "a newer rollout that has not opened the pool yet still keeps it from being deleted" do
+      # The tick that creates a rollout's first wave sweeps drained candidates
+      # before it opens the new ones under the same names.
+      {:ok, first} = ImageRollouts.start_rollout("0.84.0", [line()], mode: :progressive)
+      set_lines(first, candidate_opened_at: ago(600))
+      {:ok, second} = ImageRollouts.start_rollout("0.84.1", [line()], mode: :progressive)
+
+      reject(&LineImages.close_candidate/1)
+      ImageRollouts.sync()
+
+      assert [%ImageRolloutLine{candidate_closed_at: %DateTime{}}] = ImageRollouts.lines(first)
+      assert [%ImageRolloutLine{candidate_closed_at: nil}] = ImageRollouts.lines(second)
+    end
   end
 
   describe "judge/1" do

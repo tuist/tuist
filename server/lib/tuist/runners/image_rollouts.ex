@@ -610,8 +610,13 @@ defmodule Tuist.Runners.ImageRollouts do
     end
   end
 
+  # A newer active rollout owns the pool name before it has opened the pool:
+  # in the tick that creates it, this sweep runs first, and deleting the pool
+  # then would leave the new rollout's open to land on a pool still
+  # terminating behind its drain finalizer, which then disappears.
   defp reopened?(line) do
-    open_candidate_lines()
+    ImageRolloutLine
+    |> where([l], is_nil(l.candidate_closed_at))
     |> join(:inner, [l], r in ImageRollout, on: r.id == l.runner_image_rollout_id)
     |> where([l, r], l.candidate_pool == ^line.candidate_pool and l.id != ^line.id and r.status in [:running, :paused])
     |> Repo.exists?()

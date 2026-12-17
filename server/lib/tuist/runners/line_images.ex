@@ -44,9 +44,20 @@ defmodule Tuist.Runners.LineImages do
     line_pool = String.replace_suffix(candidate_pool, @candidate_suffix, "")
 
     with true <- String.ends_with?(candidate_pool, @candidate_suffix) || {:error, :not_a_candidate_pool},
+         :ok <- not_terminating(namespace, candidate_pool),
          {:ok, pool} <- Client.get_runner_pool(namespace, line_pool),
          {:ok, _} <- Client.apply(candidate_manifest(pool, namespace, candidate_pool, image)) do
       :ok
+    end
+  end
+
+  # A closed candidate waits on its drain finalizer before it is gone. An
+  # apply to it then succeeds but changes nothing that survives, so refuse
+  # it and let the rollout's next tick open the pool once it is deleted.
+  defp not_terminating(namespace, candidate_pool) do
+    case Client.get_runner_pool(namespace, candidate_pool) do
+      {:ok, %{"metadata" => %{"deletionTimestamp" => at}}} when is_binary(at) -> {:error, :candidate_terminating}
+      _ -> :ok
     end
   end
 

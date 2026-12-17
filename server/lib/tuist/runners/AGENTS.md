@@ -150,7 +150,10 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   `tuist.dev/managed-by: server`, no Helm ownership); completing the rollout
   records the target there first, then patches `spec.image` on every shape
   of the line. A candidate pool closes after its rollout ends and no job is
-  queued, claimed or running on it, unless a newer rollout reopened it.
+  queued, claimed or running on it, unless a newer active rollout holds the
+  same pool, even before opening it: a deleted pool waits on its drain
+  finalizer, and an open that lands on it then disappears with it. Opening
+  refuses a pool still terminating and retries on the next tick.
   `Catalog.candidate_pool_name/1` knows these pools from the database, not
   `TUIST_RUNNERS_SITE_POOLS`; `Catalog.fleet_site/1` gives one its line's site.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only

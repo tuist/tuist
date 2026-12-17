@@ -105,6 +105,35 @@ defmodule Tuist.Runners.LineImagesTest do
     refute_received {:moved, _other}
   end
 
+  test "opening a candidate that is still being deleted is refused until it is gone" do
+    line_pool = pool("pool-bundle-27", line_labels("stacked"))
+    test_pid = self()
+
+    stub(Client, :get_runner_pool, fn
+      "tuist-runners", "pool-bundle-27" ->
+        {:ok, line_pool}
+
+      "tuist-runners", "pool-bundle-27-candidate" ->
+        {:ok, %{"metadata" => %{"name" => "pool-bundle-27-candidate", "deletionTimestamp" => "2026-12-16T17:58:01Z"}}}
+    end)
+
+    stub(Client, :apply, fn manifest ->
+      send(test_pid, {:applied, manifest["metadata"]["name"]})
+      {:ok, manifest}
+    end)
+
+    assert LineImages.open_candidate("pool-bundle-27-candidate", @new) == {:error, :candidate_terminating}
+    refute_received {:applied, _name}
+
+    stub(Client, :get_runner_pool, fn
+      "tuist-runners", "pool-bundle-27" -> {:ok, line_pool}
+      "tuist-runners", "pool-bundle-27-candidate" -> {:error, :not_found}
+    end)
+
+    assert LineImages.open_candidate("pool-bundle-27-candidate", @new) == :ok
+    assert_received {:applied, "pool-bundle-27-candidate"}
+  end
+
   test "a Linux candidate keeps no runner warm and starts with none" do
     line_pool =
       pool("pool-linux-4vcpu-16gb", %{"tuist.dev/shape" => "4vcpu-16gb", "tuist.dev/os-default" => "true"}, %{
