@@ -73,12 +73,14 @@ defmodule Tuist.Images.Builds do
     used=$((($1 - $2) * $3))
     clean=false
     for attempt in 1 2 3 4 5 6 7 8 9 10; do umount /var/lib/buildkit 2>/dev/null && break; sleep 1; done
-    if ! mountpoint -q /var/lib/buildkit && losetup -d "$device"; then
+    # The Pod's emptyDir stays mounted under it, so check the loop device.
+    if ! grep -q "^$device " /proc/mounts && losetup -d "$device"; then
       for attempt in 1 2 3 4 5 6 7 8 9 10; do [ -e "/sys/fs/ext4/${device#/dev/}" ] || break; sleep 0.2; done
       [ "$errors" = 0 ] && [ ! -e "/sys/fs/ext4/${device#/dev/}" ] && clean=true
     fi
     printf '{"clean":%s,"changed":%s,"used_bytes":%s,"capacity_bytes":%s}' \
       "$clean" "$changed" "$used" "$capacity" > "$volume/volume.json"
+    echo "BuildKit cache: $(cat "$volume/volume.json")"
   fi
   """
 
