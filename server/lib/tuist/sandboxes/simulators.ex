@@ -161,7 +161,10 @@ defmodule Tuist.Sandboxes.Simulators do
       set: [state: :failed, sandbox_id: nil, error_code: code, error_message: message, updated_at: now()]
     )
 
-    if host = host_id && Repo.get(Sandbox, host_id), do: delete_empty_host(host)
+    case host_id && Repo.get(Sandbox, host_id) do
+      %Sandbox{} = host -> delete_empty_host(host)
+      _no_host -> :ok
+    end
   end
 
   @doc """
