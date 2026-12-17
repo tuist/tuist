@@ -3860,7 +3860,7 @@ defmodule Tuist.Sandboxes do
 
       cond do
         Archives.cached?(sandbox) -> Archives.release_cached(sandbox)
-        unfinished_restore?(sandbox) -> revert_restore(sandbox)
+        unfinished_restore?(sandbox) -> revert_restore(sandbox, "node left the cluster")
         true -> fail_on_removed_node(sandbox, node_name)
       end
     end)
@@ -4398,7 +4398,7 @@ defmodule Tuist.Sandboxes do
         :ok
 
       unfinished_restore?(sandbox) ->
-        revert_restore(sandbox)
+        revert_restore(sandbox, message)
 
       true ->
         if mark_error(sandbox.id, message, from_state) == 1 and sandbox.state != :error,
@@ -4417,11 +4417,14 @@ defmodule Tuist.Sandboxes do
   # Guarded by the node the row was read on, so a restore that moved on to
   # another node meanwhile is left alone. A restore that had started running
   # gets the stop event `mark_error` would have recorded; one still being
-  # created never started, and an errored one already stopped.
-  defp revert_restore(sandbox) do
+  # created never started, and an errored one already stopped. The event
+  # keeps why: the row read before the revert holds no error, and on
+  # 2026-12-16 both Linux `failed` events of the day had an empty message
+  # (a sandboxd rollout restarted the daemon while their disks loaded).
+  defp revert_restore(sandbox, message) do
     if Archives.revert_restore(sandbox.id, sandbox.state, sandbox.node_name) == 1 and
          sandbox.state in [:running, :paused, :resuming],
-       do: Events.record(sandbox, "failed")
+       do: Events.record(sandbox, "failed", %{error_message: message})
 
     :ok
   end

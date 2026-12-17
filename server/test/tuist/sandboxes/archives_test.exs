@@ -530,7 +530,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       )
 
       disk_snapshot_fixture(account: account, node_name: "node-a", workspace_gb: 20, archived_at: hours_ago(1))
-      eligible = paused_orb(account, paused_at: hours_ago(0), workspace_gb: 1, memory_mb: 2048)
+      eligible = paused_orb(account, paused_at: minutes_ago(20), workspace_gb: 1, memory_mb: 2048)
       paused_orb(account, node_name: "node-b", paused_at: hours_ago(1), archive_upload_id: "in-flight")
       paused_orb(account, node_name: "node-b", paused_at: hours_ago(2))
 
@@ -614,6 +614,33 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^sandbox_id}, _opts -> {:ok, %{}} end)
       assert :ok = perform_job(ArchiveSandboxesWorker, job.args)
       assert Repo.reload!(sandbox).state == :archived
+    end
+
+    test "leaves Orbs paused under ten minutes to a placement that needs their room", %{account: account} do
+      # A running Orb on each node takes it past the high-water mark with one paused.
+      for node <- ["node-a", "node-b"], do: paused_orb(account, node_name: node, state: :running, paused_at: nil)
+      young = paused_orb(account, paused_at: minutes_ago(9))
+
+      Archives.run()
+      assert [] = all_enqueued(worker: ArchiveSandboxesWorker)
+      reject(&Storage.multipart_start/2)
+      assert :ok = perform_job(ArchiveSandboxesWorker, %{"node_names" => ["node-a"], "disk_pressure" => true})
+      assert Repo.reload!(young).state == :paused
+
+      # A placement every node refused still takes it.
+      assert Archives.make_node_room(["node-a"])
+      assert [job] = all_enqueued(worker: ArchiveSandboxesWorker)
+      assert job.args == %{"node_names" => ["node-a"]}
+
+      settled = paused_orb(account, node_name: "node-b", paused_at: minutes_ago(11))
+      Archives.run()
+
+      assert Enum.any?(
+               all_enqueued(worker: ArchiveSandboxesWorker),
+               &(&1.args == %{"disk_pressure" => true, "node_names" => ["node-b"]})
+             )
+
+      assert Repo.reload!(settled).state == :paused
     end
 
     test "disabling pressure or the archive tier leaves recent Orbs alone", %{account: account} do
@@ -1547,6 +1574,8 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert {:ok, idle} = Sandboxes.end_residency(restored)
       expect(Nodes, :call, fn "node-b", "pause", _args, _opts -> {:ok, %{}} end)
       assert {:ok, %{state: :paused}} = Sandboxes.pause(idle)
+      # The sweep leaves an Orb paused under ten minutes alone.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [paused_at: minutes_ago(11)])
 
       stub(Nodes, :connected_nodes, fn ->
         [Map.merge(@node, %{name: "node-b", disk: %{budget_bytes: 20 * @gib}})]

@@ -183,6 +183,15 @@ defmodule Tuist.Sandboxes.Archives do
   # for `filesystem` and waited for an on-demand archive upload, and the
   # restore p90 went from 38 s to 88 s (wait p90 from 1 s to 67 s).
   @host_free_percent 30
+  # The proactive sweep leaves an Orb paused for less than this on its node:
+  # Amp pauses an Orb between turns, and the next turn often follows within
+  # minutes. Once the sweep started at 30% free, it archived 208 Orbs a day
+  # paused under 10 minutes (83 a day before), 43% of them came back within
+  # 30 minutes and restored from the archive (13 s at p50 against 0.17 s for
+  # a resume on the node), and resumes cancelled uploads mid-way (36 a day,
+  # 2026-12-16). A placement every node refused still archives any of them
+  # (`make_node_room/1` without `disk_pressure`).
+  @pressure_min_paused_minutes 10
   # A report can still bring an errored row back (a create the stuck reaper
   # errored that then finishes), so only one errored this long is cleared.
   @errored_settled_minutes 30
@@ -295,7 +304,7 @@ defmodule Tuist.Sandboxes.Archives do
       freeing_on?(node_names, Keyword.get(opts, :bytes, 1)) ->
         true
 
-      Repo.exists?(on_nodes(archivable(), node_names)) ->
+      idle_paused_sessions() |> settled_for(opts) |> archivable() |> on_nodes(node_names) |> Repo.exists?() ->
         args = %{node_names: node_names}
         args = if opts[:disk_pressure], do: Map.put(args, :disk_pressure, true), else: args
         {:ok, _job} = args |> ArchiveSandboxesWorker.new() |> Oban.insert()
@@ -559,7 +568,7 @@ defmodule Tuist.Sandboxes.Archives do
     # Recheck a queued pressure job: a delete or another archive may have
     # freed room since the sweep. On-demand jobs still make room unconditionally.
     node_names = still_short(node_names, opts)
-    base = if opts[:ci], do: idle_paused(), else: idle_paused_sessions()
+    base = if opts[:ci], do: idle_paused(), else: settled_for(idle_paused_sessions(), opts)
     # CI takes the whole node, so none of its cached jails can resume there.
     dropped = drop_cached(node_names, if(opts[:ci], do: :all, else: 1))
 
@@ -584,6 +593,15 @@ defmodule Tuist.Sandboxes.Archives do
 
       true ->
         node_names
+    end
+  end
+
+  defp settled_for(query, opts) do
+    if opts[:disk_pressure] do
+      paused_before = DateTime.add(now(), -@pressure_min_paused_minutes, :minute)
+      where(query, [s], s.paused_at < ^paused_before)
+    else
+      query
     end
   end
 

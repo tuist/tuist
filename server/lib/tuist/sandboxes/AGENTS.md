@@ -1002,7 +1002,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   the reserved disk budget, snapshot copies included) or whose host's /data
   (`disk.host_available_bytes`) has less than 30% free, enough for a default Orb's
   ceiling above placement's 25% line (at 23% hosts refused every new
-  sandbox and archived nothing, 2026-12-15), rechecking pressure before uploading. Cached jails (`TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES`,
+  sandbox and archived nothing, 2026-12-15), rechecking pressure before uploading. The sweep skips
+  Orbs paused under ten minutes: Amp pauses between turns, and on 2026-12-16
+  it archived 208 such Orbs, 43% of them restored within 30 minutes, while
+  resumes cancelled uploads mid-way. A placement every node refused still
+  archives them (`make_node_room/1` without `disk_pressure`). Cached jails (`TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES`,
   off when unset or 0): `run/0` also queues, on the `sandbox_archives` queue
   at priority 3, the background upload (`archive` with `background: true`,
   paced by the node) of the least recently paused Linux Orb paused that

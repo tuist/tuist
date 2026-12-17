@@ -1710,6 +1710,11 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{residency_epoch: 3} = Repo.reload!(running)
       # The running restore stopped; the errored one had already.
       assert events(running) == ["failed"]
+      # The row read before the revert holds no error; the event keeps the node's.
+      assert ClickHouseRepo.all(from(e in SandboxEvent, where: e.sandbox_id == ^running.id, select: e.error_message)) == [
+               "restarted"
+             ]
+
       assert events(errored) == []
       assert %Sandbox{state: :error, error_message: "restarted", node_name: "node-a"} = Repo.reload!(loaded)
     end
