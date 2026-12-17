@@ -1277,9 +1277,13 @@ defmodule Tuist.Sandboxes.Query do
 
   defp describe({:invalid_input, message}), do: {:bad_request, "invalid_input", message}
 
+  # A 422, not a 502, like `file_transfer_failed`: Cloudflare replaced a 502's
+  # body with `error code: 502`, so callers never saw what simctl or the
+  # simulator's helper said.
   defp describe({:simulator_failed, output}) do
     output = output |> String.trim() |> String.slice(-4000, 4000)
-    {:bad_gateway, "simulator_failed", if(output == "", do: "simctl failed.", else: "simctl failed: #{output}")}
+
+    {:unprocessable_entity, "simulator_failed", if(output == "", do: "simctl failed.", else: "simctl failed: #{output}")}
   end
 
   defp describe(%Ecto.Changeset{} = changeset), do: {:bad_request, "invalid_request", changeset_message(changeset)}

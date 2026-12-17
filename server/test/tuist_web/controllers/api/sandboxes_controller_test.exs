@@ -261,6 +261,16 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     |> json_response(:not_found)
 
     refute_received {:exec, _, _}
+
+    # A 502's body never gets past Cloudflare, so a simctl failure keeps its own status and says why.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 1, stdout: "", stderr: "An error was encountered processing the command (code=165)."}}
+    end)
+
+    assert %{"code" => "simulator_failed", "message" => message} =
+             ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/screenshot") |> json_response(422)
+
+    assert message =~ "code=165"
   end
 
   test "a cloud simulator's world, settings and apps change through the API, with nested values intact", %{

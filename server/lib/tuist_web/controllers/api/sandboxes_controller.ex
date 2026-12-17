@@ -1020,7 +1020,10 @@ defmodule TuistWeb.API.SandboxesController do
                              |> Map.merge(%{
                                not_found:
                                  {"The simulator, its device or the element was not found", "application/json", Error},
-                               bad_request: {"Invalid params", "application/json", Error}
+                               bad_request: {"Invalid params", "application/json", Error},
+                               unprocessable_entity:
+                                 {"simctl or the simulator's helper failed (`simulator_failed`)", "application/json",
+                                  Error}
                              })
 
   operation(:simulator_input,
@@ -1089,7 +1092,10 @@ defmodule TuistWeb.API.SandboxesController do
     responses:
       @simulator_error_responses
       |> Map.put(:ok, {"App installed", "application/json", SandboxSchemas.simulator_installed()})
-      |> Map.put(:unprocessable_entity, {"The app does not run on a simulator", "application/json", Error})
+      |> Map.put(
+        :unprocessable_entity,
+        {"The app does not run on a simulator, or simctl failed", "application/json", Error}
+      )
   )
 
   def simulator_install(%{assigns: %{selected_account: account}, body_params: body} = conn, params) do
