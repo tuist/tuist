@@ -71,10 +71,15 @@ stop_daemon() {
   docker rm "$daemon" >/dev/null
 }
 api() {
-  local method=$1 path=$2
+  local method=$1 path=$2 body
   shift 2
-  curl --silent --show-error --fail-with-body --max-time 600 \
-    -H 'content-type: application/json' -X "$method" "http://127.0.0.1:9471$path" "$@"
+  # A failure's body names the error; callers capture stdout, so it goes to stderr.
+  if ! body=$(curl --silent --show-error --fail-with-body --max-time 600 \
+    -H 'content-type: application/json' -X "$method" "http://127.0.0.1:9471$path" "$@"); then
+    echo "$method $path failed: $body" >&2
+    return 1
+  fi
+  printf '%s\n' "$body"
 }
 guest() { # ID SCRIPT: runs as root, prints stdout, fails on a non-zero exit.
   local response
