@@ -736,12 +736,12 @@ msgstr ""
 msgid "Home"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:82
+#: lib/tuist_web/live/simulator_live.ex:84
 #, elixir-autogen, elixir-format
 msgid "Live view is available for iOS simulators only."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:85
+#: lib/tuist_web/live/simulator_live.ex:87
 #, elixir-autogen, elixir-format
 msgid "Live view is not available on this server."
 msgstr ""
@@ -756,7 +756,7 @@ msgstr ""
 msgid "Reconnecting…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:33
+#: lib/tuist_web/live/simulator_live.ex:35
 #, elixir-autogen, elixir-format
 msgid "Simulators"
 msgstr ""
@@ -767,12 +767,12 @@ msgstr ""
 msgid "Starting the stream…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:88
+#: lib/tuist_web/live/simulator_live.ex:90
 #, elixir-autogen, elixir-format
 msgid "The live view could not start. Reload the page to retry."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:76
+#: lib/tuist_web/live/simulator_live.ex:78
 #, elixir-autogen, elixir-format
 msgid "The simulator is still booting. Reload the page in a moment."
 msgstr ""
@@ -782,7 +782,7 @@ msgstr ""
 msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:79
+#: lib/tuist_web/live/simulator_live.ex:81
 #, elixir-autogen, elixir-format
 msgid "You don't have access to this simulator's Mac."
 msgstr ""
