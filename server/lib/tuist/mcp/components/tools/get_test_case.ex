@@ -7,6 +7,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
     name: "get_test_case",
     title: "Get Test Case",
     read_only_hint: true,
+    ui_resource_uri: Tuist.MCP.Components.Resources.TestCaseApp.uri(),
     schema: %{
       "type" => "object",
       "properties" => %{
@@ -48,7 +49,43 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
         "reliability_rate" => %{"type" => ["number", "null"]},
         "flakiness_rate" => %{"type" => "number"},
         "total_runs" => %{"type" => "integer"},
-        "failed_runs" => %{"type" => "integer"}
+        "failed_runs" => %{"type" => "integer"},
+        "account_handle" => %{"type" => "string"},
+        "project_handle" => %{"type" => "string"},
+        "dashboard_url" => %{"type" => "string"},
+        "recent_runs" => %{
+          "type" => "array",
+          "description" => "The test case's latest 30 runs, oldest first.",
+          "items" => %{
+            "type" => "object",
+            "properties" => %{
+              "id" => %{"type" => "string"},
+              "status" => %{"type" => "string"},
+              "is_flaky" => %{"type" => "boolean"},
+              "is_ci" => %{"type" => "boolean"},
+              "git_branch" => %{"type" => "string"},
+              "duration" => %{"type" => "integer"},
+              "ran_at" => %{"type" => "string"}
+            },
+            "required" => ["id", "status", "is_flaky", "is_ci", "git_branch", "duration", "ran_at"],
+            "additionalProperties" => false
+          }
+        },
+        "analytics" => %{
+          "type" => "object",
+          "description" =>
+            "The last 30 days, as on the dashboard's Analytics card: runs, flakiness rate (%), reliability (%) and durations (ms), " <>
+              "each with its change from the 30 days before as a percentage (null without a baseline), and per-bucket series for charts.",
+          "properties" => %{
+            "trend_label" => %{"type" => "string"},
+            "runs" => %{"type" => "object"},
+            "flakiness_rate" => %{"type" => "object"},
+            "reliability" => %{"type" => "object"},
+            "duration" => %{"type" => "object"},
+            "series" => %{"type" => "object"}
+          },
+          "required" => ["trend_label", "runs", "flakiness_rate", "reliability", "duration", "series"]
+        }
       },
       "required" => [
         "id",
@@ -63,7 +100,12 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
         "reliability_rate",
         "flakiness_rate",
         "total_runs",
-        "failed_runs"
+        "failed_runs",
+        "account_handle",
+        "project_handle",
+        "dashboard_url",
+        "recent_runs",
+        "analytics"
       ],
       "additionalProperties" => false
     }
@@ -78,7 +120,10 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
   @impl EMCP.Tool
   def description,
     do:
-      "Get one test's current state, run and failure counts, reliability, flakiness rate and last and average durations in ms."
+      "Get one test's current state, run and failure counts, reliability, flakiness rate and last and average durations in ms, its latest 30 runs, " <>
+        "and its last 30 days with trends and per-day series. " <>
+        "In clients that support MCP Apps, the result also renders as a card with those analytics, its latest runs and a Quarantine button the user can press, " <>
+        "so call it when the user asks whether a test is flaky or what to do about it, and still explain the numbers."
 
   @impl EMCP.Tool
   def call(conn, %{"test_case_id" => test_case_id}) when is_binary(test_case_id) do
@@ -148,6 +193,107 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
     end
   end
 
+  defp recent_runs(test_case) do
+    {runs, _meta} =
+      Tests.list_test_case_runs(%{
+        filters: [
+          %{field: :project_id, op: :==, value: test_case.project_id},
+          %{field: :test_case_id, op: :==, value: test_case.id}
+        ],
+        order_by: [:ran_at],
+        order_directions: [:desc],
+        page: 1,
+        page_size: 30
+      })
+
+    runs
+    |> Enum.reverse()
+    |> Enum.map(fn run ->
+      %{
+        id: run.id,
+        status: to_string(run.status),
+        is_flaky: run.is_flaky,
+        is_ci: run.is_ci,
+        git_branch: run.git_branch,
+        duration: run.duration,
+        ran_at: Tuist.MCP.Formatter.iso8601(run.ran_at, naive: :utc)
+      }
+    end)
+  end
+
+  # The test case page's Analytics card at its default range, the last 30 days:
+  # the same queries, with each trend against the 30 days before, so the card
+  # and the dashboard state the same numbers. The previous window ends a
+  # microsecond before this one opens, as on the page, so no run counts twice.
+  defp period_analytics(test_case, project) do
+    now = DateTime.utc_now()
+    start_datetime = DateTime.add(now, -30, :day)
+    opts = [start_datetime: start_datetime]
+
+    previous_opts = [
+      start_datetime: DateTime.add(start_datetime, -30, :day),
+      end_datetime: DateTime.add(start_datetime, -1, :microsecond)
+    ]
+
+    branch = project.default_branch || "main"
+    current = Analytics.test_case_analytics_by_id(project.id, test_case.id, opts)
+    previous = Analytics.test_case_analytics_by_id(project.id, test_case.id, previous_opts)
+    reliability = Analytics.test_case_reliability_by_id(project.id, test_case.id, branch, opts)
+    previous_reliability = Analytics.test_case_reliability_by_id(project.id, test_case.id, branch, previous_opts)
+    runs = Analytics.test_case_run_series_by_id(project.id, test_case.id, opts)
+    durations = Analytics.test_case_duration_series_by_id(project.id, test_case.id, opts)
+    reliabilities = Analytics.test_case_reliability_series_by_id(project.id, test_case.id, branch, opts)
+
+    %{
+      trend_label: "since last month",
+      runs: %{
+        total: current.total_count,
+        failed: current.outcome_counts.failed,
+        flaky: current.outcome_counts.flaky,
+        trend: trend(previous, previous.total_count, current.total_count)
+      },
+      flakiness_rate: %{
+        value: flakiness_rate(current),
+        trend: trend(previous, flakiness_rate(previous), flakiness_rate(current))
+      },
+      reliability: %{
+        value: reliability,
+        trend:
+          if(reliability && previous_reliability,
+            do: Analytics.trend(previous_value: previous_reliability, current_value: reliability)
+          )
+      },
+      duration: %{
+        avg: current.avg_duration,
+        p50: current.p50_duration,
+        p90: current.p90_duration,
+        p99: current.p99_duration,
+        trend: trend(previous, previous.avg_duration, current.avg_duration)
+      },
+      series: %{
+        dates: Enum.map(runs.dates, &to_string/1),
+        successful: runs.successful_counts,
+        failed: runs.failed_counts,
+        flaky: runs.flaky_counts,
+        quarantined: runs.quarantined_counts,
+        skipped: runs.skipped_counts,
+        flakiness_rates: runs.flakiness_rates,
+        reliability_rates: reliabilities.values,
+        avg_durations: durations.values,
+        p50_durations: durations.p50_values,
+        p90_durations: durations.p90_values,
+        p99_durations: durations.p99_values
+      }
+    }
+  end
+
+  defp flakiness_rate(%{total_count: 0}), do: 0.0
+  defp flakiness_rate(%{flaky_count: flaky, total_count: total}), do: Float.round(flaky / total * 100, 1)
+
+  # A window with no runs is not a baseline, so it gives no trend rather than a change of nothing.
+  defp trend(%{total_count: 0}, _previous, _current), do: nil
+  defp trend(_analytics, previous, current), do: Analytics.trend(previous_value: previous, current_value: current)
+
   defp reply_with_test_case(test_case, project) do
     analytics = Analytics.test_case_analytics_by_id(test_case.project_id, test_case.id)
 
@@ -169,7 +315,13 @@ defmodule Tuist.MCP.Components.Tools.GetTestCase do
       reliability_rate: reliability_rate,
       flakiness_rate: flakiness_rate,
       total_runs: analytics.total_count,
-      failed_runs: analytics.failed_count
+      failed_runs: analytics.failed_count,
+      account_handle: project.account.name,
+      project_handle: project.name,
+      dashboard_url:
+        Tuist.Environment.app_url(path: "/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case.id}"),
+      recent_runs: recent_runs(test_case),
+      analytics: period_analytics(test_case, project)
     }
 
     MCPTool.json_response(data, __MODULE__)

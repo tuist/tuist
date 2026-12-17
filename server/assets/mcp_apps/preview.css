@@ -1,37 +1,4 @@
-@import "noora/noora.css";
-
-/* The dashboard's self-hosted fonts (server/assets/app/css/fonts.css), inlined.
-   Inter is subset to the Latin range the dashboard's Geist Mono uses, with its
-   weight and optical-size axes kept: 105 KB instead of 352 KB. */
-@font-face {
-  font-style: normal;
-  font-weight: 100 900;
-  src: url("./fonts/InterVariable-latin.woff2") format("woff2");
-  font-family: "Inter Variable";
-  font-display: swap;
-  font-optical-sizing: auto;
-}
-
-@font-face {
-  font-style: normal;
-  font-weight: 400 700;
-  src: url("../../priv/static/fonts/GeistMono-latin.woff2") format("woff2");
-  font-family: "Geist Mono";
-  font-display: swap;
-}
-
-:root * {
-  /* From server/assets/app/app.css: on every element, so var(--size) resolves where the icon sets it. */
-  --tuist-app-icon-radius: calc(var(--size) / 2 * 0.4453125);
-}
-
-html,
-body {
-  margin: 0;
-  background: transparent;
-  font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
-  -webkit-font-smoothing: antialiased;
-}
+@import "./base.css";
 
 /* Page-specific layout, following server/assets/app/css/pages/preview.css. */
 #tuist-preview {

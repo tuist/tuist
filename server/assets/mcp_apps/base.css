@@ -1,0 +1,293 @@
+@import "noora/noora.css";
+/* The dashboard's widget (`TuistWeb.Widget`), as is. */
+@import "../app/css/components/widget.css";
+
+/* The dashboard's self-hosted fonts (server/assets/app/css/fonts.css), inlined.
+   Inter is subset to the Latin range the dashboard's Geist Mono uses, with its
+   weight and optical-size axes kept: 105 KB instead of 352 KB. */
+@font-face {
+  font-style: normal;
+  font-weight: 100 900;
+  src: url("./fonts/InterVariable-latin.woff2") format("woff2");
+  font-family: "Inter Variable";
+  font-display: swap;
+  font-optical-sizing: auto;
+}
+
+@font-face {
+  font-style: normal;
+  font-weight: 400 700;
+  src: url("../../priv/static/fonts/GeistMono-latin.woff2") format("woff2");
+  font-family: "Geist Mono";
+  font-display: swap;
+}
+
+:root * {
+  /* From server/assets/app/app.css: on every element, so var(--size) resolves where the icon sets it. */
+  --tuist-app-icon-radius: calc(var(--size) / 2 * 0.4453125);
+}
+
+html,
+body {
+  margin: 0;
+  background: transparent;
+  font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Shared card layout, following the dashboard's detail pages. */
+.tuist-app {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-6);
+  box-sizing: border-box;
+  /* Hosts draw the frame edge-to-edge in the chat column, so the card brings its own inset. */
+  padding: var(--noora-spacing-4) var(--noora-spacing-6) var(--noora-spacing-2);
+  max-width: 720px;
+
+  & > [data-part="header"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-5);
+
+    & > [data-part="identity"] {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+      min-width: 200px;
+
+      & > [data-part="title-row"] {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--noora-spacing-3);
+        min-width: 0;
+
+        /* The detail pages' status icon before the title. */
+        & > [data-part="status-icon"] {
+          flex: none;
+          width: var(--noora-icon-size-large);
+          height: var(--noora-icon-size-large);
+        }
+
+        & > [data-part="title"] {
+          margin: var(--noora-spacing-0);
+          overflow: hidden;
+          color: var(--noora-surface-label-primary);
+          font: var(--noora-font-weight-medium) var(--noora-font-heading-medium);
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+      }
+
+      & > [data-part="subtitle"] {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--noora-spacing-2) var(--noora-spacing-5);
+      }
+    }
+
+    & > [data-part="actions"] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--noora-spacing-4);
+    }
+  }
+
+  & [data-part="meta"] {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--noora-spacing-2);
+    min-width: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+
+    & > svg {
+      flex: none;
+      width: var(--noora-icon-size-medium);
+      height: var(--noora-icon-size-medium);
+    }
+  }
+
+  /* A row of widgets, as on the Builds page (`pages/builds.css`), wrapping at chat width. */
+  & [data-part="widgets"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: var(--noora-spacing-4);
+  }
+
+  & [data-part="caption"] {
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  /* A card answers one question, so its widgets are the compact ones of the dashboard's Details
+     cards (`pages/test_run.css`) rather than the taller ones above an analytics chart. */
+  & .tuist-widget {
+    gap: var(--noora-spacing-3);
+    min-height: unset;
+
+    & > [data-part="header"] {
+      min-height: unset;
+    }
+
+    & > [data-part="value"] {
+      font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
+    }
+
+    & > [data-part="empty-label"] {
+      padding: 0;
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+    }
+  }
+
+  & .tuist-widget[data-empty="true"] {
+    padding: var(--noora-spacing-5);
+  }
+
+  /* An analytics card's chart, below its widgets (`pages/builds.css`). */
+  & [data-part="analytics-chart"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-4);
+  }
+
+  /* A card section that holds a chart. */
+  & [data-part="chart"] {
+    width: 100%;
+    height: 160px;
+  }
+
+  & [data-part="chart-toolbar"] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+  }
+
+  & [data-part="legend"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-4);
+
+    & > [data-part="item"] {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--noora-spacing-2);
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+      & > [data-part="dot"] {
+        border-radius: 50%;
+        background: var(--color);
+        width: 8px;
+        height: 8px;
+      }
+    }
+  }
+
+  /* Rows of a list inside a card section, like the dashboard's tables at chat width. */
+  & [data-part="rows"] {
+    display: flex;
+    flex-direction: column;
+
+    & > [data-part="row"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+      border-top: 1px solid var(--noora-chart-lines);
+      padding: var(--noora-spacing-4) 0;
+      min-width: 0;
+
+      &:first-child {
+        border-top: none;
+        padding-top: 0;
+      }
+
+      &:last-child {
+        padding-bottom: 0;
+      }
+
+      & > [data-part="row-title"] {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--noora-spacing-3);
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+        overflow-wrap: anywhere;
+
+        & > svg {
+          flex: none;
+          width: var(--noora-icon-size-medium);
+          height: var(--noora-icon-size-medium);
+        }
+      }
+
+      & > [data-part="row-detail"] {
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+        overflow-wrap: anywhere;
+      }
+
+      & > [data-part="code"] {
+        /* A first failure can run to a stack trace; the card shows its start and Tuist the rest. */
+        display: -webkit-box;
+        margin: 0;
+        border-radius: var(--noora-radius-2);
+        background: var(--noora-surface-background-secondary);
+        padding: var(--noora-spacing-3) var(--noora-spacing-4);
+        overflow-x: auto;
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-regular) var(--noora-font-code-small);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 4;
+        overflow: hidden;
+      }
+    }
+  }
+
+  & [data-part="explanation"] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+    padding: var(--noora-spacing-5) 0;
+
+    & > [data-part="title"] {
+      margin: var(--noora-spacing-0);
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      text-align: center;
+    }
+
+    & > [data-part="subtitle"] {
+      color: var(--noora-surface-label-tertiary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+      text-align: center;
+    }
+  }
+}
+
+.icon-success {
+  color: var(--noora-surface-label-success);
+}
+
+.icon-destructive {
+  color: var(--noora-surface-label-destructive);
+}
+
+.icon-muted {
+  color: var(--noora-surface-label-tertiary);
+}
+
+.icon-warning {
+  color: var(--noora-font-color-warning);
+}

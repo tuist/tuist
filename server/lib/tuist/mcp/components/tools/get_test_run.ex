@@ -7,6 +7,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
     name: "get_test_run",
     title: "Get Test Run",
     read_only_hint: true,
+    ui_resource_uri: Tuist.MCP.Components.Resources.TestRunApp.uri(),
     schema: %{
       "type" => "object",
       "properties" => %{
@@ -50,6 +51,35 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
           }
         },
         "session_url" => %{"type" => ["string", "null"]},
+        "dashboard_url" => %{"type" => "string"},
+        "failures" => %{
+          "type" => "array",
+          "description" => "Up to 10 failing test cases, newest first, with their first failure.",
+          "items" => %{
+            "type" => "object",
+            "properties" => %{
+              "test_case_run_id" => %{"type" => "string"},
+              "module_name" => %{"type" => "string"},
+              "suite_name" => %{"type" => ["string", "null"]},
+              "name" => %{"type" => "string"},
+              "is_flaky" => %{"type" => "boolean"},
+              "message" => %{"type" => ["string", "null"]},
+              "path" => %{"type" => ["string", "null"]},
+              "line_number" => %{"type" => ["integer", "null"]}
+            },
+            "required" => [
+              "test_case_run_id",
+              "module_name",
+              "suite_name",
+              "name",
+              "is_flaky",
+              "message",
+              "path",
+              "line_number"
+            ],
+            "additionalProperties" => false
+          }
+        },
         "coverage" => Tuist.MCP.Tool.json_schema(Tuist.Tests.Coverage.Schemas.run_coverage()),
         "selective_testing" => Tuist.MCP.Tool.json_schema(Tuist.Tests.Selections.Schemas.test_run())
       },
@@ -70,6 +100,8 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
         "result_bundle_url",
         "shard_result_bundles",
         "session_url",
+        "dashboard_url",
+        "failures",
         "coverage",
         "selective_testing"
       ],
@@ -98,7 +130,9 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
         "A null selective_testing means the summary is unavailable, not that selection was disabled. Flaky counts alone don't explain a failure. " <>
         "The .xcresult includes failure details, attachments and timings. For sharded runs result_bundle_url points to the first reporting shard; " <>
         "shard_result_bundles lists recorded reports with status, including retries. Session logs require a linked CLI command and project membership. " <>
-        "Download URLs expire in 15 minutes and may return 404 for missing or pruned artifacts."
+        "Download URLs expire in 15 minutes and may return 404 for missing or pruned artifacts. " <>
+        "failures lists up to 10 failing tests with their first failure. In clients that support MCP Apps, the result also renders as a summary card, " <>
+        "so call it when the user asks how a run went or why it failed, and still explain the failures."
 
   def execute(conn, %{"test_run_id" => test_run_id}) do
     with {:ok, run, project} <-
@@ -130,11 +164,53 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
          result_bundle_url: artifact_url(CommandEvents.get_result_bundle_key(run.id, project), project.account),
          shard_result_bundles: shard_result_bundles(run, project),
          session_url: session_url(conn.assigns, run, project),
+         dashboard_url:
+           Tuist.Environment.app_url(path: "/#{project.account.name}/#{project.name}/tests/test-runs/#{run.id}"),
+         failures: failures(run, metrics.failed_count),
          coverage: CoverageQuery.test_run(run),
          selective_testing: SelectionQuery.test_run(run)
        }}
     end
   end
+
+  # The same lookup as the dashboard's Failures tab, cut to what a card shows.
+  defp failures(_run, 0), do: []
+
+  defp failures(run, _failed_count) do
+    {test_case_runs, _meta} =
+      Tests.list_test_case_runs(
+        %{
+          filters: [
+            %{field: :test_run_id, op: :==, value: run.id},
+            %{field: :status, op: :==, value: "failure"}
+          ],
+          page: 1,
+          page_size: 10,
+          order_by: [:inserted_at],
+          order_directions: [:desc]
+        },
+        test_run: run,
+        preload: [:failures]
+      )
+
+    Enum.map(test_case_runs, fn test_case_run ->
+      failure = List.first(test_case_run.failures || [])
+
+      %{
+        test_case_run_id: test_case_run.id,
+        module_name: test_case_run.module_name,
+        suite_name: blank_to_nil(test_case_run.suite_name),
+        name: test_case_run.name,
+        is_flaky: test_case_run.is_flaky,
+        message: failure && blank_to_nil(failure.message),
+        path: failure && blank_to_nil(failure.path),
+        line_number: failure && failure.line_number
+      }
+    end)
+  end
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
 
   # Each shard uploads its bundle under the ID it reported with, not the merged run's.
   defp shard_result_bundles(run, project) do

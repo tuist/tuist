@@ -238,6 +238,13 @@ config :esbuild,
   mcp_apps: [
     args: [
       "preview.ts",
+      "test_run.ts",
+      "test_case.ts",
+      "build_analytics.ts",
+      "build_timeline.ts",
+      "build.ts",
+      "bundle.ts",
+      "device_screen.ts",
       "--bundle",
       "--format=esm",
       "--target=es2020",

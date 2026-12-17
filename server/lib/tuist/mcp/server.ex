@@ -158,6 +158,7 @@ defmodule Tuist.MCP.Server do
     Tools.ListXcodeBuildSteps,
     Tools.GetXcodeBuildStep,
     Tools.GetBuildTrace,
+    Tools.GetBuildAnalytics,
     Tools.ListXcodeBuildIssues,
     Tools.ListXcodeBuildCacheTasks,
     Tools.ListXcodeBuildCASOutputs,
@@ -271,13 +272,22 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.128.0",
+      version: "1.129.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),
       tools: tools(),
       prompts: prompts(),
-      resources: [Resources.PreviewApp]
+      resources: [
+        Resources.PreviewApp,
+        Resources.TestRunApp,
+        Resources.TestCaseApp,
+        Resources.BuildAnalyticsApp,
+        Resources.BuildTimelineApp,
+        Resources.BuildApp,
+        Resources.BundleApp,
+        Resources.DeviceScreenApp
+      ]
     )
   end
 

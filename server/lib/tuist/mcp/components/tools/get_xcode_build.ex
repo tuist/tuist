@@ -7,6 +7,7 @@ defmodule Tuist.MCP.Components.Tools.GetXcodeBuild do
     name: "get_xcode_build",
     title: "Get Xcode Build",
     read_only_hint: true,
+    ui_resource_uri: Tuist.MCP.Components.Resources.BuildApp.uri(),
     schema: %{
       "type" => "object",
       "properties" => %{
@@ -55,7 +56,8 @@ defmodule Tuist.MCP.Components.Tools.GetXcodeBuild do
         "cas_output_download_bytes" => %{"type" => "integer"},
         "cas_output_upload_bytes" => %{"type" => "integer"},
         "inserted_at" => %{"type" => "string"},
-        "archive_url" => %{"type" => "string"}
+        "archive_url" => %{"type" => "string"},
+        "dashboard_url" => %{"type" => "string"}
       },
       "required" => [
         "id",
@@ -79,7 +81,8 @@ defmodule Tuist.MCP.Components.Tools.GetXcodeBuild do
         "cas_output_download_bytes",
         "cas_output_upload_bytes",
         "inserted_at",
-        "archive_url"
+        "archive_url",
+        "dashboard_url"
       ],
       "additionalProperties" => false
     }
@@ -98,7 +101,9 @@ defmodule Tuist.MCP.Components.Tools.GetXcodeBuild do
   def description,
     do:
       "Get one Xcode build's status, duration (ms), metadata and compilation cache counts. A count of zero cacheable tasks doesn't prove caching is disabled. " <>
-        "The 15-minute archive URL points to the raw .xcactivitylog, CAS metadata and machine metrics. Missing or pruned archives return 404."
+        "The 15-minute archive URL points to the raw .xcactivitylog, CAS metadata and machine metrics. Missing or pruned archives return 404. " <>
+        "In clients that support MCP Apps, the result also renders as a summary card with cache hits, errors and warnings, " <>
+        "so call it when the user asks how a build went or why it failed, and still explain the result."
 
   def execute(conn, args) do
     build_run_id = MCPTool.resource_id(Map.get(args, "build_run_id"))
@@ -141,7 +146,9 @@ defmodule Tuist.MCP.Components.Tools.GetXcodeBuild do
          cas_output_download_bytes: cas_output_metrics.download_bytes,
          cas_output_upload_bytes: cas_output_metrics.upload_bytes,
          inserted_at: Formatter.iso8601(build.inserted_at, naive: :utc),
-         archive_url: archive_url(build, project)
+         archive_url: archive_url(build, project),
+         dashboard_url:
+           Tuist.Environment.app_url(path: "/#{project.account.name}/#{project.name}/builds/build-runs/#{build.id}")
        }}
     end
   end

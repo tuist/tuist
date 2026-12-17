@@ -820,6 +820,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxScreenshot do
     read_only_hint: false,
     untrusted_output: true,
     destructive_hint: false,
+    ui_resource_uri: Tuist.MCP.Components.Resources.DeviceScreenApp.uri(),
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:screenshot)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:screenshot))
 
@@ -829,7 +830,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxScreenshot do
   @impl EMCP.Tool
   def description,
     do:
-      "Capture a booted device of a sandbox (default), or with `target: screen` the sandbox's whole screen, and return it as an image, a JPEG at most 1600 pixels on its longer side. Today this works on macOS sandboxes, whose devices are iOS simulators. Use it to show the user the app running and to check what a change did. Fails with `device_not_booted` until a device is booted (`boot_sandbox_device`). Where the Tuist CLI runs, `tuist sandbox screenshot <id> --out shot.png` saves the full-size PNG instead. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Capture a booted device of a sandbox (default), or with `target: screen` the sandbox's whole screen, and return it as an image, a JPEG at most 1600 pixels on its longer side. Today this works on macOS sandboxes, whose devices are iOS simulators. Use it to show the user the app running and to check what a change did. Hosts that support MCP Apps show the image in a device frame in the conversation, so call it whenever the user wants to see the screen. Fails with `device_not_booted` until a device is booted (`boot_sandbox_device`). Where the Tuist CLI runs, `tuist sandbox screenshot <id> --out shot.png` saves the full-size PNG instead. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
 
   @impl EMCP.Tool
   def call(conn, args) do

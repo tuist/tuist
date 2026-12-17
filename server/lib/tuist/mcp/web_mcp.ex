@@ -31,7 +31,8 @@ defmodule Tuist.MCP.WebMCP do
       Tools.ListXcodeBuildIssues,
       Tools.ListXcodeBuildCacheTasks,
       Tools.ListXcodeBuildCASOutputs,
-      Tools.GetBuildTrace
+      Tools.GetBuildTrace,
+      Tools.GetBuildAnalytics
     ],
     gradle: [
       Tools.ListGradleBuilds,
@@ -39,7 +40,8 @@ defmodule Tuist.MCP.WebMCP do
       Tools.ListGradleBuildTasks,
       Tools.ListGradleBuildSteps,
       Tools.GetGradleBuildStep,
-      Tools.GetBuildTrace
+      Tools.GetBuildTrace,
+      Tools.GetBuildAnalytics
     ],
     bazel: [
       Tools.ListBazelInvocations,
@@ -56,7 +58,7 @@ defmodule Tuist.MCP.WebMCP do
       Tools.GetBuildTrace
     ],
     cargo: [Tools.ListCargoBuilds, Tools.GetCargoBuild],
-    mix: [Tools.ListMixBuilds, Tools.GetMixBuild, Tools.GetBuildTrace],
+    mix: [Tools.ListMixBuilds, Tools.GetMixBuild, Tools.GetBuildTrace, Tools.GetBuildAnalytics],
     once: [Tools.ListOnceRuns, Tools.GetOnceRun]
   }
 

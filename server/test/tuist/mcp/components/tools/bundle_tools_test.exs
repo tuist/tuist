@@ -137,11 +137,11 @@ defmodule Tuist.MCP.Components.Tools.BundleToolsTest do
 
   describe "get_bundle" do
     test "returns bundle details" do
-      project = %{id: 1, name: "app"}
+      project = %{id: 1, name: "app", default_branch: "main", account: %{name: "acme"}}
 
       stub(Bundles, :get_bundle, fn "bundle-1" ->
         {:ok,
-         %{
+         %Bundles.Bundle{
            id: "bundle-1",
            name: "MyApp",
            app_bundle_id: "com.acme.app",
@@ -162,6 +162,13 @@ defmodule Tuist.MCP.Components.Tools.BundleToolsTest do
       stub(Projects, :get_project_by_id, fn 1 -> project end)
       stub(Tuist.Authorization, :authorize, fn :bundle_read, :subject, ^project -> :ok end)
 
+      # The dashboard compares a bundle with the previous one of the same app on the default branch.
+      stub(Bundles, :last_project_bundle, fn ^project, opts ->
+        assert opts[:git_branch] == "main"
+        assert opts[:bundle].id == "bundle-1"
+        %Bundles.Bundle{id: "bundle-0", install_size: 40_000_000}
+      end)
+
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
 
       assert %{"content" => [%{"type" => "text", "text" => text}]} =
@@ -169,6 +176,8 @@ defmodule Tuist.MCP.Components.Tools.BundleToolsTest do
 
       result = JSON.decode!(text)
       assert result["id"] == "bundle-1"
+      assert result["previous_bundle"]["id"] == "bundle-0"
+      assert result["previous_bundle"]["install_size_change"] == 25.0
       assert result["install_size"] == 50_000_000
       assert result["custom_metadata"] == %{"tags" => ["paid", "release"]}
       refute Map.has_key?(result, "artifacts")

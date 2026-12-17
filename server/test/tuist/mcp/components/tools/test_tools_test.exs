@@ -554,7 +554,7 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
     end
 
     test "computes reliability on the project's default branch" do
-      project = %{id: "project-id", name: "project-name", default_branch: "develop"}
+      project = %{id: "project-id", name: "project-name", default_branch: "develop", account: %{name: "acme"}}
       project_id = project.id
 
       test_case = %{
@@ -579,12 +579,95 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       stub(Analytics, :test_case_reliability_by_id, fn ^project_id, "test-case-id", "develop" -> 75.0 end)
       stub(Analytics, :get_test_case_flakiness_rate, fn ^test_case -> 0.0 end)
 
+      # The card's last 30 days: the previous window is the one with an upper bound.
+      stub(Analytics, :test_case_analytics_by_id, fn ^project_id, "test-case-id", opts ->
+        if opts[:end_datetime] do
+          send(self(), {:previous_window, opts})
+
+          %{
+            total_count: 2,
+            flaky_count: 0,
+            outcome_counts: %{failed: 0, flaky: 0},
+            avg_duration: 10,
+            p50_duration: 10,
+            p90_duration: 10,
+            p99_duration: 10
+          }
+        else
+          send(self(), {:current_window, opts})
+
+          %{
+            total_count: 4,
+            flaky_count: 1,
+            outcome_counts: %{failed: 1, flaky: 1},
+            avg_duration: 15,
+            p50_duration: 14,
+            p90_duration: 20,
+            p99_duration: 22
+          }
+        end
+      end)
+
+      stub(Analytics, :test_case_reliability_by_id, fn ^project_id, "test-case-id", "develop", opts ->
+        if opts[:end_datetime], do: 50.0, else: 75.0
+      end)
+
+      stub(Analytics, :test_case_run_series_by_id, fn ^project_id, "test-case-id", _opts ->
+        %{
+          dates: [~D[2024-01-01]],
+          successful_counts: [2],
+          failed_counts: [1],
+          flaky_counts: [1],
+          quarantined_counts: [0],
+          skipped_counts: [0],
+          flakiness_rates: [25.0]
+        }
+      end)
+
+      stub(Analytics, :test_case_duration_series_by_id, fn ^project_id, "test-case-id", _opts ->
+        %{values: [15], p50_values: [14], p90_values: [20], p99_values: [22]}
+      end)
+
+      stub(Analytics, :test_case_reliability_series_by_id, fn ^project_id, "test-case-id", "develop", _opts ->
+        %{values: [75.0]}
+      end)
+
+      # Newest first from storage; the card draws them oldest first.
+      stub(Tests, :list_test_case_runs, fn %{filters: filters, order_by: [:ran_at], order_directions: [:desc]} ->
+        assert %{field: :test_case_id, op: :==, value: "test-case-id"} in filters
+
+        runs =
+          for {id, status, ran_at} <- [
+                {"run-2", :failure, ~N[2024-01-02 00:00:00]},
+                {"run-1", :success, ~N[2024-01-01 00:00:00]}
+              ] do
+            %{id: id, status: status, is_flaky: false, is_ci: true, git_branch: "main", duration: 10, ran_at: ran_at}
+          end
+
+        {runs, %{}}
+      end)
+
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
 
       assert %{"content" => [%{"type" => "text", "text" => text}]} =
                GetTestCase.call(conn, %{"test_case_id" => "test-case-id"})
 
-      assert JSON.decode!(text)["reliability_rate"] == 75.0
+      result = JSON.decode!(text)
+      assert result["reliability_rate"] == 75.0
+      assert Enum.map(result["recent_runs"], &{&1["id"], &1["status"]}) == [{"run-1", "success"}, {"run-2", "failure"}]
+
+      # Each trend compares the last 30 days with the 30 before, which end before the current window opens.
+      analytics = result["analytics"]
+      assert analytics["runs"] == %{"total" => 4, "failed" => 1, "flaky" => 1, "trend" => 100.0}
+      assert analytics["flakiness_rate"]["value"] == 25.0
+      assert analytics["reliability"] == %{"value" => 75.0, "trend" => 50.0}
+      assert analytics["duration"]["trend"] == 50.0
+      assert analytics["series"]["dates"] == ["2024-01-01"]
+
+      assert_received {:current_window, current}
+      assert_received {:previous_window, previous}
+      assert DateTime.before?(previous[:end_datetime], current[:start_datetime])
+      assert DateTime.diff(current[:start_datetime], previous[:start_datetime], :day) == 30
     end
 
     test "returns error without test_case_id or identifier" do
@@ -710,6 +793,25 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
         {:ok, %{id: "command-event-1"}}
       end)
 
+      stub(Tests, :list_test_case_runs, fn %{filters: filters}, [test_run: %{id: "run-1"}, preload: [:failures]] ->
+        assert %{field: :status, op: :==, value: "failure"} in filters
+
+        {[
+           %{
+             id: "case-run-1",
+             module_name: "AppTests",
+             suite_name: "LoginTests",
+             name: "testLogin",
+             is_flaky: true,
+             failures: [
+               %{message: "XCTAssertEqual failed", path: "Tests/LoginTests.swift", line_number: 12},
+               %{message: "second failure", path: "Tests/LoginTests.swift", line_number: 20}
+             ]
+           },
+           %{id: "case-run-2", module_name: "AppTests", suite_name: "", name: "testLogout", is_flaky: false, failures: []}
+         ], %{}}
+      end)
+
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
 
       assert %{"content" => [%{"type" => "text", "text" => text}]} =
@@ -717,6 +819,30 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
 
       result = JSON.decode!(text)
       assert result["id"] == "run-1"
+
+      assert result["failures"] == [
+               %{
+                 "test_case_run_id" => "case-run-1",
+                 "module_name" => "AppTests",
+                 "suite_name" => "LoginTests",
+                 "name" => "testLogin",
+                 "is_flaky" => true,
+                 "message" => "XCTAssertEqual failed",
+                 "path" => "Tests/LoginTests.swift",
+                 "line_number" => 12
+               },
+               %{
+                 "test_case_run_id" => "case-run-2",
+                 "module_name" => "AppTests",
+                 "suite_name" => nil,
+                 "name" => "testLogout",
+                 "is_flaky" => false,
+                 "message" => nil,
+                 "path" => nil,
+                 "line_number" => nil
+               }
+             ]
+
       assert result["total_test_count"] == 50
       assert result["failed_test_count"] == 2
       assert result["result_bundle_url"] == "https://storage.test/acme/app/runs/run-1/result_bundle.zip"
