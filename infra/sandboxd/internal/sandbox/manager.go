@@ -2271,6 +2271,7 @@ func (m *Manager) Status(ctx context.Context, id string) (protocol.SandboxInfo, 
 	info := sb.info(m.cgroups)
 	if info.State == protocol.StatePaused {
 		info.DisksBytes = snapshotDisksBytes(sb.root)
+		info.MemBytes = uint64(max(allocatedBytes(filepath.Join(sb.root, firecracker.MemPath)), 0)) //nolint:gosec // Never negative.
 	}
 	return info, nil
 }

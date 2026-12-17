@@ -26,7 +26,9 @@ import (
 // A disk snapshot is a copy-on-write copy of a paused sandbox's rootfs and
 // workspace disks, plus a hard link to the kernel it booted, under
 // <SnapshotDir>/<id>/. New sandboxes clone those disks and cold boot on
-// them; no memory is kept, so processes do not survive.
+// them, so processes do not survive, unless the snapshot also kept the
+// sandbox's memory image (SaveDisksArgs.Memory): a create of its shape on
+// a node that can load it then restores that memory like a resume.
 const (
 	diskSnapshotFile      = "disk-snapshot.json"
 	diskSnapshotTmpPrefix = ".tmp-"
@@ -42,19 +44,41 @@ var (
 	ErrArchiveNeedsWarmRestore = errors.New("archive of an unsynced pause restores only on a node that loads its memory")
 	ErrDiskSnapshotMismatch    = errors.New("disk snapshot does not match the requested sandbox")
 	ErrCacheImage              = errors.New("invalid cache image")
+	ErrNoMemoryImage           = errors.New("sandbox has no current memory image")
 )
 
 type diskSnapshotMeta struct {
-	ID            string    `json:"id"`
-	Template      string    `json:"template"`
-	Tag           string    `json:"tag"`
-	WorkspaceGB   int       `json:"workspace_gb"`
-	SourceSandbox string    `json:"source_sandbox"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID            string          `json:"id"`
+	Template      string          `json:"template"`
+	Tag           string          `json:"tag"`
+	WorkspaceGB   int             `json:"workspace_gb"`
+	SourceSandbox string          `json:"source_sandbox"`
+	CreatedAt     time.Time       `json:"created_at"`
+	Memory        *snapshotMemory `json:"memory,omitempty"`
 }
 
+// snapshotMemory describes the memory image a disk snapshot keeps: the
+// shape it fixes and what has to match for Firecracker to load it.
+type snapshotMemory struct {
+	VCPUs              int    `json:"vcpus"`
+	MemoryMB           int    `json:"memory_mb"`
+	FirecrackerVersion string `json:"firecracker_version"`
+	Compat             string `json:"compat"`
+	// CachePlaceholder: the VM state holds the template's blank cache
+	// drive, which a restore needs in the jail.
+	CachePlaceholder bool `json:"cache_placeholder,omitempty"`
+}
+
+// memoryFiles are what a memory snapshot keeps beside the disks; the
+// working set is optional.
+var memoryFiles = []string{firecracker.MemPath, firecracker.SnapshotPath}
+
 func (s diskSnapshotMeta) info() protocol.DiskSnapshotInfo {
-	return protocol.DiskSnapshotInfo{ID: s.ID, Template: s.Template, TemplateTag: s.Tag, WorkspaceGB: s.WorkspaceGB, CreatedAt: s.CreatedAt}
+	info := protocol.DiskSnapshotInfo{ID: s.ID, Template: s.Template, TemplateTag: s.Tag, WorkspaceGB: s.WorkspaceGB, CreatedAt: s.CreatedAt}
+	if s.Memory != nil {
+		info.VCPUs, info.MemoryMB = s.Memory.VCPUs, s.Memory.MemoryMB
+	}
+	return info
 }
 
 func (m *Manager) diskSnapshotDir(id string) (string, error) {
@@ -180,6 +204,12 @@ func (m *Manager) SaveDisks(ctx context.Context, args protocol.SaveDisksArgs) (r
 		ID: args.SnapshotID, Template: meta.Template, Tag: meta.Tag, WorkspaceGB: meta.WorkspaceGB,
 		SourceSandbox: meta.ID, CreatedAt: time.Now().UTC(),
 	}
+	if args.Memory {
+		if snap.Memory, err = m.saveMemory(sb.root, tmp, meta); err != nil {
+			return res, err
+		}
+		res.MemoryBytes = allocatedBytes(filepath.Join(tmp, firecracker.MemPath))
+	}
 	if err := writeJSON(filepath.Join(tmp, diskSnapshotFile), snap); err != nil {
 		return res, err
 	}
@@ -192,8 +222,60 @@ func (m *Manager) SaveDisks(ctx context.Context, args protocol.SaveDisksArgs) (r
 	if err := syncFile(m.cfg.SnapshotDir); err != nil {
 		return res, err
 	}
-	m.log.Info("disk snapshot saved", "snapshot", args.SnapshotID, "sandbox", args.SandboxID, "duration", time.Since(start))
-	return protocol.SaveDisksResult{DurationMs: time.Since(start).Milliseconds()}, nil
+	m.log.Info("disk snapshot saved", "snapshot", args.SnapshotID, "sandbox", args.SandboxID, "memory_bytes", res.MemoryBytes, "duration", time.Since(start))
+	res.DurationMs = time.Since(start).Milliseconds()
+	return res, nil
+}
+
+// saveMemory clones a paused sandbox's memory image, VM state and the
+// chunks its last resume touched from its jail root into a snapshot
+// directory. The image must be the one its disks belong to, loadable by
+// this Firecracker, and must not have a cache image mounted, which a
+// snapshot never keeps.
+func (m *Manager) saveMemory(root, dir string, meta Metadata) (*snapshotMemory, error) {
+	switch {
+	case meta.ColdBoot:
+		return nil, fmt.Errorf("%w: %s boots cold on its next resume", ErrNoMemoryImage, meta.ID)
+	case meta.FirecrackerVersion != m.cfg.FirecrackerVersion:
+		return nil, fmt.Errorf("%w: %s's image was written by Firecracker %q, not %q", ErrNoMemoryImage, meta.ID, meta.FirecrackerVersion, m.cfg.FirecrackerVersion)
+	case meta.CacheImage != "":
+		return nil, fmt.Errorf("%w: %s has a cache image mounted", ErrNoMemoryImage, meta.ID)
+	}
+	for _, name := range memoryFiles {
+		dst := filepath.Join(dir, name)
+		if err := m.cloneFile(filepath.Join(root, name), dst); err != nil {
+			return nil, err
+		}
+		if err := syncFile(dst); err != nil {
+			return nil, err
+		}
+	}
+	size := vm.FileSize(filepath.Join(root, firecracker.MemPath))
+	if set := loadWorkingSet(root, workingSetFile, int((size+resumeChunkSize-1)/resumeChunkSize)); len(set) > 0 {
+		if err := saveWorkingSet(dir, workingSetFile, set); err != nil {
+			return nil, err
+		}
+	}
+	return &snapshotMemory{
+		VCPUs: meta.VCPUs, MemoryMB: meta.MemoryMB, FirecrackerVersion: meta.FirecrackerVersion, Compat: m.cfg.SnapshotCompat,
+		CachePlaceholder: vm.Exists(filepath.Join(root, firecracker.CachePath)),
+	}, nil
+}
+
+// memoryMismatch says why a create cannot restore a snapshot's memory on
+// this node, or "" when it can.
+func (m *Manager) memoryMismatch(mem *snapshotMemory, args protocol.CreateArgs) string {
+	switch {
+	case mem.VCPUs != args.VCPUs || mem.MemoryMB != args.MemoryMB:
+		return fmt.Sprintf("the snapshot's shape is %dx%d", mem.VCPUs, mem.MemoryMB)
+	case mem.FirecrackerVersion != m.cfg.FirecrackerVersion:
+		return "another Firecracker version wrote it"
+	case mem.Compat != m.cfg.SnapshotCompat:
+		return "the node's snapshot compatibility changed"
+	case args.CacheImage != "":
+		return "a cache drive was requested"
+	}
+	return ""
 }
 
 // CopyDisks fills the disk snapshot id from its archive, so this node can
@@ -326,37 +408,53 @@ func (m *Manager) removePartialDiskSnapshots() {
 	}
 }
 
-// cloneDiskSnapshot fills a new sandbox's jail root from a disk snapshot.
-// Holding snapMu keeps a concurrent save or delete from swapping the files
-// mid-clone.
-func (m *Manager) cloneDiskSnapshot(snapshotID, template string, workspaceGB int, root string, uid int) (diskSnapshotMeta, error) {
+// cloneDiskSnapshot fills a new sandbox's jail root from a disk snapshot,
+// with its memory image too when the create can restore it (memoryMismatch);
+// the answer says whether it did. Holding snapMu keeps a concurrent save or
+// delete from swapping the files mid-clone, so the memory always belongs to
+// the disks beside it.
+func (m *Manager) cloneDiskSnapshot(args protocol.CreateArgs, template, root string, uid int, log *slog.Logger) (diskSnapshotMeta, bool, error) {
 	m.snapMu.Lock()
 	defer m.snapMu.Unlock()
-	snap, dir, err := m.loadDiskSnapshot(snapshotID)
+	snap, dir, err := m.loadDiskSnapshot(args.FromDiskSnapshot)
 	if err != nil {
-		return snap, err
+		return snap, false, err
 	}
-	if snap.Template != template || snap.WorkspaceGB != workspaceGB {
-		return snap, fmt.Errorf("%w: %s holds template %s with a %d GB workspace", ErrDiskSnapshotMismatch, snapshotID, snap.Template, snap.WorkspaceGB)
+	if snap.Template != template || snap.WorkspaceGB != args.WorkspaceGB {
+		return snap, false, fmt.Errorf("%w: %s holds template %s with a %d GB workspace", ErrDiskSnapshotMismatch, args.FromDiskSnapshot, snap.Template, snap.WorkspaceGB)
 	}
 	if err := linkKernel(dir, root); err != nil {
-		return snap, err
+		return snap, false, err
 	}
-	for _, name := range []string{firecracker.RootfsPath, firecracker.WorkspacePath} {
+	names := []string{firecracker.RootfsPath, firecracker.WorkspacePath}
+	memory := false
+	if snap.Memory != nil {
+		if reason := m.memoryMismatch(snap.Memory, args); reason != "" {
+			log.Info("disk snapshot's memory does not fit this create; cold booting its disks", "reason", reason)
+		} else {
+			memory = true
+			names = append(names, memoryFiles...)
+			if vm.Exists(filepath.Join(dir, workingSetFile)) {
+				names = append(names, workingSetFile)
+			}
+		}
+	}
+	for _, name := range names {
 		dst := filepath.Join(root, name)
 		if err := m.cloneFile(filepath.Join(dir, name), dst); err != nil {
-			return snap, err
+			return snap, false, err
 		}
 		if err := vm.Chown(dst, uid, uid); err != nil {
-			return snap, err
+			return snap, false, err
 		}
 	}
-	return snap, nil
+	return snap, memory, nil
 }
 
 // createFromDiskSnapshot is Create's path for a sandbox cloned from a disk
 // snapshot: the jail gets the snapshot's kernel and clones of its disks,
-// and the VM cold boots on them. The caller holds sb.opMu and discards the
+// and the VM cold boots on them, or restores the snapshot's memory when it
+// kept one this create can load. The caller holds sb.opMu and discards the
 // sandbox when this fails.
 func (m *Manager) createFromDiskSnapshot(ctx context.Context, sb *Sandbox, args protocol.CreateArgs, log *slog.Logger) (res protocol.CreateResult, err error) {
 	slot, err := m.slots.Allocate()
@@ -374,9 +472,13 @@ func (m *Manager) createFromDiskSnapshot(ctx context.Context, sb *Sandbox, args 
 	if err := vm.Prepare(sb.root, uid, uid); err != nil {
 		return res, err
 	}
-	snap, err := m.cloneDiskSnapshot(args.FromDiskSnapshot, template, args.WorkspaceGB, sb.root, uid)
+	log = log.With("snapshot", args.FromDiskSnapshot, "slot", slot)
+	snap, memory, err := m.cloneDiskSnapshot(args, template, sb.root, uid, log)
 	if err != nil {
 		return res, err
+	}
+	if memory {
+		return m.createFromSnapshotMemory(ctx, sb, snap, uid, log)
 	}
 	tag, err := m.adoptCurrentBoot(sb.root, template, snap.Tag, args.RootfsSource, log)
 	if err != nil {
@@ -394,7 +496,60 @@ func (m *Manager) createFromDiskSnapshot(ctx context.Context, sb *Sandbox, args 
 		sb.mu.Unlock()
 	}
 
-	return m.coldCreate(ctx, sb, log.With("snapshot", args.FromDiskSnapshot, "slot", slot))
+	return m.coldCreate(ctx, sb, log)
+}
+
+// createFromSnapshotMemory restores a new sandbox from the memory image and
+// VM state cloneDiskSnapshot put in its jail, as a resume restores its own:
+// the guest carries on with the snapshot's processes, then takes the
+// sandbox's clock and hostname and keeps its mounted workspace. It keeps the
+// kernel and boot files it was saved with, which the memory needs. Memory
+// that Firecracker refuses, or a guest that ran from it and then failed,
+// leaves the disks to a cold boot: the save synced them.
+func (m *Manager) createFromSnapshotMemory(ctx context.Context, sb *Sandbox, snap diskSnapshotMeta, uid int, log *slog.Logger) (protocol.CreateResult, error) {
+	if snap.Memory.CachePlaceholder {
+		if err := m.cachePlaceholder(sb.root, uid); err != nil {
+			return protocol.CreateResult{}, err
+		}
+	}
+	sb.mu.Lock()
+	sb.meta.Tag = snap.Tag
+	sb.meta.FirecrackerVersion = snap.Memory.FirecrackerVersion
+	sb.mu.Unlock()
+	restore := m.restore
+	if m.cfg.UffdResumes {
+		restore = m.restoreServed
+	}
+	start := time.Now()
+	loaded := false
+	inst, agent, err := restore(ctx, sb, log, func(*firecracker.Client, vm.Instance) error {
+		loaded = true
+		return nil
+	}, false)
+	if err != nil {
+		if errors.Is(err, ErrVMNotKilled) || ctx.Err() != nil || !(loaded || loadRefused(err)) {
+			return protocol.CreateResult{}, err
+		}
+		log.Warn("the disk snapshot's memory did not restore; cold booting its disks", "error", err, "loaded", loaded)
+		for _, name := range []string{firecracker.MemPath, firecracker.SnapshotPath, workingSetFile, firecracker.CachePath} {
+			_ = os.Remove(filepath.Join(sb.root, name))
+		}
+		return m.coldCreate(ctx, sb, log)
+	}
+	m.growRootfs(ctx, sb, inst, agent, log)
+	sb.mu.Lock()
+	sb.meta.State = protocol.StateRunning
+	sb.meta.Generation = 0
+	sb.meta.Error = ""
+	meta := sb.meta
+	err = sb.meta.Save(sb.root)
+	sb.mu.Unlock()
+	if err != nil {
+		return protocol.CreateResult{}, err
+	}
+	m.refreshGauges()
+	log.Info("sandbox created from its disk snapshot's memory", "template", meta.Template, "tag", meta.Tag, "restore", time.Since(start), "pid", inst.PID())
+	return protocol.CreateResult{BootMs: time.Since(start).Milliseconds(), MemoryRestored: true}, nil
 }
 
 // attachCacheImage gives the jail a private writable clone of a cache image.

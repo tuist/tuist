@@ -67,7 +67,9 @@ reflink, so rootfs clones are instant copy-on-write):
   rootfs.ext4         reflink clone of the source sandbox's rootfs
   workspace.ext4      reflink clone of the source sandbox's workspace
   rootfs.archive.ws   the source's rootfs working set from its last boot from an archive, if any
-  disk-snapshot.json  {id, template, tag, workspace_gb, source_sandbox, created_at}
+  mem, snapshot       reflinks of the source's memory image and vmstate (save_disks memory), if any
+  mem.ws              the chunks the source's last resume touched, with mem
+  disk-snapshot.json  {id, template, tag, workspace_gb, source_sandbox, created_at, memory?}
 /data/sandboxes/blobs/<scope>/<sha256>-<size>
                       remote-execution input blobs (BLOB_CACHE_GIB), kept across restarts
 <CACHE_IMAGE_DIR>/rc-<scope digest>-<generation>
@@ -173,8 +175,16 @@ memory image until they cold boot.
 - `save_disks {sandbox_id, snapshot_id}`: refuse unless the sandbox is
   paused with `disks_synced`; hard link its kernel and reflink its rootfs
   and workspace into `snapshots/.tmp-<id>`, write `disk-snapshot.json`,
-  fsync, and rename over `snapshots/<id>`. No memory is kept. Startup
-  removes `.tmp-*` leftovers. `delete_disks {snapshot_id}` removes the
+  fsync, and rename over `snapshots/<id>`. No memory is kept unless
+  `memory` is set: then the sandbox's `mem`, `snapshot` and `mem.ws` are
+  reflinked too, and `disk-snapshot.json` records `memory {vcpus,
+  memory_mb, firecracker_version, compat, cache_placeholder}`. That
+  refuses (`sandbox has no current memory image`) a sandbox that boots
+  cold next, whose image another Firecracker wrote, or that has a cache
+  image mounted. The answer carries `memory_bytes`, what the image
+  allocates, and `hello` and `report` give such a snapshot's `vcpus` and
+  `memory_mb`. Hello's `memory_snapshots` says the daemon takes it.
+  Startup removes `.tmp-*` leftovers. `delete_disks {snapshot_id}` removes the
   directory and succeeds when it is absent. `hello` and `report` list the
   snapshots under `disk_snapshots`; the disk report counts their exclusive
   bytes as `snapshots_bytes`. macOS hosts implement these differently
@@ -192,6 +202,20 @@ memory image until they cold boot.
   template's and gives the sandbox its tag, so the guest runs the current
   binaries on the saved rootfs (`adoptCurrentBoot`). A create from an
   archive without memory does the same; one with memory keeps its kernel.
+  A snapshot saved with memory is cloned with its memory too when the
+  create asks for its shape, no cache image or grant, and this node's
+  Firecracker version and `snapshot_compat` match the ones it recorded,
+  all under the snapshot lock so the image always belongs to the disks
+  (`createFromSnapshotMemory`). The guest then restores like a `resume`
+  (through userfaultfd with `UFFD_RESUMES`, prefetching `mem.ws`), keeps
+  its processes, kernel and boot files, takes the new sandbox's hostname
+  and clock, keeps its mounted workspace, and the answer says
+  `memory_restored`. Otherwise, or when Firecracker refuses the image or
+  the guest ran from it and then failed, the disks cold boot as above:
+  the save synced them. Forks share whatever their source held in memory,
+  random state its processes seeded included; the kernel's generator is
+  reseeded only through Firecracker's VM generation ID, when the guest
+  kernel supports it (`validate-memory-snapshot.sh` checks it).
 - `archive {sandbox_id, part_size, part_urls, memory, lazy_disks, background}`: refuse unless the
   sandbox is paused with `disks_synced`, so a cold restore of the disks
   alone is always possible, or its current memory image travels with it
@@ -983,7 +1007,8 @@ server reserves a paused Orb at that use plus one resume's growth per node.
 `status` on a paused sandbox also answers `disks_bytes`, the blocks its
 rootfs and workspace allocate, shared or not, which the server reserves for
 a disk snapshot of it instead of the snapshot's ceiling (a whole workspace
-image): a clone holds at most that alone, while `disk_bytes` leaves out
+image), and `mem_bytes`, what its memory image allocates, which it adds for
+a snapshot with memory: a clone holds at most that alone, while `disk_bytes` leaves out
 what it shares with the snapshot it was created from.
 
 The VM is not the bottleneck: half of all resumes spend longer in
@@ -1126,6 +1151,12 @@ checkout inside the guest, in a clone of a disk snapshot and in a create from
 that snapshot's archive. `validate-cache-snapshot.sh` (`cache_snapshot` input)
 compares template creates with and without the cache placeholder, with a
 cache swapped in, and today's disk-snapshot cold boot.
+`validate-memory-snapshot.sh` (`memory_snapshot` input) forks a sandbox
+running a loopback server from a disk snapshot saved with memory and checks
+each fork keeps the server, its tmpfs and workspace, gets its own hostname
+and kernel random bytes, then compares its `boot_ms` with disk-only clones,
+on the default configuration and on production's (Diff snapshots,
+userfaultfd resumes, balloon).
 `validate-tools-drive.sh` (`tools_drive` input, `default` and `ci`) deletes the
 guest binaries from a template's rootfs, shows the template cannot boot
 without `TOOLS_DRIVE`, then checks with it that every guest, from the shape
@@ -1136,9 +1167,9 @@ read-only.
 ### Admin API
 
 `POST /v1/sandboxes {id?,template,template_tag?,vcpus,memory_mb,workspace_gb,hostname,from_disk_snapshot?,cache_image?,from_archive?}`
-returns `{id, boot_ms}`; `POST /v1/sandboxes/{id}/{pause,resume,delete}`
+returns `{id, boot_ms, memory_restored}`; `POST /v1/sandboxes/{id}/{pause,resume,delete}`
 (`pause` takes an optional `{sync_disks}`); `POST
-/v1/sandboxes/{id}/save_disks {snapshot_id}`; `POST
+/v1/sandboxes/{id}/save_disks {snapshot_id,memory?}`; `POST
 /v1/disk_snapshots/{id}/archive {part_size,part_urls}` (`archive_disks`);
 `POST /v1/sandboxes/{id}/exec {cmd,env,cwd,timeout_ms}` returns
 `{stdout,stderr,exit_code,duration_ms}`; `POST

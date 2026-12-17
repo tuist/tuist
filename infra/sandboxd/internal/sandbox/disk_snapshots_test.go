@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
@@ -41,8 +42,8 @@ func TestDiskSnapshotLifecycle(t *testing.T) {
 	}
 
 	// A paused sandbox's status measures the disks a save clones.
-	if info, err := h.m.Status(ctx, "source"); err != nil || info.DisksBytes == 0 {
-		t.Fatalf("paused status %+v %v, want disks_bytes", info, err)
+	if info, err := h.m.Status(ctx, "source"); err != nil || info.DisksBytes == 0 || info.MemBytes == 0 {
+		t.Fatalf("paused status %+v %v, want disks_bytes and mem_bytes", info, err)
 	}
 
 	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
@@ -329,5 +330,107 @@ func TestSnapshotDisksBytesCountsAllocatedBlocks(t *testing.T) {
 	}
 	if got := snapshotDisksBytes(root); got < 3<<20 || got >= 8<<20 {
 		t.Fatalf("disks = %d, want the 3 MiB the rootfs and workspace allocate", got)
+	}
+}
+
+func TestDiskSnapshotWithMemory(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.create(t, "source", 10)
+	sourceRoot := vm.RootDir(h.jailBase, "source")
+	// The fake clones by copying, so the sparse workspace stays small.
+	if err := os.WriteFile(filepath.Join(sourceRoot, "workspace.ext4"), []byte("workspace"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadFile(filepath.Join(sourceRoot, "mem"))
+	if !strings.HasPrefix(string(saved), "mem_file_path source ") {
+		t.Fatalf("the source's pause must have written its own memory image, got %q", saved)
+	}
+	res, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "warm", Memory: true})
+	if err != nil {
+		t.Fatalf("save with memory: %v", err)
+	}
+	if res.MemoryBytes <= 0 {
+		t.Fatalf("a save with memory must measure the image, got %+v", res)
+	}
+	if listed := h.m.DiskSnapshots(); len(listed) != 1 || listed[0].VCPUs != 2 || listed[0].MemoryMB != 4096 {
+		t.Fatalf("a memory snapshot must list its shape: %+v", listed)
+	}
+	// The source moves on; the snapshot keeps the image it saved.
+	if _, err := h.m.Resume(ctx, "source"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "fork", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, Hostname: "fork-host", FromDiskSnapshot: "warm"})
+	if err != nil || !created.MemoryRestored {
+		t.Fatalf("create from a memory snapshot %+v %v", created, err)
+	}
+	forkRoot := vm.RootDir(h.jailBase, "fork")
+	if mem, _ := os.ReadFile(filepath.Join(forkRoot, "mem")); string(mem) != string(saved) {
+		t.Fatalf("the fork must restore the image the snapshot saved, got %q want %q", mem, saved)
+	}
+	booted := h.launcher.Last()
+	var loaded, started bool
+	for _, call := range booted.Calls() {
+		switch call.Path {
+		case "/snapshot/load":
+			loaded = true
+		case "/actions":
+			started = true
+		}
+	}
+	if !loaded || started {
+		t.Fatalf("a fork must restore memory, not boot (loaded=%v started=%v)", loaded, started)
+	}
+	configures := booted.Agent.RequestsOf("configure")
+	if len(configures) != 1 || configures[0]["hostname"] != "fork-host" || configures[0]["format_workspace"] != nil {
+		t.Fatalf("a fork must take its own hostname and keep its workspace: %v", configures)
+	}
+	if meta, _ := LoadMetadata(forkRoot); meta.State != protocol.StateRunning || meta.Tag != "t1" || meta.FirecrackerVersion != "v1.16.1" {
+		t.Fatalf("fork metadata %+v", meta)
+	}
+	// Its own pause replaces its own image and leaves the snapshot's.
+	if _, err := h.m.Pause(ctx, "fork"); err != nil {
+		t.Fatal(err)
+	}
+	if mem, _ := os.ReadFile(filepath.Join(h.m.cfg.SnapshotDir, "warm", "mem")); string(mem) != string(saved) {
+		t.Fatalf("a fork's pause must not change the snapshot's image, got %q", mem)
+	}
+
+	// Another shape cannot load the image, so it cold boots the disks.
+	other, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "bigger", Template: "default", VCPUs: 4, MemoryMB: 8192, WorkspaceGB: 10, FromDiskSnapshot: "warm"})
+	if err != nil || other.MemoryRestored {
+		t.Fatalf("create of another shape %+v %v", other, err)
+	}
+	if vm.Exists(filepath.Join(vm.RootDir(h.jailBase, "bigger"), "mem")) {
+		t.Fatal("a cold boot of a memory snapshot must not take its image")
+	}
+
+	// Memory Firecracker refuses leaves the synced disks to a cold boot.
+	h.launcher.RefuseSnapshotLoads = true
+	refused, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "refused", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, FromDiskSnapshot: "warm"})
+	h.launcher.RefuseSnapshotLoads = false
+	if err != nil || refused.MemoryRestored {
+		t.Fatalf("create whose memory load is refused %+v %v", refused, err)
+	}
+	if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, "refused")); meta.State != protocol.StateRunning {
+		t.Fatalf("a refused memory load must still create the sandbox: %+v", meta)
+	}
+
+	// An image another Firecracker wrote is never saved.
+	h.m.cfg.FirecrackerVersion = "v1.17.0"
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "stale", Memory: true}); !errors.Is(err, ErrNoMemoryImage) {
+		t.Fatalf("saving another Firecracker's image must fail, got %v", err)
+	}
+	// Nor loaded: the snapshot cold boots under the new version.
+	upgraded, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "upgraded", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, FromDiskSnapshot: "warm"})
+	if err != nil || upgraded.MemoryRestored {
+		t.Fatalf("create after a Firecracker upgrade %+v %v", upgraded, err)
 	}
 }
