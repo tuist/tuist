@@ -158,6 +158,8 @@ defmodule Tuist.Sandboxes.Capacity do
   # queued: it must still acknowledge within the queue's five seconds.
   @grow_wait_ms 15_000
   @applied_poll_ms 50
+  @admit_phases_key {__MODULE__, :admit_phases}
+  @slow_admission_ms 100
   @admission_grow_wait_ms 2_500
   # How many growths a placement asks for when a concurrent placement keeps
   # reserving the one that landed (`place_by_growing/4`).
@@ -1706,26 +1708,31 @@ defmodule Tuist.Sandboxes.Capacity do
 
   def admit(%Sandbox{state: :paused, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
     quota? = Keyword.get(opts, :quota, true)
+    Process.put(@admit_phases_key, [])
+    started = System.monotonic_time(:millisecond)
 
-    with :ok <- if(quota?, do: Concurrency.check(sandbox.account_id, sandbox), else: :ok) do
-      do_admit(sandbox, quota?)
-    end
+    result =
+      with :ok <- admit_phase(:quota, fn -> if(quota?, do: Concurrency.check(sandbox.account_id, sandbox), else: :ok) end) do
+        do_admit(sandbox, quota?)
+      end
+
+    log_slow_admission(sandbox, result, System.monotonic_time(:millisecond) - started)
+    result
   end
 
   defp do_admit(%Sandbox{node_name: node_name} = sandbox, quota?) do
     charge = charge_bytes(sandbox)
 
-    case Nodes.await_lookup(node_name) do
+    case admit_phase(:lookup, fn -> Nodes.await_lookup(node_name) end) do
       {:ok, _pid, info} ->
         node = Map.put(info, :name, node_name)
 
-        reserve = &reserve_resume(&1, sandbox, charge, quota?)
+        reserve = fn target -> admit_phase(:reserve, fn -> reserve_resume(target, sandbox, charge, quota?) end) end
 
-        with true <- disk_space?(node, sandbox),
-             true <- resume_disk_room?(node, sandbox),
+        with true <- admit_phase(:disk, fn -> disk_space?(node, sandbox) and resume_disk_room?(node, sandbox) end),
              :no_capacity <- reserve.(node),
-             {:error, :no_capacity} <- reclaim_and_reserve(node, charge, reserve),
-             {:ok, grown} <- grow_for_resume(node, charge),
+             {:error, :no_capacity} <- admit_phase(:reclaim, fn -> reclaim_and_reserve(node, charge, reserve) end),
+             {:ok, grown} <- admit_phase(:grow, fn -> grow_for_resume(node, charge) end),
              :ok <- reserve.(grown) do
           admitted(sandbox)
         else
@@ -1768,8 +1775,44 @@ defmodule Tuist.Sandboxes.Capacity do
   # The resume took its ceiling back, and the room for its next pause, from
   # what cached jails on the node held.
   defp admitted(%Sandbox{node_name: node_name} = sandbox) do
-    drop_cached_overflow(node_name, &(unreported_disk_bytes(&1) + pause_bytes(sandbox)))
-    {:ok, Repo.reload!(sandbox)}
+    admit_phase(:drop_cached, fn ->
+      drop_cached_overflow(node_name, &(unreported_disk_bytes(&1) + pause_bytes(sandbox)))
+    end)
+
+    {:ok, admit_phase(:reload, fn -> Repo.reload!(sandbox) end)}
+  end
+
+  # Admission took 866 ms at p50 in November and 110 ms in December 2026,
+  # when it split into a group under 100 ms and one at 200 to 320 ms that
+  # its total alone could not explain. Each phase's milliseconds, summed
+  # when it runs more than once (`:reclaim` includes the reserves it makes),
+  # go on a line for every admission past `@slow_admission_ms`.
+  defp admit_phase(phase, fun) do
+    started = System.monotonic_time(:millisecond)
+    result = fun.()
+    elapsed = System.monotonic_time(:millisecond) - started
+    Process.put(@admit_phases_key, [{phase, elapsed} | Process.get(@admit_phases_key, [])])
+    result
+  end
+
+  defp log_slow_admission(sandbox, result, admit_ms) do
+    phases = Process.delete(@admit_phases_key) || []
+
+    if admit_ms >= @slow_admission_ms do
+      breakdown =
+        phases
+        |> Enum.reverse()
+        |> Enum.reduce([], fn {phase, ms}, acc -> Keyword.update(acc, phase, ms, &(&1 + ms)) end)
+        |> Enum.map_join(" ", fn {phase, ms} -> "#{phase}=#{ms}" end)
+
+      Logger.info("sandboxes: slow resume admission",
+        sandbox_id: sandbox.id,
+        node: sandbox.node_name,
+        admit_ms: admit_ms,
+        phases_ms: breakdown,
+        reason: if(match?({:ok, _}, result), do: "admitted", else: inspect(elem(result, 1)))
+      )
+    end
   end
 
   # A paused sandbox resumes only on its own node, and a refusal archives it:

@@ -442,6 +442,8 @@ config :logger, :console,
     :boot_ms,
     :restore_ms,
     :admit_ms,
+    # Where a slow resume admission spent it (`Tuist.Sandboxes.Capacity`)
+    :phases_ms,
     :node_call_ms,
     # A slow call to a node and its round trip (`Tuist.Sandboxes.Nodes`)
     :node_op,
