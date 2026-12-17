@@ -1613,11 +1613,19 @@ defmodule Tuist.Sandboxes.Archives do
     {:error, reason}
   end
 
-  # Only an archive whose disks the node chunked has a tail without memory;
-  # an older node answers neither.
-  defp archive_tail(%{"lazy_disks" => true, "tail_offset" => offset, "tail_sha256" => sha256})
-       when is_integer(offset) and offset > 0 and is_binary(sha256),
-       do: %{"tail_offset" => offset, "tail_sha256" => sha256, "lazy_disks" => true}
+  # An archive has a tail when its node chunked the disks, or put a memory
+  # snapshot's image (`compat`) ahead of them; an older node answers neither.
+  defp archive_tail(%{"tail_offset" => offset, "tail_sha256" => sha256} = data)
+       when is_integer(offset) and offset > 0 and is_binary(sha256) do
+    tail = %{"tail_offset" => offset, "tail_sha256" => sha256}
+    tail = if data["lazy_disks"] == true, do: Map.put(tail, "lazy_disks", true), else: tail
+
+    cond do
+      is_binary(data["compat"]) -> Map.put(tail, "compat", data["compat"])
+      data["lazy_disks"] == true -> tail
+      true -> nil
+    end
+  end
 
   defp archive_tail(_data), do: nil
 
@@ -1696,6 +1704,7 @@ defmodule Tuist.Sandboxes.Archives do
   from its memory image, or nil when the archive holds only its disks.
   """
   def memory_compat(%Sandbox{archive_memory: %{"compat" => compat}}), do: compat
+  def memory_compat(%DiskSnapshot{archive_tail: %{"compat" => compat}}), do: compat
   def memory_compat(_subject), do: nil
 
   @doc """

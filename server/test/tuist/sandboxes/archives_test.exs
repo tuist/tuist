@@ -2430,6 +2430,30 @@ defmodule Tuist.Sandboxes.ArchivesTest do
                Archives.restore_source(archived)
     end
 
+    test "a memory snapshot's archive records its memory, so restores elsewhere resume warm", %{account: account} do
+      snapshot = disk_snapshot_fixture(account: account, node_name: "node-a")
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{}} end)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+      expect(Nodes, :call, fn "node-a", "archive_disks", _args, _opts ->
+        {:ok, data} = archive_result()
+        {:ok, Map.merge(data, %{"tail_offset" => 700, "tail_sha256" => "tail", "compat" => "zen5", "memory_bytes" => 9})}
+      end)
+
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      stub(Storage, :object_exists?, fn _key, _account -> true end)
+
+      assert {:ok,
+              %DiskSnapshot{archive_tail: %{"tail_offset" => 700, "tail_sha256" => "tail", "compat" => "zen5"}} = archived} =
+               Archives.archive_disk_snapshot(snapshot)
+
+      assert Archives.memory_compat(archived) == "zen5"
+      refute Archives.lazy_disks?(archived)
+      stub(Storage, :generate_download_url, fn _key, _actor, _opts -> "https://s3/snapshot" end)
+      assert {:ok, %{tail_offset: 700, tail_sha256: "tail"} = source} = Archives.restore_source(archived)
+      refute Map.has_key?(source, :lazy_disks)
+    end
+
     test "queueing requires archiving on and a ready snapshot, not room in the in-rack budget", %{account: account} do
       snapshot = disk_snapshot_fixture(account: account)
       stub(Environment, :sandbox_archive_after_hours, fn -> nil end)
