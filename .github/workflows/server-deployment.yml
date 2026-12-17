@@ -2573,6 +2573,7 @@ jobs:
               { [ "$cnpg_preflight" != true ] ||
                 helm upgrade --install "$cnpg_release" infra/helm/cnpg-cluster \
                   "${cnpg_args[@]}" \
+                  --force-conflicts \
                   --dry-run=server >>"$preflight_log" 2>&1; }; then
               rm -f "$preflight_log"
               echo "Preflight passed; the API server accepts the rendered releases."
@@ -2836,8 +2837,13 @@ jobs:
                   "meta.helm.sh/release-name=$cnpg_release" "meta.helm.sh/release-namespace=$NAMESPACE"
               fi
             done
+            # The release applies server-side, and the Cluster's spec holds
+            # fields the CNPG operator, the tuist release's client-side apply
+            # and hand patches wrote; it takes over the ones it renders, as
+            # the tuist release's apply always did.
             helm upgrade --install "$cnpg_release" infra/helm/cnpg-cluster \
               "${cnpg_args[@]}" \
+              --force-conflicts \
               --wait=hookOnly
             # Not a gate: a rolling update, supervised in production, can
             # take until someone promotes a replica.
