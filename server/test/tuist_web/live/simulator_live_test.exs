@@ -65,21 +65,6 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert message =~ "still booting"
   end
 
-  test "reads an app's log from the simulator for a member", %{conn: conn, account: account, simulator: simulator} do
-    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
-      case opts[:env] do
-        %{"TUIST_APP_ID" => "dev.tuist.app"} -> {:ok, %{exit_code: 0, stdout: "0\nhello from the app\n", stderr: ""}}
-        _ -> {:ok, %{exit_code: 13, stdout: "", stderr: ""}}
-      end
-    end)
-
-    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    render_async(view)
-    view |> form("#simulator-logs-form", %{"app_id" => "dev.tuist.app"}) |> render_submit()
-    render_async(view)
-    assert has_element?(view, "#simulator-logs", "hello from the app")
-  end
-
   test "shows who created the simulator", %{conn: conn, user: user, account: account, simulator: simulator} do
     simulator |> Ecto.Changeset.change(created_by_user_id: user.id) |> Repo.update!()
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")

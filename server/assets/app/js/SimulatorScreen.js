@@ -3,6 +3,11 @@
 // WebSocket URL, which carries a grant for this page, and simstream's token,
 // sent as the subprotocol `token.<token>`. Frames are `[type][payload]`:
 // 1 avcC, 2 key frame, 3 delta frame, in AVCC, which WebCodecs decodes.
+// Text frames are JSON: acks, the device's orientation and app log lines.
+//
+// The framebuffer stays portrait when the device turns and draws the app on
+// its side, as a real iPhone's panel does, so the page turns the whole device
+// to match and maps pointer positions back onto the unturned screen.
 
 // KeyboardEvent.code (physical position) to HID keyboard usage (page 0x07).
 const usages = (() => {
@@ -49,13 +54,22 @@ const usages = (() => {
 })();
 const leftCommand = 0xe3;
 const maxReopens = 5;
+// Degrees the device turns on the page for each orientation simstream reports.
+const rotations = { portrait: 0, landscapeLeft: -90, landscapeRight: 90, portraitUpsideDown: 180 };
+// Characters of log kept on the page; older lines go first.
+const maxLogLength = 400_000;
 
 export default {
   mounted() {
     this.canvas = this.el.querySelector("canvas");
     this.context = this.canvas.getContext("2d");
+    this.frame = this.el.parentElement;
     this.label = this.el.querySelector('[data-part="status"] [data-part="label"]');
     this.reopens = 0;
+    this.rotation = 0;
+    this.nextId = 1;
+    this.acks = new Map();
+    this.listeners = [];
 
     if (typeof VideoDecoder === "undefined") {
       this.setState("failed", this.el.dataset.statusUnsupported);
@@ -65,6 +79,9 @@ export default {
     this.handleEvent("simulator-view", ({ url, token }) => this.connect(url, token));
     this.handleEvent("simulator-failed", ({ message }) => this.setState("failed", message));
     this.installInput();
+    this.installLogs();
+    this.resizeObserver = new ResizeObserver(() => this.layoutFrame());
+    this.resizeObserver.observe(this.el);
     this.setState("connecting", this.el.dataset.statusConnecting);
   },
 
@@ -72,7 +89,13 @@ export default {
     this.closed = true;
     this.socket?.close();
     this.closeDecoder();
-    this.buttons?.forEach(([button, listener]) => button.removeEventListener("click", listener));
+    this.resizeObserver?.disconnect();
+    this.listeners.forEach(([target, type, listener]) => target.removeEventListener(type, listener));
+  },
+
+  listen(target, type, listener) {
+    target.addEventListener(type, listener);
+    this.listeners.push([target, type, listener]);
   },
 
   setState(state, label) {
@@ -87,12 +110,39 @@ export default {
     }
   },
 
+  // Turns the device. A device on its side takes the room of its turned box,
+  // which the frame holds for it.
+  setOrientation(orientation) {
+    if (!(orientation in rotations)) return;
+    this.rotation = rotations[orientation];
+    this.el.dataset.orientation = orientation;
+    this.el.style.setProperty("--simulator-rotation", `${this.rotation}deg`);
+    this.layoutFrame();
+  },
+
+  layoutFrame() {
+    const sideways = Math.abs(this.rotation) === 90;
+    this.frame.dataset.sideways = sideways;
+    this.frame.style.width = sideways ? `${this.el.offsetHeight}px` : "";
+    this.frame.style.height = sideways ? `${this.el.offsetWidth}px` : "";
+  },
+
   saveScreenshot() {
     if (this.el.dataset.state !== "streaming") return;
+    // The picture as it looks on the page, turned with the device.
+    const { width, height } = this.canvas;
+    const sideways = Math.abs(this.rotation) === 90;
+    const output = document.createElement("canvas");
+    output.width = sideways ? height : width;
+    output.height = sideways ? width : height;
+    const context = output.getContext("2d");
+    context.translate(output.width / 2, output.height / 2);
+    context.rotate((this.rotation * Math.PI) / 180);
+    context.drawImage(this.canvas, -width / 2, -height / 2);
     const link = document.createElement("a");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     link.download = `${this.el.dataset.screenshotName || "simulator"}-${stamp}.png`;
-    link.href = this.canvas.toDataURL("image/png");
+    link.href = output.toDataURL("image/png");
     link.click();
   },
 
@@ -101,11 +151,16 @@ export default {
     const socket = new WebSocket(url, [`token.${token}`]);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
-    socket.onmessage = (event) => typeof event.data !== "string" && this.receive(new Uint8Array(event.data));
+    socket.onopen = () => this.logApp && this.requestLogs();
+    socket.onmessage = (event) =>
+      typeof event.data === "string" ? this.receiveText(event.data) : this.receive(new Uint8Array(event.data));
     socket.onclose = () => {
       if (this.closed || socket !== this.socket) return;
       this.socket = null;
       this.closeDecoder();
+      this.acks.forEach((callback) => callback({ ok: false }));
+      this.acks.clear();
+      if (this.logApp) this.setLogState("following", this.logsEl.dataset.statusWaiting);
       if (this.reopens >= maxReopens) {
         this.setState("failed", this.el.dataset.statusReconnecting);
         return;
@@ -114,6 +169,26 @@ export default {
       this.setState("reconnecting", this.el.dataset.statusReconnecting);
       setTimeout(() => !this.closed && this.pushEvent("reopen", {}), 500 * this.reopens);
     };
+  },
+
+  receiveText(text) {
+    let message;
+    try {
+      message = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if ("ack" in message) {
+      this.acks.get(message.ack)?.(message);
+      this.acks.delete(message.ack);
+    } else if (message.orientation) {
+      this.setOrientation(message.orientation);
+    } else if (typeof message.log === "string") {
+      this.appendLog(message.log);
+    } else if (message.logs === "ended" && this.logApp) {
+      this.logApp = null;
+      this.setLogState("idle", this.logsEl.dataset.statusEnded);
+    }
   },
 
   receive(bytes) {
@@ -166,22 +241,50 @@ export default {
     }
   },
 
-  send(message) {
-    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  // Sends a message; `onAck` gets simstream's `{ok, error}` once it was taken.
+  send(message, onAck) {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      onAck?.({ ok: false });
+      return;
+    }
+    if (onAck) {
+      const id = this.nextId++;
+      this.acks.set(id, onAck);
+      message = { ...message, id };
+    }
+    this.socket.send(JSON.stringify(message));
+  },
+
+  // The pointer's position on the unturned screen, from 0 to 1.
+  screenPoint(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const width = this.canvas.offsetWidth;
+    const height = this.canvas.offsetHeight;
+    if (width === 0 || height === 0) return null;
+    const angle = (this.rotation * Math.PI) / 180;
+    const sx = event.clientX - (rect.left + rect.width / 2);
+    const sy = event.clientY - (rect.top + rect.height / 2);
+    const dx = sx * Math.cos(angle) + sy * Math.sin(angle);
+    const dy = -sx * Math.sin(angle) + sy * Math.cos(angle);
+    const clamp = (value) => Math.min(Math.max(value, 0), 1);
+    return { x: clamp(dx / width + 0.5), y: clamp(dy / height + 0.5) };
+  },
+
+  action(name, extra = {}) {
+    this.send({ t: name, ...extra });
+    this.el.focus({ preventScroll: true });
   },
 
   installInput() {
     const touch = (event, phase) => {
-      const rect = this.canvas.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      const x = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1);
-      const y = Math.min(Math.max((event.clientY - rect.top) / rect.height, 0), 1);
-      const message = { t: "touch", x, y, p: phase };
-      if (event.altKey) Object.assign(message, { x2: 1 - x, y2: 1 - y });
+      const point = this.screenPoint(event);
+      if (!point) return;
+      const message = { t: "touch", x: point.x, y: point.y, p: phase };
+      if (event.altKey) Object.assign(message, { x2: 1 - point.x, y2: 1 - point.y });
       this.send(message);
     };
 
-    this.canvas.addEventListener("pointerdown", (event) => {
+    this.listen(this.canvas, "pointerdown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
       this.el.focus({ preventScroll: true });
@@ -189,17 +292,33 @@ export default {
       this.touching = true;
       touch(event, 0);
     });
-    this.canvas.addEventListener("pointermove", (event) => this.touching && touch(event, 1));
+    this.listen(this.canvas, "pointermove", (event) => this.touching && touch(event, 1));
     const end = (event) => {
       if (!this.touching) return;
       this.touching = false;
       touch(event, 2);
     };
-    this.canvas.addEventListener("pointerup", end);
-    this.canvas.addEventListener("pointercancel", end);
-    this.canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+    this.listen(this.canvas, "pointerup", end);
+    this.listen(this.canvas, "pointercancel", end);
+    this.listen(this.canvas, "contextmenu", (event) => event.preventDefault());
+
+    // Simulator's own shortcuts for what has no key on an iPhone.
+    const deviceShortcut = (event) => {
+      if (!event.metaKey) return null;
+      if (!event.ctrlKey && !event.shiftKey && event.code === "ArrowLeft") return ["rotate", { dir: "left" }];
+      if (!event.ctrlKey && !event.shiftKey && event.code === "ArrowRight") return ["rotate", { dir: "right" }];
+      if (event.ctrlKey && !event.shiftKey && event.code === "KeyZ") return ["shake"];
+      if (event.ctrlKey && event.shiftKey && event.code === "KeyH") return ["appswitcher"];
+      return null;
+    };
 
     const key = (event, down) => {
+      const shortcut = deviceShortcut(event);
+      if (shortcut) {
+        event.preventDefault();
+        if (down && !event.repeat) this.action(...shortcut);
+        return;
+      }
       if (event.metaKey) {
         // Paste arrives as a `paste` event; other Cmd shortcuts go to iOS.
         if (!down || event.code === "KeyV" || event.code.startsWith("Meta")) return;
@@ -219,9 +338,9 @@ export default {
       event.preventDefault();
       this.send({ t: "key", u: usage, d: down });
     };
-    this.el.addEventListener("keydown", (event) => key(event, true));
-    this.el.addEventListener("keyup", (event) => key(event, false));
-    this.el.addEventListener("paste", (event) => {
+    this.listen(this.el, "keydown", (event) => key(event, true));
+    this.listen(this.el, "keyup", (event) => key(event, false));
+    this.listen(this.el, "paste", (event) => {
       const text = event.clipboardData?.getData("text/plain");
       if (!text) return;
       event.preventDefault();
@@ -229,21 +348,90 @@ export default {
     });
 
     const page = this.el.closest("#simulator") || document;
-    this.buttons = [...page.querySelectorAll("[data-simulator-button]")].map((button) => {
-      const listener = () => {
+    page.querySelectorAll("[data-simulator-button]").forEach((button) =>
+      this.listen(button, "click", () => {
         const name = button.dataset.simulatorButton;
         this.send({ t: "button", b: name, d: true });
         this.send({ t: "button", b: name, d: false });
         this.el.focus({ preventScroll: true });
-      };
-      button.addEventListener("click", listener);
-      return [button, listener];
-    });
+      }),
+    );
+    page.querySelectorAll("[data-simulator-action]").forEach((button) =>
+      this.listen(button, "click", () => {
+        const { simulatorAction, direction } = button.dataset;
+        this.action(simulatorAction, direction ? { dir: direction } : {});
+      }),
+    );
     const screenshot = page.querySelector("[data-simulator-screenshot]");
-    if (screenshot) {
-      const listener = () => this.saveScreenshot();
-      screenshot.addEventListener("click", listener);
-      this.buttons.push([screenshot, listener]);
+    if (screenshot) this.listen(screenshot, "click", () => this.saveScreenshot());
+  },
+
+  // The App log card: follows one app's log, which simstream streams on this
+  // page's socket until it is stopped or the page closes.
+  installLogs() {
+    this.logsEl = document.querySelector("[data-simulator-logs]");
+    if (!this.logsEl) return;
+    this.logInput = this.logsEl.querySelector("input");
+    this.logOutput = this.logsEl.querySelector('[data-part="logs"]');
+    this.logStatus = this.logsEl.querySelector('[data-part="logs-status"]');
+    const toggle = this.logsEl.querySelector('[data-part="logs-toggle"]');
+    this.logToggleLabel = toggle?.querySelector('[data-part="label"]') || toggle;
+    this.listen(this.logsEl.querySelector("form"), "submit", (event) => {
+      event.preventDefault();
+      if (this.logApp) {
+        this.send({ t: "logs", app: null });
+        this.logApp = null;
+        this.setLogState("idle", "");
+        return;
+      }
+      const app = this.logInput.value.trim();
+      if (!app) {
+        this.setLogState("idle", this.logsEl.dataset.statusMissing);
+        return;
+      }
+      this.logApp = app;
+      this.logOutput.textContent = "";
+      this.logOutput.hidden = true;
+      this.requestLogs();
+    });
+  },
+
+  requestLogs() {
+    const app = this.logApp;
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      this.setLogState("following", this.logsEl.dataset.statusWaiting);
+      return;
     }
+    this.setLogState("following", this.logsEl.dataset.statusFollowing.replace("{app}", app));
+    this.send({ t: "logs", app }, ({ ok, error }) => {
+      if (ok || this.logApp !== app || this.socket?.readyState !== WebSocket.OPEN) return;
+      this.logApp = null;
+      this.setLogState("failed", error || this.logsEl.dataset.statusEnded);
+    });
+  },
+
+  setLogState(state, status) {
+    if (!this.logsEl) return;
+    this.logsEl.dataset.state = state;
+    this.logInput.readOnly = state === "following";
+    if (this.logToggleLabel) {
+      this.logToggleLabel.textContent =
+        state === "following" ? this.logsEl.dataset.labelStop : this.logsEl.dataset.labelFollow;
+    }
+    this.logStatus.textContent = status;
+    this.logStatus.hidden = !status;
+  },
+
+  appendLog(text) {
+    if (!this.logOutput || !this.logApp) return;
+    const output = this.logOutput;
+    const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 24;
+    output.hidden = false;
+    output.append(text);
+    if (output.textContent.length > maxLogLength) {
+      const kept = output.textContent.slice(-maxLogLength);
+      output.textContent = kept.slice(kept.indexOf("\n") + 1);
+    }
+    if (atBottom) output.scrollTop = output.scrollHeight;
   },
 };
