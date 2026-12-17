@@ -29,10 +29,12 @@ func main() {
 
 func run() (err error) {
 	var opts imagebuild.Options
-	var guestBin, templatePrepare, source, uploadURLFile, resultFile string
+	var guestBin, templatePrepare, source, uploadURLFile, resultFile, registryHost, registryTokenFile string
 	var maxContentGiB int64
 	var timeout time.Duration
 	flag.StringVar(&source, "source", "", "anonymous docker.io/ghcr.io source pinned by SHA-256 (instead of -layout)")
+	flag.StringVar(&registryHost, "registry-host", "", "Tuist's account image registry; a -source there is pulled with -registry-token-file")
+	flag.StringVar(&registryTokenFile, "registry-token-file", "", "file containing a pull token for the -source repository on -registry-host")
 	flag.StringVar(&uploadURLFile, "upload-url-file", "", "file containing one presigned artifact PUT URL")
 	flag.StringVar(&resultFile, "result-file", "", "write completed artifact metadata here after uploading")
 	flag.DurationVar(&timeout, "timeout", 0, "whole build deadline (source builds default to and cannot exceed 20m)")
@@ -83,7 +85,15 @@ func run() (err error) {
 		}
 		defer os.RemoveAll(work)
 		opts.Layout = filepath.Join(work, "layout")
-		if err := imagebuild.Pull(ctx, source, opts.Layout, 4<<30); err != nil {
+		var private *imagebuild.Private
+		if registryHost != "" {
+			token, err := os.ReadFile(registryTokenFile)
+			if err != nil {
+				return fmt.Errorf("cannot read registry token")
+			}
+			private = &imagebuild.Private{Host: registryHost, Token: strings.TrimSpace(string(token))}
+		}
+		if err := imagebuild.Pull(ctx, source, opts.Layout, 4<<30, private); err != nil {
 			return err
 		}
 		opts.RootfsSource = source

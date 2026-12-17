@@ -57,7 +57,10 @@ func refusedBuilder(name, fleet string, refusedFor time.Duration) *corev1.Pod {
 const builderBytes = 4*gib + 3584*1024*1024
 
 func TestFleetBudgetKeepsImageBuildersOut(t *testing.T) {
+	sourceBuild := imageBuilderPod("source-build", "runners-linux", "node-b", corev1.PodRunning)
+	sourceBuild.Namespace = "tuist-image-sourcebuilds"
 	r, _ := sandboxFixture(t,
+		sourceBuild,
 		linuxNode("node-a", 64),
 		linuxNode("node-b", 64),
 		imageBuilderPod("bound", "runners-linux", "node-a", corev1.PodRunning),
@@ -78,11 +81,21 @@ func TestFleetBudgetKeepsImageBuildersOut(t *testing.T) {
 	if want := 128*gib - 2*builderBytes; memory != want {
 		t.Fatalf("memory budget = %d, want %d (the bound and the refused builder out)", memory, want)
 	}
+
+	// Dockerfile builds run in a second namespace; both count.
+	r.ImageBuildsNamespace = "tuist-image-builds,tuist-image-sourcebuilds"
+	memory, err = r.fleetAllocatableResource(context.Background(), "runners-linux", corev1.ResourceMemory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := 128*gib - 3*builderBytes; memory != want {
+		t.Fatalf("memory budget with source builds = %d, want %d", memory, want)
+	}
 	cpu, err := r.fleetAllocatableResource(context.Background(), "runners-linux", corev1.ResourceCPU)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := int64(128_000 - 2*2250); cpu != want {
+	if want := int64(128_000 - 3*2250); cpu != want {
 		t.Fatalf("CPU budget = %d, want %d", cpu, want)
 	}
 

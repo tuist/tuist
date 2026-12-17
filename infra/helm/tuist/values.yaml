@@ -3214,6 +3214,9 @@ accountImages:
   # Digest of sandbox-image's imagebuild target, never a guest/template image.
   # Empty disables new admissions while keeping cleanup permissions and policies.
   builderImage: ""
+  # Rootless BuildKit that builds customer Dockerfiles and scripts in
+  # tuist-image-sourcebuilds, when the registry below is enabled.
+  sourceBuilderImage: docker.io/moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
   # Private OCI registry for the images Tuist builds for accounts, so runner
   # nodes can pull them like any public source. The Tuist server is its token
   # issuer: each conversion gets a push token for its own repository, and

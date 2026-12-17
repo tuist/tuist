@@ -57,7 +57,7 @@ func TestAnonymousPullVerifiesContentAndPlatform(t *testing.T) {
 			if scenario == "too-large" {
 				limit = 10
 			}
-			err := pull(context.Background(), client, source, destination, limit)
+			err := pull(context.Background(), client, source, destination, limit, nil)
 			if scenario == "valid" {
 				if err != nil {
 					t.Fatal(err)
@@ -124,6 +124,46 @@ func TestExpandedBudgetCountsDiscardedContent(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		if _, err := reader.Read(make([]byte, 10)); err == nil {
 			t.Fatal("exhausted reader did not fail")
+		}
+	}
+}
+
+func TestPrivatePullUsesOnlyTheGivenToken(t *testing.T) {
+	original := layout(t, nil, baseLayer())
+	var idx index
+	raw, _ := os.ReadFile(filepath.Join(original, "index.json"))
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		t.Fatal(err)
+	}
+	private := &Private{Host: "images.example.com", Token: "pull-token"}
+	repo := "accounts/7/0190a8a4-7c1e-7b2a-9f00-1a2b3c4d5e6f"
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "images.example.com" || r.Header.Get("Authorization") != "Bearer pull-token" ||
+			!strings.HasPrefix(r.URL.Path, "/v2/"+repo+"/") {
+			t.Fatalf("unexpected request to %s", r.URL)
+		}
+		data, err := os.ReadFile(filepath.Join(original, "blobs", "sha256", strings.TrimPrefix(filepath.Base(r.URL.Path), "sha256:")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})}
+	destination := filepath.Join(t.TempDir(), "layout")
+	if err := pull(context.Background(), client, "images.example.com/"+repo+"@"+idx.Manifests[0].Digest, destination, 1<<20, private); err != nil {
+		t.Fatal(err)
+	}
+	// Only account repositories, and never the token for a public source or
+	// without the private registry configured.
+	for _, c := range []struct {
+		source  string
+		private *Private
+	}{
+		{"images.example.com/library/alpine@" + idx.Manifests[0].Digest, private},
+		{"images.example.com/" + repo + "@" + idx.Manifests[0].Digest, nil},
+		{"images.example.com/" + repo + "@" + idx.Manifests[0].Digest, &Private{Host: "images.example.com"}},
+	} {
+		if err := pull(context.Background(), client, c.source, filepath.Join(t.TempDir(), "layout"), 1<<20, c.private); err == nil {
+			t.Fatalf("accepted %s", c.source)
 		}
 	}
 }

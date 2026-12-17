@@ -119,8 +119,9 @@ type AutoscalerReconciler struct {
 	// when the chart runs no sandboxes.
 	SandboxesNamespace string
 
-	// ImageBuildsNamespace is where the server runs account image
-	// builders, kept out of the Linux fleet's budget (see
+	// ImageBuildsNamespace lists, comma-separated, the namespaces where
+	// the server runs account image builders (conversions and Dockerfile
+	// builds), kept out of the Linux fleet's budget (see
 	// image_builds.go). Empty when account images are off.
 	ImageBuildsNamespace string
 

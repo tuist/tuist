@@ -147,6 +147,13 @@ type RunnerPoolReconciler struct {
 	// Empty leaves dockerd pulling docker.io directly.
 	RegistryMirror string
 
+	// AccountImagePullSecret names the dockerconfigjson Secret, in the
+	// runners namespace, holding the fleet's pull credential for the
+	// account image registry. Pods running a job's account image name it
+	// in imagePullSecrets, so kubelet can pull images Tuist built; their
+	// containers never see it. Empty when the registry is off.
+	AccountImagePullSecret string
+
 	// ExecutionEndpoint is the in-cluster remote execution gateway that
 	// Linux runner containers get as TUIST_EXECUTION_ENDPOINT. Empty leaves
 	// Struo on the endpoint the server advertises.
@@ -903,6 +910,9 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 		return "", fmt.Errorf("build pod: %w", err)
 	}
 	podtemplate.WithDispatchTLS(pod, r.DispatchTLSURL, r.DispatchCAConfigMap)
+	if image != "" && r.AccountImagePullSecret != "" {
+		pod.Spec.ImagePullSecrets = append(pod.Spec.ImagePullSecrets, corev1.LocalObjectReference{Name: r.AccountImagePullSecret})
+	}
 	r.preferCacheVolumeNode(ctx, pool, pod, queuePosition)
 	if r.MacosVMResource && pool.Spec.OS == "darwin" {
 		one := *resource.NewQuantity(1, resource.DecimalSI)

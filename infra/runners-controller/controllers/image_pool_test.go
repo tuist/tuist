@@ -97,6 +97,37 @@ func TestReconcile_ImagePoolCreatesOnePodPerQueuedJobImage(t *testing.T) {
 	}
 }
 
+func TestCreateRunner_AccountImagePodsNameTheRegistryPullSecret(t *testing.T) {
+	pool := newImagePool(1)
+	scheme := mustScheme(t)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool).Build()
+	r := &RunnerPoolReconciler{
+		Client: c, Scheme: scheme, DispatchURL: "http://dispatch",
+		SidecarImage:           "ghcr.io/tuist/tuist-linux-runner:test-sidecar",
+		AccountImagePullSecret: "tuist-account-image-registry-pull",
+	}
+
+	withImage, err := r.createRunner(context.Background(), pool, 0, imageA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolImage, err := r.createRunner(context.Background(), pool, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, want := range map[string]int{withImage: 1, poolImage: 0} {
+		pod := &corev1.Pod{}
+		if err := c.Get(context.Background(), nn(pool.Namespace, name), pod); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(pod.Spec.ImagePullSecrets); got != want ||
+			(want == 1 && pod.Spec.ImagePullSecrets[0].Name != "tuist-account-image-registry-pull") {
+			t.Fatalf("%s imagePullSecrets = %v, want %d naming the registry pull Secret", name, pod.Spec.ImagePullSecrets, want)
+		}
+	}
+}
+
 func TestReconcile_ImagePoolRetiresIdlePodsNoQueuedJobNeedsAfterGrace(t *testing.T) {
 	pool := newImagePool(3)
 	signals := scaling.Signals{Fleet: pool.Name, Queued: 1, Images: []scaling.ImageDemand{{Image: imageA, Queued: 1}}}

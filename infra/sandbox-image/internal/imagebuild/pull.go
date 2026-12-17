@@ -77,25 +77,48 @@ func publicIP(ip netip.Addr) bool {
 	return ip.Is4() || netip.MustParsePrefix("2000::/3").Contains(ip)
 }
 
-// Pull downloads an anonymous, digest-pinned public image into a NEW layout.
-// It never consults Docker credentials, executes an image, or follows a layer's
-// external URLs. maxBytes bounds the total encoded blobs, not the expanded tree.
-func Pull(ctx context.Context, source, layout string, maxBytes int64) error {
-	client := PublicHTTPClient()
-	defer client.CloseIdleConnections()
-	return pull(ctx, client, source, layout, maxBytes)
+var privateRepository = regexp.MustCompile(`^(accounts/[1-9][0-9]*/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})@(sha256:[a-f0-9]{64})$`)
+
+// Private is Tuist's own account image registry: a source on Host is pulled
+// with Token, a pull-only token the server minted for that one repository.
+// No other source ever sees it.
+type Private struct {
+	Host  string
+	Token string
 }
 
-func pull(ctx context.Context, client *http.Client, source, layout string, maxBytes int64) (err error) {
-	parts := publicSource.FindStringSubmatch(source)
-	if parts == nil || len(source) > 512 || maxBytes <= 0 {
-		return fmt.Errorf("invalid public digest-pinned source or download limit")
+// Pull downloads a digest-pinned image into a NEW layout: an anonymous public
+// one, or one on the private registry. It never consults Docker credentials,
+// executes an image, or follows a layer's external URLs. maxBytes bounds the
+// total encoded blobs, not the expanded tree.
+func Pull(ctx context.Context, source, layout string, maxBytes int64, private *Private) error {
+	client := PublicHTTPClient()
+	defer client.CloseIdleConnections()
+	return pull(ctx, client, source, layout, maxBytes, private)
+}
+
+func pull(ctx context.Context, client *http.Client, source, layout string, maxBytes int64, private *Private) (err error) {
+	if len(source) > 512 || maxBytes <= 0 {
+		return fmt.Errorf("invalid digest-pinned source or download limit")
 	}
-	host, repo, digest := parts[1], parts[2], parts[3]
-	tokenURL := "https://ghcr.io/token?" + url.Values{"service": {"ghcr.io"}, "scope": {"repository:" + repo + ":pull"}}.Encode()
-	if host == "docker.io" {
-		host = "registry-1.docker.io"
-		tokenURL = "https://auth.docker.io/token?" + url.Values{"service": {"registry.docker.io"}, "scope": {"repository:" + repo + ":pull"}}.Encode()
+	var host, repo, digest, tokenURL, presetToken string
+	if private != nil && private.Host != "" && strings.HasPrefix(source, private.Host+"/") {
+		parts := privateRepository.FindStringSubmatch(strings.TrimPrefix(source, private.Host+"/"))
+		if parts == nil || private.Token == "" {
+			return fmt.Errorf("invalid private registry source or token")
+		}
+		host, repo, digest, presetToken = private.Host, parts[1], parts[2], private.Token
+	} else {
+		parts := publicSource.FindStringSubmatch(source)
+		if parts == nil {
+			return fmt.Errorf("invalid public digest-pinned source or download limit")
+		}
+		host, repo, digest = parts[1], parts[2], parts[3]
+		tokenURL = "https://ghcr.io/token?" + url.Values{"service": {"ghcr.io"}, "scope": {"repository:" + repo + ":pull"}}.Encode()
+		if host == "docker.io" {
+			host = "registry-1.docker.io"
+			tokenURL = "https://auth.docker.io/token?" + url.Values{"service": {"registry.docker.io"}, "scope": {"repository:" + repo + ":pull"}}.Encode()
+		}
 	}
 	// Fixed token endpoints, not the arbitrary realm in a server challenge.
 	get := func(endpoint, token string) (*http.Response, error) {
@@ -117,27 +140,30 @@ func pull(ctx context.Context, client *http.Client, source, layout string, maxBy
 		}
 		return resp, nil
 	}
-	resp, err := get(tokenURL, "")
-	if err != nil {
-		return err
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes+1))
-	resp.Body.Close()
-	if err != nil || len(raw) > maxJSONBytes {
-		return fmt.Errorf("invalid token response")
-	}
 	var token struct {
 		Token       string `json:"token"`
 		AccessToken string `json:"access_token"`
 	}
-	if json.Unmarshal(raw, &token) != nil {
-		return fmt.Errorf("invalid token response")
-	}
+	token.Token = presetToken
 	if token.Token == "" {
-		token.Token = token.AccessToken
-	}
-	if token.Token == "" {
-		return fmt.Errorf("anonymous registry token unavailable")
+		resp, err := get(tokenURL, "")
+		if err != nil {
+			return err
+		}
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes+1))
+		resp.Body.Close()
+		if err != nil || len(raw) > maxJSONBytes {
+			return fmt.Errorf("invalid token response")
+		}
+		if json.Unmarshal(raw, &token) != nil {
+			return fmt.Errorf("invalid token response")
+		}
+		if token.Token == "" {
+			token.Token = token.AccessToken
+		}
+		if token.Token == "" {
+			return fmt.Errorf("anonymous registry token unavailable")
+		}
 	}
 	if err = os.Mkdir(layout, 0o700); err != nil {
 		return err
@@ -258,7 +284,7 @@ func pull(ctx context.Context, client *http.Client, source, layout string, maxBy
 		}
 	}
 	// Keep the requested index digest as the root, preserving the trust chain.
-	raw, _ = json.Marshal(struct {
+	raw, _ := json.Marshal(struct {
 		Version   int          `json:"schemaVersion"`
 		Manifests []descriptor `json:"manifests"`
 	}{2, []descriptor{top}})

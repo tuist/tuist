@@ -96,6 +96,8 @@ environment.
             {{- $registrySecret := .Values.accountImages.registry.auth.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "account-image-registry")) }}
             - name: TUIST_ACCOUNT_IMAGE_REGISTRY_HOST
               value: {{ .Values.accountImages.registry.host | quote }}
+            - name: TUIST_ACCOUNT_IMAGE_SOURCE_BUILDER
+              value: {{ .Values.accountImages.sourceBuilderImage | quote }}
             {{- range list "signing-key" "signing-cert" "pull-password" }}
             - name: TUIST_ACCOUNT_IMAGE_REGISTRY_{{ . | upper | replace "-" "_" }}
               valueFrom:

@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -48,14 +49,21 @@ func (r *AutoscalerReconciler) imageBuilders(ctx context.Context, fleetSelector 
 	if r.APIReader != nil {
 		reader = r.APIReader
 	}
-	var pods corev1.PodList
-	if err := reader.List(ctx, &pods, client.InNamespace(r.ImageBuildsNamespace),
-		client.MatchingLabels{imageBuilderComponentLabel: imageBuilderComponent}); err != nil {
-		return nil, fmt.Errorf("list image builders: %w", err)
+	var all []corev1.Pod
+	for _, namespace := range strings.Split(r.ImageBuildsNamespace, ",") {
+		if namespace = strings.TrimSpace(namespace); namespace == "" {
+			continue
+		}
+		var pods corev1.PodList
+		if err := reader.List(ctx, &pods, client.InNamespace(namespace),
+			client.MatchingLabels{imageBuilderComponentLabel: imageBuilderComponent}); err != nil {
+			return nil, fmt.Errorf("list image builders in %s: %w", namespace, err)
+		}
+		all = append(all, pods.Items...)
 	}
 	var builders []imageBuilder
-	for i := range pods.Items {
-		pod := &pods.Items[i]
+	for i := range all {
+		pod := &all[i]
 		if !isAlive(pod) {
 			continue
 		}

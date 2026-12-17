@@ -321,7 +321,12 @@ spec:
             {{- if .Values.accountImages.enabled }}
             # Account image builders share the Linux fleet's nodes.
             - name: TUIST_IMAGE_BUILDS_NAMESPACE
-              value: "tuist-image-builds"
+              value: {{ ternary "tuist-image-builds,tuist-image-sourcebuilds" "tuist-image-builds" .Values.accountImages.registry.enabled | quote }}
+            {{- if .Values.accountImages.registry.enabled }}
+            # Runner Pods running images Tuist built pull them with this.
+            - name: TUIST_ACCOUNT_IMAGE_PULL_SECRET
+              value: {{ .Values.accountImages.registry.auth.existingPullSecret | default (printf "%s-pull" (include "tuist.componentName" (dict "root" . "component" "account-image-registry"))) | quote }}
+            {{- end }}
             {{- end }}
             {{- if $sandboxes }}
             # Sandbox daemons share the Linux fleet's nodes.

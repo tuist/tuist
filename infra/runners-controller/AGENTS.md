@@ -148,8 +148,9 @@ cancellable and leaves the reserve intact. See
     a rack pool spans every site whose runners are on, so its queue is
     served by whichever site has room.
   - Account image builders (`controllers/image_builds.go`, enabled by
-    `TUIST_IMAGE_BUILDS_NAMESPACE`) are Kata Pods the server pins to a
-    Linux fleet. Bound ones leave the fleet budget like a sandbox daemon's
+    `TUIST_IMAGE_BUILDS_NAMESPACE`, a comma-separated list: conversions and
+    Dockerfile builds run in separate namespaces) are Kata Pods the server
+    pins to a Linux fleet. Bound ones leave the fleet budget like a sandbox daemon's
     carve-out; one refused for capacity for `preemptionWait` also leaves it
     and joins the planner as a starved pool (`account-image-builds`) with
     no seats to give. Builders never preempt anything themselves, so a

@@ -104,4 +104,117 @@ spec:
   endpointSelector: {}
   egressDeny:
     - toEntities: [host, remote-node, kube-apiserver]
+{{- if .Values.accountImages.registry.enabled }}
+{{- if not (regexMatch "^docker\\.io/moby/buildkit:v[0-9.]+-rootless@sha256:[0-9a-f]{64}$" .Values.accountImages.sourceBuilderImage) }}
+{{- fail "accountImages.sourceBuilderImage must pin a rootless moby/buildkit release by SHA-256 digest" }}
+{{- end }}
+---
+# Builds of customer Dockerfiles and scripts: rootless BuildKit in a Kata VM,
+# one Job per build, pushing to the image's own repository in the account
+# image registry with a push token for that repository alone. These Pods run
+# customer code, so they get public internet only and no credentials beyond
+# that token. Rootless BuildKit needs the setuid newuidmap, which `restricted`
+# forbids; `baseline` keeps the default seccomp and AppArmor profiles.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tuist-image-sourcebuilds
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: account-image-source-builder
+  namespace: tuist-image-sourcebuilds
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, patch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: account-image-source-builder
+  namespace: tuist-image-sourcebuilds
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "tuist.componentServiceAccountName" (dict "root" . "component" "server") }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: account-image-source-builder
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: account-image-source-builder
+  namespace: tuist-image-sourcebuilds
+spec:
+  hard:
+    pods: "4"
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    requests.ephemeral-storage: 128Gi
+    count/jobs.batch: "100"
+    count/secrets: "100"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: account-image-source-builder
+  namespace: tuist-image-sourcebuilds
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # Package mirrors still serve plain HTTP; the registry and base images
+    # are HTTPS. The registry is reached through its public load balancer.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 443}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: account-image-source-builder-host-fence
+  namespace: tuist-image-sourcebuilds
+spec:
+  endpointSelector: {}
+  egressDeny:
+    - toEntities: [host, remote-node, kube-apiserver]
+{{- end }}
 {{- end }}
