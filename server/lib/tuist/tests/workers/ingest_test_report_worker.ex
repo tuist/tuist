@@ -80,12 +80,18 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
         report_id: report_id,
         storage_key: key,
         shard_plan_id: Map.get(attrs, :shard_plan_id),
-        gate_sha: gate_sha,
-        vcs_comment_params: Keyword.get(opts, :vcs_comment_params),
-        failed_processing: Keyword.get(opts, :failed_processing)
+        gate_sha: gate_sha
       }
 
-      case args |> new() |> Oban.insert() do
+      # The comment parameters and the processed run's attributes travel in
+      # `meta`, which has no index, rather than `args`, whose GIN index
+      # records every key and value of every row (`with_meta/1`).
+      meta = %{
+        "vcs_comment_params" => Keyword.get(opts, :vcs_comment_params),
+        "failed_processing" => Keyword.get(opts, :failed_processing)
+      }
+
+      case args |> new(meta: meta) |> Oban.insert() do
         {:ok, _job} ->
           :ok
 

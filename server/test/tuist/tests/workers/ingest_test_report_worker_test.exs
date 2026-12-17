@@ -167,10 +167,11 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
     }
 
     assert :ok = IngestTestReportWorker.accept(project, attrs, failed_processing: processing_args)
-    args = job_args(attrs.id)
-    Agent.update(objects, &Map.put(&1, args["storage_key"], "not a term"))
+    [job] = all_enqueued(worker: IngestTestReportWorker)
+    refute Map.has_key?(job.args, "failed_processing")
+    Agent.update(objects, &Map.put(&1, job.args["storage_key"], "not a term"))
 
-    assert {:cancel, :invalid_report} = perform_job(IngestTestReportWorker, args)
+    assert {:cancel, :invalid_report} = perform_job(IngestTestReportWorker, job.args, meta: job.meta)
     assert {:ok, %{status: "failed_processing"}} = Tests.get_test(attrs.id)
   end
 

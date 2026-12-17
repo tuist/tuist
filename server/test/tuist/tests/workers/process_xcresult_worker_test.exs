@@ -1156,12 +1156,14 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
 
       assert :ok == ProcessXcresultWorker.perform(oban_job(args))
 
-      assert [%{queue: "test_reports", args: report_args}] = all_enqueued(worker: IngestTestReportWorker)
+      assert [%{queue: "test_reports", args: report_args, meta: report_meta}] =
+               all_enqueued(worker: IngestTestReportWorker)
+
       assert report_args["test_run_id"] == test_run_id
       assert report_args["report_id"] == test_run_id
-      assert report_args["vcs_comment_params"] == vcs_params
-      assert report_args["failed_processing"]["storage_key"] == @storage_key
-      refute Map.has_key?(report_args["failed_processing"], "vcs_comment_params")
+      assert report_meta["vcs_comment_params"] == vcs_params
+      assert report_meta["failed_processing"]["storage_key"] == @storage_key
+      refute Map.has_key?(report_meta["failed_processing"], "vcs_comment_params")
       # The run isn't written yet, so there is nothing to broadcast.
       assert [] == all_enqueued(worker: BroadcastTestCreatedWorker)
     end

@@ -737,10 +737,12 @@ defmodule TuistWeb.API.TestsControllerTest do
       # bundle is parsed is scoped by the paths the job carries.
       assert_enqueued(
         worker: ProcessXcresultWorker,
-        args: %{
-          "test_run_id" => id,
-          "coverage_evidence" => %{"storage_key" => key, "status" => "collected", "overlapped_tests" => []},
-          "coverage_paths" => ["App/**", "!App/Generated/**"]
+        args: %{"test_run_id" => id},
+        meta: %{
+          "attrs" => %{
+            "coverage_evidence" => %{"storage_key" => key, "status" => "collected", "overlapped_tests" => []},
+            "coverage_paths" => ["App/**", "!App/Generated/**"]
+          }
         }
       )
     end
@@ -1212,12 +1214,14 @@ defmodule TuistWeb.API.TestsControllerTest do
 
       assert_enqueued(
         worker: ProcessXcresultWorker,
-        args: %{
-          "vcs_comment_params" => %{
-            "git_commit_sha" => "abc123",
-            "git_ref" => "refs/pull/42/merge",
-            "git_remote_url_origin" => "https://github.com/tuist/tuist.git",
-            "project_id" => project.id
+        meta: %{
+          "attrs" => %{
+            "vcs_comment_params" => %{
+              "git_commit_sha" => "abc123",
+              "git_ref" => "refs/pull/42/merge",
+              "git_remote_url_origin" => "https://github.com/tuist/tuist.git",
+              "project_id" => project.id
+            }
           }
         }
       )
@@ -1393,15 +1397,17 @@ defmodule TuistWeb.API.TestsControllerTest do
 
       assert_enqueued(
         worker: ProcessXcresultWorker,
-        args: %{
-          "test_run_id" => test_run_id,
-          "stress_storage_key" => "#{user.account.name}/#{project.name}/runs/#{test_run_id}/stress_result_bundle.zip",
-          "stress_mode" => "report",
-          "stress_outcome" => "disagreed",
-          "stress_new_count" => 2,
-          "stress_stressed_count" => 1,
-          "stress_excluded_count" => 1,
-          "stress_known_count" => 40
+        args: %{"test_run_id" => test_run_id},
+        meta: %{
+          "attrs" => %{
+            "stress_storage_key" => "#{user.account.name}/#{project.name}/runs/#{test_run_id}/stress_result_bundle.zip",
+            "stress_mode" => "report",
+            "stress_outcome" => "disagreed",
+            "stress_new_count" => 2,
+            "stress_stressed_count" => 1,
+            "stress_excluded_count" => 1,
+            "stress_known_count" => 40
+          }
         }
       )
     end
@@ -1423,9 +1429,9 @@ defmodule TuistWeb.API.TestsControllerTest do
       |> json_response(:ok)
 
       [job] = all_enqueued(worker: ProcessXcresultWorker)
-      assert job.args["actor_account_id"] == user.account.id
-      assert job.args["claimed_actor_id"] == "developer-123"
-      assert job.args["submission_auth"] == "token"
+      assert job.meta["attrs"]["actor_account_id"] == user.account.id
+      assert job.meta["attrs"]["claimed_actor_id"] == "developer-123"
+      assert job.meta["attrs"]["submission_auth"] == "token"
       expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
 
       expect(XCResultProcessor, :process_local, fn _, _ ->
@@ -1456,7 +1462,7 @@ defmodule TuistWeb.API.TestsControllerTest do
       end)
 
       TestReports.stub_storage()
-      assert :ok = perform_job(ProcessXcresultWorker, job.args)
+      assert :ok = perform_job(ProcessXcresultWorker, job.args, meta: job.meta)
       TestReports.write_all()
       {:ok, run} = Tests.get_test(id, preload: [:test_case_runs])
       assert run.actor_account_id == user.account.id
@@ -1511,7 +1517,7 @@ defmodule TuistWeb.API.TestsControllerTest do
       end)
 
       TestReports.stub_storage()
-      assert :ok = perform_job(ProcessXcresultWorker, job.args)
+      assert :ok = perform_job(ProcessXcresultWorker, job.args, meta: job.meta)
       TestReports.write_all()
 
       {:ok, run} = Tests.get_test(test_run_id)
@@ -1765,13 +1771,12 @@ defmodule TuistWeb.API.TestsControllerTest do
           args: %{
             "test_run_id" => plan.id,
             "source_test_run_id" => id,
-            "reporting_version" => 1,
-            "coverage_enabled" => false,
             "shard_index" => index,
             "shard_attempt" => 2,
             "shard_report_revision" => 3,
             "storage_key" => "#{user.account.name}/#{project.name}/runs/#{id}/result_bundle.zip"
-          }
+          },
+          meta: %{"attrs" => %{"reporting_version" => 1, "coverage_enabled" => false}}
         )
       end
 
