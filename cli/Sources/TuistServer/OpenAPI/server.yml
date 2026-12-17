@@ -9713,7 +9713,7 @@ components:
           x-struct:
           x-validate:
         input:
-          description: "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
+          description: "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
           enum:
             - tap
             - fill
@@ -9760,7 +9760,7 @@ components:
           x-struct:
           x-validate:
         wait_seconds:
-          description: How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+          description: How long a tap or fill by `id` or `label`, or a fill at `x` and `y`, waits for exactly one enabled element to appear. Default 5.
           maximum: 30
           minimum: 0
           type: number
@@ -18695,7 +18695,7 @@ components:
           x-struct:
           x-validate:
         element:
-          description: 'The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.'
+          description: 'The element a tap by `id` or `label`, or a fill, acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.'
           type: object
           x-struct:
           x-validate:
@@ -53627,7 +53627,7 @@ paths:
                   x-struct:
                   x-validate:
                 input:
-                  description: "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
+                  description: "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
                   enum:
                     - tap
                     - fill
@@ -53674,7 +53674,7 @@ paths:
                   x-struct:
                   x-validate:
                 wait_seconds:
-                  description: How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+                  description: How long a tap or fill by `id` or `label`, or a fill at `x` and `y`, waits for exactly one enabled element to appear. Default 5.
                   maximum: 30
                   minimum: 0
                   type: number
@@ -53713,7 +53713,7 @@ paths:
                     x-struct:
                     x-validate:
                   element:
-                    description: 'The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.'
+                    description: 'The element a tap by `id` or `label`, or a fill, acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.'
                     type: object
                     x-struct:
                     x-validate:

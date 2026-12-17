@@ -22683,7 +22683,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/id`.
             public var id: Swift.String?
-            /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+            /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/input`.
             @frozen public enum inputPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -22696,7 +22696,7 @@ public enum Components {
                 case pinch = "pinch"
                 case rotate = "rotate"
             }
-            /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+            /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/input`.
             public var input: Components.Schemas.SimulatorDeviceInput.inputPayload
@@ -22720,7 +22720,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/then_describe`.
             public var then_describe: Swift.Bool?
-            /// How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+            /// How long a tap or fill by `id` or `label`, or a fill at `x` and `y`, waits for exactly one enabled element to appear. Default 5.
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/wait_seconds`.
             public var wait_seconds: Swift.Double?
@@ -22740,13 +22740,13 @@ public enum Components {
             ///   - end_x: Where a swipe ends, in points from the left.
             ///   - end_y: Where a swipe ends, in points from the top.
             ///   - id: Tap or fill the element with this exact accessibility identifier.
-            ///   - input: `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+            ///   - input: `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
             ///   - key: A HID usage code, such as 40 for Return or 42 for Backspace.
             ///   - label: Tap or fill the element with this exact accessibility label.
             ///   - scale: A pinch's end distance between the fingers over their start: above 1 zooms in, below 1 out.
             ///   - text: Text to type into the focused field, or a filled field's new text.
             ///   - then_describe: Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen.
-            ///   - wait_seconds: How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+            ///   - wait_seconds: How long a tap or fill by `id` or `label`, or a fill at `x` and `y`, waits for exactly one enabled element to appear. Default 5.
             ///   - x: Points from the left, as the accessibility tree's frames give them; not screenshot pixels.
             ///   - y: Points from the top.
             public init(
@@ -36605,7 +36605,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/device`.
             public var device: Swift.String
-            /// The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
+            /// The element a tap by `id` or `label`, or a fill, acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/element`.
             public var element: OpenAPIRuntime.OpenAPIObjectContainer?
@@ -36733,7 +36733,7 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - device: The UDID of the device that received the input.
-            ///   - element: The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
+            ///   - element: The element a tap by `id` or `label`, or a fill, acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
             ///   - input:
             ///   - screen: With `then_describe`: the screen the input left, once it stopped changing.
             public init(
@@ -127355,7 +127355,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/id`.
                     public var id: Swift.String?
-                    /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+                    /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/input`.
                     @frozen public enum inputPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -127368,7 +127368,7 @@ public enum Operations {
                         case pinch = "pinch"
                         case rotate = "rotate"
                     }
-                    /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+                    /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/input`.
                     public var input: Operations.sendSimulatorInput.Input.Body.jsonPayload.inputPayload
@@ -127392,7 +127392,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/then_describe`.
                     public var then_describe: Swift.Bool?
-                    /// How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+                    /// How long a tap or fill by `id` or `label`, or a fill at `x` and `y`, waits for exactly one enabled element to appear. Default 5.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/wait_seconds`.
                     public var wait_seconds: Swift.Double?
@@ -127412,13 +127412,13 @@ public enum Operations {
                     ///   - end_x: Where a swipe ends, in points from the left.
                     ///   - end_y: Where a swipe ends, in points from the top.
                     ///   - id: Tap or fill the element with this exact accessibility identifier.
-                    ///   - input: `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+                    ///   - input: `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id`, `label`, or `x` and `y` inside it, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
                     ///   - key: A HID usage code, such as 40 for Return or 42 for Backspace.
                     ///   - label: Tap or fill the element with this exact accessibility label.
                     ///   - scale: A pinch's end distance between the fingers over their start: above 1 zooms in, below 1 out.
                     ///   - text: Text to type into the focused field, or a filled field's new text.
                     ///   - then_describe: Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen.
-                    ///   - wait_seconds: How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+                    ///   - wait_seconds: How long a tap or fill by `id` or `label`, or a fill at `x` and `y`, waits for exactly one enabled element to appear. Default 5.
                     ///   - x: Points from the left, as the accessibility tree's frames give them; not screenshot pixels.
                     ///   - y: Points from the top.
                     public init(
@@ -127574,7 +127574,7 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/device`.
                         public var device: Swift.String
-                        /// The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
+                        /// The element a tap by `id` or `label`, or a fill, acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/element`.
                         public var element: OpenAPIRuntime.OpenAPIObjectContainer?
@@ -127702,7 +127702,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - device: The UDID of the device that received the input.
-                        ///   - element: The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
+                        ///   - element: The element a tap by `id` or `label`, or a fill, acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
                         ///   - input:
                         ///   - screen: With `then_describe`: the screen the input left, once it stopped changing.
                         public init(

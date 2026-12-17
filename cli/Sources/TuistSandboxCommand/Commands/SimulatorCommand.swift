@@ -498,10 +498,11 @@ public struct SimulatorFillCommand: AsyncParsableCommand, NooraReadyCommand {
 
     public static let configuration = CommandConfiguration(
         commandName: "fill",
-        abstract: "Replace the text of the text field with an accessibility identifier or label.",
+        abstract: "Replace the text of the text field with an accessibility identifier or label, or at a point.",
         discussion: """
         It taps the field to focus it, selects its text and types over it, and waits for the field like \\
-        `tap --id` or `--label` does.
+        `tap --id` or `--label` does. --x and --y name the text field at that point, as describe-ui offers a field \\
+        without an identifier or label.
         """
     )
 
@@ -512,6 +513,8 @@ public struct SimulatorFillCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @Option(name: .customLong("id"), help: "The field's accessibility identifier.") var elementID: String?
     @Option(help: "The field's accessibility label.") var label: String?
+    @Option(help: "A point inside the field, in points from the left, with --y.") var x: Double?
+    @Option(help: "A point inside the field, in points from the top.") var y: Double?
     @Option(help: "Seconds to wait for the field, 0-30. Defaults to 5.") var wait: Double?
 
     public var jsonThroughNoora: Bool { true }
@@ -519,7 +522,11 @@ public struct SimulatorFillCommand: AsyncParsableCommand, NooraReadyCommand {
     public mutating func validate() throws {
         text = try simulator.resolve(text)
         guard text != nil else { throw ValidationError("Missing expected argument '<text>'") }
-        guard (elementID == nil) != (label == nil) else { throw ValidationError("Pass --id or --label.") }
+        let point = x != nil || y != nil
+        if point, x == nil || y == nil { throw ValidationError("Pass both --x and --y.") }
+        guard [point, elementID != nil, label != nil].filter({ $0 }).count == 1 else {
+            throw ValidationError("Pass --id, --label, or --x and --y.")
+        }
     }
 
     public func run() async throws {
@@ -533,9 +540,11 @@ public struct SimulatorFillCommand: AsyncParsableCommand, NooraReadyCommand {
                 label: label,
                 text: text,
                 then_describe: thenDescribe.value,
-                wait_seconds: wait
+                wait_seconds: wait,
+                x: x,
+                y: y
             ),
-            done: "Filled \(label.map { "\"\($0)\"" } ?? elementID ?? "the field") with \(text.count) characters."
+            done: "Filled \(label.map { "\"\($0)\"" } ?? elementID ?? "the field at (\(x ?? 0), \(y ?? 0))") with \(text.count) characters."
         )
     }
 }
