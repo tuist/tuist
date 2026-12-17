@@ -664,6 +664,11 @@ kuraController:
     existingSecret: kura-connectivity-diagnostics
   privateReplication:
     enabled: true
+  # Move a held rollout's primary to the box with the most egress headroom,
+  # from the egress-tree agent's tuist.dev/kura-egress-load readings
+  # (egressTreeAgent.publishLoad).
+  egressAwarePrimary:
+    enabled: true
   stableDNS:
     enabled: true
     hostedZoneId: Z046862130S1WUMPV7Z3P
