@@ -8,6 +8,7 @@ defmodule TuistWeb.ZeroToBazelTest do
   alias Tuist.BazelMigrations
   alias Tuist.BazelMigrations.Executor
   alias Tuist.BazelMigrations.ModelKeys
+  alias Tuist.BazelMigrations.ReportProgress
   alias Tuist.BazelMigrations.Workers.RunMigration
   alias Tuist.GitHub.Client
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -28,9 +29,9 @@ defmodule TuistWeb.ZeroToBazelTest do
       assert URI.parse(canonical).path == "/zero-to-bazel"
       assert Floki.find(document, "meta[name=robots]") == []
       assert html =~ ~s("@type":"FAQPage")
-      # Nothing from the dashboard or marketing site: no scripts or stylesheets.
-      assert Floki.attribute(document, "script[src]", "src") == []
-      assert Floki.find(document, "link[rel=stylesheet]") == []
+      # Only this surface's assets, never the dashboard or marketing bundles.
+      assert Floki.attribute(document, "script[src]", "src") == ["/zero-to-bazel/assets/bundle.js"]
+      assert Floki.attribute(document, "link[rel=stylesheet]", "href") == ["/zero-to-bazel/assets/bundle.css"]
     end
 
     test "doesn't exist for visitors the flag doesn't name", %{conn: conn} do
@@ -53,7 +54,10 @@ defmodule TuistWeb.ZeroToBazelTest do
   end
 
   test "the start page asks a signed-out visitor to sign in with GitHub and come back", %{conn: conn} do
-    {:ok, _lv, html} = live(conn, ~p"/zero-to-bazel/start")
+    {:ok, lv, html} = live(conn, ~p"/zero-to-bazel/start")
+
+    assert has_element?(lv, "#zero-to-bazel-step-github a[href='https://tuist.dev/terms']", "Terms of Service")
+    assert has_element?(lv, "#zero-to-bazel-step-github a[href='https://tuist.dev/privacy']", "Privacy Policy")
 
     assert ["/users/auth/github?return_to=%2Fzero-to-bazel%2Fstart"] =
              html |> Floki.parse_document!() |> Floki.attribute("#zero-to-bazel-github", "href")
@@ -148,6 +152,114 @@ defmodule TuistWeb.ZeroToBazelTest do
       assert has_element?(lv, "#zero-to-bazel-project[value=NetNewsWire]")
       assert BazelMigrations.list([user.account]) == []
       refute_enqueued(worker: RunMigration)
+    end
+
+    test "back navigation preserves the migration draft and review never starts a run", %{conn: conn, user: user} do
+      {:ok, lv, _html} = live(conn, ~p"/zero-to-bazel/start")
+      assert has_element?(lv, "#zero-to-bazel-start[data-step=repository]")
+
+      lv
+      |> form("#zero-to-bazel-form", %{
+        "migration" => %{
+          "account" => user.account.name,
+          "repository" => "other/engine",
+          "base_branch" => "release",
+          "project_name" => "engine-next"
+        }
+      })
+      |> render_change()
+
+      lv |> element("button[phx-value-step=review]") |> render_click()
+      assert has_element?(lv, "#zero-to-bazel-start[data-step=review]")
+      assert has_element?(lv, "#zero-to-bazel-consent a[href='https://tuist.dev/terms']", "Terms of Service")
+      assert has_element?(lv, "#zero-to-bazel-consent a[href='https://tuist.dev/privacy']", "Privacy Policy")
+      assert has_element?(lv, ".review-summary", "other/engine")
+      assert has_element?(lv, ".review-summary", "release")
+      assert has_element?(lv, ".review-summary", "engine-next")
+      lv |> form("#zero-to-bazel-form", %{"consent" => "true"}) |> render_change()
+      lv |> element("#zero-to-bazel-consent button[phx-value-step=repository]") |> render_click()
+      lv |> element("fieldset button[phx-value-step=model]") |> render_click()
+      assert has_element?(lv, "#zero-to-bazel-start[data-step=model]")
+      lv |> element("#zero-to-bazel-step-model button[phx-value-step=repository]") |> render_click()
+      assert has_element?(lv, "#zero-to-bazel-project[value=engine-next]")
+      assert has_element?(lv, "#zero-to-bazel-branch[value=release]")
+      assert has_element?(lv, "#zero-to-bazel-repository option[value='other/engine'][selected]")
+      lv |> element("button[phx-value-step=review]") |> render_click()
+      assert has_element?(lv, "#zero-to-bazel-consent-checkbox[checked]")
+      assert BazelMigrations.list([user.account]) == []
+      refute_enqueued(worker: RunMigration)
+    end
+
+    test "agent tool updates reach the live page, survive reconnect, and do not unlock approval", %{
+      conn: conn,
+      user: user
+    } do
+      stub(Executor.Sandbox, :authorize, fn _, _, _, :read -> :ok end)
+      stub(Executor.Sandbox, :cleanup, fn _ -> :ok end)
+
+      {:ok, migration} =
+        BazelMigrations.start(user.account, user, %{
+          "repository" => "other/engine",
+          "base_branch" => "main",
+          "project_name" => "engine"
+        })
+
+      migration =
+        migration
+        |> BazelMigrations.update(status: "running")
+        |> BazelMigrations.put_step("checkout", "pass")
+        |> BazelMigrations.put_step("reference", "pass")
+        |> BazelMigrations.put_step("migrate", "running")
+
+      {:ok, lv, _html} = live(conn, ~p"/zero-to-bazel/runs/#{migration.id}")
+      context = %{opts: [migration_id: migration.id]}
+
+      task = %{
+        "action" => "Comparing",
+        "subject" => "build actions",
+        "shape" => "mirrors",
+        "motion" => "pulse",
+        "nodes" => 24,
+        "intensity" => 0.7
+      }
+
+      assert {:ok, _} = ReportProgress.call(task, context)
+      assert has_element?(lv, "#zero-to-bazel-agent-progress", "Comparing build actions")
+      assert has_element?(lv, "#zero-to-bazel-particles[phx-update='ignore'][data-visual*='mirrors']")
+
+      assert {:ok, _} =
+               ReportProgress.call(
+                 %{
+                   task
+                   | "action" => "Adjusting",
+                     "subject" => "linker flags",
+                     "shape" => "dependency_graph",
+                     "motion" => "connect"
+                 },
+                 context
+               )
+
+      assert has_element?(lv, "#zero-to-bazel-particles[data-visual*='dependency_graph']")
+      assert has_element?(lv, ".task-trail", "Comparing build actions")
+      assert has_element?(lv, "#zero-to-bazel-agent-progress", "Adjusting linker flags")
+      send(lv.pid, {:bazel_migration_agent, %{tool: "Edit", sequence: 3, fragment: "linkopts = …,"}})
+      assert has_element?(lv, ".particle-knot[data-tool='Edit'][data-call='3'][data-fragment='linkopts = …,']")
+      assert has_element?(lv, "#zero-to-bazel-agent-activity", "Edit")
+      refute has_element?(lv, "#zero-to-bazel-approve")
+
+      {:ok, reconnected, _html} = live(conn, ~p"/zero-to-bazel/runs/#{migration.id}")
+      assert has_element?(reconnected, "#zero-to-bazel-agent-progress", "Adjusting linker flags")
+      assert has_element?(reconnected, ".task-trail", "Comparing build actions")
+      assert has_element?(reconnected, ".particle-knot[data-visual*='dependency_graph']")
+      reconnected |> element("#zero-to-bazel-check-checkout button") |> render_click()
+      assert has_element?(reconnected, "#zero-to-bazel-check-detail h2", "Check out")
+      reconnected |> element("button[phx-value-check=live]") |> render_click()
+      assert has_element?(reconnected, "#zero-to-bazel-check-detail h2", "Migration")
+      migration = migration.id |> BazelMigrations.get!() |> BazelMigrations.put_step("migrate", "fail")
+      BazelMigrations.fail(migration, "A check failed. No pull request will be offered.")
+      assert has_element?(reconnected, "#zero-to-bazel-verdict[data-status=failed]")
+      refute has_element?(reconnected, ".particle-knot[data-visual]")
+      refute has_element?(reconnected, "#zero-to-bazel-approve")
     end
   end
 

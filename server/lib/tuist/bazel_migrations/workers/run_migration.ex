@@ -30,6 +30,7 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
   alias Tuist.BazelMigrations.Deliverable
   alias Tuist.BazelMigrations.MigrationAgent
   alias Tuist.BazelMigrations.ModelKeys
+  alias Tuist.BazelMigrations.ReportProgress
   alias Tuist.Projects
   alias Tuist.Repo
 
@@ -189,7 +190,13 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
       MigrationAgent.start_link(
         model: streaming_model(provider.model),
         api_key: provider.token,
-        tools: [Condukt.Tools.Read, Condukt.Tools.Bash, Condukt.Tools.Edit, Condukt.Tools.Write],
+        tools: [
+          Condukt.Tools.Read,
+          Condukt.Tools.Bash,
+          Condukt.Tools.Edit,
+          Condukt.Tools.Write,
+          {ReportProgress, migration_id: migration.id}
+        ],
         sandbox: {AgentSandbox, executor: executor, workspace: workspace},
         cwd: workspace.repo,
         thinking_level: :high,
@@ -211,8 +218,13 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
         timeout: max(deadline - System.monotonic_time(:millisecond), 0) + @agent_grace_ms
       )
       |> Enum.reduce({:ok, 0}, fn
-        {:tool_call, tool, _id, args}, result ->
-          activity = %{tool: tool, summary: activity_summary(args)}
+        {:tool_call, tool, _id, args}, result when tool in ~w(Read Write Edit Bash) ->
+          activity = %{
+            tool: tool,
+            sequence: System.unique_integer([:positive]),
+            fragment: ReportProgress.fragment(tool, args)
+          }
+
           Phoenix.PubSub.broadcast(Tuist.PubSub, BazelMigrations.topic(migration), {:bazel_migration_agent, activity})
           result
 
@@ -258,14 +270,6 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
     streaming = Map.put(capabilities[:streaming] || %{}, :text, true)
     %{model | capabilities: Map.put(capabilities, :streaming, streaming)}
   end
-
-  # The live run page shows which tool the agent called and on what: the
-  # command's first line or the file path. Nothing is stored.
-  defp activity_summary(%{"command" => command}) when is_binary(command), do: first_line(command)
-  defp activity_summary(%{"path" => path}) when is_binary(path), do: first_line(path)
-  defp activity_summary(_args), do: nil
-
-  defp first_line(text), do: text |> String.split("\n", parts: 2) |> hd() |> String.slice(0, 160)
 
   # Read before the agent starts, so the file is still the pipeline's.
   defp prompt(executor, workspace) do

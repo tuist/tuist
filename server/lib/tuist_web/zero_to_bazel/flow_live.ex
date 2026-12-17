@@ -8,6 +8,9 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   """
   use TuistWeb, :live_view
 
+  import TuistWeb.AppAuthComponents, only: [terms_and_privacy: 1]
+  import TuistWeb.ZeroToBazel.Layouts, only: [journey: 1]
+
   alias Tuist.Accounts
   alias Tuist.Authorization
   alias Tuist.BazelMigrations
@@ -41,22 +44,26 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
         {:noreply, assign(socket, github_url: Authentication.login_path(~p"/users/auth/github", @start_path))}
 
       user ->
-        accounts = accounts(user)
-        account = Enum.find(accounts, &(&1.name == params["account"])) || List.first(accounts)
+        accounts = socket.assigns[:accounts] || accounts(user)
+        account = socket.assigns[:account] || Enum.find(accounts, &(&1.name == params["account"])) || List.first(accounts)
         providers = ModelKeys.providers()
+        model_provider = ModelKeys.provider(user)
 
         {:noreply,
-         assign(socket,
+         socket
+         |> assign_new(:repositories, fn -> repositories(account) end)
+         |> assign_new(:form, fn -> new_form(%{}) end)
+         |> assign_new(:consent, fn -> false end)
+         |> assign_new(:consent_error, fn -> false end)
+         |> assign_new(:start_error, fn -> false end)
+         |> assign(
            accounts: accounts,
            account: account,
-           repositories: repositories(account),
-           form: new_form(%{}),
-           consent: false,
-           consent_error: false,
-           start_error: false,
            providers: providers,
-           selected_provider: Enum.find(providers, &(to_string(&1.id) == params["provider"])),
-           model_provider: ModelKeys.provider(user),
+           selected_provider:
+             Enum.find(providers, &(to_string(&1.id) == params["provider"])) || socket.assigns[:selected_provider],
+           model_provider: model_provider,
+           wizard_step: wizard_step(params, model_provider),
            migrations: BazelMigrations.list(accounts),
            github_app_configured: GitHubApp.configured?(),
            github_app_install_url: GitHubApp.configured?() && GitHubApp.install_url()
@@ -76,6 +83,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
          migration: migration,
          account: account,
          agent_activity: socket.assigns[:agent_activity],
+         inspected_check: nil,
          head_title: "#{migration.repository} · Zero to Bazel"
        )}
     else
@@ -88,6 +96,15 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   end
 
   @impl true
+  def handle_event("step", %{"step" => step}, socket) when step in ~w(model repository review) do
+    {:noreply, push_patch(socket, to: ~p"/zero-to-bazel/start?#{[step: step]}")}
+  end
+
+  def handle_event("inspect", %{"check" => key}, socket) do
+    inspected = if Enum.any?(checks(socket.assigns.migration), &(&1.key == key)), do: key
+    {:noreply, assign(socket, inspected_check: inspected)}
+  end
+
   def handle_event("change", %{"migration" => %{"account" => name} = attrs} = params, socket) do
     socket = assign(socket, form: new_form(attrs), consent: params["consent"] == "true")
 
@@ -113,11 +130,12 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
            assign(socket,
              form: to_form(changeset, as: :migration, action: :validate),
              consent_error: false,
-             start_error: true
+             start_error: true,
+             wizard_step: "repository"
            )}
       end
     else
-      {:noreply, assign(socket, form: new_form(attrs), consent_error: true)}
+      {:noreply, assign(socket, form: new_form(attrs), consent_error: true, wizard_step: "review")}
     end
   end
 
@@ -160,6 +178,11 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   end
 
   defp new_form(attrs), do: to_form(BazelMigration.create_changeset(attrs), as: :migration)
+
+  defp wizard_step(_params, nil), do: "model"
+  defp wizard_step(%{"step" => step}, _provider) when step in ~w(model repository review), do: step
+  defp wizard_step(%{"provider" => _}, _provider), do: "model"
+  defp wizard_step(_params, _provider), do: "repository"
 
   @checks [
     {"checkout", "Check out", "The consented commit, read with a token scoped to this repository."},
@@ -230,42 +253,35 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   @impl true
   def render(%{live_action: :start, current_user: nil} = assigns) do
     ~H"""
-    <main id="zero-to-bazel-start">
-      <h1>Start your migration</h1>
+    <.journey id="zero-to-bazel-start" step="github" scene="github">
+      <p class="eyebrow">01 / 05</p>
+      <h1 tabindex="-1">Sign in to Tuist</h1>
+      <p class="intro">Use the GitHub account that has access to your CMake project.</p>
       <.flash_message flash={@flash} />
-      <ol>
-        <li id="zero-to-bazel-step-github">
-          <h2>Sign in with GitHub</h2>
-          <p>Tuist creates your account if you don't have one yet.</p>
-          <a id="zero-to-bazel-github" href={@github_url}>Continue with GitHub</a>
-        </li>
-        <li>
-          <h2>Connect a model</h2>
-        </li>
-        <li>
-          <h2>Start the migration</h2>
-        </li>
-        <li>
-          <h2>Your pull request and Tuist project</h2>
-        </li>
-      </ol>
-    </main>
+      <section id="zero-to-bazel-step-github">
+        <Noora.Button.button
+          id="zero-to-bazel-github"
+          href={@github_url}
+          label="Continue with GitHub"
+        />
+        <p class="hint">
+          Tuist creates your account if you don't have one yet. No repository writes.
+        </p>
+        <.terms_and_privacy />
+      </section>
+      <a class="text-button" href={~p"/zero-to-bazel"}>← Back</a>
+    </.journey>
     """
   end
 
   def render(%{live_action: :start} = assigns) do
     ~H"""
-    <main id="zero-to-bazel-start">
-      <h1>Start your migration</h1>
+    <.journey id="zero-to-bazel-start" step={@wizard_step} scene={@wizard_step}>
+      <p class="eyebrow">{step_number(@wizard_step)} / 05</p>
+      <h1 tabindex="-1">{step_title(@wizard_step)}</h1>
       <.flash_message flash={@flash} />
-      <ol>
-        <li id="zero-to-bazel-step-github">
-          <h2>Signed in to Tuist</h2>
-          <p>As {@current_user.email}.</p>
-        </li>
-
-        <li id="zero-to-bazel-step-model">
-          <h2>Connect a model</h2>
+      <ol class="setup-panels">
+        <li id="zero-to-bazel-step-model" hidden={@wizard_step != "model"}>
           <%= if @model_provider do %>
             <p id="zero-to-bazel-model-connected">
               Connected to {provider_name(@model_provider)}. The agent's model usage is billed
@@ -278,14 +294,21 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
               method="delete"
               id="zero-to-bazel-disconnect-model"
             >
-              <button type="submit">Disconnect</button>
+              <button class="text-button" type="submit">Disconnect</button>
             </.form>
+            <Noora.Button.button
+              type="button"
+              phx-click="step"
+              phx-value-step="repository"
+              label="Choose a repository"
+            />
           <% else %>
             <p>
-              The coding agent runs on your own model account, so Tuist pays for no model
-              usage and you control the spending limit.
+              Your provider bills your account for the agent's work.
             </p>
-            <p>Choose where the model runs:</p>
+            <p class="hint" id="zero-to-bazel-start-locked">
+              Connect a model first.
+            </p>
             <ul id="zero-to-bazel-providers">
               <li :for={provider <- @providers}>
                 <.link
@@ -337,35 +360,33 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
                       required
                     />
                   </label>
-                  <button type="submit">Use this key</button>
+                  <Noora.Button.button type="submit" label="Use this key" />
                 </.form>
               <% nil -> %>
             <% end %>
           <% end %>
         </li>
 
-        <li id="zero-to-bazel-step-github-app">
-          <h2>Give Tuist access to the repository</h2>
-          <%= if @github_app_configured do %>
-            <p>
-              Install the Tuist Zero to Bazel GitHub app on the one repository you migrate.
-              It can read the code and open the pull request, nothing else, and you can
-              uninstall it once the pull request is open. In an organization, an owner may
-              need to approve it.
-            </p>
-            <a id="zero-to-bazel-install-github-app" href={@github_app_install_url}>
-              Install on GitHub
-            </a>
-          <% else %>
-            <p>Coming soon.</p>
-          <% end %>
+        <li id="zero-to-bazel-step-github-app" hidden={@wizard_step != "repository"}>
+          <details class="app-access">
+            <summary>Missing a repository?</summary>
+            <%= if @github_app_configured do %>
+              <p>
+                Install the Tuist Zero to Bazel GitHub app on the one repository you migrate.
+                It can read the code and open the pull request, nothing else, and you can
+                uninstall it once the pull request is open. In an organization, an owner may
+                need to approve it.
+              </p>
+              <a id="zero-to-bazel-install-github-app" href={@github_app_install_url}>
+                Install on GitHub
+              </a>
+            <% else %>
+              <p>Coming soon.</p>
+            <% end %>
+          </details>
         </li>
 
-        <li id="zero-to-bazel-step-start">
-          <h2>Start the migration</h2>
-          <p :if={is_nil(@model_provider)} id="zero-to-bazel-start-locked">
-            Connect a model first.
-          </p>
+        <li id="zero-to-bazel-step-start" hidden={@wizard_step == "model"}>
           <p :if={@model_provider && @accounts == []}>
             None of your Tuist accounts lets you create projects.
           </p>
@@ -375,71 +396,94 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
             id="zero-to-bazel-form"
             phx-change="change"
             phx-submit="start"
+            novalidate
           >
             <p :if={@start_error or @consent_error} id="zero-to-bazel-start-error" role="alert">
               Migration not started. Correct the errors below and try again.
             </p>
-            <label>
-              Tuist account
-              <select name="migration[account]" id="zero-to-bazel-account">
-                <option :for={a <- @accounts} value={a.name} selected={a.id == @account.id}>
-                  {a.name}
-                </option>
-              </select>
-            </label>
-            <label>
-              GitHub repository
-              <%= if @repositories != [] do %>
-                <select name="migration[repository]" id="zero-to-bazel-repository">
-                  <option
-                    :for={repo <- @repositories}
-                    value={repo.full_name}
-                    selected={repo.full_name == @form[:repository].value}
-                  >
-                    {repo.full_name}
+            <fieldset hidden={@wizard_step != "repository"}>
+              <legend class="sr-only">Choose your repository and Tuist project</legend>
+              <label>
+                Tuist account
+                <select name="migration[account]" id="zero-to-bazel-account">
+                  <option :for={a <- @accounts} value={a.name} selected={a.id == @account.id}>
+                    {a.name}
                   </option>
                 </select>
-              <% else %>
+              </label>
+              <label>
+                GitHub repository
+                <%= if @repositories != [] do %>
+                  <select name="migration[repository]" id="zero-to-bazel-repository">
+                    <option
+                      :for={repo <- @repositories}
+                      value={repo.full_name}
+                      selected={repo.full_name == @form[:repository].value}
+                    >
+                      {repo.full_name}
+                    </option>
+                  </select>
+                <% else %>
+                  <input
+                    type="text"
+                    name="migration[repository]"
+                    id="zero-to-bazel-repository"
+                    value={@form[:repository].value}
+                    placeholder="owner/name"
+                    required
+                  />
+                <% end %>
+                <.field_errors field={@form[:repository]} />
+              </label>
+              <label>
+                Branch
                 <input
                   type="text"
-                  name="migration[repository]"
-                  id="zero-to-bazel-repository"
-                  value={@form[:repository].value}
-                  placeholder="owner/name"
+                  name="migration[base_branch]"
+                  id="zero-to-bazel-branch"
+                  value={@form[:base_branch].value}
+                  placeholder="main"
                   required
                 />
-              <% end %>
-              <.field_errors field={@form[:repository]} />
-            </label>
-            <label>
-              Branch
-              <input
-                type="text"
-                name="migration[base_branch]"
-                id="zero-to-bazel-branch"
-                value={@form[:base_branch].value}
-                placeholder="main"
-                required
-              />
-              <.field_errors field={@form[:base_branch]} />
-            </label>
-            <label>
-              Tuist project to create
-              <input
-                type="text"
-                name="migration[project_name]"
-                id="zero-to-bazel-project"
-                value={@form[:project_name].value}
-                aria-describedby="zero-to-bazel-project-hint"
-                required
-              />
-              <.field_errors field={@form[:project_name]} />
-            </label>
-            <p id="zero-to-bazel-project-hint">
-              Project names use lowercase letters, numbers and hyphens, for example my-project.
-            </p>
+                <.field_errors field={@form[:base_branch]} />
+              </label>
+              <label>
+                Tuist project to create
+                <input
+                  type="text"
+                  name="migration[project_name]"
+                  id="zero-to-bazel-project"
+                  value={@form[:project_name].value}
+                  aria-describedby="zero-to-bazel-project-hint"
+                  required
+                />
+                <.field_errors field={@form[:project_name]} />
+              </label>
+              <p id="zero-to-bazel-project-hint">
+                Use lowercase letters, numbers and hyphens.
+              </p>
+              <p class="hint">
+                For CMake C / C++ projects with CTest tests. Validation runs on Linux, not macOS.
+              </p>
+              <div class="actions">
+                <button class="text-button" type="button" phx-click="step" phx-value-step="model">← Back</button>
+                <Noora.Button.button
+                  type="button"
+                  phx-click="step"
+                  phx-value-step="review"
+                  label="Review migration"
+                />
+              </div>
+            </fieldset>
 
-            <div id="zero-to-bazel-consent">
+            <div id="zero-to-bazel-consent" hidden={@wizard_step != "review"}>
+              <dl class="review-summary">
+                <dt>Repository</dt><dd>
+                  {@form[:repository].value || first_repository(@repositories)}
+                </dd>
+                <dt>Branch</dt><dd>{@form[:base_branch].value}</dd>
+                <dt>Tuist project</dt><dd>{@account.name}/{@form[:project_name].value}</dd>
+              </dl>
               <strong>What starting a run does</strong>
               <ul>
                 <li>Checks the branch out once, with a read-only token scoped to this repository.</li>
@@ -454,7 +498,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
                   approval after every check passes.
                 </li>
               </ul>
-              <label>
+              <label class="consent-label">
                 <input
                   type="checkbox"
                   name="consent"
@@ -463,55 +507,110 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
                   checked={@consent}
                 /> I agree to share this repository with the coding agent for this run.
               </label>
-              <p :if={@consent_error}>Agree to share the repository to start.</p>
-            </div>
+              <p :if={@consent_error} role="alert">Agree to share the repository to start.</p>
 
-            <div>
-              <button type="submit" id="zero-to-bazel-submit" phx-disable-with="Starting migration…">
-                Start migration
-              </button>
+              <.terms_and_privacy />
+              <div class="actions">
+                <button class="text-button" type="button" phx-click="step" phx-value-step="repository">← Back</button>
+                <Noora.Button.button
+                  label="Start migration"
+                  type="submit"
+                  id="zero-to-bazel-submit"
+                  phx-disable-with="Starting migration…"
+                />
+              </div>
             </div>
           </.form>
         </li>
-
-        <li id="zero-to-bazel-step-result">
-          <h2>Your pull request and Tuist project</h2>
-          <p>Once every check passes and you approve, the run links to both.</p>
-        </li>
       </ol>
 
-      <section :if={@migrations != []} id="zero-to-bazel-runs">
-        <h2>Your runs</h2>
+      <details :if={@migrations != []} id="zero-to-bazel-runs">
+        <summary>Your previous runs <span>{length(@migrations)}</span></summary>
         <ul>
           <li :for={m <- @migrations}>
             <.link navigate={~p"/zero-to-bazel/runs/#{m.id}"}>{m.repository}</.link>
             <span>· {m.status}</span>
           </li>
         </ul>
-      </section>
-    </main>
+      </details>
+    </.journey>
     """
   end
 
   def render(%{live_action: :run} = assigns) do
-    assigns = assign(assigns, checks: checks(assigns.migration))
+    checks = checks(assigns.migration)
+
+    live_check =
+      Enum.find(checks, &(&1.state in ~w(running fail))) || Enum.find(checks, &(&1.state == "pending")) ||
+        List.last(checks)
+
+    active = Enum.find(checks, &(&1.key == assigns.inspected_check)) || live_check
+    trail = get_in(assigns.migration.steps, ["agent_progress", "trail"]) || []
+
+    agent =
+      assigns.migration.status == "running" and live_check.key == "migrate" and live_check.state == "running" and
+        get_in(assigns.migration.steps, ["migrate", "detail", "agent"]) != "done"
+
+    assigns =
+      assign(assigns,
+        checks: checks,
+        active_check: active,
+        live_check: live_check,
+        agent: agent,
+        visual: agent && get_in(assigns.migration.steps, ["agent_progress", "visual"]),
+        trail: trail,
+        completed: Enum.count(checks, &(&1.state == "pass"))
+      )
 
     ~H"""
-    <main id="zero-to-bazel-run">
-      <p>
+    <.journey
+      id="zero-to-bazel-run"
+      step="run"
+      scene={run_scene(@migration, @live_check)}
+    >
+      <p class="repository-context">
         {@migration.repository} · {@migration.base_branch} → {@account.name}/{@migration.project_name}
       </p>
-      <h1>Migrating to Bazel</h1>
-      <p>
-        Every check below is Tuist's own, run from a clean checkout. None of it is the
-        agent's report.
+      <section class="run-stage" aria-live="polite" aria-atomic="true">
+        <ol :if={@agent and length(@trail) > 1} class="task-trail" aria-label="Recent agent tasks">
+          <li :for={task <- @trail |> Enum.slice(1, 2) |> Enum.reverse()}>{task}</li>
+        </ol>
+        <div
+          id="zero-to-bazel-particles"
+          phx-update="ignore"
+          class="particle-knot"
+          aria-hidden="true"
+          data-tool={@agent && @agent_activity && @agent_activity.tool}
+          data-visual={@visual && Jason.encode!(@visual)}
+          data-call={@agent && @agent_activity && @agent_activity.sequence}
+          data-fragment={@agent && @agent_activity && Map.get(@agent_activity, :fragment)}
+        >
+        </div>
+        <p class="eyebrow">{if @agent, do: "Coding agent", else: "Tuist"}</p>
+        <h1 tabindex="-1" id="zero-to-bazel-agent-progress">
+          {cond do
+            @agent -> List.first(@trail) || "Migrating to Bazel"
+            @migration.status == "running" -> @live_check.title
+            true -> run_title(@migration.status)
+          end}
+        </h1>
+      </section>
+      <p :if={@agent && @agent_activity} id="zero-to-bazel-agent-activity">
+        Last tool · {@agent_activity.tool}
+      </p>
+      <p :if={!@agent && @migration.status == "running"} class="run-context">
+        {@live_check.detail || @live_check.desc}
       </p>
       <.flash_message flash={@flash} />
+      <p class="connection-notice" role="status">
+        Reconnecting… Your run continues. The latest state appears when the connection returns.
+      </p>
 
       <div
         :if={@migration.status in ~w(verified publishing published failed)}
         id="zero-to-bazel-verdict"
         data-status={@migration.status}
+        role="status"
       >
         <%= case @migration.status do %>
           <% "failed" -> %>
@@ -523,7 +622,13 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
             Approved. Opening the pull request…
           <% "published" -> %>
             Your pull request is ready to merge.
-            <a :if={@migration.pr_url} id="zero-to-bazel-pr" href={@migration.pr_url} target="_blank">
+            <a
+              :if={@migration.pr_url}
+              id="zero-to-bazel-pr"
+              href={@migration.pr_url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               Open the pull request on GitHub
             </a>
             <span :if={is_nil(@migration.pr_url)} id="zero-to-bazel-branch-name">
@@ -538,35 +643,70 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
         <% end %>
       </div>
 
-      <ol id="zero-to-bazel-checks">
-        <li
-          :for={c <- @checks}
-          id={"zero-to-bazel-check-#{c.key}"}
-          data-state={c.state}
-        >
-          <strong>{c.title}</strong>
-          <span>{state_label(c.state)}</span>
-          <p>{c.desc}</p>
-          <p :if={c.detail}>{c.detail}</p>
-          <p
-            :if={c.key == "migrate" and c.state == "running" and @agent_activity}
-            id="zero-to-bazel-agent-activity"
+      <details id="run-evidence">
+        <summary>Tuist checks · {@completed} of {length(@checks)} passed</summary>
+        <ol id="zero-to-bazel-checks">
+          <li
+            :for={c <- @checks}
+            id={"zero-to-bazel-check-#{c.key}"}
+            data-state={c.state}
           >
-            {@agent_activity.tool}<code :if={@agent_activity.summary}>{@agent_activity.summary}</code>
-          </p>
-        </li>
-      </ol>
+            <button
+              type="button"
+              phx-click="inspect"
+              phx-value-check={c.key}
+              aria-pressed={@active_check.key == c.key}
+            >
+              <span>{c.title}</span><span class="check-state">{state_label(c.state)}</span>
+            </button>
+          </li>
+        </ol>
 
-      <button
+        <section id="zero-to-bazel-check-detail" class="check-detail" aria-live="polite">
+          <div class="check-detail-heading">
+            <h2>{@active_check.title}</h2><span>{state_label(@active_check.state)}</span>
+          </div>
+          <p>{@active_check.desc}</p>
+          <p :if={@active_check.detail} class="evidence">{@active_check.detail}</p>
+          <ol :if={@active_check.key == "migrate" && @trail != []} aria-label="Agent activity">
+            <li :for={task <- Enum.reverse(@trail)}>{task}</li>
+          </ol>
+          <button
+            :if={@inspected_check && @active_check.key != @live_check.key}
+            type="button"
+            class="text-button"
+            phx-click="inspect"
+            phx-value-check="live"
+          >Return to live step →</button>
+        </section>
+      </details>
+
+      <Noora.Button.button
         :if={@migration.status == "verified" and @migration.user_id == @current_user.id}
         phx-click="approve"
         id="zero-to-bazel-approve"
-      >
-        Approve and open pull request
-      </button>
-    </main>
+        label="Approve and open pull request"
+      />
+    </.journey>
     """
   end
+
+  defp step_number("model"), do: "02"
+  defp step_number("repository"), do: "03"
+  defp step_number("review"), do: "04"
+  defp step_title("model"), do: "Choose a model"
+  defp step_title("repository"), do: "Choose a repository"
+  defp step_title("review"), do: "Review your migration"
+  defp first_repository([repository | _]), do: repository.full_name
+  defp first_repository([]), do: "No repository selected"
+  defp run_title("verified"), do: "All checks passed"
+  defp run_title("published"), do: "Migration complete"
+  defp run_title("failed"), do: "Migration stopped"
+  defp run_title("publishing"), do: "Opening your pull request"
+  defp run_title("queued"), do: "Migration queued"
+  defp run_title(_), do: "Migrating to Bazel"
+  defp run_scene(%{status: status}, _check) when status in ~w(failed verified publishing published), do: status
+  defp run_scene(_migration, check), do: check.key
 
   attr :field, Phoenix.HTML.FormField, required: true
 

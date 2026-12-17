@@ -9,6 +9,7 @@ defmodule Tuist.BazelMigrationsTest do
   alias Tuist.BazelMigrations.Executor
   alias Tuist.BazelMigrations.ModelKeys
   alias Tuist.BazelMigrations.Publisher
+  alias Tuist.BazelMigrations.ReportProgress
   alias Tuist.BazelMigrations.Workers.PublishMigration
   alias Tuist.BazelMigrations.Workers.RunMigration
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -44,6 +45,100 @@ defmodule Tuist.BazelMigrationsTest do
     assert {:error, changeset} = BazelMigrations.start(account, user, @attrs)
     assert "you don't have access to this repository" in errors_on(changeset).repository
     refute_enqueued(worker: RunMigration)
+  end
+
+  test "live fragments only contain known Bazel syntax from the new code" do
+    write = %{
+      "path" => "private/BUILD",
+      "content" =>
+        "cc_library(\n  name = 'private',\n  custom = secret,\n  srcs = files,\n  deps = labels,\n  hdrs = headers,\n)"
+    }
+
+    assert ReportProgress.fragment("Write", write) == "cc_library(\n  name = …,\n  srcs = …,\n  deps = …,\n)"
+    edit = %{"edits" => [%{"oldText" => "deps = labels", "newText" => "linkopts = flags"}]}
+    assert ReportProgress.fragment("Edit", edit) == "  linkopts = …,"
+    refute ReportProgress.fragment("Bash", write)
+    refute ReportProgress.fragment("Edit", %{"newText" => "private_rule(user_input)"})
+  end
+
+  test "visuals are bounded and only the active agent can direct the illustration", %{account: account, user: user} do
+    {:ok, run} = BazelMigrations.start(account, user, @attrs)
+    context = %{opts: [migration_id: run.id]}
+    visual = %{"shape" => "blocks", "motion" => "assemble", "intensity" => 1, "nodes" => 32}
+    task = Map.merge(visual, %{"action" => "Building", "subject" => "library targets"})
+    assert {:error, _} = ReportProgress.call(task, context)
+    run = run |> BazelMigrations.update(status: "running") |> BazelMigrations.put_step("migrate", "running")
+    assert {:error, _} = ReportProgress.call(Map.drop(task, Map.keys(visual)), context)
+
+    for {key, value} <- [
+          {"shape", "verified"},
+          {"motion", "publish"},
+          {"nodes", 33},
+          {"nodes", 2.5},
+          {"intensity", -1},
+          {"intensity", 1.1},
+          {"text", "private"}
+        ] do
+      assert {:error, _} = ReportProgress.call(Map.put(task, key, value), context)
+    end
+
+    assert {:ok, _} = ReportProgress.call(task, context)
+    assert {:ok, _} = ReportProgress.call(task, context)
+    updated = BazelMigrations.get!(run.id)
+
+    assert updated.steps ==
+             Map.put(run.steps, "agent_progress", %{"visual" => visual, "trail" => ["Building library targets"]})
+
+    assert {:error, :checks_not_passed} = BazelMigrations.verify(updated)
+    BazelMigrations.put_step(run, "migrate", "running", %{"agent" => "done"})
+    assert {:error, _} = ReportProgress.call(task, context)
+  end
+
+  test "agent activity is bounded, persisted and scoped to its running migration without certifying checks", %{
+    account: account,
+    user: user
+  } do
+    {:ok, migration} = BazelMigrations.start(account, user, @attrs)
+    {:ok, other} = BazelMigrations.start(account, user, %{@attrs | "project_name" => "other-engine"})
+    context = %{opts: [migration_id: migration.id]}
+
+    task = %{
+      "action" => "Writing",
+      "subject" => "Bazel rules",
+      "shape" => "code",
+      "motion" => "flow",
+      "intensity" => 0,
+      "nodes" => 3
+    }
+
+    assert {:error, _} = ReportProgress.call(task, context)
+
+    migration = migration |> BazelMigrations.update(status: "running") |> BazelMigrations.put_step("migrate", "running")
+    BazelMigrations.subscribe(migration.id)
+    assert {:error, _} = ReportProgress.call(%{task | "action" => "Published"}, context)
+    assert {:error, _} = ReportProgress.call(%{task | "subject" => "private file"}, context)
+    assert {:ok, _} = ReportProgress.call(task, context)
+    assert_receive {:bazel_migration, updated}
+    assert get_in(updated.steps, ["agent_progress", "trail"]) == ["Writing Bazel rules"]
+    persisted = BazelMigrations.get!(migration.id)
+    assert persisted.steps == updated.steps
+    assert persisted.steps["migrate"] == migration.steps["migrate"]
+    assert persisted.steps["cache"] == %{"state" => "pending"}
+    assert persisted.verified_at == nil
+    assert persisted.approved_at == nil
+    assert BazelMigrations.get!(other.id).steps == other.steps
+    assert {:error, :checks_not_passed} = BazelMigrations.verify(persisted)
+
+    for action <- ~w(Reading Comparing Adjusting Comparing Reading Writing Writing) do
+      assert {:ok, _} = ReportProgress.call(%{task | "action" => action}, context)
+    end
+
+    finished = BazelMigrations.put_step(migration, "migrate", "pass")
+
+    assert get_in(finished.steps, ["agent_progress", "trail"]) ==
+             Enum.map(~w(Writing Reading Comparing Adjusting Comparing Reading), &(&1 <> " Bazel rules"))
+
+    assert {:error, _} = ReportProgress.call(task, context)
   end
 
   test "only a run whose every check passed is verified, and only it activates the account",

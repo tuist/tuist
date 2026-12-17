@@ -122,7 +122,53 @@ defmodule Tuist.BazelMigrations do
   @doc "Sets one step's state and an optional bounded summary, then broadcasts."
   def put_step(%BazelMigration{} = migration, step, state, detail \\ nil) when step in @steps do
     entry = %{"state" => state, "detail" => detail, "at" => DateTime.to_iso8601(DateTime.utc_now(:second))}
-    update(migration, steps: Map.put(migration.steps, step, entry))
+    # The worker may still hold the snapshot from before the agent ran.
+    {1, [updated]} =
+      Repo.update_all(
+        from(m in BazelMigration,
+          where: m.id == ^migration.id,
+          select: m,
+          update: [
+            set: [
+              steps: fragment("? || ?", m.steps, type(^%{step => entry}, :map)),
+              updated_at: ^DateTime.utc_now(:second)
+            ]
+          ]
+        ),
+        []
+      )
+
+    Phoenix.PubSub.broadcast(Tuist.PubSub, topic(updated), {:bazel_migration, updated})
+    updated
+  end
+
+  @doc "Records the agent's current activity, separately from independently verified check states."
+  def report_agent_progress(id, label, visual) do
+    result =
+      Repo.transaction(fn ->
+        migration =
+          Repo.one(
+            from m in BazelMigration,
+              where: m.id == ^id and m.status == "running",
+              where: fragment("?->'migrate'->>'state' = 'running'", m.steps),
+              where: fragment("?->'migrate'->'detail'->>'agent' IS DISTINCT FROM 'done'", m.steps),
+              lock: "FOR UPDATE"
+          )
+
+        if is_nil(migration), do: Repo.rollback(:agent_not_running)
+        previous = get_in(migration.steps, ["agent_progress", "trail"]) || []
+        progress = %{"trail" => [label | previous] |> Enum.dedup() |> Enum.take(6), "visual" => visual}
+        migration |> Ecto.Changeset.change(steps: Map.put(migration.steps, "agent_progress", progress)) |> Repo.update!()
+      end)
+
+    case result do
+      {:ok, migration} ->
+        Phoenix.PubSub.broadcast(Tuist.PubSub, topic(migration), {:bazel_migration, migration})
+        :ok
+
+      _ ->
+        {:error, :agent_not_running}
+    end
   end
 
   def step_state(%BazelMigration{steps: steps}, step), do: get_in(steps, [step, "state"]) || "pending"

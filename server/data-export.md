@@ -882,6 +882,16 @@ shared host's capacity record. No new object-storage data is introduced.
 - Per-action Slack webhook destinations stored on automation alerts (channel id, channel name; the encrypted webhook URL embedded in the action payload is excluded as an authentication secret)
 
 ### Zero to Bazel migrations
+
+The run's `steps` JSON keeps the six most recent agent tasks under
+`agent_progress.trail`, newest first. Each combines an allowed action and
+subject. `agent_progress.visual` holds only the latest illustration's shape,
+motion, intensity and node count so the page can restore it after reconnecting.
+This is a user-visible activity report, never build or cache
+evidence. No free-text agent message or repository content is collected for it.
+It follows the run's account-lifetime retention and is included by exporting
+`steps` with `SELECT * FROM bazel_migrations WHERE account_id = $1`.
+
 - Bazel migration runs (`bazel_migrations` table): one row per consented run, owned by the account, with the requesting user and the Tuist project it created. Exports include the GitHub repository name, base branch and commit, project name, status, per-step states with bounded summaries (counts, durations, one source file name used as the control), any error message, the pull request branch and URL, and the consent, verification, approval, publication, creation and update timestamps. The only repository content stored is `deliverable` (Vault-encrypted JSON of the Bazel build files Tuist accepted from the agent, at most 2 MB) with its SHA-256 in `deliverable_sha256`; it is cleared when the pull request is opened and otherwise kept with the run, and exports include it decrypted. Other repository contents, agent output and build logs are never stored on the server; they stay in the run's two sandboxes (the agent's and the validation one), which are deleted when the run is verified or fails. Rows are deleted with the account; a deleted user or project leaves the run with that reference cleared. Run and publish jobs (`oban_jobs`, workers under `Tuist.BazelMigrations.Workers`) carry only the run's ID and follow the standard Oban pruning policy.
 - ChatGPT connections (`chatgpt_connections` table): at most one per user, created when the user signs in with ChatGPT; every migration's agent runs on that user's own plan. Exports include the OAuth client ID, the ChatGPT account subject and email from the verified ID token, the granted scope, the token expiry, and creation and update timestamps. Access and refresh tokens are Vault-encrypted at rest and excluded from exports as authentication material. Rows are deleted when the user disconnects ChatGPT or the user is deleted.
 - Zero to Bazel model keys (`bazel_model_keys` table): at most one per user, created when the user signs in with OpenRouter (which mints a key on their OpenRouter account) or pastes an OpenAI API key; that user's migrations run on it. Exports include the provider and creation and update timestamps. The key is Vault-encrypted at rest and excluded from exports as authentication material. Rows are deleted when the user disconnects the key or the user is deleted.

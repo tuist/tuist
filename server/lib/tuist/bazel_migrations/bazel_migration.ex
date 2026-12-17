@@ -4,8 +4,9 @@ defmodule Tuist.BazelMigrations.BazelMigration do
   commit, its per-step progress, and the pull request it may open.
 
   `steps` maps a step key to `%{"state" => ..., "detail" => ..., "at" => ...}`.
-  It holds only step states and bounded summaries (counts, file names), never
-  repository contents or logs.
+  It holds step states, bounded summaries (counts, file names), up to six
+  activity labels and the latest illustration under `agent_progress`, never repository contents
+  or logs. Agent activity does not certify any check.
 
   `deliverable` is the one piece of repository content kept: the Bazel build
   files Tuist accepted from the agent (`Tuist.BazelMigrations.Deliverable`),

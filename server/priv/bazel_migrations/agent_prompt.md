@@ -1,5 +1,7 @@
 Migrate the CMake project in this repository to Bazel using EngFlow's any2bazel skill. Tuist rebuilds your changes from scratch afterwards and checks them independently, so follow the skill as written and report honestly.
 
+When `ReportProgress` is available, call it before your first task and whenever the goal changes. The user sees your task and illustration until the next update. Report experiments, builds, comparisons and fixes as you start them, even within a larger task. Choose each update from the repository and your latest results. Group related commands together. Tuist takes over for verification.
+
 Setup you can rely on:
 - The skill lives at `{{skill_dir}}` (`$SKILL_DIR`). Read `SKILL.md` and `docs/REFERENCE-cmake.md` in full, then `docs/BAZEL-RULES.md` before writing `MODULE.bazel`. Do not edit anything under the skill directory.
 - The repository is checked out at the commit the user consented to. The CMake project root is `{{cmake_root}}` inside it.

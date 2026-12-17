@@ -35,7 +35,6 @@ defmodule TuistWeb.ZeroToBazel.LandingController do
         },
         StructuredMarkup.get_faq_structured_data(LandingHTML.faqs())
       ],
-      static: true,
       noindex: not launched?
     )
   end
