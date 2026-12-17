@@ -149,22 +149,26 @@ extension SandboxCommandService {
         done: String
     ) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
-        try await simulatorsService.sendSimulatorInput(
+        let sent = try await simulatorsService.sendSimulatorInput(
             accountHandle: accountHandle,
             serverURL: serverURL,
             simulatorID: simulatorID,
             input: input
         )
+        // The screen an input left is for a program to read, so it prints as JSON either way, like describe-ui.
+        if sent.screen != nil { return try Noora.current.json(sent) }
         try output(SimulatorInputSent(id: simulatorID, input: input.input.rawValue), options: options) { _ in done }
     }
 
-    /// Prints the accessibility tree as JSON either way: its frames are what `tap` and `swipe` take.
-    func describeSimulatorUI(options: SandboxOptions.Values, simulatorID: String) async throws {
+    /// Prints the accessibility tree as JSON either way: its frames are what `tap` and `swipe` take. With `short`,
+    /// only what to act on (`screen`).
+    func describeSimulatorUI(options: SandboxOptions.Values, simulatorID: String, short: Bool) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let ui = try await simulatorsService.getSimulatorUI(
             accountHandle: accountHandle,
             serverURL: serverURL,
-            simulatorID: simulatorID
+            simulatorID: simulatorID,
+            short: short
         )
         try Noora.current.json(ui)
     }

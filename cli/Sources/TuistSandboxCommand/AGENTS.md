@@ -47,13 +47,15 @@
   whose host is the server and whose account applies unless `--account` is passed.
   The simulator ID is an optional first positional (`SimulatorID`) that falls
   back to `TUIST_SIMULATOR_ID`. A command's other positional (`install`'s app,
-  `open-url`, `type`, `key`, `button`, `rotate`) is optional too and settled in
+  `open-url`, `type`, `fill`, `key`, `button`, `rotate`) is optional too and settled in
   `validate()` with `other = try simulator.resolve(other)`: a lone value that
   is not a UUID is that argument. So keep those arguments `String?` and parse
   them in `validate()`; a typed one would never receive a lone value.
   Options that take negative numbers (`location --latitude`, `--point`) parse
   with `.unconditional` (`.unconditionalSingleValue` for arrays), or
   ArgumentParser reads `-33.8` as a flag.
+  `--then-describe-ui` (`ThenDescribeUI`, on every input) and `describe-ui --short`
+  print the server's `screen` as JSON, whose shape `Tuist.Sandboxes.DeviceActions` owns.
 - `simulator open` (`SimulatorWindow`, macOS only) calls `openSimulatorView` and shows simstream's
   WebSocket (`infra/simstream/README.md`) in an AppKit window: VideoToolbox decodes the H.264 into
   IOSurfaces set as layer contents (AVSampleBufferDisplayLayer showed nothing for these untimed frames

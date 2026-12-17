@@ -9,6 +9,7 @@ import TuistHTTP
 public typealias ServerSimulator = Components.Schemas.Simulator
 public typealias ServerSimulatorInput = Operations.sendSimulatorInput.Input.Body.jsonPayload
 public typealias ServerSimulatorButton = ServerSimulatorInput.buttonPayload
+public typealias ServerSimulatorInputSent = Operations.sendSimulatorInput.Output.Ok.Body.jsonPayload
 public typealias ServerSimulatorUI = Operations.getSimulatorUI.Output.Ok.Body.jsonPayload
 public typealias ServerSimulatorScreenshot = Components.Schemas.SimulatorScreenshot
 public typealias ServerSimulatorAppInstalled = Components.Schemas.SimulatorAppInstalled
@@ -50,13 +51,16 @@ public protocol SimulatorsServicing: Sendable {
         waitSeconds: Int?
     ) async throws -> ServerSimulator
     func deleteSimulator(accountHandle: String, serverURL: URL, simulatorID: String) async throws
+    /// Sends one input; with `then_describe`, the answer carries the screen it left once it stopped changing.
     func sendSimulatorInput(
         accountHandle: String,
         serverURL: URL,
         simulatorID: String,
         input: ServerSimulatorInput
-    ) async throws
-    func getSimulatorUI(accountHandle: String, serverURL: URL, simulatorID: String) async throws -> ServerSimulatorUI
+    ) async throws -> ServerSimulatorInputSent
+    /// The accessibility tree, or with `short` only what an agent acts on (`screen`).
+    func getSimulatorUI(accountHandle: String, serverURL: URL, simulatorID: String, short: Bool) async throws
+        -> ServerSimulatorUI
     func getSimulatorScreenshot(accountHandle: String, serverURL: URL, simulatorID: String) async throws
         -> ServerSimulatorScreenshot
     /// Launches the installed app with the bundle identifier `appID`, restarting a running copy.
@@ -206,7 +210,7 @@ public struct SimulatorsService: SimulatorsServicing { // swiftlint:disable:this
         serverURL: URL,
         simulatorID: String,
         input: ServerSimulatorInput
-    ) async throws {
+    ) async throws -> ServerSimulatorInputSent {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).sendSimulatorInput(.init(
                 path: .init(account_handle: accountHandle, simulator_id: simulatorID),
@@ -214,7 +218,7 @@ public struct SimulatorsService: SimulatorsServicing { // swiftlint:disable:this
             ))
         }
         switch response {
-        case .ok: return
+        case let .ok(value): return try value.body.json
         case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case let .notFound(value): throw SandboxesServiceError.notFound(.init(try value.body.json))
@@ -227,10 +231,16 @@ public struct SimulatorsService: SimulatorsServicing { // swiftlint:disable:this
         }
     }
 
-    public func getSimulatorUI(accountHandle: String, serverURL: URL, simulatorID: String) async throws -> ServerSimulatorUI {
+    public func getSimulatorUI(
+        accountHandle: String,
+        serverURL: URL,
+        simulatorID: String,
+        short: Bool
+    ) async throws -> ServerSimulatorUI {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).getSimulatorUI(.init(
-                path: .init(account_handle: accountHandle, simulator_id: simulatorID)
+                path: .init(account_handle: accountHandle, simulator_id: simulatorID),
+                query: .init(short: short ? true : nil)
             ))
         }
         switch response {

@@ -912,7 +912,7 @@ public protocol APIProtocol: Sendable {
     func createAccountToken(_ input: Operations.createAccountToken.Input) async throws -> Operations.createAccountToken.Output
     /// Send input to a simulator.
     ///
-    /// Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.
+    /// Taps, fills a text field, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device. With `then_describe`, answers the screen the input left once it stopped changing.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/post(sendSimulatorInput)`.
@@ -4461,7 +4461,7 @@ extension APIProtocol {
     }
     /// Send input to a simulator.
     ///
-    /// Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.
+    /// Taps, fills a text field, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device. With `then_describe`, answers the screen the input left once it stopped changing.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/post(sendSimulatorInput)`.
@@ -4886,10 +4886,12 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/get(getSimulatorUI)`.
     public func getSimulatorUI(
         path: Operations.getSimulatorUI.Input.Path,
+        query: Operations.getSimulatorUI.Input.Query = .init(),
         headers: Operations.getSimulatorUI.Input.Headers = .init()
     ) async throws -> Operations.getSimulatorUI.Output {
         try await getSimulatorUI(Operations.getSimulatorUI.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -22546,15 +22548,16 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/end_y`.
             public var end_y: Swift.Double?
-            /// Tap the element with this accessibility identifier.
+            /// Tap or fill the element with this exact accessibility identifier.
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/id`.
             public var id: Swift.String?
-            /// `tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+            /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/input`.
             @frozen public enum inputPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case tap = "tap"
+                case fill = "fill"
                 case swipe = "swipe"
                 case _type = "type"
                 case key = "key"
@@ -22562,7 +22565,7 @@ public enum Components {
                 case pinch = "pinch"
                 case rotate = "rotate"
             }
-            /// `tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+            /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/input`.
             public var input: Components.Schemas.SimulatorDeviceInput.inputPayload
@@ -22570,7 +22573,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/key`.
             public var key: Swift.Int?
-            /// Tap the element with this accessibility label.
+            /// Tap or fill the element with this exact accessibility label.
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/label`.
             public var label: Swift.String?
@@ -22578,10 +22581,18 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/scale`.
             public var scale: Swift.Double?
-            /// Text to type into the focused field.
+            /// Text to type into the focused field, or a filled field's new text.
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/text`.
             public var text: Swift.String?
+            /// Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/then_describe`.
+            public var then_describe: Swift.Bool?
+            /// How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/wait_seconds`.
+            public var wait_seconds: Swift.Double?
             /// Points from the left, as the accessibility tree's frames give them; not screenshot pixels.
             ///
             /// - Remark: Generated from `#/components/schemas/SimulatorDeviceInput/x`.
@@ -22597,12 +22608,14 @@ public enum Components {
             ///   - direction: Which way `rotate` turns the device, a quarter turn.
             ///   - end_x: Where a swipe ends, in points from the left.
             ///   - end_y: Where a swipe ends, in points from the top.
-            ///   - id: Tap the element with this accessibility identifier.
-            ///   - input: `tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+            ///   - id: Tap or fill the element with this exact accessibility identifier.
+            ///   - input: `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
             ///   - key: A HID usage code, such as 40 for Return or 42 for Backspace.
-            ///   - label: Tap the element with this accessibility label.
+            ///   - label: Tap or fill the element with this exact accessibility label.
             ///   - scale: A pinch's end distance between the fingers over their start: above 1 zooms in, below 1 out.
-            ///   - text: Text to type into the focused field.
+            ///   - text: Text to type into the focused field, or a filled field's new text.
+            ///   - then_describe: Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen.
+            ///   - wait_seconds: How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
             ///   - x: Points from the left, as the accessibility tree's frames give them; not screenshot pixels.
             ///   - y: Points from the top.
             public init(
@@ -22616,6 +22629,8 @@ public enum Components {
                 label: Swift.String? = nil,
                 scale: Swift.Double? = nil,
                 text: Swift.String? = nil,
+                then_describe: Swift.Bool? = nil,
+                wait_seconds: Swift.Double? = nil,
                 x: Swift.Double? = nil,
                 y: Swift.Double? = nil
             ) {
@@ -22629,6 +22644,8 @@ public enum Components {
                 self.label = label
                 self.scale = scale
                 self.text = text
+                self.then_describe = then_describe
+                self.wait_seconds = wait_seconds
                 self.x = x
                 self.y = y
             }
@@ -22643,6 +22660,8 @@ public enum Components {
                 case label
                 case scale
                 case text
+                case then_describe
+                case wait_seconds
                 case x
                 case y
             }
@@ -22688,6 +22707,14 @@ public enum Components {
                     Swift.String.self,
                     forKey: .text
                 )
+                self.then_describe = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .then_describe
+                )
+                self.wait_seconds = try container.decodeIfPresent(
+                    Swift.Double.self,
+                    forKey: .wait_seconds
+                )
                 self.x = try container.decodeIfPresent(
                     Swift.Double.self,
                     forKey: .x
@@ -22707,6 +22734,8 @@ public enum Components {
                     "label",
                     "scale",
                     "text",
+                    "then_describe",
+                    "wait_seconds",
                     "x",
                     "y"
                 ])
@@ -25974,8 +26003,8 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePrebuild/platform`.
             @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case darwin = "darwin"
                 case linux = "linux"
+                case darwin = "darwin"
             }
             /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
             ///
@@ -28823,8 +28852,8 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookPreview/visibility`.
             @frozen public enum visibilityPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case _public = "public"
                 case _private = "private"
+                case _public = "public"
             }
             /// Sharing visibility of the preview. `null` for previews uploaded before the account had a default visibility configured.
             ///
@@ -36436,23 +36465,153 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/device`.
             public var device: Swift.String
+            /// The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/element`.
+            public var element: OpenAPIRuntime.OpenAPIObjectContainer?
             /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/input`.
             public var input: Swift.String
+            /// With `then_describe`: the screen the input left, once it stopped changing.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen`.
+            public struct screenPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen/affordances`.
+                public var affordances: [OpenAPIRuntime.OpenAPIObjectContainer]
+                /// The screen differs from before the input.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen/changed`.
+                public var changed: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen/disabled`.
+                public var disabled: [OpenAPIRuntime.OpenAPIObjectContainer]
+                /// The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen/keyboard`.
+                public var keyboard: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen/settle_ms`.
+                public var settle_ms: Swift.Int
+                /// The screen stopped changing for 300 ms; false when it still changed after 5 seconds.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen/settled`.
+                public var settled: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen/text`.
+                public var text: [Swift.String]
+                /// A list was cut to its first entries.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen/truncated`.
+                public var truncated: Swift.Bool
+                /// Creates a new `screenPayload`.
+                ///
+                /// - Parameters:
+                ///   - affordances:
+                ///   - changed: The screen differs from before the input.
+                ///   - disabled:
+                ///   - keyboard: The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.
+                ///   - settle_ms:
+                ///   - settled: The screen stopped changing for 300 ms; false when it still changed after 5 seconds.
+                ///   - text:
+                ///   - truncated: A list was cut to its first entries.
+                public init(
+                    affordances: [OpenAPIRuntime.OpenAPIObjectContainer],
+                    changed: Swift.Bool,
+                    disabled: [OpenAPIRuntime.OpenAPIObjectContainer],
+                    keyboard: Swift.Bool,
+                    settle_ms: Swift.Int,
+                    settled: Swift.Bool,
+                    text: [Swift.String],
+                    truncated: Swift.Bool
+                ) {
+                    self.affordances = affordances
+                    self.changed = changed
+                    self.disabled = disabled
+                    self.keyboard = keyboard
+                    self.settle_ms = settle_ms
+                    self.settled = settled
+                    self.text = text
+                    self.truncated = truncated
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case affordances
+                    case changed
+                    case disabled
+                    case keyboard
+                    case settle_ms
+                    case settled
+                    case text
+                    case truncated
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.affordances = try container.decode(
+                        [OpenAPIRuntime.OpenAPIObjectContainer].self,
+                        forKey: .affordances
+                    )
+                    self.changed = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .changed
+                    )
+                    self.disabled = try container.decode(
+                        [OpenAPIRuntime.OpenAPIObjectContainer].self,
+                        forKey: .disabled
+                    )
+                    self.keyboard = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .keyboard
+                    )
+                    self.settle_ms = try container.decode(
+                        Swift.Int.self,
+                        forKey: .settle_ms
+                    )
+                    self.settled = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .settled
+                    )
+                    self.text = try container.decode(
+                        [Swift.String].self,
+                        forKey: .text
+                    )
+                    self.truncated = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .truncated
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "affordances",
+                        "changed",
+                        "disabled",
+                        "keyboard",
+                        "settle_ms",
+                        "settled",
+                        "text",
+                        "truncated"
+                    ])
+                }
+            }
+            /// With `then_describe`: the screen the input left, once it stopped changing.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxDeviceInput/screen`.
+            public var screen: Components.Schemas.SandboxDeviceInput.screenPayload?
             /// Creates a new `SandboxDeviceInput`.
             ///
             /// - Parameters:
             ///   - device: The UDID of the device that received the input.
+            ///   - element: The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
             ///   - input:
+            ///   - screen: With `then_describe`: the screen the input left, once it stopped changing.
             public init(
                 device: Swift.String,
-                input: Swift.String
+                element: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                input: Swift.String,
+                screen: Components.Schemas.SandboxDeviceInput.screenPayload? = nil
             ) {
                 self.device = device
+                self.element = element
                 self.input = input
+                self.screen = screen
             }
             public enum CodingKeys: String, CodingKey {
                 case device
+                case element
                 case input
+                case screen
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -36460,13 +36619,23 @@ public enum Components {
                     Swift.String.self,
                     forKey: .device
                 )
+                self.element = try container.decodeIfPresent(
+                    OpenAPIRuntime.OpenAPIObjectContainer.self,
+                    forKey: .element
+                )
                 self.input = try container.decode(
                     Swift.String.self,
                     forKey: .input
                 )
+                self.screen = try container.decodeIfPresent(
+                    Components.Schemas.SandboxDeviceInput.screenPayload.self,
+                    forKey: .screen
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "device",
-                    "input"
+                    "element",
+                    "input",
+                    "screen"
                 ])
             }
         }
@@ -40727,22 +40896,107 @@ public enum Components {
             /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/device`.
             public var device: Swift.String
             /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/elements`.
-            public var elements: [OpenAPIRuntime.OpenAPIObjectContainer]
+            public var elements: [OpenAPIRuntime.OpenAPIObjectContainer]?
+            /// With `short`: the screen reduced to what an agent acts on, instead of `elements`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/screen`.
+            public struct screenPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/screen/affordances`.
+                public var affordances: [OpenAPIRuntime.OpenAPIObjectContainer]
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/screen/disabled`.
+                public var disabled: [OpenAPIRuntime.OpenAPIObjectContainer]
+                /// The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/screen/keyboard`.
+                public var keyboard: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/screen/text`.
+                public var text: [Swift.String]
+                /// A list was cut to its first entries.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/screen/truncated`.
+                public var truncated: Swift.Bool
+                /// Creates a new `screenPayload`.
+                ///
+                /// - Parameters:
+                ///   - affordances:
+                ///   - disabled:
+                ///   - keyboard: The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.
+                ///   - text:
+                ///   - truncated: A list was cut to its first entries.
+                public init(
+                    affordances: [OpenAPIRuntime.OpenAPIObjectContainer],
+                    disabled: [OpenAPIRuntime.OpenAPIObjectContainer],
+                    keyboard: Swift.Bool,
+                    text: [Swift.String],
+                    truncated: Swift.Bool
+                ) {
+                    self.affordances = affordances
+                    self.disabled = disabled
+                    self.keyboard = keyboard
+                    self.text = text
+                    self.truncated = truncated
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case affordances
+                    case disabled
+                    case keyboard
+                    case text
+                    case truncated
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.affordances = try container.decode(
+                        [OpenAPIRuntime.OpenAPIObjectContainer].self,
+                        forKey: .affordances
+                    )
+                    self.disabled = try container.decode(
+                        [OpenAPIRuntime.OpenAPIObjectContainer].self,
+                        forKey: .disabled
+                    )
+                    self.keyboard = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .keyboard
+                    )
+                    self.text = try container.decode(
+                        [Swift.String].self,
+                        forKey: .text
+                    )
+                    self.truncated = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .truncated
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "affordances",
+                        "disabled",
+                        "keyboard",
+                        "text",
+                        "truncated"
+                    ])
+                }
+            }
+            /// With `short`: the screen reduced to what an agent acts on, instead of `elements`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxDeviceUI/screen`.
+            public var screen: Components.Schemas.SandboxDeviceUI.screenPayload?
             /// Creates a new `SandboxDeviceUI`.
             ///
             /// - Parameters:
             ///   - device: The UDID of the device read.
             ///   - elements:
+            ///   - screen: With `short`: the screen reduced to what an agent acts on, instead of `elements`.
             public init(
                 device: Swift.String,
-                elements: [OpenAPIRuntime.OpenAPIObjectContainer]
+                elements: [OpenAPIRuntime.OpenAPIObjectContainer]? = nil,
+                screen: Components.Schemas.SandboxDeviceUI.screenPayload? = nil
             ) {
                 self.device = device
                 self.elements = elements
+                self.screen = screen
             }
             public enum CodingKeys: String, CodingKey {
                 case device
                 case elements
+                case screen
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -40750,13 +41004,18 @@ public enum Components {
                     Swift.String.self,
                     forKey: .device
                 )
-                self.elements = try container.decode(
+                self.elements = try container.decodeIfPresent(
                     [OpenAPIRuntime.OpenAPIObjectContainer].self,
                     forKey: .elements
                 )
+                self.screen = try container.decodeIfPresent(
+                    Components.Schemas.SandboxDeviceUI.screenPayload.self,
+                    forKey: .screen
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "device",
-                    "elements"
+                    "elements",
+                    "screen"
                 ])
             }
         }
@@ -81543,8 +81802,8 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/platform`.
                     @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case darwin = "darwin"
                         case linux = "linux"
+                        case darwin = "darwin"
                     }
                     /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
                     ///
@@ -126351,7 +126610,7 @@ public enum Operations {
     }
     /// Send input to a simulator.
     ///
-    /// Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.
+    /// Taps, fills a text field, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device. With `then_describe`, answers the screen the input left once it stopped changing.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/post(sendSimulatorInput)`.
@@ -126427,15 +126686,16 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/end_y`.
                     public var end_y: Swift.Double?
-                    /// Tap the element with this accessibility identifier.
+                    /// Tap or fill the element with this exact accessibility identifier.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/id`.
                     public var id: Swift.String?
-                    /// `tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+                    /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/input`.
                     @frozen public enum inputPayload: String, Codable, Hashable, Sendable, CaseIterable {
                         case tap = "tap"
+                        case fill = "fill"
                         case swipe = "swipe"
                         case _type = "type"
                         case key = "key"
@@ -126443,7 +126703,7 @@ public enum Operations {
                         case pinch = "pinch"
                         case rotate = "rotate"
                     }
-                    /// `tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+                    /// `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/input`.
                     public var input: Operations.sendSimulatorInput.Input.Body.jsonPayload.inputPayload
@@ -126451,7 +126711,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/key`.
                     public var key: Swift.Int?
-                    /// Tap the element with this accessibility label.
+                    /// Tap or fill the element with this exact accessibility label.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/label`.
                     public var label: Swift.String?
@@ -126459,10 +126719,18 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/scale`.
                     public var scale: Swift.Double?
-                    /// Text to type into the focused field.
+                    /// Text to type into the focused field, or a filled field's new text.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/text`.
                     public var text: Swift.String?
+                    /// Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/then_describe`.
+                    public var then_describe: Swift.Bool?
+                    /// How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/wait_seconds`.
+                    public var wait_seconds: Swift.Double?
                     /// Points from the left, as the accessibility tree's frames give them; not screenshot pixels.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/requestBody/json/x`.
@@ -126478,12 +126746,14 @@ public enum Operations {
                     ///   - direction: Which way `rotate` turns the device, a quarter turn.
                     ///   - end_x: Where a swipe ends, in points from the left.
                     ///   - end_y: Where a swipe ends, in points from the top.
-                    ///   - id: Tap the element with this accessibility identifier.
-                    ///   - input: `tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
+                    ///   - id: Tap or fill the element with this exact accessibility identifier.
+                    ///   - input: `tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`).
                     ///   - key: A HID usage code, such as 40 for Return or 42 for Backspace.
-                    ///   - label: Tap the element with this accessibility label.
+                    ///   - label: Tap or fill the element with this exact accessibility label.
                     ///   - scale: A pinch's end distance between the fingers over their start: above 1 zooms in, below 1 out.
-                    ///   - text: Text to type into the focused field.
+                    ///   - text: Text to type into the focused field, or a filled field's new text.
+                    ///   - then_describe: Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen.
+                    ///   - wait_seconds: How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
                     ///   - x: Points from the left, as the accessibility tree's frames give them; not screenshot pixels.
                     ///   - y: Points from the top.
                     public init(
@@ -126497,6 +126767,8 @@ public enum Operations {
                         label: Swift.String? = nil,
                         scale: Swift.Double? = nil,
                         text: Swift.String? = nil,
+                        then_describe: Swift.Bool? = nil,
+                        wait_seconds: Swift.Double? = nil,
                         x: Swift.Double? = nil,
                         y: Swift.Double? = nil
                     ) {
@@ -126510,6 +126782,8 @@ public enum Operations {
                         self.label = label
                         self.scale = scale
                         self.text = text
+                        self.then_describe = then_describe
+                        self.wait_seconds = wait_seconds
                         self.x = x
                         self.y = y
                     }
@@ -126524,6 +126798,8 @@ public enum Operations {
                         case label
                         case scale
                         case text
+                        case then_describe
+                        case wait_seconds
                         case x
                         case y
                     }
@@ -126569,6 +126845,14 @@ public enum Operations {
                             Swift.String.self,
                             forKey: .text
                         )
+                        self.then_describe = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: .then_describe
+                        )
+                        self.wait_seconds = try container.decodeIfPresent(
+                            Swift.Double.self,
+                            forKey: .wait_seconds
+                        )
                         self.x = try container.decodeIfPresent(
                             Swift.Double.self,
                             forKey: .x
@@ -126588,6 +126872,8 @@ public enum Operations {
                             "label",
                             "scale",
                             "text",
+                            "then_describe",
+                            "wait_seconds",
                             "x",
                             "y"
                         ])
@@ -126623,23 +126909,153 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/device`.
                         public var device: Swift.String
+                        /// The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/element`.
+                        public var element: OpenAPIRuntime.OpenAPIObjectContainer?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/input`.
                         public var input: Swift.String
+                        /// With `then_describe`: the screen the input left, once it stopped changing.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen`.
+                        public struct screenPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen/affordances`.
+                            public var affordances: [OpenAPIRuntime.OpenAPIObjectContainer]
+                            /// The screen differs from before the input.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen/changed`.
+                            public var changed: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen/disabled`.
+                            public var disabled: [OpenAPIRuntime.OpenAPIObjectContainer]
+                            /// The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen/keyboard`.
+                            public var keyboard: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen/settle_ms`.
+                            public var settle_ms: Swift.Int
+                            /// The screen stopped changing for 300 ms; false when it still changed after 5 seconds.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen/settled`.
+                            public var settled: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen/text`.
+                            public var text: [Swift.String]
+                            /// A list was cut to its first entries.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen/truncated`.
+                            public var truncated: Swift.Bool
+                            /// Creates a new `screenPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - affordances:
+                            ///   - changed: The screen differs from before the input.
+                            ///   - disabled:
+                            ///   - keyboard: The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.
+                            ///   - settle_ms:
+                            ///   - settled: The screen stopped changing for 300 ms; false when it still changed after 5 seconds.
+                            ///   - text:
+                            ///   - truncated: A list was cut to its first entries.
+                            public init(
+                                affordances: [OpenAPIRuntime.OpenAPIObjectContainer],
+                                changed: Swift.Bool,
+                                disabled: [OpenAPIRuntime.OpenAPIObjectContainer],
+                                keyboard: Swift.Bool,
+                                settle_ms: Swift.Int,
+                                settled: Swift.Bool,
+                                text: [Swift.String],
+                                truncated: Swift.Bool
+                            ) {
+                                self.affordances = affordances
+                                self.changed = changed
+                                self.disabled = disabled
+                                self.keyboard = keyboard
+                                self.settle_ms = settle_ms
+                                self.settled = settled
+                                self.text = text
+                                self.truncated = truncated
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case affordances
+                                case changed
+                                case disabled
+                                case keyboard
+                                case settle_ms
+                                case settled
+                                case text
+                                case truncated
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.affordances = try container.decode(
+                                    [OpenAPIRuntime.OpenAPIObjectContainer].self,
+                                    forKey: .affordances
+                                )
+                                self.changed = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .changed
+                                )
+                                self.disabled = try container.decode(
+                                    [OpenAPIRuntime.OpenAPIObjectContainer].self,
+                                    forKey: .disabled
+                                )
+                                self.keyboard = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .keyboard
+                                )
+                                self.settle_ms = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .settle_ms
+                                )
+                                self.settled = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .settled
+                                )
+                                self.text = try container.decode(
+                                    [Swift.String].self,
+                                    forKey: .text
+                                )
+                                self.truncated = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .truncated
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "affordances",
+                                    "changed",
+                                    "disabled",
+                                    "keyboard",
+                                    "settle_ms",
+                                    "settled",
+                                    "text",
+                                    "truncated"
+                                ])
+                            }
+                        }
+                        /// With `then_describe`: the screen the input left, once it stopped changing.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/200/content/json/screen`.
+                        public var screen: Operations.sendSimulatorInput.Output.Ok.Body.jsonPayload.screenPayload?
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
                         ///   - device: The UDID of the device that received the input.
+                        ///   - element: The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.
                         ///   - input:
+                        ///   - screen: With `then_describe`: the screen the input left, once it stopped changing.
                         public init(
                             device: Swift.String,
-                            input: Swift.String
+                            element: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                            input: Swift.String,
+                            screen: Operations.sendSimulatorInput.Output.Ok.Body.jsonPayload.screenPayload? = nil
                         ) {
                             self.device = device
+                            self.element = element
                             self.input = input
+                            self.screen = screen
                         }
                         public enum CodingKeys: String, CodingKey {
                             case device
+                            case element
                             case input
+                            case screen
                         }
                         public init(from decoder: any Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -126647,13 +127063,23 @@ public enum Operations {
                                 Swift.String.self,
                                 forKey: .device
                             )
+                            self.element = try container.decodeIfPresent(
+                                OpenAPIRuntime.OpenAPIObjectContainer.self,
+                                forKey: .element
+                            )
                             self.input = try container.decode(
                                 Swift.String.self,
                                 forKey: .input
                             )
+                            self.screen = try container.decodeIfPresent(
+                                Operations.sendSimulatorInput.Output.Ok.Body.jsonPayload.screenPayload.self,
+                                forKey: .screen
+                            )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "device",
-                                "input"
+                                "element",
+                                "input",
+                                "screen"
                             ])
                         }
                     }
@@ -143052,6 +143478,21 @@ public enum Operations {
                 }
             }
             public var path: Operations.getSimulatorUI.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/query`.
+            public struct Query: Sendable, Hashable {
+                /// Answer `screen` (what to act on, with ready input arguments, what is disabled and the text) instead of the whole tree.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/query/short`.
+                public var short: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - short: Answer `screen` (what to act on, with ready input arguments, what is disabled and the text) instead of the whole tree.
+                public init(short: Swift.Bool? = nil) {
+                    self.short = short
+                }
+            }
+            public var query: Operations.getSimulatorUI.Input.Query
             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/header`.
             public struct Headers: Sendable, Hashable {
                 public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorUI.AcceptableContentType>]
@@ -143068,12 +143509,15 @@ public enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             public init(
                 path: Operations.getSimulatorUI.Input.Path,
+                query: Operations.getSimulatorUI.Input.Query = .init(),
                 headers: Operations.getSimulatorUI.Input.Headers = .init()
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
             }
         }
@@ -143088,22 +143532,107 @@ public enum Operations {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/device`.
                         public var device: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/elements`.
-                        public var elements: [OpenAPIRuntime.OpenAPIObjectContainer]
+                        public var elements: [OpenAPIRuntime.OpenAPIObjectContainer]?
+                        /// With `short`: the screen reduced to what an agent acts on, instead of `elements`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/screen`.
+                        public struct screenPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/screen/affordances`.
+                            public var affordances: [OpenAPIRuntime.OpenAPIObjectContainer]
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/screen/disabled`.
+                            public var disabled: [OpenAPIRuntime.OpenAPIObjectContainer]
+                            /// The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/screen/keyboard`.
+                            public var keyboard: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/screen/text`.
+                            public var text: [Swift.String]
+                            /// A list was cut to its first entries.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/screen/truncated`.
+                            public var truncated: Swift.Bool
+                            /// Creates a new `screenPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - affordances:
+                            ///   - disabled:
+                            ///   - keyboard: The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.
+                            ///   - text:
+                            ///   - truncated: A list was cut to its first entries.
+                            public init(
+                                affordances: [OpenAPIRuntime.OpenAPIObjectContainer],
+                                disabled: [OpenAPIRuntime.OpenAPIObjectContainer],
+                                keyboard: Swift.Bool,
+                                text: [Swift.String],
+                                truncated: Swift.Bool
+                            ) {
+                                self.affordances = affordances
+                                self.disabled = disabled
+                                self.keyboard = keyboard
+                                self.text = text
+                                self.truncated = truncated
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case affordances
+                                case disabled
+                                case keyboard
+                                case text
+                                case truncated
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.affordances = try container.decode(
+                                    [OpenAPIRuntime.OpenAPIObjectContainer].self,
+                                    forKey: .affordances
+                                )
+                                self.disabled = try container.decode(
+                                    [OpenAPIRuntime.OpenAPIObjectContainer].self,
+                                    forKey: .disabled
+                                )
+                                self.keyboard = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .keyboard
+                                )
+                                self.text = try container.decode(
+                                    [Swift.String].self,
+                                    forKey: .text
+                                )
+                                self.truncated = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .truncated
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "affordances",
+                                    "disabled",
+                                    "keyboard",
+                                    "text",
+                                    "truncated"
+                                ])
+                            }
+                        }
+                        /// With `short`: the screen reduced to what an agent acts on, instead of `elements`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/200/content/json/screen`.
+                        public var screen: Operations.getSimulatorUI.Output.Ok.Body.jsonPayload.screenPayload?
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
                         ///   - device: The UDID of the device read.
                         ///   - elements:
+                        ///   - screen: With `short`: the screen reduced to what an agent acts on, instead of `elements`.
                         public init(
                             device: Swift.String,
-                            elements: [OpenAPIRuntime.OpenAPIObjectContainer]
+                            elements: [OpenAPIRuntime.OpenAPIObjectContainer]? = nil,
+                            screen: Operations.getSimulatorUI.Output.Ok.Body.jsonPayload.screenPayload? = nil
                         ) {
                             self.device = device
                             self.elements = elements
+                            self.screen = screen
                         }
                         public enum CodingKeys: String, CodingKey {
                             case device
                             case elements
+                            case screen
                         }
                         public init(from decoder: any Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -143111,13 +143640,18 @@ public enum Operations {
                                 Swift.String.self,
                                 forKey: .device
                             )
-                            self.elements = try container.decode(
+                            self.elements = try container.decodeIfPresent(
                                 [OpenAPIRuntime.OpenAPIObjectContainer].self,
                                 forKey: .elements
                             )
+                            self.screen = try container.decodeIfPresent(
+                                Operations.getSimulatorUI.Output.Ok.Body.jsonPayload.screenPayload.self,
+                                forKey: .screen
+                            )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "device",
-                                "elements"
+                                "elements",
+                                "screen"
                             ])
                         }
                     }
@@ -225704,11 +226238,11 @@ public enum Operations {
                     @frozen public enum build_systemPayload: String, Codable, Hashable, Sendable, CaseIterable {
                         case xcode = "xcode"
                         case gradle = "gradle"
+                        case mix = "mix"
                         case bazel = "bazel"
+                        case cargo = "cargo"
                         case struo = "struo"
                         case once = "once"
-                        case mix = "mix"
-                        case cargo = "cargo"
                     }
                     /// The build system used by the project.
                     ///

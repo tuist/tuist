@@ -4634,8 +4634,8 @@ components:
               x-struct:
               x-validate:
           required:
-            - start
             - end
+            - start
           type: object
           x-struct:
           x-validate:
@@ -9627,16 +9627,17 @@ components:
           x-struct:
           x-validate:
         id:
-          description: Tap the element with this accessibility identifier.
+          description: Tap or fill the element with this exact accessibility identifier.
           maxLength: 200
           minLength: 1
           type: string
           x-struct:
           x-validate:
         input:
-          description: "`tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
+          description: "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
           enum:
             - tap
+            - fill
             - swipe
             - type
             - key
@@ -9654,7 +9655,7 @@ components:
           x-struct:
           x-validate:
         label:
-          description: Tap the element with this accessibility label.
+          description: Tap or fill the element with this exact accessibility label.
           maxLength: 200
           minLength: 1
           type: string
@@ -9668,10 +9669,22 @@ components:
           x-struct:
           x-validate:
         text:
-          description: Text to type into the focused field.
+          description: Text to type into the focused field, or a filled field's new text.
           maxLength: 2000
           minLength: 1
           type: string
+          x-struct:
+          x-validate:
+        then_describe:
+          description: 'Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen.'
+          type: boolean
+          x-struct:
+          x-validate:
+        wait_seconds:
+          description: How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+          maximum: 30
+          minimum: 0
+          type: number
           x-struct:
           x-validate:
         x:
@@ -11941,8 +11954,8 @@ components:
         platform:
           description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
           enum:
-            - darwin
             - linux
+            - darwin
           type: string
           x-struct:
           x-validate:
@@ -13957,8 +13970,8 @@ components:
         visibility:
           description: Sharing visibility of the preview. `null` for previews uploaded before the account had a default visibility configured.
           enum:
-            - public
             - private
+            - public
           nullable: true
           type: string
           x-struct:
@@ -18596,8 +18609,80 @@ components:
           type: string
           x-struct:
           x-validate:
+        element:
+          description: 'The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.'
+          type: object
+          x-struct:
+          x-validate:
         input:
           type: string
+          x-struct:
+          x-validate:
+        screen:
+          additionalProperties: false
+          description: 'With `then_describe`: the screen the input left, once it stopped changing.'
+          properties:
+            affordances:
+              items:
+                description: 'An enabled element to act on, as `element`, with `input`: the exact `input` arguments that act on it (a `fill` for a text field, else a `tap`, by `id`, `label` or point).'
+                type: object
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            changed:
+              description: The screen differs from before the input.
+              type: boolean
+              x-struct:
+              x-validate:
+            disabled:
+              items:
+                description: An element's `type`, and its `label`, `id` and `value` when it has them.
+                type: object
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            keyboard:
+              description: 'The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.'
+              type: boolean
+              x-struct:
+              x-validate:
+            settle_ms:
+              type: integer
+              x-struct:
+              x-validate:
+            settled:
+              description: The screen stopped changing for 300 ms; false when it still changed after 5 seconds.
+              type: boolean
+              x-struct:
+              x-validate:
+            text:
+              items:
+                description: Text on screen outside the affordances, in reading order.
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            truncated:
+              description: A list was cut to its first entries.
+              type: boolean
+              x-struct:
+              x-validate:
+          required:
+            - affordances
+            - changed
+            - disabled
+            - keyboard
+            - settle_ms
+            - settled
+            - text
+            - truncated
+          type: object
           x-struct:
           x-validate:
       required:
@@ -21455,8 +21540,8 @@ components:
           x-struct:
           x-validate:
       required:
-        - upload_id
         - part_number
+        - upload_id
       title: GenerateShardUploadURLParams
       type: object
       x-struct:
@@ -21480,16 +21565,65 @@ components:
           x-validate:
         elements:
           items:
-            description: 'An accessibility element: its `AXLabel`, `AXUniqueId`, `AXValue`, `frame` (`x`, `y`, `width`, `height` in points), `role`, `type`, `enabled` and `children`.'
+            description: 'An accessibility element: its `AXLabel`, `AXUniqueId`, `AXValue`, `frame` (`x`, `y`, `width`, `height` in points), `role`, `type`, `enabled` and `children`. Absent with `short`.'
             type: object
             x-struct:
             x-validate:
           type: array
           x-struct:
           x-validate:
+        screen:
+          additionalProperties: false
+          description: 'With `short`: the screen reduced to what an agent acts on, instead of `elements`.'
+          properties:
+            affordances:
+              items:
+                description: 'An enabled element to act on, as `element`, with `input`: the exact `input` arguments that act on it (a `fill` for a text field, else a `tap`, by `id`, `label` or point).'
+                type: object
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            disabled:
+              items:
+                description: An element's `type`, and its `label`, `id` and `value` when it has them.
+                type: object
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            keyboard:
+              description: 'The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.'
+              type: boolean
+              x-struct:
+              x-validate:
+            text:
+              items:
+                description: Text on screen outside the affordances, in reading order.
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            truncated:
+              description: A list was cut to its first entries.
+              type: boolean
+              x-struct:
+              x-validate:
+          required:
+            - affordances
+            - disabled
+            - keyboard
+            - text
+            - truncated
+          type: object
+          x-struct:
+          x-validate:
       required:
         - device
-        - elements
       title: SandboxDeviceUI
       type: object
       x-struct:
@@ -37928,8 +38062,8 @@ paths:
                 platform:
                   description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
                   enum:
-                    - darwin
                     - linux
+                    - darwin
                   type: string
                   x-struct:
                   x-validate:
@@ -48405,9 +48539,9 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - expires_at
                   - id
                   - upload_url
+                  - expires_at
                 title: SimulatorUpload
                 type: object
                 x-struct:
@@ -53086,7 +53220,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input:
     post:
       callbacks: {}
-      description: Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.
+      description: Taps, fills a text field, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device. With `then_describe`, answers the screen the input left once it stopped changing.
       operationId: sendSimulatorInput
       parameters:
         - description: The account handle.
@@ -53142,16 +53276,17 @@ paths:
                   x-struct:
                   x-validate:
                 id:
-                  description: Tap the element with this accessibility identifier.
+                  description: Tap or fill the element with this exact accessibility identifier.
                   maxLength: 200
                   minLength: 1
                   type: string
                   x-struct:
                   x-validate:
                 input:
-                  description: "`tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
+                  description: "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
                   enum:
                     - tap
+                    - fill
                     - swipe
                     - type
                     - key
@@ -53169,7 +53304,7 @@ paths:
                   x-struct:
                   x-validate:
                 label:
-                  description: Tap the element with this accessibility label.
+                  description: Tap or fill the element with this exact accessibility label.
                   maxLength: 200
                   minLength: 1
                   type: string
@@ -53183,10 +53318,22 @@ paths:
                   x-struct:
                   x-validate:
                 text:
-                  description: Text to type into the focused field.
+                  description: Text to type into the focused field, or a filled field's new text.
                   maxLength: 2000
                   minLength: 1
                   type: string
+                  x-struct:
+                  x-validate:
+                then_describe:
+                  description: 'Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen.'
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                wait_seconds:
+                  description: How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5.
+                  maximum: 30
+                  minimum: 0
+                  type: number
                   x-struct:
                   x-validate:
                 x:
@@ -53221,8 +53368,80 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  element:
+                    description: 'The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`.'
+                    type: object
+                    x-struct:
+                    x-validate:
                   input:
                     type: string
+                    x-struct:
+                    x-validate:
+                  screen:
+                    additionalProperties: false
+                    description: 'With `then_describe`: the screen the input left, once it stopped changing.'
+                    properties:
+                      affordances:
+                        items:
+                          description: 'An enabled element to act on, as `element`, with `input`: the exact `input` arguments that act on it (a `fill` for a text field, else a `tap`, by `id`, `label` or point).'
+                          type: object
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      changed:
+                        description: The screen differs from before the input.
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      disabled:
+                        items:
+                          description: An element's `type`, and its `label`, `id` and `value` when it has them.
+                          type: object
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      keyboard:
+                        description: 'The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.'
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      settle_ms:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      settled:
+                        description: The screen stopped changing for 300 ms; false when it still changed after 5 seconds.
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      text:
+                        items:
+                          description: Text on screen outside the affordances, in reading order.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      truncated:
+                        description: A list was cut to its first entries.
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                    required:
+                      - affordances
+                      - changed
+                      - disabled
+                      - keyboard
+                      - settle_ms
+                      - settled
+                      - text
+                      - truncated
+                    type: object
                     x-struct:
                     x-validate:
                 required:
@@ -59351,6 +59570,14 @@ paths:
             type: string
             x-struct:
             x-validate:
+        - description: Answer `screen` (what to act on, with ready input arguments, what is disabled and the text) instead of the whole tree.
+          in: query
+          name: short
+          required: false
+          schema:
+            type: boolean
+            x-struct:
+            x-validate:
       responses:
         '200':
           content:
@@ -59365,16 +59592,65 @@ paths:
                     x-validate:
                   elements:
                     items:
-                      description: 'An accessibility element: its `AXLabel`, `AXUniqueId`, `AXValue`, `frame` (`x`, `y`, `width`, `height` in points), `role`, `type`, `enabled` and `children`.'
+                      description: 'An accessibility element: its `AXLabel`, `AXUniqueId`, `AXValue`, `frame` (`x`, `y`, `width`, `height` in points), `role`, `type`, `enabled` and `children`. Absent with `short`.'
                       type: object
                       x-struct:
                       x-validate:
                     type: array
                     x-struct:
                     x-validate:
+                  screen:
+                    additionalProperties: false
+                    description: 'With `short`: the screen reduced to what an agent acts on, instead of `elements`.'
+                    properties:
+                      affordances:
+                        items:
+                          description: 'An enabled element to act on, as `element`, with `input`: the exact `input` arguments that act on it (a `fill` for a text field, else a `tap`, by `id`, `label` or point).'
+                          type: object
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      disabled:
+                        items:
+                          description: An element's `type`, and its `label`, `id` and `value` when it has them.
+                          type: object
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      keyboard:
+                        description: 'The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`.'
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      text:
+                        items:
+                          description: Text on screen outside the affordances, in reading order.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      truncated:
+                        description: A list was cut to its first entries.
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                    required:
+                      - affordances
+                      - disabled
+                      - keyboard
+                      - text
+                      - truncated
+                    type: object
+                    x-struct:
+                    x-validate:
                 required:
                   - device
-                  - elements
                 title: SandboxDeviceUI
                 type: object
                 x-struct:
@@ -87642,11 +87918,11 @@ paths:
                   enum:
                     - xcode
                     - gradle
+                    - mix
                     - bazel
+                    - cargo
                     - struo
                     - once
-                    - mix
-                    - cargo
                   type: string
                   x-struct:
                   x-validate:

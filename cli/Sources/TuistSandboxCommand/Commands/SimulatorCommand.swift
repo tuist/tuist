@@ -34,6 +34,7 @@ public struct SimulatorCommand: AsyncParsableCommand {
                 SimulatorTapCommand.self,
                 SimulatorSwipeCommand.self,
                 SimulatorTypeCommand.self,
+                SimulatorFillCommand.self,
                 SimulatorKeyCommand.self,
                 SimulatorButtonCommand.self,
                 SimulatorPinchCommand.self,
@@ -278,11 +279,18 @@ public struct SimulatorDescribeUICommand: AsyncParsableCommand, NooraReadyComman
     public static let configuration = CommandConfiguration(
         commandName: "describe-ui",
         abstract: "Print the simulator's accessibility tree as JSON.",
-        discussion: "Each element has its AXLabel, AXUniqueId, AXValue, role and frame in points, which tap and swipe take."
+        discussion: """
+        Each element has its AXLabel, AXUniqueId, AXValue, role and frame in points, which tap and swipe take. With \
+        --short, prints only `screen`: the `affordances` to act on, each with the exact input that acts on it, the \
+        `disabled` elements and the screen's `text`, about a tenth of the tree's size.
+        """
     )
 
     @OptionGroup var simulator: SimulatorID
     @OptionGroup var options: SandboxOptions
+
+    @Flag(name: .long, help: "Print only what to act on, what is disabled and the text, instead of the whole tree.")
+    var short = false
 
     public mutating func validate() throws {
         try simulator.resolve()
@@ -291,7 +299,7 @@ public struct SimulatorDescribeUICommand: AsyncParsableCommand, NooraReadyComman
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
-        try await SandboxCommandService().describeSimulatorUI(options: options.values, simulatorID: simulator.id)
+        try await SandboxCommandService().describeSimulatorUI(options: options.values, simulatorID: simulator.id, short: short)
     }
 }
 
@@ -353,21 +361,42 @@ public struct SimulatorOpenCommand: AsyncParsableCommand, NooraReadyCommand {
     }
 }
 
+/// `--then-describe-ui` on every input: the server waits for the screen to stop changing and answers it, so an agent
+/// needs no sleep and describe-ui after each input.
+struct ThenDescribeUI: ParsableArguments {
+    @Flag(
+        name: .customLong("then-describe-ui"),
+        help: """
+        Wait until the screen stops changing (up to 5 seconds) and print it as JSON: whether it changed, what to act on \
+        next with the exact input for each, what is disabled and the text on screen.
+        """
+    )
+    var enabled = false
+
+    var value: Bool? { enabled ? true : nil }
+}
+
 public struct SimulatorTapCommand: AsyncParsableCommand, NooraReadyCommand {
     public init() {}
 
     public static let configuration = CommandConfiguration(
         commandName: "tap",
-        abstract: "Tap a point, or the element with an accessibility identifier or label."
+        abstract: "Tap a point, or the element with an accessibility identifier or label.",
+        discussion: """
+        A tap by --id or --label waits for exactly one enabled element with that exact identifier or label, and sends \
+        nothing when several match or the one is disabled, listing them with their identifier and point.
+        """
     )
 
     @OptionGroup var simulator: SimulatorID
     @OptionGroup var options: SandboxOptions
+    @OptionGroup var thenDescribe: ThenDescribeUI
 
     @Option(help: "Points from the left, as describe-ui's frames give them; not screenshot pixels.") var x: Double?
     @Option(help: "Points from the top.") var y: Double?
     @Option(name: .customLong("id"), help: "The element's accessibility identifier.") var elementID: String?
     @Option(help: "The element's accessibility label.") var label: String?
+    @Option(help: "Seconds a tap by --id or --label waits for its element, 0-30. Defaults to 5.") var wait: Double?
 
     public var jsonThroughNoora: Bool { true }
 
@@ -385,7 +414,15 @@ public struct SimulatorTapCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
             simulatorID: simulator.id,
-            input: .init(id: elementID, input: .tap, label: label, x: x, y: y),
+            input: .init(
+                id: elementID,
+                input: .tap,
+                label: label,
+                then_describe: thenDescribe.value,
+                wait_seconds: wait,
+                x: x,
+                y: y
+            ),
             done: "Tapped \(target)."
         )
     }
@@ -402,6 +439,8 @@ public struct SimulatorSwipeCommand: AsyncParsableCommand, NooraReadyCommand {
     @OptionGroup var simulator: SimulatorID
     @OptionGroup var options: SandboxOptions
 
+    @OptionGroup var thenDescribe: ThenDescribeUI
+
     @Option(help: "Where the swipe starts, in points from the left.") var x: Double
     @Option(help: "Where the swipe starts, in points from the top.") var y: Double
     @Option(help: "Where the swipe ends, in points from the left.") var endX: Double
@@ -417,7 +456,7 @@ public struct SimulatorSwipeCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
             simulatorID: simulator.id,
-            input: .init(end_x: endX, end_y: endY, input: .swipe, x: x, y: y),
+            input: .init(end_x: endX, end_y: endY, input: .swipe, then_describe: thenDescribe.value, x: x, y: y),
             done: "Swiped from (\(x), \(y)) to (\(endX), \(endY))."
         )
     }
@@ -434,6 +473,7 @@ public struct SimulatorTypeCommand: AsyncParsableCommand, NooraReadyCommand {
     @OptionGroup var simulator: SimulatorID
     @Argument(help: "The text to type. Text that is itself a UUID needs the simulator ID before it.") var text: String?
     @OptionGroup var options: SandboxOptions
+    @OptionGroup var thenDescribe: ThenDescribeUI
 
     public var jsonThroughNoora: Bool { true }
 
@@ -447,8 +487,55 @@ public struct SimulatorTypeCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
             simulatorID: simulator.id,
-            input: .init(input: ._type, text: text),
+            input: .init(input: ._type, text: text, then_describe: thenDescribe.value),
             done: "Typed \(text.count) characters."
+        )
+    }
+}
+
+public struct SimulatorFillCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "fill",
+        abstract: "Replace the text of the text field with an accessibility identifier or label.",
+        discussion: """
+        It taps the field to focus it, selects its text and types over it, and waits for the field like \\
+        `tap --id` or `--label` does.
+        """
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @Argument(help: "The field's new text. Text that is itself a UUID needs the simulator ID before it.") var text: String?
+    @OptionGroup var options: SandboxOptions
+    @OptionGroup var thenDescribe: ThenDescribeUI
+
+    @Option(name: .customLong("id"), help: "The field's accessibility identifier.") var elementID: String?
+    @Option(help: "The field's accessibility label.") var label: String?
+    @Option(help: "Seconds to wait for the field, 0-30. Defaults to 5.") var wait: Double?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        text = try simulator.resolve(text)
+        guard text != nil else { throw ValidationError("Missing expected argument '<text>'") }
+        guard (elementID == nil) != (label == nil) else { throw ValidationError("Pass --id or --label.") }
+    }
+
+    public func run() async throws {
+        let text = text ?? ""
+        try await SandboxCommandService().sendSimulatorInput(
+            options: options.values,
+            simulatorID: simulator.id,
+            input: .init(
+                id: elementID,
+                input: .fill,
+                label: label,
+                text: text,
+                then_describe: thenDescribe.value,
+                wait_seconds: wait
+            ),
+            done: "Filled \(label.map { "\"\($0)\"" } ?? elementID ?? "the field") with \(text.count) characters."
         )
     }
 }
@@ -465,6 +552,7 @@ public struct SimulatorKeyCommand: AsyncParsableCommand, NooraReadyCommand {
     // A string, because a lone code first lands in the optional simulator ID before `validate()` moves it.
     @Argument(help: "The HID usage code, 0-255.") var code: String?
     @OptionGroup var options: SandboxOptions
+    @OptionGroup var thenDescribe: ThenDescribeUI
 
     public var jsonThroughNoora: Bool { true }
 
@@ -480,7 +568,7 @@ public struct SimulatorKeyCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
             simulatorID: simulator.id,
-            input: .init(input: .key, key: keyCode),
+            input: .init(input: .key, key: keyCode, then_describe: thenDescribe.value),
             done: "Pressed key \(keyCode)."
         )
     }
@@ -504,6 +592,7 @@ public struct SimulatorButtonCommand: AsyncParsableCommand, NooraReadyCommand {
     // A string, because a lone button first lands in the optional simulator ID before `validate()` moves it.
     @Argument(help: "home, lock, side-button, siri or apple-pay.") var name: String?
     @OptionGroup var options: SandboxOptions
+    @OptionGroup var thenDescribe: ThenDescribeUI
 
     public var jsonThroughNoora: Bool { true }
 
@@ -521,7 +610,11 @@ public struct SimulatorButtonCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
             simulatorID: simulator.id,
-            input: .init(button: ServerSimulatorButton(rawValue: button.rawValue), input: .button),
+            input: .init(
+                button: ServerSimulatorButton(rawValue: button.rawValue),
+                input: .button,
+                then_describe: thenDescribe.value
+            ),
             done: "Pressed \(button.rawValue)."
         )
     }
@@ -708,6 +801,7 @@ public struct SimulatorPinchCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var simulator: SimulatorID
     @OptionGroup var options: SandboxOptions
+    @OptionGroup var thenDescribe: ThenDescribeUI
 
     @Option(help: "The fingers' end distance over their start, 0.05-10: above 1 zooms in, below 1 out.") var scale: Double
     @Option(help: "The pinch's center in points from the left, with --y. Defaults to the screen's center.") var x: Double?
@@ -727,7 +821,7 @@ public struct SimulatorPinchCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
             simulatorID: simulator.id,
-            input: .init(input: .pinch, scale: scale, x: x, y: y),
+            input: .init(input: .pinch, scale: scale, then_describe: thenDescribe.value, x: x, y: y),
             done: scale > 1 ? "Pinched out to zoom in \(scale)×." : "Pinched in to zoom out \(scale)×."
         )
     }
@@ -745,6 +839,7 @@ public struct SimulatorRotateCommand: AsyncParsableCommand, NooraReadyCommand {
     // A string, because a lone direction first lands in the optional simulator ID before `validate()` moves it.
     @Argument(help: "left or right.") var direction: String?
     @OptionGroup var options: SandboxOptions
+    @OptionGroup var thenDescribe: ThenDescribeUI
 
     public var jsonThroughNoora: Bool { true }
 
@@ -758,7 +853,7 @@ public struct SimulatorRotateCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
             simulatorID: simulator.id,
-            input: .init(direction: .init(rawValue: direction ?? ""), input: .rotate),
+            input: .init(direction: .init(rawValue: direction ?? ""), input: .rotate, then_describe: thenDescribe.value),
             done: "Rotated \(direction ?? "")."
         )
     }
