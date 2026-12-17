@@ -93,6 +93,8 @@ guest() { # ID SCRIPT: runs as root, prints stdout, fails on a non-zero exit.
 }
 field() { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print }' <<< "$2"; }
 shape='"template":"default","vcpus":2,"memory_mb":4096,"workspace_gb":2'
+# sandboxd names a network namespace by the first 12 characters of the ID,
+# so IDs here differ within them.
 
 # A server holding a token only in its own memory, the same token in tmpfs,
 # and a file on the workspace disk. setsid detaches it from the exec.
@@ -131,7 +133,7 @@ run_case() { # NAME DAEMON_ENV...
 
   local randoms=()
   for i in $(seq "$reps"); do
-    local id="fork-$name-$i" start response
+    local id="f-$name-$i" start response
     start=$(date +%s%N)
     response=$(api POST /v1/sandboxes --data "{\"id\":\"$id\",$shape,\"hostname\":\"$id\",\"from_disk_snapshot\":\"mem-$name\"}")
     echo "$name memory $(jq -r .boot_ms <<< "$response") $(( ($(date +%s%N) - start) / 1000000 ))" | tee -a "$evidence/creates.txt"
@@ -153,12 +155,12 @@ run_case() { # NAME DAEMON_ENV...
   echo "$name distinct_random $distinct of $reps" | tee -a "$evidence/rng.txt"
 
   # A fork's own pause and resume.
-  api POST "/v1/sandboxes/fork-$name-1/pause" --data '{}' >/dev/null
-  api POST "/v1/sandboxes/fork-$name-1/resume" --data '{}' >/dev/null
-  [[ $(field served "$(guest "fork-$name-1" "$fork_check")") == "$token" ]] || { echo "fork-$name-1 lost its server across a pause"; exit 1; }
+  api POST "/v1/sandboxes/f-$name-1/pause" --data '{}' >/dev/null
+  api POST "/v1/sandboxes/f-$name-1/resume" --data '{}' >/dev/null
+  [[ $(field served "$(guest "f-$name-1" "$fork_check")") == "$token" ]] || { echo "f-$name-1 lost its server across a pause"; exit 1; }
 
   for i in $(seq "$reps"); do
-    local id="cold-$name-$i" start response
+    local id="c-$name-$i" start response
     start=$(date +%s%N)
     response=$(api POST /v1/sandboxes --data "{\"id\":\"$id\",$shape,\"from_disk_snapshot\":\"disk-$name\"}")
     echo "$name disk $(jq -r .boot_ms <<< "$response") $(( ($(date +%s%N) - start) / 1000000 ))" | tee -a "$evidence/creates.txt"
