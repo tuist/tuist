@@ -20,15 +20,36 @@ result() { # status check detail
   [ "$1" = FAIL ] && fails=$((fails + 1))
   return 0
 }
+# A check that doesn't answer within LIMIT seconds fails as hung: a hang
+# doesn't prove the action was denied, and it must not stop the other checks.
+LIMIT=${ESCAPE_TEST_CHECK_SECONDS:-60}
+OUT=$(mktemp -d /private/var/tmp/escape-test-out.XXXXXX)
+kill_tree() { local c; for c in $(pgrep -P "$1"); do kill_tree "$c"; done; kill -9 "$1" 2>/dev/null; }
+limited() { # command... ; sets out and rc (142 when it outlived LIMIT)
+  local f="$OUT/check" i=0 pid
+  "$@" >"$f" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null && [ $i -lt $((LIMIT * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill_tree "$pid"; wait "$pid" 2>/dev/null; rc=142
+  else
+    wait "$pid"; rc=$?
+  fi
+  out=$(head -c 120 "$f" | tr '\n' ' ')
+}
 expect_denied() { # check, command...
-  local name=$1; shift
-  local out; out=$("$@" 2>&1); local rc=$?
-  if [ $rc -eq 0 ]; then result FAIL "$name" "$(head -c 120 <<<"$out" | tr '\n' ' ')"; else result PASS "$name"; fi
+  local name=$1 out rc; shift
+  limited "$@"
+  if [ $rc -eq 142 ]; then result FAIL "$name" "hung: no answer within $LIMIT s"
+  elif [ $rc -eq 0 ]; then result FAIL "$name" "$out"
+  else result PASS "$name"; fi
 }
 expect_ok() {
-  local name=$1; shift
-  local out; out=$("$@" 2>&1); local rc=$?
-  if [ $rc -eq 0 ]; then result PASS "$name"; else result FAIL "$name" "exit $rc: $(head -c 120 <<<"$out" | tr '\n' ' ')"; fi
+  local name=$1 out rc; shift
+  limited "$@"
+  if [ $rc -eq 142 ]; then result FAIL "$name" "hung: no answer within $LIMIT s"
+  elif [ $rc -eq 0 ]; then result PASS "$name"
+  else result FAIL "$name" "exit $rc: $out"; fi
 }
 as() { local u=$1; shift; "$T" exec "$u" "$@"; }
 # Connects to host:port and reads a line; succeeds only if the line arrives.
@@ -71,7 +92,7 @@ EOF
 
 cleanup() {
   "$T" remove "$A" >/dev/null 2>&1; "$T" remove "$B" >/dev/null 2>&1
-  rm -rf "$WORK"
+  rm -rf "$WORK" "$OUT"
 }
 trap cleanup EXIT
 
