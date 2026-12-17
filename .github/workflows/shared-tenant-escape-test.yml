@@ -52,7 +52,17 @@ jobs:
         run: |
           set -euo pipefail
           tart delete "$VM_NAME" 2>/dev/null || true
-          tart clone "$IMAGE" "$VM_NAME"
+          # Clone by digest: tart clone of a tag reuses this host's cached copy
+          # of that tag, so on 2026-12-17 five runs tested the image from an
+          # earlier derive instead of the one just pushed (no bake marker,
+          # no cron.allow, sticky bits gone).
+          ref="$IMAGE"
+          if [[ "$IMAGE" != *@sha256:* ]]; then
+            echo "$TART_REGISTRY_PASSWORD" | crane auth login --username "$TART_REGISTRY_USERNAME" --password-stdin ghcr.io
+            ref="${IMAGE%:*}@$(crane digest "$IMAGE")"
+          fi
+          echo "Testing ${IMAGE} as ${ref}"
+          tart clone "$ref" "$VM_NAME"
           # As close to the macOS sandbox shape (8 vCPU / 24 GiB), where the
           # SIP-off results were measured, as the builder allows: at the image's
           # default (4 vCPU / 8 GiB) two booting simulators starved the guest
