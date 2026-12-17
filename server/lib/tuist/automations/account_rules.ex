@@ -1,7 +1,7 @@
 defmodule Tuist.Automations.AccountRules do
   @moduledoc """
-  Account-owned automation definitions. The evaluator still sees ordinary
-  project alerts; only the definition and binding membership are shared.
+  Account-owned automation definitions. Spend is evaluated once per account;
+  project signals have a separate alert for each project.
   """
   use Ecto.Schema
 
@@ -12,6 +12,7 @@ defmodule Tuist.Automations.AccountRules do
   alias Tuist.Automations
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Automations.Alerts.Revision
+  alias Tuist.Billing
   alias Tuist.Projects.Project
   alias Tuist.Repo
 
@@ -19,6 +20,10 @@ defmodule Tuist.Automations.AccountRules do
   schema "automation_account_rules" do
     field :account_id, :integer
     field :all_projects, :boolean
+    field :spend_period_start, :utc_datetime
+    field :spend_period_end, :utc_datetime
+    field :pending_spend_period_start, :utc_datetime
+    field :last_spend_period_start, :utc_datetime
     field :name, :string
     field :enabled, :boolean, default: true
     field :monitor_type, :string
@@ -62,8 +67,21 @@ defmodule Tuist.Automations.AccountRules do
 
   def create(account_id, targets, attrs, opts \\ []) do
     write(account_id, fn ->
-      save(%__MODULE__{account_id: account_id}, [], targets, attrs, opts)
+      rule = %__MODULE__{account_id: account_id}
+      rule = if targets == :account, do: initial_spend_period(rule), else: rule
+      save(rule, [], targets, attrs, opts)
     end)
+  end
+
+  # A rule created in the last hour may not run until after renewal.
+  defp initial_spend_period(rule) do
+    case Billing.get_current_active_subscription(%Account{id: rule.account_id}) do
+      %{plan: plan, current_period_start: start, current_period_end: finish} when plan in [:pro, :enterprise] ->
+        %{rule | spend_period_start: start, spend_period_end: finish}
+
+      _ ->
+        rule
+    end
   end
 
   def promote(account_id, %Alert{} = alert, targets, attrs, opts \\ []) do
@@ -136,9 +154,14 @@ defmodule Tuist.Automations.AccountRules do
   end
 
   defp save(rule, alerts, targets, attrs, opts) do
+    account_rule? = rule.monitor_type == "spend"
+    if rule.id && account_rule? != (targets == :account), do: Repo.rollback(:invalid_targets)
+
     ids = project_ids(rule.account_id, targets)
     template = struct!(%Alert{}, definition(rule))
-    changeset = template |> Alert.definition_changeset(attrs, rule.account_id) |> Changeset.validate_required(@fields)
+
+    changeset =
+      template |> Alert.definition_changeset(attrs, rule.account_id, targets) |> Changeset.validate_required(@fields)
 
     case Changeset.apply_action(changeset, :validate) do
       {:error, reason} ->
@@ -163,6 +186,8 @@ defmodule Tuist.Automations.AccountRules do
   defp definition(source) do
     source |> Map.take(@fields) |> Map.update!(:trigger_config, &Map.delete(&1, @existing_matches))
   end
+
+  defp project_ids(_account_id, :account), do: []
 
   defp project_ids(account_id, targets) do
     # A transfer may already hold the project row while its trigger waits for

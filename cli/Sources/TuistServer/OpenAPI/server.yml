@@ -7971,7 +7971,7 @@ components:
       x-struct:
       x-validate:
     WebhookAutomationTriggeredEvent:
-      description: Fires when a test case, project event or regression triggers an automation with a Send webhook action targeting this endpoint.
+      description: Fires when a test case, project event, regression or spend threshold triggers an automation targeting this endpoint.
       properties:
         automation:
           $ref: '#/components/schemas/WebhookAutomation'
@@ -8091,8 +8091,60 @@ components:
               required:
                 - git_branch
                 - is_ci
-                - test_run_id
                 - project_id
+                - test_run_id
+              type: object
+              x-struct:
+              x-validate:
+            - properties:
+                account_name:
+                  type: string
+                  x-struct:
+                  x-validate:
+                amount_cents:
+                  format: int64
+                  type: integer
+                  x-struct:
+                  x-validate:
+                currency:
+                  type: string
+                  x-struct:
+                  x-validate:
+                measure:
+                  enum:
+                    - actual
+                    - projected
+                  type: string
+                  x-struct:
+                  x-validate:
+                period_end:
+                  format: date-time
+                  type: string
+                  x-struct:
+                  x-validate:
+                period_start:
+                  format: date-time
+                  type: string
+                  x-struct:
+                  x-validate:
+                product:
+                  type: string
+                  x-struct:
+                  x-validate:
+                threshold_cents:
+                  format: int64
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - product
+                - currency
+                - account_name
+                - period_start
+                - period_end
+                - measure
+                - amount_cents
+                - threshold_cents
               type: object
               x-struct:
               x-validate:

@@ -31,6 +31,7 @@ defmodule Tuist.Automations.Alerts.Alert do
   @max_rolling_window_size 1000
 
   def monitor_types, do: @monitor_types
+  def notification_signals, do: ["spend" | Signals.project_monitors() ++ Signals.regressions()]
 
   @doc """
   Subscription keys recognised on the `test_updated` monitor's
@@ -163,7 +164,7 @@ defmodule Tuist.Automations.Alerts.Alert do
     |> definition_changeset(attrs, nil)
   end
 
-  def definition_changeset(alert, attrs, account_id) do
+  def definition_changeset(alert, attrs, account_id, targets \\ :project) do
     alert
     |> cast(attrs, [
       :name,
@@ -177,7 +178,7 @@ defmodule Tuist.Automations.Alerts.Alert do
       :recovery_actions
     ])
     |> validate_required([:name, :monitor_type])
-    |> validate_inclusion(:monitor_type, @monitor_types)
+    |> validate_inclusion(:monitor_type, if(targets == :account, do: ["spend"], else: @monitor_types))
     |> validate_cadence()
     |> validate_actions(:trigger_actions, require_present: true)
     |> validate_actions(:recovery_actions, require_present: false)
@@ -236,8 +237,7 @@ defmodule Tuist.Automations.Alerts.Alert do
       not Enum.all?(actions, &valid_action?/1) ->
         add_error(changeset, field, "contains invalid actions")
 
-      (Signals.project_event?(monitor) or Signals.regression?(monitor)) and
-          not Enum.all?(actions, &immediate_notification?/1) ->
+      monitor in notification_signals() and not Enum.all?(actions, &immediate_notification?/1) ->
         add_error(changeset, field, "only immediate Slack messages and webhooks are available for this signal")
 
       Enum.count(actions, &change_state_action?/1) > 1 ->
@@ -321,6 +321,17 @@ defmodule Tuist.Automations.Alerts.Alert do
       disabling_only?(changeset) ->
         changeset
 
+      monitor == "spend" ->
+        changeset =
+          if valid_spend_config?(get_field(changeset, :trigger_config)),
+            do: changeset,
+            else: add_error(changeset, :trigger_config, "invalid spend condition")
+
+        changeset
+        |> put_change(:cadence, "1h")
+        |> validate_empty_config(:recovery_config)
+        |> reject_recovery()
+
       Signals.project_event?(monitor) ->
         changeset
         |> validate_empty_config(:trigger_config)
@@ -336,6 +347,13 @@ defmodule Tuist.Automations.Alerts.Alert do
         validate_monitor_config(changeset)
     end
   end
+
+  def valid_spend_config?(%{"measure" => measure, "product" => product, "threshold_cents" => cents} = config) do
+    map_size(config) == 3 and measure in ~w(actual projected) and
+      product in ~w(all runners cache tests sandboxes remote_execution storage) and is_integer(cents) and cents > 0
+  end
+
+  def valid_spend_config?(_), do: false
 
   defp validate_empty_config(changeset, field) do
     if get_field(changeset, field) == %{},

@@ -262,10 +262,7 @@ defmodule Tuist.Runners.Allowance do
     remote_execution_ms =
       billable_units(trial_window, period_start, usage_end, &RemoteExecutionUsage.compute_units(account_id, &1, &2))
 
-    Money.subtract(
-      Prepaid.on_demand_cost_for_milliseconds(:linux, billed_milliseconds(:linux, runner_ms + remote_execution_ms)),
-      Prepaid.on_demand_cost_for_milliseconds(:linux, billed_milliseconds(:linux, runner_ms))
-    )
+    Money.subtract(billed_cost(:linux, runner_ms + remote_execution_ms), billed_cost(:linux, runner_ms))
   end
 
   @doc """
@@ -301,11 +298,7 @@ defmodule Tuist.Runners.Allowance do
        %{
          trial_covered:
            Prepaid.on_demand_cost_for_milliseconds(platform, sandbox_units.(period_start, usage_end) - sandbox_ms),
-         billed:
-           Money.subtract(
-             Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, before_ms + sandbox_ms)),
-             Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, before_ms))
-           )
+         billed: Money.subtract(billed_cost(platform, before_ms + sandbox_ms), billed_cost(platform, before_ms))
        }}
     end)
   end
@@ -425,6 +418,7 @@ defmodule Tuist.Runners.Allowance do
       %{
         id: to_string(platform),
         platform: platform,
+        compute_unit_ms: ms,
         minutes: div(ms, 60_000),
         projected_minutes: project(ms, period_start, period_end, usage_end),
         # An account with nothing billable in the period cannot reach
@@ -434,7 +428,7 @@ defmodule Tuist.Runners.Allowance do
         previous_minutes: previous_by_platform |> Map.get(platform, 0) |> div(60_000),
         gross: Prepaid.on_demand_cost_for_milliseconds(platform, ms),
         trial_covered: Prepaid.on_demand_cost_for_milliseconds(platform, ms - billable_ms),
-        billed: Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, billable_ms))
+        billed: billed_cost(platform, billable_ms)
       }
     end)
   end
@@ -471,6 +465,11 @@ defmodule Tuist.Runners.Allowance do
     account_id
     |> RunnerBilling.compute_units_by_platform(period_start, period_end)
     |> Map.new(&{&1.platform, &1.total_units})
+  end
+
+  @doc "The cumulative charge for a platform's compute-unit milliseconds after its free tier."
+  def billed_cost(platform, billable_ms) do
+    Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, billable_ms))
   end
 
   defp billed_milliseconds(platform, billable_ms), do: max(billable_ms - free_monthly_minutes(platform) * 60_000, 0)

@@ -76,6 +76,8 @@ To receive events from a specific rule, subscribe to `automation.triggered` or `
 
 The `automation` field contains the automation's `id`, `name`, and `monitor_type`. The `object` contains the test case snapshot, the project event fields listed above, or the monitored metric's `project_id`, `category`, `current`, `previous`, `deviation`, and condition settings. <.localized_link href="/guides/integrations/amp">Amp</.localized_link> uses these events to wake a thread when a test becomes flaky.
 
+For **Spend**, select `automation.triggered`. The rule covers the organization and has no project or recovery action. Its `object` includes `account_name`, `product`, `measure` (`actual` or `projected`), `amount_cents`, `threshold_cents`, `currency` (USD), `period_start` and `period_end`.
+
 Each request also carries these HTTP headers:
 
 | Header              | Description                                                                                   |

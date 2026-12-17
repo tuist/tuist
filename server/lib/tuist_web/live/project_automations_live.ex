@@ -21,7 +21,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   @project_events Signals.project_monitors()
   @regressions Signals.regressions()
-  @project_signals @project_events ++ @regressions
+  @notification_signals Alert.notification_signals()
 
   @impl true
   def mount(
@@ -151,6 +151,9 @@ defmodule TuistWeb.ProjectAutomationsLive do
     metric = assigns.create_automation_form_metric
 
     cond do
+      metric == "spend" ->
+        Alert.valid_spend_config?(trigger_config_for(metric, assigns))
+
       Signals.project_event?(metric) ->
         true
 
@@ -218,7 +221,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
       option_filter(
         "signal",
         dgettext("dashboard_projects", "Signal"),
-        Enum.map(Alert.monitor_types(), &{&1, metric_label(&1)})
+        Enum.map(["spend" | Alert.monitor_types()], &{&1, metric_label(&1)})
       ),
       option_filter("action", dgettext("dashboard_projects", "Action"), [
         {"change_state", dgettext("dashboard_projects", "Change test state")},
@@ -312,9 +315,11 @@ defmodule TuistWeb.ProjectAutomationsLive do
   defp bindings(%Alert{} = alert), do: [alert]
   defp bindings(rule), do: rule.alerts
 
+  defp targets(%{monitor_type: "spend"}), do: :account
   defp targets(%{all_projects: true}), do: :all
   defp targets(rule), do: Enum.map(bindings(rule), & &1.project_id)
 
+  defp target_ids(%{targets: :account}), do: []
   defp target_ids(%{targets: :all, projects: projects}), do: Map.keys(projects)
   defp target_ids(%{targets: ids}), do: ids
   defp single_target?([_]), do: true
@@ -352,6 +357,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
     |> assign(create_automation_form_section: "condition")
     |> assign(create_automation_form_name: "")
     |> assign(create_automation_form_metric: nil)
+    |> assign(spend: %{"product" => "all", "measure" => "actual"})
     |> assign(regression: %{})
     |> assign(create_automation_form_comparison: "gte")
     |> assign(create_automation_form_threshold: "10")
@@ -381,6 +387,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   # These defaults encode the metric's unhealthy direction: flakiness should
   # rise above the threshold, while reliability should fall below it.
+  defp default_threshold("spend"), do: "500"
   defp default_threshold("flakiness_rate"), do: "10"
   defp default_threshold("flaky_run_count"), do: "3"
   defp default_threshold("reliability_rate"), do: "90"
@@ -400,8 +407,8 @@ defmodule TuistWeb.ProjectAutomationsLive do
   defp default_send_slack_action(context, metric) do
     message =
       cond do
-        project_signal?(metric) and context == :recovery -> ":white_check_mark: *{{automation.name}}* recovered."
-        project_signal?(metric) -> ":warning: *{{automation.name}}* triggered."
+        notification_only?(metric) and context == :recovery -> ":white_check_mark: *{{automation.name}}* recovered."
+        notification_only?(metric) -> ":warning: *{{automation.name}}* triggered."
         context == :recovery -> @default_recovery_slack_message
         metric == "test_duration" -> @default_duration_trigger_slack_message
         true -> @default_trigger_slack_message
@@ -439,7 +446,11 @@ defmodule TuistWeb.ProjectAutomationsLive do
       name: automation.name,
       metric: automation.monitor_type,
       comparison: parse_comparison(automation.trigger_config["comparison"]),
-      threshold: form_threshold(automation.monitor_type, automation.trigger_config["threshold"]),
+      threshold:
+        if(automation.monitor_type == "spend",
+          do: dollars(automation.trigger_config["threshold_cents"]),
+          else: form_threshold(automation.monitor_type, automation.trigger_config["threshold"])
+        ),
       statistic: parse_statistic(automation.trigger_config["statistic"]),
       window_type: parse_window_type(automation.trigger_config["window_type"]),
       window: automation.trigger_config["window"] || "30d",
@@ -592,6 +603,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
         |> assign(create_automation_form_section: if(form.existing_matches_pending, do: "actions"))
         |> assign(create_automation_form_name: form.name)
         |> assign(create_automation_form_metric: form.metric)
+        |> assign(spend: Map.take(automation.trigger_config, ["measure", "product"]))
         |> assign(regression: regression_form(form.metric, automation.trigger_config))
         |> assign(create_automation_form_comparison: form.comparison)
         |> assign(create_automation_form_threshold: form.threshold)
@@ -637,11 +649,23 @@ defmodule TuistWeb.ProjectAutomationsLive do
     {:noreply, assign(socket, create_automation_form_name: name)}
   end
 
+  def handle_event("update_automation_spend", %{"field" => field, "value" => value}, socket)
+      when field in ["measure", "product"] do
+    {:noreply, assign(socket, spend: Map.put(socket.assigns.spend, field, value))}
+  end
+
+  def handle_event(
+        "update_create_automation_form_metric",
+        %{"data" => metric},
+        %{assigns: %{editing_automation_id: id, create_automation_form_metric: current}} = socket
+      )
+      when not is_nil(id) and (metric == "spend" or current == "spend"), do: {:noreply, socket}
+
   def handle_event("update_create_automation_form_metric", %{"data" => metric}, socket) do
     event_driven? = event_driven_monitor_type?(metric)
 
     socket =
-      if project_signal?(metric) == project_signal?(socket.assigns.create_automation_form_metric) do
+      if notification_only?(metric) == notification_only?(socket.assigns.create_automation_form_metric) do
         socket
         # Test actions and Slack templates reference a test case, which project signals don't have.
       else
@@ -752,13 +776,13 @@ defmodule TuistWeb.ProjectAutomationsLive do
   end
 
   def handle_event(event, %{"data" => type}, %{assigns: %{create_automation_form_metric: metric}} = socket)
-      when metric in @project_signals and type not in ["send_slack", "send_webhook"] and
+      when metric in @notification_signals and type not in ["send_slack", "send_webhook"] and
              event in ["add_create_automation_form_trigger_action", "add_create_automation_form_recovery_action"] do
     {:noreply, socket}
   end
 
   def handle_event(event, _params, %{assigns: %{create_automation_form_metric: metric}} = socket)
-      when metric in @project_signals and event in ~w(
+      when metric in @notification_signals and event in ~w(
                update_create_automation_form_action_delivery update_create_automation_form_action_digest_message
                update_create_automation_form_trigger_action_state update_create_automation_form_recovery_action_state
              ) do
@@ -1050,6 +1074,10 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   defp delete_rule(_assigns, rule), do: AccountRules.delete(rule)
 
+  defp create_rule(assigns, %{"monitor_type" => "spend"} = attrs) do
+    AccountRules.create(assigns.selected_account.id, :account, attrs)
+  end
+
   defp create_rule(%{targets: [id]} = assigns, attrs) do
     AccountRules.with_project(assigns.selected_account.id, id, fn ->
       Automations.create_alert(Map.put(attrs, "project_id", id), actor: assigns.current_user, source: "dashboard")
@@ -1081,12 +1109,12 @@ defmodule TuistWeb.ProjectAutomationsLive do
   end
 
   defp form_valid?(%{create_automation_form_metric: nil}), do: false
-  defp form_valid?(%{targets: []}), do: false
+  defp form_valid?(%{targets: [], create_automation_form_metric: metric}) when metric != "spend", do: false
 
   defp form_valid?(assigns) do
     assigns.create_automation_form_name != "" and assigns.create_automation_form_trigger_actions != [] and
       actions_configured?(assigns) and condition_inputs_valid?(assigns) and
-      (project_signal?(assigns.create_automation_form_metric) or
+      (notification_only?(assigns.create_automation_form_metric) or
          (rolling_window_inputs_valid?(assigns) and day_window_inputs_valid?(assigns)))
   end
 
@@ -1185,9 +1213,16 @@ defmodule TuistWeb.ProjectAutomationsLive do
       actions ->
         summary = Enum.map_join(actions, ", ", &form_action_summary/1)
 
-        if project_signal?(assigns.create_automation_form_metric),
-          do: dgettext("dashboard_projects", "Notify immediately: %{actions}.", actions: summary),
-          else: dgettext("dashboard_projects", "For each matching test: %{actions}.", actions: summary)
+        case assigns.create_automation_form_metric do
+          "spend" ->
+            dgettext("dashboard_projects", "Once per billing cycle: %{actions}.", actions: summary)
+
+          metric when metric in @notification_signals ->
+            dgettext("dashboard_projects", "Notify immediately: %{actions}.", actions: summary)
+
+          _ ->
+            dgettext("dashboard_projects", "For each matching test: %{actions}.", actions: summary)
+        end
     end
   end
 
@@ -1277,12 +1312,22 @@ defmodule TuistWeb.ProjectAutomationsLive do
         |> Map.put("recovery_config", recovery_config_for(metric, assigns))
         |> Map.put("recovery_actions", assigns.create_automation_form_recovery_actions)
 
-      project_signal?(metric) ->
+      notification_only?(metric) ->
         Map.merge(base, %{"recovery_config" => %{}, "recovery_actions" => []})
 
       true ->
         base
     end
+  end
+
+  defp trigger_config_for("spend", assigns) do
+    value = assigns.create_automation_form_threshold
+
+    cents =
+      if Regex.match?(~r/\A\d{1,12}(?:\.\d{1,2})?\z/, value),
+        do: value |> Decimal.new() |> Decimal.mult(100) |> Decimal.to_integer()
+
+    Map.put(assigns.spend, "threshold_cents", cents)
   end
 
   defp trigger_config_for(metric, _) when metric in @project_events, do: %{}
@@ -1429,19 +1474,22 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   defp strip_redundant_actions(actions, _), do: actions
 
-  def event_driven_monitor_type?(monitor_type), do: Alert.event_driven?(monitor_type)
+  def event_driven_monitor_type?(monitor_type), do: monitor_type == "spend" or Alert.event_driven?(monitor_type)
 
-  defp project_signal?(metric), do: Signals.project_event?(metric) or Signals.regression?(metric)
+  defp notification_only?(metric), do: metric in @notification_signals
 
-  defp signal_groups do
-    [
-      {dgettext("dashboard_projects", "Tests"),
-       ~w(flakiness_rate flaky_run_count reliability_rate test_duration test_updated test_run_failed test_run_duration)},
-      {dgettext("dashboard_projects", "Builds"), ~w(build_failed build_run_duration)},
-      {dgettext("dashboard_projects", "Cache"), ~w(cache_hit_rate)},
-      {dgettext("dashboard_projects", "Bundles"), ~w(bundle_size)},
-      {dgettext("dashboard_projects", "Previews"), ~w(preview_published)}
-    ]
+  defp signal_groups(editing_id) do
+    organization = if editing_id, do: [], else: [{dgettext("dashboard_projects", "Organization"), ["spend"]}]
+
+    organization ++
+      [
+        {dgettext("dashboard_projects", "Tests"),
+         ~w(flakiness_rate flaky_run_count reliability_rate test_duration test_updated test_run_failed test_run_duration)},
+        {dgettext("dashboard_projects", "Builds"), ~w(build_failed build_run_duration)},
+        {dgettext("dashboard_projects", "Cache"), ~w(cache_hit_rate)},
+        {dgettext("dashboard_projects", "Bundles"), ~w(bundle_size)},
+        {dgettext("dashboard_projects", "Previews"), ~w(preview_published)}
+      ]
   end
 
   defp regression_metrics("bundle_size"), do: ~w(install_size download_size)
@@ -1481,6 +1529,28 @@ defmodule TuistWeb.ProjectAutomationsLive do
     end
   end
 
+  defp dollars(cents), do: cents |> Decimal.new() |> Decimal.div(100) |> Decimal.to_string(:normal)
+
+  defp spend_options("measure"),
+    do: [
+      {"actual", dgettext("dashboard_projects", "Actual spend")},
+      {"projected", dgettext("dashboard_projects", "Projected spend")}
+    ]
+
+  defp spend_options("product"),
+    do: [
+      {"all", dgettext("dashboard_projects", "All products")},
+      {"runners", dgettext("dashboard_projects", "Runners")},
+      {"cache", dgettext("dashboard_projects", "Cache")},
+      {"tests", dgettext("dashboard_projects", "Tests")},
+      {"sandboxes", dgettext("dashboard_projects", "Sandboxes")},
+      {"remote_execution", dgettext("dashboard_projects", "Remote execution")},
+      {"storage", dgettext("dashboard_projects", "Cache volume storage")}
+    ]
+
+  defp spend_label(field, value), do: Map.new(spend_options(field))[value]
+
+  def metric_label("spend"), do: dgettext("dashboard_projects", "Spend")
   def metric_label(nil), do: dgettext("dashboard_projects", "Choose a signal")
   def metric_label("flakiness_rate"), do: dgettext("dashboard_projects", "Flakiness rate")
   def metric_label("flaky_run_count"), do: dgettext("dashboard_projects", "Flaky runs")
@@ -1617,6 +1687,10 @@ defmodule TuistWeb.ProjectAutomationsLive do
       )
 
   def slack_delivery_hint(_immediate), do: dgettext("dashboard_projects", "One message per test as soon as it matches.")
+
+  def automation_summary(%{monitor_type: "spend", trigger_config: config}) do
+    "#{spend_label("product", config["product"])} · #{spend_label("measure", config["measure"])} > $#{dollars(config["threshold_cents"])}"
+  end
 
   def automation_summary(%{monitor_type: "flakiness_rate", trigger_config: trigger_config}) do
     threshold = format_threshold(trigger_config["threshold"] || 0)

@@ -38,22 +38,25 @@
           <div data-part="scroll-area">
             <div data-part="automation-form">
               <div data-part="automation-basics">
-                <div data-part="form-row">
-                  <label data-part="label">
+                <form
+                  id="automation-name-form"
+                  data-part="form-row"
+                  phx-change="update_create_automation_form_name"
+                  phx-submit="update_create_automation_form_name"
+                >
+                  <label data-part="label" for="create-automation-name">
                     {dgettext("dashboard_projects", "Name")}
                   </label>
                   <.text_input
                     type="basic"
                     id="create-automation-name"
-                    name="name"
+                    name="value"
                     value={@create_automation_form_name}
                     placeholder={
                       dgettext("dashboard_projects", "e.g. Auto-quarantine flaky tests")
                     }
-                    phx-keyup="update_create_automation_form_name"
-                    phx-debounce="300"
                   />
-                </div>
+                </form>
               </div>
 
               <.content_divider />
@@ -82,7 +85,14 @@
                   hidden={@create_automation_form_section != "condition"}
                 >
                   <div data-part="form-row-inline">
-                    <div data-part="form-row" data-size="dropdown">
+                    <div
+                      :if={
+                        is_nil(@editing_automation_id) or
+                          @create_automation_form_metric != "spend"
+                      }
+                      data-part="form-row"
+                      data-size="dropdown"
+                    >
                       <label data-part="label">
                         {dgettext("dashboard_projects", "Signal")}
                       </label>
@@ -91,7 +101,7 @@
                         label={metric_label(@create_automation_form_metric)}
                       >
                         <div
-                          :for={{group, metrics} <- signal_groups()}
+                          :for={{group, metrics} <- signal_groups(@editing_automation_id)}
                           role="group"
                           aria-label={group}
                         >
@@ -107,6 +117,62 @@
                         </div>
                       </.dropdown>
                     </div>
+                    <%= if @create_automation_form_metric == "spend" do %>
+                      <div
+                        :for={
+                          {field, title} <- [
+                            {"product", dgettext("dashboard_projects", "Product")},
+                            {"measure", dgettext("dashboard_projects", "Measure")}
+                          ]
+                        }
+                        data-part="form-row"
+                        data-size="dropdown"
+                      >
+                        <label data-part="label">{title}</label>
+                        <.dropdown
+                          id={"automation-spend-#{field}"}
+                          label={spend_label(field, @spend[field])}
+                        >
+                          <.menu_item
+                            :for={{value, label} <- spend_options(field)}
+                            value={value}
+                            label={label}
+                            on_click="update_automation_spend"
+                            phx-value-field={field}
+                            phx-value-value={value}
+                            selected={@spend[field] == value}
+                          />
+                        </.dropdown>
+                      </div>
+                      <form
+                        id="automation-spend-form"
+                        data-part="form-row"
+                        data-size="dropdown-narrow"
+                        phx-change="update_create_automation_form_threshold"
+                        phx-submit="update_create_automation_form_threshold"
+                      >
+                        <label data-part="label" for="automation-spend-amount">{dgettext(
+                          "dashboard_projects",
+                          "Exceeds (%{currency})",
+                          currency: "USD"
+                        )}</label>
+                        <.text_input
+                          type="basic"
+                          id="automation-spend-amount"
+                          name="value"
+                          value={@create_automation_form_threshold}
+                          error={
+                            if not condition_inputs_valid?(assigns),
+                              do:
+                                dgettext(
+                                  "dashboard_projects",
+                                  "Enter a positive %{currency} amount with up to two decimal places.",
+                                  currency: "USD"
+                                )
+                          }
+                        />
+                      </form>
+                    <% end %>
                     <%= if Signals.regression?(@create_automation_form_metric) do %>
                       <div data-part="form-row" data-size="dropdown">
                         <label data-part="label">{dgettext("dashboard_projects", "Metric")}</label>
@@ -358,6 +424,17 @@
                       />
                     </div>
                   </div>
+                  <div
+                    :if={@create_automation_form_metric == "spend"}
+                    data-part="form-section"
+                  >
+                    <div data-part="form-section-header">
+                      <span data-part="subtitle">{dgettext(
+                        "dashboard_projects",
+                        "Tuist checks organization usage hourly, before prepaid credits, and notifies you once per billing cycle."
+                      )}</span>
+                    </div>
+                  </div>
                   <div :if={@create_automation_form_metric == "test_updated"} data-part="form-row">
                     <label data-part="label">
                       {dgettext("dashboard_projects", "On these events")}
@@ -383,7 +460,7 @@
                   <div
                     :if={
                       not is_nil(@create_automation_form_metric) and
-                        not project_signal?(@create_automation_form_metric) and
+                        not notification_only?(@create_automation_form_metric) and
                         @create_automation_form_metric != "test_duration"
                     }
                     data-part="form-row"
@@ -411,9 +488,12 @@
                 </div>
               </section>
 
-              <.content_divider />
+              <.content_divider :if={@create_automation_form_metric != "spend"} />
 
-              <section data-part="automation-section">
+              <section
+                :if={@create_automation_form_metric != "spend"}
+                data-part="automation-section"
+              >
                 <button
                   id="automation-where-toggle"
                   type="button"
@@ -518,7 +598,7 @@
                           {dgettext("dashboard_projects", "Action")}
                         </span>
                         <span data-part="subtitle">
-                          {if project_signal?(@create_automation_form_metric),
+                          {if notification_only?(@create_automation_form_metric),
                             do:
                               dgettext(
                                 "dashboard_projects",
@@ -537,7 +617,7 @@
                       >
                         <.menu_item
                           :if={
-                            not project_signal?(@create_automation_form_metric) and
+                            not notification_only?(@create_automation_form_metric) and
                               not has_action_type?(
                                 @create_automation_form_trigger_actions,
                                 "change_state"
@@ -550,7 +630,7 @@
                         />
                         <.menu_item
                           :if={
-                            not project_signal?(@create_automation_form_metric) and
+                            not notification_only?(@create_automation_form_metric) and
                               @create_automation_form_metric != "test_duration" and
                               not has_label_action?(
                                 @create_automation_form_trigger_actions,
@@ -570,7 +650,7 @@
                         />
                         <.menu_item
                           :if={
-                            not project_signal?(@create_automation_form_metric) and
+                            not notification_only?(@create_automation_form_metric) and
                               @create_automation_form_metric != "test_duration" and
                               not has_label_action?(
                                 @create_automation_form_trigger_actions,
@@ -692,7 +772,7 @@
                                 </div>
                               </div>
                               <div
-                                :if={not project_signal?(@create_automation_form_metric)}
+                                :if={not notification_only?(@create_automation_form_metric)}
                                 data-part="form-section-header"
                                 data-with-action
                               >
@@ -809,7 +889,7 @@
                                   <span data-part="label">
                                     {dgettext("dashboard_projects", "Available variables:")}
                                   </span>
-                                  <%= if project_signal?(@create_automation_form_metric) do %>
+                                  <%= if notification_only?(@create_automation_form_metric) do %>
                                     <code>{"{{event}}"}</code>
                                   <% else %>
                                     <code>{"{{test_case.name}}"}</code>
@@ -1014,7 +1094,7 @@
                       >
                         <.menu_item
                           :if={
-                            not project_signal?(@create_automation_form_metric) and
+                            not notification_only?(@create_automation_form_metric) and
                               not has_action_type?(
                                 @create_automation_form_recovery_actions,
                                 "change_state"
@@ -1027,7 +1107,7 @@
                         />
                         <.menu_item
                           :if={
-                            not project_signal?(@create_automation_form_metric) and
+                            not notification_only?(@create_automation_form_metric) and
                               @create_automation_form_metric != "test_duration" and
                               not has_label_action?(
                                 @create_automation_form_recovery_actions,
@@ -1047,7 +1127,7 @@
                         />
                         <.menu_item
                           :if={
-                            not project_signal?(@create_automation_form_metric) and
+                            not notification_only?(@create_automation_form_metric) and
                               @create_automation_form_metric != "test_duration" and
                               not has_label_action?(
                                 @create_automation_form_recovery_actions,
@@ -1202,7 +1282,7 @@
                       </div>
                       <div
                         :if={
-                          not project_signal?(@create_automation_form_metric) and
+                          not notification_only?(@create_automation_form_metric) and
                             @create_automation_form_metric != "test_duration"
                         }
                         data-part="form-row"
@@ -1319,7 +1399,7 @@
                                 </div>
                               </div>
                               <div
-                                :if={not project_signal?(@create_automation_form_metric)}
+                                :if={not notification_only?(@create_automation_form_metric)}
                                 data-part="form-section-header"
                                 data-with-action
                               >
@@ -1436,7 +1516,7 @@
                                   <span data-part="label">
                                     {dgettext("dashboard_projects", "Available variables:")}
                                   </span>
-                                  <%= if project_signal?(@create_automation_form_metric) do %>
+                                  <%= if notification_only?(@create_automation_form_metric) do %>
                                     <code>{"{{event}}"}</code>
                                   <% else %>
                                     <code>{"{{test_case.name}}"}</code>
@@ -1638,6 +1718,8 @@
           <div data-part="cell" data-type="badge">
             <div data-part="project-history">
               <%= cond do %>
+                <% targets(automation) == :account -> %>
+                  <.badge label={dgettext("dashboard_projects", "Organization")} size="medium" />
                 <% targets(automation) == :all -> %>
                   <.badge
                     :if={automation.alerts == []}

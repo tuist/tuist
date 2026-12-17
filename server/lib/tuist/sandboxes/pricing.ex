@@ -147,12 +147,14 @@ defmodule Tuist.Sandboxes.Pricing do
 
   defp platform_row(platform, totals, billable, charges, figures) do
     gross = value(platform, totals)
-    billable_value = Prepaid.on_demand_cost_for_milliseconds(platform, Map.get(billable, platform, 0))
+    compute_unit_ms = Map.get(billable, platform, 0)
+    billable_value = Prepaid.on_demand_cost_for_milliseconds(platform, compute_unit_ms)
     %{trial_covered: trial_covered, billed: billed} = Map.fetch!(charges, platform)
 
     Map.merge(figures, %{
       id: to_string(platform),
       platform: platform,
+      compute_unit_ms: compute_unit_ms,
       gross: gross,
       early_access_credit: positive(Money.subtract(gross, billable_value)),
       trial_covered: trial_covered,

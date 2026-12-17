@@ -100,7 +100,8 @@ defmodule Tuist.RemoteExecution.Usage do
       end)
       |> Enum.sort_by(&{&1.vcpus, &1.memory_gb})
 
-    gross = rows |> Enum.map(&row_units/1) |> Enum.sum() |> cost()
+    compute_unit_ms = Enum.sum_by(rows, &row_units/1)
+    gross = cost(compute_unit_ms)
 
     days =
       rows
@@ -124,6 +125,7 @@ defmodule Tuist.RemoteExecution.Usage do
       previous_minutes: previous |> Enum.map(& &1.duration_ms) |> Enum.sum() |> Kernel./(60_000),
       projected_minutes: UsagePricing.project(round(minutes), period_start, period_end, usage_end),
       shapes: shapes,
+      compute_unit_ms: compute_unit_ms,
       gross: gross,
       billed: account |> Allowance.remote_execution_billed(period_start, usage_end) |> at_most(gross),
       days: days,

@@ -176,6 +176,27 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert Enum.sort(deliveries) == Enum.sort(expected)
     end
 
+    test "spend notifications conform to the triggered webhook without a project" do
+      account = TuistTestSupport.Fixtures.AccountsFixtures.account_fixture()
+      rule = %{id: Ecto.UUID.generate(), account_id: account.id, name: "Budget", monitor_type: "spend"}
+      endpoint = automation_endpoint(account.id, ["automation.triggered"])
+
+      data = %{
+        "account_name" => account.name,
+        "product" => "all",
+        "measure" => "actual",
+        "amount_cents" => 1550,
+        "threshold_cents" => 1500,
+        "currency" => "USD",
+        "period_start" => "2026-01-01T00:00:00Z",
+        "period_end" => "2026-02-01T00:00:00Z"
+      }
+
+      assert :ok = Dispatcher.dispatch_spend_automation_event(rule, data, endpoint.id)
+      assert [job] = Tuist.Repo.all(Oban.Job)
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookAutomationTriggeredEvent")
+    end
+
     test "project automations target only the selected endpoint and subscribed phase" do
       project = ProjectsFixtures.project_fixture()
       alert = %{automation_alert(project) | monitor_type: "build_run_duration"}

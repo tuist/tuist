@@ -1,5 +1,6 @@
 defmodule Tuist.Automations.Actions.SendSlackAction do
   @moduledoc false
+  alias Tuist.Automations.AccountRules
   alias Tuist.Automations.SlackDigestEntry
   alias Tuist.Automations.Workers.SlackDigestWorker
   alias Tuist.Automations.Workers.SlackNotificationWorker
@@ -25,6 +26,30 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
   `phase` is `:triggered` or `:recovered`.
   """
   def execute(automation, entity, action, phase \\ :triggered)
+
+  def execute(%AccountRules{monitor_type: "spend"} = rule, %{type: :spend, data: data}, action, :triggered) do
+    message =
+      (action["message"] || "")
+      |> String.replace("{{event}}", "triggered")
+      |> String.replace("{{automation.name}}", escape_mrkdwn(rule.name))
+
+    product =
+      case data["product"] do
+        "all" -> "All products"
+        product -> product |> String.replace("_", " ") |> String.capitalize()
+      end
+
+    usage = "#{Environment.app_url()}/#{URI.encode_www_form(data["account_name"])}/usage"
+
+    details = """
+    #{message}
+    *#{String.capitalize(data["measure"])} spend* for #{escape_mrkdwn(data["account_name"])} · #{product}
+    #{usd(data["amount_cents"])} (threshold: #{usd(data["threshold_cents"])})
+    #{data["period_start"]} – #{data["period_end"]} · <#{usage}|View Usage>
+    """
+
+    enqueue(rule, action, String.trim(details))
+  end
 
   def execute(automation, %{type: :project, data: data}, action, phase) do
     project = automation.project_id |> Projects.get_project_by_id() |> Repo.preload(:account)
@@ -139,10 +164,18 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
     |> String.replace(">", "&gt;")
   end
 
-  defp enqueue(automation, action, message) do
-    blocks = build_blocks(automation, message)
+  defp usd(cents), do: Money.to_string(Money.new(cents, :USD))
 
-    case Oban.insert(SlackNotificationWorker.new(%{alert_id: automation.id, action: action, blocks: blocks})) do
+  defp enqueue(automation, action, message) do
+    owner =
+      case automation do
+        %AccountRules{} -> %{account_rule_id: automation.id, account_id: automation.account_id}
+        _ -> %{alert_id: automation.id}
+      end
+
+    args = Map.merge(owner, %{action: action, blocks: build_blocks(automation, message)})
+
+    case Oban.insert(SlackNotificationWorker.new(args)) do
       {:ok, _job} -> :ok
       {:error, reason} -> {:error, reason}
     end

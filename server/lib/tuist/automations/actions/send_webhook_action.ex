@@ -1,9 +1,19 @@
 defmodule Tuist.Automations.Actions.SendWebhookAction do
   @moduledoc false
+  alias Tuist.Automations.AccountRules
   alias Tuist.Tests
   alias Tuist.Webhooks.Dispatcher
 
   require Logger
+
+  def execute(
+        %AccountRules{monitor_type: "spend"} = rule,
+        %{type: :spend, data: data},
+        %{"webhook_endpoint_id" => endpoint_id},
+        :triggered
+      ) do
+    Dispatcher.dispatch_spend_automation_event(rule, data, endpoint_id)
+  end
 
   def execute(automation, %{type: :project, data: data}, %{"webhook_endpoint_id" => endpoint_id}, phase) do
     case Dispatcher.dispatch_project_automation_event(automation, data, endpoint_id, phase) do

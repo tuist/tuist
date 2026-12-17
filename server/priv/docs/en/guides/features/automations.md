@@ -24,6 +24,14 @@ For example, to notify your team when CI builds slow down:
 
 The signal you select under **When** determines which conditions, actions and recovery options appear.
 
+### Organization spend {#organization-spend}
+
+Choose **Spend** to track all products or a single product across the organization. Select **Actual spend** for usage so far or **Projected spend** for an estimate at the end of the current billing cycle. Enter a threshold in USD and choose Slack or a webhook under **What**. You can skip project selection because the organization shares its usage allowances.
+
+Tuist checks hourly and sends one notification per rule per billing cycle. Editing the threshold after a notification won't trigger another one that cycle. For the first 24 hours after renewal, Tuist also checks the previous cycle's actual spend for late usage reports.
+
+For example, set projected runner spend to $500 for an early warning. Tuist waits for enough data to make a projection. The alert doesn't stop usage. Estimates use published rates after included allowances and before prepaid credits, so your invoice may differ.
+
 ### Project events {#project-events}
 
 Choose **Build failed** or **Test run failed** to notify the team about each failure, or **Preview published** to tell testers a new build is ready. These events send Slack notifications or webhooks immediately. They have no threshold or recovery action: a successful build is not a recovery notification for a failed build.

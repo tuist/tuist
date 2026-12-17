@@ -7,6 +7,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
 
   alias Tuist.Accounts
   alias Tuist.Automations
+  alias Tuist.Automations.AccountRules
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AutomationsFixtures
@@ -30,6 +31,33 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       render_hook(lv, "open_create_automation_modal", %{})
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Project updates"})
       %{lv: lv, endpoint_id: endpoint.id}
+    end
+
+    test "spend skips projects and saves decimal amounts as cents", %{lv: lv, endpoint_id: id, organization: organization} do
+      html = render_hook(lv, "update_create_automation_form_metric", %{"data" => "spend"})
+      assert html =~ "Exceeds (USD)"
+      refute html =~ "automation-where-toggle"
+      refute html =~ "automation-recovery-toggle"
+      document = Floki.parse_document!(html)
+      [name_event] = Floki.attribute(document, "#automation-name-form", "phx-change")
+      [amount_event] = Floki.attribute(document, "#automation-spend-form", "phx-change")
+      render_change(lv, name_event, %{"value" => "Budget warning for runners"})
+      add_webhook(lv, "trigger", id)
+      render_hook(lv, "update_automation_spend", %{"field" => "measure", "value" => "projected"})
+      render_hook(lv, "update_automation_spend", %{"field" => "product", "value" => "runners"})
+
+      for amount <- ["0", "-1", "1.005", "100abc"] do
+        assert render_change(lv, amount_event, %{"value" => amount}) =~ "Enter a positive USD amount"
+        render_hook(lv, "save_automation", %{})
+        assert AccountRules.list(organization.account.id) == []
+      end
+
+      render_change(lv, amount_event, %{"value" => "19.99"})
+      render_hook(lv, "save_automation", %{})
+      assert [rule] = AccountRules.list(organization.account.id)
+      assert rule.name == "Budget warning for runners"
+      assert rule.trigger_config == %{"threshold_cents" => 1999, "measure" => "projected", "product" => "runners"}
+      assert rule.alerts == []
     end
 
     test "requires a signal before showing configuration or saving", %{lv: lv, project: project} do
@@ -66,7 +94,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       assert html
              |> Floki.parse_document!()
              |> Floki.find("[data-part=automation-signal-group]")
-             |> Enum.map(&Floki.text/1) == ~w(Tests Builds Cache Bundles Previews)
+             |> Enum.map(&Floki.text/1) == ~w(Organization Tests Builds Cache Bundles Previews)
 
       render_hook(lv, "update_create_automation_form_metric", %{"data" => "flakiness_rate"})
       render_hook(lv, "toggle_create_automation_form_recovery", %{})
@@ -284,13 +312,13 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       render_hook(lv, "update_create_automation_form_name", %{"value" => "Shared rule"})
       render_hook(lv, "toggle_target_project", %{"id" => to_string(other.id)})
       render_hook(lv, "save_automation", %{})
-      assert [%{id: rule_id, alerts: [_, _]}] = Automations.AccountRules.list(account.id)
+      assert [%{id: rule_id, alerts: [_, _]}] = AccountRules.list(account.id)
 
       render_hook(lv, "edit_automation", %{"id" => rule_id})
       render_hook(lv, "toggle_target_project", %{"id" => to_string(other.id)})
       render_hook(lv, "toggle_create_automation_form_apply_existing_matches", %{})
       render_hook(lv, "save_automation", %{})
-      assert [%{id: ^rule_id, alerts: [binding]} = rule] = Automations.AccountRules.list(account.id)
+      assert [%{id: ^rule_id, alerts: [binding]} = rule] = AccountRules.list(account.id)
       refute Map.has_key?(rule.trigger_config, "apply_actions_to_existing_matches")
       assert binding.trigger_config["apply_actions_to_existing_matches"]
 
@@ -436,7 +464,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
       refute has_element?(lv, "[phx-click=toggle_create_automation_form_apply_existing_matches]")
       render_hook(lv, "toggle_create_automation_form_apply_existing_matches", %{})
       render_hook(lv, "save_automation", %{})
-      assert [%{all_projects: true, alerts: alerts}] = Automations.AccountRules.list(account.id)
+      assert [%{all_projects: true, alerts: alerts}] = AccountRules.list(account.id)
       assert length(alerts) == 2
       refute Enum.any?(alerts, &Automations.Alerts.Alert.apply_actions_to_existing_matches?/1)
       assert has_element?(lv, "[data-part=project-history] button", "All projects")

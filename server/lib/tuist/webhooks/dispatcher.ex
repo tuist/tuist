@@ -189,15 +189,26 @@ defmodule Tuist.Webhooks.Dispatcher do
     dispatch_to_endpoint(alert, endpoint_id, phase, fn project -> Map.put(data, "project_id", project.id) end)
   end
 
+  @doc "Enqueues an account's spend snapshot without resolving a project."
+  def dispatch_spend_automation_event(rule, data, endpoint_id) do
+    dispatch_to_account_endpoint(rule, rule.account_id, endpoint_id, :triggered, fn -> data end)
+  end
+
   defp dispatch_to_endpoint(alert, endpoint_id, phase, snapshot) do
+    case get_project(alert.project_id) do
+      nil -> {:ok, :skipped}
+      project -> dispatch_to_account_endpoint(alert, project.account_id, endpoint_id, phase, fn -> snapshot.(project) end)
+    end
+  end
+
+  defp dispatch_to_account_endpoint(alert, account_id, endpoint_id, phase, snapshot) do
     event_type = Signals.automation_event(phase)
 
-    with %Projects.Project{} = project <- get_project(alert.project_id),
-         {:ok, endpoint_id} <- Ecto.UUID.cast(endpoint_id),
-         {:ok, endpoint} <- Webhooks.get_account_endpoint(endpoint_id, project.account_id),
+    with {:ok, endpoint_id} <- Ecto.UUID.cast(endpoint_id),
+         {:ok, endpoint} <- Webhooks.get_account_endpoint(endpoint_id, account_id),
          true <- event_type in endpoint.event_types do
       body = %{
-        "object" => snapshot.(project),
+        "object" => snapshot.(),
         "automation" => %{
           "id" => alert.id,
           "name" => alert.name,

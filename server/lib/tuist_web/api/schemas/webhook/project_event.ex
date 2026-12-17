@@ -32,7 +32,7 @@ defmodule TuistWeb.API.Schemas.Webhook.ProjectEvent do
     }
   end
 
-  def automation_object do
+  def automation_object(extra \\ []) do
     regression = %Schema{
       type: :object,
       required: [:project_id, :category, :current, :previous, :deviation],
@@ -46,7 +46,7 @@ defmodule TuistWeb.API.Schemas.Webhook.ProjectEvent do
       additionalProperties: true
     }
 
-    %Schema{oneOf: [TestCase, regression | Enum.map(Tuist.Signals.project_events(), &snapshot/1)]}
+    %Schema{oneOf: [TestCase, regression | Enum.map(Tuist.Signals.project_events(), &snapshot/1)] ++ extra}
   end
 
   defp snapshot(event) do

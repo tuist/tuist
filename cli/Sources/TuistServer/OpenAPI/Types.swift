@@ -19673,7 +19673,7 @@ public enum Components {
                 case bundle
             }
         }
-        /// Fires when a test case, project event or regression triggers an automation with a Send webhook action targeting this endpoint.
+        /// Fires when a test case, project event, regression or spend threshold triggers an automation targeting this endpoint.
         ///
         /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent`.
         public struct WebhookAutomationTriggeredEvent: Codable, Hashable, Sendable {
@@ -19906,6 +19906,72 @@ public enum Components {
                 }
                 /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case5`.
                 case case5(Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload.Case5Payload)
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6`.
+                public struct Case6Payload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/account_name`.
+                    public var account_name: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/amount_cents`.
+                    public var amount_cents: Swift.Int64
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/currency`.
+                    public var currency: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/measure`.
+                    @frozen public enum measurePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case actual = "actual"
+                        case projected = "projected"
+                    }
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/measure`.
+                    public var measure: Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload.Case6Payload.measurePayload
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/period_end`.
+                    public var period_end: Foundation.Date
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/period_start`.
+                    public var period_start: Foundation.Date
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/product`.
+                    public var product: Swift.String
+                    /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6/threshold_cents`.
+                    public var threshold_cents: Swift.Int64
+                    /// Creates a new `Case6Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - account_name:
+                    ///   - amount_cents:
+                    ///   - currency:
+                    ///   - measure:
+                    ///   - period_end:
+                    ///   - period_start:
+                    ///   - product:
+                    ///   - threshold_cents:
+                    public init(
+                        account_name: Swift.String,
+                        amount_cents: Swift.Int64,
+                        currency: Swift.String,
+                        measure: Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload.Case6Payload.measurePayload,
+                        period_end: Foundation.Date,
+                        period_start: Foundation.Date,
+                        product: Swift.String,
+                        threshold_cents: Swift.Int64
+                    ) {
+                        self.account_name = account_name
+                        self.amount_cents = amount_cents
+                        self.currency = currency
+                        self.measure = measure
+                        self.period_end = period_end
+                        self.period_start = period_start
+                        self.product = product
+                        self.threshold_cents = threshold_cents
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case account_name
+                        case amount_cents
+                        case currency
+                        case measure
+                        case period_end
+                        case period_start
+                        case product
+                        case threshold_cents
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/WebhookAutomationTriggeredEvent/object/case6`.
+                case case6(Components.Schemas.WebhookAutomationTriggeredEvent.objectPayload.Case6Payload)
                 public init(from decoder: any Decoder) throws {
                     var errors: [any Error] = []
                     do {
@@ -19938,6 +20004,12 @@ public enum Components {
                     } catch {
                         errors.append(error)
                     }
+                    do {
+                        self = .case6(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
                     throw Swift.DecodingError.failedToDecodeOneOfSchema(
                         type: Self.self,
                         codingPath: decoder.codingPath,
@@ -19955,6 +20027,8 @@ public enum Components {
                     case let .case4(value):
                         try value.encode(to: encoder)
                     case let .case5(value):
+                        try value.encode(to: encoder)
+                    case let .case6(value):
                         try value.encode(to: encoder)
                     }
                 }

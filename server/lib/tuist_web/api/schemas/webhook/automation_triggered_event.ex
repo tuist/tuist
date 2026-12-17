@@ -8,10 +8,21 @@ defmodule TuistWeb.API.Schemas.Webhook.AutomationTriggeredEvent do
 
   require OpenApiSpex
 
+  @spend %{
+    account_name: %Schema{type: :string},
+    product: %Schema{type: :string},
+    measure: %Schema{type: :string, enum: ["actual", "projected"]},
+    amount_cents: %Schema{type: :integer, format: :int64},
+    threshold_cents: %Schema{type: :integer, format: :int64},
+    currency: %Schema{type: :string},
+    period_start: %Schema{type: :string, format: :"date-time"},
+    period_end: %Schema{type: :string, format: :"date-time"}
+  }
+
   OpenApiSpex.schema(%{
     title: "WebhookAutomationTriggeredEvent",
     description:
-      "Fires when a test case, project event or regression triggers an automation with a Send webhook action targeting this endpoint.",
+      "Fires when a test case, project event, regression or spend threshold triggers an automation targeting this endpoint.",
     type: :object,
     required: [:id, :type, :created, :object, :automation],
     properties: %{
@@ -30,7 +41,7 @@ defmodule TuistWeb.API.Schemas.Webhook.AutomationTriggeredEvent do
         format: :int64,
         description: "Unix timestamp (seconds) at which Tuist enqueued the delivery."
       },
-      object: ProjectEvent.automation_object(),
+      object: ProjectEvent.automation_object([%Schema{type: :object, properties: @spend, required: Map.keys(@spend)}]),
       automation: Automation
     }
   })

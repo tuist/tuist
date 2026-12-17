@@ -73,8 +73,13 @@ defmodule Tuist.Automations.ActionExecutor do
   end
 
   defp run_remaining(actions, automation, entity, phase) do
-    Enum.reduce_while(actions, :ok, fn action, _acc ->
+    initial = if entity.type == :spend, do: {:ok, :skipped}, else: :ok
+
+    Enum.reduce_while(actions, initial, fn action, result ->
       case execute_action(action, automation, entity, phase) do
+        {:ok, :skipped} ->
+          {:cont, result}
+
         :ok ->
           {:cont, :ok}
 
