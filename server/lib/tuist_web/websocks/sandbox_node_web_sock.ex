@@ -82,6 +82,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
       lazy_disks: false,
       lazy_disk_snapshots: false,
       sealed_archives: false,
+      memory_snapshots: false,
       archives: false,
       cpu_guarantees: false,
       cache_grants: false,
@@ -433,6 +434,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:lazy_disks, frame["lazy_disks"], &(&1 == true))
     |> maybe_merge(:lazy_disk_snapshots, frame["lazy_disk_snapshots"], &(&1 == true))
     |> maybe_merge(:sealed_archives, frame["sealed_archives"], &(&1 == true))
+    |> maybe_merge(:memory_snapshots, frame["memory_snapshots"], &(&1 == true))
     |> maybe_merge(:archives, frame["archives"], &(&1 == true))
     |> maybe_merge(:cpu_guarantees, frame["cpu_guarantees"], &(&1 == true))
     |> maybe_merge(:cache_grants, frame["cache_grants"], &(&1 == true))

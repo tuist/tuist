@@ -638,6 +638,18 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   The API reports one `saving` until it is archived (`Query.snapshot/1`), so
   clients that wait for `ready` restore it on any host; a create accepts it
   as soon as its node copy is ready.
+  With `memory: true` (Linux, on a node whose hello sets `memory_snapshots`,
+  checked before the pause) `save_disks` also keeps the paused guest's
+  memory image (sandboxd's `save_disks` with `memory`); the row records the
+  guest's boot shape (`vcpus`, `memory_mb`), and `disk_bytes` reserves the
+  disks plus what the paused image allocates (`status`'s `mem_bytes`; the
+  whole guest memory only from a daemon that does not measure it). Every Linux API sandbox boots its guest at the burst shape
+  (16 vCPUs, 16 GiB) whatever its request, so a create from it always
+  matches and the node restores the memory (`memory_restored`, boot source
+  `memory_snapshot`) instead of cold booting. Such a create never offers a
+  cache, which would make the node cold boot. The memory lives only in the
+  node copy: archives and copies on other nodes hold the disks, so a create
+  elsewhere cold boots.
   On 2026-12-11 every restore of a fresh one found its node full, had no
   archive yet and answered 201 with an empty sandbox;
   the snapshot fixes platform, template and workspace, and the new sandbox's

@@ -32,6 +32,14 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
   a sandbox created from it inherits, and its creator. Nothing supersedes it,
   and it is deleted at its expiry or by its account, not after a spell unused.
 
+  A Linux snapshot can also keep its source's memory image (`memory_mb`
+  set, `DiskSnapshots.save_user/3` with `memory: true`): a sandbox of its
+  shape (`vcpus`, `memory_mb`) created from it on its node restores that
+  memory, so the source's processes keep running in it, instead of cold
+  booting the disks. `memory_bytes` is what the image allocates there, and
+  `disk_bytes` counts it too. Its archive and copies on other nodes hold
+  the disks only.
+
   Once ready, a Linux copy is also uploaded to object storage (the `archive_*`
   fields, like a sandbox archive's) so any node can create a sandbox from
   it. An archived snapshot whose node copy is gone keeps its row with a
@@ -87,6 +95,10 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :name, :string
     field :guest_grant, :map
     field :created_by_account_token_id, Ecto.UUID
+    # Snapshots with memory (`vcpus` and `memory_mb` fix their shape).
+    field :vcpus, :integer
+    field :memory_mb, :integer
+    field :memory_bytes, :integer
 
     belongs_to :account, Account
     belongs_to :source_sandbox, Sandbox, type: :binary_id
@@ -119,7 +131,9 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :name,
       :guest_grant,
       :created_by_user_id,
-      :created_by_account_token_id
+      :created_by_account_token_id,
+      :vcpus,
+      :memory_mb
     ])
     |> validate_required([:account_id, :node_name, :template, :workspace_gb, :last_used_at])
     |> validate_key()
@@ -183,7 +197,11 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :archive_seal,
       :archive_tail,
       :archived_at,
-      :archive_attempted_at
+      :archive_attempted_at,
+      :memory_bytes
     ])
   end
+
+  @doc "Whether the snapshot keeps its source's memory image."
+  def memory?(%__MODULE__{memory_mb: memory_mb}), do: is_integer(memory_mb)
 end

@@ -10,7 +10,7 @@ defmodule Tuist.Sandboxes.Events do
 
   @events ~w(created started paused archived failed deleted setup api_command_succeeded simulator_app_launched)
   @stop_events ~w(paused archived failed deleted)
-  @boot_sources ~w(template template_fallback disk_snapshot disk_snapshot_archive archive warm)
+  @boot_sources ~w(template template_fallback disk_snapshot disk_snapshot_archive memory_snapshot archive warm)
 
   def stop_events, do: @stop_events
 
@@ -59,7 +59,8 @@ defmodule Tuist.Sandboxes.Events do
   @doc """
   The extra attributes of a boot's `started` event: what it booted from
   (a template, the template after a disk snapshot or its archive failed, a
-  disk snapshot on its node or from its archive, or a sandbox archive), the
+  disk snapshot on its node or from its archive, a disk snapshot's memory
+  on its node, or a sandbox archive), the
   `duration_ms` it took to place and boot the VM, and the `wait_ms` of it
   that passed before the create that booted the VM was sent (waits for
   room, placement, failed attempts before a fallback).

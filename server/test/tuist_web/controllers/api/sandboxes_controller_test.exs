@@ -3198,6 +3198,77 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> json_response(:not_found)
     end
 
+    test "snapshots a sandbox with its memory, and creates sandboxes of its shape that resume it", %{
+      conn: conn,
+      account: account
+    } do
+      stub(Nodes, :connected_nodes, fn -> [Map.put(snapshot_node("node-a"), :memory_snapshots, true)] end)
+
+      source =
+        sandbox_fixture(
+          account: account,
+          state: :running,
+          node_name: "node-a",
+          workspace_gb: 30,
+          vcpus: 16,
+          memory_mb: 4096,
+          memory_limit_mb: 16_384
+        )
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sync_disks: true}, _opts -> {:ok, %{"disks_synced" => true}} end)
+
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts ->
+        {:ok, %{"state" => "paused", "disks_bytes" => 3 * 1024 ** 3, "mem_bytes" => 1024 ** 3}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id, memory: true}, _opts when id == source.id ->
+        {:ok, %{"memory_bytes" => 1024 ** 3}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+
+      assert %{"id" => snapshot_id, "memory" => true} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{memory: true})
+               |> json_response(:created)
+
+      # The node holds the image of the guest's boot shape beside the disks,
+      # reserved at what it allocates, not the guest's 16 GiB.
+      assert %DiskSnapshot{vcpus: 16, memory_mb: 16_384, memory_bytes: memory_bytes, disk_bytes: disk_bytes} =
+               Repo.get!(DiskSnapshot, snapshot_id)
+
+      assert memory_bytes == 1024 ** 3
+      assert disk_bytes == 4 * 1024 ** 3
+
+      # Every Linux guest boots at the burst shape whatever its request, the
+      # snapshot's shape, so the node restores the memory.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a",
+                              "create",
+                              %{from_disk_snapshot: ^snapshot_id, vcpus: 16, memory_mb: 16_384, memory_request_mb: 8192},
+                              _opts ->
+        {:ok, %{"template_tag" => "sha-abc", "memory_restored" => true}}
+      end)
+
+      assert %{"state" => "running", "memory_mb" => 8192} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id, vcpus: 4, memory_mb: 8192})
+               |> json_response(:created)
+    end
+
+    test "refuses to keep the memory of a sandbox whose host cannot, without pausing it", %{conn: conn, account: account} do
+      source = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      reject(&Nodes.call/4)
+
+      assert %{"code" => "snapshot_memory_unsupported"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{memory: true})
+               |> json_response(:unprocessable_entity)
+
+      assert Repo.reload!(source).state == :running
+    end
+
     test "frees disk on the source's node for a snapshot, and says so when the node has none", %{
       conn: conn,
       account: account
