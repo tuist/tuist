@@ -761,14 +761,14 @@ html:has(#wrapped-share[open]) {
       border-radius: var(--noora-radius-8);
       padding: 12px;
       color: #e5e4eb;
-      font-size: clamp(14px, 1.17vw, 20px);
+      font-size: clamp(14px, 1.08vw, 18px);
       line-height: 1.15;
       text-wrap: balance;
 
       & strong {
         color: #fff;
         font-weight: 500;
-        font-size: clamp(32px, min(3.85vw, 7.1svh), 70px);
+        font-size: clamp(30px, min(3.55vw, 6.5svh), 64px);
         line-height: 1;
         letter-spacing: -0.045em;
       }
@@ -804,7 +804,7 @@ html:has(#wrapped-share[open]) {
       gap: 0;
       color: #fff;
       font-weight: 500;
-      font-size: clamp(32px, 3.85vw, 65px);
+      font-size: clamp(30px, 3.55vw, 60px);
       line-height: 1.04;
       letter-spacing: -0.055em;
 
@@ -869,7 +869,7 @@ html:has(#wrapped-share[open]) {
       padding-block: clamp(18px, 3svh, 32px);
 
       & strong {
-        font-size: clamp(26px, min(2.8vw, 5svh), 46px);
+        font-size: clamp(24px, min(2.6vw, 4.6svh), 42px);
       }
     }
 
@@ -900,7 +900,7 @@ html:has(#wrapped-share[open]) {
       }
 
       & [data-tile="cover"] {
-        font-size: min(10vw, 54px);
+        font-size: min(9.2vw, 50px);
       }
     }
   }

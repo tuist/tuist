@@ -2,6 +2,8 @@
 
 Tuist is build infrastructure for engineering teams and coding agents using Xcode, Gradle, Bazel, Cargo (Rust), Mix (Elixir), and Struo. It offers managed CI runners, agent sandboxes, shared caching, build and test insights, and app previews. Support and prerequisites differ by feature.
 
+[Tuist Wrapped 2026](/marketing-markdown/wrapped) summarizes build, cache, and test activity across teams from January through November.
+
 ## Problem
 
 The same code is compiled again on laptops, CI machines, and agent sandboxes. Dependency graphs invalidate too much work, task inputs prevent reuse, and slow or flaky tests consume execution through repeated runs. Without shared build and test data, teams buy more compute before understanding why the project needs it.

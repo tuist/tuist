@@ -89,7 +89,9 @@
   }
 
   & [data-part="title"] {
+    color: inherit;
     font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+    text-underline-offset: var(--noora-spacing-1);
   }
 
   & [data-part="dot"] {

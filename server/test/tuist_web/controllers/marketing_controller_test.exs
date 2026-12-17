@@ -170,6 +170,17 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       assert length(Regex.scan(~r|<h1[\s>]|, html)) == 1
     end
 
+    @tag :locale
+    test "links the dismissible homepage banner title to the English-only Wrapped recap", %{conn: conn} do
+      for path <- ["/", "/ko"] do
+        document = conn |> get(path) |> html_response(200) |> Floki.parse_document!()
+        banner = Floki.find(document, "#home-wrapped-banner")
+        assert Floki.attribute(banner, ~s(a[data-part="title"]), "href") == ["/wrapped"]
+        assert [_] = Floki.find(banner, "button.noora-dismiss-icon")
+        assert [_] = Floki.find(document, "#home-wrapped-banner + #marketing-navbar-root")
+      end
+    end
+
     test "links the runners section to the runners guide", %{conn: conn} do
       document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
       link = Floki.find(document, ~s([data-part="compute"] a))
