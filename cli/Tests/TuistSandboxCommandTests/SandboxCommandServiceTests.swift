@@ -552,7 +552,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, osVersion: .any,
             vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
             repository: .any, name: .any, labels: .any, egress: .any, snapshotID: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
             let attempt = clock.attempt()
             guard attempt < 100 else { throw SandboxesServiceError.unknownError(599) }
             clock.advance(25)
@@ -1315,7 +1315,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .value(.linux), template: .any, xcodeVersion: .any,
             osVersion: .any, vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            repository: .any, name: .any, labels: .any, snapshotID: .any
+            repository: .any, name: .any, labels: .any, egress: .any, snapshotID: .any
         ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,

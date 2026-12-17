@@ -543,6 +543,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                     repository: nil,
                     name: nil,
                     labels: [:],
+                    egress: nil,
                     snapshotID: snapshotID
                 )
             }
