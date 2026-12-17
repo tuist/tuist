@@ -23,6 +23,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
     case invalidPreviewURL(String)
     case openSSHTooOld(Int, host: String)
     case simulatorWindowUnsupported
+    case noSandboxNamed(String, account: String)
 
     var errorDescription: String? {
         switch self {
@@ -58,6 +59,8 @@ enum SandboxCommandError: LocalizedError, Equatable {
                 + "OpenSSH \(major). Upgrade it, or reach a sandbox with ssh <name>@\(host)."
         case .simulatorWindowUnsupported:
             return "The simulator window needs macOS. Pass --json for the view's WebSocket and tokens to show it another way."
+        case let .noSandboxNamed(name, account):
+            return "The account \(account) has no sandbox named \(name). `tuist sandbox list` shows its sandboxes."
         }
     }
 }
@@ -387,7 +390,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         timeoutMs: Int?,
         waitSeconds: Int? = nil,
         attach: String? = nil,
-        offsets: SandboxRemote.Offsets = .init()
+        offsets: SandboxRemote.Offsets = .init(),
+        afterInterrupt: (@Sendable () async -> Void)? = nil
     ) async throws {
         let deadline = waitSeconds.map { Date().addingTimeInterval(TimeInterval($0)) }
         let remote = try await remote(options, sandboxID: sandboxID)
@@ -421,8 +425,11 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             }
         }
         let commandID = attach ?? started!.id
-        let signals = Self.onInterrupt { try? await remote.cancel(commandID) }
-        defer { signals.forEach { $0.cancel() } }
+        let interrupt = Self.onInterrupt {
+            try? await remote.cancel(commandID)
+            await afterInterrupt?()
+        }
+        defer { interrupt.cancel() }
         let exit: SandboxRemote.Exit? = if let started, started.complete == true {
             SandboxRemote.Exit(status: started.status.rawValue, exitCode: started.exit_code)
         } else {
@@ -480,6 +487,164 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             case stdoutOffset = "stdout_offset"
             case stderrOffset = "stderr_offset"
         }
+    }
+
+    /// `tuist exec`: mirrors the Git worktree at `options.path` (default: the working directory) into a sandbox, runs
+    /// `command` in the same directory there, copies the `copyBack` paths (relative to that directory) back, and exits
+    /// with the command's status. Without `sandbox` it creates one for the run and deletes it at the end, also after a
+    /// failure or an interrupt, unless `keep`; a sandbox it names, by ID or name, is reused and kept. Progress notes go
+    /// to stderr, so stdout carries only the command's output.
+    func run( // swiftlint:disable:this function_parameter_count
+        options: SandboxOptions.Values,
+        sandbox: String?,
+        keep: Bool,
+        platform: ServerSandboxPlatform?,
+        snapshotID: String?,
+        lifetimeMinutes: Int?,
+        waitTimeout: TimeInterval?,
+        command: String,
+        environment: [String: String],
+        timeoutMs: Int?,
+        copyBack: [String]
+    ) async throws {
+        let directory = try await Environment.current.pathRelativeToWorkingDirectory(options.path)
+        // The repository's root and the directory's path within it, such as `ios/App/`, or nothing at the root.
+        let lines = try? await commandRunner.run(
+            arguments: ["git", "-C", directory.pathString, "rev-parse", "--show-toplevel", "--show-prefix"]
+        ).concatenatedString(including: [.standardOutput]).split(separator: "\n", omittingEmptySubsequences: false)
+        guard let lines, let topLevel = lines.first, let repository = try? AbsolutePath(validating: String(topLevel)) else {
+            throw SandboxCommandError.notAGitRepository(directory.pathString)
+        }
+        let prefix = lines.dropFirst().first.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "/")) } ?? ""
+        let (accountHandle, serverURL) = try await resolve(options)
+
+        let sandboxID: String
+        let deleteAtEnd: Bool
+        if let sandbox {
+            sandboxID = try await self.sandboxID(sandbox, accountHandle: accountHandle, serverURL: serverURL)
+            deleteAtEnd = false
+        } else {
+            Self.note("Creating a sandbox...")
+            let create = {
+                try await sandboxesService.createSandbox(
+                    accountHandle: accountHandle,
+                    serverURL: serverURL,
+                    platform: platform,
+                    template: nil,
+                    xcodeVersion: nil,
+                    osVersion: nil,
+                    vcpus: nil,
+                    memoryMB: nil,
+                    workspaceGB: nil,
+                    guaranteedVCPUs: nil,
+                    lifetimeSeconds: lifetimeMinutes.map { $0 * 60 },
+                    repository: nil,
+                    name: nil,
+                    labels: [:],
+                    snapshotID: snapshotID
+                )
+            }
+            let created = if let waitTimeout {
+                try await waitingForHost(until: now().addingTimeInterval(waitTimeout), create)
+            } else {
+                try await create()
+            }
+            sandboxID = created.id
+            deleteAtEnd = !keep
+            Self.note("Created sandbox \(created.name.map { "\($0) (\(created.id))" } ?? created.id).")
+        }
+
+        let service = sandboxesService
+        let finish: @Sendable () async -> Void = {
+            guard deleteAtEnd else {
+                Self.note(
+                    "Kept sandbox \(sandboxID). Run again in it with `tuist exec --sandbox \(sandboxID) -- <command>`, "
+                        + "and delete it with `tuist sandbox delete \(sandboxID) --yes`."
+                )
+                return
+            }
+            do {
+                try await service.deleteSandbox(accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID)
+            } catch {
+                Self.note(
+                    "Could not delete sandbox \(sandboxID): \(error.localizedDescription) "
+                        + "Delete it with `tuist sandbox delete \(sandboxID) --yes`; its lifetime ends it otherwise."
+                )
+            }
+        }
+
+        let outcome: Result<Void, any Error>
+        // Until the end, an interrupt deletes the sandbox; while the command runs, `exec`'s handler, which also
+        // cancels the command, takes over.
+        let interrupt = Self.onInterrupt(finish)
+        do {
+            let remote = try await remote(options, sandboxID: sandboxID)
+            let synced = try await SandboxSync(remote: remote, commandRunner: commandRunner).sync(
+                repository: repository,
+                destination: nil
+            )
+            if synced.uploaded {
+                let size = ByteCountFormatter.string(fromByteCount: Int64(synced.bytes), countStyle: .file)
+                Self.note("Synced \(synced.changedFiles) changed file\(synced.changedFiles == 1 ? "" : "s") (\(size)).")
+            }
+            let cwd = prefix.isEmpty ? synced.root : "\(synced.root)/\(prefix)"
+            var failure: (any Error)?
+            do {
+                try await exec(
+                    options: options,
+                    sandboxID: sandboxID,
+                    command: command,
+                    cwd: cwd,
+                    environment: environment,
+                    timeoutMs: timeoutMs,
+                    afterInterrupt: finish
+                )
+            } catch {
+                failure = error
+            }
+            // After a failure too, since that is when test reports and logs matter most.
+            let copy = SandboxCopy(remote: remote, commandRunner: commandRunner)
+            for path in copyBack {
+                do {
+                    let relative = try RelativePath(validating: path)
+                    let local = directory.appending(relative)
+                    _ = try await copy.download("\(cwd)/\(relative.pathString)", to: local.parentDirectory, into: true)
+                    Self.note("Copied \(path) back.")
+                } catch {
+                    if failure == nil { failure = error } else {
+                        Self.note("Could not copy \(path) back: \(error.localizedDescription)")
+                    }
+                }
+            }
+            outcome = failure.map { .failure($0) } ?? .success(())
+        } catch {
+            outcome = .failure(error)
+        }
+        interrupt.cancel()
+        await finish()
+        try outcome.get()
+    }
+
+    /// A sandbox's ID from its ID or its name.
+    private func sandboxID(_ idOrName: String, accountHandle: String, serverURL: URL) async throws -> String {
+        if UUID(uuidString: idOrName) != nil { return idOrName.lowercased() }
+        let page = try await sandboxesService.listSandboxes(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            search: nil,
+            name: idOrName,
+            labels: [:],
+            status: nil,
+            vcpus: nil,
+            sortBy: nil,
+            sortOrder: nil,
+            page: 1,
+            pageSize: 1
+        )
+        guard let sandbox = page.sandboxes.first(where: { $0.name == idOrName }) else {
+            throw SandboxCommandError.noSandboxNamed(idOrName, account: accountHandle)
+        }
+        return sandbox.id
     }
 
     /// Mirrors the Git worktree at `options.path` (default: the working directory) into the sandbox.
@@ -765,20 +930,51 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         FileHandle.standardError.write(Data("tuist: \(message)\n".utf8))
     }
 
-    /// Runs `cancel` on SIGINT or SIGTERM, then exits as the signal would have.
-    private static func onInterrupt(_ cancel: @escaping @Sendable () async -> Void) -> [any DispatchSourceSignal] {
-        [SIGINT, SIGTERM].map { signalNumber in
-            signal(signalNumber, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
-            source.setEventHandler {
-                Task {
-                    await cancel()
-                    exit(128 + signalNumber)
+    /// Runs `cancel` on SIGINT or SIGTERM until the returned interrupt is cancelled, then exits as the signal would have.
+    /// A later call's `cancel` runs instead of an earlier one's while both are active.
+    private static func onInterrupt(_ cancel: @escaping @Sendable () async -> Void) -> Interrupt {
+        Interrupt.push(cancel)
+    }
+
+    /// The SIGINT and SIGTERM sources stay for the whole process: on Linux, libdispatch installs its signal handler
+    /// only for the first source a signal gets, so a second `signal(_, SIG_IGN)` would leave the signal ignored, and
+    /// `tuist exec` takes over interrupts once while it syncs and again while the command runs.
+    private final class Interrupt: @unchecked Sendable {
+        private static let lock = NSLock()
+        private static var sources: [any DispatchSourceSignal] = []
+        private static var actions: [Interrupt] = []
+
+        private let action: @Sendable () async -> Void
+
+        private init(_ action: @escaping @Sendable () async -> Void) {
+            self.action = action
+        }
+
+        static func push(_ action: @escaping @Sendable () async -> Void) -> Interrupt {
+            let interrupt = Interrupt(action)
+            lock.withLock {
+                if sources.isEmpty {
+                    sources = [SIGINT, SIGTERM].map { signalNumber in
+                        signal(signalNumber, SIG_IGN)
+                        let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
+                        source.setEventHandler {
+                            let action = lock.withLock { actions.last?.action }
+                            Task {
+                                await action?()
+                                exit(128 + signalNumber)
+                            }
+                        }
+                        source.resume()
+                        return source
+                    }
                 }
+                actions.append(interrupt)
             }
-            source.setCancelHandler { signal(signalNumber, SIG_DFL) }
-            source.resume()
-            return source
+            return interrupt
+        }
+
+        func cancel() {
+            Self.lock.withLock { Self.actions.removeAll { $0 === self } }
         }
     }
 

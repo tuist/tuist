@@ -27,10 +27,11 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
     private func subject(
         fullHandle: String? = "resolved-account/project",
-        clock: FakeClock? = nil
+        clock: FakeClock? = nil,
+        path: String = "/project"
     ) async throws -> SandboxCommandService {
         let configLoader = MockConfigLoading()
-        let directory = try await Environment.current.pathRelativeToWorkingDirectory("/project")
+        let directory = try await Environment.current.pathRelativeToWorkingDirectory(path)
         given(configLoader).loadConfig(path: .value(directory)).willReturn(.test(fullHandle: fullHandle))
         let serverEnvironmentService = MockServerEnvironmentServicing()
         given(serverEnvironmentService).url(configServerURL: .value(Tuist.test().url)).willReturn(Self.serverURL)
@@ -68,8 +69,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         return try decoder.decode(T.self, from: Data(json.utf8))
     }
 
-    private static func values(account: String? = nil, json: Bool = false) -> SandboxOptions.Values {
-        SandboxOptions.Values(account: account, path: "/project", json: json)
+    private static func values(account: String? = nil, json: Bool = false, path: String = "/project") -> SandboxOptions.Values {
+        SandboxOptions.Values(account: account, path: path, json: json)
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora, arguments: [false, true])
@@ -1195,6 +1196,73 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             try SandboxCreateCommand.parse(["--platform", "macos", "--vcpus", "4", "--memory-gb", "8"])
         }
         #expect(throws: (any Error).self) { try SandboxShowCommand.parse(["not-a-uuid"]) }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora, arguments: [false, true])
+    func runDeletesTheSandboxItCreatedWhenAStepFailsUnlessKept(keep: Bool) async throws {
+        let repository = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-exec-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: repository) }
+        try FileManager.default.createDirectory(atPath: repository, withIntermediateDirectories: true)
+        try "test\n".write(toFile: "\(repository)/README.md", atomically: true, encoding: .utf8)
+        for arguments in [
+            ["init", "--quiet"],
+            ["add", "-A"],
+            ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", "c"],
+        ] {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            git.arguments = ["git", "-C", repository] + arguments
+            try git.run()
+            git.waitUntilExit()
+            #expect(git.terminationStatus == 0)
+        }
+        given(sandboxesService).createSandbox(
+            accountHandle: .any, serverURL: .any, platform: .value(.linux), template: .any, xcodeVersion: .any,
+            osVersion: .any, vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
+            repository: .any, name: .any, labels: .any, snapshotID: .any
+        ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
+        given(sandboxesService).startSandboxCommand(
+            accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+        ).willThrow(SandboxesServiceError.invalidShape)
+        given(sandboxesService).deleteSandbox(accountHandle: .any, serverURL: .any, sandboxID: .any).willReturn(())
+
+        await #expect(throws: SandboxesServiceError.invalidShape) {
+            try await subject(path: repository).run(
+                options: Self.values(path: repository),
+                sandbox: nil,
+                keep: keep,
+                platform: .linux,
+                snapshotID: nil,
+                lifetimeMinutes: nil,
+                waitTimeout: nil,
+                command: "npm test",
+                environment: [:],
+                timeoutMs: nil,
+                copyBack: []
+            )
+        }
+        verify(sandboxesService).deleteSandbox(
+            accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL), sandboxID: .value(Self.id)
+        ).called(keep ? 0 : 1)
+    }
+
+    @Test
+    func execRefusesCreationFlagsWithAnExistingSandboxAndPathsOutsideTheDirectory() throws {
+        #expect(throws: (any Error).self) { try ExecCommand.parse(["--sandbox", "brisk-otter", "--keep", "--", "ls"]) }
+        #expect(throws: (any Error).self) { try ExecCommand.parse(["--copy-back", "../secrets", "--", "ls"]) }
+        #expect(throws: (any Error).self) { try ExecCommand.parse(["--copy-back", "/etc/hosts", "--", "ls"]) }
+        #expect(throws: (any Error).self) { try ExecCommand.parse(["--keep"]) }
+        let command = try ExecCommand.parse(["--sandbox", "brisk-otter", "--copy-back", "reports/", "--", "npm", "test"])
+        #expect(command.command == ["npm", "test"])
+        #expect(command.copyBack == ["reports/"])
+    }
+
+    @Test
+    func execKeepsEachArgumentWholeButRunsASingleOneAsAShellLine() {
+        #expect(ExecCommand.shellLine(["npm", "test", "--", "--grep", "login flow"]) == "npm test -- --grep 'login flow'")
+        #expect(ExecCommand.shellLine(["echo", "it's", "$HOME", ""]) == #"echo 'it'\''s' '$HOME' ''"#)
+        #expect(ExecCommand.shellLine(["npm ci && npm test"]) == "npm ci && npm test")
     }
 
     @Test

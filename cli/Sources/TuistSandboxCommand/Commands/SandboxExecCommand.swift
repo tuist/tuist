@@ -62,11 +62,21 @@ public struct SandboxExecCommand: AsyncParsableCommand, NooraReadyCommand {
 
     public var jsonThroughNoora: Bool { true }
 
-    var environment: [String: String] {
-        Dictionary(env.map { entry in
+    var environment: [String: String] { Self.environment(env) }
+
+    /// `--env` entries as variables; a repeated name takes its last value.
+    static func environment(_ entries: [String]) -> [String: String] {
+        Dictionary(entries.map { entry in
             let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             return (String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
         }, uniquingKeysWith: { $1 })
+    }
+
+    static func validate(env: [String], timeout: Int?) throws {
+        if let timeout, !(1 ... 21600).contains(timeout) { throw ValidationError("Timeout must be 1–21600 seconds.") }
+        if let invalid = env.first(where: { !$0.contains("=") || $0.hasPrefix("=") }) {
+            throw ValidationError("Pass environment variables as NAME=VALUE, not \(invalid).")
+        }
     }
 
     public func validate() throws {
@@ -84,11 +94,8 @@ public struct SandboxExecCommand: AsyncParsableCommand, NooraReadyCommand {
         if [stdoutOffset, stderrOffset].contains(where: { ($0 ?? 0) < 0 }) {
             throw ValidationError("Offsets can't be negative.")
         }
-        if let timeout, !(1 ... 21600).contains(timeout) { throw ValidationError("Timeout must be 1–21600 seconds.") }
+        try Self.validate(env: env, timeout: timeout)
         if let wait, !(1 ... 21600).contains(wait) { throw ValidationError("Wait must be 1–21600 seconds.") }
-        if let invalid = env.first(where: { !$0.contains("=") || $0.hasPrefix("=") }) {
-            throw ValidationError("Pass environment variables as NAME=VALUE, not \(invalid).")
-        }
     }
 
     public func run() async throws {

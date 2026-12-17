@@ -52,6 +52,20 @@ The command runs with `bash -l` in the sandbox, which resumes first if it's paus
 
 The command runs detached from `tuist`, so it survives a dropped connection. To fit a long build into a tool call with a time limit, such as an agent's, pass `--wait <seconds>`: when they pass first, `tuist` leaves the command running, exits with 75 and prints the `tuist sandbox exec <sandbox-id> --attach <command-id> --stdout-offset … --stderr-offset …` command that continues its output where it stopped and exits with the command's status.
 
+### Run a command against your checkout {#cli-run-checkout}
+
+`tuist exec` runs one command against your local checkout in a sandbox it creates for the run, so a test suite or build runs elsewhere without you managing the sandbox:
+
+```bash
+tuist exec -- npm test
+```
+
+Arguments arrive as you typed them, quoting included. To run several commands or a pipeline, pass them as one quoted argument, such as `tuist exec -- 'npm ci && npm test'`.
+
+It creates a Linux sandbox (`--platform macos` for a Mac, or `--snapshot` to boot from a [snapshot](#snapshots)), mirrors your Git worktree into it as `tuist sandbox sync` does, uncommitted and untracked files included, and runs the command in the directory matching the one you run it from. The output streams back and `tuist` exits with the command's status. The sandbox is then deleted, also when the command fails or you press Ctrl-C. `--copy-back <path>` brings back a file or directory the command wrote, such as a test report, to the same path in your checkout, also after a failure.
+
+Repeated runs are faster in one sandbox: pass `--keep` to keep the sandbox the first run creates, then `--sandbox <id or name>` for the next runs. Each one sends only the files that changed, and build products from the earlier runs stay, so incremental builds and test runners pick up where they stopped. `tuist exec` never deletes a sandbox you pass with `--sandbox`.
+
 ### Common tasks {#cli-tasks}
 
 These examples assume you're in a configured Tuist project. Otherwise, add `--account <account-handle>` to each command.
@@ -63,6 +77,7 @@ These examples assume you're in a configured Tuist project. Otherwise, add `--ac
 | Pause or resume | `tuist sandbox pause <id>`, `tuist sandbox resume <id>` |
 | Keep it running past its expiry | `tuist sandbox extend <id> --lifetime-minutes 240` |
 | Mirror the local Git worktree's files into it | `tuist sandbox sync <id>` |
+| Run a command against your checkout in a sandbox created for the run | `tuist exec -- <command>` |
 | Screenshot the booted iOS Simulator or the whole screen of a macOS sandbox | `tuist sandbox screenshot <id> --out shot.png`, `tuist sandbox screenshot <id> --screen --out screen.png` |
 | Copy files out or in | `tuist sandbox cp <id>:<path> <local-path>`, `tuist sandbox cp <local-path> <id>:<path>` |
 | Delete | `tuist sandbox delete <id> --yes` |

@@ -196,6 +196,18 @@
   the paths go first, and each shard's URL goes on stdin as soon as it is
   uploaded, so the sandbox streams it into `tar` while the others are still
   being compressed or uploaded.
+- `tuist exec` (`ExecCommand`, `SandboxCommandService.run`) is `sync`, `exec` and `cp` in one: it syncs the worktree
+  of the working directory (or `--path`) and runs the command in the matching directory under the sync's `root`.
+  Without `--sandbox` it creates one and deletes it at the end, after a failure and on SIGINT/SIGTERM too (`exec`'s
+  `afterInterrupt`), unless `--keep`; a sandbox named with `--sandbox` (ID or exact name) is never deleted.
+  `--copy-back` paths are relative to that directory and run after a failure too; a copy-back error fails the run only
+  when the command succeeded. Notes go to stderr, so stdout is the command's. Unlike `sandbox exec`, it shell-quotes
+  each argument when there are several (`ExecCommand.shellLine`), so `--grep "login flow"` stays one word; a single
+  argument is a shell line and is sent as is.
+- Take over SIGINT/SIGTERM in `SandboxCommandService` only through `onInterrupt`, which pushes an action on
+  process-wide signal sources. Never create and cancel `DispatchSource` signal sources per step: on Linux,
+  libdispatch installs its handler only for a signal's first source, so a second `signal(_, SIG_IGN)` leaves the
+  signal ignored and the interrupt is lost.
 - `ssh-config` only prints a `~/.ssh/config` rule (`Host *.<host>`, `HostName
   <host>`, `User %n`) and needs no server: `%n` in `User` needs OpenSSH 10.0,
   so it refuses an older local `ssh` instead of printing a rule that sends a

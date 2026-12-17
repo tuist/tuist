@@ -28,6 +28,8 @@ Use them for:
 />
 </.home_cards>
 
+To run any other command against your checkout, such as `tuist exec -- npm test`, use a <.localized_link href="/guides/features/sandboxes#cli-run-checkout">sandbox</.localized_link> instead.
+
 ## How a remote build runs {#how-it-runs}
 
 Each remote build is a job on a fresh runner of your account:
