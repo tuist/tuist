@@ -25,8 +25,18 @@ public struct XcodeBuildController: XcodeBuildControlling {
     private let xcodebuildPath: AbsolutePath?
     private static let showBuildSettingsTimeout: Duration = .seconds(60)
 
+    private var resolvedXcodebuildPath: AbsolutePath? {
+        get throws {
+            if let xcodebuildPath { return xcodebuildPath }
+            guard let path = Environment.current.variables["TUIST_XCODEBUILD_PATH"], !path.isEmpty else { return nil }
+            return try AbsolutePath(validating: path)
+        }
+    }
+
     private var xcodebuildCommand: [String] {
-        xcodebuildPath.map { [$0.pathString] } ?? ["/usr/bin/xcrun", "xcodebuild"]
+        get throws {
+            try resolvedXcodebuildPath.map { [$0.pathString] } ?? ["/usr/bin/xcrun", "xcodebuild"]
+        }
     }
 
     public init(xcodebuildPath: AbsolutePath? = nil) {
@@ -262,7 +272,7 @@ public struct XcodeBuildController: XcodeBuildControlling {
         configuration: String,
         derivedDataPath: AbsolutePath?
     ) async throws -> [String: XcodeBuildSettings] {
-        var command = xcodebuildCommand + ["archive", "-showBuildSettings", "-skipUnavailableActions"]
+        var command = try xcodebuildCommand + ["archive", "-showBuildSettings", "-skipUnavailableActions"]
 
         // Configuration
         command.append(contentsOf: ["-configuration", configuration])
@@ -348,7 +358,7 @@ public struct XcodeBuildController: XcodeBuildControlling {
             }
         }
         
-        let command = xcodebuildCommand + arguments
+        let command = try xcodebuildCommand + arguments
         
         logger.debug("Running xcodebuild command: \(command.joined(separator: " "))")
 
@@ -370,7 +380,7 @@ public struct XcodeBuildController: XcodeBuildControlling {
     
     public func version() async throws -> Version? {
         let output = try await commandRunner
-            .run(arguments: [xcodebuildPath?.pathString ?? "xcodebuild", "-version"])
+            .run(arguments: [resolvedXcodebuildPath?.pathString ?? "xcodebuild", "-version"])
             .concatenatedString()
        let components = output
             .components(separatedBy: .whitespacesAndNewlines)
