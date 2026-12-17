@@ -104,13 +104,6 @@ jobs:
               *) echo "::error::Only ghcr.io/tuist images can be copied: $ref"; exit 1 ;;
             esac
           done
-          # The Job pulls with this job's GITHUB_TOKEN; the Secret is deleted
-          # below and the token expires with this job either way.
-          auth="$(printf '%s:%s' "$ACTOR" "$GH_TOKEN" | base64 -w0)"
-          jq -n --arg a "$auth" '{auths: {"ghcr.io": {auth: $a}}}' \
-            | kubectl -n "$NAMESPACE" create secret generic "$job-source" \
-                --from-file=config.json=/dev/stdin
-          trap 'kubectl -n "$NAMESPACE" delete secret "$job-source" --ignore-not-found' EXIT
           jq -n --arg job "$job" --arg image "$CRANE_IMAGE" --arg images "$IMAGES" '{
             apiVersion: "batch/v1", kind: "Job",
             metadata: {name: $job},
@@ -140,6 +133,18 @@ jobs:
               }
             }
           }' | kubectl -n "$NAMESPACE" apply -f -
+          # The Job pulls with this job's GITHUB_TOKEN, which expires when this
+          # job ends. The deployer may create Secrets but not delete them, so
+          # the Job owns the Secret and Kubernetes deletes it with the Job.
+          # Its pod waits for the Secret to appear before it starts.
+          uid="$(kubectl -n "$NAMESPACE" get "job/$job" -o jsonpath='{.metadata.uid}')"
+          auth="$(printf '%s:%s' "$ACTOR" "$GH_TOKEN" | base64 -w0)"
+          jq -n --arg a "$auth" '{auths: {"ghcr.io": {auth: $a}}}' \
+            | kubectl -n "$NAMESPACE" create secret generic "$job-source" \
+                --from-file=config.json=/dev/stdin --dry-run=client -o json \
+            | jq --arg job "$job" --arg uid "$uid" '.metadata.ownerReferences =
+                [{apiVersion: "batch/v1", kind: "Job", name: $job, uid: $uid}]' \
+            | kubectl -n "$NAMESPACE" create -f - >/dev/null
           # Xcode images are tens of GB; Tigris to Tigris through the write
           # pod. The Job's deadline bounds this loop.
           until [ -n "$(kubectl -n "$NAMESPACE" get "job/$job" \
