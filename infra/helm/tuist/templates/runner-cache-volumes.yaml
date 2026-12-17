@@ -18,6 +18,11 @@ metadata:
 {{- if .Values.sandboxes.enabled }}
 {{- $sandboxNamespace = .Values.sandboxes.namespace | default "tuist-sandboxes" }}
 {{- end }}
+{{- /* Dockerfile builds of account images keep their account's BuildKit state here. */}}
+{{- $imageBuildNamespace := "" }}
+{{- if and (.Values.accountImages).enabled ((.Values.accountImages).registry).enabled }}
+{{- $imageBuildNamespace = "tuist-image-sourcebuilds" }}
+{{- end }}
 {{- if $main }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -62,6 +67,34 @@ kind: RoleBinding
 metadata:
   name: {{ $name }}
   namespace: {{ $sandboxNamespace | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+{{- end }}
+{{- if $imageBuildNamespace }}
+---
+# The agent authorizes a build's request for its account's BuildKit state as
+# the build Pod on its node, by that Pod's name, UID, address and phase.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $imageBuildNamespace }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $imageBuildNamespace }}
 subjects:
   - kind: ServiceAccount
     name: {{ $name }}
@@ -184,6 +217,9 @@ spec:
             {{- if $sandboxNamespace }}
             - --sandboxes-namespace={{ $sandboxNamespace }}
             {{- end }}
+            {{- if $imageBuildNamespace }}
+            - --image-builds-namespace={{ $imageBuildNamespace }}
+            {{- end }}
             {{- if .Values.runnersFleetLinux.cacheVolumes.actionsCache.enabled }}
             - --actions-cache
             - --actions-cache-store={{ .Values.runnersFleetLinux.cacheVolumes.actionsCache.store }}
@@ -301,6 +337,18 @@ spec:
           podSelector:
             matchLabels:
               tuist.dev/sandboxd: "true"
+      ports:
+        - {protocol: TCP, port: 8090}
+    {{- end }}
+    {{- if $imageBuildNamespace }}
+    # Dockerfile builds ask for their account's BuildKit state.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $imageBuildNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: account-image-builder
       ports:
         - {protocol: TCP, port: 8090}
     {{- end }}

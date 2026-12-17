@@ -2748,9 +2748,15 @@ defmodule Tuist.Environment do
   # builder that is waiting for a seat.
   def account_image_builder_fleet, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILDER_FLEET", "runners-linux")
 
-  # The digest-pinned rootless BuildKit image that builds customer Dockerfiles
-  # into the private registry. Unset until the registry is deployed.
+  # The digest-pinned BuildKit image that builds customer Dockerfiles into the
+  # private registry. Unset until the registry is deployed.
   def account_image_source_builder, do: System.get_env("TUIST_ACCOUNT_IMAGE_SOURCE_BUILDER")
+
+  # The runner fleet's cache agent and the host directory it keeps volumes in,
+  # where Dockerfile builds keep their account's BuildKit state. Unset where
+  # the fleet has no cache volumes: builds then start empty.
+  def account_image_build_cache_url, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILD_CACHE_URL")
+  def account_image_build_cache_root, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILD_CACHE_ROOT")
 
   # The private registry for images Tuist builds (Tuist.Images.Registry).
   def account_image_registry_host, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_HOST")

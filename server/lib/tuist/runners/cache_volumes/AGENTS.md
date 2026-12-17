@@ -297,6 +297,21 @@ these schemas persist volume identities and per-job uses.
   decides nothing. `reserved_bytes` for `docker` is the saved head plus 20 GB,
   runner-cache's `DockerGrowthBytes`. Docker and checkout storage is not billed:
   `Tuist.Runners.CacheVolumeBilling` leaves out `unbilled_keys/0`, every reserved key.
+- `buildkit` is a reserved key: only `allocate_image_build/1` (host agent,
+  `/runners/cache-volumes/image-build`) allocates it, for a Pod of a Dockerfile
+  build of `Tuist.Images.Builds` (`source-<build_id>-<suffix>`) while that image
+  is `building` with no source yet, on an account with `account_images`. One
+  volume per account (provider `tuist`, instance `account-images`, scope the
+  account ID, UID 0), which the build's VM mounts as root BuildKit's state
+  (runner-cache `MountGuest`). Every build may publish it, with no profile
+  policy: a build has no forks or branches, and every one comes from a member or
+  an account token, so poisoning it reaches only that account's own builds.
+  Publication waits for the build's outcome instead of a `JobCompletion`
+  (`build_outcome/2`): it succeeded once the image row with that build ID has a
+  `source` (the build pushed), whatever the conversion after it does; a failed,
+  deleted or retried build (no row with that build ID) discards the use. It is
+  never prefetched and never offered to sandboxes; it is unbilled like the other
+  reserved keys.
 - `image/3` with the `rebase` operation (Docker volumes only) moves a successful
   job's use that may still publish onto the lineage's current HEAD, named by
   `generation` and its `content_digest`, once its host reports the guest merged

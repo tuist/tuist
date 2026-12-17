@@ -107,7 +107,7 @@ defmodule Tuist.Images.BuildsTest do
   end
 
   describe "an image built from a Dockerfile" do
-    @source_builder "docker.io/moby/buildkit:v0.35.2-rootless@sha256:#{String.duplicate("e", 64)}"
+    @source_builder "docker.io/moby/buildkit:v0.35.2@sha256:#{String.duplicate("e", 64)}"
     @dockerfile "FROM docker.io/library/ubuntu:24.04\nRUN apt-get update && apt-get install -y git\n"
 
     setup do
@@ -141,6 +141,29 @@ defmodule Tuist.Images.BuildsTest do
     defp access(jwk, token) do
       {true, %JOSE.JWT{fields: %{"access" => access}}, _} = JOSE.JWT.verify_strict(jwk, ["ES256"], token)
       access
+    end
+
+    test "keeps its account's BuildKit state in the runner fleet's cache volume", %{account: account} do
+      stub(Environment, :account_image_build_cache_url, fn -> "http://agent.runners.svc.cluster.local:8090" end)
+      stub(Environment, :account_image_build_cache_root, fn -> "/var/lib/tuist-runner-cache" end)
+      {:ok, image} = Images.register(account, %{name: "tools", dockerfile: @dockerfile})
+      {:ok, image} = Builds.request(account, image.id)
+
+      pod_spec = Builds.source_manifest(image, @source_builder)["spec"]["template"]["spec"]
+      [container] = pod_spec["containers"]
+      script = List.last(container["command"])
+      assert script =~ "$TUIST_CACHE_VOLUME_URL/image-build"
+      assert script =~ "volume.json"
+
+      # Only the Pod's own directory crosses into the VM, under its UID.
+      assert %{"hostPath" => %{"path" => "/var/lib/tuist-runner-cache/pods", "type" => "Directory"}} =
+               Enum.find(pod_spec["volumes"], &(&1["name"] == "cache-volumes"))
+
+      assert %{"mountPath" => "/cache", "subPathExpr" => "$(POD_UID)"} =
+               Enum.find(container["volumeMounts"], &(&1["name"] == "cache-volumes"))
+
+      assert %{"valueFrom" => %{"fieldRef" => %{"fieldPath" => "metadata.uid"}}} =
+               Enum.find(container["env"], &(&1["name"] == "POD_UID"))
     end
 
     test "is refused without a pinned BuildKit, then pushes to its own repository and converts that digest", %{
@@ -191,10 +214,13 @@ defmodule Tuist.Images.BuildsTest do
       pod_spec = job["spec"]["template"]["spec"]
       assert pod_spec["runtimeClassName"] == "kata-qemu"
       assert pod_spec["automountServiceAccountToken"] == false
-      assert pod_spec["securityContext"]["seccompProfile"] == %{"type" => "RuntimeDefault"}
       [container] = pod_spec["containers"]
       assert container["image"] == @source_builder
+      assert container["securityContext"] == %{"privileged" => true}
       assert Enum.join(container["command"], " ") =~ "name=images.example.com/#{repository},push=true"
+      # Without the fleet's cache agent, BuildKit starts empty.
+      refute Enum.join(container["command"], " ") =~ "image-build"
+      refute Enum.any?(pod_spec["volumes"], &Map.has_key?(&1, "hostPath"))
 
       # A message that is not a digest, such as one a RUN step forged, is not a source.
       {job, pod} = finished_pod("images.example.com/elsewhere@sha256:#{String.duplicate("1", 64)}")

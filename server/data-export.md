@@ -1460,6 +1460,14 @@ The archive contains everything needed to understand the account's complete data
   The macOS enablement migration removes the older platform-independent uniqueness
   constraint; identical keys can coexist on Linux and macOS. Existing records,
   account-scoped exports and retention are unchanged.
+  An account that builds account images from a Dockerfile also gets one
+  `buildkit` volume (provider `tuist`, instance `account-images`, scope ID the
+  account ID, repository display name `account-images`, no repository ID, UID
+  0): its BuildKit state, holding the layers and build cache of the account's
+  Dockerfile builds, including whatever their `RUN` steps wrote (**customer
+  content**). Its uses have no workflow run/job IDs; their pod name is
+  `source-<build id>-<suffix>`, which names the `account_images` build. Its
+  saved image is stored, retained, exported and deleted like any other volume's.
 - **Usage history** (`runner_cache_volume_uses`, PostgreSQL): use UUID and volume
   foreign key, invalidation generation, parent use UUID, shared HEAD base/published
   generations, image SHA-1 and content SHA-256 digests, workflow run/job IDs (null for a

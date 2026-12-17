@@ -72,6 +72,20 @@ defmodule TuistWeb.RunnerCacheVolumesController do
     end
   end
 
+  # The BuildKit state of the account whose Dockerfile build the pod runs.
+  def image_build(conn, params) do
+    with :ok <- authenticate(conn, params),
+         {:ok, identity} <- CacheVolumes.allocate_image_build(params) do
+      conn |> put_resp_header("cache-control", "no-store") |> json(identity)
+    else
+      {:error, :capacity} ->
+        conn |> put_resp_header("cache-control", "no-store") |> put_status(507) |> json(%{error: "capacity"})
+
+      _ ->
+        conn |> put_status(:forbidden) |> json(%{error: "buildkit cache unavailable"})
+    end
+  end
+
   # The cache-signing grant for the job the pod actually executes, asked by the
   # node agent for the job-started hook. 404: the job gets none (a fork's).
   def grant(conn, params) do

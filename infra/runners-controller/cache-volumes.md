@@ -819,3 +819,23 @@ Persist that rollback by setting
 overlay and deploying it; a live-only patch can be overwritten by a subsequent
 deployment. Verify new Pods have the flag off, DinD is Ready, and native and
 container jobs complete. Clearing saved volumes is not required for rollback.
+
+## Account image BuildKit state
+
+Dockerfile builds of account images (`Tuist.Images.Builds`, Jobs in
+`tuist-image-sourcebuilds`) keep each account's BuildKit state in a
+`buildkit` cache volume, so a rebuild reuses the layers and build cache of
+the account's previous builds. The build runs root BuildKit in a privileged
+container of its Kata VM, as a runner's dockerd, and before building asks the
+node's agent at `/image-build` with its Pod name and UID. The agent checks the
+caller is that live Pod on its node (`--image-builds-namespace`, label
+`app.kubernetes.io/component=account-image-builder`, Pod IP, UID and phase),
+then asks the server (`/runners/cache-volumes/image-build`), which binds the
+volume to the account of the image the Pod builds. The volume is a
+`MountGuest` custom volume: the agent exposes the unmounted `volume.img` in the
+Pod's directory, the VM loop-mounts it onto `/var/lib/buildkit`, and after a
+successful build writes `volume.json` (the same `VolumeReport` the runner
+image's broker writes). The agent's writer fence for the Pod is the CRI check,
+by UID, as for runner Pods. The server publishes only once the build pushed its
+image; any refusal or failure leaves BuildKit on the Pod's `emptyDir`, and a
+failed build writes no report, so the host withholds its copy.

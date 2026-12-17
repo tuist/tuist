@@ -98,6 +98,12 @@ environment.
               value: {{ .Values.accountImages.registry.host | quote }}
             - name: TUIST_ACCOUNT_IMAGE_SOURCE_BUILDER
               value: {{ .Values.accountImages.sourceBuilderImage | quote }}
+            {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILD_CACHE_URL
+              value: {{ printf "http://%s.%s.svc.cluster.local:8090" (include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes")) (include "tuist.runnerCacheVolumesNamespace" .) | quote }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILD_CACHE_ROOT
+              value: {{ .Values.runnersFleetLinux.cacheVolumes.hostPath | quote }}
+            {{- end }}
             {{- range list "signing-key" "signing-cert" "pull-password" }}
             - name: TUIST_ACCOUNT_IMAGE_REGISTRY_{{ . | upper | replace "-" "_" }}
               valueFrom:

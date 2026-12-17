@@ -23,11 +23,65 @@ defmodule Tuist.Images.Builds do
 
   @namespace "tuist-image-builds"
   @source_namespace "tuist-image-sourcebuilds"
-  @source_builder ~r/\Adocker\.io\/moby\/buildkit:v[0-9.]+-rootless@sha256:[0-9a-f]{64}\z/
+  @source_builder ~r/\Adocker\.io\/moby\/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}\z/
   # The builder Pod runs for at most @run_seconds once its node accepts it
   # (Pod `activeDeadlineSeconds`), however long it waited for a seat behind
   # warm runners; the build as a whole, and its upload URL, also cover up to
   # @queue_seconds of that wait.
+  # Asks the node's cache agent for the account's BuildKit volume and mounts it
+  # over the emptyDir. Any failure leaves BuildKit on the emptyDir. The image
+  # is the volume's own ext4; a privileged container in the Kata guest has the
+  # loop devices that existed when it started, but not the control node.
+  @mount_cache_script ~S"""
+  volume=""
+  directory=$(wget -q -T 60 -O- --header 'Content-Type: application/json' \
+    --post-data "{\"pod_name\":\"$POD_NAME\",\"pod_uid\":\"$POD_UID\"}" \
+    "$TUIST_CACHE_VOLUME_URL/image-build" 2>/dev/null |
+    sed -n 's/.*"directory":"\([0-9a-f]\{64\}\)".*/\1/p') || directory=""
+  if [ -n "$directory" ] && [ -f "/cache/$directory/volume.img" ]; then
+    [ -e /dev/loop-control ] || mknod /dev/loop-control c 10 237 || true
+    device=$(losetup -f 2>/dev/null) || device=""
+    if [ -n "$device" ]; then
+      [ -e "$device" ] || mknod "$device" b 7 "${device#/dev/loop}" || true
+      if losetup "$device" "/cache/$directory/volume.img" 2>/dev/null; then
+        if mount -t ext4 -o nodev,nosuid "$device" /var/lib/buildkit; then
+          volume="/cache/$directory"
+          touch /tmp/mounted
+          echo "Using the account's BuildKit cache"
+        else
+          losetup -d "$device" || true
+        fi
+      fi
+    fi
+  fi
+  """
+
+  # After a successful build: measures, flushes and unmounts the volume, then
+  # writes the teardown report (runner-cache's VolumeReport). It is clean only
+  # when its writes reached the image, ext4 recorded no errors and the
+  # filesystem is gone. Nothing here fails the build.
+  @unmount_cache_script ~S"""
+  if [ -n "$volume" ]; then
+    set +e
+    changed=false
+    [ -n "$(find /var/lib/buildkit -newer /tmp/mounted 2>/dev/null | head -n 1)" ] && changed=true
+    errors=1
+    sync -f /var/lib/buildkit && errors=$(cat "/sys/fs/ext4/${device#/dev/}/errors_count" 2>/dev/null || echo 1)
+    fstrim /var/lib/buildkit 2>/dev/null
+    set -- $(stat -f -c '%b %f %S' /var/lib/buildkit)
+    capacity=$(($1 * $3))
+    used=$((($1 - $2) * $3))
+    clean=false
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do umount /var/lib/buildkit 2>/dev/null && break; sleep 1; done
+    if ! mountpoint -q /var/lib/buildkit && losetup -d "$device"; then
+      for attempt in 1 2 3 4 5 6 7 8 9 10; do [ -e "/sys/fs/ext4/${device#/dev/}" ] || break; sleep 0.2; done
+      [ "$errors" = 0 ] && [ ! -e "/sys/fs/ext4/${device#/dev/}" ] && clean=true
+    fi
+    printf '{"clean":%s,"changed":%s,"used_bytes":%s,"capacity_bytes":%s}' \
+      "$clean" "$changed" "$used" "$capacity" > "$volume/volume.json"
+  fi
+  """
+
   @run_seconds 20 * 60
   @queue_seconds 30 * 60
   @deadline_seconds @queue_seconds + @run_seconds
@@ -472,25 +526,68 @@ defmodule Tuist.Images.Builds do
     }
   end
 
-  # Rootless BuildKit in a Kata VM, as verified on staging: newuidmap needs
-  # privilege escalation (PSA baseline), the default seccomp profile stays,
-  # and the build's RUN steps share BuildKit's VM rather than a nested
-  # sandbox. It pushes to the image's repository with the push token in
-  # DOCKER_CONFIG and reports the pushed digest as its termination message.
+  # Root BuildKit in a privileged container of a Kata VM: the VM is the
+  # boundary, as for a runner's dockerd, and the build's RUN steps run in
+  # BuildKit's own containers inside it. It pushes to the image's repository
+  # with the push token in DOCKER_CONFIG and reports the pushed digest as its
+  # termination message.
+  #
+  # Where the runner fleet keeps cache volumes, BuildKit's state is the
+  # account's `buildkit` volume (`Tuist.Runners.CacheVolumes.allocate_image_build/1`):
+  # the node's cache agent exposes its unmounted image in the Pod's directory,
+  # the VM loop-mounts it, and after a successful build writes the teardown
+  # report the agent publishes it from, as a runner's guest-mounted volume
+  # does. Without a volume BuildKit starts empty on the Pod's storage.
   def source_manifest(image, builder) do
     name = source_job_name(image.build_id)
     target = "#{Registry.host()}/#{Registry.repository(image.account_id, registry_image_id(image))}"
+    cache_url = Environment.account_image_build_cache_url()
+    cache_root = Environment.account_image_build_cache_root()
+    cache? = is_binary(cache_url) and is_binary(cache_root)
 
     script = """
     set -eu
-    mkdir -p /tmp/context
+    mkdir -p /tmp/context /var/lib/buildkit
+    #{if cache?, do: @mount_cache_script, else: ""}
     buildctl-daemonless.sh build --frontend dockerfile.v0 \
       --local context=/tmp/context --local dockerfile=/src \
       --opt platform=linux/amd64 \
       --output type=image,name=#{target},push=true \
       --metadata-file /tmp/metadata.json
     grep -o '"containerimage.digest": *"sha256:[0-9a-f]*"' /tmp/metadata.json | grep -o 'sha256:[0-9a-f]*' > /dev/termination-log
+    #{if cache?, do: @unmount_cache_script, else: ""}
     """
+
+    cache_env =
+      if cache?,
+        do: [
+          %{"name" => "TUIST_CACHE_VOLUME_URL", "value" => cache_url},
+          %{"name" => "POD_NAME", "valueFrom" => %{"fieldRef" => %{"fieldPath" => "metadata.name"}}},
+          %{"name" => "POD_UID", "valueFrom" => %{"fieldRef" => %{"fieldPath" => "metadata.uid"}}}
+        ],
+        else: []
+
+    # SubPathExpr is resolved by the kubelet: only this Pod's directory
+    # crosses virtio-fs. Directory, not DirectoryOrCreate: the agent creates
+    # pods/ once it verified the cache filesystem.
+    cache_mounts =
+      if cache?,
+        do: [
+          %{
+            "name" => "cache-volumes",
+            "mountPath" => "/cache",
+            "subPathExpr" => "$(POD_UID)",
+            "mountPropagation" => "HostToContainer"
+          }
+        ],
+        else: []
+
+    cache_volumes =
+      if cache?,
+        do: [
+          %{"name" => "cache-volumes", "hostPath" => %{"path" => Path.join(cache_root, "pods"), "type" => "Directory"}}
+        ],
+        else: []
 
     %{
       "apiVersion" => "batch/v1",
@@ -520,44 +617,36 @@ defmodule Tuist.Images.Builds do
                 "effect" => "NoSchedule"
               }
             ],
-            "securityContext" => %{
-              "runAsNonRoot" => true,
-              "runAsUser" => 1000,
-              "runAsGroup" => 1000,
-              "fsGroup" => 1000,
-              "seccompProfile" => %{"type" => "RuntimeDefault"}
-            },
             "containers" => [
               %{
                 "name" => "builder",
                 "image" => builder,
                 "command" => ["sh", "-c", script],
-                "env" => [
-                  %{"name" => "BUILDKITD_FLAGS", "value" => "--oci-worker-no-process-sandbox"},
-                  %{"name" => "DOCKER_CONFIG", "value" => "/auth"}
-                ],
+                "env" => [%{"name" => "DOCKER_CONFIG", "value" => "/auth"} | cache_env],
                 "terminationMessagePolicy" => "File",
                 "resources" => %{
                   "requests" => %{"cpu" => "2", "memory" => "4Gi", "ephemeral-storage" => "32Gi"},
                   "limits" => %{"cpu" => "2", "memory" => "4Gi", "ephemeral-storage" => "32Gi"}
                 },
-                "securityContext" => %{"allowPrivilegeEscalation" => true},
-                "volumeMounts" => [
-                  %{"name" => "buildkit", "mountPath" => "/home/user/.local/share/buildkit"},
-                  %{
-                    "name" => "secret",
-                    "mountPath" => "/auth/config.json",
-                    "subPath" => "config.json",
-                    "readOnly" => true
-                  },
-                  %{"name" => "secret", "mountPath" => "/src/Dockerfile", "subPath" => "Dockerfile", "readOnly" => true}
-                ]
+                "securityContext" => %{"privileged" => true},
+                "volumeMounts" =>
+                  [
+                    %{"name" => "buildkit", "mountPath" => "/var/lib/buildkit"},
+                    %{
+                      "name" => "secret",
+                      "mountPath" => "/auth/config.json",
+                      "subPath" => "config.json",
+                      "readOnly" => true
+                    },
+                    %{"name" => "secret", "mountPath" => "/src/Dockerfile", "subPath" => "Dockerfile", "readOnly" => true}
+                  ] ++ cache_mounts
               }
             ],
-            "volumes" => [
-              %{"name" => "buildkit", "emptyDir" => %{"sizeLimit" => "32Gi"}},
-              %{"name" => "secret", "secret" => %{"secretName" => name, "defaultMode" => 292}}
-            ]
+            "volumes" =>
+              [
+                %{"name" => "buildkit", "emptyDir" => %{"sizeLimit" => "32Gi"}},
+                %{"name" => "secret", "secret" => %{"secretName" => name, "defaultMode" => 292}}
+              ] ++ cache_volumes
           }
         }
       }

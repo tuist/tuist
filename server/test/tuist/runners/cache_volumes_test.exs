@@ -170,6 +170,26 @@ defmodule Tuist.Runners.CacheVolumesTest do
     end
   end
 
+  defp building_image(account) do
+    Repo.insert!(%Tuist.Images.Image{
+      account_id: account.id,
+      name: "built-#{System.unique_integer([:positive])}",
+      dockerfile: "FROM docker.io/library/ubuntu:24.04\n",
+      state: "building",
+      build_id: Ecto.UUID.generate()
+    })
+  end
+
+  defp build_params(image, suffix \\ "abcde") do
+    %{
+      "pod_name" => "source-#{image.build_id}-#{suffix}",
+      "pod_uid" => "uid-#{image.build_id}-#{suffix}",
+      "node_name" => "node",
+      "architecture" => "amd64",
+      "uid" => 0
+    }
+  end
+
   defp identity, do: %{repository_id: 123, trusted: true, same_repository: true}
 
   defp attrs(pod \\ "pod", node \\ "node"),
@@ -3524,6 +3544,87 @@ defmodule Tuist.Runners.CacheVolumesTest do
       assert %{} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
       stub(GitHubClient, :get_repository, fn _, _ -> {:error, "Not Found"} end)
       assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+    end
+  end
+
+  describe "allocate_image_build/1" do
+    test "gives every build of an account the same BuildKit volume, only while it builds", %{account: account} do
+      first = building_image(account)
+      second = building_image(account)
+
+      assert {:ok, one} = CacheVolumes.allocate_image_build(build_params(first))
+      assert {:ok, two} = CacheVolumes.allocate_image_build(build_params(second))
+      assert one.can_publish and two.can_publish
+      assert one.uid == 0
+      assert Repo.get!(Usage, one.id).volume_id == Repo.get!(Usage, two.id).volume_id
+      assert %Volume{key: "buildkit", repository_id: nil} = volume(account)
+
+      # Another account's build gets its own.
+      other = building_image(AccountsFixtures.account_fixture())
+      assert {:ok, three} = CacheVolumes.allocate_image_build(build_params(other))
+      refute Repo.get!(Usage, three.id).volume_id == Repo.get!(Usage, one.id).volume_id
+
+      pushed = building_image(account)
+      Repo.update!(Ecto.Changeset.change(pushed, source: "images.tuist.dev/x@sha256:#{String.duplicate("a", 64)}"))
+      assert {:error, :unavailable} = CacheVolumes.allocate_image_build(build_params(pushed))
+
+      assert {:error, :unavailable} =
+               CacheVolumes.allocate_image_build(%{build_params(first) | "pod_name" => "image-#{first.build_id}-abcde"})
+
+      assert {:error, :unavailable} = CacheVolumes.allocate_image_build(%{build_params(first) | "uid" => 1000})
+
+      assert {:error, :unavailable} =
+               CacheVolumes.allocate_image_build(build_params(%{first | build_id: Ecto.UUID.generate()}))
+    end
+
+    test "jobs cannot request the BuildKit key", %{job: job} do
+      assert {:error, :unavailable} =
+               CacheVolumes.allocate(%{
+                 "pod_name" => "pod",
+                 "pod_uid" => "pod",
+                 "node_name" => "node",
+                 "key" => "buildkit",
+                 "architecture" => "amd64",
+                 "uid" => 1001,
+                 "workflow_job_id" => job.workflow_job_id
+               })
+    end
+
+    test "publishes once the build pushed its image, whatever its conversion does", %{account: account} do
+      image = building_image(account)
+      {:ok, use} = CacheVolumes.allocate_image_build(build_params(image))
+      digests = %{"image_digest" => String.duplicate("1", 40), "content_digest" => String.duplicate("2", 64)}
+
+      assert {:ok, %{action: "wait"}} = CacheVolumes.report("node", use.id, report())
+      assert {:error, :conflict} = CacheVolumes.image("node", use.id, Map.put(digests, "operation", "publish"))
+
+      Repo.update!(
+        Ecto.Changeset.change(image,
+          source: "images.tuist.dev/x@sha256:#{String.duplicate("a", 64)}",
+          state: "failed",
+          build_error: "conversion_failed"
+        )
+      )
+
+      assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", use.id, report())
+      assert {:ok, %{action: "keep"}} = publish_report("node", use.id)
+      assert volume(account).head_id == use.id
+
+      {:ok, warm} = CacheVolumes.allocate_image_build(build_params(building_image(account)))
+      assert warm.base_generation == 1
+    end
+
+    test "discards the state of a failed or retried build", %{account: account} do
+      failed = building_image(account)
+      {:ok, failed_use} = CacheVolumes.allocate_image_build(build_params(failed))
+      Repo.update!(Ecto.Changeset.change(failed, state: "failed", build_error: "build_failed"))
+      assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", failed_use.id, report())
+
+      retried = building_image(account)
+      {:ok, retried_use} = CacheVolumes.allocate_image_build(build_params(retried))
+      Repo.update!(Ecto.Changeset.change(retried, build_id: Ecto.UUID.generate()))
+      assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", retried_use.id, report())
+      assert is_nil(volume(account).head_id)
     end
   end
 end

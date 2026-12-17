@@ -14,6 +14,7 @@ defmodule Tuist.Runners.CacheVolumes do
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
+  alias Tuist.Images.Image
   alias Tuist.Repo
   alias Tuist.Runners
   alias Tuist.Runners.CacheGrant
@@ -37,7 +38,8 @@ defmodule Tuist.Runners.CacheVolumes do
   @unreported_retirement_seconds 24 * 60 * 60
   @checkout_key "checkout"
   @docker_key "docker"
-  @reserved_keys [@checkout_key, @docker_key]
+  @buildkit_key "buildkit"
+  @reserved_keys [@checkout_key, @docker_key, @buildkit_key]
   @max_volume_paths 16
   @max_volume_path_bytes 256
   @history_retention_days 90
@@ -91,7 +93,9 @@ defmodule Tuist.Runners.CacheVolumes do
     "tuist-xcode" => 30_000_000_000,
     "tuist-module" => 20_000_000_000,
     # The room a job had on the ephemeral Docker data root a docker volume replaces.
-    "docker" => 100_000_000_000
+    "docker" => 100_000_000_000,
+    # Within the 32 GiB of ephemeral storage the Dockerfile build Job has.
+    "buildkit" => 30_000_000_000
   }
   # The largest volume a host that does not advertise its maximum accepts.
   @legacy_max_volume_bytes 32_000_000_000
@@ -467,6 +471,67 @@ defmodule Tuist.Runners.CacheVolumes do
     end
   end
 
+  @doc """
+  Allocates the BuildKit state of the account whose Dockerfile build the Pod
+  runs (`Tuist.Images.Builds`' source Job, `source-<build_id>-<suffix>`). One
+  volume per account, which every build of the account reads and, once it
+  succeeded, publishes (`build_outcome/2`): builds have no forks, and every one
+  comes from a member or an account token. The build's VM mounts the image
+  (runner-cache's `MountGuest`) as root BuildKit's state directory.
+  """
+  def allocate_image_build(
+        %{"pod_name" => pod, "pod_uid" => uid, "node_name" => node, "architecture" => "amd64", "uid" => 0} = params
+      ) do
+    with true <- Environment.runner_cache_volumes_enabled?(:linux),
+         true <- is_binary(uid) and Regex.match?(~r/^[a-zA-Z0-9-]{1,128}$/, uid),
+         {:ok, build_id} <- image_build_id(pod),
+         %Image{account_id: account_id} <-
+           Repo.one(
+             from(i in Image,
+               where: i.build_id == ^build_id and i.state == "building" and not is_nil(i.dockerfile) and is_nil(i.source)
+             )
+           ),
+         true <- FeatureFlags.account_images_enabled?(%Account{id: account_id}) do
+      build = %{account_id: account_id, workflow_job_id: nil, workflow_run_id: nil, repository: "account-images"}
+
+      identity = %{
+        provider: "tuist",
+        provider_instance: "account-images",
+        scope_id: to_string(account_id),
+        repository_id: nil,
+        trusted: true,
+        same_repository: true
+      }
+
+      allocate_for_job(build, identity, %{
+        pod_name: pod,
+        pod_uid: uid,
+        node_name: node,
+        key: @buildkit_key,
+        architecture: "amd64",
+        platform: "linux",
+        uid: 0,
+        max_volume_bytes: params["max_volume_bytes"]
+      })
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def allocate_image_build(_), do: {:error, :unavailable}
+
+  @doc "The reserved name of an account's BuildKit state, which no job can request."
+  def buildkit_key, do: @buildkit_key
+
+  defp image_build_id(pod) when is_binary(pod) do
+    case Regex.run(~r/\Asource-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-[a-z0-9]{5}\z/, pod) do
+      [_, build_id] -> {:ok, build_id}
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp image_build_id(_pod), do: {:error, :unavailable}
+
   defp docker_job(
          %{"pod_name" => pod, "pod_uid" => uid, "node_name" => node, "architecture" => arch, "uid" => user_id},
          job
@@ -611,12 +676,7 @@ defmodule Tuist.Runners.CacheVolumes do
       # publishes only from the default branch whatever the profile allows: the job
       # is root over the daemon that writes it, so any job that saves one can
       # rewrite an image's layers under unchanged digests for every later job.
-      grant =
-        cond do
-          attrs.key == @checkout_key -> :denied
-          attrs.key == @docker_key and not identity.trusted -> :denied
-          true -> writer_grant(identity, writer_profile(job))
-        end
+      grant = publish_grant(attrs.key, identity, job)
 
       ensure_job_capacity!(job, identity, attrs)
       now = DateTime.utc_now()
@@ -685,6 +745,12 @@ defmodule Tuist.Runners.CacheVolumes do
       }
     end)
   end
+
+  defp publish_grant(@checkout_key, _identity, _job), do: :denied
+  defp publish_grant(@docker_key, %{trusted: false}, _job), do: :denied
+  # Any build of the account saves its BuildKit state once it succeeded.
+  defp publish_grant(@buildkit_key, _identity, _job), do: {:ok, nil}
+  defp publish_grant(_key, identity, job), do: writer_grant(identity, writer_profile(job))
 
   # The volume row of the job's identity, created on first use.
   defp insert_volume!(job, identity, attrs) do
@@ -1261,13 +1327,13 @@ defmodule Tuist.Runners.CacheVolumes do
   end
 
   defp completion_action(volume, usage, state, now) do
-    completion = Repo.get_by(JobCompletion, workflow_job_id: usage.workflow_job_id, account_id: volume.account_id)
+    outcome = build_outcome(volume, usage)
 
     cond do
-      is_nil(completion) and DateTime.diff(now, usage.inserted_at) < 24 * 60 * 60 ->
+      outcome == :pending and DateTime.diff(now, usage.inserted_at) < 24 * 60 * 60 ->
         %{action: "wait"}
 
-      is_nil(completion) or completion.conclusion != "success" ->
+      outcome != :success ->
         discard(usage, now)
 
       state == "active" ->
@@ -1276,6 +1342,32 @@ defmodule Tuist.Runners.CacheVolumes do
       state == "sealed" ->
         # Publication is committed only after the immutable image was uploaded.
         discard(usage, now)
+    end
+  end
+
+  # Whether what wrote the use succeeded: the job, or for an account's BuildKit
+  # state the Dockerfile build its Pod ran, which succeeded once it pushed the
+  # image it built (`Tuist.Images.Builds`), whatever the conversion after it does.
+  # A retried or deleted build no longer carries the use's build id.
+  defp build_outcome(%Volume{key: @buildkit_key} = volume, usage) do
+    with {:ok, build_id} <- image_build_id(usage.pod_name),
+         %Image{} = image <-
+           Repo.one(from(i in Image, where: i.account_id == ^volume.account_id and i.build_id == ^build_id)) do
+      cond do
+        is_binary(image.source) -> :success
+        image.state in ["queued", "building"] -> :pending
+        true -> :failure
+      end
+    else
+      _ -> :failure
+    end
+  end
+
+  defp build_outcome(volume, usage) do
+    case Repo.get_by(JobCompletion, workflow_job_id: usage.workflow_job_id, account_id: volume.account_id) do
+      nil -> :pending
+      %JobCompletion{conclusion: "success"} -> :success
+      _ -> :failure
     end
   end
 
@@ -1300,7 +1392,7 @@ defmodule Tuist.Runners.CacheVolumes do
   # head with content built on that older copy, which drops what the generations
   # between them added. Docker merges with the head instead, and a checkout use
   # publishes the host's master.
-  defp built_on_older_copy?(%Volume{key: key}, _usage) when key in @reserved_keys, do: false
+  defp built_on_older_copy?(%Volume{key: key}, _usage) when key in [@checkout_key, @docker_key], do: false
 
   defp built_on_older_copy?(_volume, usage), do: older_copy?(usage)
 
@@ -1548,7 +1640,7 @@ defmodule Tuist.Runners.CacheVolumes do
           on: v.id == u.volume_id,
           where:
             u.node_name in ^node_names and u.inserted_at >= ^since and u.inserted_at <= ^now and v.platform == ^platform and
-              is_nil(v.deleted_at),
+              is_nil(v.deleted_at) and v.key != @buildkit_key,
           group_by: v.id,
           select: %{
             volume: v,
@@ -1931,8 +2023,7 @@ defmodule Tuist.Runners.CacheVolumes do
         Repo.rollback(:conflict)
 
       true ->
-        completion = Repo.get_by(JobCompletion, workflow_job_id: usage.workflow_job_id, account_id: volume.account_id)
-        if is_nil(completion) or completion.conclusion != "success", do: Repo.rollback(:conflict)
+        if build_outcome(volume, usage) != :success, do: Repo.rollback(:conflict)
         image_publish(volume, usage, operation, digest, content, params)
     end
   end
@@ -1940,10 +2031,8 @@ defmodule Tuist.Runners.CacheVolumes do
   defp image_action(_, _, _), do: Repo.rollback(:invalid_request)
 
   defp rebase_viable?(volume, usage, generation) do
-    completion = Repo.get_by(JobCompletion, workflow_job_id: usage.workflow_job_id, account_id: volume.account_id)
-
     not retired_image?(volume, usage) and usage.can_publish and usage.status not in ["published", "discarded"] and
-      generation > usage.base_generation and not is_nil(completion) and completion.conclusion == "success"
+      generation > usage.base_generation and build_outcome(volume, usage) == :success
   end
 
   # The host builds a checkout master from exports it verified itself, so the job's

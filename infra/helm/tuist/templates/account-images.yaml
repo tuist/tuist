@@ -105,16 +105,19 @@ spec:
   egressDeny:
     - toEntities: [host, remote-node, kube-apiserver]
 {{- if .Values.accountImages.registry.enabled }}
-{{- if not (regexMatch "^docker\\.io/moby/buildkit:v[0-9.]+-rootless@sha256:[0-9a-f]{64}$" .Values.accountImages.sourceBuilderImage) }}
-{{- fail "accountImages.sourceBuilderImage must pin a rootless moby/buildkit release by SHA-256 digest" }}
+{{- if not (regexMatch "^docker\\.io/moby/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}$" .Values.accountImages.sourceBuilderImage) }}
+{{- fail "accountImages.sourceBuilderImage must pin a moby/buildkit release by SHA-256 digest" }}
 {{- end }}
+{{- $buildCache := and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
 ---
-# Builds of customer Dockerfiles and scripts: rootless BuildKit in a Kata VM,
-# one Job per build, pushing to the image's own repository in the account
-# image registry with a push token for that repository alone. These Pods run
-# customer code, so they get public internet only and no credentials beyond
-# that token. Rootless BuildKit needs the setuid newuidmap, which `restricted`
-# forbids; `baseline` keeps the default seccomp and AppArmor profiles.
+# Builds of customer Dockerfiles and scripts: root BuildKit in a privileged
+# container of a Kata VM, as a runner's dockerd, one Job per build, pushing to
+# the image's own repository in the account image registry with a push token
+# for that repository alone. These Pods run customer code, so they get public
+# internet only and no credentials beyond that token. The VM is the boundary:
+# `privileged` admits the privileged container, which loop-mounts the
+# account's BuildKit state from the node's cache agent (a hostPath of the
+# Pod's own directory), and which the Kata guest confines.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -122,7 +125,7 @@ metadata:
   annotations:
     helm.sh/resource-policy: keep
   labels:
-    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce: privileged
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -206,6 +209,18 @@ spec:
       ports:
         - {protocol: TCP, port: 80}
         - {protocol: TCP, port: 443}
+    {{- if $buildCache }}
+    # The node's cache agent, for the account's BuildKit state.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "tuist.runnerCacheVolumesNamespace" . }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: runner-cache-volumes
+      ports:
+        - {protocol: TCP, port: 8090}
+    {{- end }}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
