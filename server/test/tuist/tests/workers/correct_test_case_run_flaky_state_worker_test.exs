@@ -182,7 +182,7 @@ defmodule Tuist.Tests.Workers.CorrectTestCaseRunFlakyStateWorkerTest do
 
     assert_enqueued(
       worker: CorrectTestCaseRunFlakyStateWorker,
-      args: %{test_case_run_ids: [test_case_run_id]}
+      meta: %{test_case_run_ids: [test_case_run_id]}
     )
   end
 

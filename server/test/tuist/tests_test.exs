@@ -5775,7 +5775,7 @@ defmodule Tuist.TestsTest do
       assert [correction_job] = all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
 
       # When
-      assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args)
+      assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args, meta: correction_job.meta)
       RunsFixtures.optimize_test_case_runs()
 
       # Then
@@ -5993,7 +5993,7 @@ defmodule Tuist.TestsTest do
       assert MapSet.new(corrections, & &1.test_case_run_id) == MapSet.new(expected_ids)
 
       jobs = all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
-      enqueued_ids = Enum.flat_map(jobs, & &1.args["test_case_run_ids"])
+      enqueued_ids = Enum.flat_map(jobs, & &1.meta["test_case_run_ids"])
       assert length(enqueued_ids) == 5_001
       assert MapSet.new(enqueued_ids) == MapSet.new(expected_ids)
     end
@@ -6047,7 +6047,7 @@ defmodule Tuist.TestsTest do
              end)
 
       jobs = all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
-      enqueued_run_ids = Enum.flat_map(jobs, & &1.args["test_case_run_ids"])
+      enqueued_run_ids = Enum.flat_map(jobs, & &1.meta["test_case_run_ids"])
       assert length(enqueued_run_ids) == MapSet.size(expected_run_ids)
       assert MapSet.new(enqueued_run_ids) == expected_run_ids
 
@@ -6132,9 +6132,9 @@ defmodule Tuist.TestsTest do
       assert [correction_job] =
                all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
 
-      assert correction_job.args["test_case_run_ids"] == [failed_run.id]
+      assert correction_job.meta["test_case_run_ids"] == [failed_run.id]
 
-      assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args)
+      assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args, meta: correction_job.meta)
 
       RunsFixtures.optimize_test_case_runs()
       Tuist.Tests.Test.Buffer.flush()

@@ -4704,10 +4704,12 @@ defmodule Tuist.Tests do
       |> Enum.map(& &1.test_case_run_id)
       |> Enum.chunk_every(@flaky_correction_batch_size)
       |> Enum.map(fn batch_test_case_run_ids ->
-        CorrectTestCaseRunFlakyStateWorker.new(%{
-          batch_id: flaky_correction_batch_id(batch_test_case_run_ids),
-          test_case_run_ids: batch_test_case_run_ids
-        })
+        # The ids travel in `meta`, which has no index: `args`' GIN index
+        # records every value of every row, and a batch holds up to 2,000.
+        CorrectTestCaseRunFlakyStateWorker.new(
+          %{batch_id: flaky_correction_batch_id(batch_test_case_run_ids)},
+          meta: %{test_case_run_ids: batch_test_case_run_ids}
+        )
       end)
     end)
     |> Enum.reduce([], fn changeset, jobs ->
