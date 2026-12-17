@@ -3,7 +3,11 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorker do
   use Oban.Worker,
     queue: :alert_evaluation_batches,
     max_attempts: 5,
-    unique: [period: :infinity, states: [:available, :scheduled, :retryable]]
+    unique: [
+      period: :infinity,
+      keys: [:alert_id, :baseline_generation, :batch_id],
+      states: [:available, :scheduled, :retryable]
+    ]
 
   alias Tuist.Automations
   alias Tuist.Automations.Alerts.Alert
@@ -27,11 +31,18 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorker do
     |> Enum.sort()
     |> Enum.chunk_every(@batch_size)
     |> Enum.each(fn ids ->
-      Oban.insert!(new(%{alert_id: alert.id, baseline_generation: alert.baseline_generation, test_case_ids: ids}))
+      # The ids travel in `meta`, which has no index: `args`' GIN index records
+      # every value of every row. `batch_id` keeps a waiting batch with the
+      # same ids unique, as the whole `args` did.
+      %{alert_id: alert.id, baseline_generation: alert.baseline_generation, batch_id: batch_id(ids)}
+      |> new(meta: %{test_case_ids: ids})
+      |> Oban.insert!()
     end)
 
     :ok
   end
+
+  defp batch_id(ids), do: ids |> Enum.join(":") |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args, meta: meta}) do

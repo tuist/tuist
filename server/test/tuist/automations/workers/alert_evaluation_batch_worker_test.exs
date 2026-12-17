@@ -28,8 +28,8 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
     assert :ok = AlertEvaluationWorker.perform(%Oban.Job{args: %{"alert_id" => alert.id}})
     jobs = all_enqueued(worker: AlertEvaluationBatchWorker)
     assert length(jobs) == 5
-    assert Enum.all?(jobs, &(length(&1.args["test_case_ids"]) == 200))
-    assert Enum.sort(Enum.flat_map(jobs, & &1.args["test_case_ids"])) == ids
+    assert Enum.all?(jobs, &(length(&1.meta["test_case_ids"]) == 200))
+    assert Enum.sort(Enum.flat_map(jobs, & &1.meta["test_case_ids"])) == ids
     assert :ok = AlertEvaluationBatchWorker.enqueue(alert, ids, nil, [])
     assert length(all_enqueued(worker: AlertEvaluationBatchWorker)) == 5
   end
@@ -40,7 +40,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
     active = Enum.map([recovering, outside], &%{test_case_id: &1})
     AlertEvaluationBatchWorker.enqueue(alert, [triggered], [triggered, recovering], active)
     assert [job] = all_enqueued(worker: AlertEvaluationBatchWorker)
-    assert Enum.sort(job.args["test_case_ids"]) == Enum.sort([triggered, recovering])
+    assert Enum.sort(job.meta["test_case_ids"]) == Enum.sort([triggered, recovering])
   end
 
   test "already active matches need no batch and executing batches allow a successor" do
