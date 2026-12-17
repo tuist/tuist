@@ -1453,6 +1453,18 @@ rackFleet:
   # larch store through the VM egress firewall as production's do.
   vmCacheGatewayCIDRs:
     - 10.20.0.11/32
+  # The lent hosts pull golden bases through staging's VM image registry
+  # (infra/helm/vm-image-registry), the Tigris-backed replacement for pulling
+  # Xcode images from ghcr.io. It serves only what the registry's copy job put
+  # there; for any other image the probe gets a 404 and the host pulls from
+  # ghcr.io as before. A borrow-only env runs no zot (rack-nodes needs
+  # rackFleet.enabled), so only the mirror flag renders.
+  imageCache:
+    enabled: true
+    routeHosts: ["*"]
+    nodes:
+      - name: vm-image-registry
+        address: tuist-vm-images-staging.taild6d7bb.ts.net
   # Until staging takes ber1-runner-b01 over, it runs under the identity
   # staging's operator minted for it while the rack was here
   # (tart-kubelet-tuist-tuist-rack-fleet-ber1-runner-b01), which is not this
