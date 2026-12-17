@@ -1256,6 +1256,14 @@ addresses and the gateways.
   replicate pod to pod over VXLAN between the two WAN addresses, the same
   path store-a already uses to Hetzner. Nothing routes one site's machines
   segment to the other's.
+- **The carrier link's ports.** Cogent's L2 circuit between the sites lands on
+  alder ToR B 29 and larch-tor-b 28 (`purpose: inter_site`). Each carries
+  `management.edge.inter_site.vlan` (4002) untagged and nothing else, with no
+  spanning tree, like a WAN port. On VLAN 1 two patched ends would bridge
+  alder's management network to larch and join the racks' spanning trees.
+  Nothing routes over the link yet, so the edges' trunks and the ISL do not
+  tag the VLAN; the change that routes over it adds that, in a quiet window,
+  since it rewrites the ports of the ToR carrying the WAN.
 
 ### Addresses across sites
 

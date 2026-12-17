@@ -77,8 +77,9 @@ load helpers
     # name of the WAN optic's port (tor-b's holds the spare), the name of
     # tor-a's ISL lag on its two members and its port-channel. Port 27 is the
     # storage pair's on both, on the machines segment. Port 12 is alder-runner-b19's,
-    # a chain A mini with no twin on ToR B
-    [ "${#lines[@]}" -eq 14 ]
+    # a chain A mini with no twin on ToR B, and the spanning tree on the port
+    # tor-b gives the link between the sites
+    [ "${#lines[@]}" -eq 15 ]
     [[ "$output" == *'description "wan cogent"'* ]]
     [[ "$output" == *'hostname "ber1-tor-a"'* ]]
     [[ "$output" == *"ip address 192.168.0.11"* ]]

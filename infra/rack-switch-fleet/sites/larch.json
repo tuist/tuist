@@ -93,6 +93,9 @@
         "egress": {
           "prefix": "95.130.119.32/28"
         }
+      },
+      "inter_site": {
+        "vlan": 4002
       }
     },
     "picos": {
@@ -129,6 +132,11 @@
     {
       "id": 4001,
       "name": "wan",
+      "carried_by": "edges"
+    },
+    {
+      "id": 4002,
+      "name": "inter-site",
       "carried_by": "edges"
     }
   ],
@@ -203,6 +211,14 @@
           "peer": "spare",
           "media": "fibre",
           "description": "wan spare",
+          "spanning_tree": false,
+          "status": "planned"
+        },
+        "28": {
+          "purpose": "inter_site",
+          "peer": "cogent alder",
+          "media": "fibre",
+          "description": "inter-site alder",
           "spanning_tree": false,
           "status": "planned"
         }

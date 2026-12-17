@@ -278,3 +278,11 @@ larch_ready() {
     [[ "$output" == *"larch-edge-a, the first edge, has no tpmCheckCode"* ]]
     [[ "$output" != *"larch-edge-b"* ]]
 }
+
+@test "the port for the carrier link to the other site carries its VLAN untagged and nothing else" {
+    run fleet_sh "fleet_render_k8s '$LARCH' larch-tor-b"
+    [ "$status" -eq 0 ]
+    # Two patched ends on VLAN 1 would bridge both racks' default VLANs and
+    # join their spanning trees, so the link port is on its own VLAN with no STP.
+    [ "$(yq -o=json -I0 '.spec.config.ports[] | select(.port == 28) | [.nativeVlan, .taggedVlans, .spanningTree]' <<<"$output")" = '[4002,[],false]' ]
+}
