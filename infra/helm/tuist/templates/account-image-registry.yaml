@@ -32,7 +32,9 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-{{ include "tuist.podScheduling" . | nindent 6 }}
+      {{- $scheduling := include "tuist.podScheduling" . | fromYaml }}
+      {{- $_ := set $scheduling "nodeSelector" (mergeOverwrite (deepCopy .Values.global.nodeSelector) $r.nodeSelector) }}
+      {{- toYaml $scheduling | nindent 6 }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:

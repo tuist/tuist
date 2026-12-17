@@ -3233,6 +3233,8 @@ accountImages:
       pullPolicy: IfNotPresent
     replicaCount: 1
     logLevel: info
+    # Merged over global.nodeSelector.
+    nodeSelector: {}
     # Shared across replicas so upload state validates on any of them.
     httpSecret: ""
     s3:

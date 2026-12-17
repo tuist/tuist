@@ -3092,7 +3092,20 @@ sandboxes:
 # end to end on staging and canary. Same builder digest as canary.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:789e9018c7ce66d2cc512676a38ae1d52a8d0bda95a875cfbc5fc8b1ddb91729
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:2b2f74e39395ae0bb4ac652d44b2213c6108dac20439a1d4dbc010d6abfd8041
+  # Private registry for images built from a Dockerfile. Its token signing
+  # material and fleet pull password are generated on first install.
+  registry:
+    enabled: true
+    host: images.tuist.dev
+    nodeSelector:
+      node.cluster.x-k8s.io/pool: general
+    s3:
+      bucket: tuist-prod-storage
+    ingress:
+      tlsSecretName: images-tls
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-cloudflare
 
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
