@@ -58,6 +58,13 @@ defmodule Tuist.Images.BuildsTest do
     assert manifest["spec"]["template"]["spec"]["activeDeadlineSeconds"] == 1200
     # Pinned to the runner fleet so the runners-controller sees a waiting builder.
     assert manifest["spec"]["template"]["spec"]["nodeSelector"]["node.cluster.x-k8s.io/pool"] == "runners-linux"
+    # The template name feeds the conversion's bytes: a candidate rebuilding an
+    # image must use the image's name so an unchanged digest keeps its template.
+    args_of = fn manifest -> hd(manifest["spec"]["template"]["spec"]["containers"])["args"] end
+    assert "image-#{image.id}" in args_of.(manifest)
+    candidate = %{image | id: UUIDv7.generate(), replaces_id: image.id}
+    assert "image-#{image.id}" in args_of.(Builds.manifest(candidate, @builder))
+    refute "image-#{candidate.id}" in args_of.(Builds.manifest(candidate, @builder))
 
     result = %{
       "sha256" => String.duplicate("c", 64),

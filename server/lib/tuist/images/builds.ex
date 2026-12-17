@@ -486,8 +486,11 @@ defmodule Tuist.Images.Builds do
                   [
                     "-source",
                     image.source,
+                    # The converted bytes depend on this name, so an update's
+                    # candidate builds as the image it replaces: an unchanged
+                    # digest then keeps its `img-<sha256>` sandbox template.
                     "-template",
-                    "image-#{image.id}",
+                    "image-#{image.replaces_id || image.id}",
                     "-kernel",
                     "6.1.155",
                     "-out",
