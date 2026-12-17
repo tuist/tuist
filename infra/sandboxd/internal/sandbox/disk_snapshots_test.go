@@ -5,10 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 func TestDiskSnapshotLifecycle(t *testing.T) {
@@ -60,10 +61,30 @@ func TestDiskSnapshotLifecycle(t *testing.T) {
 	}
 
 	launches := len(h.launcher.Instances())
-	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, FromDiskSnapshot: "snap1"}); err != nil {
+	// The clone carries an egress policy, as a fork of a restricted sandbox
+	// does: it is in place before the clone's VM starts, whether its guest
+	// boots or resumes from a memory image.
+	egress := &protocol.Egress{Domains: []string{"api.example.com"}}
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, FromDiskSnapshot: "snap1", Egress: egress}); err != nil {
 		t.Fatalf("create from disk snapshot: %v", err)
 	}
 	cloneRoot := vm.RootDir(h.jailBase, "clone")
+	calls := h.net.Snapshot()
+	var setups, applied int
+	for i, call := range calls {
+		if strings.HasPrefix(call, "setup sbx-clone ") {
+			setups++
+			if i+1 < len(calls) && strings.HasPrefix(calls[i+1], "egress sbx-clone ") && strings.HasSuffix(calls[i+1], "domains=[api.example.com]") {
+				applied++
+			}
+		}
+	}
+	if setups == 0 || applied != setups {
+		t.Fatalf("every network setup of the clone must apply its policy next:\n%s", strings.Join(calls, "\n"))
+	}
+	if meta, _ := LoadMetadata(cloneRoot); meta.Egress == nil || meta.Egress.Domains[0] != "api.example.com" {
+		t.Fatalf("the clone's metadata must keep its policy: %+v", meta.Egress)
+	}
 	if data, _ := os.ReadFile(filepath.Join(cloneRoot, "workspace.ext4")); string(data) != "prepared workspace" {
 		t.Fatalf("the clone must get the snapshot's workspace, got %q", data)
 	}

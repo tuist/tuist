@@ -2315,3 +2315,33 @@ func loadBackend(inst *fakevm.Instance) any {
 	}
 	return nil
 }
+
+func TestEgressPolicyHoldsAcrossAResume(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	args := protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096, Egress: &protocol.Egress{Domains: []string{"api.example.com"}}}
+	bad := args
+	bad.Egress = &protocol.Egress{CIDRs: []string{"not-an-address"}}
+	if _, err := h.m.Create(ctx, bad); err == nil {
+		t.Fatal("created a sandbox with an invalid egress policy")
+	}
+	if _, err := h.m.Create(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	want := "egress " + network.NamespaceName(testID) + " 0 cidrs=[] domains=[api.example.com]"
+	var applied int
+	for _, call := range h.net.Snapshot() {
+		if call == want {
+			applied++
+		}
+	}
+	if applied != 2 {
+		t.Fatalf("the policy must apply at create and at resume, got %d:\n%s", applied, strings.Join(h.net.Snapshot(), "\n"))
+	}
+}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/blobcache"
 	"github.com/tuist/tuist/infra/sandboxd/internal/checkout"
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/hostinfo"
 	"github.com/tuist/tuist/infra/sandboxd/internal/lazydisk"
@@ -366,6 +367,9 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 			return res, fmt.Errorf("%w: this node's guests have no balloon, so they cannot burst above a memory request", ErrShape)
 		}
 	}
+	if _, err := egress.Parse(args.Egress); err != nil {
+		return res, err
+	}
 	if args.WorkspaceGB <= 0 {
 		args.WorkspaceGB = DefaultWorkspaceGB
 	}
@@ -440,7 +444,7 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 		ID: args.SandboxID, Template: tmpl.Name, Tag: tmpl.Tag, VCPUs: shape.VCPUs, MemoryMB: shape.MemoryMB,
 		MemoryRequestMB: args.MemoryRequestMB,
 		WorkspaceGB:     args.WorkspaceGB, Hostname: args.Hostname, CPUGuaranteeMilli: args.CPUGuaranteeMilli,
-		State: "creating", Slot: -1, CreatedAt: time.Now().UTC(),
+		State: "creating", Slot: -1, CreatedAt: time.Now().UTC(), Egress: args.Egress,
 	}}
 	m.mu.Lock()
 	// Check under the same lock that publishes the new sandbox. After the
@@ -605,6 +609,10 @@ func (m *Manager) spawn(ctx context.Context, sb *Sandbox, meta Metadata) (vm.Ins
 	ns := m.namespace(meta.ID)
 	if err := m.net.Setup(ctx, ns, meta.Slot); err != nil {
 		return nil, nil, fmt.Errorf("network setup: %w", err)
+	}
+	if err := m.net.SetEgress(ctx, ns, meta.Slot, meta.Egress); err != nil {
+		_ = m.net.Teardown(context.Background(), ns, meta.Slot)
+		return nil, nil, fmt.Errorf("egress policy: %w", err)
 	}
 	m.observePhase("network_setup", networkStarted)
 	launchStarted := time.Now()
@@ -2639,6 +2647,9 @@ func (m *Manager) adopt(ctx context.Context, sb *Sandbox, attacher vm.Attacher) 
 	}
 	if err := m.net.Adopt(checkCtx, m.namespace(meta.ID), inst.PID()); err != nil {
 		return fail(fmt.Errorf("naming the network namespace: %w", err))
+	}
+	if err := m.net.SetEgress(checkCtx, m.namespace(meta.ID), meta.Slot, meta.Egress); err != nil {
+		return fail(fmt.Errorf("egress policy: %w", err))
 	}
 	agent := m.agent(inst.VsockPath())
 	if _, err := agent.Ping(checkCtx); err != nil {

@@ -52,6 +52,10 @@ type Metadata struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 	Error             string    `json:"error,omitempty"`
 
+	// Egress is protocol.CreateArgs.Egress, applied again on every spawn and
+	// re-attach.
+	Egress *protocol.Egress `json:"egress,omitempty"`
+
 	// CacheImage names the cache image cloned into the jail at create. Its
 	// clone is never archived, so a memory image that has it mounted must
 	// not travel either. Empty for no cache or the template's placeholder.

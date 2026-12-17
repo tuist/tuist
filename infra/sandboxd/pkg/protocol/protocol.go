@@ -340,6 +340,9 @@ type Hello struct {
 	// hold_residency call, and a hold_residency carrying issued_at_ms is
 	// dropped when a newer one already reached the sandbox.
 	ExecHolds bool `json:"exec_holds,omitempty"`
+	// Egress: the daemon enforces CreateArgs.Egress. The server places a
+	// sandbox with an egress policy only on such a node.
+	Egress bool `json:"egress,omitempty"`
 }
 
 type Result struct {
@@ -463,6 +466,19 @@ type CreateArgs struct {
 	// image directory once (CACHE_IMAGES_GIB) and attaches it like
 	// CacheImage. Not with CacheImage.
 	CacheGrant *CacheGrant `json:"cache_grant,omitempty"`
+	// Egress limits what the guest reaches over the network; nil leaves it
+	// open. The node keeps it across resumes and restarts. Only a daemon
+	// that says Hello.Egress enforces it.
+	Egress *Egress `json:"egress,omitempty"`
+}
+
+// Egress is the whole of what a guest may reach: the addresses in CIDRs, and
+// the addresses the names in Domains resolve to through the daemon's DNS
+// filter. A domain is an exact name or `*.` and a suffix, which matches the
+// suffix and its subdomains. Both empty is no network.
+type Egress struct {
+	CIDRs   []string `json:"cidrs,omitempty"`
+	Domains []string `json:"domains,omitempty"`
 }
 
 // CacheGrant is the saved head of a runner-cache volume a sandbox may read: a

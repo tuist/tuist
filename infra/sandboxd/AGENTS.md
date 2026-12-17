@@ -456,6 +456,42 @@ Guests reach the Tuist API through its public URL like any client
 (`sandboxes.networkPolicy.guestServerAccess`) lifts the server fence for a
 deployment whose public URL is the in-cluster Service.
 
+### Egress
+
+`CreateArgs.Egress` restricts a guest to the addresses in `cidrs` (IPv4
+CIDRs or addresses) and the addresses the names in `domains` resolve to (an
+exact name, or `*.suffix` for the suffix and its subdomains). Absent is open; both
+lists empty is no network. The policy is in the sandbox's metadata, which no operation changes yet,
+and every spawn (create, resume, cold boot) and re-attach applies it after
+`Setup` (`network.SetEgress`). Only nodes whose hello says `egress` get one;
+a policy on a daemon without the DNS filter fails the spawn.
+
+In the sandbox's netns, `FORWARD -i tap0` jumps to `SBX-EGRESS`: established
+traffic, the DNS filter, each CIDR, then `SBX-EGRESS-DNS`, then `REJECT`
+(`icmp-admin-prohibited`, so a refused connect fails at once). `nat
+PREROUTING` DNATs the guest's port 53, UDP and TCP, to any address, to the
+filter on its slot's pod address (`EGRESS_DNS_PORT`, default 10053), and the
+pod namespace accepts that port from the slot network ahead of its `INPUT`
+drop. The filter (`internal/egress`) tells sandboxes apart by their netns
+address, answers names the policy refuses `NXDOMAIN` without asking
+upstream (so a refused name never leaves the node, nor does data encoded in
+it), forwards the rest to the Pod's resolvers, and adds each IPv4 address of
+the answer, CNAME targets' included, to `SBX-EGRESS-DNS` before replying,
+until the record's TTL plus five minutes pass. An address it could not admit
+fails the lookup (`SERVFAIL`). It admits at most 4096 addresses per sandbox
+at a time.
+
+The chains live in the netns, so a daemon restart keeps them: `SetEgress`
+sees the `FORWARD` jump, which it adds last, and only registers the sandbox
+with the new daemon's filter again. Addresses the previous daemon admitted
+then stay admitted until the netns goes.
+
+Port forwards and SSH go over vsock and the daemon's relay, and the cache
+drive is a block device, so a policy affects none of them. The server adds
+the Tuist URL's host and the cache endpoint's host to every policy it sends,
+so `tuist` commands and the cache keep working (see the server's
+`Tuist.Sandboxes.Egress`).
+
 ## Host to guest: vsock
 
 `sbx-agent` listens on vsock port 5000 (guest CID 3). The host connects
@@ -1005,7 +1041,7 @@ Runner/sandbox capacity policy and rollout gates: [fleet-sharing.md](fleet-shari
 
 Diff snapshots, userfaultfd restore from object storage, cross-node resume
 with memory (archived sandboxes and archived disk snapshots restore on any
-node, but cold), per-account egress allowlists, non-root agent execution in the guest, Claude Code
+node, but cold), non-root agent execution in the guest, Claude Code
 self-hosted runners.
 
 ## Operations
@@ -1083,6 +1119,7 @@ agent so the manager runs end to end without KVM).
 | `CACHE_DRIVE_IN_TEMPLATE` | `false` | Experimental, needs `CACHE_IMAGE_DIR`. Shape snapshots carry an empty 1 MiB `cache` drive (`cache_drive` in their metadata), and every template create puts one in its jail. A template create with `cache_image` clones the image there instead and `PATCH /drives/cache` makes the guest see its size, so it restores from memory (about 166 ms) instead of cold booting (about 1.2 s). The guest's `configure` drops its `/dev/vdc` buffers before mounting, since the guest may hold the placeholder's blocks, and leaves the blank placeholder unmounted. Startup removes shapes built the other way. Archives with memory record `cache_placeholder`, and a warm restore recreates the placeholder; daemons older than that field cannot warm restore such archives, so enable it only after every node runs a daemon that reads it. `validation/validate-cache-snapshot.sh` measures it. |
 | `EMBEDDED_EXECUTOR` | `false` | Remote execution only. Template snapshots boot with `sbx.embedded_executor=1`, so the guest agent runs each action in its own process (`infra/sandbox-image/remote-execution.md`). Shape snapshots record `embedded_executor`, and startup removes shapes built the other way. An agent in this mode serves one action, so never set it on a daemon whose sandboxes live on. |
 | `POD_INTERFACE` | default route | Pod egress device for the slot-range MASQUERADE. |
+| `EGRESS_DNS_PORT` | `10053` | Pod port of the DNS filter restricted sandboxes resolve through (see "Egress"). |
 | `DAEMON_ONLY_TCP_PORTS` | | Comma-separated TCP ports the daemon reaches through the pod and the guests may not, on any address: forwarded guest traffic to them is dropped. The chart lists the server Pods' target port (unless `guestServerAccess`) and the in-rack archive store's port when `sandboxes.networkPolicy.archiveStoreEgress` is on. `DAEMON_ONLY_TCP_PORT`, the single port an older chart sets, is still read. |
 | `TEMPLATE_IMAGE_REPOSITORY`, `INSTALLABLE_TEMPLATES` | | The only repository `install_template` pulls from (`host/path`), and the templates installed on demand as `<name>:<tag suffix>:<rootfs GiB>` entries, e.g. `ci:-ci:16` (`sandboxes.ciTemplate.onDemand`). Either empty refuses installs. The default template is never installed this way. |
 | `ACCOUNT_IMAGES` | `false` | `install_template` also takes `artifact` (converted account images, see "Sandbox lifecycle on the node"). The chart sets it with `accountImages.enabled`. |
