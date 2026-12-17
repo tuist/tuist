@@ -368,6 +368,9 @@ dscl . -read "/Users/$B" >/dev/null 2>&1 && result FAIL "removal deletes the use
 uidb_files=$(step "removal scan" find "/Users/$B" /private/tmp /private/var/tmp /Users/Shared /private/var/folders /Library/Caches /private/var/db/diagnostics -xdev -user "$uidb" | head -3 | tr '\n' ' '); rc=${PIPESTATUS[0]}
 [ "$rc" = 142 ] && uidb_files="scan did not finish $uidb_files"
 [ -z "$uidb_files" ] && result PASS "removal leaves none of the tenant's files" || result FAIL "removal leaves none of the tenant's files" "$uidb_files"
+# What a leftover is: a data vault (restricted, dv) only its daemon may delete
+# is unreachable to any later tenant, since the UID is never reused.
+[ -n "$uidb_files" ] && ls -laeO ${uidb_files%% *} 2>&1 | head -12 | cut -c1-200 | sed 's/^/      left: /' >&2
 left=$(ps -U "$uidb" -o pid=,stat=,command= 2>/dev/null | head -3 | cut -c1-100 | tr '\n' ' ')
 [ -n "$left" ] && result FAIL "removal leaves no processes" "$left" || result PASS "removal leaves no processes"
 

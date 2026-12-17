@@ -6,6 +6,7 @@
 #   tenants.sh create <name>       new tenant with a never-reused UID
 #   tenants.sh exec <name> cmd...  run a command as the tenant
 #   tenants.sh remove <name>       kill, delete the user and every file it owns
+#   tenants.sh lock-volumes        only root and staff may enter /Volumes
 #   tenants.sh grant-control-plane Full Disk Access for tart exec (image
 #                                  build, SIP off)
 set -euo pipefail
@@ -52,8 +53,7 @@ harden() {
   # holds tuist.env on sandboxes). Only root and staff, which runner and admin
   # are in and tenants are not, may enter it. Simulator runtimes mount under
   # /Library/Developer/CoreSimulator, not here.
-  chown root:staff /Volumes
-  chmod 750 /Volumes
+  lock_volumes
 
   # macOS ships world-writable directories without the sticky bit (one tenant
   # could replace another's files in /private/var/db/DiagnosticsReporter) and
@@ -98,6 +98,13 @@ grant_control_plane() {
       "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('kTCCServiceSystemPolicyAllFiles', '$a', 1, 2, 4, 1, NULL, NULL, 'UNUSED', NULL, 0, CAST(strftime('%s','now') AS INTEGER));"
   done
   /usr/bin/sqlite3 "$db" "SELECT client, auth_value FROM access WHERE service = 'kTCCServiceSystemPolicyAllFiles';"
+}
+
+# macOS recreates /Volumes as root:wheel 755 at every boot, so
+# dev.tuist.tenant-volumes runs this at load and whenever /Volumes changes.
+lock_volumes() {
+  chown root:staff /Volumes
+  chmod 750 /Volumes
 }
 
 next_uid() {
@@ -206,5 +213,6 @@ case "${1-}" in
   exec) shift; exec_as "${1:?name}" "${@:2}" ;;
   remove) remove "${2:?name}" ;;
   grant-control-plane) grant_control_plane ;;
+  lock-volumes) lock_volumes ;;
   *) die "usage: tenants.sh harden | create <name> | exec <name> cmd... | remove <name>" ;;
 esac

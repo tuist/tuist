@@ -113,6 +113,9 @@ jobs:
           # `find /` passes walk three Xcodes and their runtimes. Traced, with
           # the log's own timestamps, so a slow pass and a stuck command look
           # different.
+          # Before harden: what the image's boot daemons left (/Volumes is
+          # reset to root:wheel 755 at boot unless dev.tuist.tenant-volumes runs).
+          guest 60 'ls -ldO /Volumes; sudo -n launchctl print system/dev.tuist.tenant-volumes 2>&1 | grep -E "state|last exit" ; true'
           guest 1800 'sudo -n /bin/bash -x /opt/tuist/shared-tenants/tenants.sh harden'
           # The derived image already loads the daemon at boot: kickstart it so it
           # runs this checkout's netwall.sh.
