@@ -748,8 +748,8 @@ defmodule TuistWeb.API.BuildsControllerTest do
 
       assert_enqueued(
         worker: ProcessBuildWorker,
-        args: %{
-          "build_id" => build_id,
+        args: %{"build_id" => build_id},
+        meta: %{
           "build_metadata" => %{"git_remote_url_origin" => "https://github.com/tuist/tuist.git"},
           "vcs_comment_params" => %{"git_remote_url_origin" => "https://github.com/tuist/tuist.git"}
         }
