@@ -1,7 +1,8 @@
 name: Runner Image (SIP on)
 
 # Derives the shared simulator VMs' image from a released runner image: clones
-# the release's stacked image by digest, turns SIP on from recovery
+# the release's stacked image by digest, bakes in the tenant lockdown
+# (shared-tenants/tenants.sh harden and the network wall), turns SIP on from recovery
 # (infra/runner-image/enable-sip.pkr.hcl), checks `csrutil status` on a
 # throwaway clone, and pushes `:<release tag>-sip-on`. No layer is rebuilt, so
 # the contents are the release's, and the push uploads only what turning SIP on
@@ -92,6 +93,47 @@ jobs:
           # the push uploads only the overlay (14 s in run 49807763527). Tart
           # refuses --stacked here: the image already has a stacked disk.
           time tart clone "$SOURCE" "$VM_NAME"
+
+      # The tenant lockdown has to be in the image before SIP goes on: with SIP
+      # on, harden's umask default and its cron.allow and at.allow writes block,
+      # and chmod can't close some of the world-writable paths (escape-test
+      # runs 49863491240 and 50093012989). The escape test runs harden again,
+      # so a lockdown that macOS undoes at boot still shows up as a FAIL.
+      - name: Bake the tenant lockdown
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          env_dir="$RUNNER_TEMP/bake-env"
+          mkdir -p "$env_dir"
+          echo "TUIST_SANDBOX=1" > "$env_dir/tuist.env"
+          tart run --no-graphics --dir "env:${env_dir}:ro" "$VM_NAME" > "$RUNNER_TEMP/bake-vm.log" 2>&1 &
+          run_pid=$!
+          for _ in $(seq 1 60); do
+            tart exec "$VM_NAME" /usr/bin/true 2>/dev/null && break
+            kill -0 "$run_pid" 2>/dev/null || { echo "::error::the VM exited while booting"; cat "$RUNNER_TEMP/bake-vm.log"; exit 1; }
+            sleep 5
+          done
+          tart exec "$VM_NAME" /usr/bin/csrutil status
+          guest() { # seconds, command
+            local secs=$1; shift
+            local c="$*"
+            echo "::group::guest: ${c:0:160}"
+            local rc=0
+            perl -e 'alarm shift; exec @ARGV' "$secs" tart exec "$VM_NAME" /bin/sh -c "$*" </dev/null || rc=$?
+            echo "::endgroup::"
+            [ "$rc" -eq 0 ] || { echo "::error::guest command exited $rc (142 = timed out after ${secs}s)"; return "$rc"; }
+          }
+          payload="$(tar -C infra/runner-image -czf - shared-tenants | base64 | tr -d '\n')"
+          guest 60 "echo '${payload}' | /usr/bin/base64 -D > /tmp/shared-tenants.tgz"
+          guest 60 'sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xzf /tmp/shared-tenants.tgz && rm -f /tmp/shared-tenants.tgz && sudo -n chown -R root:wheel /opt/tuist/shared-tenants'
+          guest 1800 'sudo -n /opt/tuist/shared-tenants/tenants.sh harden'
+          # Loaded at every boot from here on.
+          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist'
+          guest 60 'cat /usr/lib/cron/cron.allow /usr/lib/cron/at.allow; launchctl config user umask 2>/dev/null; ls -ldO /Volumes /usr/lib/cron/cron.allow'
+          # A clean shutdown, so the pushed disk is consistent.
+          tart exec "$VM_NAME" /bin/sh -c 'sudo -n shutdown -h now' </dev/null || true
+          for _ in $(seq 1 60); do kill -0 "$run_pid" 2>/dev/null || break; sleep 5; done
+          if kill -0 "$run_pid" 2>/dev/null; then echo "::error::the VM did not shut down within 300 s"; tart stop "$VM_NAME" || true; exit 1; fi
 
       - name: Enable SIP
         working-directory: infra/runner-image

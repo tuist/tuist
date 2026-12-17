@@ -46,6 +46,13 @@ harden() {
 
   for d in "${SHARED_DIRS[@]}"; do chmod 1733 "$d"; done
 
+  # Host shares mount under /Volumes (/Volumes/My Shared Files: the env share
+  # holds tuist.env on sandboxes). Only root and staff, which runner and admin
+  # are in and tenants are not, may enter it. Simulator runtimes mount under
+  # /Library/Developer/CoreSimulator, not here.
+  chown root:staff /Volumes
+  chmod 750 /Volumes
+
   # macOS ships world-writable directories without the sticky bit (one tenant
   # could replace another's files in /private/var/db/DiagnosticsReporter) and
   # world-writable files (trustd analytics, spindump's UUID map). Searched as
@@ -58,11 +65,13 @@ harden() {
 
   # Default umask for every launchd user domain (applies from the next boot);
   # exec sets it for commands started before then.
-  # With SIP on it never returns; tenants still get 077 from exec.
+  # With SIP on it never returns, which is why runner-image-sip-on.yml runs
+  # harden before turning SIP on; tenants also get 077 from exec.
   bounded "launchctl config user umask (tenants get 077 only through exec)" launchctl config user umask 077
 
   # Only root may use cron and at: both outlive a tenant's session. With SIP
-  # on the write to cron.allow blocked; the escape test checks crontab and at.
+  # on the write to cron.allow blocks, so the image gets it before SIP goes on;
+  # the escape test checks crontab and at.
   bounded "writing cron.allow" /bin/sh -c "printf 'root\\n' > /usr/lib/cron/cron.allow && chmod 644 /usr/lib/cron/cron.allow"
   bounded "writing at.allow" /bin/sh -c "printf 'root\\n' > /usr/lib/cron/at.allow && chmod 644 /usr/lib/cron/at.allow"
 
@@ -157,8 +166,11 @@ remove() {
   for d in "${SHARED_DIRS[@]}" /private/var/folders /Library/Caches /private/var/db/diagnostics; do
     find "$d" -xdev -user "$uid" -prune -exec rm -rf {} + 2>/dev/null || true
   done
+  # Not all of /: with SIP on a root walk of / takes minutes. These are where
+  # a tenant can write; the escape test checks the same set.
   local left
-  left=$(find / -xdev -user "$uid" -print -quit 2>/dev/null || true)
+  left=$(find "/Users/$name" "${SHARED_DIRS[@]}" /private/var/folders /Library/Caches /private/var/db/diagnostics \
+    -xdev -user "$uid" -print -quit 2>/dev/null || true)
   [ -z "$left" ] || echo "tenants.sh: $name still owns $left (UID $uid is never reused)" >&2
 }
 

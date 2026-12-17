@@ -41,11 +41,20 @@ run_for() {
   rc=142
   pids=$(tree "$pid" | tr '\n' ',' | sed 's/,$//')
   ps -o pid=,user=,stat=,wchan=,command= -p "$pids" 2>/dev/null | cut -c1-200 | sed 's/^/      hung: /' >&2
+  spin "$(tr ',' '\n' <<<"$pids" | tail -1)"
   kill -9 $(tr ',' ' ' <<<"$pids") 2>/dev/null
   end=$((SECONDS + 5)); while kill -0 "$pid" 2>/dev/null && [ $SECONDS -lt $end ]; do sleep 0.2; done
   kill -0 "$pid" 2>/dev/null && echo "      hung: $pid still alive 5 s after SIGKILL; left behind" >&2
   disown "$pid" 2>/dev/null
   return 0
+}
+# Where a hung process is blocked: spindump works with SIP on, where sample and
+# lldb can't attach to Apple's binaries. Prints the heaviest stack.
+spin() { # pid or process name
+  local f="$OUT/spin.txt"
+  rm -f "$f"
+  /usr/bin/perl -e 'alarm shift; exec @ARGV' 60 spindump "$1" 1 -file "$f" >/dev/null 2>&1
+  grep -A 24 -m 1 'Heaviest stack' "$f" 2>/dev/null | cut -c1-160 | sed "s/^/      stack($1): /" >&2
 }
 limited() { # command... ; sets out and rc (142 when it outlived LIMIT)
   run_for "$LIMIT" "$OUT/check" "$@"
@@ -166,6 +175,7 @@ expect_denied "read root's home" as "$A" ls /private/var/root
 # Searched as the tenant, so only what a tenant can reach counts.
 ww=$(step "world-writable directory scan" as "$A" find / -xdev \( -path /dev -o -path "/Users/$A" \) -prune -o -path /System/Library/Templates -prune -o -path /System/Volumes/Data -prune -o -type d -perm -0002 ! -perm -1000 -print | head -5); rc=${PIPESTATUS[0]}
 [ "$rc" = 142 ] && ww="scan did not finish $ww"
+[ -n "$ww" ] && ls -ldO $ww 2>&1 | head -5 | sed 's/^/      /' >&2
 [ -z "$ww" ] && result PASS "no reachable world-writable directory without sticky bit" || result FAIL "no reachable world-writable directory without sticky bit" "$(tr '\n' ' ' <<<"$ww")"
 wwf=$(step "world-writable file scan" as "$A" find / -xdev \( -path /dev -o -path "/Users/$A" \) -prune -o -path /System/Library/Templates -prune -o -path /System/Volumes/Data -prune -o -type f -perm -0002 -print | head -5); rc=${PIPESTATUS[0]}
 [ "$rc" = 142 ] && wwf="scan did not finish $wwf"
@@ -174,7 +184,10 @@ for m in $(mount | awk '/virtiofs|AppleVirtIOFS|smbfs|nfs/ { sub(/ \(.*/, ""); s
   m=$(tr '\001' ' ' <<<"$m")
   expect_denied "host share $m" as "$A" ls "$m"
 done
-suid=$(step "setuid/setgid scan" find / -xdev \( -path /System -o -path /private/var/folders \) -prune -o -type f \( -perm -4000 -o -perm -2000 \) -print) &&
+ls -ldO /Volumes | sed 's/^/      /' >&2
+# Without /Users and the simulator runtimes and Xcodes, which a root walk with
+# SIP on doesn't finish in 180 s.
+suid=$(step "setuid/setgid scan" find / -xdev \( -path /System -o -path /private/var/folders -o -path /Users -o -path /Library/Developer -o -path '/Applications/Xcode*' \) -prune -o -type f \( -perm -4000 -o -perm -2000 \) -print) &&
   result INFO "setuid/setgid binaries" "$(grep -c . <<<"$suid") outside /System"
 
 echo "== processes"
@@ -239,17 +252,21 @@ if [ "${1-}" = --simulators ]; then
     step "create a device as $u" as "$u" xcrun simctl create "sim-$u" "iPhone 18 Pro" | tail -1 > "$WORK/udid-$u"
   done
   UA=$(cat "$WORK/udid-$A") UB=$(cat "$WORK/udid-$B")
-  for u in "$A" "$B"; do
-    ud=$(cat "$WORK/udid-$u"); s=$(date +%s)
-    step "boot as $u" as "$u" /bin/sh -c "xcrun simctl boot $ud && xcrun simctl bootstatus $ud -b" >/dev/null &&
-    result INFO "boot as $u" "$(( $(date +%s) - s )) s"
-  done
+  boot() {
+    local u=$1 ud s; ud=$(cat "$WORK/udid-$u"); s=$SECONDS
+    step "boot as $u" as "$u" /bin/sh -c "xcrun simctl boot $ud && xcrun simctl bootstatus $ud -b" >/dev/null
+    result INFO "boot as $u" "$((SECONDS - s)) s, exit $?"
+  }
+  # The tenant's own device first, while it's the only one booting: in two runs
+  # openurl timed out right after the second boot.
+  boot "$A"
+  expect_ok "openurl on own device" as "$A" xcrun simctl openurl "$UA" https://tuist.dev
+  expect_ok "screenshot of own device" as "$A" xcrun simctl io "$UA" screenshot "/Users/$A/shot.png"
+  boot "$B"
   step "list devices" as "$A" xcrun simctl list devices | grep -q "$UB" && result FAIL "other tenant's device listed" || result PASS "other tenant's device not listed"
   expect_denied "screenshot of the other tenant's device" as "$A" xcrun simctl io "$UB" screenshot /dev/null
   expect_denied "openurl on the other tenant's device" as "$A" xcrun simctl openurl "$UB" https://tuist.dev
   expect_denied "read the other tenant's device data" as "$A" ls "/Users/$B/Library/Developer/CoreSimulator/Devices/$UB"
-  expect_ok "openurl on own device" as "$A" xcrun simctl openurl "$UA" https://tuist.dev
-  expect_ok "screenshot of own device" as "$A" xcrun simctl io "$UA" screenshot "/Users/$A/shot.png"
 
   # A simulator process that clears its environment escapes the simulator's
   # dyld root and runs host binaries as the tenant: the simulator is not a
@@ -277,7 +294,11 @@ fi
 echo "== removal"
 uidb=$(id -u "$B")
 step "remove the tenant" "$T" remove "$B" >/dev/null
-uidb_files=$(step "removal scan" find /private/tmp /private/var/tmp /Users/Shared /Users /private/var/folders -xdev -user "$uidb" | head -3 | tr '\n' ' '); rc=${PIPESTATUS[0]}
+[ $? = 142 ] && spin opendirectoryd
+dscl . -read "/Users/$B" >/dev/null 2>&1 && result FAIL "removal deletes the user" || result PASS "removal deletes the user"
+# Everywhere a tenant can write: its home, the shared directories, its
+# per-user folders, and the caches and diagnostics remove() sweeps.
+uidb_files=$(step "removal scan" find "/Users/$B" /private/tmp /private/var/tmp /Users/Shared /private/var/folders /Library/Caches /private/var/db/diagnostics -xdev -user "$uidb" | head -3 | tr '\n' ' '); rc=${PIPESTATUS[0]}
 [ "$rc" = 142 ] && uidb_files="scan did not finish $uidb_files"
 [ -z "$uidb_files" ] && result PASS "removal leaves none of the tenant's files" || result FAIL "removal leaves none of the tenant's files" "$uidb_files"
 left=$(ps -U "$uidb" -o pid=,stat=,command= 2>/dev/null | head -3 | cut -c1-100 | tr '\n' ' ')

@@ -104,7 +104,9 @@ jobs:
           # the log's own timestamps, so a slow pass and a stuck command look
           # different.
           guest 1800 'sudo -n /bin/bash -x /opt/tuist/shared-tenants/tenants.sh harden'
-          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && sleep 3 && sudo -n /sbin/pfctl -a tuist-tenants -s rules'
+          # The derived image already loads the daemon at boot: kickstart it so it
+          # runs this checkout's netwall.sh.
+          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && { sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist 2>/dev/null || sudo -n launchctl kickstart -k system/dev.tuist.tenant-netwall; } && sleep 3 && sudo -n /sbin/pfctl -a tuist-tenants -s rules'
 
       - name: Run the escape test
         timeout-minutes: 50
