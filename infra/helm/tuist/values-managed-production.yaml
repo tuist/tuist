@@ -3476,7 +3476,7 @@ redis:
   # only. Back the same way. See "Encrypting internal links" in README.md.
   embedded:
     tls:
-      mode: "use"
+      mode: "only"
 
 ampOrbProvider:
   enabled: true
