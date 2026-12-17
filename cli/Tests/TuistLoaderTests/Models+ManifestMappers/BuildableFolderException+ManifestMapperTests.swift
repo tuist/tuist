@@ -86,4 +86,26 @@ struct BuildableFolderExceptionManifestMapperTests {
             buildableFolder.appending(components: "Sources", "data.json"),
         ])
     }
+
+    @Test(.inTemporaryDirectory) func from_withOverlappingGlobPatterns() async throws {
+        let buildableFolder = try #require(FileSystem.temporaryTestDirectory)
+
+        try await fileSystem.makeDirectory(at: buildableFolder.appending(components: "Sources", "Nested"))
+        try await fileSystem.touch(buildableFolder.appending(components: "Sources", "README.md"))
+        try await fileSystem.touch(buildableFolder.appending(components: "Sources", "Nested", "Notes.md"))
+        try await fileSystem.touch(buildableFolder.appending(components: "Sources", "File.swift"))
+
+        let got = try await XcodeGraph.BuildableFolderException.from(
+            manifest: ProjectDescription.BuildableFolderException
+                .exception(excluded: ["**/*.md", "Sources/*.md"]),
+            buildableFolder: buildableFolder,
+            fileSystem: fileSystem
+        )
+
+        // A path matched by several patterns appears once, in one sorted list.
+        #expect(got.excluded == [
+            buildableFolder.appending(components: "Sources", "Nested", "Notes.md"),
+            buildableFolder.appending(components: "Sources", "README.md"),
+        ])
+    }
 }
