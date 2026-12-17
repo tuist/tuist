@@ -46,7 +46,8 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
     plaintext: secret,
     args: args
   } do
-    args = put_in(args["payload"], %{"id" => "evt_1"})
+    {_payload, args} = Map.pop(args, "payload")
+    meta = %{"payload" => %{"id" => "evt_1"}}
 
     expect(Req, :post, fn url, opts ->
       assert url == endpoint.url
@@ -66,7 +67,7 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
       {:ok, %Req.Response{status: 200, body: "ok"}}
     end)
 
-    assert :ok = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
+    assert :ok = DeliveryWorker.perform(%Oban.Job{args: args, meta: meta, attempt: 1})
   end
 
   test "returns {:error, _} on a non-2xx response so Oban retries", %{args: args} do

@@ -63,14 +63,13 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   @impl Oban.Worker
   def perform(
         %Oban.Job{
-          args: %{
-            "webhook_endpoint_id" => endpoint_id,
-            "event_id" => event_id,
-            "event_type" => event_type,
-            "payload" => payload
-          }
+          args: %{"webhook_endpoint_id" => endpoint_id, "event_id" => event_id, "event_type" => event_type} = args,
+          meta: meta
         } = job
       ) do
+    # Jobs enqueued before the payload moved to `meta` carry it in `args`.
+    payload = Map.get_lazy(meta || %{}, "payload", fn -> Map.fetch!(args, "payload") end)
+
     case Webhooks.get_endpoint(endpoint_id) do
       {:ok, endpoint} ->
         # Every HTTP call, rate-limit snoozes included, is a numbered attempt
