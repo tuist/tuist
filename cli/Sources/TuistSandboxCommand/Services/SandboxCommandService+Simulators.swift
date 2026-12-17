@@ -196,13 +196,14 @@ extension SandboxCommandService {
             return try output(try await open(), options: options) { $0.websocket_url }
         }
         #if os(macOS)
-            // The device type picks the window's frame; a failed lookup only costs the frame.
+            // The device type picks the window's frame; a failed lookup only costs the frame and the subtitle.
             let simulators = try? await simulatorsService.listSimulators(accountHandle: accountHandle, serverURL: serverURL)
-            let deviceType = simulators?.first(where: { $0.id == simulatorID })?.device_type
+            let simulator = simulators?.first(where: { $0.id == simulatorID })
             Noora.current.passthrough("Showing simulator \(simulatorID). Closing the window leaves it running.\n")
             try await SimulatorWindow.show(
-                title: "\(deviceType ?? "Simulator") \(simulatorID.prefix(8))",
-                deviceType: deviceType
+                title: simulator?.device_type ?? "Simulator \(simulatorID.prefix(8))",
+                subtitle: simulator?.runtime ?? "",
+                deviceType: simulator?.device_type
             ) {
                 let view = try await open()
                 guard let url = URL(string: view.websocket_url) else { throw URLError(.badURL) }
