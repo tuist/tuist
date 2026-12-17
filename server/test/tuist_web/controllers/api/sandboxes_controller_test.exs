@@ -107,7 +107,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     end)
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
-      {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+      {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}
     end)
 
     stub(Sandboxes, :delete, fn sandbox -> Repo.delete(sandbox) end)
@@ -188,6 +188,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
           env["TUIST_TARGET"] -> "390 844\n" <> image
           env["TUIST_SINCE"] -> "0\nApp[42:1] launched\n"
           env["TUIST_CRASH"] -> ~s({"app_name":"App"})
+          env["TUIST_HELPER_PORT"] -> udid <> "\n0\n" <> JSON.encode!(devices)
           true -> udid <> "\n" <> JSON.encode!(devices)
         end
 
@@ -280,7 +281,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     stub(Sandboxes, :exec, fn sandbox, _cmd, opts ->
       env = opts[:env]
       send(test_pid, {:exec, sandbox.id, env})
-      stdout = if env["TUIST_APP_URL"], do: "dev.tuist.app", else: udid <> "\n" <> JSON.encode!(devices)
+      stdout = if env["TUIST_APP_URL"], do: "dev.tuist.app", else: udid <> "\n0\n" <> JSON.encode!(devices)
       {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
     end)
 

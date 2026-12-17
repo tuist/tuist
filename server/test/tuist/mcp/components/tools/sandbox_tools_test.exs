@@ -151,7 +151,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     end)
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
-      {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+      {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}
     end)
 
     Logger.put_module_level(Sandboxes, :info)
@@ -561,7 +561,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
       expect(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
         assert opts[:env] == %{"TUIST_DEVICE" => "iPhone 18 Pro", "TUIST_SESSION" => "T-0192abc"}
-        {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+        {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}
       end)
 
       assert %{"structuredContent" => %{"id" => ^udid, "name" => "iPhone 18 Pro", "state" => "Booted"}} =

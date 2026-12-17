@@ -2,6 +2,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import Ecto.Query
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Accounts.AuthenticatedAccount
@@ -28,7 +29,8 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
     end)
 
-    # The create script answers the clone's UDID, then the session's devices.
+    # The create script answers the clone's UDID, whether it got a resident
+    # helper (0: an image without one), then the session's devices.
     stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
       case opts[:env] do
         %{"TUIST_DEVICE" => "iPhone" <> _ = type} ->
@@ -42,7 +44,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
             }
           }
 
-          {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+          {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}
 
         _delete ->
           {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
@@ -292,7 +294,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
           %{"TUIST_DEVICE" => "iPhone" <> _ = type} ->
             udid = String.upcase(Ecto.UUID.generate())
             device = %{"name" => type, "udid" => udid, "state" => "Booted", "isAvailable" => true}
-            udid <> "\n" <> JSON.encode!(%{"devices" => %{"iOS-27-2" => [device]}})
+            udid <> "\n0\n" <> JSON.encode!(%{"devices" => %{"iOS-27-2" => [device]}})
 
           %{"TUIST_DEVICE" => "pixel" <> _ = type} ->
             device = %{"name" => type, "udid" => "emulator-5554", "state" => "Booted", "isAvailable" => true}
@@ -480,5 +482,113 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert id == active.id
     refute Repo.get(Simulator, idle.id)
     refute Repo.get(Simulator, stuck.id)
+  end
+
+  test "input runs as one batch on the simulator's resident helper, through the relay, and falls back to the script without one" do
+    account = AccountsFixtures.account_fixture()
+    test_pid = self()
+
+    # The create script reports the helper it installed on the Mac.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      env = opts[:env]
+      send(test_pid, {:exec, env})
+      udid = "6F1C9A4E-0000-4000-8000-000000000001"
+      device = %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted", "isAvailable" => true}
+
+      stdout =
+        cond do
+          env["TUIST_HELPER_PORT"] -> udid <> "\n1\n" <> JSON.encode!(%{"devices" => %{"iOS-27-2" => [device]}})
+          env["TUIST_INPUT"] -> udid
+          true -> ""
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    assert simulator.helper_port in 3400..3499
+    assert_received {:exec, %{"TUIST_HELPER_PORT" => port, "TUIST_HELPER_TOKEN" => token}}
+    assert port == to_string(simulator.helper_port)
+    assert token == Tuist.Sandboxes.SimulatorHelper.token(simulator)
+
+    # A relay that checks the ticket and the token, then answers one batch.
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, relay_port} = :inet.port(listen)
+    relay = spawn_link(fn -> fake_helper(listen, token, test_pid) end)
+    :gen_tcp.controlling_process(listen, relay)
+
+    stub(Sandboxes, :open_port, fn _host, port ->
+      assert port == simulator.helper_port
+      {:ok, %{relay_host: "127.0.0.1", relay_port: relay_port, ticket: "t1", expires_at: nil, session: nil}}
+    end)
+
+    stub(Sandboxes, :port_closed, fn _host -> :ok end)
+
+    params = %{"simulator_id" => simulator.id, "input" => "tap", "label" => "Sign in"}
+    assert {:ok, %{input: "tap", device: "UDID-FROM-HELPER"}} = Query.run({:simulator, :device_input}, account, params)
+    assert_received {:batch, %{"ops" => [%{"op" => "tap", "label" => "Sign in", "wait_ms" => 5000}]}}
+    refute_received {:exec, %{"TUIST_INPUT" => _}}
+
+    # The helper's typed errors keep the script path's reasons.
+    assert {:error, :element_not_found} = Query.run({:simulator, :device_input}, account, params)
+
+    # What the helper can't send, such as text no US key types, goes to the script.
+    assert {:ok, %{input: "tap"}} = Query.run({:simulator, :device_input}, account, params)
+    assert_received {:exec, %{"TUIST_INPUT" => "tap", "TUIST_LABEL" => "Sign in"}}
+
+    # The session keeps its connection for the next batch; stop it while this
+    # test still owns what its idle close records.
+    [{session, _}] = Registry.lookup(Tuist.Sandboxes.SimulatorHelper.Registry, simulator.id)
+    Ecto.Adapters.SQL.Sandbox.allow(Repo, self(), session)
+    Mimic.allow(Sandboxes, self(), session)
+    GenServer.stop(session)
+
+    # Without a helper, the script runs as before.
+    Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [helper_port: nil])
+    assert {:ok, %{input: "tap"}} = Query.run({:simulator, :device_input}, account, params)
+    assert_received {:exec, %{"TUIST_INPUT" => "tap", "TUIST_LABEL" => "Sign in"}}
+  end
+
+  # Answers the first batch with success, the second with element_not_found and
+  # the third with unsupported, on one connection, as `simstream agent` does.
+  defp fake_helper(listen, token, test_pid) do
+    {:ok, socket} = :gen_tcp.accept(listen)
+    {:ok, request} = recv_until(socket, "", "\r\n\r\n")
+    assert request =~ "tuist-port-ticket t1\n"
+    assert request =~ "Sec-WebSocket-Protocol: token.#{token}\r\n"
+    :ok = :gen_tcp.send(socket, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+
+    for answer <- [:ok, :not_found, :unsupported] do
+      {:ok, <<1::1, 0::3, 1::4, 1::1, len::7>>} = :gen_tcp.recv(socket, 2)
+      {:ok, mask} = :gen_tcp.recv(socket, 4)
+      {:ok, masked} = :gen_tcp.recv(socket, len)
+      batch = JSON.decode!(:crypto.exor(masked, mask |> :binary.copy(div(len, 4) + 1) |> binary_part(0, len)))
+      send(test_pid, {:batch, batch})
+
+      reply =
+        case answer do
+          :ok ->
+            %{id: batch["id"], ok: true, device: "UDID-FROM-HELPER", results: [%{op: "tap"}]}
+
+          :not_found ->
+            %{id: batch["id"], ok: false, results: [], error: %{code: "element_not_found", message: "x", index: 0}}
+
+          :unsupported ->
+            %{id: batch["id"], ok: false, results: [], error: %{code: "unsupported", message: "x", index: 0}}
+        end
+
+      body = JSON.encode!(reply)
+      :ok = :gen_tcp.send(socket, <<1::1, 0::3, 1::4, 0::1, byte_size(body)::7>> <> body)
+    end
+
+    Process.sleep(:infinity)
+  end
+
+  defp recv_until(socket, acc, marker) do
+    if String.contains?(acc, marker) do
+      {:ok, acc}
+    else
+      with {:ok, data} <- :gen_tcp.recv(socket, 0, 5_000), do: recv_until(socket, acc <> data, marker)
+    end
   end
 end

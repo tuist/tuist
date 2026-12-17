@@ -37,6 +37,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Uploads
   alias Tuist.Storage
 
@@ -84,6 +85,8 @@ defmodule Tuist.Sandboxes.Simulators do
   @capacity_wait_ms 25_000
   # The Mac ports simulators' live views serve on, one each.
   @view_ports 3300..3399
+  # The Mac ports simulators' resident helpers take actions on, one each.
+  @helper_ports 3400..3499
   @view_watched_seconds 300
 
   def max_per_host(platform \\ :ios), do: Map.fetch!(@max_per_host, platform)
@@ -142,9 +145,17 @@ defmodule Tuist.Sandboxes.Simulators do
   defp boot(account, simulator, opts) do
     with {:ok, simulator} <- reserve(account, simulator, opts),
          host = Repo.get!(Sandbox, simulator.sandbox_id),
-         {:ok, device} <- Devices.create(host, simulator.device_type, simulator.id) do
+         helper = simulator.helper_port && %{port: simulator.helper_port, token: SimulatorHelper.token(simulator)},
+         {:ok, device} <- Devices.create(host, simulator.device_type, simulator.id, helper: helper) do
       simulator
-      |> Ecto.Changeset.change(device_id: device.id, runtime: device.runtime, state: :ready, last_active_at: now())
+      |> Ecto.Changeset.change(
+        device_id: device.id,
+        runtime: device.runtime,
+        state: :ready,
+        last_active_at: now(),
+        # A Mac whose image predates the helper runs actions as scripts.
+        helper_port: if(Map.get(device, :helper), do: simulator.helper_port)
+      )
       |> Repo.update()
     else
       {:error, reason} = error ->
@@ -160,7 +171,14 @@ defmodule Tuist.Sandboxes.Simulators do
     host_id = Repo.one(from(s in Simulator, where: s.id == ^id, select: s.sandbox_id))
 
     Repo.update_all(from(s in Simulator, where: s.id == ^id),
-      set: [state: :failed, sandbox_id: nil, error_code: code, error_message: message, updated_at: now()]
+      set: [
+        state: :failed,
+        sandbox_id: nil,
+        helper_port: nil,
+        error_code: code,
+        error_message: message,
+        updated_at: now()
+      ]
     )
 
     case host_id && Repo.get(Sandbox, host_id) do
@@ -526,6 +544,54 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   @doc """
+  Sends a device input (`:device_input`, the parameters `Devices.input/2`
+  takes) or reads the accessibility tree (`:device_ui`) through the
+  simulator's resident helper (`SimulatorHelper`), answering as
+  `Devices.input/2` and `Devices.describe_ui/3` do. Answers
+  `{:error, :helper_unavailable}` for a simulator without a helper or a
+  helper that did not answer, so the caller runs the action's script
+  instead.
+  """
+  def act(%Simulator{platform: :ios, state: :ready, helper_port: port} = simulator, action, params)
+      when is_integer(port) do
+    with {:ok, ops} <- helper_ops(action, params) do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+      touch(host, simulator.id)
+
+      case SimulatorHelper.run(simulator, host, ops, 60_000) do
+        {:ok, %{"ok" => true} = reply} -> helper_answer(action, params, reply)
+        {:ok, %{"error" => error}} -> {:error, helper_error(error, simulator)}
+        {:ok, _reply} -> {:error, {:simulator_failed, "The simulator's helper sent no result."}}
+        {:error, _reason} = error -> error
+      end
+    end
+  end
+
+  def act(%Simulator{}, _action, _params), do: {:error, :helper_unavailable}
+
+  defp helper_ops(:device_input, params), do: with({:ok, op} <- Devices.helper_op(params), do: {:ok, [op]})
+  defp helper_ops(:device_ui, _params), do: {:ok, [%{op: "describe_ui"}]}
+
+  defp helper_answer(:device_input, params, reply), do: {:ok, %{input: params["input"], device: reply["device"]}}
+
+  defp helper_answer(:device_ui, _params, %{"results" => [%{"elements" => elements}]} = reply) when is_list(elements),
+    do: {:ok, %{device: reply["device"], elements: elements}}
+
+  defp helper_answer(:device_ui, _params, _reply),
+    do: {:error, {:simulator_failed, "The sandbox sent no accessibility tree."}}
+
+  defp helper_error(%{"code" => "element_not_found"}, _simulator), do: :element_not_found
+  defp helper_error(%{"code" => "device_not_booted"}, simulator), do: {:device_not_booted, simulator.device_id}
+  defp helper_error(%{"code" => "input_unavailable"}, _simulator), do: :input_unavailable
+  # Text no US key types, or a button SimEngine lacks: the script still sends it.
+  defp helper_error(%{"code" => "unsupported"}, _simulator), do: :helper_unavailable
+
+  defp helper_error(%{"code" => code, "message" => message}, _simulator)
+       when code in ["invalid_op", "invalid_request", "ambiguous"], do: {:invalid_input, message}
+
+  defp helper_error(error, _simulator), do: {:simulator_failed, error["message"] || "The simulator's helper failed."}
+
+  @doc """
   Records activity on the simulator a device action named as its `session`
   on `sandbox`, which keeps it from `reap/0`. Any other session is left alone.
   """
@@ -608,8 +674,18 @@ defmodule Tuist.Sandboxes.Simulators do
       host_id = (new_host && new_host.id) || host_with_slot(account_id, platform)
       if is_nil(host_id), do: Repo.rollback(:no_slot)
 
-      simulator |> Ecto.Changeset.change(sandbox_id: host_id) |> Repo.update!()
+      simulator
+      |> Ecto.Changeset.change(sandbox_id: host_id, helper_port: if(platform == :ios, do: free_helper_port(host_id)))
+      |> Repo.update!()
     end)
+  end
+
+  # Under the account's create lock, like the slot itself.
+  defp free_helper_port(host_id) do
+    taken =
+      Repo.all(from(s in Simulator, where: s.sandbox_id == ^host_id and not is_nil(s.helper_port), select: s.helper_port))
+
+    Enum.find(@helper_ports, &(&1 not in taken))
   end
 
   # A host booted for one simulator takes the others of its account and

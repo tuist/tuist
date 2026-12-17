@@ -1772,6 +1772,16 @@ socket, the poller and the caller share a replica:
   views on its Mac were active in the last 5 minutes, since six full-size
   streams saturate the Mac's encoder. Reopening a view that already serves
   skips the wait exec.
+  Device input and the accessibility tree of an iOS simulator go through its
+  resident helper first (`Simulators.act/3`): `simstream agent` on the
+  simulator's `helper_port` (3400–3499), which the create script installs as
+  a launch agent in the Mac's GUI session and the delete script removes.
+  Never run it as a sandbox command: a running command keeps the Mac from
+  pausing. `SimulatorHelper` keeps one WebSocket per simulator per replica
+  through `Sandboxes.open_port` and closes it after 10 s idle, so the Mac
+  still pauses between bursts; it is a disposable cache. An answer of
+  `helper_unavailable` (no helper, an older image, text or buttons SimEngine
+  can't send) runs the action's script instead, so keep the scripts working.
   The dashboard page `/:account/simulators/:id` (`TuistWeb.SimulatorLive`,
   the `SimulatorScreen` hook) plays the same stream in the browser, and the
   view API and MCP tool return it as `dashboard_url`, the link an agent gives

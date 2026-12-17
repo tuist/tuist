@@ -413,6 +413,9 @@ defmodule Tuist.Application do
           # Started before the endpoint, so a rollout drains requests first
           # and then waits for the work they left (`Sandboxes.Commands`).
           {Task.Supervisor, name: Tuist.Sandboxes.Tasks},
+          # Cloud simulators' helper connections, one per simulator a replica drives.
+          {Registry, keys: :unique, name: Tuist.Sandboxes.SimulatorHelper.Registry},
+          {DynamicSupervisor, name: Tuist.Sandboxes.SimulatorHelper.Supervisor, strategy: :one_for_one},
           {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
           Tuist.KeyValueStore.Invalidator,
           {Tuist.RateLimit.InMemory, [clean_period: to_timeout(hour: 1)]},

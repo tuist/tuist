@@ -27,6 +27,10 @@ defmodule Tuist.Sandboxes.Simulator do
     # The Mac port its live view (simstream) serves on, once one was opened
     # (`Tuist.Sandboxes.Simulators.view/2`).
     field :view_port, :integer
+    # The Mac port its resident helper takes agent actions on
+    # (`Tuist.Sandboxes.SimulatorHelper`), nil when its Mac has no helper and
+    # actions run as scripts.
+    field :helper_port, :integer
 
     # Who created it, as `Tuist.Sandboxes.Sandbox` records it: a user, or an
     # account token that names nobody. Neither decides access.

@@ -151,8 +151,53 @@ defmodule Tuist.Sandboxes.Devices do
     done | if [ "${pick_order:-}" = newest ]; then sort -k2,2Vr -k1,1nr; else sort -k1,1nr -k2,2Vr; fi | head -1 | cut -d' ' -f3)"
   """
 
+  # A simulator's resident helper, `simstream agent`
+  # (`Tuist.Sandboxes.SimulatorHelper`), run by a launch agent in the Mac's
+  # GUI session so it outlives commands and leaves the idle pause alone (a
+  # running sandbox command would keep the Mac awake). launchd restarts it
+  # after a crash, not after a clean exit, which is how simstream ends when
+  # its device shuts down. Its token arrives in the plist's environment
+  # (mode 0600), never as an argument `ps` shows. Only a session's device has
+  # one, and only on an image whose simstream has the `agent` command.
+  @helper_bin "/opt/simstream/simstream"
+  @helper """
+  helper_label="dev.tuist.simulator.${TUIST_SESSION:-}"
+  helper_plist="$HOME/Library/LaunchAgents/$helper_label.plist"
+  remove_helper() {
+    launchctl bootout "gui/$(id -u)/$helper_label" >/dev/null 2>&1
+    rm -f "$helper_plist" "$HOME/.tuist/helpers/${TUIST_SESSION:-}.log"
+  }
+  install_helper() {
+    [ -n "$set_dir" ] || return 1
+    case "${TUIST_HELPER_PORT:-}" in "" | *[!0-9]*) return 1 ;; esac
+    case "${TUIST_HELPER_TOKEN:-}" in "" | *[!A-Za-z0-9_-]*) return 1 ;; esac
+    [ "$(#{@helper_bin} capabilities 2>/dev/null)" = agent ] || return 1
+    mkdir -p "$HOME/Library/LaunchAgents" "$HOME/.tuist/helpers" || return 1
+    (umask 077; cat > "$helper_plist" <<PLIST
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0"><dict>
+  <key>Label</key><string>$helper_label</string>
+  <key>ProgramArguments</key><array><string>#{@helper_bin}</string><string>agent</string><string>--udid</string><string>$1</string><string>--device-set</string><string>$set_dir</string><string>--control-port</string><string>$TUIST_HELPER_PORT</string></array>
+  <key>EnvironmentVariables</key><dict><key>SIMSTREAM_TOKEN</key><string>$TUIST_HELPER_TOKEN</string></dict>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>1</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardErrorPath</key><string>$HOME/.tuist/helpers/$TUIST_SESSION.log</string>
+  </dict></plist>
+  PLIST
+    ) || return 1
+    launchctl bootout "gui/$(id -u)/$helper_label" >/dev/null 2>&1
+    launchctl bootstrap "gui/$(id -u)" "$helper_plist" >&2 || { remove_helper; return 1; }
+    for _ in $(seq 50); do nc -z 127.0.0.1 "$TUIST_HELPER_PORT" >/dev/null 2>&1 && return 0; sleep 0.1; done
+    remove_helper
+    return 1
+  }
+  """
+
   @create_script @prelude <>
                    @pick_source <>
+                   @helper <>
                    """
                    count="$(sim list devices | grep -cF -e "    $TUIST_DEVICE (" -e "    $TUIST_DEVICE #")"
                    name="$TUIST_DEVICE"; [ "$count" -eq 0 ] || name="$TUIST_DEVICE #$((count + 1))"
@@ -193,16 +238,21 @@ defmodule Tuist.Sandboxes.Devices do
                      for _ in $(seq #{@axe_warm_seconds}); do kill -0 "$warmer" 2>/dev/null || break; sleep 1; done
                      kill "$warmer" 2>/dev/null
                    fi
-                   printf '%s\\n' "$udid"
+                   # The second line says whether the device got its resident helper.
+                   helper=0
+                   [ -z "${TUIST_HELPER_PORT:-}" ] || ! install_helper "$udid" || helper=1
+                   printf '%s\\n%s\\n' "$udid" "$helper"
                    sim list devices available -j
                    """
 
   # Only a device `create_device` made: any in a session's set, and those
   # `$created` lists in the default set, so the image's warm devices stay.
   @delete_script @prelude <>
+                   @helper <>
                    """
                    sim list devices | grep -qF "($TUIST_DEVICE)" || exit #{@device_not_found}
                    [ -n "$set_dir" ] || grep -qx "$TUIST_DEVICE" "$created" 2>/dev/null || exit #{@not_created}
+                   [ -z "$set_dir" ] || remove_helper
                    sim shutdown "$TUIST_DEVICE" >/dev/null 2>&1
                    sim delete "$TUIST_DEVICE" >&2 || exit 1
                    if [ -z "$set_dir" ]; then grep -vx "$TUIST_DEVICE" "$created" > "$created.tmp"; mv "$created.tmp" "$created"
@@ -927,12 +977,12 @@ defmodule Tuist.Sandboxes.Devices do
   image warmed boots in about 4 seconds, a new one in about 30. Returns the
   device, whose `state` is still `Booting` when it took longer.
   """
-  def create(sandbox, device, session \\ nil)
+  def create(sandbox, device, session \\ nil, opts \\ [])
 
   # An emulator is the session's AVD, run by a sandbox command that holds the
   # sandbox's residency (so it never pauses under it), then waited on until
   # Android reports it booted. A failure removes what the create made.
-  def create(%Sandbox{platform: :linux} = sandbox, device, session) do
+  def create(%Sandbox{platform: :linux} = sandbox, device, session, _opts) do
     env = with_session(%{"TUIST_DEVICE" => device}, session)
 
     result =
@@ -954,14 +1004,24 @@ defmodule Tuist.Sandboxes.Devices do
     result
   end
 
-  def create(%Sandbox{} = sandbox, device, session) do
-    env = with_session(%{"TUIST_DEVICE" => device}, session)
+  # With `helper: %{port: port, token: token}`, a session's device also gets
+  # its resident helper on that Mac port (`@helper`), and the device answered
+  # carries `helper: true` when it did.
+  def create(%Sandbox{} = sandbox, device, session, opts) do
+    helper = opts[:helper]
+
+    env =
+      %{"TUIST_DEVICE" => device}
+      |> with_session(session)
+      |> Map.merge(
+        if helper, do: %{"TUIST_HELPER_PORT" => to_string(helper.port), "TUIST_HELPER_TOKEN" => helper.token}, else: %{}
+      )
 
     with {:ok, stdout} <- run(sandbox, :create, env, @create_wait_seconds + @axe_warm_seconds + 30, device),
-         [udid, json] <- String.split(stdout, "\n", parts: 2),
+         [udid, helper_line, json] <- String.split(stdout, "\n", parts: 3),
          {:ok, devices} <- devices(json),
          %{} = found <- Enum.find(devices, &(&1.id == udid)) do
-      {:ok, found}
+      {:ok, if(helper, do: Map.put(found, :helper, helper_line == "1"), else: found)}
     else
       {:error, _reason} = error -> error
       _ -> {:error, {:simulator_failed, "The sandbox did not report the device it created."}}
@@ -1101,6 +1161,30 @@ defmodule Tuist.Sandboxes.Devices do
       {:ok, %{input: params["input"], device: udid}}
     end
   end
+
+  @doc """
+  The op a simulator's resident helper runs for the input `input/2` takes
+  (`Tuist.Sandboxes.SimulatorHelper`), validated the same way. A tap by
+  label or ID waits up to 5 seconds for the element, as the script's does.
+  """
+  def helper_op(params) do
+    with {:ok, _env} <- input_env(params), do: {:ok, helper_op(params["input"], params)}
+  end
+
+  defp helper_op("tap", params) do
+    cond do
+      present?(params["id"]) -> %{op: "tap", id: params["id"], wait_ms: 5000}
+      present?(params["label"]) -> %{op: "tap", label: params["label"], wait_ms: 5000}
+      true -> %{op: "tap", x: params["x"], y: params["y"]}
+    end
+  end
+
+  defp helper_op("swipe", params),
+    do: %{op: "swipe", x: params["x"], y: params["y"], end_x: params["end_x"], end_y: params["end_y"]}
+
+  defp helper_op("type", params), do: %{op: "type", text: params["text"]}
+  defp helper_op("key", params), do: %{op: "key", key: params["key"]}
+  defp helper_op("button", params), do: %{op: "button", button: params["button"]}
 
   @doc """
   The accessibility tree of `device` (default: the booted one): each element's

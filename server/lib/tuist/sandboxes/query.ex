@@ -191,19 +191,32 @@ defmodule Tuist.Sandboxes.Query do
   # A cloud simulator's device actions: its Mac, session and device come from
   # the simulator, never from the caller, so it reaches only its own device.
   # A screenshot is always of the device: the Mac's screen shows every session.
+  # Input and the accessibility tree go through the simulator's resident
+  # helper when it has one, and run as scripts otherwise.
   def run({:simulator, action}, account, params)
       when action in [:launch_app, :open_url, :device_input, :device_ui, :screenshot] do
     with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
-      run(
-        action,
-        account,
-        Map.merge(params, %{
-          "sandbox_id" => found.sandbox_id,
-          "session" => found.id,
-          "device" => found.device_id,
-          "target" => "device"
-        })
-      )
+      scripted = fn ->
+        run(
+          action,
+          account,
+          Map.merge(params, %{
+            "sandbox_id" => found.sandbox_id,
+            "session" => found.id,
+            "device" => found.device_id,
+            "target" => "device"
+          })
+        )
+      end
+
+      if action in [:device_input, :device_ui] do
+        case Simulators.act(found, action, params) do
+          {:error, :helper_unavailable} -> scripted.()
+          result -> result
+        end
+      else
+        scripted.()
+      end
     end
   end
 
