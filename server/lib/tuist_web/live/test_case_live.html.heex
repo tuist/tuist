@@ -766,6 +766,22 @@
     </.card_section>
   </.async_card>
 
+  <%!-- Shown only while the test is failing on the default branch. --%>
+  <.card
+    :if={@selected_tab == "overview" and @failure_onset.ok? and not is_nil(@failure_onset.result)}
+    title={dgettext("dashboard_tests", "Failure Window")}
+    icon="history"
+    data-part="failure-onset-card"
+  >
+    <.card_section data-part="failure-onset-section">
+      <.failure_onset_details
+        onset={@failure_onset.result}
+        project={@selected_project}
+        timezone={@user_timezone}
+      />
+    </.card_section>
+  </.card>
+
   <.card
     :if={
       @selected_tab == "flaky-runs" and @flaky_runs_grouped.ok? and

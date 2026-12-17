@@ -40,6 +40,7 @@ defmodule Tuist.Tests do
   alias Tuist.Signals
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.CrashReport
+  alias Tuist.Tests.FailureOnset
   alias Tuist.Tests.FlakinessEvidence
   alias Tuist.Tests.FlakyTestCase
   alias Tuist.Tests.FlakyTestCaseRun
@@ -4938,6 +4939,81 @@ defmodule Tuist.Tests do
     query
     |> ClickHouseRepo.all()
     |> Map.new()
+  end
+
+  @failure_onset_runs 200
+
+  @doc """
+  Says since when a test case has been failing on the project's default branch
+  (see `Tuist.Tests.FailureOnset`), or `nil` when it is not failing there.
+
+  It reads the latest #{@failure_onset_runs} CI runs on the default branch and
+  compares those with the latest failure's scheme and destination, the scope
+  cross-run flaky detection uses, so a failure on one OS version is never
+  compared with a pass on another. Local runs are left out because their commit
+  does not describe the uncommitted changes they ran.
+  """
+  def failure_onset(%Project{default_branch: branch} = project, test_case_id) when branch not in [nil, ""] do
+    runs =
+      ClickHouseRepo.all(
+        from(tcr in TestCaseRun,
+          where: tcr.project_id == ^project.id,
+          where: tcr.test_case_id == ^test_case_id,
+          where: tcr.is_ci == true,
+          where: tcr.git_branch == ^branch,
+          where: tcr.status in ["success", "failure"],
+          order_by: [desc: tcr.ran_at],
+          limit: @failure_onset_runs,
+          select: [:id, :test_run_id, :test_run_destination_id, :status, :scheme, :git_commit_sha, :ran_at]
+        )
+      )
+
+    with %{} = failure <- Enum.find(runs, &(&1.status == "failure")),
+         %{} = onset <- runs |> onset_variant_runs(failure) |> FailureOnset.resolve() do
+      Map.put(onset, :branch, branch)
+    end
+  end
+
+  def failure_onset(_project, _test_case_id), do: nil
+
+  defp onset_variant_runs(runs, failure) do
+    destinations = onset_destinations(runs)
+    failure_destination = destinations[failure.test_run_destination_id]
+
+    Enum.filter(runs, fn run ->
+      run.scheme == failure.scheme and
+        case {failure.test_run_destination_id, failure_destination} do
+          {nil, _} ->
+            is_nil(run.test_run_destination_id)
+
+          # The reference outlived its metadata, so only runs sharing the exact
+          # destination row can be told apart from other destinations.
+          {destination_id, nil} ->
+            run.test_run_destination_id == destination_id
+
+          {_, destination} ->
+            not is_nil(run.test_run_destination_id) and destinations[run.test_run_destination_id] == destination
+        end
+    end)
+  end
+
+  defp onset_destinations(runs) do
+    case for(%{test_run_destination_id: id} = run <- runs, not is_nil(id), do: {run.test_run_id, id}) do
+      [] ->
+        %{}
+
+      pairs ->
+        {run_ids, destination_ids} = Enum.unzip(pairs)
+
+        from(d in TestRunDestination,
+          # The run-ID filter uses the destination table's sort key.
+          where: d.test_run_id in ^Enum.uniq(run_ids),
+          where: d.id in ^Enum.uniq(destination_ids),
+          select: {d.id, {d.platform, d.os_version, d.name}}
+        )
+        |> ClickHouseRepo.all()
+        |> Map.new()
+    end
   end
 
   @doc """

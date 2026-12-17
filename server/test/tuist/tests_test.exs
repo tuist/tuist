@@ -8294,6 +8294,81 @@ defmodule Tuist.TestsTest do
     end
   end
 
+  describe "failure_onset/2" do
+    setup do
+      project = ProjectsFixtures.project_fixture()
+      ios26 = %{name: "iPhone 17", platform: "ios_simulator", os_version: "26.0"}
+
+      ingest = fn status, sha, minute, overrides ->
+        {:ok, test} =
+          RunsFixtures.test_fixture(
+            Keyword.merge(
+              [
+                project_id: project.id,
+                account_id: project.account_id,
+                status: status,
+                git_branch: "main",
+                git_commit_sha: sha,
+                scheme: "App",
+                is_ci: true,
+                ran_at: NaiveDateTime.add(~N[2026-12-01 12:00:00], minute, :minute),
+                run_destinations: [ios26],
+                test_modules: [
+                  %{
+                    name: "AppTests",
+                    status: status,
+                    duration: 100,
+                    test_cases: [%{name: "testExample", status: status, duration: 100}]
+                  }
+                ]
+              ],
+              overrides
+            )
+          )
+
+        test
+      end
+
+      test_case_id = Tests.generate_test_case_id(project.id, "testExample", "AppTests", "")
+      %{project: project, ios26: ios26, ingest: ingest, test_case_id: test_case_id}
+    end
+
+    test "compares only default-branch CI runs with the latest failure's scheme and destination", ctx do
+      %{project: project, ios26: ios26, ingest: ingest} = ctx
+
+      ingest.("success", "c1", 0, [])
+      first_failure = ingest.("failure", "c2", 10, [])
+      # Passes on the latest failure's commit from other configurations and
+      # branches. Any of them leaking into the comparison would make the failure
+      # look flaky or recovered.
+      ingest.("success", "c3", 20, run_destinations: [%{ios26 | os_version: "27.0"}])
+      ingest.("success", "c3", 21, scheme: "Other")
+      ingest.("success", "c3", 22, is_ci: false)
+      ingest.("success", "c3", 23, git_branch: "feature")
+      ingest.("failure", "c3", 30, [])
+
+      assert %{outcome: :started, branch: "main", compared_runs: 3} =
+               onset = Tests.failure_onset(project, ctx.test_case_id)
+
+      assert onset.last_pass.git_commit_sha == "c1"
+      assert onset.first_failure.test_run_id == first_failure.id
+      assert onset.latest.git_commit_sha == "c3"
+    end
+
+    test "is nil once the default branch passes again, or when it only failed elsewhere", ctx do
+      %{project: project, ingest: ingest} = ctx
+
+      ingest.("failure", "f1", 0, git_branch: "feature")
+      assert Tests.failure_onset(project, ctx.test_case_id) == nil
+
+      ingest.("failure", "c1", 10, [])
+      assert %{outcome: :no_earlier_pass} = Tests.failure_onset(project, ctx.test_case_id)
+
+      ingest.("success", "c2", 20, [])
+      assert Tests.failure_onset(project, ctx.test_case_id) == nil
+    end
+  end
+
   describe "list_flaky_runs_for_test_case/3" do
     test "returns empty list with meta when no flaky runs exist" do
       project = ProjectsFixtures.project_fixture()

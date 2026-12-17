@@ -70,8 +70,15 @@ defmodule TuistWeb.TestCaseLive do
       )
       |> assign(:available_filters, define_filters(project))
       |> assign(:can_update_test_case, can_update_test_case?(socket.assigns[:current_user], project))
+      |> assign_failure_onset()
 
     {:ok, socket}
+  end
+
+  defp assign_failure_onset(%{assigns: %{selected_project: project, test_case_id: test_case_id}} = socket) do
+    assign_async(socket, :failure_onset, fn ->
+      {:ok, %{failure_onset: Tests.failure_onset(project, test_case_id)}}
+    end)
   end
 
   defp can_update_test_case?(current_user, project) do
@@ -123,6 +130,118 @@ defmodule TuistWeb.TestCaseLive do
     </div>
     """
   end
+
+  attr :onset, :map, required: true
+  attr :project, :map, required: true
+  attr :timezone, :any, default: nil
+
+  defp failure_onset_details(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :compare_url,
+        assigns.onset.outcome == :started &&
+          compare_url(assigns.project, assigns.onset.last_pass.git_commit_sha, assigns.onset.first_failure.git_commit_sha)
+      )
+
+    ~H"""
+    <div data-part="headline" data-outcome={@onset.outcome}>
+      <span data-part="title">{onset_title(@onset)}</span>
+    </div>
+    <span :if={@onset.outcome != :started} data-part="summary">{onset_summary(@onset)}</span>
+    <div data-part="steps">
+      <.onset_step
+        :for={{label, run} <- onset_steps(@onset)}
+        label={label}
+        run={run}
+        project={@project}
+        timezone={@timezone}
+      />
+    </div>
+    <.link_button
+      :if={@compare_url}
+      href={@compare_url}
+      label={dgettext("dashboard_tests", "View changes between these commits")}
+      variant="primary"
+      size="medium"
+      underline
+      target="_blank"
+      rel="noopener noreferrer"
+    />
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :run, :map, required: true
+  attr :project, :map, required: true
+  attr :timezone, :any, default: nil
+
+  defp onset_step(assigns) do
+    ~H"""
+    <span data-part="step" data-status={@run.status}>
+      <span data-part="step-label">{@label}</span>
+      <.commit_link
+        project={@project}
+        commit_sha={@run.git_commit_sha}
+        fallback={dgettext("dashboard_tests", "Unknown commit")}
+        data-part="step-commit"
+      />
+      <.link
+        navigate={~p"/#{@project.account.name}/#{@project.name}/tests/test-cases/runs/#{@run.id}"}
+        title={DateFormatter.format_with_timezone_short(@run.ran_at, @timezone)}
+        data-part="step-run"
+      >
+        {DateFormatter.from_now(@run.ran_at)}
+      </.link>
+    </span>
+    """
+  end
+
+  # Steps read oldest first. An inconsistent result names one commit's pass and
+  # failure.
+  defp onset_steps(%{outcome: outcome} = onset) do
+    core =
+      case outcome do
+        :started ->
+          [
+            {dgettext("dashboard_tests", "Last passed"), onset.last_pass},
+            {dgettext("dashboard_tests", "First failed"), onset.first_failure}
+          ]
+
+        :no_earlier_pass ->
+          [{dgettext("dashboard_tests", "Oldest failure checked"), onset.first_failure}]
+
+        :inconsistent ->
+          [
+            {dgettext("dashboard_tests", "Passed"), onset.last_pass},
+            {dgettext("dashboard_tests", "Failed"), onset.first_failure}
+          ]
+      end
+
+    (core ++ [{dgettext("dashboard_tests", "Latest failure"), onset.latest}])
+    |> Enum.uniq_by(fn {_label, run} -> run.id end)
+    |> Enum.sort_by(fn {_label, run} -> run.ran_at end, NaiveDateTime)
+  end
+
+  defp onset_title(%{outcome: :started, branch: branch, first_failure: run}),
+    do:
+      dgettext("dashboard_tests", "Started %{time} on %{branch}",
+        branch: branch,
+        time: DateFormatter.from_now(run.ran_at)
+      )
+
+  defp onset_title(%{outcome: :no_earlier_pass, branch: branch}),
+    do: dgettext("dashboard_tests", "Before the oldest run checked on %{branch}", branch: branch)
+
+  defp onset_title(%{outcome: :inconsistent, branch: branch}),
+    do: dgettext("dashboard_tests", "Unclear on %{branch}, it may be flaky", branch: branch)
+
+  defp onset_summary(%{outcome: :no_earlier_pass, compared_runs: count}),
+    do:
+      dngettext("dashboard_tests", "It failed in the only run checked.", "It failed in all %{count} runs checked.", count)
+
+  defp onset_summary(%{outcome: :inconsistent, flaky_commit: sha}),
+    do: dgettext("dashboard_tests", "It passed and failed on the same commit (%{sha}).", sha: String.slice(sha, 0, 7))
 
   defp period_seconds(start_datetime, end_datetime) do
     DateTime.diff(end_datetime, start_datetime, :second)
@@ -631,6 +750,7 @@ defmodule TuistWeb.TestCaseLive do
       socket
       |> assign_analytics(params)
       |> assign_test_case_runs(params)
+      |> assign_failure_onset()
 
     {:noreply, socket}
   end

@@ -291,6 +291,67 @@
     }
   }
 
+  & [data-part="failure-onset-card"] [data-part="failure-onset-section"] {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--noora-spacing-4);
+
+    & [data-part="headline"] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--noora-spacing-4);
+
+      & [data-part="title"] {
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-medium) var(--noora-font-body-large);
+      }
+    }
+
+    & [data-part="summary"] {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    }
+
+    & [data-part="steps"] {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--noora-spacing-2) var(--noora-spacing-7);
+    }
+
+    & [data-part="step"] {
+      display: inline-flex;
+      align-items: baseline;
+      gap: var(--noora-spacing-3);
+
+      &::before {
+        content: "";
+        flex-shrink: 0;
+        align-self: center;
+        width: var(--noora-spacing-3);
+        height: var(--noora-spacing-3);
+        border-radius: 50%;
+        background: var(--noora-surface-label-destructive);
+      }
+
+      &[data-status="success"]::before {
+        background: var(--noora-font-color-success);
+      }
+
+      & [data-part="step-commit"] {
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-medium) var(--noora-font-code-medium);
+      }
+
+      & [data-part="step-label"],
+      & [data-part="step-run"] {
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      }
+    }
+  }
+
   & [data-part="flaky-runs-card"] {
     & [data-part="flaky-runs-section"] {
       display: flex;

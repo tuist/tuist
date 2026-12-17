@@ -81,7 +81,7 @@ msgstr ""
 msgid "Attachments"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:866
+#: lib/tuist_web/live/test_case_live.ex:986
 #, elixir-autogen, elixir-format
 msgid "Automatically by Tuist"
 msgstr ""
@@ -154,8 +154,8 @@ msgid "Avg. test run duration"
 msgstr ""
 
 #: lib/tuist_web/live/coverage_commits_live.html.heex:32
-#: lib/tuist_web/live/test_case_live.ex:333
-#: lib/tuist_web/live/test_case_live.html.heex:1013
+#: lib/tuist_web/live/test_case_live.ex:452
+#: lib/tuist_web/live/test_case_live.html.heex:1029
 #: lib/tuist_web/live/test_case_run_live.html.heex:193
 #: lib/tuist_web/live/test_run_live.html.heex:332
 #: lib/tuist_web/live/test_runs_live.ex:70
@@ -179,7 +179,7 @@ msgstr ""
 #: lib/tuist_web/live/flaky_tests_live.ex:300
 #: lib/tuist_web/live/flaky_tests_live.html.heex:22
 #: lib/tuist_web/live/once_runs_live.ex:1339
-#: lib/tuist_web/live/test_case_live.ex:357
+#: lib/tuist_web/live/test_case_live.ex:476
 #: lib/tuist_web/live/test_cases_live.ex:405
 #: lib/tuist_web/live/test_cases_live.html.heex:22
 #: lib/tuist_web/live/test_runs_live.ex:379
@@ -280,10 +280,10 @@ msgstr ""
 #: lib/tuist_web/live/once_test_run_live.html.heex:309
 #: lib/tuist_web/live/once_tests_live.html.heex:506
 #: lib/tuist_web/live/shards_live.html.heex:608
-#: lib/tuist_web/live/test_case_live.ex:315
-#: lib/tuist_web/live/test_case_live.html.heex:935
-#: lib/tuist_web/live/test_case_live.html.heex:949
-#: lib/tuist_web/live/test_case_live.html.heex:1028
+#: lib/tuist_web/live/test_case_live.ex:434
+#: lib/tuist_web/live/test_case_live.html.heex:951
+#: lib/tuist_web/live/test_case_live.html.heex:965
+#: lib/tuist_web/live/test_case_live.html.heex:1044
 #: lib/tuist_web/live/test_case_run_live.html.heex:173
 #: lib/tuist_web/live/test_run_live.ex:1355
 #: lib/tuist_web/live/test_run_live.ex:1421
@@ -315,12 +315,12 @@ msgstr ""
 msgid "Environment:"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:859
+#: lib/tuist_web/live/test_case_live.ex:979
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.html.heex:1113
+#: lib/tuist_web/live/test_case_live.html.heex:1129
 #, elixir-autogen, elixir-format
 msgid "Events will appear here when the test case status changes."
 msgstr ""
@@ -361,12 +361,13 @@ msgstr ""
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:410
 #: lib/tuist_web/live/shards_live.ex:42
 #: lib/tuist_web/live/shards_live.html.heex:587
-#: lib/tuist_web/live/test_case_live.ex:274
-#: lib/tuist_web/live/test_case_live.ex:306
+#: lib/tuist_web/live/test_case_live.ex:217
+#: lib/tuist_web/live/test_case_live.ex:393
+#: lib/tuist_web/live/test_case_live.ex:425
 #: lib/tuist_web/live/test_case_live.html.heex:298
-#: lib/tuist_web/live/test_case_live.html.heex:831
-#: lib/tuist_web/live/test_case_live.html.heex:880
-#: lib/tuist_web/live/test_case_live.html.heex:1004
+#: lib/tuist_web/live/test_case_live.html.heex:847
+#: lib/tuist_web/live/test_case_live.html.heex:896
+#: lib/tuist_web/live/test_case_live.html.heex:1020
 #: lib/tuist_web/live/test_case_run_live.html.heex:153
 #: lib/tuist_web/live/test_case_run_live.html.heex:292
 #: lib/tuist_web/live/test_case_run_live.html.heex:393
@@ -473,7 +474,7 @@ msgstr ""
 #: lib/tuist_web/live/flaky_tests_live.html.heex:392
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:301
 #: lib/tuist_web/live/shards_live.html.heex:539
-#: lib/tuist_web/live/test_case_live.html.heex:956
+#: lib/tuist_web/live/test_case_live.html.heex:972
 #: lib/tuist_web/live/test_cases_live.html.heex:542
 #: lib/tuist_web/live/test_run_live.html.heex:1247
 #: lib/tuist_web/live/test_run_live.html.heex:1466
@@ -483,21 +484,21 @@ msgstr ""
 msgid "Filter"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:852
+#: lib/tuist_web/live/test_case_live.ex:972
 #, elixir-autogen, elixir-format
 msgid "First run of this test"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:204
+#: lib/tuist_web/live/test_case_live.ex:323
 #: lib/tuist_web/live/test_case_live.html.heex:328
 #, elixir-autogen, elixir-format
 msgid "Flakiness rate"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:279
+#: lib/tuist_web/live/test_case_live.ex:398
 #: lib/tuist_web/live/test_case_live.html.heex:70
 #: lib/tuist_web/live/test_case_live.html.heex:315
-#: lib/tuist_web/live/test_case_live.html.heex:987
+#: lib/tuist_web/live/test_case_live.html.heex:1003
 #: lib/tuist_web/live/test_case_run_live.html.heex:43
 #: lib/tuist_web/live/test_cases_live.ex:83
 #: lib/tuist_web/live/test_cases_live.html.heex:594
@@ -511,7 +512,7 @@ msgid "Flaky"
 msgstr ""
 
 #: lib/tuist_web/live/test_case_live.html.heex:156
-#: lib/tuist_web/live/test_case_live.html.heex:774
+#: lib/tuist_web/live/test_case_live.html.heex:790
 #: lib/tuist_web/live/test_case_run_live.html.heex:754
 #: lib/tuist_web/live/test_run_live.html.heex:241
 #: lib/tuist_web/live/test_run_live.html.heex:994
@@ -675,7 +676,7 @@ msgstr ""
 msgid "Last status"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.html.heex:1123
+#: lib/tuist_web/live/test_case_live.html.heex:1139
 #, elixir-autogen, elixir-format
 msgid "Load more"
 msgstr ""
@@ -713,7 +714,7 @@ msgstr ""
 msgid "Mac device"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:868
+#: lib/tuist_web/live/test_case_live.ex:988
 #, elixir-autogen, elixir-format
 msgid "Manually by @%{name}"
 msgstr ""
@@ -723,7 +724,7 @@ msgstr ""
 msgid "Mark as flaky"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:853
+#: lib/tuist_web/live/test_case_live.ex:973
 #, elixir-autogen, elixir-format
 msgid "Marked as flaky"
 msgstr ""
@@ -808,7 +809,7 @@ msgstr ""
 msgid "No flaky tests"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.html.heex:1111
+#: lib/tuist_web/live/test_case_live.html.heex:1127
 #, elixir-autogen, elixir-format
 msgid "No history available"
 msgstr ""
@@ -823,7 +824,7 @@ msgstr ""
 msgid "No quarantined tests"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.html.heex:1058
+#: lib/tuist_web/live/test_case_live.html.heex:1074
 #, elixir-autogen, elixir-format
 msgid "No test case runs found"
 msgstr ""
@@ -878,10 +879,11 @@ msgstr ""
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:405
 #: lib/tuist_web/live/shards_live.ex:41
 #: lib/tuist_web/live/shards_live.html.heex:582
-#: lib/tuist_web/live/test_case_live.ex:305
-#: lib/tuist_web/live/test_case_live.html.heex:824
-#: lib/tuist_web/live/test_case_live.html.heex:873
-#: lib/tuist_web/live/test_case_live.html.heex:999
+#: lib/tuist_web/live/test_case_live.ex:216
+#: lib/tuist_web/live/test_case_live.ex:424
+#: lib/tuist_web/live/test_case_live.html.heex:840
+#: lib/tuist_web/live/test_case_live.html.heex:889
+#: lib/tuist_web/live/test_case_live.html.heex:1015
 #: lib/tuist_web/live/test_case_run_live.html.heex:146
 #: lib/tuist_web/live/test_case_run_live.html.heex:262
 #: lib/tuist_web/live/test_case_run_live.html.heex:285
@@ -930,7 +932,7 @@ msgstr ""
 msgid "Project"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:284
+#: lib/tuist_web/live/test_case_live.ex:403
 #: lib/tuist_web/live/test_case_run_live.html.heex:57
 #: lib/tuist_web/live/test_run_live.html.heex:692
 #: lib/tuist_web/live/test_run_live.html.heex:1038
@@ -966,9 +968,9 @@ msgstr ""
 #: lib/tuist_web/live/once_test_run_live.html.heex:109
 #: lib/tuist_web/live/once_tests_live.html.heex:516
 #: lib/tuist_web/live/shards_live.html.heex:624
-#: lib/tuist_web/live/test_case_live.html.heex:936
-#: lib/tuist_web/live/test_case_live.html.heex:943
-#: lib/tuist_web/live/test_case_live.html.heex:1046
+#: lib/tuist_web/live/test_case_live.html.heex:952
+#: lib/tuist_web/live/test_case_live.html.heex:959
+#: lib/tuist_web/live/test_case_live.html.heex:1062
 #: lib/tuist_web/live/test_case_run_live.html.heex:182
 #: lib/tuist_web/live/test_run_live.html.heex:324
 #: lib/tuist_web/live/test_run_live.html.heex:463
@@ -978,8 +980,8 @@ msgstr ""
 msgid "Ran at"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:351
-#: lib/tuist_web/live/test_case_live.html.heex:1023
+#: lib/tuist_web/live/test_case_live.ex:470
+#: lib/tuist_web/live/test_case_live.html.heex:1039
 #: lib/tuist_web/live/test_case_run_live.html.heex:167
 #: lib/tuist_web/live/test_run_live.html.heex:303
 #: lib/tuist_web/live/test_runs_live.ex:88
@@ -1024,7 +1026,7 @@ msgstr ""
 #: lib/tuist_web/live/once_runs_live.ex:823
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:263
 #: lib/tuist_web/live/shards_live.html.heex:531
-#: lib/tuist_web/live/test_case_live.html.heex:925
+#: lib/tuist_web/live/test_case_live.html.heex:941
 #: lib/tuist_web/live/test_cases_live.html.heex:500
 #: lib/tuist_web/live/test_run_live.html.heex:1216
 #: lib/tuist_web/live/test_run_live.html.heex:1411
@@ -1090,12 +1092,12 @@ msgstr ""
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:362
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:415
 #: lib/tuist_web/live/shards_live.html.heex:597
-#: lib/tuist_web/live/test_case_live.ex:289
-#: lib/tuist_web/live/test_case_live.ex:307
-#: lib/tuist_web/live/test_case_live.ex:823
-#: lib/tuist_web/live/test_case_live.ex:857
+#: lib/tuist_web/live/test_case_live.ex:408
+#: lib/tuist_web/live/test_case_live.ex:426
+#: lib/tuist_web/live/test_case_live.ex:943
+#: lib/tuist_web/live/test_case_live.ex:977
 #: lib/tuist_web/live/test_case_live.html.heex:107
-#: lib/tuist_web/live/test_case_live.html.heex:1009
+#: lib/tuist_web/live/test_case_live.html.heex:1025
 #: lib/tuist_web/live/test_case_run_live.html.heex:160
 #: lib/tuist_web/live/test_cases_live.ex:52
 #: lib/tuist_web/live/test_cases_live.ex:85
@@ -1125,7 +1127,7 @@ msgstr ""
 #: lib/tuist_web/live/coverage_file_live.html.heex:122
 #: lib/tuist_web/live/flaky_tests_live.html.heex:363
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:278
-#: lib/tuist_web/live/test_case_live.html.heex:939
+#: lib/tuist_web/live/test_case_live.html.heex:955
 #: lib/tuist_web/live/test_cases_live.html.heex:518
 #: lib/tuist_web/live/test_run_live.html.heex:1230
 #: lib/tuist_web/live/test_run_live.html.heex:1437
@@ -1142,8 +1144,8 @@ msgstr ""
 #: lib/tuist_web/live/once_tests_live.html.heex:489
 #: lib/tuist_web/live/shards_live.ex:36
 #: lib/tuist_web/live/shards_live.html.heex:579
-#: lib/tuist_web/live/test_case_live.ex:300
-#: lib/tuist_web/live/test_case_live.html.heex:996
+#: lib/tuist_web/live/test_case_live.ex:419
+#: lib/tuist_web/live/test_case_live.html.heex:1012
 #: lib/tuist_web/live/test_case_run_live.html.heex:143
 #: lib/tuist_web/live/test_case_run_live.html.heex:932
 #: lib/tuist_web/live/test_run_live.ex:1364
@@ -1191,7 +1193,7 @@ msgstr ""
 msgid "Test Case"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.html.heex:914
+#: lib/tuist_web/live/test_case_live.html.heex:930
 #, elixir-autogen, elixir-format
 msgid "Test Case Runs"
 msgstr ""
@@ -1232,7 +1234,7 @@ msgid "Test Details"
 msgstr ""
 
 #: lib/tuist_web/live/test_case_live.html.heex:162
-#: lib/tuist_web/live/test_case_live.html.heex:1078
+#: lib/tuist_web/live/test_case_live.html.heex:1094
 #, elixir-autogen, elixir-format
 msgid "Test History"
 msgstr ""
@@ -1333,7 +1335,7 @@ msgstr ""
 msgid "Test history"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:214
+#: lib/tuist_web/live/test_case_live.ex:333
 #: lib/tuist_web/live/test_case_live.html.heex:357
 #, elixir-autogen, elixir-format
 msgid "Test reliability"
@@ -1434,7 +1436,7 @@ msgstr ""
 #: lib/tuist_web/live/coverage_detail_live.html.heex:392
 #: lib/tuist_web/live/coverage_detail_live.html.heex:695
 #: lib/tuist_web/live/coverage_file_live.html.heex:196
-#: lib/tuist_web/live/test_case_live.html.heex:1059
+#: lib/tuist_web/live/test_case_live.html.heex:1075
 #: lib/tuist_web/live/test_run_live.html.heex:1381
 #: lib/tuist_web/live/test_run_live.html.heex:1583
 #: lib/tuist_web/live/test_run_live.html.heex:1800
@@ -1459,7 +1461,7 @@ msgstr ""
 #: lib/tuist_web/live/once_test_run_live.html.heex:120
 #: lib/tuist_web/live/once_test_run_live.html.heex:128
 #: lib/tuist_web/live/shards_live.html.heex:573
-#: lib/tuist_web/live/test_case_live.html.heex:1018
+#: lib/tuist_web/live/test_case_live.html.heex:1034
 #: lib/tuist_web/live/test_case_run_live.html.heex:198
 #: lib/tuist_web/live/test_case_run_live.html.heex:207
 #: lib/tuist_web/live/test_run_live.html.heex:67
@@ -1485,7 +1487,7 @@ msgstr ""
 msgid "Unmark as flaky"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:854
+#: lib/tuist_web/live/test_case_live.ex:974
 #, elixir-autogen, elixir-format
 msgid "Unmarked as flaky"
 msgstr ""
@@ -1601,7 +1603,7 @@ msgstr ""
 #: lib/tuist_web/live/flaky_tests_live.ex:294
 #: lib/tuist_web/live/quarantined_tests_live.ex:292
 #: lib/tuist_web/live/shards_live.ex:350
-#: lib/tuist_web/live/test_case_live.ex:137
+#: lib/tuist_web/live/test_case_live.ex:256
 #: lib/tuist_web/live/test_cases_live.ex:399
 #: lib/tuist_web/live/test_runs_live.ex:374
 #: lib/tuist_web/live/test_selections_live.ex:276
@@ -1616,8 +1618,8 @@ msgstr ""
 #: lib/tuist_web/live/quarantined_tests_live.ex:294
 #: lib/tuist_web/live/shards_live.ex:347
 #: lib/tuist_web/live/shards_live.ex:352
-#: lib/tuist_web/live/test_case_live.ex:134
-#: lib/tuist_web/live/test_case_live.ex:139
+#: lib/tuist_web/live/test_case_live.ex:253
+#: lib/tuist_web/live/test_case_live.ex:258
 #: lib/tuist_web/live/test_cases_live.ex:396
 #: lib/tuist_web/live/test_cases_live.ex:401
 #: lib/tuist_web/live/test_runs_live.ex:371
@@ -1633,7 +1635,7 @@ msgstr ""
 #: lib/tuist_web/live/flaky_tests_live.ex:289
 #: lib/tuist_web/live/quarantined_tests_live.ex:287
 #: lib/tuist_web/live/shards_live.ex:345
-#: lib/tuist_web/live/test_case_live.ex:132
+#: lib/tuist_web/live/test_case_live.ex:251
 #: lib/tuist_web/live/test_cases_live.ex:394
 #: lib/tuist_web/live/test_runs_live.ex:369
 #: lib/tuist_web/live/test_selections_live.ex:273
@@ -1645,7 +1647,7 @@ msgstr ""
 #: lib/tuist_web/live/flaky_tests_live.ex:290
 #: lib/tuist_web/live/quarantined_tests_live.ex:288
 #: lib/tuist_web/live/shards_live.ex:346
-#: lib/tuist_web/live/test_case_live.ex:133
+#: lib/tuist_web/live/test_case_live.ex:252
 #: lib/tuist_web/live/test_cases_live.ex:395
 #: lib/tuist_web/live/test_runs_live.ex:370
 #: lib/tuist_web/live/test_selections_live.ex:274
@@ -1657,7 +1659,7 @@ msgstr ""
 #: lib/tuist_web/live/flaky_tests_live.ex:288
 #: lib/tuist_web/live/quarantined_tests_live.ex:286
 #: lib/tuist_web/live/shards_live.ex:344
-#: lib/tuist_web/live/test_case_live.ex:131
+#: lib/tuist_web/live/test_case_live.ex:250
 #: lib/tuist_web/live/test_cases_live.ex:393
 #: lib/tuist_web/live/test_runs_live.ex:368
 #: lib/tuist_web/live/test_selections_live.ex:272
@@ -1880,9 +1882,9 @@ msgstr ""
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try filtering to narrow down the dataset."
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:824
-#: lib/tuist_web/live/test_case_live.ex:856
-#: lib/tuist_web/live/test_case_live.ex:858
+#: lib/tuist_web/live/test_case_live.ex:944
+#: lib/tuist_web/live/test_case_live.ex:976
+#: lib/tuist_web/live/test_case_live.ex:978
 #: lib/tuist_web/live/test_case_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Enabled"
@@ -1901,8 +1903,8 @@ msgstr ""
 
 #: lib/tuist_web/live/quarantined_tests_live.ex:73
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:355
-#: lib/tuist_web/live/test_case_live.ex:822
-#: lib/tuist_web/live/test_case_live.ex:855
+#: lib/tuist_web/live/test_case_live.ex:942
+#: lib/tuist_web/live/test_case_live.ex:975
 #: lib/tuist_web/live/test_case_live.html.heex:98
 #: lib/tuist_web/live/test_cases_live.ex:84
 #: lib/tuist_web/live/test_cases_live.html.heex:601
@@ -1983,7 +1985,7 @@ msgstr ""
 msgid "Skipped tests"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:864
+#: lib/tuist_web/live/test_case_live.ex:984
 #, elixir-autogen, elixir-format
 msgid "By automation %{name}"
 msgstr ""
@@ -2070,7 +2072,7 @@ msgstr ""
 msgid "No runs in this period"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:269
+#: lib/tuist_web/live/test_case_live.ex:388
 #, elixir-autogen, elixir-format
 msgid "Successful"
 msgstr ""
@@ -2086,8 +2088,8 @@ msgstr ""
 msgid "Not reported"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:92
-#: lib/tuist_web/live/test_case_live.ex:97
+#: lib/tuist_web/live/test_case_live.ex:99
+#: lib/tuist_web/live/test_case_live.ex:104
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to update this test case."
 msgstr ""
@@ -2691,7 +2693,7 @@ msgstr ""
 msgid "No complete commit on %{branch} in this period"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:324
+#: lib/tuist_web/live/test_case_live.ex:443
 #: lib/tuist_web/live/test_runs_live.ex:61
 #, elixir-autogen, elixir-format
 msgid "Reported name"
@@ -3475,7 +3477,7 @@ msgstr ""
 #: lib/tuist_web/live/flaky_tests_live.html.heex:393
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:302
 #: lib/tuist_web/live/shards_live.html.heex:540
-#: lib/tuist_web/live/test_case_live.html.heex:957
+#: lib/tuist_web/live/test_case_live.html.heex:973
 #: lib/tuist_web/live/test_cases_live.html.heex:543
 #: lib/tuist_web/live/test_run_live.html.heex:1248
 #: lib/tuist_web/live/test_run_live.html.heex:1467
@@ -3491,7 +3493,7 @@ msgstr ""
 #: lib/tuist_web/live/flaky_tests_live.html.heex:402
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:311
 #: lib/tuist_web/live/shards_live.html.heex:549
-#: lib/tuist_web/live/test_case_live.html.heex:966
+#: lib/tuist_web/live/test_case_live.html.heex:982
 #: lib/tuist_web/live/test_cases_live.html.heex:552
 #: lib/tuist_web/live/test_run_live.html.heex:1257
 #: lib/tuist_web/live/test_run_live.html.heex:1476
@@ -3526,7 +3528,7 @@ msgstr ""
 msgid "Enter application name"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:334
+#: lib/tuist_web/live/test_case_live.ex:453
 #: lib/tuist_web/live/test_runs_live.ex:71
 #, elixir-autogen, elixir-format
 msgid "Enter branch"
@@ -3552,7 +3554,7 @@ msgstr ""
 msgid "Enter package name"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:325
+#: lib/tuist_web/live/test_case_live.ex:444
 #: lib/tuist_web/live/test_runs_live.ex:62
 #, elixir-autogen, elixir-format
 msgid "Enter reported name"
@@ -3922,4 +3924,66 @@ msgstr ""
 #: lib/tuist_web/live/test_selection/run_tab.ex:886
 #, elixir-autogen, elixir-format
 msgid "The run sent %{limit} tracked-file patterns, the most a run takes. The client may have dropped the rest, so changes to their files no longer run every test."
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:208
+#, elixir-autogen, elixir-format
+msgid "First failed"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:207
+#, elixir-autogen, elixir-format
+msgid "Last passed"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:221
+#, elixir-autogen, elixir-format
+msgid "Latest failure"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:212
+#, elixir-autogen, elixir-format
+msgid "Oldest failure checked"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:186
+#, elixir-autogen, elixir-format
+msgid "Unknown commit"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:244
+#, elixir-autogen, elixir-format
+msgid "It passed and failed on the same commit (%{sha})."
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:164
+#, elixir-autogen, elixir-format
+msgid "View changes between these commits"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:234
+#, elixir-autogen, elixir-format
+msgid "Before the oldest run checked on %{branch}"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:241
+#, elixir-autogen, elixir-format
+msgid "It failed in the only run checked."
+msgid_plural "It failed in all %{count} runs checked."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/tuist_web/live/test_case_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Started %{time} on %{branch}"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "Unclear on %{branch}, it may be flaky"
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.html.heex:772
+#, elixir-autogen, elixir-format
+msgid "Failure Window"
 msgstr ""
