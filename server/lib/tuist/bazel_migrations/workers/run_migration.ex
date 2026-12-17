@@ -1,6 +1,6 @@
 defmodule Tuist.BazelMigrations.Workers.RunMigration do
   @moduledoc """
-  Runs one consented migration: checkout and CMake reference in the agent's
+  Runs one consented migration: checkout and project inspection in the agent's
   workspace, the coding agent, Tuist's own check of the agent's changes, the
   Tuist project, then validation in a second workspace the agent never
   touched (`Tuist.BazelMigrations.Executor`).
@@ -132,7 +132,7 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
     if BazelMigrations.step_state(migration, "reference") == "pass" do
       {:ok, migration}
     else
-      pipeline(executor, workspace, migration, "reference", "Tuist couldn't build the CMake project as it is.",
+      pipeline(executor, workspace, migration, "reference", "Tuist couldn't prepare the original project for comparison.",
         deadline: deadline
       )
     end
@@ -283,9 +283,18 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
     |> Application.app_dir("priv/bazel_migrations/agent_prompt.md")
     |> File.read!()
     |> String.replace("{{skill_dir}}", workspace.skill)
-    |> String.replace("{{cmake_root}}", reference["cmake_root"] || ".")
+    |> String.replace("{{reference}}", reference_instructions(reference))
     |> String.replace("{{work_dir}}", workspace.work)
-    |> String.replace("{{ctest_total}}", to_string(reference["ctest_total"] || 0))
+  end
+
+  defp reference_instructions(%{"cmake_root" => root, "ctest_total" => total}) do
+    """
+    Read docs/REFERENCE-cmake.md. Tuist extracted {{work_dir}}/model.cmake.json from `#{root}` with CMake Release, BUILD_TESTING=ON in {{work_dir}}/cmake-build. Port the #{total} CTest tests with cc_test and enable include_tests after production parity. Use rules_cc 0.2.14 or newer. Keep --features=-compiler_param_file but omit --features=-linker_param_file because it breaks toolchain analysis.
+    """
+  end
+
+  defp reference_instructions(%{"sources" => _}) do
+    "Run the original build and tests first. Tuist checks that the sources listed in {{work_dir}}/reference.json appear in Bazel build actions. Compile or validate the real sources, including tests, with cacheable actions."
   end
 
   # The agent's workspace only reports its changes; whether Tuist accepts them

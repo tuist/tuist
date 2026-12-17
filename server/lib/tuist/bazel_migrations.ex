@@ -2,7 +2,7 @@ defmodule Tuist.BazelMigrations do
   @moduledoc """
   Zero to Bazel: an agent migrates one consented repository to Bazel in an
   isolated executor, Tuist verifies the result itself (clean build, tests,
-  action parity with CMake, a control and a cross-checkout remote cache hit),
+  source coverage or CMake action parity, a control and a cross-checkout remote cache hit),
   and only after the user approves does Tuist open a pull request.
 
   Progress lives on the `bazel_migrations` row, so a page that reconnects, or

@@ -31,6 +31,24 @@ defmodule Tuist.BazelMigrationsTest do
     Enum.reduce(steps, migration, &BazelMigrations.put_step(&2, &1, "pass"))
   end
 
+  @tag :tmp_dir
+  test "a repository without CMake reaches the agent with its tracked sources", %{tmp_dir: dir} do
+    repo = Path.join(dir, "repo")
+    work = Path.join(dir, "work")
+    {_, 0} = System.cmd("git", ["init", "-q", repo])
+    File.mkdir!(Path.join(repo, "vendor"))
+    File.touch!(Path.join(repo, "vendor/CMakeLists.txt"))
+    File.touch!(Path.join(repo, "go.mod"))
+    File.touch!(Path.join(repo, "main.go"))
+    File.touch!(Path.join(repo, "main_test.go"))
+    {_, 0} = System.cmd("git", ["add", "."], cd: repo)
+    File.touch!(Path.join(repo, "untracked.go"))
+
+    pipeline = Application.app_dir(:tuist, "priv/bazel_migrations/pipeline.py")
+    assert {_, 0} = System.cmd("python3", [pipeline, "reference", repo, work])
+    assert %{"sources" => ["main.go", "main_test.go"]} = JSON.decode!(File.read!(Path.join(work, "reference.json")))
+  end
+
   test "start records consent and queues the run, without any write", %{account: account, user: user} do
     {:ok, migration} = BazelMigrations.start(account, user, @attrs)
 
@@ -224,7 +242,12 @@ defmodule Tuist.BazelMigrationsTest do
          %{migration: migration} do
       reject(Executor.Sandbox, :read_file, 2)
 
-      expect(Publisher.GitHub, :publish, fn _migration, files, _pr ->
+      BazelMigrations.put_step(migration, "parity", "pass", %{"sources" => 2, "missing" => 0})
+
+      expect(Publisher.GitHub, :publish, fn _migration, files, pr ->
+        assert pr.body =~ "2 detected sources included"
+        refute pr.body =~ "CMake"
+        refute pr.body =~ "CTest"
         files = Map.new(files)
         assert files["BUILD.bazel"] == "cc_library(name = \"engine\")\n"
         assert files[".bazelrc"] =~ ~r/\Abuild --cxxopt=-O2\n\n.*try-import %workspace%\/\.bazelrc\.tuist/s

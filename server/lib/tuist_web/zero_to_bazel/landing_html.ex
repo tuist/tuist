@@ -1,8 +1,6 @@
 defmodule TuistWeb.ZeroToBazel.LandingHTML do
   @moduledoc """
-  The landing page. Its copy is what search engines index, so it describes
-  only what a run does today: CMake C and C++ repositories, built and
-  checked on Linux.
+  The landing page and its search metadata describe the checks Tuist runs on Linux.
   """
   use TuistWeb, :html
 
@@ -10,14 +8,14 @@ defmodule TuistWeb.ZeroToBazel.LandingHTML do
 
   def description,
     do:
-      "Migrate a CMake C or C++ repository to Bazel. A coding agent writes the Bazel files, Tuist verifies the build, tests and remote cache hits, and you get a pull request ready to merge."
+      "Migrate your GitHub repository to Bazel. Tuist checks the build, tests and remote cache hits before you approve a pull request."
 
   def faqs do
     [
       {"Which repositories can Zero to Bazel migrate today?",
-       "C and C++ repositories that build with CMake and have CTest tests, built on Linux. Other languages and build systems are not supported yet."},
+       "You can start with any GitHub repository. The agent inspects your build and tests. Tuist only offers a pull request if it can build, run tests and verify remote caching on Linux."},
       {"How do I know the migration works?",
-       "Tuist checks it itself instead of trusting the agent: a clean Bazel build, the ported tests, the same compile and link actions as CMake, a control that breaks a source file and must break the build, and a second clean checkout that must get every action from the remote cache."},
+       "Tuist runs Bazel in a fresh checkout, runs tests and checks that breaking a source file breaks the build. A second checkout must get every action from the remote cache. Tuist compares compile and link actions for CMake projects. For other builds it checks that Bazel uses the detected sources, which doesn't guarantee identical build flags or test coverage."},
       {"Does the agent change my source code?",
        "Only build files may change. A run that edits source files fails its checks, and nothing is offered."},
       {"Which coding agent runs, and who pays for it?",
@@ -36,7 +34,7 @@ defmodule TuistWeb.ZeroToBazel.LandingHTML do
     <.journey id="zero-to-bazel" step="intro" scene="intro">
       <h1>Zero to Bazel</h1>
       <p class="intro">
-        Turn a CMake project into a tested Bazel pull request with remote caching on Tuist.
+        Migrate your project to Bazel with a tested pull request and remote caching on Tuist.
       </p>
       <Noora.Button.button
         id="zero-to-bazel-start"
@@ -82,9 +80,9 @@ defmodule TuistWeb.ZeroToBazel.LandingHTML do
         </p>
         <ul>
           <li>A clean Bazel build with no cache.</li>
-          <li>The CTest tests, ported to Bazel and passing.</li>
-          <li>The same compiler and linker actions, flags, sources and outputs as CMake.</li>
-          <li>A control: breaking a library source file must break the build.</li>
+          <li>Passing tests under Bazel.</li>
+          <li>Bazel actions use the detected source files, or match the original CMake actions.</li>
+          <li>Breaking a source file must break the build.</li>
           <li>
             A remote cache hit: a second clean checkout gets every action from your
             Tuist cache, and a changed file misses.

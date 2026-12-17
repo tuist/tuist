@@ -186,12 +186,12 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
 
   @checks [
     {"checkout", "Check out", "The consented commit, read with a token scoped to this repository."},
-    {"reference", "CMake reference", "Builds the project as it is and records every compile and link action."},
+    {"reference", "Inspect project", "Identify the original sources or record CMake build actions."},
     {"migrate", "Migration", "The coding agent writes Bazel files. Only build files may change."},
     {"build", "Clean build", "Tuist applies the agent's diff to a fresh checkout and builds with no cache."},
     {"test", "Tests", "Runs the ported tests with Bazel."},
-    {"parity", "Same actions as CMake", "Compiler and linker flags, sources and outputs match the reference."},
-    {"control", "Control", "A broken library source must break the build."},
+    {"parity", "Compare builds", "Check source inputs or compare compile and link actions for CMake."},
+    {"control", "Control", "A broken source file must break the build."},
     {"cache", "Remote cache hit", "A second, clean checkout must get every action from your Tuist cache."}
   ]
 
@@ -210,6 +210,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   end
 
   defp detail("checkout", %{"sha" => sha}), do: "Commit #{sha}"
+  defp detail("reference", %{"sources" => n}), do: "#{n} source files detected"
   defp detail("reference", %{"targets" => t, "tests" => n}), do: "#{t} targets, #{n} CTest tests"
   defp detail("migrate", %{"files" => f, "source_edits" => 0}), do: "#{f} build files, no source edits"
   defp detail("migrate", %{"files" => f, "source_edits" => s}), do: "#{f} files, #{s} source edits"
@@ -217,6 +218,8 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   defp detail("migrate", %{"agent" => "done"}), do: "The agent finished; checking its diff…"
   defp detail("build", %{"seconds" => s}), do: "Built in #{s}s"
   defp detail("test", %{"passed" => p, "total" => t}), do: "#{p} of #{t} tests passed"
+  defp detail("parity", %{"sources" => 0}), do: "Tuist couldn't identify any source files to compare."
+  defp detail("parity", %{"sources" => n, "missing" => m}), do: "Bazel used #{n - m} of #{n} detected source files"
   defp detail("parity", %{"differences" => d}) when is_integer(d), do: "#{d} differences"
   defp detail("control", %{"file" => f}) when is_binary(f), do: "Broke #{f}; the build failed as expected"
   defp detail("cache", %{"phase" => "producer"}), do: "First checkout building and uploading…"
@@ -256,7 +259,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
     <.journey id="zero-to-bazel-start" step="github" scene="github">
       <p class="eyebrow">01 / 05</p>
       <h1 tabindex="-1">Sign in to Tuist</h1>
-      <p class="intro">Use the GitHub account that has access to your CMake project.</p>
+      <p class="intro">Use the GitHub account that has access to your repository.</p>
       <.flash_message flash={@flash} />
       <section id="zero-to-bazel-step-github">
         <Noora.Button.button
@@ -463,7 +466,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
                 Use lowercase letters, numbers and hyphens.
               </p>
               <p class="hint">
-                For CMake C / C++ projects with CTest tests. Validation runs on Linux, not macOS.
+                Choose a project that builds and runs tests on Linux. Xcode builds require macOS.
               </p>
               <div class="actions">
                 <button class="text-button" type="button" phx-click="step" phx-value-step="model">← Back</button>

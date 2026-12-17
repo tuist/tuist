@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Zero to Bazel pipeline, run inside a migration's executors.
 
-  pipeline.py reference <repo> <work>   agent sandbox: CMake baseline and reference model for the agent
+  pipeline.py reference <repo> <work>   agent sandbox: inspect the original project
   pipeline.py collect   <repo> <work>   agent sandbox: the agent's changes, for the server to check
   pipeline.py validate  <repo> <work>   validation sandbox: Tuist's checks of the files it accepted
 
@@ -12,7 +12,7 @@ step change; the server persists those and nothing else from this output.
 Once the agent ran, nothing in its sandbox is trusted, this script included:
 collect only writes <work>/changes.json, which the server checks itself. The
 files it accepts go to <work>/migration.json in a second, fresh sandbox that
-the agent never touched, where validate builds its own CMake reference,
+the agent never touched, where validate builds its own reference,
 writes the files into fresh checkouts and runs every Bazel action in Bazel's
 Linux sandbox (no network, read-only home, no inherited environment), so the
 agent's files reach neither this script, its output nor its credentials.
@@ -54,16 +54,31 @@ def git(repo, *args):
 def cmake_root(repo):
     if os.path.exists(f"{repo}/CMakeLists.txt"):
         return "."
+    if any(os.path.isfile(f"{repo}/{name}") for name in (
+            "Makefile", "Cargo.toml", "package.json", "pom.xml", "go.mod", "pyproject.toml",
+            "build.gradle", "build.gradle.kts", "Package.swift", "meson.build")):
+        return None
     subs = [d for d in sorted(os.listdir(repo)) if os.path.exists(f"{repo}/{d}/CMakeLists.txt")]
     return subs[0] if len(subs) == 1 else None
+
+
+def source_files(repo):
+    tracked = git(repo, "ls-files", "-z")
+    tracked.check_returncode()
+    return [p for p in tracked.stdout.split("\0")
+            if re.search(r"\.(c|cc|cpp|cxx|m|mm|swift|go|rs|java|kt|scala|py|[cm]?[jt]sx?|cs|ex|exs|rb|zig|s|f90|dart|hs|ml|lua|php|sh)$", p, re.I)
+            and os.path.isfile(f"{repo}/{p}") and not os.path.islink(f"{repo}/{p}")]
 
 
 def reference(repo, work):
     emit("reference", "running")
     sub = cmake_root(repo)
     if sub is None:
-        emit("reference", "fail", reason="no_cmake_project")
-        return 1
+        sources = source_files(repo)
+        with open(f"{work}/reference.json", "w") as f:
+            json.dump({"sources": sources}, f)
+        emit("reference", "pass", sources=len(sources))
+        return 0
     build = f"{work}/cmake-build"
     os.makedirs(f"{build}/.cmake/api/v1/query", exist_ok=True)
     open(f"{build}/.cmake/api/v1/query/codemodel-v2", "w").close()
@@ -131,54 +146,7 @@ def collect(repo, work):
     return 0
 
 
-def validate(repo, work):
-    if reference(repo, work) != 0:
-        return 1
-    ref = json.load(open(f"{work}/reference.json"))
-    model = f"{work}/model.cmake.json"
-    files = json.load(open(f"{work}/migration.json"))
-    base = os.environ["ZTB_BASE_SHA"]
-
-    def fresh(dst):
-        shutil.rmtree(dst, ignore_errors=True)
-        subprocess.run(["git", "clone", "-q", "--no-local", repo, dst], check=True)
-        subprocess.run(["git", "checkout", "-q", base], cwd=dst, check=True)
-        for path, content in files.items():
-            full = os.path.join(dst, path)
-            os.makedirs(os.path.dirname(full), exist_ok=True)
-            with open(full, "w", encoding="utf-8") as f:
-                f.write(content)
-
-    def bazel(root, ou, *args, log):
-        return sh([BAZEL, f"--output_user_root={ou}", *args], f"{work}/{log}", cwd=root)
-
-    def shutdown(root, ou):
-        subprocess.run([BAZEL, f"--output_user_root={ou}", "shutdown"], cwd=root, capture_output=True)
-
-    a = f"{work}/a"
-    fresh(a)
-    cfg = json.load(open(f"{a}/any2bazel.json")) if os.path.exists(f"{a}/any2bazel.json") else {}
-    bazel_args = cfg.get("bazel_args", [])
-    nocache = ["--noremote_accept_cached", "--disk_cache=", "--remote_cache=", *SANDBOXED]
-
-    emit("build", "running")
-    ou_a = f"{work}/ou-a"
-    rc, s = bazel(a, ou_a, "build", "//...", *bazel_args, *nocache, log="build.log")
-    emit("build", "pass" if rc == 0 else "fail", seconds=s)
-    if rc != 0:
-        return 1
-
-    emit("test", "running")
-    rc, _ = bazel(a, ou_a, "test", "//...", *bazel_args, *nocache, "--test_output=errors", log="test.log")
-    log = open(f"{work}/test.log").read()
-    m = re.search(r"Executed (\d+) out of (\d+) tests?", log)
-    passed = re.search(r"(\d+) tests? pass", log)
-    executed = int(m.group(1)) if m else 0
-    emit("test", "pass" if rc == 0 and executed > 0 else "fail",
-         passed=int(passed.group(1)) if passed else 0, total=int(m.group(2)) if m else 0,
-         cmake_tests=ref.get("ctest_total", 0))
-
-    emit("parity", "running")
+def cmake_parity(a, ou_a, work, model, cfg, bazel_args, ref):
     with open(f"{work}/aquery.json", "w") as f:
         rc = subprocess.run([BAZEL, f"--output_user_root={ou_a}", "aquery",
                              'mnemonic("CppCompile|ObjcCompile|CppLink|CppArchive", //...)',
@@ -198,26 +166,105 @@ def validate(repo, work):
         except ValueError:
             pass
     emit("parity", "pass" if converged else "fail", differences=errors)
-
-    # Control: a broken library source must break the build, proving Bazel compiles it.
-    emit("control", "running")
-    pre = "" if ref.get("cmake_root", ".") == "." else ref["cmake_root"].rstrip("/") + "/"
+    if not converged:
+        return None
+    pre = "" if ref["cmake_root"] == "." else ref["cmake_root"].rstrip("/") + "/"
     lib_srcs = sorted({i for t in json.load(open(model))["targets"].values() if t.get("kind", "").endswith("library")
                        for x in t.get("actions", []) if x.get("mnemonic") == "CppCompile"
                        for i in x.get("inputs", []) if re.search(r"\.(c|cc|cpp)$", i)})
-    srcs = [pre + s for s in lib_srcs if not os.path.isabs(s) and os.path.exists(f"{a}/{pre}{s}")
-            and not re.search(r"test|fuzz|example|bench", s, re.I)]
-    control = srcs[0] if srcs else None
+    return next((pre + s for s in lib_srcs if not os.path.isabs(s) and os.path.exists(f"{a}/{pre}{s}")
+                 and not re.search(r"test|fuzz|example|bench", s, re.I)), None)
+
+
+def source_parity(sources, actions):
+    inputs = {i["path"] for action in actions for i in action.get("inputs", [])}
+    missing = set(sources) - inputs
+    emit("parity", "pass" if sources and not missing else "fail", sources=len(sources), missing=len(missing))
+    if missing:
+        return None
+    return next((s for s in sources if not re.search(
+        r"(^|[./_-])(tests?|specs?|examples?|bench|fuzz)([./_-]|$)|Test\.", s)), None)
+
+
+def validate(repo, work):
+    if reference(repo, work) != 0:
+        return 1
+    ref = json.load(open(f"{work}/reference.json"))
+    model = f"{work}/model.cmake.json"
+    files = json.load(open(f"{work}/migration.json"))
+    base = os.environ["ZTB_BASE_SHA"]
+
+    def fresh(dst, ou):
+        # A retried validation must not reuse local actions from its previous attempt.
+        if os.path.isdir(ou):
+            shutdown(dst, ou)
+            shutil.rmtree(ou)
+        shutil.rmtree(dst, ignore_errors=True)
+        subprocess.run(["git", "clone", "-q", "--no-local", repo, dst], check=True)
+        subprocess.run(["git", "checkout", "-q", base], cwd=dst, check=True)
+        for path, content in files.items():
+            full = os.path.join(dst, path)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(content)
+
+    def bazel(root, ou, *args, log):
+        return sh([BAZEL, f"--output_user_root={ou}", *args], f"{work}/{log}", cwd=root)
+
+    def shutdown(root, ou):
+        subprocess.run([BAZEL, f"--output_user_root={ou}", "shutdown"], cwd=root, capture_output=True)
+
+    a, ou_a = f"{work}/a", f"{work}/ou-a"
+    fresh(a, ou_a)
+    cfg = json.load(open(f"{a}/any2bazel.json")) if os.path.exists(f"{a}/any2bazel.json") else {}
+    bazel_args = cfg.get("bazel_args", [])
+    nocache = ["--noremote_accept_cached", "--disk_cache=", "--remote_cache=", *SANDBOXED]
+
+    emit("build", "running")
+    generic = "sources" in ref
+    record = [f"--execution_log_json_file={work}/build.json"] if generic else []
+    rc, s = bazel(a, ou_a, "build", "//...", *bazel_args, *nocache, *record, log="build.log")
+    emit("build", "pass" if rc == 0 else "fail", seconds=s)
+    if rc != 0:
+        return 1
+
+    emit("test", "running")
+    rc, _ = bazel(a, ou_a, "test", "//...", *bazel_args, *nocache, "--test_output=errors", log="test.log")
+    log = open(f"{work}/test.log").read()
+    m = re.search(r"Executed (\d+) out of (\d+) tests?", log)
+    passed = re.search(r"(\d+) tests? pass", log)
+    executed = int(m.group(1)) if m else 0
+    tests_ok = rc == 0 and executed > 0
+    emit("test", "pass" if tests_ok else "fail",
+         passed=int(passed.group(1)) if passed else 0, total=int(m.group(2)) if m else 0,
+         cmake_tests=ref.get("ctest_total", 0))
+    if not tests_ok:
+        shutdown(a, ou_a)
+        return 1
+
+    emit("parity", "running")
+    if generic:
+        control = source_parity(ref["sources"], spawns(f"{work}/build.json"))
+    else:
+        control = cmake_parity(a, ou_a, work, model, cfg, bazel_args, ref)
+
+    # A broken source must break the build, not just appear in an input list.
+    emit("control", "running")
     if control:
         original = open(f"{a}/{control}", "rb").read()
-        open(f"{a}/{control}", "ab").write(b"\n#error ztb_control\n")
+        open(f"{a}/{control}", "ab").write(b"\nztb_control !!!\n" if generic else b"\n#error ztb_control\n")
         rc, _ = bazel(a, ou_a, "build", "//...", "--keep_going", *bazel_args, *nocache, log="control.log")
-        broke = rc != 0 and "ztb_control" in open(f"{work}/control.log").read()
+        broke = rc not in (0, 124) and (os.path.basename(control) if generic else "ztb_control") in open(f"{work}/control.log").read()
         open(f"{a}/{control}", "wb").write(original)
-        emit("control", "pass" if broke else "fail", file=control)
+        if broke:
+            emit("control", "pass", file=control)
+        else:
+            emit("control", "fail", reason="broken_source_did_not_break_build")
     else:
-        emit("control", "fail", reason="no_library_source")
+        emit("control", "fail", reason="no_production_source")
     shutdown(a, ou_a)
+    if not control or not broke:
+        return 1
 
     # Remote cache: producer uploads, a fresh consumer at another path with an empty
     # output root and uploads off must get every action from the cache, and a
@@ -228,7 +275,7 @@ def validate(repo, work):
               "--remote_cache_compression=true", *SANDBOXED]
     remote += [f"--remote_header={h}" for h in os.environ.get("ZTB_REMOTE_HEADERS", "").splitlines() if h]
     p, ou_p = f"{work}/producer", f"{work}/ou-p"
-    fresh(p)
+    fresh(p, ou_p)
     rc, _ = bazel(p, ou_p, "build", "//...", *bazel_args, *remote, log="producer.log")
     shutdown(p, ou_p)
     if rc != 0:
@@ -237,7 +284,7 @@ def validate(repo, work):
 
     emit("cache", "running", phase="consumer")
     c, ou_c = f"{work}/consumer", f"{work}/ou-c"
-    fresh(c)
+    fresh(c, ou_c)
     consumer = [*remote, "--remote_upload_local_results=false"]
     rc, _ = bazel(c, ou_c, "build", "//...", *bazel_args, *consumer,
                   f"--execution_log_json_file={work}/consumer.json", log="consumer.log")
@@ -246,11 +293,12 @@ def validate(repo, work):
     missed = False
     if rc == 0 and control:
         emit("cache", "running", phase="mutation", hits=hits, actions=len(cons))
-        open(f"{c}/{control}", "a").write("\n/* ztb cache probe */\n")
+        open(f"{c}/{control}", "a").write("\n\n" if generic else "\n/* ztb cache probe */\n")
         rc2, _ = bazel(c, ou_c, "build", "//...", *bazel_args, *consumer,
                        f"--execution_log_json_file={work}/mutated.json", log="mutated.log")
         changed = [x for x in (spawns(f"{work}/mutated.json") if rc2 == 0 else [])
-                   if x.get("mnemonic") == "CppCompile" and control in " ".join(x.get("commandArgs", []))]
+                   if (generic or x.get("mnemonic") == "CppCompile")
+                   and any(i.get("path") == control for i in x.get("inputs", []))]
         missed = bool(changed) and all(x.get("runner") != "remote cache hit" for x in changed)
     shutdown(c, ou_c)
     ok = rc == 0 and cons and hits == len(cons) and missed

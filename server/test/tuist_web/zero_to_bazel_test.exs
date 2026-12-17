@@ -29,6 +29,8 @@ defmodule TuistWeb.ZeroToBazelTest do
       assert URI.parse(canonical).path == "/zero-to-bazel"
       assert Floki.find(document, "meta[name=robots]") == []
       assert html =~ ~s("@type":"FAQPage")
+      assert html =~ "Migrate your project to Bazel"
+      assert html =~ "You can start with any GitHub repository"
       # Only this surface's assets, never the dashboard or marketing bundles.
       assert Floki.attribute(document, "script[src]", "src") == ["/zero-to-bazel/assets/bundle.js"]
       assert Floki.attribute(document, "link[rel=stylesheet]", "href") == ["/zero-to-bazel/assets/bundle.css"]
