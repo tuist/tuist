@@ -24,6 +24,39 @@ can come from `SIMSTREAM_TOKEN` instead of `--token`, which keeps it out of `ps`
 `--idle-exit` ends the daemon once no viewer has been connected for that long. `SIMSTREAM_TRACE=1` logs, per
 touch, when the framebuffer changed and when the encoder emitted that frame.
 
+## Engine
+
+`SimEngine` is the library the resident helper links: one `Device` per booted simulator holds
+the dtuhidd connection, the framebuffer and the accessibility bridge open. Coordinates are
+points, like AXe's; `describeUI` returns AXe's `describe-ui --minimal-keys` shape (plus
+`subrole`). `simstream engine --udid <udid> [--device-set <path>]` exposes it as JSON lines
+on stdin and stdout, for tests and `tools/bench.sh`:
+
+```
+{"id":1,"op":"tap","label":"General"}    → {"id":1,"ok":true,"ms":145.0,"element":{...}}
+```
+
+Ops: `ping`, `screen`, `tap` (`x`/`y`, or `label`/`axId`), `swipe`, `touch`, `key`, `button`,
+`type`, `describe_ui` (`fresh`), `find` (`label`, `axId` or `x`/`y`), `settle` (`quietMs`),
+`screenshot` (`format`, `scale`, `quality`, `path`) and `cancel` (`target`, an op's `id`; all
+when absent). Each op takes `deadlineMs` (default 5000). An op stops within about 2 ms when it
+is cancelled or stdin closes, and a cancelled hold or swipe lifts its finger first. Errors carry
+a `code`: `device_not_found`, `device_not_booted`, `input_unavailable`, `element_not_found`,
+`ambiguous` and `element_disabled` (both with `candidates`), `timeout`, `cancelled`.
+
+A tap by `label` or `axId` waits, up to its deadline, until exactly one match is on screen,
+enabled and not moving, so callers need no `settle` after a launch or a push. Matches stacked on
+one spot (a cell and the button inside it) count as one, and the smallest is tapped.
+
+The accessibility tree is read breadth first with each level's requests sent together, one
+multiple-attribute translator request per element, as idb's `AXRawTranslationReader` (MIT)
+does, as client type 3: types 0 and 1 get VoiceOver's flattened tree instead of the automation
+tree AXe reads. The tree matches AXe's node for node, including tab bars (Photos, Health).
+A read is cached until the screen draws a new frame or input is sent; `fresh` skips the cache.
+
+`tools/bench-rivals.py <udid>` times the same verbs through AXe, baguette, agent-device and the
+engine.
+
 ## Protocol
 
 Clients authenticate with `Authorization: Bearer <token>`, or, from a browser, the
@@ -68,7 +101,7 @@ Server to client, text JSON besides acks:
 - `{"logs":"ended"}`: the log stream ended on its own, such as when the simulator shut down.
 
 The daemon rebuilds its encoder when the framebuffer changes size, reconnects to `dtuhidd`
-when the connection drops, and exits with status 3 when the simulator stops being booted,
+when the connection drops, and exits with status 0 when the simulator stops being booted (so a launchd KeepAlive on failure does not restart it),
 so whoever started it starts a new one for the next boot.
 
 `swift test` covers the protocol parsing, the key map and the avcC record

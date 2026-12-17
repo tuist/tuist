@@ -15,19 +15,22 @@ import IOSurface
 
 /// Reads the simulator's framebuffer IOSurface whenever SimulatorKit reports a new frame,
 /// with no copy: the surface is wrapped as a CVPixelBuffer and handed to the encoder.
-final class Capture {
-    let queue = DispatchQueue(label: "capture", qos: .userInteractive)
+public final class Capture {
+    public let queue = DispatchQueue(label: "capture", qos: .userInteractive)
     private let device: NSObject
     private var descriptors: [NSObject] = []
     private var surface: IOSurface?
     private var lastSeed: UInt32 = 0
     private var lastEmit = 0.0
     private var timer: DispatchSourceTimer?
-    var onFrame: ((CVPixelBuffer, _ changed: Bool) -> Void)?
+    public var onFrame: ((CVPixelBuffer, _ changed: Bool) -> Void)?
 
-    init(device: NSObject) { self.device = device }
+    public init(device: NSObject) { self.device = device }
 
-    func start() throws {
+    /// Finds the display's framebuffer port without asking for frame callbacks, which is all a
+    /// screenshot or a settle check needs. `start()` calls it too.
+    public func attach() throws {
+        guard descriptors.isEmpty else { return }
         guard let io = device.perform(NSSelectorFromString("io"))?.takeUnretainedValue() as? NSObject else {
             throw err("device has no IO client")
         }
@@ -43,6 +46,10 @@ final class Capture {
             descriptors.append(desc)
         }
         guard !descriptors.isEmpty else { throw err("no framebuffer display") }
+    }
+
+    public func start() throws {
+        try attach()
         for desc in descriptors {
             let frame: @convention(block) () -> Void = { [weak self] in self?.grab(force: false) }
             let changed: @convention(block) () -> Void = { [weak self] in self?.surface = nil; self?.grab(force: true) }
@@ -65,7 +72,7 @@ final class Capture {
 
     /// The display's surface at the device's native size; Xcode 27 can also expose a large
     /// presentation surface while Device Hub resizes, which must not be encoded.
-    private func currentSurface() -> IOSurface? {
+    public func currentSurface() -> IOSurface? {
         if let surface { return surface }
         let expected = Sim.screenPixels(device)
         var best: IOSurface?
@@ -97,7 +104,7 @@ final class Capture {
         onFrame?(pb, changed)
     }
 
-    var size: (Int, Int)? {
+    public var size: (Int, Int)? {
         queue.sync { currentSurface().map { (IOSurfaceGetWidth($0), IOSurfaceGetHeight($0)) } }
     }
 }

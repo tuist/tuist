@@ -1,5 +1,6 @@
 import CoreMedia
 import Foundation
+import SimEngine
 import SimstreamCore
 import VideoToolbox
 

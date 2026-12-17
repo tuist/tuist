@@ -5,6 +5,7 @@
 // See README.md for options and the protocol.
 import CoreVideo
 import Foundation
+import SimEngine
 import SimstreamCore
 
 var opts: [String: String] = [:]
@@ -178,6 +179,9 @@ func send(_ input: Input, from viewer: Server.ViewerID) throws {
 }
 
 switch command {
+case "engine":
+    runEngine(udid: udid, deviceSet: deviceSet)
+
 case "tap":
     guard positional.count == 3, let x = Double(positional[1]), let y = Double(positional[2]) else { exit(2) }
     let h = try hid()
@@ -292,7 +296,7 @@ case "serve":
     var lastViewer = nowMs()
     watch.setEventHandler {
         let state = device.value(forKey: "stateString") as? String ?? "unknown"
-        if state != "Booted" { log("[sim] device is \(state); exiting"); exit(3) }
+        if state != "Booted" { log("[sim] device is \(state); exiting"); exit(0) }
         if server.viewerCount > 0 { lastViewer = nowMs() }
         if idleExit > 0, nowMs() - lastViewer > idleExit * 1000 {
             log("[sim] no viewer for \(Int(idleExit)) s; exiting")

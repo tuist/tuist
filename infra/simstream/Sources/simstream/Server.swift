@@ -1,4 +1,5 @@
 import Foundation
+import SimEngine
 import Network
 
 /// One WebSocket per viewer on 127.0.0.1. Server → client binary messages are

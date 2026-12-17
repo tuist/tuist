@@ -2,14 +2,14 @@ import Darwin
 import Foundation
 import XPC
 
-func err(_ s: String) -> NSError { NSError(domain: "simstream", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
-func log(_ s: String) { fputs(s + "\n", stderr) }
-func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
+public func err(_ s: String) -> NSError { NSError(domain: "simstream", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
+public func log(_ s: String) { fputs(s + "\n", stderr) }
+public func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
 /// CoreSimulator and SimulatorKit, reached through the Objective-C runtime and never linked,
 /// because their location changes between Xcode versions.
-enum Sim {
-    static func developerDir() -> String {
+public enum Sim {
+    public static func developerDir() -> String {
         if let d = ProcessInfo.processInfo.environment["DEVELOPER_DIR"] { return d }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
@@ -23,7 +23,7 @@ enum Sim {
     }
 
     /// The booted device with `udid`, in `deviceSet` (a path) or the default set.
-    static func device(udid: String, deviceSet: String?) -> NSObject? {
+    public static func device(udid: String, deviceSet: String?) -> NSObject? {
         let dev = developerDir()
         for path in [
             "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator",
@@ -45,7 +45,7 @@ enum Sim {
         return devices.first { ($0.value(forKey: "UDID") as? NSUUID)?.uuidString == udid }
     }
 
-    static func lookupPort(_ device: NSObject, _ name: String) -> mach_port_t {
+    public static func lookupPort(_ device: NSObject, _ name: String) -> mach_port_t {
         typealias Fn = @convention(c) (AnyObject, Selector, NSString, UnsafeMutablePointer<NSError?>?) -> UInt32
         let sel = NSSelectorFromString("lookup:error:")
         return unsafeBitCast(device.method(for: sel), to: Fn.self)(device, sel, name as NSString, nil)
@@ -54,7 +54,7 @@ enum Sim {
     /// A connection to one of the CoreDevice services inside the simulator, such as
     /// `com.apple.coredevice.feature.remote.hid.digitizer`, resumed with `onError` called
     /// when XPC reports it gone.
-    static func connect(_ device: NSObject, service: String, onError: @escaping () -> Void) throws -> xpc_connection_t {
+    public static func connect(_ device: NSObject, service: String, onError: @escaping () -> Void) throws -> xpc_connection_t {
         typealias EndpointFn = @convention(c) (mach_port_t, UInt64, UInt64) -> xpc_object_t?
         typealias ConnFn = @convention(c) (xpc_object_t) -> xpc_connection_t?
         typealias EnableFn = @convention(c) (xpc_connection_t) -> Void
@@ -77,7 +77,7 @@ enum Sim {
     }
 
     /// The main screen's size in pixels.
-    static func screenPixels(_ device: NSObject) -> CGSize? {
+    public static func screenPixels(_ device: NSObject) -> CGSize? {
         guard let type = device.value(forKey: "deviceType") as? NSObject,
               let size = (type.value(forKey: "mainScreenSize") as? NSValue)?.sizeValue
         else { return nil }
