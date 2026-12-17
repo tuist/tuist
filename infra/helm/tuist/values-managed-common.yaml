@@ -552,6 +552,10 @@ postgresql:
     # CPU or memory change resizes the running pods: no restart, no
     # switchover. Unset (the operator's `recreate`) for older operators.
     resourcesUpdateStrategy: inPlace
+    # Installed by server-deployment.yml as the `<release>-cnpg-cluster`
+    # release from infra/helm/cnpg-cluster, which the deploy does not wait
+    # on; see that chart.
+    ownRelease: true
     pooler:
       parameters:
         # Production's five consumer pools normally use 50 clients. Leave room for

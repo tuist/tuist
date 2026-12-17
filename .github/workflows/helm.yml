@@ -134,6 +134,7 @@ jobs:
             "infra/helm/rack-nodes|"
             "infra/helm/xcresult-processor|"
             "infra/helm/runner-nodes|"
+            "infra/helm/cnpg-cluster|"
             "infra/helm/rack-cache-gateways|"
             "infra/helm/remote-execution|values-ci.yaml"
             "infra/helm/symptoms|values-production.yaml values-ci.yaml"
@@ -458,6 +459,27 @@ jobs:
               fi
             done
             kubeconform -strict -summary runner-nodes.yaml
+          done
+      # The cnpg-cluster chart renders the tuist chart's CloudNativePG Cluster
+      # in a release the deploy does not wait on. Exactly one release may
+      # render it, and it must carry `keep`: the deploy moves it between
+      # releases, and Helm deletes what a release stops rendering otherwise.
+      - name: The CNPG Cluster renders in the cnpg-cluster chart only
+        run: |
+          set -euo pipefail
+          for env in staging canary production; do
+            values=(-f infra/helm/tuist/values-managed-common.yaml -f "infra/helm/tuist/values-managed-$env.yaml" -f infra/helm/tuist/values-ci.yaml)
+            helm template tuist-cnpg-cluster infra/helm/cnpg-cluster --namespace tuist \
+              --set tuistRelease=tuist "${values[@]}" > cnpg-cluster.yaml
+            got="$(yq ea '[select(.kind != null) | .kind + "/" + .metadata.name + "/" + (.metadata.annotations["helm.sh/resource-policy"] // "")] | join(" ")' cnpg-cluster.yaml)"
+            if [ "$got" != "Cluster/tuist-tuist-pg/keep" ]; then
+              echo "::error::The $env render of infra/helm/cnpg-cluster has [$got], expected the Cluster tuist-tuist-pg with helm.sh/resource-policy: keep."
+              exit 1
+            fi
+            if [ "$(helm template tuist infra/helm/tuist --namespace tuist "${values[@]}" | yq ea '[select(.kind == "Cluster" and .apiVersion == "postgresql.cnpg.io/v1")] | length')" != 0 ]; then
+              echo "::error::The $env tuist render still has the CNPG Cluster, which infra/helm/cnpg-cluster owns."
+              exit 1
+            fi
           done
       # The rack charts render with another chart's values, which the loop
       # above cannot express. Deploys pass the CSI image; CI pins a placeholder.
