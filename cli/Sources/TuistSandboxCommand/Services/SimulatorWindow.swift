@@ -9,11 +9,13 @@
     /// The view is simstream's WebSocket (`infra/simstream/README.md`): binary `[1 avcC | 2 key | 3 delta]` H.264
     /// frames in AVCC, which VideoToolbox decodes in hardware, and JSON input. A click is a touch,
     /// Option adds a second finger mirrored through the center, keys go as HID usages by their physical position,
-    /// Cmd+V pastes this Mac's clipboard, Cmd+Shift+H presses Home, Cmd+L locks, and Cmd+W closes the window.
-    /// The window opens at once with a spinner, since starting the stream on the remote Mac takes seconds, and
-    /// draws the device's frame from Xcode's DeviceKit chrome when this Mac has it (`DeviceChrome`).
+    /// Cmd+V pastes this Mac's clipboard, and the Device menu and the toolbar press Home and the side button, turn
+    /// and shake the device and open the app switcher, with Simulator.app's shortcuts. The window opens at once with a
+    /// spinner, since starting the stream on the remote Mac takes seconds, and draws the device's frame from Xcode's
+    /// DeviceKit chrome when this Mac has it (`DeviceChrome`). simstream reports the device's orientation; its
+    /// framebuffer stays portrait and draws a turned app on its side, so the whole device turns in the window.
     @MainActor
-    final class SimulatorWindow: NSObject, NSWindowDelegate { // swiftlint:disable:this type_body_length
+    final class SimulatorWindow: NSObject, NSWindowDelegate, NSToolbarDelegate { // swiftlint:disable:this type_body_length
         struct Endpoint: Sendable {
             let url: URL
             let accessToken: String
@@ -28,9 +30,12 @@
             open: @escaping @Sendable () async throws -> Endpoint
         ) async throws {
             try await MainActor.run {
+                SimulatorAppIdentity.name()
                 let app = NSApplication.shared
                 app.setActivationPolicy(.regular)
+                SimulatorAppIdentity.apply(to: app)
                 let viewer = SimulatorWindow(title: title, chrome: deviceType.flatMap(DeviceChrome.load), open: open)
+                app.mainMenu = viewer.mainMenu()
                 viewer.start()
                 app.activate(ignoringOtherApps: true)
                 app.run()
@@ -41,6 +46,7 @@
         private let title: String
         private let open: @Sendable () async throws -> Endpoint
         private let window: NSWindow
+        private let rotator: RotatingView
         private let device: DeviceView
         private var screen: SimulatorScreenView { device.screen }
         private let session = URLSession(configuration: .ephemeral)
@@ -53,23 +59,33 @@
         private var failure: Error?
         private var closed = false
         private var pinger: Timer?
+        /// Counterclockwise degrees the device is turned on screen: simstream's orientation.
+        private var rotation: CGFloat = 0
 
         private init(title: String, chrome: DeviceChrome?, open: @escaping @Sendable () async throws -> Endpoint) {
             self.title = title
             self.open = open
             device = DeviceView(chrome: chrome)
-            var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
-            if chrome != nil { style.insert(.fullSizeContentView) }
+            rotator = RotatingView(content: device)
+            let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
             let visible = (NSScreen.main?.visibleFrame.height ?? 900) * 0.85
             let aspect = chrome.map { $0.size.width / $0.size.height } ?? 390 / 844
             let size = NSSize(width: (visible * aspect).rounded(), height: visible.rounded())
             window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
             super.init()
             window.title = title
-            window.contentView = device
+            window.contentView = rotator
             window.delegate = self
+            let toolbar = NSToolbar(identifier: "simulator")
+            toolbar.delegate = self
+            toolbar.displayMode = .iconOnly
+            toolbar.allowsUserCustomization = false
+            window.toolbar = toolbar
+            window.toolbarStyle = .unifiedCompact
             if let chrome {
-                // Like Simulator.app: the frame is the window, and dragging it moves the window (`DeviceView`).
+                // Like Simulator.app: the frame is the window, under a clear title bar with the device's buttons,
+                // and dragging the frame moves the window (`DeviceView`).
+                // The title would push the buttons into the toolbar's overflow menu on a window this narrow.
                 window.titlebarAppearsTransparent = true
                 window.titleVisibility = .hidden
                 window.isOpaque = false
@@ -84,6 +100,7 @@
             screen.onTouch = { [weak self] point, phase, twoFingers in self?.touch(point, phase: phase, twoFingers: twoFingers) }
             screen.onKey = { [weak self] event, down in self?.key(event, down: down) }
             screen.onModifiers = { [weak self] event in self?.modifiers(event) }
+            screen.onKeyEquivalent = { event in NSApp.mainMenu?.performKeyEquivalent(with: event) == true }
             // simstream presses Home and the side button; the frame's volume and action buttons are drawn only.
             device.onButton = { [weak self] name in if name == "power" { self?.button("lock") } }
             // The ports gateway closes idle WebSockets; frames only flow while the screen changes.
@@ -144,6 +161,9 @@
                     switch result {
                     case let .success(.data(data)):
                         self.frame(data)
+                        self.receive(on: socket)
+                    case let .success(.string(text)):
+                        self.message(text)
                         self.receive(on: socket)
                     case .success:
                         self.receive(on: socket)
@@ -225,13 +245,48 @@
             else { return }
             let first = dimensions == nil
             dimensions = size
-            let aspect = CGFloat(size.width) / CGFloat(size.height)
+            var shape = NSSize(width: Int(size.width), height: Int(size.height))
+            if sideways { shape = NSSize(width: shape.height, height: shape.width) }
             let height = first ? (window.screen ?? NSScreen.main).map { $0.visibleFrame.height * 0.85 } ?? 844
                 : window.contentLayoutRect.height
-            window.contentAspectRatio = NSSize(width: Int(size.width), height: Int(size.height))
-            window.setContentSize(NSSize(width: (height * aspect).rounded(), height: height.rounded()))
+            window.contentAspectRatio = shape
+            window.setContentSize(NSSize(width: (height * shape.width / shape.height).rounded(), height: height.rounded()))
             if first { window.center() }
         }
+
+        private var sideways: Bool { abs(rotation) == 90 }
+
+        /// simstream's text messages: acks, which the window doesn't ask for, and the device's orientation.
+        private func message(_ text: String) {
+            guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  let orientation = json["orientation"] as? String,
+                  let degrees = Self.rotations[orientation], degrees != rotation
+            else { return }
+            let wasSideways = sideways
+            rotation = degrees
+            rotator.rotation = degrees
+            guard sideways != wasSideways else { return }
+            // Swaps the window's width and height about its center, so the turned device keeps its size.
+            let content = window.contentRect(forFrameRect: window.frame)
+            let turned = NSSize(width: content.height, height: content.width)
+            window.contentAspectRatio = NSSize(width: window.contentAspectRatio.height, height: window.contentAspectRatio.width)
+            var frame = window.frameRect(forContentRect: NSRect(origin: content.origin, size: turned))
+            frame.origin = NSPoint(x: window.frame.midX - frame.width / 2, y: window.frame.midY - frame.height / 2)
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, frame.width > visible.width {
+                let scale = visible.width / frame.width
+                frame = window.frameRect(forContentRect: NSRect(
+                    origin: .zero,
+                    size: NSSize(width: turned.width * scale, height: turned.height * scale)
+                ))
+                frame.origin = NSPoint(x: visible.minX, y: window.frame.midY - frame.height / 2)
+            }
+            window.setFrame(frame, display: true, animate: true)
+        }
+
+        /// Counterclockwise degrees on screen for each orientation simstream reports.
+        private static let rotations: [String: CGFloat] = [
+            "portrait": 0, "landscapeLeft": 90, "landscapeRight": -90, "portraitUpsideDown": 180,
+        ]
 
         private static func formatDescription(avcC: Data) -> CMVideoFormatDescription? {
             let bytes = [UInt8](avcC)
@@ -364,15 +419,10 @@
         }
 
         private func shortcut(_ event: NSEvent) {
+            // The Device menu's shortcuts never get here (`SimulatorScreenView.performKeyEquivalent`).
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "w", "q":
-                window.close()
             case "v":
                 if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty { send(["t": "paste", "s": text]) }
-            case "h" where event.modifierFlags.contains(.shift):
-                button("home")
-            case "l":
-                button("lock")
             default:
                 // Other shortcuts, such as Cmd+A or Cmd+Z, go to iOS as they are.
                 guard let usage = Self.usages[event.keyCode] else { return }
@@ -385,6 +435,148 @@
         private func button(_ name: String) {
             send(["t": "button", "b": name, "d": true])
             send(["t": "button", "b": name, "d": false])
+        }
+
+        // MARK: Device menu and toolbar
+
+        @objc private func pressHome() { button("home") }
+        @objc private func pressLock() { button("lock") }
+        @objc private func rotateLeft() { send(["t": "rotate", "dir": "left"]) }
+        @objc private func rotateRight() { send(["t": "rotate", "dir": "right"]) }
+        @objc private func shake() { send(["t": "shake"]) }
+        @objc private func appSwitcher() { send(["t": "appswitcher"]) }
+        @objc private func closeWindow() { window.close() }
+
+        private struct Action {
+            let id: String
+            let title: String
+            let symbol: String
+            let selector: Selector
+            let key: String
+            let modifiers: NSEvent.ModifierFlags
+        }
+
+        private static let arrowLeft = String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!))
+        private static let arrowRight = String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
+
+        /// Simulator.app's Device menu, with its shortcuts.
+        private static let actions: [Action] = [
+            Action(
+                id: "home",
+                title: "Home",
+                symbol: "house",
+                selector: #selector(SimulatorWindow.pressHome),
+                key: "h",
+                modifiers: [.command, .shift]
+            ),
+            Action(
+                id: "lock",
+                title: "Lock",
+                symbol: "lock",
+                selector: #selector(SimulatorWindow.pressLock),
+                key: "l",
+                modifiers: [.command]
+            ),
+            Action(
+                id: "rotateLeft",
+                title: "Rotate Left",
+                symbol: "rotate.left",
+                selector: #selector(SimulatorWindow.rotateLeft),
+                key: arrowLeft,
+                modifiers: [.command]
+            ),
+            Action(
+                id: "rotateRight",
+                title: "Rotate Right",
+                symbol: "rotate.right",
+                selector: #selector(SimulatorWindow.rotateRight),
+                key: arrowRight,
+                modifiers: [.command]
+            ),
+            Action(
+                id: "shake",
+                title: "Shake",
+                symbol: "iphone.radiowaves.left.and.right",
+                selector: #selector(SimulatorWindow.shake),
+                key: "z",
+                modifiers: [.command, .control]
+            ),
+            Action(
+                id: "appSwitcher",
+                title: "App Switcher",
+                symbol: "square.stack",
+                selector: #selector(SimulatorWindow.appSwitcher),
+                key: "h",
+                modifiers: [.command, .control, .shift]
+            ),
+        ]
+
+        /// The toolbar shows the actions Simulator.app's title bar has, and shake and the app switcher.
+        private static let toolbarActions = ["home", "rotateLeft", "rotateRight", "shake", "appSwitcher"]
+
+        fileprivate func mainMenu() -> NSMenu {
+            let name = SimulatorAppIdentity.name
+            func item(
+                _ title: String,
+                _ selector: Selector?,
+                _ key: String = "",
+                _ modifiers: NSEvent.ModifierFlags = [.command]
+            ) -> NSMenuItem {
+                let item = NSMenuItem(title: title, action: selector, keyEquivalent: key)
+                item.keyEquivalentModifierMask = modifiers
+                if let selector, responds(to: selector) { item.target = self }
+                return item
+            }
+            func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+                let menu = NSMenu(title: title)
+                items.forEach(menu.addItem)
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.submenu = menu
+                return item
+            }
+            let main = NSMenu()
+            main.addItem(submenu(name, [
+                item("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+                .separator(),
+                item("Hide \(name)", #selector(NSApplication.hide(_:)), "h"),
+                .separator(),
+                item("Quit \(name)", #selector(SimulatorWindow.closeWindow), "q"),
+            ]))
+            var device = Self.actions.map { item($0.title, $0.selector, $0.key, $0.modifiers) }
+            device.insert(.separator(), at: 2)
+            device.insert(.separator(), at: 5)
+            main.addItem(submenu("Device", device))
+            main.addItem(submenu("Window", [
+                item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+                item("Close", #selector(SimulatorWindow.closeWindow), "w"),
+            ]))
+            return main
+        }
+
+        // MARK: NSToolbarDelegate
+
+        func toolbarDefaultItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] {
+            [.flexibleSpace] + Self.toolbarActions.map { NSToolbarItem.Identifier($0) }
+        }
+
+        func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+            toolbarDefaultItemIdentifiers(toolbar)
+        }
+
+        func toolbar(
+            _: NSToolbar,
+            itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+            willBeInsertedIntoToolbar _: Bool
+        ) -> NSToolbarItem? {
+            guard let action = Self.actions.first(where: { $0.id == identifier.rawValue }) else { return nil }
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = action.title
+            item.toolTip = action.title
+            item.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.title)
+            item.isBordered = true
+            item.target = self
+            item.action = action.selector
+            return item
         }
 
         /// Shift, Option, Control and Caps Lock, by side. Command stays on this Mac for the shortcuts above.
@@ -452,6 +644,8 @@
         var onTouch: ((CGPoint, Int, Bool) -> Void)?
         var onKey: ((NSEvent, Bool) -> Void)?
         var onModifiers: ((NSEvent) -> Void)?
+        /// Menu shortcuts first; what no menu item takes goes to iOS.
+        var onKeyEquivalent: ((NSEvent) -> Bool)?
 
         private let spinner = NSProgressIndicator()
         private let status = NSTextField(labelWithString: "")
@@ -533,6 +727,7 @@
             guard event.type == .keyDown, event.modifierFlags.contains(.command) else {
                 return super.performKeyEquivalent(with: event)
             }
+            if onKeyEquivalent?(event) == true { return true }
             onKey?(event, true)
             return true
         }
@@ -614,6 +809,39 @@
                 cornerRadius: (display["cornerRadiusUL"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0,
                 buttons: buttons
             )
+        }
+    }
+
+    /// Turns its content about its center by `rotation` counterclockwise degrees, giving a sideways content the turned
+    /// size. AppKit carries the turn into its views' coordinate conversions, so clicks land on the unturned screen.
+    final class RotatingView: NSView {
+        let content: NSView
+        var rotation: CGFloat = 0 {
+            didSet { needsLayout = true }
+        }
+
+        init(content: NSView) {
+            self.content = content
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.backgroundColor = NSColor.clear.cgColor
+            addSubview(content)
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layout() {
+            super.layout()
+            let size = abs(rotation) == 90 ? NSSize(width: bounds.height, height: bounds.width) : bounds.size
+            content.frameCenterRotation = 0
+            content.frame = NSRect(
+                x: bounds.midX - size.width / 2,
+                y: bounds.midY - size.height / 2,
+                width: size.width,
+                height: size.height
+            )
+            content.frameCenterRotation = rotation
         }
     }
 
