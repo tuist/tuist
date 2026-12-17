@@ -38,6 +38,19 @@ final class InputMessageTests: XCTestCase {
         XCTAssertThrowsError(try parse("[1]")) { XCTAssertEqual($0 as? InputError, .notJSON) }
     }
 
+    func test_deviceActionsAndLogs() throws {
+        XCTAssertEqual(try parse(#"{"t":"shake"}"#).input, .shake)
+        XCTAssertEqual(try parse(#"{"t":"appswitcher","id":3}"#), InputMessage(input: .appSwitcher, id: 3))
+        XCTAssertEqual(try parse(#"{"t":"rotate","dir":"left"}"#).input, .rotate(.left))
+        XCTAssertThrowsError(try parse(#"{"t":"rotate","dir":"up"}"#)) { XCTAssertEqual($0 as? InputError, .invalid("dir")) }
+        XCTAssertEqual(try parse(#"{"t":"logs","app":"dev.tuist.App-1"}"#).input, .logs(app: "dev.tuist.App-1"))
+        XCTAssertEqual(try parse(#"{"t":"logs","app":null}"#).input, .logs(app: nil))
+        XCTAssertEqual(try parse(#"{"t":"logs"}"#).input, .logs(app: nil))
+        for bad in [#""""#, #""a\" OR 1""#, #""a b""#, #""ç.app""#, "7"] {
+            XCTAssertThrowsError(try parse(#"{"t":"logs","app":"# + bad + "}"), bad)
+        }
+    }
+
     func test_ack() {
         XCTAssertEqual(String(decoding: ackJSON(id: 3, ok: false, error: "x"), as: UTF8.self), #"{"ack":3,"error":"x","ok":false}"#)
     }

@@ -1,6 +1,7 @@
 // simstream: live view of one booted simulator. Captures the framebuffer through SimulatorKit,
 // encodes it with hardware H.264 and serves it over a WebSocket on 127.0.0.1, which also takes
-// touch, key, button, text and paste input and sends it through dtuhidd, the HID path AXe uses.
+// touch, key, button, text and paste input and sends it through dtuhidd, the HID path AXe uses,
+// turns and shakes the device, and streams an app's log to the viewer that asks.
 // See README.md for options and the protocol.
 import CoreVideo
 import Foundation
@@ -34,20 +35,92 @@ func hid() throws -> DTUHID {
     return h
 }
 
-/// Puts `text` on the simulator's pasteboard.
-func setPasteboard(_ text: String) throws {
+/// `xcrun simctl` on this device's set. Without a UTF-8 locale simctl reads and writes text
+/// as Mac Roman: "café" arrived as "cafÃ©".
+func simctl(_ args: [String]) -> Process {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-    p.arguments = ["simctl"] + (deviceSet.map { ["--set", $0] } ?? []) + ["pbcopy", udid]
-    // Without a UTF-8 locale simctl reads stdin as Mac Roman: "café" arrived as "cafÃ©".
+    p.arguments = ["simctl"] + (deviceSet.map { ["--set", $0] } ?? []) + args
     p.environment = ProcessInfo.processInfo.environment.merging(["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"]) { _, new in new }
-    let pipe = Pipe()
-    p.standardInput = pipe
+    return p
+}
+
+/// Runs simctl to the end and returns its stdout.
+@discardableResult
+func runSimctl(_ args: [String], stdin: String? = nil) throws -> String {
+    let p = simctl(args)
+    let out = Pipe(), inp = Pipe()
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    if stdin != nil { p.standardInput = inp }
     try p.run()
-    pipe.fileHandleForWriting.write(Data(text.utf8))
-    try pipe.fileHandleForWriting.close()
+    if let stdin {
+        inp.fileHandleForWriting.write(Data(stdin.utf8))
+        try inp.fileHandleForWriting.close()
+    }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
-    guard p.terminationStatus == 0 else { throw err("simctl pbcopy exited \(p.terminationStatus)") }
+    guard p.terminationStatus == 0 else { throw err("simctl \(args.first ?? "") exited \(p.terminationStatus)") }
+    return String(decoding: data, as: UTF8.self)
+}
+
+/// Puts `text` on the simulator's pasteboard.
+func setPasteboard(_ text: String) throws { try runSimctl(["pbcopy", udid], stdin: text) }
+
+/// Text to every viewer, and to one; set once the server runs.
+var broadcastText: (Data) -> Void = { _ in }
+var sendText: (Server.ViewerID, Data) -> Void = { _, _ in }
+
+func json(_ o: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) }
+
+/// One `log stream` per viewer that asked for an app's log.
+let logLock = NSLock()
+var logStreams: [Server.ViewerID: Process] = [:]
+
+func stopLogs(_ viewer: Server.ViewerID) {
+    logLock.lock()
+    let p = logStreams.removeValue(forKey: viewer)
+    logLock.unlock()
+    if let p, p.isRunning { p.terminate() }
+}
+
+/// Streams the log of the app with `bundleID` to `viewer` as {"log":"<lines>"} messages, with
+/// the filter `tuist simulator logs` uses: the app's own process, by the executable its
+/// installed Info.plist names. A simulator logs about 70 MB a second unfiltered.
+func startLogs(_ bundleID: String, viewer: Server.ViewerID) throws {
+    stopLogs(viewer)
+    let container = try? runSimctl(["get_app_container", udid, bundleID, "app"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let container, !container.isEmpty else { throw err("\(bundleID) is not installed") }
+    guard let info = NSDictionary(contentsOfFile: container + "/Info.plist"),
+          let exe = info["CFBundleExecutable"] as? String, !exe.isEmpty,
+          !exe.contains("\""), !exe.contains("\\")
+    else { throw err("the app's executable name cannot be matched") }
+    let p = simctl(["spawn", udid, "log", "stream", "--style", "compact", "--predicate", "process == \"\(exe)\""])
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    var pending = Data()
+    out.fileHandleForReading.readabilityHandler = { h in
+        let chunk = h.availableData
+        if chunk.isEmpty { h.readabilityHandler = nil; return }
+        pending.append(chunk)
+        // Whole lines only, so a line split across reads arrives in one piece.
+        guard let cut = pending.lastIndex(of: UInt8(ascii: "\n")) else { return }
+        let lines = String(decoding: pending[...cut], as: UTF8.self)
+        pending.removeSubrange(...cut)
+        sendText(viewer, json(["log": lines]))
+    }
+    p.terminationHandler = { p in
+        logLock.lock()
+        let current = logStreams[viewer] === p
+        if current { logStreams[viewer] = nil }
+        logLock.unlock()
+        // A stream nobody stopped ended on its own, for example because the simulator shut down.
+        if current { sendText(viewer, json(["logs": "ended"])) }
+    }
+    // Registered before it runs, so a stream that ends at once still reports it.
+    logLock.lock(); logStreams[viewer] = p; logLock.unlock()
+    do { try p.run() } catch { stopLogs(viewer); throw error }
 }
 
 func press(_ h: DTUHID, _ usage: UInt64, shift: Bool = false, command: Bool = false) {
@@ -62,9 +135,9 @@ func press(_ h: DTUHID, _ usage: UInt64, shift: Bool = false, command: Bool = fa
 /// Called with every touch start, for SIMSTREAM_TRACE.
 var onTouchStart: (() -> Void)?
 
-/// Sends one input. Throws for input that can't be sent, such as text with a character no key
-/// types; nothing of that input is sent then.
-func send(_ input: Input) throws {
+/// Sends one input from `viewer`. Throws for input that can't be sent, such as text with a
+/// character no key types; nothing of that input is sent then.
+func send(_ input: Input, from viewer: Server.ViewerID) throws {
     switch input {
     case let .touch(x, y, second, phase):
         if phase == .start { onTouchStart?() }
@@ -84,6 +157,23 @@ func send(_ input: Input) throws {
     case let .paste(text):
         try setPasteboard(text)
         press(try hid(), KeyMap.v, command: true)
+    case .shake:
+        // What dtmotiond's own shake action posts; UIKit turns it into a motion event.
+        try runSimctl(["spawn", udid, "notifyutil", "-p", "com.apple.UIKit.SimulatorShake"])
+    case .appSwitcher:
+        let h = try hid()
+        let home = Button.home.usage
+        for _ in 0..<2 {
+            h.button(page: home.page, usage: home.code, down: true)
+            h.button(page: home.page, usage: home.code, down: false)
+            // Two presses sent back to back reach SpringBoard as one.
+            usleep(150_000)
+        }
+    case let .rotate(direction):
+        let orientation = try Orientation.rotate(device, direction)
+        broadcastText(json(["orientation": orientation]))
+    case let .logs(app):
+        if let app { try startLogs(app, viewer: viewer) } else { stopLogs(viewer) }
     }
 }
 
@@ -112,7 +202,7 @@ case "serve":
     // Inputs run one at a time in arrival order, so a paste that waits for simctl can't be
     // overtaken by the keys typed after it.
     let inputQueue = DispatchQueue(label: "input", qos: .userInteractive)
-    let server = try Server(port: port, token: token) { data, reply in
+    let server = try Server(port: port, token: token) { data, viewer, reply in
         inputQueue.async {
             let message: InputMessage
             do { message = try InputMessage.parse(data) } catch {
@@ -120,8 +210,15 @@ case "serve":
                 return
             }
             do {
-                try send(message.input)
+                try send(message.input, from: viewer)
                 guard let id = message.id else { return }
+                switch message.input {
+                case .shake, .rotate, .logs:
+                    // Done once send returned; dtuhidd has nothing to confirm.
+                    reply(ackJSON(id: id, ok: true))
+                    return
+                default: break
+                }
                 try hid().barrier { ok in
                     if !ok { hidLock.lock(); hidConnection = nil; hidLock.unlock() }
                     reply(ackJSON(id: id, ok: ok))
@@ -174,7 +271,17 @@ case "serve":
         }
         if server.viewerCount > 0 { encoder?.encode(pb) }
     }
-    server.onViewerJoined = { capture.queue.async { encoder?.forceKeyFrame = true } }
+    server.onViewerJoined = { viewer in
+        capture.queue.async { encoder?.forceKeyFrame = true }
+        // On the input queue, so it can't overtake a rotation this viewer asks for next.
+        inputQueue.async {
+            guard let orientation = try? Orientation.current(device) else { return }
+            sendText(viewer, json(["orientation": orientation]))
+        }
+    }
+    server.onViewerLeft = { stopLogs($0) }
+    broadcastText = { server.broadcastText($0) }
+    sendText = { server.send(to: $0, $1) }
     try capture.start()
     guard let (w, h) = capture.size else { log("no framebuffer"); exit(1) }
 

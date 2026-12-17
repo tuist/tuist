@@ -11,6 +11,13 @@ public enum Input: Equatable {
     case text(String)
     /// Put on the simulator's pasteboard and pasted with Cmd+V.
     case paste(String)
+    /// What Simulator's Device > Shake does.
+    case shake
+    /// Home pressed twice.
+    case appSwitcher
+    case rotate(Rotation)
+    /// Streams the log of the app with this bundle ID to this viewer; nil stops it.
+    case logs(app: String?)
 
     public static func == (a: Input, b: Input) -> Bool {
         switch (a, b) {
@@ -19,10 +26,16 @@ public enum Input: Equatable {
         case let (.key(au, ad), .key(bu, bd)): return au == bu && ad == bd
         case let (.button(ab, ad), .button(bb, bd)): return ab == bb && ad == bd
         case let (.text(a), .text(b)), let (.paste(a), .paste(b)): return a == b
+        case (.shake, .shake), (.appSwitcher, .appSwitcher): return true
+        case let (.rotate(a), .rotate(b)): return a == b
+        case let (.logs(a), .logs(b)): return a == b
         default: return false
         }
     }
 }
+
+/// Which way the device turns, as Simulator's Rotate Left and Rotate Right do.
+public enum Rotation: String { case left, right }
 
 public enum TouchPhase: UInt64 { case start = 0, move = 1, end = 2 }
 
@@ -90,6 +103,25 @@ extension InputMessage {
             input = .text(try string("s"))
         case "paste":
             input = .paste(try string("s"))
+        case "shake":
+            input = .shake
+        case "appswitcher":
+            input = .appSwitcher
+        case "rotate":
+            guard let r = Rotation(rawValue: try string("dir")) else { throw InputError.invalid("dir") }
+            input = .rotate(r)
+        case "logs":
+            // The ID ends up in a shell-free argument list, but a bundle ID has only these
+            // characters, and anything else is a mistake worth reporting.
+            if msg["app"] == nil || msg["app"] is NSNull {
+                input = .logs(app: nil)
+            } else {
+                let app = try string("app")
+                guard !app.isEmpty, app.count <= 255,
+                      app.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "." || $0 == "-" })
+                else { throw InputError.invalid("app") }
+                input = .logs(app: app)
+            }
         default:
             throw InputError.unknownType(t)
         }
