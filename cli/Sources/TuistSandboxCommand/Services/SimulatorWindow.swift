@@ -53,8 +53,10 @@
         private let title: String
         private let open: @Sendable () async throws -> Endpoint
         private let window: NSWindow
-        private let stage: SimulatorStageView
-        private var rotator: RotatingView { stage.rotator }
+        private let rotator: RotatingView
+        private let backdrop: TitlebarBackdropView
+        /// The device's shape as shown: its frame's, or the stream's without one, turned when sideways.
+        private var shape: NSSize
         private let device: DeviceView
         private var screen: SimulatorScreenView { device.screen }
         private let session = URLSession(configuration: .ephemeral)
@@ -70,9 +72,9 @@
         /// Counterclockwise degrees the device is turned on screen: simstream's orientation.
         private var rotation: CGFloat = 0
 
-        /// Like Xcode 27's Device Hub: an opaque window titled with the device and its runtime, the device centered
-        /// in it, and a glass control bar under the device for Home, Screenshot and Rotate. Everything else is in the
-        /// Device menu.
+        /// Like Simulator.app: the device's frame is the window, under a title bar with the device and its runtime on
+        /// the left and Home, Screenshot and Rotate on the right; dragging the frame moves the window (`DeviceView`).
+        /// Everything else is in the Device menu.
         private init(
             title: String,
             subtitle: String,
@@ -82,29 +84,45 @@
             self.title = title
             self.open = open
             device = DeviceView(chrome: chrome)
-            stage = SimulatorStageView(device: device, aspect: chrome?.size ?? NSSize(width: 390, height: 844))
-            let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
-            let height = ((NSScreen.main?.visibleFrame.height ?? 900) * 0.85).rounded()
-            window = NSWindow(
-                contentRect: NSRect(origin: .zero, size: stage.contentSize(forHeight: height)),
-                styleMask: style,
-                backing: .buffered,
-                defer: false
-            )
+            rotator = RotatingView(content: device)
+            backdrop = TitlebarBackdropView(content: rotator)
+            shape = chrome?.size ?? NSSize(width: 390, height: 844)
+            let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window = NSWindow(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
             super.init()
             window.title = title
             window.subtitle = subtitle
-            window.contentView = stage
+            window.contentView = backdrop
             window.delegate = self
-            window.backgroundColor = SimulatorStageView.background
-            window.titlebarAppearsTransparent = true
-            // An empty unified toolbar sets the title and subtitle on the left, as Device Hub does.
+            // An empty toolbar puts the title and subtitle on the left. The buttons are a trailing accessory, which
+            // stays whole on a window as narrow as the device, where toolbar items fold into an overflow menu.
             window.toolbar = NSToolbar(identifier: "simulator")
-            window.toolbarStyle = .unified
-            window.contentMinSize = NSSize(width: 260, height: 360)
-            stage.onHome = { [weak self] in self?.pressHome() }
-            stage.onScreenshot = { [weak self] in self?.saveScreenshot() }
-            stage.onRotate = { [weak self] in self?.rotateRight() }
+            window.toolbarStyle = .unifiedCompact
+            let buttons = NSStackView(views: Self.titlebarButtons.map { entry in
+                let button = NSButton(
+                    image: NSImage(systemSymbolName: entry.symbol, accessibilityDescription: entry.title) ?? NSImage(),
+                    target: self,
+                    action: entry.selector
+                )
+                button.isBordered = false
+                button.toolTip = entry.title
+                button.contentTintColor = .secondaryLabelColor
+                button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+                return button
+            })
+            buttons.spacing = 10
+            buttons.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 12)
+            buttons.frame.size = buttons.fittingSize
+            let accessory = NSTitlebarAccessoryViewController()
+            accessory.view = buttons
+            accessory.layoutAttribute = .trailing
+            window.addTitlebarAccessoryViewController(accessory)
+            // Only the title bar has a background: the frame's rounded corners and the space around it show the
+            // desktop.
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            let height = ((NSScreen.main?.visibleFrame.height ?? 900) * 0.85).rounded()
+            window.setContentSize(windowSize(forHeight: height))
             window.center()
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(screen)
@@ -248,18 +266,21 @@
             }
         }
 
-        /// Without a device frame, the screen takes the stream's aspect ratio, and the window fits it at 85% of the
-        /// display's height the first time. A frame fixes the device's shape when the window opens.
+        /// Without a device frame, the window takes the stream's aspect ratio.
         private func resize(to size: CMVideoDimensions) {
             guard device.chrome == nil, size.width > 0, size.height > 0,
                   size.width != dimensions?.width || size.height != dimensions?.height
             else { return }
-            let first = dimensions == nil
             dimensions = size
-            stage.aspect = NSSize(width: Int(size.width), height: Int(size.height))
-            guard first else { return }
-            window.setContentSize(stage.contentSize(forHeight: window.contentLayoutRect.height))
-            window.center()
+            shape = NSSize(width: Int(size.width), height: Int(size.height))
+            if sideways { shape = NSSize(width: shape.height, height: shape.width) }
+            window.setContentSize(windowSize(forHeight: window.frame.height))
+        }
+
+        /// The window's size `height` tall that shows the device whole under the title bar.
+        private func windowSize(forHeight height: CGFloat) -> NSSize {
+            let device = max(100, height - backdrop.titlebarHeight)
+            return NSSize(width: (device * shape.width / shape.height).rounded(), height: height.rounded())
         }
 
         private var sideways: Bool { abs(rotation) == 90 }
@@ -271,25 +292,26 @@
                   let degrees = Self.rotations[orientation], degrees != rotation
             else { return }
             let wasSideways = sideways
-            let shown = stage.deviceSize
             rotation = degrees
-            stage.rotation = degrees
-            guard sideways != wasSideways, shown.width > 0 else { return }
-            // Keeps the device's size and turns the window around it, about the window's center, smaller when the
+            rotator.rotation = degrees
+            guard sideways != wasSideways else { return }
+            // Turns the device in place: its width becomes its height, about the window's center, smaller when the
             // turned device would not fit on the display.
-            var content = stage.contentSize(forDevice: NSSize(width: shown.height, height: shown.width))
-            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-                let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
-                let scale = min(1, visible.width / frame.width, visible.height / frame.height)
-                if scale < 1 {
-                    content = stage.contentSize(forDevice: NSSize(
-                        width: shown.height * scale * 0.95,
-                        height: shown.width * scale * 0.95
-                    ))
-                }
+            shape = NSSize(width: shape.height, height: shape.width)
+            let deviceHeight = rotator.frame.width
+            var size = windowSize(forHeight: deviceHeight + backdrop.titlebarHeight)
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame,
+               size.width > visible.width || size.height > visible.height
+            {
+                let scale = min(visible.width / size.width, visible.height / size.height)
+                size = windowSize(forHeight: (deviceHeight * scale).rounded() + backdrop.titlebarHeight)
             }
-            var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
-            frame.origin = NSPoint(x: window.frame.midX - frame.width / 2, y: window.frame.midY - frame.height / 2)
+            var frame = NSRect(
+                x: window.frame.midX - size.width / 2,
+                y: window.frame.midY - size.height / 2,
+                width: size.width,
+                height: size.height
+            )
             if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
                 frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
                 frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
@@ -529,7 +551,12 @@
                 Action(title: "Shake", selector: #selector(SimulatorWindow.shake), key: "z", modifiers: [.command, .control]),
             ],
             [
-                Action(title: "Screenshot", selector: #selector(SimulatorWindow.saveScreenshot), key: "s", modifiers: [.command]),
+                Action(
+                    title: "Save Screen",
+                    selector: #selector(SimulatorWindow.saveScreenshot),
+                    key: "s",
+                    modifiers: [.command]
+                ),
             ],
         ]
 
@@ -572,6 +599,19 @@
             return main
         }
 
+        /// Simulator.app's title bar buttons: symbol, tooltip and action.
+        private struct TitlebarButton {
+            let symbol: String
+            let title: String
+            let selector: Selector
+        }
+
+        private static let titlebarButtons = [
+            TitlebarButton(symbol: "house", title: "Home", selector: #selector(SimulatorWindow.pressHome)),
+            TitlebarButton(symbol: "camera", title: "Save Screen", selector: #selector(SimulatorWindow.saveScreenshot)),
+            TitlebarButton(symbol: "rotate.left", title: "Rotate", selector: #selector(SimulatorWindow.rotateLeft)),
+        ]
+
         /// Shift, Option, Control and Caps Lock, by side. Command stays on this Mac for the shortcuts above.
         private func modifiers(_ event: NSEvent) {
             let flags: [UInt16: NSEvent.ModifierFlags] = [
@@ -602,6 +642,11 @@
         ]
 
         // MARK: NSWindowDelegate
+
+        /// Keeps the device's shape while the window resizes.
+        func windowWillResize(_: NSWindow, to size: NSSize) -> NSSize {
+            windowSize(forHeight: size.height)
+        }
 
         func windowWillClose(_: Notification) {
             closed = true
@@ -805,162 +850,41 @@
         }
     }
 
-    /// Device Hub's stage: an opaque background with the device centered and, under it, a glass capsule with Home and
-    /// Screenshot and a glass circle with Rotate.
-    final class SimulatorStageView: NSView {
-        static let background = NSColor.windowBackgroundColor
-        private static let padding: CGFloat = 24
-        private static let barHeight: CGFloat = 44
-        private static let barGap: CGFloat = 20
+    /// The window's content: a material under the title bar, which the window's clear background leaves bare, and the
+    /// device below it.
+    final class TitlebarBackdropView: NSView {
+        private let content: NSView
+        private let bar = NSVisualEffectView()
+        /// Space between the title bar and the device.
+        private static let gap: CGFloat = 6
 
-        let rotator: RotatingView
-        var onHome: (() -> Void)?
-        var onScreenshot: (() -> Void)?
-        var onRotate: (() -> Void)?
-        /// The unturned device's width to height.
-        var aspect: NSSize {
-            didSet { needsLayout = true }
-        }
-
-        var rotation: CGFloat {
-            get { rotator.rotation }
-            set {
-                rotator.rotation = newValue
-                needsLayout = true
-            }
-        }
-
-        private let capsule: NSView
-        private let circle: NSView
-
-        init(device: NSView, aspect: NSSize) {
-            self.aspect = aspect
-            rotator = RotatingView(content: device)
-            capsule = Self.glass(cornerRadius: Self.barHeight / 2)
-            circle = Self.glass(cornerRadius: Self.barHeight / 2)
+        init(content: NSView) {
+            self.content = content
             super.init(frame: .zero)
-            wantsLayer = true
-            layer?.backgroundColor = Self.background.cgColor
-            addSubview(rotator)
-            addSubview(capsule)
-            addSubview(circle)
-            let home = Self.button("square.grid.3x3.fill", "Home", self, #selector(pressHome))
-            let shot = Self.button("camera.viewfinder", "Save Screenshot", self, #selector(takeScreenshot))
-            let stack = NSStackView(views: [home, shot])
-            stack.spacing = 4
-            stack.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
-            Self.fill(capsule, with: stack)
-            Self.fill(circle, with: Self.button("rectangle.portrait.rotate", "Rotate", self, #selector(pressRotate)))
+            bar.material = .titlebar
+            bar.blendingMode = .behindWindow
+            bar.state = .active
+            bar.wantsLayer = true
+            bar.layer?.cornerRadius = 14
+            bar.layer?.cornerCurve = .continuous
+            addSubview(bar)
+            addSubview(content)
         }
 
         @available(*, unavailable)
         required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-        override func updateLayer() {
-            layer?.backgroundColor = Self.background.cgColor
+        /// The title bar and the gap under it.
+        var titlebarHeight: CGFloat {
+            guard let window else { return 32 + Self.gap }
+            return window.frame.height - window.contentLayoutRect.height + Self.gap
         }
-
-        override var wantsUpdateLayer: Bool { true }
-
-        @objc private func pressHome() { onHome?() }
-        @objc private func takeScreenshot() { onScreenshot?() }
-        @objc private func pressRotate() { onRotate?() }
-
-        private var sideways: Bool { abs(rotation) == 90 }
-
-        /// The device's size as shown, turned when sideways.
-        var deviceSize: NSSize { rotator.frame.size }
-
-        /// The content size that shows the device, as turned now, `height` tall in all.
-        func contentSize(forHeight height: CGFloat) -> NSSize {
-            let deviceHeight = max(1, height - Self.chromeHeight)
-            let shown = sideways ? NSSize(width: aspect.height, height: aspect.width) : aspect
-            return contentSize(forDevice: NSSize(width: deviceHeight * shown.width / shown.height, height: deviceHeight))
-        }
-
-        /// The content size that shows the device at `device` points, as shown.
-        func contentSize(forDevice device: NSSize) -> NSSize {
-            NSSize(
-                width: (max(device.width, Self.barsWidth) + 2 * Self.padding).rounded(),
-                height: (device.height + Self.chromeHeight).rounded()
-            )
-        }
-
-        private static var chromeHeight: CGFloat { 2 * padding + barGap + barHeight }
-        private static var barsWidth: CGFloat { 2 * 36 + 4 + 16 + 12 + barHeight }
 
         override func layout() {
             super.layout()
-            let available = NSRect(
-                x: Self.padding,
-                y: Self.padding + Self.barHeight + Self.barGap,
-                width: max(1, bounds.width - 2 * Self.padding),
-                height: max(1, bounds.height - Self.chromeHeight)
-            )
-            let shown = sideways ? NSSize(width: aspect.height, height: aspect.width) : aspect
-            let scale = min(available.width / shown.width, available.height / shown.height)
-            let size = NSSize(width: shown.width * scale, height: shown.height * scale)
-            rotator.frame = NSRect(
-                x: (available.midX - size.width / 2).rounded(),
-                y: (available.midY - size.height / 2).rounded(),
-                width: size.width.rounded(),
-                height: size.height.rounded()
-            )
-            let capsuleWidth = capsule.fittingSize.width
-            let total = capsuleWidth + 12 + Self.barHeight
-            let barY = Self.padding
-            capsule.frame = NSRect(x: (bounds.midX - total / 2).rounded(), y: barY, width: capsuleWidth, height: Self.barHeight)
-            circle.frame = NSRect(x: capsule.frame.maxX + 12, y: barY, width: Self.barHeight, height: Self.barHeight)
-        }
-
-        private static func glass(cornerRadius: CGFloat) -> NSView {
-            if #available(macOS 26, *) {
-                let glass = NSGlassEffectView()
-                glass.cornerRadius = cornerRadius
-                return glass
-            }
-            let effect = NSVisualEffectView()
-            effect.material = .popover
-            effect.blendingMode = .withinWindow
-            effect.state = .active
-            effect.wantsLayer = true
-            effect.layer?.cornerRadius = cornerRadius
-            effect.layer?.masksToBounds = true
-            effect.layer?.borderWidth = 0.5
-            effect.layer?.borderColor = NSColor.separatorColor.cgColor
-            return effect
-        }
-
-        private static func fill(_ container: NSView, with content: NSView) {
-            if #available(macOS 26, *), let glass = container as? NSGlassEffectView {
-                glass.contentView = content
-                return
-            }
-            content.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(content)
-            NSLayoutConstraint.activate([
-                content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                content.topAnchor.constraint(equalTo: container.topAnchor),
-                content.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            ])
-        }
-
-        private static func button(_ symbol: String, _ tip: String, _ target: AnyObject, _ action: Selector) -> NSButton {
-            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
-                .withSymbolConfiguration(.init(pointSize: 17, weight: .regular))
-                ?? NSImage()
-            let button = NSButton(image: image, target: target, action: action)
-            button.isBordered = false
-            button.bezelStyle = .regularSquare
-            button.contentTintColor = .labelColor
-            button.toolTip = tip
-            button.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: 36),
-                button.heightAnchor.constraint(equalToConstant: 36),
-            ])
-            return button
+            let bottom = bounds.height - titlebarHeight + Self.gap
+            bar.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: bounds.height - bottom)
+            content.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bottom - Self.gap))
         }
     }
 
