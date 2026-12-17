@@ -34,8 +34,13 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"alert_id" => id, "baseline_generation" => generation, "test_case_ids" => ids}})
-      when length(ids) <= @batch_size do
+  def perform(%Oban.Job{args: args, meta: meta}) do
+    # Jobs enqueued before the ids moved to `meta` carry them in `args`.
+    ids = Map.get(meta || %{}, "test_case_ids") || Map.fetch!(args, "test_case_ids")
+    evaluate(args, ids)
+  end
+
+  defp evaluate(%{"alert_id" => id, "baseline_generation" => generation}, ids) when length(ids) <= @batch_size do
     case Automations.get_alert(id) do
       {:ok, %Alert{enabled: true, baseline_generation: ^generation, baseline_established_at: at} = alert}
       when not is_nil(at) ->

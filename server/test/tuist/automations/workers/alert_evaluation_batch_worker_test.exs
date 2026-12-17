@@ -149,6 +149,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
 
   defp job(alert, ids),
     do: %Oban.Job{
-      args: %{"alert_id" => alert.id, "baseline_generation" => alert.baseline_generation, "test_case_ids" => ids}
+      args: %{"alert_id" => alert.id, "baseline_generation" => alert.baseline_generation, "batch_id" => "batch"},
+      meta: %{"test_case_ids" => ids}
     }
 end
