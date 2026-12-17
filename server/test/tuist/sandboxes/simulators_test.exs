@@ -92,6 +92,49 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     refute Repo.exists?(from(s in Sandbox, where: s.account_id == ^account.id))
   end
 
+  test "a create that outlasts its wait answers creating and finishes, or fails, on its own" do
+    account = AccountsFixtures.account_fixture()
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
+      send(test_pid, {:placing, self()})
+
+      receive do
+        :room -> {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+        :no_room -> {:error, :no_capacity}
+      end
+    end)
+
+    assert {:ok, %Simulator{state: :creating, sandbox_id: nil} = pending} =
+             Simulators.create(account, "iPhone 18 Pro", wait_ms: 0)
+
+    assert {:error, {:invalid_state, :creating}} = Simulators.delete(pending)
+    assert_receive {:placing, placer}, 5_000
+    send(placer, :room)
+    ready = await_state(pending.id, :ready)
+    assert ready.sandbox_id && ready.device_id
+
+    # An account without a Mac has to place one.
+    other = AccountsFixtures.account_fixture()
+    assert {:ok, %Simulator{state: :creating} = refused} = Simulators.create(other, "iPhone 18 Pro", wait_ms: 0)
+    assert_receive {:placing, placer}, 5_000
+    send(placer, :no_room)
+
+    assert %{state: :failed, sandbox_id: nil, error_code: "fleet_busy", error_message: "Every sandbox host is busy" <> _} =
+             await_state(refused.id, :failed)
+  end
+
+  defp await_state(id, state, tries \\ 250) do
+    case Repo.get!(Simulator, id) do
+      %Simulator{state: ^state} = simulator ->
+        simulator
+
+      _ when tries > 0 ->
+        Process.sleep(20)
+        await_state(id, state, tries - 1)
+    end
+  end
+
   test "only a completed launch in the registered cloud simulator counts as activation" do
     account = AccountsFixtures.account_fixture()
     {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")

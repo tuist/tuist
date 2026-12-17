@@ -31,6 +31,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.ExposedPort
   alias Tuist.Sandboxes.Ports
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
   alias Tuist.Sandboxes.Uploads
@@ -47,7 +48,8 @@ defmodule Tuist.Sandboxes.Simulators do
   # iOS 26.5 home screens (2026-12-01).
   @max_per_host %{ios: 3, android: 1}
   @idle_seconds 900
-  # A simulator still `creating` after this lost its caller.
+  # A simulator still `creating` after this lost its create task, such as to
+  # a server restart.
   @stuck_seconds 300
   # Pinned to Xcode 27.2 on macOS 27 (`macos-bundle-27-macos-27-xcode-27-2`),
   # the image the macOS sandbox warm pools hold (production, 2026-12-14: the
@@ -88,31 +90,75 @@ defmodule Tuist.Sandboxes.Simulators do
   `platform:` (`:ios`, the default, or `:android`) with a free slot, or on a
   new one, and boots it. An iOS `device_type` is a simulator device type
   (`iPhone 18 Pro`), an Android one a hardware profile (`pixel_7`).
+
+  The simulator's row is inserted first, and placing and booting it run in
+  a task of their own, which `wait_ms:` (default: until it ends) waits for.
+  A simulator not ready by then is answered `creating`, and the task goes
+  on without its caller: waiting for room and booting a host can outlast
+  the proxy in front of the server (Cloudflare answers 524 after 100 s,
+  production, 2026-12-17), whose caller then saw a failure even when the
+  create succeeded. A create that fails while its caller waits deletes the
+  row and answers the error; one that fails later keeps the row `failed`
+  with the error, which `reap/0` deletes.
   """
   def create(%Account{} = account, device_type, opts \\ []) do
     platform = Keyword.get(opts, :platform, :ios)
     device_type = device_type || default_device(platform)
 
-    with :ok <- platform_enabled(account, platform),
-         {:ok, simulator} <- reserve(account, platform, device_type, opts) do
-      host = Repo.get!(Sandbox, simulator.sandbox_id)
+    with :ok <- platform_enabled(account, platform) do
+      simulator =
+        Repo.insert!(%Simulator{
+          account_id: account.id,
+          platform: platform,
+          device_type: device_type,
+          last_active_at: now()
+        })
 
-      case Devices.create(host, device_type, simulator.id) do
-        {:ok, device} ->
-          simulator
-          |> Ecto.Changeset.change(
-            device_id: device.id,
-            runtime: device.runtime,
-            state: :ready,
-            last_active_at: now()
-          )
-          |> Repo.update()
+      task = Task.Supervisor.async_nolink(Tuist.Sandboxes.Tasks, fn -> boot(account, simulator, opts) end)
 
-        {:error, _reason} = error ->
-          remove(simulator)
+      case Task.yield(task, Keyword.get(opts, :wait_ms, :infinity)) || Task.ignore(task) do
+        {:ok, {:ok, ready}} ->
+          {:ok, ready}
+
+        {:ok, {:error, _reason} = error} ->
+          Repo.delete_all(from(s in Simulator, where: s.id == ^simulator.id))
           error
+
+        {:exit, reason} ->
+          if crashed = Repo.get(Simulator, simulator.id), do: remove(crashed)
+          exit(reason)
+
+        nil ->
+          {:ok, simulator}
       end
     end
+  end
+
+  defp boot(account, simulator, opts) do
+    with {:ok, simulator} <- reserve(account, simulator, opts),
+         host = Repo.get!(Sandbox, simulator.sandbox_id),
+         {:ok, device} <- Devices.create(host, simulator.device_type, simulator.id) do
+      simulator
+      |> Ecto.Changeset.change(device_id: device.id, runtime: device.runtime, state: :ready, last_active_at: now())
+      |> Repo.update()
+    else
+      {:error, reason} = error ->
+        fail(simulator, reason)
+        error
+    end
+  end
+
+  # Gives a failed create's slot back, deleting its host when that leaves it
+  # empty, and keeps the row with the reason.
+  defp fail(%Simulator{id: id}, reason) do
+    %{code: code, message: message} = Query.error(reason)
+    host_id = Repo.one(from(s in Simulator, where: s.id == ^id, select: s.sandbox_id))
+
+    Repo.update_all(from(s in Simulator, where: s.id == ^id),
+      set: [state: :failed, sandbox_id: nil, error_code: code, error_message: message, updated_at: now()]
+    )
+
+    if host = host_id && Repo.get(Sandbox, host_id), do: delete_empty_host(host)
   end
 
   @doc "The account's simulators, newest first."
@@ -129,7 +175,13 @@ defmodule Tuist.Sandboxes.Simulators do
     end
   end
 
-  @doc "Deletes the simulator's device, its row, and its host when no simulator is left on it."
+  @doc """
+  Deletes the simulator's device, its row, and its host when no simulator is
+  left on it. A simulator still `creating` is left to finish first: its
+  task would boot a host for a row that is gone.
+  """
+  def delete(%Simulator{state: :creating}), do: {:error, {:invalid_state, :creating}}
+
   def delete(%Simulator{} = simulator) do
     remove(simulator)
     {:ok, simulator}
@@ -145,9 +197,9 @@ defmodule Tuist.Sandboxes.Simulators do
   """
   def install(%Simulator{} = simulator, source, opts \\ []) do
     account = Repo.get!(Account, simulator.account_id)
-    host = Repo.get!(Sandbox, simulator.sandbox_id)
 
     with :ok <- ready(simulator),
+         host = Repo.get!(Sandbox, simulator.sandbox_id),
          {:ok, url} <- source_url(account, host, source, opts[:subject], simulator.platform) do
       touch(host, simulator.id)
       Devices.install(host, url, device: simulator.device_id, session: simulator.id, launch: opts[:launch] == true)
@@ -156,8 +208,10 @@ defmodule Tuist.Sandboxes.Simulators do
 
   @doc "A presigned URL to PUT a zipped .app to, and the `id` `install/3` takes as `{:upload, id}`."
   def upload(%Simulator{} = simulator) do
-    account = Repo.get!(Account, simulator.account_id)
-    {:ok, Uploads.create(account, Repo.get!(Sandbox, simulator.sandbox_id))}
+    with :ok <- ready(simulator) do
+      account = Repo.get!(Account, simulator.account_id)
+      {:ok, Uploads.create(account, Repo.get!(Sandbox, simulator.sandbox_id))}
+    end
   end
 
   @doc """
@@ -428,8 +482,9 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   @doc """
-  Deletes simulators idle for `idle_seconds/0` and ones whose create never
-  finished, and the hosts they leave empty. Runs every minute
+  Deletes simulators idle for `idle_seconds/0`, ones whose create never
+  finished, and failed ones once their caller had time to read why, and the
+  hosts they leave empty. Runs every minute
   (`Tuist.Sandboxes.Workers.ReapSimulatorsWorker`).
   """
   def reap do
@@ -437,7 +492,9 @@ defmodule Tuist.Sandboxes.Simulators do
     stuck = DateTime.add(now(), -@stuck_seconds, :second)
 
     from(s in Simulator,
-      where: (s.state == :ready and s.last_active_at < ^idle) or (s.state == :creating and s.inserted_at < ^stuck)
+      where:
+        (s.state == :ready and s.last_active_at < ^idle) or (s.state == :creating and s.inserted_at < ^stuck) or
+          (s.state == :failed and s.updated_at < ^stuck)
     )
     |> Repo.all()
     |> Enum.each(&remove/1)
@@ -445,8 +502,8 @@ defmodule Tuist.Sandboxes.Simulators do
 
   # Takes a slot on a host of the account and platform that has one, else
   # boots a new host and takes a slot there.
-  defp reserve(account, platform, device_type, opts) do
-    case take_slot(account, platform, device_type, nil) do
+  defp reserve(account, %Simulator{platform: platform} = simulator, opts) do
+    case take_slot(simulator, nil) do
       {:ok, simulator} ->
         {:ok, simulator}
 
@@ -455,7 +512,7 @@ defmodule Tuist.Sandboxes.Simulators do
         wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
 
         with {:ok, host} <- Sandboxes.create_sandbox(account, attrs, capacity_wait_ms: wait, simulator_host: true) do
-          take_slot(account, platform, device_type, host)
+          take_slot(simulator, host)
         end
     end
   end
@@ -463,20 +520,14 @@ defmodule Tuist.Sandboxes.Simulators do
   defp host_shape(:ios), do: @host_shape
   defp host_shape(:android), do: Map.put(@android_host_shape, :template, Devices.android_template())
 
-  defp take_slot(%Account{id: account_id}, platform, device_type, new_host) do
+  defp take_slot(%Simulator{account_id: account_id, platform: platform} = simulator, new_host) do
     Repo.transaction(fn ->
       Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, account_id])
 
       host_id = (new_host && new_host.id) || host_with_slot(account_id, platform)
       if is_nil(host_id), do: Repo.rollback(:no_slot)
 
-      Repo.insert!(%Simulator{
-        account_id: account_id,
-        sandbox_id: host_id,
-        platform: platform,
-        device_type: device_type,
-        last_active_at: now()
-      })
+      simulator |> Ecto.Changeset.change(sandbox_id: host_id) |> Repo.update!()
     end)
   end
 
@@ -500,7 +551,7 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   defp remove(%Simulator{} = simulator) do
-    host = Repo.get(Sandbox, simulator.sandbox_id)
+    host = simulator.sandbox_id && Repo.get(Sandbox, simulator.sandbox_id)
 
     if host && simulator.device_id && host.state in @host_states do
       case Devices.delete(host, simulator.device_id, simulator.id) do

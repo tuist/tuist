@@ -1727,8 +1727,17 @@ socket, the poller and the caller share a replica:
   across the Mac's boot; the Mac goes with its last simulator, marked with
   `delete_requested_at` under the same lock so no create takes a slot on it
   meanwhile. Device actions naming a simulator's `session` record activity;
-  `ReapSimulatorsWorker` (every minute) deletes simulators idle 15 minutes and
-  creates stuck 5.
+  `ReapSimulatorsWorker` (every minute) deletes simulators idle 15 minutes,
+  creates stuck 5 and failed creates after 5.
+  A create inserts the row first and places and boots it in a
+  `Tuist.Sandboxes.Tasks` task; `wait_seconds` (API, MCP) bounds the request's
+  wait, after which the simulator is answered `creating` (no `sandbox_id` yet)
+  and the caller lists simulators until it is `ready` or `failed` with
+  `error_code`/`error_message`. Waiting for room and a host boot outlasted
+  Cloudflare's 100 s (524) in production, so the caller saw a failure for a
+  create that succeeded. Without `wait_seconds` the request waits as before.
+  A `creating` simulator cannot be deleted: its task would boot a host for a
+  gone row.
   An Android emulator (`platform: :android`, default device `pixel_7`) is an
   AVD named by the row's id on its own 8 GiB Linux sandbox of the `android`
   template (2 guaranteed vCPUs, 12 GB workspace; one idle API 34 emulator held

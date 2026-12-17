@@ -4,7 +4,9 @@ defmodule Tuist.Sandboxes.Simulator do
   (`Tuist.Sandboxes.Simulators`), named by its own `id` as its `session`:
   an iOS simulator in that device set on a Mac, or an Android emulator with
   that AVD on a Linux sandbox. `creating` until the device booted, then
-  `ready`.
+  `ready`; with no sandbox until one is placed. A create that failed after
+  its caller stopped waiting is `failed`, without a sandbox, and keeps
+  the reason (`error_code`, `error_message`) for whoever polls it.
   """
   use Ecto.Schema
 
@@ -15,7 +17,10 @@ defmodule Tuist.Sandboxes.Simulator do
     # The simulator's UDID once created.
     field :device_id, :string
     field :runtime, :string
-    field :state, Ecto.Enum, values: [:creating, :ready], default: :creating
+    field :state, Ecto.Enum, values: [:creating, :ready, :failed], default: :creating
+    # `Tuist.Sandboxes.Query.error/1`'s code and message, once `failed`.
+    field :error_code, :string
+    field :error_message, :string
     # Moved by the device tools that name this simulator as their `session`;
     # an idle simulator is deleted (`Tuist.Sandboxes.Simulators.reap/0`).
     field :last_active_at, :utc_datetime

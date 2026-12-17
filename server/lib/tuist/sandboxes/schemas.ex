@@ -653,8 +653,9 @@ defmodule Tuist.Sandboxes.Schemas do
         sandbox_id: %Schema{
           type: :string,
           format: "uuid",
+          nullable: true,
           description:
-            "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`."
+            "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox, once one was found for it: null while `creating` waits for room, and when `failed`. Pass it to the device tools with `session`."
         },
         session: %Schema{
           type: :string,
@@ -668,11 +669,25 @@ defmodule Tuist.Sandboxes.Schemas do
           description: "The simulator's UDID, or the emulator's adb serial, once created."
         },
         runtime: %Schema{type: :string, nullable: true},
-        state: %Schema{type: :string, description: "`creating` or `ready`; an open string."},
+        state: %Schema{
+          type: :string,
+          description:
+            "`creating`, `ready`, or `failed` when its create failed after the create request answered; an open string."
+        },
+        error_code: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Why a `failed` simulator's create failed, as an error's `code`, such as `fleet_busy`."
+        },
+        error_message: %Schema{
+          type: :string,
+          nullable: true,
+          description: "What a `failed` simulator's create failed with, as an error's `message`."
+        },
         last_active_at: timestamp(),
         inserted_at: timestamp()
       })
-      |> Map.update!(:required, &List.delete(&1, :platform))
+      |> Map.update!(:required, &(&1 -- [:platform, :error_code, :error_message]))
 
   # `platform` is optional, so newer clients read simulators from servers
   # that predate Android.
@@ -834,7 +849,14 @@ defmodule Tuist.Sandboxes.Schemas do
       device:
         device_input(
           "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
-        )
+        ),
+      wait_seconds: %Schema{
+        type: :integer,
+        minimum: 0,
+        maximum: 60,
+        description:
+          "How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy."
+      }
     }
   end
 

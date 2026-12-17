@@ -180,10 +180,24 @@ defmodule Tuist.Sandboxes.Query do
   # `device_id`.
   def run(:simulators, account, _params), do: {:ok, %{simulators: account |> Simulators.list() |> Enum.map(&simulator/1)}}
 
+  # Without `wait_seconds` (clients before it) the create answers once the
+  # simulator is ready, as it always did.
   def run(:create_simulator, account, params) do
+    wait_ms =
+      case params["wait_seconds"] do
+        seconds when is_integer(seconds) and seconds in 0..60 -> seconds * 1000
+        nil -> :infinity
+        _ -> :invalid
+      end
+
     with {:ok, platform} <- simulator_platform(params["platform"]),
+         true <- wait_ms != :invalid || {:error, :invalid_parameters},
          {:ok, created} <-
-           Simulators.create(account, params["device"], platform: platform, capacity_wait_ms: capacity_wait_ms()),
+           Simulators.create(account, params["device"],
+             platform: platform,
+             capacity_wait_ms: capacity_wait_ms(),
+             wait_ms: wait_ms
+           ),
          do: {:ok, simulator(created)}
   end
 
@@ -1547,7 +1561,19 @@ defmodule Tuist.Sandboxes.Query do
 
   defp simulator(%Simulator{} = simulator) do
     simulator
-    |> Map.take([:id, :platform, :sandbox_id, :device_type, :device_id, :runtime, :state, :last_active_at, :inserted_at])
+    |> Map.take([
+      :id,
+      :platform,
+      :sandbox_id,
+      :device_type,
+      :device_id,
+      :runtime,
+      :state,
+      :error_code,
+      :error_message,
+      :last_active_at,
+      :inserted_at
+    ])
     |> Map.put(:session, simulator.id)
   end
 
