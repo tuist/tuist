@@ -15,6 +15,7 @@ defmodule Tuist.Projects do
   alias Tuist.Base64
   alias Tuist.CommandEvents
   alias Tuist.Kura.Workers.SeedProjectCacheDemandWorker
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.Projects.Project
   alias Tuist.Projects.ProjectToken
   alias Tuist.Projects.VCSConnection
@@ -451,6 +452,7 @@ defmodule Tuist.Projects do
         {:ok, RemoteBuilds.delete_project_sources(project.id)}
       end)
       |> Ecto.Multi.delete(:delete_project, project)
+      |> Oban.insert(:delete_once_details, DeleteDetailsWorker.new(%{project_ids: [project.id]}))
       |> Repo.transaction()
   end
 

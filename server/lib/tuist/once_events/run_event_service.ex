@@ -134,9 +134,20 @@ defmodule Tuist.OnceEvents.RunEventService do
     # below lands on that sequence and lets the client retire the lost
     # range. Either way the ack never regresses below what we already
     # hold, which the client treats as a fatal protocol violation.
-    stored_seq = OnceEvents.acked_seq(project.id, batch.run_id)
+    {stored_seq, expired?} = OnceEvents.admit_batch(project.id, batch.run_id)
     batch_last_seq = batch.seq_from + length(batch.events) - 1
 
+    if expired? do
+      # A lost acknowledgement can be replayed after details expire. Never
+      # recreate the rows or advance the mark past what was actually stored.
+      disposition = if batch_last_seq > stored_seq, do: :ACK_DISPOSITION_REJECTED_STALE, else: :ACK_DISPOSITION_ACCEPTED
+      ack(batch, project, disposition, stored_seq)
+    else
+      project_live_batch(batch, project, account_id, stored_seq, batch_last_seq)
+    end
+  end
+
+  defp project_live_batch(batch, project, account_id, stored_seq, batch_last_seq) do
     loss? =
       batch.gap_advances != [] or batch.producer_dropped_events > 0 or batch.seq_from > stored_seq + 1 or
         Enum.any?(Enum.with_index(batch.events, batch.seq_from), &event_loss?/1)

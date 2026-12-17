@@ -23,6 +23,7 @@ defmodule Tuist.OnceEventsTest do
   alias Once.Events.V1.RunEvent
   alias Once.Events.V1.RunEventBatch
   alias Once.Events.V1.RunStarted
+  alias Once.Events.V1.SystemSampled
   alias Once.Events.V1.TargetCompleted
   alias Once.Events.V1.TestCaseCompleted
   alias Once.Events.V1.TestRunContext
@@ -30,16 +31,18 @@ defmodule Tuist.OnceEventsTest do
   alias Tuist.Accounts.Organization
   alias Tuist.Authentication
   alias Tuist.Authorization
+  alias Tuist.BuildMetrics
+  alias Tuist.ClickHouse.Inserts
   alias Tuist.Dependencies
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.Analytics
-  alias Tuist.OnceEvents.CacheEvent
   alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.OnceEvents.DependencyReceipt
   alias Tuist.OnceEvents.Projector
   alias Tuist.OnceEvents.Run
   alias Tuist.OnceEvents.RunEventService
   alias Tuist.OnceEvents.TestCaseRun
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.Projects
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -314,7 +317,7 @@ defmodule Tuist.OnceEventsTest do
     assert ack.disposition == AckDisposition.value(:ACK_DISPOSITION_ACCEPTED)
 
     reloaded = OnceEvents.get_run(run.project_id, run.run_id)
-    assert Repo.aggregate(where(CacheEvent, once_run_id: ^run.id), :count) == 4
+    assert OnceEvents.count_cache_events(run, view: "content-objects") == 4
     assert reloaded.cache_event_count == 4
     assert reloaded.cache_bytes_downloaded == 1204
     assert reloaded.cache_action_read_count == 3
@@ -350,6 +353,234 @@ defmodule Tuist.OnceEventsTest do
     # pagination puts objects beyond reach.
     assert length(OnceEvents.list_cache_events(reloaded, opts)) == 1
     assert OnceEvents.count_cache_events(reloaded, opts) == 1
+  end
+
+  test "live details survive reconnects and retries in ClickHouse", %{project: project, run: run} do
+    {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: run.run_id})
+
+    action = %ActionCompleted{
+      target_execution_id: "app",
+      capability: "compile",
+      identifier: "compiler",
+      result: :TARGET_RESULT_FAILED,
+      duration_ms: 11
+    }
+
+    payloads =
+      [
+        {:action_completed, action},
+        {:action_completed, %{action | action_index: 1, was_cached: true, duration_ms: 15}},
+        {:action_completed, %{action | capability: "_phase"}},
+        {:cache_download,
+         %CacheDownload{
+           target_execution_id: "app",
+           content: %ContentRef{digest: "abc", size_bytes: 19},
+           bytes_transferred: 19,
+           duration_ms: 7
+         }},
+        {:system_sampled, %SystemSampled{cpu_percent: 31.5}}
+      ]
+
+    batch = inventory_batch(run, payloads)
+    RunEventService.publish_run_events([batch, batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 5}}
+    assert_received {:ack, %BatchAck{acked_seq: 5}}
+    assert [%{cpu_percent: 31.5}] = OnceEvents.list_system_samples(run)
+    assert [%{action_identifier: "compiler"}] = OnceEvents.list_cache_events(run, view: "content-objects")
+    assert OnceEvents.count_actions(run, search: "compiler") == 3
+    project(run, %{action | was_cached: true, duration_ms: 999, identifier: "changed"})
+    assert OnceEvents.count_actions(run, search: "changed") == 0
+
+    assert %{
+             total_actions: 2,
+             failed_actions: 2,
+             cache_bytes_downloaded: 19,
+             cache_action_read_ms_total: 7,
+             cache_event_count: 1
+           } = Repo.reload!(run)
+
+    OnceEvents.ingest_target_instance(run, %{target_instance_id: "i", target_id: "stable"})
+    OnceEvents.ingest_target_execution(run, %{target_execution_id: "app", target_instance_id: "i"})
+    assert Enum.map(OnceEvents.list_action_slots(run), & &1.target_id) == ~w(stable stable stable)
+    {:ok, finished} = OnceEvents.finalize_run(run, %{exit_status: 1})
+    assert %{cached_action_ms_total: 15, executed_action_ms_total: 11, cache_event_count: 1} = finished
+    assert BuildMetrics.failure_category(project.id, "once", run.run_id) == "verification"
+  end
+
+  test "a reconnect preserves PostgreSQL totals and skips the acknowledged prefix", %{run: run, project: project} do
+    Repo.update_all(where(Run, id: ^run.id),
+      set: [
+        legacy_detail_totals: nil,
+        acked_seq: 10,
+        total_actions: 10,
+        executed_actions: 10,
+        executed_action_ms_total: 120,
+        cache_event_count: 4,
+        cache_bytes_uploaded: 35
+      ]
+    )
+
+    {:ok, resumed} = OnceEvents.upsert_run(%{project_id: project.id, run_id: run.run_id})
+    assert is_nil(resumed.legacy_detail_totals)
+    action = %ActionCompleted{target_execution_id: "app", capability: "build", duration_ms: 7}
+
+    batch =
+      inventory_batch(
+        run,
+        [
+          {:action_completed, action},
+          {:action_completed, %{action | action_index: 1}},
+          {:cache_upload, %CacheUpload{bytes_transferred: 11}}
+        ],
+        10
+      )
+
+    RunEventService.publish_run_events([batch, batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 12}}
+    assert [%{action_index: 1}] = OnceEvents.list_actions(run)
+
+    assert %{
+             total_actions: 11,
+             executed_actions: 11,
+             executed_action_ms_total: 127,
+             cache_event_count: 5,
+             cache_bytes_uploaded: 46
+           } = Repo.reload!(run)
+  end
+
+  test "consecutive samples share a confirmation and preserve the first observation", %{run: run, project: project} do
+    expect(Inserts, :on_every_replica, fn sql -> Mimic.call_original(Inserts, :on_every_replica, [sql]) end)
+
+    samples =
+      for i <- 1..1_800, do: {:system_sampled, %SystemSampled{at_epoch_ms: 1_789_405_000_000 + i, memory_bytes: i}}
+
+    duplicate = {:system_sampled, %SystemSampled{at_epoch_ms: 1_789_405_000_001, memory_bytes: 999}}
+    batch = inventory_batch(run, samples ++ [duplicate])
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 1_801}}
+    assert Enum.map(OnceEvents.list_system_samples(run), & &1.memory_bytes) == Enum.to_list(1..1_800)
+  end
+
+  test "equal sample counts with different winning versions require resync", %{run: run, project: project} do
+    stub(Inserts, :replicas, fn -> 2 end)
+
+    stub(Inserts, :on_every_replica, fn sql ->
+      "SELECT 1, * FROM (#{sql}) UNION ALL SELECT 2, received, bitNot(fingerprint) FROM (#{sql})"
+    end)
+
+    batch = inventory_batch(run, [{:system_sampled, %SystemSampled{cpu_percent: 12.0}}])
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    resync = AckDisposition.value(:ACK_DISPOSITION_NEEDS_RESYNC)
+    assert_received {:ack, %BatchAck{acked_seq: 0, disposition: ^resync}}
+
+    stub(Inserts, :on_every_replica, fn sql ->
+      "SELECT 1, * FROM (#{sql}) UNION ALL SELECT 2, * FROM (#{sql})"
+    end)
+
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 1}}
+    assert [%{cpu_percent: 12.0}] = OnceEvents.list_system_samples(run)
+  end
+
+  test "direct transfers across chunks roll up once and expire from admission", %{project: project} do
+    {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: UUIDv7.generate()})
+
+    events =
+      for i <- 1..2_001,
+          do: %{kind: "upload", content_hash: "file-#{i}", bytes_transferred: 3, observed_at: run.inserted_at}
+
+    :ok = OnceEvents.ingest_cache_events(run, events)
+    :ok = OnceEvents.ingest_cache_events(run, [hd(events), List.last(events)])
+    assert %{cache_event_count: 2_001, cache_bytes_uploaded: 6_003} = Repo.reload!(run)
+    assert OnceEvents.count_cache_events(run, view: "content-objects") == 2_001
+    old = DateTime.add(DateTime.utc_now(), -91, :day)
+    Repo.update_all(where(Run, id: ^run.id), set: [inserted_at: old])
+    assert {0, true} = OnceEvents.admit_batch(project.id, run.run_id)
+  end
+
+  test "direct ingestion does not acknowledge an unconfirmed write and repairs totals on retry", %{project: project} do
+    {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: UUIDv7.generate()})
+    batch = inventory_batch(run, [{:action_completed, %ActionCompleted{target_execution_id: "app", capability: "build"}}])
+    stream = reply_stream(project)
+    stub(Inserts, :on_every_replica, fn _ -> "SELECT 0, 0" end)
+    RunEventService.publish_run_events([batch], stream)
+    resync = AckDisposition.value(:ACK_DISPOSITION_NEEDS_RESYNC)
+    assert_received {:ack, %BatchAck{acked_seq: 0, disposition: ^resync}}
+    assert Repo.reload!(run).total_actions == 0
+    stub(Inserts, :on_every_replica, fn sql -> Mimic.call_original(Inserts, :on_every_replica, [sql]) end)
+    RunEventService.publish_run_events([batch], stream)
+    assert_received {:ack, %BatchAck{acked_seq: 1}}
+    assert Repo.reload!(run).total_actions == 1
+    assert OnceEvents.count_actions(run) == 1
+  end
+
+  test "replayed lifecycle events cannot reopen a run or restart retention", %{run: run, project: project} do
+    completed = {:run_completed, %RunCompleted{result: :RUN_RESULT_SUCCEEDED, wall_ms: 10}}
+    publish_inventory(project, run, [completed])
+    old = DateTime.add(DateTime.utc_now(), -89, :day)
+    Repo.update_all(where(Run, id: ^run.id), set: [finalized_at: old])
+
+    # A projector can still hold a pre-completion snapshot from another stream.
+    assert {:ok, %{finalization: "finalized", exit_status: 0, finalized_at: ^old}} =
+             OnceEvents.finalize_run(run, %{finalization: "finalizing"})
+
+    publish_inventory(project, run, [completed])
+    assert Repo.reload!(run).finalized_at == old
+  end
+
+  test "a late completion can correct an old lost run", %{run: run, project: project} do
+    old = DateTime.add(DateTime.utc_now(), -91, :day)
+    Repo.update_all(where(Run, id: ^run.id), set: [finalization: "lost", finalized_at: old])
+    publish_inventory(project, run, [{:run_completed, %RunCompleted{result: :RUN_RESULT_SUCCEEDED}}])
+    assert %{finalization: "finalized", exit_status: 0, finalized_at: ^old, acked_seq: 1} = Repo.reload!(run)
+  end
+
+  test "account cleanup bounds each ClickHouse parameter and covers every project in each table" do
+    ids = Enum.to_list(9_000_000_000_000_000_000..9_000_000_000_000_007_000)
+
+    expect(Tuist.IngestRepo, :query!, 6, fn sql, %{ids: chunk} ->
+      assert length(chunk) <= 5_000
+      send(self(), {:deleted, Enum.at(String.split(sql), 2), chunk})
+    end)
+
+    assert :ok = DeleteDetailsWorker.perform(%Oban.Job{args: %{"project_ids" => ids}})
+
+    for table <- ~w(once_actions once_cache_events once_system_samples) do
+      assert_received {:deleted, ^table, first}
+      assert_received {:deleted, ^table, last}
+      assert first ++ last == ids
+    end
+  end
+
+  test "expired runs retain totals and acknowledge only previously stored sequences", %{run: run, project: project} do
+    event = %RunEvent{
+      seq: 1,
+      payload: {:action_completed, %ActionCompleted{target_execution_id: "app", capability: "build"}}
+    }
+
+    batch = %RunEventBatch{run_id: run.run_id, batch_id: "old", seq_from: 1, events: [event]}
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 1}}
+    old = DateTime.add(DateTime.utc_now(), -91, :day)
+    future = DateTime.add(DateTime.utc_now(), 365, :day)
+
+    Repo.update_all(where(Run, id: ^run.id),
+      set: [finalization: "lost", inserted_at: old, finalized_at: old, heartbeat_at: future]
+    )
+
+    assert {1, true} = OnceEvents.admit_batch(run.project_id, run.run_id)
+    accepted = AckDisposition.value(:ACK_DISPOSITION_ACCEPTED)
+    stale = AckDisposition.value(:ACK_DISPOSITION_REJECTED_STALE)
+
+    RunEventService.publish_run_events(
+      [batch, %{batch | seq_from: 2, events: [%{event | seq: 2}]}],
+      reply_stream(project)
+    )
+
+    assert_received {:ack, %BatchAck{acked_seq: 1, disposition: ^accepted}}
+    assert_received {:ack, %BatchAck{acked_seq: 1, disposition: ^stale}}
+    assert Repo.reload!(run).total_actions == 1
+    assert OnceEvents.count_actions(run) == 1
   end
 
   test "a run in flight is reported as in progress rather than failed", %{run: run} do
@@ -807,7 +1038,7 @@ defmodule Tuist.OnceEventsTest do
   end
 
   test "a batch whose projection fails is not acknowledged as accepted", %{project: project, run: run} do
-    stub(OnceEvents, :ingest_action, fn _run, _attrs -> raise "postgres is down" end)
+    stub(OnceEvents, :ingest_actions, fn _run, _attrs -> raise "postgres is down" end)
 
     batch = %RunEventBatch{
       run_id: run.run_id,
@@ -1447,10 +1678,11 @@ defmodule Tuist.OnceEventsTest do
     # The client sends these every few seconds; the projector used to drop
     # them, so a run doing slow work aged out like an abandoned one.
     project(run, %RunEvent{
-      epoch_ms: DateTime.to_unix(DateTime.utc_now(), :millisecond),
+      epoch_ms: DateTime.to_unix(DateTime.add(DateTime.utc_now(), 365, :day), :millisecond),
       payload: {:run_heartbeat, %Once.Events.V1.RunHeartbeat{}}
     })
 
+    refute DateTime.after?(Repo.reload!(run).heartbeat_at, DateTime.utc_now())
     assert {:ok, 0} = OnceEvents.expire_stale_runs()
     assert %{finalization: "active"} = OnceEvents.get_run(run.project_id, run.run_id)
   end
