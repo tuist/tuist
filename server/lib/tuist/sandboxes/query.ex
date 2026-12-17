@@ -829,6 +829,10 @@ defmodule Tuist.Sandboxes.Query do
       reason == :server_draining ->
         Map.put(answer, :retry_after, 1)
 
+      # Matches the "about 10 minutes" its message asks for.
+      reason == {:host_busy, :archived_image_pulling} ->
+        Map.put(answer, :retry_after, 600)
+
       status == :service_unavailable or reason in @limit_reasons ->
         Map.put(answer, :retry_after, @waited_retry_after_seconds)
 

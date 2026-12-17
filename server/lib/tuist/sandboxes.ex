@@ -1182,6 +1182,13 @@ defmodule Tuist.Sandboxes do
       # The archive is the only copy of the sandbox, so a failed restore
       # leaves it archived for the next spawn to retry. Placement set
       # `node_name` on the row behind this struct, hence the reload.
+      #
+      # Going back to `archived` records no transition, so the failure gets
+      # its own `failed` event naming the host, unless every host refused for
+      # room, which, as for a create, started nothing and is counted by
+      # `count_refusal/3`. Without it, a resume refused while a Mac pulled the
+      # archive's image (2026-12-17) or failed on its host was missing from
+      # `sandbox_events`.
       {:error, reason} when is_tuple(source) and elem(source, 0) == :archive ->
         Logger.warning("sandboxes: restoring an archived sandbox failed",
           sandbox_id: sandbox.id,
@@ -1190,17 +1197,17 @@ defmodule Tuist.Sandboxes do
         )
 
         count_refusal(sandbox, :restore, reason)
+        placed = Repo.reload!(sandbox)
 
         {:ok, _} =
-          sandbox
-          |> Repo.reload!()
-          |> update_sandbox(%{
+          update_sandbox(placed, %{
             state: :archived,
             node_name: nil,
             hostname: hostname,
             error_message: error_message(reason)
           })
 
+        record_failed_restore(placed, reason)
         {:error, reason}
 
       # A refusal for room started nothing, so it records no `failed` event,
@@ -1239,6 +1246,12 @@ defmodule Tuist.Sandboxes do
         {:error, reason}
     end
   end
+
+  defp record_failed_restore(_sandbox, :no_capacity), do: :ok
+  defp record_failed_restore(_sandbox, {:host_busy, :archived_image_room}), do: :ok
+
+  defp record_failed_restore(sandbox, reason),
+    do: Events.record(sandbox, "failed", %{error_message: error_message(reason)})
 
   # A macOS create that failed never ran, so nothing on its host is worth
   # keeping, while its reservation (CPU, memory and a VM slot while

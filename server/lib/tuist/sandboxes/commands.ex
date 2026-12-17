@@ -448,9 +448,11 @@ defmodule Tuist.Sandboxes.Commands do
   end
 
   # `{:host_busy, why}` is a resume its own Mac refused; a replaced Mac
-  # never takes it back.
+  # never takes it back, and an archived image a Mac is pulling or has no
+  # room for takes 10 minutes or more, so polling for it only repeats the
+  # restore.
   defp host_busy?(:no_capacity), do: true
-  defp host_busy?({:host_busy, why}), do: why != :replaced
+  defp host_busy?({:host_busy, why}), do: why not in [:replaced, :archived_image_pulling, :archived_image_room]
   defp host_busy?(_reason), do: false
 
   defp start_new(sandbox, id, params, script, env) do

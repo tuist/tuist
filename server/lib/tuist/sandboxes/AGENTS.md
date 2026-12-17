@@ -1472,7 +1472,8 @@ socket, the poller and the caller share a replica:
   `Tuist.Sandboxes.Tasks` supervisor, since it only renews that lease. A refused
   start (`:no_capacity`, `{:host_busy, _}`) is retried inside the request
   every second for 25 s, so a command starts within a second of its host
-  freeing.
+  freeing; a replaced Mac and an archived image a Mac is pulling or has no
+  room for (10 minutes or more) answer at once.
   Every command gets `STRUO_PROGRESS` (unless its env sets one) naming
   `struo-progress.jsonl` in that directory, and `read/3` returns the file's last
   line as `progress`, so callers can show a Struo build's progress without an
@@ -1667,7 +1668,10 @@ socket, the poller and the caller share a replica:
   offer it, since agents loop on refusals. A create's two waits share one 25 s deadline, holding
   nothing while it waits for the limit. A create refused
   for room records no `created` or `failed` event (its row stays `error`,
-  which callers replace and the warm-pool signals count as demand). We
+  which callers replace and the warm-pool signals count as demand). A
+  failed archive restore goes back to `archived`, which is no transition,
+  so it records its own `failed` event with the host and error, unless
+  every host refused it for room (`:no_capacity`, `archived_image_room`). We
   considered accepting such a create as `queued` and placing it later: it
   needs a new state every node report, quota and retention path handles,
   while the wait reuses the commands path's own wait and fits a Mac boot

@@ -8,6 +8,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Accounts.Account
+  alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Kura
@@ -17,13 +18,16 @@ defmodule Tuist.Sandboxes.ArchivesTest do
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Archives
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshotCopy
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.ProviderEnvironment
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.SandboxNode
   alias Tuist.Sandboxes.Workers.ArchiveDiskSnapshotWorker
   alias Tuist.Sandboxes.Workers.ArchiveSandboxesWorker
@@ -35,6 +39,15 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
   @gib 1024 * 1024 * 1024
   @node %{name: "node-a", templates: [%{name: "default", ready: true, rootfs_bytes: 4 * @gib}]}
+
+  defp failed_events(%{id: id}) do
+    ClickHouseRepo.all(
+      from(e in SandboxEvent,
+        where: e.sandbox_id == ^id and e.event == "failed",
+        select: map(e, [:node_name, :error_message])
+      )
+    )
+  end
 
   setup do
     account = account_fixture()
@@ -1928,6 +1941,9 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert %Sandbox{state: :archived, node_name: nil, archive_key: key} = Repo.reload!(sandbox)
       assert key == sandbox.archive_key
+
+      # Going back to archived is no transition, so the failure records its own event, with the node it failed on.
+      assert [%{node_name: "node-b", error_message: "restoring archive: checksum mismatch"}] = failed_events(sandbox)
     end
 
     test "a restore every node refuses waits for an archive upload freeing room, and fails at once without one",
@@ -1942,6 +1958,8 @@ defmodule Tuist.Sandboxes.ArchivesTest do
                AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
 
       assert %Sandbox{state: :archived, node_name: nil} = Repo.reload!(sandbox)
+      # A refusal for room started nothing, as for a create.
+      assert failed_events(sandbox) == []
 
       # Another Orb uploads from node-a, so the restore places again until
       # that room arrives instead of failing.
@@ -2170,6 +2188,8 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert %Sandbox{state: :archived, node_name: nil, error_message: "no Mac has the disk room" <> _} =
                Repo.reload!(session)
 
+      assert failed_events(session) == []
+
       expect(Nodes, :call, fn "mac-c",
                               "create",
                               %{
@@ -2214,11 +2234,20 @@ defmodule Tuist.Sandboxes.ArchivesTest do
         {:error, "macOS archived image downloading: ghcr.io/tuist/tuist-runner@sha256:aa"}
       end)
 
-      assert {:error, {:host_busy, :archived_image_pulling}} = Sandboxes.resume(session)
+      # A command waits through a refusal its host clears within seconds, not
+      # one that takes the pull's 10 to 60 minutes: one create, one failure.
+      assert {:error, {:host_busy, :archived_image_pulling}} = Commands.start(session, %{command: "true"})
       assert_received {:pulling_on, pulling_on}
+
+      # The API's `retry-after` asks for the 10 minutes its message does.
+      assert %{status: :service_unavailable, code: "archived_image_downloading", retry_after: 600} =
+               Query.error({:host_busy, :archived_image_pulling})
 
       assert %Sandbox{state: :archived, node_name: nil, error_message: "a Mac is downloading" <> _} =
                Repo.reload!(session)
+
+      # The caller's resume failed, so `sandbox_events` counts it, with the Mac.
+      assert [%{node_name: ^pulling_on, error_message: "a Mac is downloading" <> _}] = failed_events(session)
 
       # A sandbox on the Mac that pulled ranks it below the other one.
       evicted(account, %{name: pulling_on, generation: "uid-#{pulling_on}"}, state: :running, resident: true)
