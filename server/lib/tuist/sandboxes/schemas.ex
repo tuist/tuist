@@ -331,24 +331,37 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def response(:open_url), do: object("SandboxURLOpened", %{url: %Schema{type: :string}, device: %Schema{type: :string}})
 
-  def response(:device_input),
-    do:
+  def response(:device_input) do
+    schema =
       object("SandboxDeviceInput", %{
         input: %Schema{type: :string},
-        device: %Schema{type: :string, description: "The UDID of the device that received the input."}
+        device: %Schema{type: :string, description: "The UDID of the device that received the input."},
+        element: %Schema{
+          type: :object,
+          description:
+            "The element a tap or fill by `id` or `label` acted on: its `type`, `label`, `id`, `value`, `enabled` and `frame`."
+        },
+        screen: device_screen(true)
       })
 
-  def response(:device_ui),
-    do:
+    %{schema | required: ["device", "input"]}
+  end
+
+  def response(:device_ui) do
+    schema =
       object("SandboxDeviceUI", %{
         device: %Schema{type: :string, description: "The UDID of the device read."},
         elements:
           array(%Schema{
             type: :object,
             description:
-              "An accessibility element: its `AXLabel`, `AXUniqueId`, `AXValue`, `frame` (`x`, `y`, `width`, `height` in points), `role`, `type`, `enabled` and `children`."
-          })
+              "An accessibility element: its `AXLabel`, `AXUniqueId`, `AXValue`, `frame` (`x`, `y`, `width`, `height` in points), `role`, `type`, `enabled` and `children`. Absent with `short`."
+          }),
+        screen: device_screen(false)
       })
+
+    %{schema | required: ["device"]}
+  end
 
   def response(:screenshot),
     do:
@@ -1165,9 +1178,21 @@ defmodule Tuist.Sandboxes.Schemas do
       device: device_input("A booted device, by name or ID. Defaults to the booted one."),
       input: %Schema{
         type: :string,
-        enum: ["tap", "swipe", "type", "key", "button", "pinch", "rotate"],
+        enum: ["tap", "fill", "swipe", "type", "key", "button", "pinch", "rotate"],
         description:
-          "`tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
+          "`tap` (`x` and `y`, or an element's `id` or `label`), `fill` (a text field's `id` or `label`, and `text` to replace its text with), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text` into the focused field), `key` (`key`), `button` (`button`), `pinch` (`scale`, centered on `x`, `y` or the screen) or `rotate` the device (`direction`)."
+      },
+      then_describe: %Schema{
+        type: :boolean,
+        description:
+          "Wait for the screen to stop changing (up to 5 seconds) and answer it as `screen`: what changed, what to act on next with ready `input` arguments, what is disabled and the text on screen."
+      },
+      wait_seconds: %Schema{
+        type: :number,
+        minimum: 0,
+        maximum: 30,
+        description:
+          "How long a tap or fill by `id` or `label` waits for exactly one enabled element to appear. Default 5."
       },
       scale: %Schema{
         type: :number,
@@ -1188,15 +1213,20 @@ defmodule Tuist.Sandboxes.Schemas do
         type: :string,
         minLength: 1,
         maxLength: 200,
-        description: "Tap the element with this accessibility identifier."
+        description: "Tap or fill the element with this exact accessibility identifier."
       },
       label: %Schema{
         type: :string,
         minLength: 1,
         maxLength: 200,
-        description: "Tap the element with this accessibility label."
+        description: "Tap or fill the element with this exact accessibility label."
       },
-      text: %Schema{type: :string, minLength: 1, maxLength: 2000, description: "Text to type into the focused field."},
+      text: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 2000,
+        description: "Text to type into the focused field, or a filled field's new text."
+      },
       key: %Schema{
         type: :integer,
         minimum: 0,
@@ -1208,7 +1238,15 @@ defmodule Tuist.Sandboxes.Schemas do
   end
 
   defp fields(:device_ui) do
-    %{sandbox_id: uuid(), device: device_input("A booted device, by name or ID. Defaults to the booted one.")}
+    %{
+      sandbox_id: uuid(),
+      device: device_input("A booted device, by name or ID. Defaults to the booted one."),
+      short: %Schema{
+        type: :boolean,
+        description:
+          "Answer `screen` (what to act on, with ready `input` arguments, what is disabled and the text) instead of the whole tree, about a tenth of its size."
+      }
+    }
   end
 
   defp fields(:screenshot) do
@@ -1473,6 +1511,54 @@ defmodule Tuist.Sandboxes.Schemas do
     }
 
   defp device_input(description), do: %Schema{type: :string, minLength: 1, maxLength: 200, description: description}
+  # What `Tuist.Sandboxes.DeviceActions.screen/2` answers. After an input it
+  # also says whether the screen changed and settled.
+  defp device_screen(after_input?) do
+    element = %Schema{
+      type: :object,
+      description: "An element's `type`, and its `label`, `id` and `value` when it has them."
+    }
+
+    affordance = %Schema{
+      type: :object,
+      description:
+        "An enabled element to act on, as `element`, with `input`: the exact `input` arguments that act on it (a `fill` for a text field, else a `tap`, by `id`, `label` or point)."
+    }
+
+    fields = %{
+      affordances: array(affordance),
+      disabled: array(element),
+      text: array(%Schema{type: :string, description: "Text on screen outside the affordances, in reading order."}),
+      keyboard: %Schema{
+        type: :boolean,
+        description: "The keyboard is up. Its keys are not affordances: enter text with `type` or `fill`."
+      },
+      truncated: %Schema{type: :boolean, description: "A list was cut to its first entries."}
+    }
+
+    fields =
+      if after_input?,
+        do:
+          Map.merge(fields, %{
+            changed: %Schema{type: :boolean, description: "The screen differs from before the input."},
+            settled: %Schema{
+              type: :boolean,
+              description: "The screen stopped changing for 300 ms; false when it still changed after 5 seconds."
+            },
+            settle_ms: integer()
+          }),
+        else: fields
+
+    %{
+      object(nil, fields)
+      | description:
+          if(after_input?,
+            do: "With `then_describe`: the screen the input left, once it stopped changing.",
+            else: "With `short`: the screen reduced to what an agent acts on, instead of `elements`."
+          )
+    }
+  end
+
   defp array(items), do: %Schema{type: :array, items: items}
   defp integer, do: %Schema{type: :integer}
   defp number, do: %Schema{type: :number}

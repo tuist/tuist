@@ -578,54 +578,6 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   @doc """
-  Sends a device input (`:device_input`, the parameters `Devices.input/2`
-  takes) or reads the accessibility tree (`:device_ui`) through the
-  simulator's resident helper (`SimulatorHelper`), answering as
-  `Devices.input/2` and `Devices.describe_ui/3` do. Answers
-  `{:error, :helper_unavailable}` for a simulator without a helper or a
-  helper that did not answer, so the caller runs the action's script
-  instead.
-  """
-  def act(%Simulator{platform: :ios, state: :ready, helper_port: port} = simulator, action, params)
-      when is_integer(port) do
-    with {:ok, ops} <- helper_ops(action, params) do
-      host = Repo.get!(Sandbox, simulator.sandbox_id)
-      touch(host, simulator.id)
-
-      case SimulatorHelper.run(simulator, host, ops, 60_000) do
-        {:ok, %{"ok" => true} = reply} -> helper_answer(action, params, reply)
-        {:ok, %{"error" => error}} -> {:error, helper_error(error, simulator)}
-        {:ok, _reply} -> {:error, {:simulator_failed, "The simulator's helper sent no result."}}
-        {:error, _reason} = error -> error
-      end
-    end
-  end
-
-  def act(%Simulator{}, _action, _params), do: {:error, :helper_unavailable}
-
-  defp helper_ops(:device_input, params), do: with({:ok, op} <- Devices.helper_op(params), do: {:ok, [op]})
-  defp helper_ops(:device_ui, _params), do: {:ok, [%{op: "describe_ui"}]}
-
-  defp helper_answer(:device_input, params, reply), do: {:ok, %{input: params["input"], device: reply["device"]}}
-
-  defp helper_answer(:device_ui, _params, %{"results" => [%{"elements" => elements}]} = reply) when is_list(elements),
-    do: {:ok, %{device: reply["device"], elements: elements}}
-
-  defp helper_answer(:device_ui, _params, _reply),
-    do: {:error, {:simulator_failed, "The sandbox sent no accessibility tree."}}
-
-  defp helper_error(%{"code" => "element_not_found"}, _simulator), do: :element_not_found
-  defp helper_error(%{"code" => "device_not_booted"}, simulator), do: {:device_not_booted, simulator.device_id}
-  defp helper_error(%{"code" => "input_unavailable"}, _simulator), do: :input_unavailable
-  # Text no US key types, or a button SimEngine lacks: the script still sends it.
-  defp helper_error(%{"code" => "unsupported"}, _simulator), do: :helper_unavailable
-
-  defp helper_error(%{"code" => code, "message" => message}, _simulator)
-       when code in ["invalid_op", "invalid_request", "ambiguous"], do: {:invalid_input, message}
-
-  defp helper_error(error, _simulator), do: {:simulator_failed, error["message"] || "The simulator's helper failed."}
-
-  @doc """
   Records activity on the simulator a device action named as its `session`
   on `sandbox`, which keeps it from `reap/0`. Any other session is left alone.
   """

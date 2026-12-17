@@ -184,7 +184,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       stdout =
         cond do
-          env["TUIST_INPUT"] -> udid
+          env["TUIST_OPS"] -> JSON.encode!(%{device: udid, results: [%{"ok" => true}], failed: nil})
           env["TUIST_TARGET"] -> "390 844\n" <> image
           env["TUIST_SINCE"] -> "0\nApp[42:1] launched\n"
           env["TUIST_CRASH"] -> ~s({"app_name":"App"})
@@ -212,13 +212,9 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              })
              |> json_response(:ok)
 
-    assert_received {:exec, ^sandbox_id,
-                     %{
-                       "TUIST_SESSION" => ^id,
-                       "TUIST_DEVICE" => ^udid,
-                       "TUIST_INPUT" => "tap",
-                       "TUIST_LABEL" => "Settings"
-                     }}
+    assert_received {:exec, ^sandbox_id, %{"TUIST_SESSION" => ^id, "TUIST_DEVICE" => ^udid, "TUIST_OPS" => ops}}
+
+    assert %{"ops" => [%{"op" => "tap", "label" => "Settings"}]} = JSON.decode!(ops)
 
     assert %{"device" => ^udid, "data" => ^image, "width" => 390, "height" => 844} =
              ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/screenshot") |> json_response(:ok)
@@ -286,6 +282,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         cond do
           env["TUIST_DEVICE"] == "iPhone 18 Pro" -> udid <> "\n0\n" <> JSON.encode!(devices)
           Map.has_key?(env, "TUIST_APPEARANCE") -> "light\ndisabled\nlarge\n"
+          Map.has_key?(env, "TUIST_OPS") -> JSON.encode!(%{"device" => udid, "results" => [%{"ok" => true}]})
           true -> ~s(dev.tuist.App\tApp\t1.0\t[{"CFBundleURLSchemes":["tuist"]}]\n)
         end
 
@@ -324,7 +321,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     assert %{"input" => "pinch"} =
              ci |> post("#{base}/#{id}/input", %{input: "pinch", scale: 2}) |> json_response(:ok)
 
-    assert_received {:exec, %{"TUIST_INPUT" => "pinch", "TUIST_SCALE" => "2.0"}}
+    assert_received {:exec, %{"TUIST_OPS" => ops}}
+    assert %{"ops" => [%{"op" => "pinch", "scale" => 2.0}]} = JSON.decode!(ops)
 
     assert %{"apps" => [%{"app_id" => "dev.tuist.App", "url_schemes" => ["tuist"]}]} =
              ci |> get("#{base}/#{id}/apps") |> json_response(:ok)

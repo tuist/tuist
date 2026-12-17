@@ -218,7 +218,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # Only the action, never its device, path, bundle ID or URL.
   defp guest_kind(:screenshot, %{"target" => "screen"}), do: "mcp screenshot of the screen"
   # The kind of input, never its text, label or coordinates.
-  defp guest_kind(:device_input, %{"input" => input}) when input in ~w(tap swipe type key button),
+  defp guest_kind(:device_input, %{"input" => input}) when input in ~w(tap fill swipe type key button),
     do: "mcp device_input #{input}"
 
   defp guest_kind(action, _args), do: "mcp #{action}"
@@ -786,7 +786,7 @@ defmodule Tuist.MCP.Components.Tools.SendSandboxDeviceInput do
   @impl EMCP.Tool
   def description,
     do:
-      "Send one input to a booted device of a sandbox, as a finger or keyboard would: `tap` at `x`/`y` or on the element with accessibility `id` or `label` (waiting up to 5 seconds for it), `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text` into the focused field, press a `key` (a HID usage code, such as 40 for Return) or a hardware `button` (`home`, `lock`), `pinch` by `scale` (above 1 zooms in) around `x`/`y` or the screen's center, or `rotate` the device a quarter turn `left` or `right`. Coordinates are points, as `get_sandbox_device_ui` reports frames, not screenshot pixels: prefer tapping by `id` or `label` from it. Check the result with `get_sandbox_screenshot`. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Send one input to a booted device of a sandbox, as a finger or keyboard would: `tap` at `x`/`y` or on the element with that exact accessibility `id` or `label`, `fill` a text field named by `id` or `label` with `text` (replacing what it holds), `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text` into the focused field, press a `key` (a HID usage code, such as 40 for Return) or a hardware `button` (`home`, `lock`), `pinch` by `scale` (above 1 zooms in) around `x`/`y` or the screen's center, or `rotate` the device a quarter turn `left` or `right`. A tap or fill by `id` or `label` waits up to `wait_seconds` (default 5) for exactly one enabled element, and sends nothing when several match (`element_ambiguous`), the one is disabled (`element_disabled`) or it sits under a sheet or the keyboard (`element_covered`); the error lists them with their `id` and point. Pass `then_describe: true` to get back `screen`, the screen once it stopped changing: whether it `changed`, its `affordances` (each with the exact `input` arguments that act on it; what a sheet or the keyboard covers and the keyboard's keys are left out), `disabled` elements, `text` and whether the `keyboard` is up, so you need no separate screenshot or `get_sandbox_device_ui` after each input. Coordinates are points, not screenshot pixels. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_input, conn, args)
 end
@@ -806,7 +806,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxDeviceUI do
   @impl EMCP.Tool
   def description,
     do:
-      "Read the accessibility tree of a booted device of a sandbox: each element's label, identifier, value, frame in points, role and type, nested by its children. Use it to find what to tap with `send_sandbox_device_input` and to check text on screen without a screenshot. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Read the accessibility tree of a booted device of a sandbox: each element's label, identifier, value, frame in points, role and type, nested by its children. Pass `short: true` for only what an agent decides on, about a tenth of the size: `affordances` (each with the exact `send_sandbox_device_input` arguments that act on it), `disabled` elements and `text`. Use it to find what to tap and to check text on screen without a screenshot. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_ui, conn, args)
 end

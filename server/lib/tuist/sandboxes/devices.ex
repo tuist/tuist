@@ -342,35 +342,16 @@ defmodule Tuist.Sandboxes.Devices do
   [ -n "$udid" ] || exit #{@not_booted}
   """
 
-  # One input per call. Text goes through stdin, never the command line; a
-  # tap by label or ID waits up to 5 seconds for the element to appear.
-  @input_script @prelude <>
+  # One batch of ops (`batch/3`), run by `devices/batch.py` with the Xcode's
+  # Python, which every image has. The ops travel in `TUIST_OPS`.
+  @external_resource Path.join(__DIR__, "devices/batch.py")
+  @batch_script @prelude <>
                   @resolve_udid <>
                   """
-                  run() { out="$("$axe" --output json "$@" --udid "$udid" 2>&1)" && return 0
-                    case "$out" in *'"elementNotFound"'*) exit #{@element_not_found} ;; esac
-                    printf '%s\\n' "$out" >&2; exit 1; }
-                  case "$TUIST_INPUT" in
-                    tap)
-                      if [ -n "${TUIST_ID:-}" ]; then run tap --id "$TUIST_ID" --wait-timeout 5
-                      elif [ -n "${TUIST_LABEL:-}" ]; then run tap --label "$TUIST_LABEL" --wait-timeout 5
-                      else run tap -x "$TUIST_X" -y "$TUIST_Y"; fi ;;
-                    swipe) run swipe --start-x "$TUIST_X" --start-y "$TUIST_Y" --end-x "$TUIST_END_X" --end-y "$TUIST_END_Y" ;;
-                    type)
-                      out="$(printf '%s' "$TUIST_TEXT" | "$axe" --output json type --stdin --udid "$udid" 2>&1)" || { printf '%s\\n' "$out" >&2; exit 1; } ;;
-                    key) run key "$TUIST_KEY" ;;
-                    button) run button "$TUIST_BUTTON" ;;
-                    # AXe builds before the runner image's staging pin have neither.
-                    pinch)
-                      "$axe" gesture --help 2>&1 | grep -q pinch || exit #{@input_unavailable}
-                      if [ -n "${TUIST_X:-}" ]; then run gesture pinch --scale "$TUIST_SCALE" -x "$TUIST_X" -y "$TUIST_Y"
-                      else run gesture pinch --scale "$TUIST_SCALE"; fi ;;
-                    rotate)
-                      "$axe" rotate --help >/dev/null 2>&1 || exit #{@input_unavailable}
-                      run rotate "$TUIST_DIRECTION" ;;
-                    *) exit 1 ;;
-                  esac
-                  printf '%s' "$udid"
+                  export TUIST_AXE="$axe" TUIST_UDID="$udid"
+                  /usr/bin/python3 - <<'PY'
+                  #{File.read!(Path.join(__DIR__, "devices/batch.py"))}
+                  PY
                   """
 
   # Reading the tree fails for a moment while an app launches or a screen
@@ -1083,7 +1064,7 @@ defmodule Tuist.Sandboxes.Devices do
     launch: @launch_script,
     install: @install_script,
     open_url: @open_url_script,
-    input: @input_script,
+    batch: @batch_script,
     describe_ui: @describe_ui_script,
     logs: @logs_script,
     crashes: @crashes_script,
@@ -1306,16 +1287,18 @@ defmodule Tuist.Sandboxes.Devices do
   end
 
   @doc false
-  def input_script, do: @input_script
+  def batch_script, do: @batch_script
+
+  @doc "The hardware buttons `input` presses."
+  def buttons, do: @buttons
 
   @doc """
-  Sends one input to `device` (default: the booted one) with AXe: `tap` at
-  `x`/`y` points, or on the element with accessibility `id` or `label`;
+  Sends one input to an Android emulator's `device` with adb: `tap` at
+  `x`/`y` pixels, or on the element with accessibility `id` or `label`;
   `swipe` from `x`/`y` to `end_x`/`end_y`; `type` of `text`; `key` (a HID
-  usage code, such as 40 for Return); or `button` (`home`, `lock`,
-  `side-button`, `siri`, `apple-pay`). Coordinates are points, the units the
-  accessibility tree's frames use, not screenshot pixels. Returns the input
-  and the device's UDID.
+  usage code, such as 40 for Return); or `button` (`home`, `back`, `lock`).
+  Returns the input and the device's serial. iOS simulators take input
+  through `batch/3` (`Tuist.Sandboxes.DeviceActions`).
   """
   def input(%Sandbox{} = sandbox, params) do
     with {:ok, env} <- input_env(params),
@@ -1325,33 +1308,50 @@ defmodule Tuist.Sandboxes.Devices do
   end
 
   @doc """
-  The op a simulator's resident helper runs for the input `input/2` takes
-  (`Tuist.Sandboxes.SimulatorHelper`), validated the same way. A tap by
-  label or ID waits up to 5 seconds for the element, as the script's does.
+  Runs `ops` on `device` (default: the booted one) in order, in one call, and
+  answers `%{device: udid, results: [...], failed: index | nil}` with one
+  result per op that ran: `ok`, and `error`, `message` and `matches` when it
+  failed. With `stop_on_error` (the default) the first failure ends the batch.
+
+  This is the boundary the resident helper (infra/simstream) takes over: it
+  answers the same batch over its own connection. Until then
+  `devices/batch.py` runs it with AXe in one exec. The ops:
+
+    * `describeUI`: `tree`, the accessibility tree in AXe's shape.
+    * `find` (`label` or `id`, `wait_ms`): `element`, the one visible enabled
+      element with that exact label or identifier, waiting for it; refused
+      with `element_not_found`, `element_ambiguous` (several match on a
+      screen that stopped changing; `matches` lists them) or
+      `element_disabled`.
+    * `tap` (`x` and `y`, or `find`'s selector), `fill` (`find`'s selector
+      and `text`: focuses a text field and replaces its text), `swipe`,
+      `type`, `key`, `button`.
+    * `settle` (`quiet_ms`, `timeout_ms`): waits until the screen stopped
+      changing for `quiet_ms`; `settled` false when `timeout_ms` passed first.
   """
-  def helper_op(params) do
-    with {:ok, _env} <- input_env(params) do
-      # Pinch and rotate are AXe gestures the helper does not send yet, so they run the script.
-      if params["input"] in ~w(pinch rotate),
-        do: {:error, :helper_unavailable},
-        else: {:ok, helper_op(params["input"], params)}
+  def batch(%Sandbox{} = sandbox, ops, opts \\ []) do
+    env =
+      with_session(
+        %{
+          "TUIST_DEVICE" => opts[:device] || "booted",
+          "TUIST_OPS" => JSON.encode!(%{ops: ops, stop_on_error: Keyword.get(opts, :stop_on_error, true)})
+        },
+        opts[:session]
+      )
+
+    waits = Enum.sum(Enum.map(ops, &((&1[:wait_ms] || 0) + (&1[:timeout_ms] || 0))))
+    timeout = @background_boot_wait_seconds + 60 + div(waits, 1000)
+
+    with {:ok, stdout} <- run(sandbox, :batch, env, timeout, opts[:device]) do
+      case JSON.decode(stdout) do
+        {:ok, %{"device" => device, "results" => results} = answer} ->
+          {:ok, %{device: device, results: results, failed: answer["failed"]}}
+
+        _ ->
+          {:error, {:simulator_failed, "The sandbox sent no batch result."}}
+      end
     end
   end
-
-  defp helper_op("tap", params) do
-    cond do
-      present?(params["id"]) -> %{op: "tap", id: params["id"], wait_ms: 5000}
-      present?(params["label"]) -> %{op: "tap", label: params["label"], wait_ms: 5000}
-      true -> %{op: "tap", x: params["x"], y: params["y"]}
-    end
-  end
-
-  defp helper_op("swipe", params),
-    do: %{op: "swipe", x: params["x"], y: params["y"], end_x: params["end_x"], end_y: params["end_y"]}
-
-  defp helper_op("type", params), do: %{op: "type", text: params["text"]}
-  defp helper_op("key", params), do: %{op: "key", key: params["key"]}
-  defp helper_op("button", params), do: %{op: "button", button: params["button"]}
 
   @doc """
   The accessibility tree of `device` (default: the booted one): each element's
@@ -1907,30 +1907,7 @@ defmodule Tuist.Sandboxes.Devices do
       else: {:error, "A button needs `button`: one of #{Enum.join(@buttons, ", ")}."}
   end
 
-  defp input_env("pinch", params) do
-    scale = params["scale"]
-
-    cond do
-      not (is_number(scale) and scale > 0 and scale != 1) ->
-        {:error, "A pinch needs `scale`, the fingers' end distance over their start: above 1 zooms in, below 1 out."}
-
-      params["x"] == nil and params["y"] == nil ->
-        {:ok, %{"TUIST_SCALE" => decimal(scale, 3)}}
-
-      points?(params, ["x", "y"]) ->
-        {:ok, Map.put(points(params, x: "x", y: "y"), "TUIST_SCALE", decimal(scale, 3))}
-
-      true ->
-        {:error, "A pinch's center needs both `x` and `y`, or neither for the screen's center."}
-    end
-  end
-
-  defp input_env("rotate", %{"direction" => direction}) when direction in ~w(left right),
-    do: {:ok, %{"TUIST_DIRECTION" => direction}}
-
-  defp input_env("rotate", _params), do: {:error, "Rotating needs `direction`: left or right."}
-
-  defp input_env(_input, _params), do: {:error, "`input` is one of tap, swipe, type, key, button, pinch or rotate."}
+  defp input_env(_input, _params), do: {:error, "`input` is one of tap, swipe, type, key or button."}
 
   defp present?(value), do: is_binary(value) and value != ""
   defp points?(params, keys), do: Enum.all?(keys, &(is_number(params[&1]) and params[&1] >= 0))

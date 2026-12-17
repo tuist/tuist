@@ -1027,7 +1027,7 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandbox simulators"],
     summary: "Send input to a simulator.",
     description:
-      "Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.",
+      "Taps, fills a text field, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device. With `then_describe`, answers the screen the input left once it stopped changing.",
     operation_id: "sendSimulatorInput",
     parameters: @simulator_parameters,
     request_body: {"Input", "application/json", SandboxSchemas.simulator_inputs(:device_input)},
@@ -1041,7 +1041,17 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandbox simulators"],
     summary: "Get a simulator's accessibility tree.",
     operation_id: "getSimulatorUI",
-    parameters: @simulator_parameters,
+    parameters:
+      @simulator_parameters ++
+        [
+          short: [
+            in: :query,
+            type: :boolean,
+            required: false,
+            description:
+              "Answer `screen` (what to act on, with ready input arguments, what is disabled and the text) instead of the whole tree."
+          ]
+        ],
     responses:
       Map.put(
         @simulator_error_responses,

@@ -628,7 +628,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     refute Repo.get(Simulator, stuck.id)
   end
 
-  test "input runs as one batch on the simulator's resident helper, through the relay, and falls back to the script without one" do
+  test "the simulator's resident helper runs input primitives through the relay while the server finds elements, and the script runs without it" do
     account = AccountsFixtures.account_fixture()
     test_pid = self()
 
@@ -642,7 +642,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       stdout =
         cond do
           env["TUIST_HELPER_PORT"] -> udid <> "\n1\n" <> JSON.encode!(%{"devices" => %{"iOS-27-2" => [device]}})
-          env["TUIST_INPUT"] -> udid
+          env["TUIST_OPS"] -> JSON.encode!(%{"device" => udid, "results" => [%{"ok" => true}], "failed" => nil})
           true -> ""
         end
 
@@ -655,10 +655,47 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert port == to_string(simulator.helper_port)
     assert token == Tuist.Sandboxes.SimulatorHelper.token(simulator)
 
-    # A relay that checks the ticket and the token, then answers one batch.
+    button = %{
+      "type" => "Button",
+      "AXLabel" => "Sign in",
+      "enabled" => true,
+      "frame" => %{"x" => 100, "y" => 400, "width" => 200, "height" => 44},
+      "children" => []
+    }
+
+    screen = fn children ->
+      [
+        %{
+          "type" => "Application",
+          "frame" => %{"x" => 0, "y" => 0, "width" => 402, "height" => 874},
+          "children" => children
+        }
+      ]
+    end
+
+    ok = fn results -> %{ok: true, device: "UDID-FROM-HELPER", results: results} end
+    unsupported = %{ok: false, results: [], error: %{code: "unsupported", message: "x", index: 0}}
+
+    # The helper's answers, one per batch, in order.
+    answers = [
+      # A tap by label: the server reads the tree, then the helper taps the button's center.
+      ok.([%{elements: screen.([button])}]),
+      ok.([%{op: "tap"}]),
+      # A label that isn't on screen, with no wait.
+      ok.([%{elements: screen.([])}]),
+      # A tap at a point that reports the settled screen: the tree before, the
+      # tap, then settle and the tree after.
+      ok.([%{elements: screen.([])}]),
+      ok.([%{op: "tap"}]),
+      ok.([%{settled: true, ms: 420}, %{elements: screen.([button])}]),
+      # A helper that can't read the tree: the script runs the whole action.
+      unsupported
+    ]
+
+    # A relay that checks the ticket and the token, then answers each batch.
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, relay_port} = :inet.port(listen)
-    relay = spawn_link(fn -> fake_helper(listen, token, test_pid) end)
+    relay = spawn_link(fn -> fake_helper(listen, token, test_pid, answers) end)
     :gen_tcp.controlling_process(listen, relay)
 
     stub(Sandboxes, :open_port, fn _host, port ->
@@ -669,16 +706,27 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     stub(Sandboxes, :port_closed, fn _host -> :ok end)
 
     params = %{"simulator_id" => simulator.id, "input" => "tap", "label" => "Sign in"}
-    assert {:ok, %{input: "tap", device: "UDID-FROM-HELPER"}} = Query.run({:simulator, :device_input}, account, params)
-    assert_received {:batch, %{"ops" => [%{"op" => "tap", "label" => "Sign in", "wait_ms" => 5000}]}}
-    refute_received {:exec, %{"TUIST_INPUT" => _}}
 
-    # The helper's typed errors keep the script path's reasons.
-    assert {:error, :element_not_found} = Query.run({:simulator, :device_input}, account, params)
+    assert {:ok, %{input: "tap", device: "UDID-FROM-HELPER", element: %{"label" => "Sign in"}}} =
+             Query.run({:simulator, :device_input}, account, params)
 
-    # What the helper can't send, such as text no US key types, goes to the script.
+    assert_received {:batch, %{"ops" => [%{"op" => "describe_ui"}]}}
+    assert_received {:batch, %{"ops" => [%{"op" => "tap", "x" => 200.0, "y" => 422.0}]}}
+    refute_received {:exec, %{"TUIST_OPS" => _}}
+
+    assert {:error, {:element_not_found, _message, []}} =
+             Query.run({:simulator, :device_input}, account, Map.put(params, "wait_seconds", 0))
+
+    point = %{"simulator_id" => simulator.id, "input" => "tap", "x" => 10, "y" => 20, "then_describe" => true}
+
+    assert {:ok, %{screen: %{changed: true, settled: true, settle_ms: 420, affordances: [%{label: "Sign in"} | _]}}} =
+             Query.run({:simulator, :device_input}, account, point)
+
+    assert_received {:batch, %{"ops" => [%{"op" => "settle"}, %{"op" => "describe_ui"}]}}
+
     assert {:ok, %{input: "tap"}} = Query.run({:simulator, :device_input}, account, params)
-    assert_received {:exec, %{"TUIST_INPUT" => "tap", "TUIST_LABEL" => "Sign in"}}
+    assert_received {:exec, %{"TUIST_OPS" => ops}}
+    assert %{"ops" => [%{"op" => "tap", "label" => "Sign in"}]} = JSON.decode!(ops)
 
     # The session keeps its connection for the next batch; stop it while this
     # test still owns what its idle close records.
@@ -690,44 +738,44 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     # Pinch and rotate, which the helper does not send, run the script even with one.
     pinch = %{"simulator_id" => simulator.id, "input" => "pinch", "scale" => 2}
     assert {:ok, %{input: "pinch"}} = Query.run({:simulator, :device_input}, account, pinch)
-    assert_received {:exec, %{"TUIST_INPUT" => "pinch", "TUIST_SCALE" => "2.0"}}
+    assert_received {:exec, %{"TUIST_OPS" => pinch_ops}}
+    assert %{"ops" => [%{"op" => "pinch", "scale" => 2}]} = JSON.decode!(pinch_ops)
 
     # Without a helper, the script runs as before.
     Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [helper_port: nil])
     assert {:ok, %{input: "tap"}} = Query.run({:simulator, :device_input}, account, params)
-    assert_received {:exec, %{"TUIST_INPUT" => "tap", "TUIST_LABEL" => "Sign in"}}
+    assert_received {:exec, %{"TUIST_OPS" => ops}}
+    assert %{"ops" => [%{"op" => "tap", "label" => "Sign in"}]} = JSON.decode!(ops)
   end
 
-  # Answers the first batch with success, the second with element_not_found and
-  # the third with unsupported, on one connection, as `simstream agent` does.
-  defp fake_helper(listen, token, test_pid) do
+  # Answers each batch with the next answer, on one connection, as `simstream agent` does.
+  defp fake_helper(listen, token, test_pid, answers) do
     {:ok, socket} = :gen_tcp.accept(listen)
     {:ok, request} = recv_until(socket, "", "\r\n\r\n")
     assert request =~ "tuist-port-ticket t1\n"
     assert request =~ "Sec-WebSocket-Protocol: token.#{token}\r\n"
     :ok = :gen_tcp.send(socket, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
 
-    for answer <- [:ok, :not_found, :unsupported] do
-      {:ok, <<1::1, 0::3, 1::4, 1::1, len::7>>} = :gen_tcp.recv(socket, 2)
+    for answer <- answers do
+      {:ok, <<1::1, 0::3, 1::4, 1::1, short::7>>} = :gen_tcp.recv(socket, 2)
+
+      len =
+        if short == 126 do
+          {:ok, <<len::16>>} = :gen_tcp.recv(socket, 2)
+          len
+        else
+          short
+        end
+
       {:ok, mask} = :gen_tcp.recv(socket, 4)
       {:ok, masked} = :gen_tcp.recv(socket, len)
       batch = JSON.decode!(:crypto.exor(masked, mask |> :binary.copy(div(len, 4) + 1) |> binary_part(0, len)))
       send(test_pid, {:batch, batch})
 
-      reply =
-        case answer do
-          :ok ->
-            %{id: batch["id"], ok: true, device: "UDID-FROM-HELPER", results: [%{op: "tap"}]}
-
-          :not_found ->
-            %{id: batch["id"], ok: false, results: [], error: %{code: "element_not_found", message: "x", index: 0}}
-
-          :unsupported ->
-            %{id: batch["id"], ok: false, results: [], error: %{code: "unsupported", message: "x", index: 0}}
-        end
-
-      body = JSON.encode!(reply)
-      :ok = :gen_tcp.send(socket, <<1::1, 0::3, 1::4, 0::1, byte_size(body)::7>> <> body)
+      body = answer |> Map.put(:id, batch["id"]) |> JSON.encode!()
+      size = byte_size(body)
+      header = if size < 126, do: <<1::1, 0::3, 1::4, 0::1, size::7>>, else: <<1::1, 0::3, 1::4, 0::1, 126::7, size::16>>
+      :ok = :gen_tcp.send(socket, header <> body)
     end
 
     Process.sleep(:infinity)

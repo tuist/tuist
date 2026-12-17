@@ -16,6 +16,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
+  alias Tuist.Sandboxes.DeviceActions
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
@@ -192,30 +193,22 @@ defmodule Tuist.Sandboxes.Query do
   # the simulator, never from the caller, so it reaches only its own device.
   # A screenshot is always of the device: the Mac's screen shows every session.
   # Input and the accessibility tree go through the simulator's resident
-  # helper when it has one, and run as scripts otherwise.
+  # helper when it has one (`DeviceActions`), and run as scripts otherwise.
   def run({:simulator, action}, account, params)
       when action in [:launch_app, :open_url, :device_input, :device_ui, :screenshot] do
     with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
-      scripted = fn ->
-        run(
-          action,
-          account,
-          Map.merge(params, %{
-            "sandbox_id" => found.sandbox_id,
-            "session" => found.id,
-            "device" => found.device_id,
-            "target" => "device"
-          })
-        )
-      end
+      params =
+        Map.merge(params, %{
+          "sandbox_id" => found.sandbox_id,
+          "session" => found.id,
+          "device" => found.device_id,
+          "target" => "device"
+        })
 
-      if action in [:device_input, :device_ui] do
-        case Simulators.act(found, action, params) do
-          {:error, :helper_unavailable} -> scripted.()
-          result -> result
-        end
-      else
-        scripted.()
+      case action do
+        :device_input -> with {:ok, host} <- find(account, params), do: DeviceActions.input(host, params, helper: found)
+        :device_ui -> with {:ok, host} <- find(account, params), do: DeviceActions.describe(host, params, helper: found)
+        action -> run(action, account, params)
       end
     end
   end
@@ -294,11 +287,11 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   def run(:device_input, account, params) do
-    with {:ok, found} <- find(account, params), do: Devices.input(found, params)
+    with {:ok, found} <- find(account, params), do: DeviceActions.input(found, params)
   end
 
   def run(:device_ui, account, params) do
-    with {:ok, found} <- find(account, params), do: Devices.describe_ui(found, params["device"], params["session"])
+    with {:ok, found} <- find(account, params), do: DeviceActions.describe(found, params)
   end
 
   def run(:screenshot, account, params) do
@@ -1231,6 +1224,30 @@ defmodule Tuist.Sandboxes.Query do
       {:not_found, "element_not_found",
        "No element with that accessibility `id` or `label` appeared within 5 seconds. Read the screen with `get_sandbox_device_ui` and tap by an `id` or `label` it lists, or by `x` and `y`."}
 
+  defp describe({:element_not_found, message, _matches}),
+    do:
+      {:not_found, "element_not_found",
+       message <>
+         " Act on what the screen offers: `get_sandbox_device_ui` with `short: true` lists it, or pass `then_describe: true` with your inputs."}
+
+  defp describe({:element_ambiguous, message, matches}),
+    do:
+      {:conflict, "element_ambiguous",
+       "#{message} Matches: #{element_list(matches)} Nothing was sent. Act on one by its `id`, or by `x` and `y`."}
+
+  defp describe({:element_disabled, message, matches}),
+    do:
+      {:conflict, "element_disabled",
+       "#{message} It is #{element_list(matches)} Nothing was sent. Fill in what it waits for, or pass a longer `wait_seconds`."}
+
+  defp describe({:element_covered, message, matches}),
+    do:
+      {:conflict, "element_covered",
+       "#{message} It is #{element_list(matches)} Nothing was sent. Dismiss what covers it (the keyboard goes with a tap outside it or Return), or act on what the screen offers."}
+
+  defp describe({:not_a_field, message, _matches}),
+    do: {:bad_request, "not_a_field", message <> " Nothing was sent. `fill` takes a text field."}
+
   defp describe(:not_recording),
     do:
       {:conflict, "not_recording",
@@ -1274,7 +1291,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another
@@ -1757,5 +1774,25 @@ defmodule Tuist.Sandboxes.Query do
       has_next_page: page * size < count,
       has_previous_page: page > 1
     }
+  end
+
+  # "a Button \"Sign In\" (id sign-in) at (201, 640)", so the agent can retry
+  # by an `id` or a point without reading the screen again.
+  defp element_list(matches) do
+    Enum.map_join(matches, "; ", fn element ->
+      label = if element["label"], do: " #{inspect(element["label"])}", else: ""
+      id = if element["id"], do: " (id #{inspect(element["id"])})", else: ""
+
+      point =
+        case element["frame"] do
+          %{"x" => x, "y" => y, "width" => width, "height" => height} ->
+            " at (#{round(x + width / 2)}, #{round(y + height / 2)})"
+
+          _ ->
+            ""
+        end
+
+      "a #{element["type"]}#{label}#{id}#{point}"
+    end) <> "."
   end
 end

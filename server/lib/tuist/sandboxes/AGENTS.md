@@ -1694,7 +1694,32 @@ socket, the poller and the caller share a replica:
   and the accessibility tree go through AXe, which the runner image pins at
   `/opt/axe/axe` (GPL-3.0-only: call it as a process, never link its code)
   and which needs a UDID, so those scripts resolve the device among the booted
-  ones first; typed text reaches AXe through stdin. `create_device` clones a
+  ones first; typed text reaches AXe through stdin. iOS input and
+  `describe-ui` run as one batch of ops (`Devices.batch/3`, `devices/batch.py`:
+  `find`, `tap`, `fill`, `settle`, `describeUI` and the plain inputs), the
+  request shape of the resident helper per simulator, so that helper or an
+  engine replacing AXe can take batches over while
+  `Tuist.Sandboxes.DeviceActions` keeps what agents see: the tree reduced to
+  `screen` (`affordances` with the exact input for each, `disabled`, `text`),
+  and `then_describe`, which settles before reading so an agent needs no
+  sleep. A tap or fill by label or id waits up to `wait_seconds` (5 s) for one
+  enabled match and taps its center, not AXe's own label tap, which refused
+  visible elements as not hittable and timed out on identifiers inside remote
+  views (a system sheet appears twice in AXe's tree, so `find` dedupes by type,
+  label, id and frame). It refuses `element_ambiguous` and `element_disabled`
+  (409) with the matches listed, once the screen holds still. AXe's tree has
+  no notion of what is drawn over what, so `screen` and `find` treat a later
+  sibling spanning the screen (a sheet, an alert, the keyboard) as covering
+  the box around each of its surfaces' non-group elements, and leave out
+  elements whose center it covers (`DeviceActions.overlay/2` and
+  `batch.py`'s `overlay`, kept in step): before it, a tap by id on a sign-in
+  sheet's Continue with the keyboard up landed on the keyboard and changed
+  nothing. A tap whose only matches are covered waits, then answers
+  `element_covered` (409). The keyboard's keys (under `UIKeyboardLayout*`)
+  are never affordances; `screen.keyboard` says it is up. Settle compares
+  tree reads (type, label, id, value, enabled and whole-point frames, since
+  AXe's key order varies) until one 300 ms apart agree, for at most 5 s; the
+  helper settles on the framebuffer instead. `create_device` clones a
   shut-down device the image warmed (about 4 s to boot against about 30 for a
   new one), never one it made itself, and `delete_device` removes only devices
   it made (listed in the guest's `~/.tuist/created-devices`, or any in a
@@ -1767,10 +1792,10 @@ socket, the poller and the caller share a replica:
   was encountered"), so these run through `checked`, which fails on that
   output. `privacy grant` for an app that is not installed succeeds doing
   nothing, so it and `push` check the app first (`app_not_found`). `pinch` and
-  `rotate` are AXe gestures in the input script, which they run even on a
-  simulator with a resident helper (`Devices.helper_op/1` answers
-  `:helper_unavailable` for them); AXe's `rotate` fails when the app on screen
-  does not take the orientation.
+  `rotate` are AXe gestures `batch.py` sends, even on a simulator with a
+  resident helper, which can't send them yet (`DeviceActions.input/3`); an
+  image whose AXe predates them answers `input_unavailable`, and AXe's
+  `rotate` fails when the app on screen does not take the orientation.
   A simulator's live view (`Simulators.view/2`) runs simstream
   (`infra/simstream`, at `/opt/simstream/simstream` on the Mac) as a sandbox
   command on a Mac port only that simulator uses (`view_port`, 3300–3399,
@@ -1785,15 +1810,24 @@ socket, the poller and the caller share a replica:
   streams saturate the Mac's encoder. Reopening a view that already serves
   skips the wait exec.
   Device input and the accessibility tree of an iOS simulator go through its
-  resident helper first (`Simulators.act/3`): `simstream agent` on the
-  simulator's `helper_port` (3400–3499), which the create script installs as
-  a launch agent in the Mac's GUI session and the delete script removes.
+  resident helper first: `simstream agent` on the simulator's `helper_port`
+  (3400–3499), which the create script installs as a launch agent in the
+  Mac's GUI session and the delete script removes. The helper runs only
+  primitives (`describe_ui`, `settle`, and taps, swipes, keys and buttons at
+  points); every rule about elements (finding by label or id, refusing
+  ambiguous, disabled or covered ones, `screen`) stays in
+  `DeviceActions`, which polls the helper's tree every 100 ms while it waits.
+  A fill taps the field through the helper and replaces its text with
+  `batch.py`'s `replace_text`, since selecting the old text takes Cmd+A,
+  which the helper lacks.
   Never run it as a sandbox command: a running command keeps the Mac from
   pausing. `SimulatorHelper` keeps one WebSocket per simulator per replica
   through `Sandboxes.open_port` and closes it after 10 s idle, so the Mac
   still pauses between bursts; it is a disposable cache. An answer of
   `helper_unavailable` (no helper, an older image, text or buttons SimEngine
-  can't send) runs the action's script instead, so keep the scripts working.
+  can't send) before the input went out runs the action's script instead, so
+  keep the scripts working; after it, the answer is `simulator_failed`, so an
+  input never runs twice.
   The dashboard page `/:account/simulators/:id` (`TuistWeb.SimulatorLive`,
   the `SimulatorScreen` hook) plays the same stream in the browser, and the
   view API and MCP tool return it as `dashboard_url`, the link an agent gives

@@ -450,16 +450,18 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       text = "x\"; rm -rf ~; echo \""
 
       expect(Sandboxes, :exec, 3, fn %Sandbox{id: ^id}, ["/bin/bash", "-c", script], opts ->
-        assert script == Devices.input_script()
+        assert script == Devices.batch_script()
         refute script =~ "rm -rf"
-        send(self(), {:env, opts[:env]})
-        {:ok, %{exit_code: 0, stdout: udid, stderr: ""}}
+        %{"ops" => ops} = JSON.decode!(opts[:env]["TUIST_OPS"])
+        send(self(), {:batch, opts[:env]["TUIST_DEVICE"], ops})
+        results = Enum.map(ops, fn _op -> %{"ok" => true} end)
+        {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: udid, results: results, failed: nil}), stderr: ""}}
       end)
 
       assert %{"structuredContent" => %{"input" => "type", "device" => ^udid}} =
                SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "type", "text" => text}))
 
-      assert_received {:env, %{"TUIST_INPUT" => "type", "TUIST_TEXT" => ^text, "TUIST_DEVICE" => "booted"}}
+      assert_received {:batch, "booted", [%{"op" => "type", "text" => ^text}]}
 
       SendSandboxDeviceInput.call(
         conn,
@@ -473,19 +475,96 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
         })
       )
 
-      assert_received {:env,
-                       %{
-                         "TUIST_X" => "200",
-                         "TUIST_Y" => "600.5",
-                         "TUIST_END_X" => "200",
-                         "TUIST_END_Y" => "0",
-                         "TUIST_DEVICE" => "iPhone 17 Pro"
-                       }}
+      assert_received {:batch, "iPhone 17 Pro",
+                       [%{"op" => "swipe", "x" => 200, "y" => 600.5, "end_x" => 200, "end_y" => 0}]}
 
-      # An element wins over coordinates.
+      # An element wins over coordinates, and waits 5 seconds unless told otherwise.
       SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "tap", "label" => "General", "x" => 1, "y" => 2}))
-      assert_received {:env, %{"TUIST_LABEL" => "General"} = env}
-      refute Map.has_key?(env, "TUIST_X")
+      assert_received {:batch, _device, [%{"op" => "tap", "label" => "General", "wait_ms" => 5000} = op]}
+      refute Map.has_key?(op, "x")
+    end
+
+    test "then_describe answers the settled screen with ready inputs", %{conn: conn, args: args} do
+      field = fn label, value ->
+        %{"type" => "TextField", "AXLabel" => label, "AXValue" => value, "enabled" => true, "frame" => frame(20, 200)}
+      end
+
+      before_tree = [%{"type" => "Application", "AXLabel" => "App", "frame" => frame(0, 0, 402, 874), "children" => []}]
+
+      after_tree = [
+        %{
+          "type" => "Application",
+          "AXLabel" => "App",
+          "frame" => frame(0, 0, 402, 874),
+          "children" => [
+            %{"type" => "StaticText", "AXLabel" => "Sign in", "frame" => frame(20, 80)},
+            field.("Email", nil),
+            %{
+              "type" => "Button",
+              "AXLabel" => "Continue",
+              "AXUniqueId" => "continue",
+              "enabled" => false,
+              "frame" => frame(20, 400),
+              "children" => [%{"type" => "StaticText", "AXLabel" => "Continue", "frame" => frame(20, 400)}]
+            }
+          ]
+        }
+      ]
+
+      expect(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        assert [
+                 %{"op" => "describeUI"},
+                 %{"op" => "tap", "id" => "sign-in"},
+                 %{"op" => "settle"},
+                 %{"op" => "describeUI"}
+               ] =
+                 JSON.decode!(opts[:env]["TUIST_OPS"])["ops"]
+
+        results = [
+          %{"ok" => true, "tree" => before_tree},
+          %{"ok" => true, "element" => %{"type" => "Button", "id" => "sign-in"}},
+          %{"ok" => true, "settled" => true, "waited_ms" => 640},
+          %{"ok" => true, "tree" => after_tree}
+        ]
+
+        {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: "UDID", results: results, failed: nil}), stderr: ""}}
+      end)
+
+      assert %{
+               "structuredContent" => %{
+                 "element" => %{"id" => "sign-in"},
+                 "screen" => %{
+                   "changed" => true,
+                   "settled" => true,
+                   "settle_ms" => 640,
+                   "affordances" => [%{"type" => "TextField", "input" => %{"input" => "fill", "label" => "Email"}}],
+                   "disabled" => [%{"type" => "Button", "id" => "continue"}],
+                   "text" => ["Sign in"]
+                 }
+               }
+             } =
+               SendSandboxDeviceInput.call(
+                 conn,
+                 Map.merge(args, %{"input" => "tap", "id" => "sign-in", "then_describe" => true})
+               )
+    end
+
+    test "an ambiguous label sends nothing and names every match", %{conn: conn, args: args} do
+      matches = [
+        %{"type" => "Button", "label" => "Next", "id" => "next-top", "frame" => frame(0, 100, 100, 40)},
+        %{"type" => "Button", "label" => "Next", "frame" => frame(0, 700, 100, 40)}
+      ]
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+        result = %{"ok" => false, "error" => "element_ambiguous", "message" => "2 elements match.", "matches" => matches}
+        {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: "UDID", results: [result], failed: 0}), stderr: ""}}
+      end)
+
+      assert %{"isError" => true, "content" => [%{"text" => "code: element_ambiguous\n" <> text}]} =
+               SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "tap", "label" => "Next"}))
+
+      assert text =~ ~s|a Button "Next" (id "next-top") at (50, 120)|
+      assert text =~ ~s|a Button "Next" at (50, 720)|
     end
 
     test "an incomplete input fails before anything runs in the sandbox", %{conn: conn, args: args} do
@@ -503,8 +582,12 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "a missing element and an image without AXe have their own codes", %{conn: conn, args: args} do
       stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
-        exit_code = if opts[:env]["TUIST_LABEL"], do: 8, else: 7
-        {:ok, %{exit_code: exit_code, stdout: "", stderr: ""}}
+        if opts[:env]["TUIST_OPS"] do
+          result = %{"ok" => false, "error" => "element_not_found", "message" => "No element on screen has it."}
+          {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: "U", results: [result], failed: 0}), stderr: ""}}
+        else
+          {:ok, %{exit_code: 7, stdout: "", stderr: ""}}
+        end
       end)
 
       assert %{"isError" => true, "content" => [%{"text" => "code: element_not_found\n" <> _}]} =
@@ -536,7 +619,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "the log names the kind of input, never its text", %{conn: conn, args: args} do
       Logger.put_module_level(Sandboxes, :info)
-      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "UDID", stderr: ""}} end)
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+        {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: "U", results: [%{"ok" => true}], failed: nil}), stderr: ""}}
+      end)
 
       log =
         capture_log([level: :info], fn ->
@@ -1010,4 +1096,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
                })
     end
   end
+
+  defp frame(x, y, width \\ 200, height \\ 44), do: %{"x" => x, "y" => y, "width" => width, "height" => height}
 end
