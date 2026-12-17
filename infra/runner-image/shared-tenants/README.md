@@ -54,38 +54,55 @@ Reported, not failures: every user's process arguments are visible (macOS has no
 mode is on. A second tenant's simulator boots in 24 to 86 s because the tenant
 has no login session.
 
-### With SIP on (2026-12-17, partial)
+### With SIP on (2026-12-17)
 
-Image `tuist-runner:macos-bundle-27-macos-27-0.90.1-stacked-sip-on`, runs
-[49863491240](https://github.com/tuist/tuist/actions/runs/49863491240) and
-[50009819611](https://github.com/tuist/tuist/actions/runs/50009819611). Each
-check gets 60 s; one that runs out fails as hung.
+Image `tuist-runner:macos-bundle-27-macos-27-0.90.1-stacked-sip-on`, derived
+from release 0.90.1 by `runner-image-sip-on.yml`, run end to end by
+`shared-tenant-escape-test.yml` in
+[run 50093012989](https://github.com/tuist/tuist/actions/runs/50093012989)
+(8 vCPU and 8 GiB, all runner-image-builder-2's 16 GiB host allows; the image
+default of 4 vCPU starved the guest once two simulators booted). The suite took
+19 minutes: 7 checks failed, everything else passed.
 
-`harden` finishes in about 2.5 min, but with SIP on three writes block instead
-of failing, and `bounded` gives up on each after 10 s: `launchctl config user
-umask 077`, and writing `/usr/lib/cron/cron.allow` and `/usr/lib/cron/at.allow`.
-After the network wall's LaunchDaemon started, `pfctl -a tuist-tenants -s
-rules` printed no rules 3 s later, so it is unverified that the wall loads with
-SIP on.
+`harden` finishes in about 2.5 minutes. Three writes block instead of failing
+with SIP on and `bounded` gives up on each after 10 s: `launchctl config user
+umask 077` (tenants still get 077 through `exec`), and writing
+`/usr/lib/cron/cron.allow` and `/usr/lib/cron/at.allow`.
 
-Passed: SIP enabled, the ten group checks, `sudo`, `su`, launchctl into the
-other tenant's domain, every home, `/tmp`, `/var/tmp` and `/Users/Shared`
-check, and tenant files defaulting to `600`.
+Passed with SIP on: SIP enabled; the tenant in none of the ten groups; `sudo`,
+`su` and launchctl into the other tenant's domain denied; every home, `/tmp`,
+`/var/tmp` and `/Users/Shared` check, and tenant files default to `600`;
+signals and `task_for_pid` on other tenants and the runner denied; the network
+wall loads and every network check passes; the other tenant's device is not
+listed and can't be screenshotted, opened or read; a tenant screenshots its
+own device; a simulator process runs host binaries as its tenant but still
+can't reach the other tenant's listener or home; removal leaves no processes.
 
 Failed:
 
-- **`crontab -` and `at` hang** as a tenant instead of being refused. Whether
-  the entry is installed after all is unverified.
-- **World-writable paths `harden` fixes with SIP off stay open**:
-  directories without the sticky bit (`/Library/Preferences/Audio/Data`,
+- **`crontab -` and `at` hang** as a tenant instead of being refused. The
+  hung processes are sleeping (`S`), not stuck in the kernel, and TCC logged no
+  prompt for them. Whether an entry lands is unverified.
+- **World-writable paths `harden` fixes with SIP off stay open**: directories
+  without the sticky bit (`/Library/Preferences/Audio/Data`,
   `/Library/AppStore`, `/System/Library/AssetsV2/locks/...`) and files
   (`/Library/Apple/System/Library/Receipts/com.apple.files.data-template.plist`,
-  `/private/var/db/spindump/UUIDToBinaryLocations`). Presumably SIP refuses
-  the chmod; unverified.
-- **The host share is listable**: `/Volumes/My Shared Files` shows `env`. On a
-  sandbox that share holds `tuist.env`, so a shared VM must not mount it where
-  tenants can read it.
+  `/private/var/db/spindump/UUIDToBinaryLocations`). Presumably SIP refuses the
+  chmod; unverified.
+- **The host share is listable**: `/Volumes/My Shared Files` shows `env`, which
+  holds `tuist.env` on a sandbox. A shared VM must not mount tenant-readable
+  shares.
+- **`openurl` on a tenant's own device** timed out (`NSPOSIXErrorDomain` 60)
+  right after the second device booted. It also failed in the earlier run;
+  whether load or SIP causes it is unverified.
+- **Removing a tenant doesn't finish**: `dscl . -delete /Users/<tenant>` was
+  still running after 180 s, and the scan for the tenant's leftover files
+  didn't finish in 180 s either. An earlier run found its `/tmp` file and
+  simulator files under `/private/var/tmp` left behind.
 
-The suite then hung for 20 minutes in the setuid/setgid `find /` run as root,
-which has no time limit, so no process, network or simulator check has run with
-SIP on.
+Reported, not failures: Developer mode is on, process arguments are visible,
+the setuid scan of `/` doesn't finish in 180 s, and a tenant's first simulator
+boot took 96 s and the second about 110 s. TCC refused Contacts, Calendar,
+Reminders and the microphone for the tenants' CoreSimulator and lsd without
+prompting; the image grants the simulator microphone only to `runner`, so a
+tenant's app that records audio will stall (see `infra/runner-image/AGENTS.md`).
