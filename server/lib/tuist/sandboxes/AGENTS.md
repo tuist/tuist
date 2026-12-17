@@ -1755,8 +1755,10 @@ socket, the poller and the caller share a replica:
   sandbox answers `devices_unsupported` before any exec. Never pause a
   sandbox with a running emulator: the guest panicked on restore (staging,
   2026-12-14), so the emulator runs as a sandbox command whose residency keeps
-  it awake. Android has no recording (`screenrecord` crashed the emulator
-  under SwiftShader) or crash list; crashes are in its logcat. The
+  it awake. An emulator records with its own recorder (`adb emu
+  screenrecord`; Android's `screenrecord` crashed it under SwiftShader), and
+  the stop converts the WebM to the same H.264 MP4 a Mac sends. Android has
+  no crash list; crashes are in its logcat. The
   screenshot is a scaled JPEG because synchronous exec caps stdout at 1 MiB.
 - `Tuist.Sandboxes.Simulators` (cloud simulators, table `simulators`): an
   agent asks for a simulator (`create_simulator`, `POST .../simulators`) and

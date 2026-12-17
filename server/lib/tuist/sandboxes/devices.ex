@@ -986,6 +986,59 @@ defmodule Tuist.Sandboxes.Devices do
                            rm -rf "$dir" "$ANDROID_AVD_HOME/$session.avd" "$ANDROID_AVD_HOME/$session.ini"
                            """
 
+  # The emulator records its own display (`adb emu screenrecord`, VP9 in
+  # WebM), which kept the emulator running under SwiftShader where Android's
+  # `screenrecord` crashed it (production, 2026-12-17). It needs no command
+  # of its own: the emulator's command already keeps the host awake.
+  # `$dir/recording` holds when the recording started and its file, so a
+  # start before its limit keeps it, as on a Mac. `adb emu` exits 0 even when
+  # the emulator answers `KO`, so its answer is read.
+  @android_recording """
+  rec="$dir/recording"
+  started="$(sed -n 1p "$rec" 2>/dev/null)"; file="$(sed -n 2p "$rec" 2>/dev/null)"
+  """
+
+  # Scaled like a screenshot, to the longer side's #{@max_side} pixels.
+  @android_record_start_script @android_prelude <>
+                                 @android_recording <>
+                                 """
+                                 require_emulator
+                                 [ -n "$started" ] && [ $(( $(date +%s) - started )) -lt #{@max_recording_seconds} ] && exit 0
+                                 size="$(a shell wm size | tr -d '\\r' | awk -F'[ x]' -v m=#{@max_side} '/^Physical size/ {
+                                   w = $3; h = $4; l = (w > h ? w : h); if (l > m) { w = int(w * m / l / 2) * 2; h = int(h * m / l / 2) * 2 }
+                                   print w "x" h }')"
+                                 new="$dir/video-$(date +%s).webm"
+                                 out="$(a emu screenrecord start ${size:+--size "$size"} --time-limit #{@max_recording_seconds} "$new" | tr -d '\\r')"
+                                 case "$out" in
+                                   *"already started"*) exit 0 ;;
+                                   OK*) ;;
+                                   *) echo "$out" >&2; exit 1 ;;
+                                 esac
+                                 [ -z "$file" ] || rm -f "$file"
+                                 printf '%s\\n%s\\n' "$(date +%s)" "$new" > "$rec"
+                                 """
+
+  # Stops the recording, or takes the file of one that reached its limit,
+  # converts it to an H.264 MP4 like a Mac's (8 s took 1 s, production,
+  # 2026-12-17) and PUTs it to the account's storage. Prints its size in bytes.
+  @android_record_stop_script @android_prelude <>
+                                @android_recording <>
+                                """
+                                [ -z "$s" ] || a emu screenrecord stop >/dev/null 2>&1
+                                rm -f "$rec"
+                                [ -n "$file" ] && [ -s "$file" ] || exit #{@not_recording}
+                                mp4="${file%.webm}.mp4"; trap 'rm -f "$file" "$mp4"' EXIT
+                                last=""
+                                for _ in $(seq #{@recording_stop_wait_seconds}); do
+                                  now="$(stat -c %s "$file")"; [ "$now" = "$last" ] && break; last="$now"; sleep 0.5
+                                done
+                                ffmpeg -nostdin -v error -y -i "$file" -an -c:v libx264 -preset veryfast -crf 28 -pix_fmt yuv420p \\
+                                  -movflags +faststart "$mp4" >&2 || { echo "Converting the recording failed." >&2; exit 1; }
+                                curl -gfsS --retry 3 -H 'x-ms-blob-type: BlockBlob' -T "$mp4" "$TUIST_UPLOAD_URL" >&2 ||
+                                  { echo "Uploading the recording failed." >&2; exit 1; }
+                                wc -c < "$mp4" | tr -d ' '
+                                """
+
   @android_launch_script @android_prelude <>
                            """
                            require_emulator
@@ -1186,7 +1239,9 @@ defmodule Tuist.Sandboxes.Devices do
     input: @android_input_script,
     describe_ui: @android_describe_ui_script,
     screenshot: @android_screenshot_script,
-    logs: @android_logs_script
+    logs: @android_logs_script,
+    record_start: @android_record_start_script,
+    record_stop: @android_record_stop_script
   }
 
   @doc false
@@ -1550,9 +1605,13 @@ defmodule Tuist.Sandboxes.Devices do
   """
   def record_start(sandbox, opts)
 
-  # `screenrecord` crashed the emulator under SwiftShader on staging
-  # (2026-12-14), so only Macs record.
-  def record_start(%Sandbox{platform: platform}, _opts) when platform != :darwin, do: {:error, :devices_unsupported}
+  # An emulator records itself, so a script only starts it.
+  def record_start(%Sandbox{platform: :linux} = sandbox, opts) do
+    env = with_session(%{"TUIST_DEVICE" => opts[:device] || "booted"}, opts[:session])
+
+    with {:ok, _} <- run(sandbox, :record_start, env, 60, opts[:device]),
+         do: {:ok, %{device: env["TUIST_DEVICE"], recording: true, max_seconds: @max_recording_seconds}}
+  end
 
   def record_start(%Sandbox{} = sandbox, opts) do
     env = with_session(%{"TUIST_DEVICE" => opts[:device] || "booted"}, opts[:session])

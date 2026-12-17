@@ -448,6 +448,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
           %{"TUIST_APP_URL" => _} ->
             "dev.tuist.android"
 
+          %{"TUIST_UPLOAD_URL" => _} ->
+            "4096\n"
+
           %{"TUIST_DEVICE" => "iPhone" <> _ = type} ->
             udid = String.upcase(Ecto.UUID.generate())
             device = %{"name" => type, "udid" => udid, "state" => "Booted", "isAvailable" => true}
@@ -525,9 +528,15 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     assert {:error, :preview_not_runnable} = Simulators.install(emulator, {:preview, ios_preview.id}, subject: subject)
 
-    # Android has no screen recording yet.
-    assert {:error, :devices_unsupported} =
-             Query.run({:simulator, :record_start}, account, %{"simulator_id" => emulator.id})
+    # The emulator records itself: the start is a script, not a command of
+    # its own, and the stop hands back an MP4 as a Mac does.
+    args = %{"simulator_id" => emulator.id}
+    assert_received {:emulator, _second_emulator}
+    assert {:ok, %{recording: true, max_seconds: 300}} = Query.run({:simulator, :record_start}, account, args)
+    refute_received {:emulator, _}
+
+    assert {:ok, %{size_bytes: 4096, mime_type: "video/mp4"}} = Query.run({:simulator, :record_stop}, account, args)
+    assert_received {:exec, %{"TUIST_UPLOAD_URL" => _, "TUIST_SESSION" => ^session}}
   end
 
   test "Android creates claim the warm pool's unowned emulators with their hosts, within their own limits" do
