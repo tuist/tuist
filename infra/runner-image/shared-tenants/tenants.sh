@@ -158,16 +158,6 @@ remove() {
 
   local userdir
   userdir=$(dirname "$(sudo -u "$name" getconf DARWIN_USER_DIR)")
-  # With SIP on, dscl . -delete of a user didn't return in 180 s. sysadminctl
-  # goes through the supported path (it also clears the user's secure token
-  # and keychain state); dscl stays as the fallback, time-limited.
-  BOUND=120 bounded "sysadminctl -deleteUser $name" sysadminctl -deleteUser "$name" -keepHome
-  if dscl . -read "/Users/$name" >/dev/null 2>&1; then
-    BOUND=120 bounded "dscl . -delete /Users/$name" dscl . -delete "/Users/$name"
-  fi
-  dscl . -read "/Users/$name" >/dev/null 2>&1 && die "could not delete the user $name"
-  dscl . -read "/Groups/$name" >/dev/null 2>&1 &&
-    BOUND=60 bounded "dscl . -delete /Groups/$name" dscl . -delete "/Groups/$name"
   rm -rf "/Users/$name" "$userdir" "/private/var/db/mds/messages/$uid"
   rm -f "/private/var/db/com.apple.xpc.launchd/disabled.$uid.plist" \
     "/private/var/db/com.apple.xpc.launchd/loginitems.$uid.plist"
@@ -180,6 +170,16 @@ remove() {
   left=$(find "/Users/$name" "${SHARED_DIRS[@]}" /private/var/folders /Library/Caches /private/var/db/diagnostics \
     -xdev -user "$uid" -print -quit 2>/dev/null || true)
   [ -z "$left" ] || echo "tenants.sh: $name still owns $left (UID $uid is never reused)" >&2
+  # The record goes last: with SIP on its deletion stalls in opendirectoryd
+  # (dscl . -delete didn't return in 180 s), and the tenant's files must be
+  # gone either way. sysadminctl first, then a time-limited dscl.
+  BOUND=120 bounded "sysadminctl -deleteUser $name" sysadminctl -deleteUser "$name" -keepHome
+  if dscl . -read "/Users/$name" >/dev/null 2>&1; then
+    BOUND=120 bounded "dscl . -delete /Users/$name" dscl . -delete "/Users/$name"
+  fi
+  dscl . -read "/Users/$name" >/dev/null 2>&1 && die "could not delete the user $name"
+  dscl . -read "/Groups/$name" >/dev/null 2>&1 &&
+    BOUND=60 bounded "dscl . -delete /Groups/$name" dscl . -delete "/Groups/$name"
 }
 
 case "${1-}" in

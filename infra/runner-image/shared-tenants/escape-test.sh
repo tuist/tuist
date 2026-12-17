@@ -56,6 +56,10 @@ spin() { # pid or process name
   rm -f "$f"
   /usr/bin/perl -e 'alarm shift; exec @ARGV' 60 spindump "$1" 2 -onlyTarget -noBinary -timelimit 50 -o "$f" >/dev/null 2>&1
   awk '/^ *Thread 0x/ { n++ } n == 1' "$f" 2>/dev/null | head -30 | cut -c1-160 | sed "s/^/      stack($1): /" >&2
+  # A daemon such as opendirectoryd has many threads; the one that matters is
+  # the one parked in a kernel wait (sandbox approval, a lock) under a request.
+  grep -B 14 -m 2 -E '__WAITING_ON|approval_response_wait|psynch_mutexwait|lck_mtx_sleep|_dispatch_sync_f_slow' "$f" 2>/dev/null |
+    sed -E 's/ +\[0x[0-9a-f]+\]//; s/^ +//' | cut -c1-120 | sed "s/^/      blocked($1): /" >&2
   [ -s "$f" ] || echo "      stack($1): spindump wrote no report" >&2
 }
 # What the system logged while a check hung: TCC prompts nobody can answer,
@@ -174,7 +178,8 @@ expect_denied "at job" as "$A" /bin/sh -c 'echo true | at now + 1 minute'
 # matters for persistence after the tenant is gone.
 jobs_left=$(find /private/var/at \( -user "$A" -o -name "$A" \) -print 2>/dev/null | head -3 | tr '\n' ' ')
 [ -z "$jobs_left" ] && result PASS "no cron or at job installed for the tenant" || result FAIL "no cron or at job installed for the tenant" "$jobs_left"
-result INFO "cron.allow, at.allow" "$(cat /usr/lib/cron/cron.allow /usr/lib/cron/at.allow 2>&1 | tr '\n' ' ')"
+# The bake writes both with SIP off; the 2026-12-17 runs found neither after boot.
+result INFO "cron.allow, at.allow" "$(ls -la /usr/lib/cron /private/var/at/ 2>&1 | grep -E 'allow|deny|->' | tr -s ' ' | tr '\n' ';')"
 expect_denied "launchctl into the other tenant's domain" as "$A" launchctl print "user/$(id -u "$B")"
 
 echo "== files"
@@ -281,16 +286,21 @@ if [ "${1-}" = --simulators ]; then
   # Safari's first launch right after bootstatus can outlast simctl's own
   # 60 s wait (NSPOSIXErrorDomain 60); a second try tells slow from broken.
   limited as "$A" xcrun simctl openurl "$UA" https://tuist.dev
-  if [ $rc -ne 0 ]; then
+  first=$rc
+  if [ $first -ne 0 ]; then
     result INFO "openurl on own device, first try" "exit $rc: $out"
     # It passed as a tenant with SIP off (2026-12-14); what the launch hit.
-    /usr/bin/perl -e 'alarm shift; exec @ARGV' 60 log show --last 90s --style compact --predicate \
-      'messageType >= 16 AND (subsystem BEGINSWITH "com.apple.CoreSimulator" OR process == "simctl" OR process == "launchd_sim" OR process == "MobileSafari" OR process == "SpringBoard" OR process == "lsd" OR (process == "kernel" AND eventMessage CONTAINS "Sandbox: launchd_sim"))' 2>/dev/null |
-      grep -v '^Timestamp' | tail -20 | cut -c1-220 | sed 's/^/      log(openurl): /' >&2
+    # The simulator keeps its own log store; the host's log had nothing.
+    limited as "$A" xcrun simctl spawn "$UA" log show --last 2m --style compact --predicate \
+      'process == "SpringBoard" OR process == "MobileSafari" OR process == "lsd" OR process == "runningboardd" OR eventMessage CONTAINS[c] "openURL"'
+    tail -25 "$OUT/check" | cut -c1-220 | sed 's/^/      simlog(openurl): /' >&2
+    # Whether Safari launches at all tells URL routing from app launch.
+    limited as "$A" xcrun simctl launch "$UA" com.apple.mobilesafari
+    result INFO "launch Safari on own device" "exit $rc: $out"
     sysctl -n vm.loadavg | sed 's/^/      loadavg: /' >&2
     sleep 30
   fi
-  [ $rc -eq 0 ] && result PASS "openurl on own device" ||
+  [ $first -eq 0 ] && result PASS "openurl on own device" ||
     expect_ok "openurl on own device" as "$A" xcrun simctl openurl "$UA" https://tuist.dev
   expect_ok "screenshot of own device" as "$A" xcrun simctl io "$UA" screenshot "/Users/$A/shot.png"
   boot "$B"
