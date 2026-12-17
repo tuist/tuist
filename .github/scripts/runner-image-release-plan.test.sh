@@ -54,11 +54,11 @@ previous_release() {
   printf '%s\n' "${@:3}" > "$scratch/published"
 }
 
-# $1 SHOULD_RELEASE, $2 BUILD_STANDALONE.
+# $1 SHOULD_RELEASE, $2 BUILD_STANDALONE, $3 PROFILES.
 plan() {
   rm -f "$scratch/output"
   (cd "$scratch/repo" && PATH="$scratch/bin:$PATH" GITHUB_OUTPUT="$scratch/output" \
-    SHOULD_RELEASE="$1" NEXT_VERSION_NUMBER=0.51.0 BUILD_STANDALONE="$2" bash "$SCRIPT" >/dev/null)
+    SHOULD_RELEASE="$1" NEXT_VERSION_NUMBER=0.51.0 BUILD_STANDALONE="$2" PROFILES="${3:-}" bash "$SCRIPT" >/dev/null)
 }
 
 output() {
@@ -110,6 +110,25 @@ expect stacked-carry '["27.1"]' "a moved base"
 expect manifest "[{\"xcode\":\"26.6\",\"base_digest\":\"$new\",\"standalone_base_digest\":\"$old\",\"stacked\":true},{\"xcode\":\"27.1\",\"base_digest\":\"$old\",\"standalone_base_digest\":\"$old\",\"stacked\":true,\"prebooted_simulators\":[{\"runtime\":\"iOS 27.1\",\"name\":\"iPhone Duo\"}]}]" \
   "pre-booted simulators carried with their image"
 expect build-count 0 "a moved base"
+
+# A dispatch's `profiles` rebuilds only the profiles it names. The others keep
+# the previous release's images, base digests and pre-booted simulators, even
+# with changed sources and a moved base.
+previous_release "$old" "$old" "${both_published[@]}"
+echo infra/runner-image/dispatch-poll.sh > "$scratch/changed"
+plan true false " 27.1 "
+expect release true "a profiles release"
+expect stacked-matrix "{\"include\":[{\"xcode\":\"27.1\",\"base\":\"ghcr.io/tuist/macos-tahoe-xcode@$old\",\"builder\":\"builder-a\",\"keep\":\"ghcr.io/tuist/macos-tahoe-xcode@$old\"}]}" \
+  "a profiles release"
+expect stacked-carry '["26.6"]' "a profiles release"
+expect carry '["26.6","27.1"]' "a profiles release"
+expect manifest "[{\"xcode\":\"26.6\",\"base_digest\":\"$old\",\"standalone_base_digest\":\"$old\",\"stacked\":true,\"prebooted_simulators\":[{\"runtime\":\"iOS 26.5\",\"name\":\"iPhone 17\"}]},{\"xcode\":\"27.1\",\"base_digest\":\"$old\",\"standalone_base_digest\":\"$old\",\"stacked\":true}]" \
+  "a profiles release carrying a profile over its moved base"
+if plan true false 27.9 2>/dev/null; then
+  echo "Expected a profiles release naming an unknown profile to fail." >&2
+  exit 1
+fi
+: > "$scratch/changed"
 
 previous_release "$new" "$old" "${both_published[@]}"
 plan false false

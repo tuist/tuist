@@ -54,6 +54,10 @@ on:
         description: Also rebuild the standalone images, which hosts older than macOS 27 run
         type: boolean
         default: false
+      profiles:
+        description: Comma-separated profiles to rebuild (for example bundle-27-macos-27); every other profile keeps the previous release's images. Empty rebuilds what changed.
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -156,6 +160,7 @@ jobs:
           SHOULD_RELEASE: ${{ steps.check.outputs.runner-image-should-release }}
           NEXT_VERSION_NUMBER: ${{ steps.check.outputs.runner-image-next-version-number }}
           BUILD_STANDALONE: ${{ inputs.standalone && 'true' || 'false' }}
+          PROFILES: ${{ inputs.profiles }}
         run: .github/scripts/runner-image-release-plan.sh
 
   # The standalone images, for a release dispatched with `standalone` and for
