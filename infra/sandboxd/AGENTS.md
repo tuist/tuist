@@ -208,6 +208,11 @@ memory image until they cold boot.
   template's and gives the sandbox its tag, so the guest runs the current
   binaries on the saved rootfs (`adoptCurrentBoot`). A create from an
   archive without memory does the same; one with memory keeps its kernel.
+  `archive_disks` of a snapshot saved with memory uploads the image ahead
+  of the disks, as `archive` does, so a create from the archive on a node
+  with the same `snapshot_compat` restores it warm (`memory_restored`);
+  `copy_disks` (which needs the snapshot's `memory_mb` for the image's
+  index) keeps the disks only.
   A snapshot saved with memory is cloned with its memory too when the
   create asks for its shape, no cache image or grant, and this node's
   Firecracker version and `snapshot_compat` match the ones it recorded,

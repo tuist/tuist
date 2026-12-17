@@ -270,9 +270,18 @@ func (m *Manager) ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksAr
 	var sources []archive.Source
 	closeSources := func() {}
 	var rootfsSet []int
+	// A snapshot saved with memory takes it along, so a create from the
+	// archive on any node of the same kind restores warm (createFromArchive)
+	// and the node copy can go without losing it.
+	var memory *archivedMemory
 	if err == nil {
 		sources, closeSources, err = openArchivedFiles(dir)
 		rootfsSet = loadWorkingSet(dir, rootfsWorkingSetFile, int(maxRootfsBytes/archive.MemoryChunkSize))
+	}
+	if err == nil && snap.Memory != nil {
+		if memory, err = openMemory(dir); err != nil {
+			closeSources()
+		}
 	}
 	m.snapMu.Unlock()
 	if err != nil {
@@ -287,11 +296,16 @@ func (m *Manager) ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksAr
 	if len(rootfsSet) > 0 {
 		header.RootfsWorkingSet = rootfsSet[:min(len(rootfsSet), maxRootfsWorkingSet)]
 	}
-	res, _, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, nil, args.LazyDisks, false, start)
+	if memory != nil {
+		defer memory.close()
+		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: snap.Memory.Compat, WorkingSet: archiveWorkingSet(dir, memory.size)}
+		header.CachePlaceholder = snap.Memory.CachePlaceholder
+	}
+	res, _, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, args.LazyDisks, false, start)
 	if err != nil {
 		return res, err
 	}
-	m.log.Info("disk snapshot archived", "snapshot", args.SnapshotID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "parts", len(res.Parts), "lazy_disks", res.LazyDisks, "rootfs_working_set", len(header.RootfsWorkingSet), "duration", time.Since(start))
+	m.log.Info("disk snapshot archived", "snapshot", args.SnapshotID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "parts", len(res.Parts), "lazy_disks", res.LazyDisks, "rootfs_working_set", len(header.RootfsWorkingSet), "duration", time.Since(start))
 	return res, nil
 }
 
@@ -637,6 +651,7 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 				}
 			}
 			res, err = m.warmCreate(ctx, sb, src, header.Memory.WorkingSet, header.RootfsWorkingSet, args.WorkspaceGB, uid, log)
+			res.MemoryRestored = err == nil
 			sb.mu.Lock()
 			memoryLoaded := !sb.memoryPending
 			sb.mu.Unlock()

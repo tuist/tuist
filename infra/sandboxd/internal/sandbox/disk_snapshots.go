@@ -306,7 +306,8 @@ func (m *Manager) CopyDisks(ctx context.Context, args protocol.CopyDisksArgs) (r
 	}
 	defer os.RemoveAll(tmp)
 	log := m.log.With("snapshot", args.SnapshotID)
-	header, err := m.fetchArchive(ctx, src, tmp, args.Template, args.WorkspaceGB, 0, log)
+	// Only the disks are kept: memory stays in the archive, off the node's disk.
+	header, err := m.fetchArchive(ctx, src, tmp, args.Template, args.WorkspaceGB, args.MemoryMB, log)
 	if err != nil {
 		return res, err
 	}
