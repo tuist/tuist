@@ -7,6 +7,7 @@ defmodule Tuist.MCP.Transport.Stateless do
   import Plug.Conn
 
   alias EMCP.Transport.StreamableHTTP, as: EMCPTransport
+  alias Tuist.MCP.Analytics
   alias Tuist.MCP.Events
   alias Tuist.MCP.Server
   alias Tuist.MCP.Tool
@@ -229,9 +230,14 @@ defmodule Tuist.MCP.Transport.Stateless do
     error(id, -32_601, "Method not found: #{method}")
   end
 
-  defp dispatch(conn, %{"id" => _id, "method" => method} = request, opts) do
+  defp dispatch(conn, %{"id" => _id} = request, opts) do
     server = Keyword.fetch!(opts, :server).server()
+    Analytics.measure(conn, server, fn -> handle_message(server, conn, request) end)
+  end
 
+  defp dispatch(_conn, _request, _opts), do: nil
+
+  defp handle_message(server, conn, %{"method" => method} = request) do
     response = EMCP.Server.handle_message(server, conn, request)
 
     case_result =
@@ -250,8 +256,6 @@ defmodule Tuist.MCP.Transport.Stateless do
 
     stamp_server_info(case_result, server)
   end
-
-  defp dispatch(_conn, _request, _opts), do: nil
 
   defp maybe_add_tool_descriptors(%{"tools" => tools} = result, "tools/list", server) do
     descriptors =

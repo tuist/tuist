@@ -240,6 +240,28 @@ current suppression record. Include only the requested subject's non-secret
 record, not the whole account list. Mailgun's existing suppression records and
 inbound routes remain separate during migration; do not discard them at cutover.
 
+### External MCP tool analytics
+
+ClickHouse `mcp_events` records dispatched `tools/list` and `tools/call` requests
+on `/mcp` for 30 days. It measures tool discovery, usage, failures and latency:
+UTC timestamp, kind, registered tool or `unknown`, client family, outcome,
+duration in microseconds, JSON byte counts, empty-result flag, catalog size and
+registered names. It excludes WebMCP, notifications and pre-dispatch rejections.
+No arguments, results, error messages, raw headers or customer IDs are stored.
+
+With a single UUIDv4 `X-Tuist-MCP-Thread`, `session` and (calls only) `input_tag`
+are separate HMACs scoped to the UTC day, authenticated subject and thread.
+They identify repeated calls with the same tool and arguments within that scope.
+Otherwise the tags are empty. Neither the UUID nor a lookup mapping is retained.
+There is no user, account or project key for a customer export. A retained row
+can be queried by `session` and date if the original UUID, authenticated subject,
+day and matching server secret are available to reproduce the HMAC.
+
+`mcp_daily_mv` aggregates into `mcp_daily` by day, kind, tool, client family and
+outcome for 12 months. It stores counts, byte and estimated token totals, empty
+and catalog totals, distinct offered names and latency quantiles. No correlation
+tags survive aggregation. These cross-customer totals are not customer exports.
+
 ### Agent feedback reported through the MCP server
 
 The hosted Model Context Protocol server's `report_feedback` tool does not store

@@ -213,6 +213,7 @@ defmodule TuistWeb.Endpoint do
       "sec-websocket-protocol",
       "x-csrf-token",
       "x-tuist-actor-id",
+      "x-tuist-mcp-thread",
       "x-tuist-runner-grant" | TuistWeb.OperatorGrant.credential_headers()
     ])
   end

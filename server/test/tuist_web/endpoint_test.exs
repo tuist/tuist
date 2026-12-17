@@ -75,6 +75,7 @@ defmodule TuistWeb.EndpointTest do
       |> put_req_header("authorization", "Bearer token")
       |> put_req_header("sec-websocket-protocol", "phoenix, base64url.bearer.phx.secret")
       |> put_req_header("x-tuist-actor-id", "jane.doe")
+      |> put_req_header("x-tuist-mcp-thread", Ecto.UUID.generate())
       |> put_req_header("x-tuist-runner-grant", "signed.runner.grant")
       |> put_req_header("x-csrf-token", "session-csrf-token")
       |> put_req_header("accept", "application/json")

@@ -292,6 +292,12 @@ The access token reads every project of the account through the Model Context Pr
 
 When an exchange fails, `error_description` says whether a Tuist account administrator or the agent platform has to act, and errors an administrator has to fix link to this section in `error_uri`. Claude Managed Agents reports a refused exchange as an `mcp_authentication_failed_error` session event and continues the turn without Tuist's tools.
 
+## Tool usage analytics
+
+Tuist measures how often clients list and call tools on `/mcp`, which tools they see and use, how long calls take, and whether they fail or return empty results. These measurements include the client family and request argument and response sizes, but not argument values, results, error messages or account identifiers. Tuist keeps individual measurements for 30 days and daily totals and latency statistics for 12 months.
+
+Clients can optionally send `X-Tuist-MCP-Thread` with a fresh random UUIDv4 per conversation. This lets Tuist count repeated calls with the same arguments within that conversation and UTC day. Tuist stores keyed hashes, not the UUID. Never send a conversation title, user identifier or credential. Omit the header to disable this correlation. It has no effect on authentication or MCP sessions.
+
 ## WebMCP
 
 In browsers that support [WebMCP](https://webmachinelearning.github.io/webmcp), Tuist's pages register tools with `document.modelContext`, so agents built into the browser can call them without any extra configuration. The calls run on the Tuist server.
