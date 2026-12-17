@@ -2,6 +2,7 @@
 <html
   lang={TuistWeb.Locale.language_tag(Gettext.get_locale())}
   dir={TuistWeb.Locale.direction(Gettext.get_locale())}
+  data-theme={assigns[:fixed_theme]}
   class="[scrollbar-gutter:stable]"
 >
   <head>
@@ -50,7 +51,7 @@
       key off data-theme, its colors off color-scheme). Canvas hooks resolve
       token colors at mount, so they listen for tuist:theme-change to
       re-resolve. --%>
-    <script nonce={get_csp_nonce()}>
+    <script :if={!assigns[:fixed_theme]} nonce={get_csp_nonce()}>
       (function() {
         function preferredTheme() {
           try {

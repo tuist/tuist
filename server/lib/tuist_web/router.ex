@@ -785,6 +785,10 @@ defmodule TuistWeb.Router do
         metadata: @marketing_route_metadata,
         private: %{locale: "en"}
     end
+
+    get "/wrapped", MarketingController, :wrapped,
+      metadata: @marketing_route_metadata,
+      private: %{locale: "en"}
   end
 
   # The newsletter forms are submitted from cached marketing pages whose

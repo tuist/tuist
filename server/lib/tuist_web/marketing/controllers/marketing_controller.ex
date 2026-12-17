@@ -489,6 +489,31 @@ defmodule TuistWeb.Marketing.MarketingController do
     render(conn, :about, layout: false)
   end
 
+  def wrapped(conn, _params) do
+    title = "Tuist Wrapped 2026: how teams built this year"
+
+    conn
+    |> assign_structured_data(
+      get_breadcrumbs_structured_data([
+        {"Tuist", Tuist.Environment.app_url(path: ~p"/")},
+        {"Wrapped 2026", Tuist.Environment.app_url(path: ~p"/wrapped")}
+      ])
+    )
+    |> assign(:head_title, title)
+    |> assign(
+      :head_description,
+      "See how teams used Tuist in 2026 to automate builds, reuse cached work and skip tests they didn't need to run."
+    )
+    |> assign(:head_image, SocialCards.image_url("wrapped"))
+    |> assign(:head_image_dimensions, {1200, 630})
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:english_only, true)
+    |> assign(:fixed_theme, "dark")
+    # A full-screen scene: no support chat bubble over the canvas.
+    |> assign(:support_chat_disabled?, true)
+    |> render(:wrapped, layout: false)
+  end
+
   def brand(conn, _params) do
     conn
     |> assign_structured_data(get_organization_structured_data())
@@ -878,6 +903,7 @@ defmodule TuistWeb.Marketing.MarketingController do
 
     entries =
       localized_entries ++
+        [sitemap_entry("/wrapped", nil)] ++
         case_study_entries ++
         page_entries ++
         guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries ++ zero_to_bazel_entries

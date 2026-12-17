@@ -113,6 +113,7 @@ blocked_account_handles = [
   "maintenance",
   "changelog",
   "roadmap",
+  "wrapped",
   "beta",
   "alpha",
   "test",

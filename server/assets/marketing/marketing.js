@@ -94,6 +94,8 @@ const hooks = {
     import("noora/hooks/hooks.js").then(({ NooraFilterValueForm }) => ({ default: NooraFilterValueForm })),
   ),
   BuildTimeline: lazyHook(() => import("../app/js/BuildTimeline.js")),
+  // The /wrapped world: its renderer and point-cloud generators.
+  WrappedWorld: lazyHook(() => import("./js/wrapped/world.js")),
   ...colocatedHooks,
 };
 

@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
+// The hook's imports are left out, and the land it imports is put in its place.
+const land = readFileSync(new URL("../lib/land.js", import.meta.url), "utf8").replace(
+  "export function getLand",
+  "function getLand",
+);
 const source = readFileSync(new URL("./dither-globe.js", import.meta.url), "utf8")
+  .replace('import { getLand } from "../lib/land.js";', land)
   .replace('import { onThemeChange } from "../lib/theme.js";', "")
   .replace("export const DitherGlobe =", "globalThis.hook =");
 const context = {};
