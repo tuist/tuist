@@ -30,7 +30,7 @@ defmodule Tuist.Sandboxes.DeviceActionsTest do
              %{"input" => "tap", "label" => "Wi-Fi"},
              %{"input" => "tap", "label" => "Bluetooth"},
              %{"input" => "tap", "x" => 100.0, "y" => 222.0},
-             %{"input" => "tap", "x" => 400.0, "y" => 222.0},
+             %{"input" => "tap", "x" => 351.0, "y" => 222.0},
              %{"input" => "tap", "id" => "airplane"},
              %{"input" => "tap", "id" => "airplane-switch"},
              %{"input" => "fill", "label" => "Search"}
@@ -79,6 +79,44 @@ defmodule Tuist.Sandboxes.DeviceActionsTest do
 
     assert screen.keyboard
     refute "Hidden by the keyboard" in screen.text
+  end
+
+  test "an app's own layers cover nothing, text that only shows is no field, and a tall element is tapped where it shows" do
+    # Safari's start page in landscape, as AXe reads it: the window's content
+    # lists the toolbar, then a full-screen start page whose tab bar sits
+    # hidden at the top, over the toolbar's spot.
+    tree = [
+      element("Application", "Safari", nil, 0, 0, 874, 402, [
+        element("Group", nil, nil, 0, 0, 874, 402, [
+          element("Group", nil, nil, 0, 0, 874, 402, [
+            element("Group", nil, nil, 0, 0, 874, 402, [
+              element("Group", nil, "Toolbar", 0, 0, 874, 64, [
+                element("Button", "Back", "back", 72, 10, 44, 44),
+                element("TextField", "Address", "address", 257, 10, 360, 44)
+              ]),
+              element("Group", nil, nil, 0, 0, 874, 402, [
+                element("TabGroup", nil, nil, 78, 0, 718, 44, [
+                  element("RadioButton", "Start Page", "start-page", 78, 0, 179, 44)
+                ]),
+                # A privacy text with a link, taller than the screen.
+                element("TextArea", nil, nil, 150, 190, 574, 6143, [
+                  element("StaticText", nil, nil, 150, 190, 574, 6143, [
+                    element("Link", "Learn More…", "learn-more", 150, 6353, 131, 26)
+                  ])
+                ])
+              ])
+            ])
+          ])
+        ])
+      ])
+    ]
+
+    assert Enum.map(DeviceActions.screen(tree).affordances, & &1.input) == [
+             %{"input" => "tap", "id" => "back"},
+             %{"input" => "fill", "id" => "address"},
+             %{"input" => "tap", "id" => "start-page"},
+             %{"input" => "tap", "x" => 437.0, "y" => 296.0}
+           ]
   end
 
   defp element(type, label, id, x, y, width \\ 200, height \\ 44, children \\ []) do

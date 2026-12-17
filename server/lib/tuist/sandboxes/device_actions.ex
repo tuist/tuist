@@ -137,9 +137,9 @@ defmodule Tuist.Sandboxes.DeviceActions do
   end
 
   defp helper_send(helper, %{op: "fill"} = op, params) do
-    with {:ok, node} <- find(helper, op),
+    with {:ok, node, point} <- find(helper, op),
          :ok <- field(node, op),
-         {:ok, device} <- helper_tap(helper, node) do
+         {:ok, device} <- helper_tap(helper, point) do
       # The text goes in by script: selecting it takes Cmd+A, which the helper lacks.
       Process.sleep(@focus_ms)
       replace = %{op: "replace_text", text: op.text, clear: present?(node["AXValue"])}
@@ -151,8 +151,8 @@ defmodule Tuist.Sandboxes.DeviceActions do
   end
 
   defp helper_send(helper, %{op: "tap"} = op, _params) when is_map_key(op, :id) or is_map_key(op, :label) do
-    with {:ok, node} <- find(helper, op),
-         {:ok, device} <- helper_tap(helper, node),
+    with {:ok, node, point} <- find(helper, op),
+         {:ok, device} <- helper_tap(helper, point),
          do: {:ok, device, summary(node)}
   end
 
@@ -160,9 +160,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
     with {:ok, reply} <- helper_run(helper, [op]), do: {:ok, reply["device"], nil}
   end
 
-  defp helper_tap(helper, node) do
-    %{"x" => x, "y" => y} = center(node)
-
+  defp helper_tap(helper, %{"x" => x, "y" => y}) do
     case helper_run(helper, [%{op: "tap", x: x, y: y}]) do
       {:ok, reply} -> {:ok, reply["device"]}
       error -> error
@@ -230,7 +228,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
 
       cond do
         match?([_], found) and hd(found)["enabled"] != false ->
-          {:ok, hd(found)}
+          {:ok, hd(found), center(hd(found), bounds(tree))}
 
         length(found) > 1 and current == previous ->
           ambiguous(found, op)
@@ -265,10 +263,24 @@ defmodule Tuist.Sandboxes.DeviceActions do
         Enum.map(Enum.take(found, 10), &summary/1)}}
 
   defp field(node, op) do
-    if node["type"] in @fields.ios,
-      do: :ok,
-      else: {:error, {:not_a_field, "The #{selector_text(op)} is a #{node["type"]}, not a text field.", [summary(node)]}}
+    cond do
+      fillable?(node, :ios) ->
+        :ok
+
+      node["type"] in @fields.ios ->
+        {:error, {:not_a_field, "The #{selector_text(op)} is a #{node["type"]} that only shows text.", [summary(node)]}}
+
+      true ->
+        {:error, {:not_a_field, "The #{selector_text(op)} is a #{node["type"]}, not a text field.", [summary(node)]}}
+    end
   end
+
+  # Text that only shows, such as a paragraph with links, reads as a TextArea
+  # too, and typing into it does nothing: a field holding a link is not one.
+  # (Its role description, "Group", does not tell: Messages' editable message
+  # field has it as well.)
+  defp fillable?(node, platform),
+    do: node["type"] in @fields[platform] and not Enum.any?(all_elements(node["children"] || []), &(&1["type"] == "Link"))
 
   defp selector_text(%{id: id}), do: "element with the identifier #{JSON.encode!(id)}"
   defp selector_text(%{label: label}), do: "element with the label #{JSON.encode!(label)}"
@@ -276,7 +288,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
 
   # Keep in step with `devices/batch.py`'s `matches`: the outermost visible
   # elements whose label or identifier is exactly the selector's, split into
-  # those a tap reaches and those under a sheet or the keyboard (`overlay/2`).
+  # those a tap reaches and those under a sheet or the keyboard (`covers_for/3`).
   # A remote view (a system sheet) appears twice in AXe's tree, so copies with
   # the same type, label, identifier and frame are one element, and a button
   # and the text inside it share a label, so actionable ones count first.
@@ -294,7 +306,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
     nodes
     |> Enum.with_index(1)
     |> Enum.reduce(acc, fn {node, later}, {found, hidden} ->
-      covers = context.covers ++ Enum.concat(Enum.drop(overlays, later))
+      covers = covers_for(node, Enum.drop(overlays, later), context)
 
       hit =
         not inside_match and context.selected?.(node) and node["type"] != "Application" and
@@ -303,7 +315,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
       acc =
         cond do
           not hit -> {found, hidden}
-          covered?(node, covers) -> {found, [node | hidden]}
+          covered?(node, %{context | covers: covers}) -> {found, [node | hidden]}
           true -> {[node | found], hidden}
         end
 
@@ -313,7 +325,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
 
   defp selected(%{id: id}), do: &(&1["AXUniqueId"] == id)
   defp selected(%{label: label}), do: &(&1["AXLabel"] == label)
-  defp selected(%{x: x, y: y}), do: &(&1["type"] in @fields.ios and contains?(&1, x, y))
+  defp selected(%{x: x, y: y}), do: &(fillable?(&1, :ios) and contains?(&1, x, y))
 
   defp contains?(%{"frame" => %{"x" => left, "y" => top, "width" => w, "height" => h}}, x, y)
        when is_number(left) and is_number(top) and is_number(w) and is_number(h),
@@ -549,7 +561,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
   screen has one element with it, else by `label` when only one actionable
   element has it, else by point), `disabled` and `text` (labels and values
   outside any of them, in tree order). Elements wholly off the screen, under
-  a sheet or the keyboard (`covered?/2`), and the keyboard's keys are left out;
+  a sheet or the keyboard (`covers_for/3`), and the keyboard's keys are left out;
   `keyboard` says the keyboard is up, so text goes in with `type`. `truncated`
   says a list was cut.
   """
@@ -564,7 +576,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
     text = found.text |> Enum.reverse() |> Enum.uniq() |> Enum.map(&String.slice(&1, 0, @max_text_length))
 
     %{
-      affordances: enabled |> Enum.take(@max_affordances) |> Enum.map(&affordance(&1, platform, ids, labels)),
+      affordances: enabled |> Enum.take(@max_affordances) |> Enum.map(&affordance(&1, context, ids, labels)),
       disabled: disabled |> Enum.take(@max_disabled) |> Enum.map(&brief/1),
       text: Enum.take(text, @max_text),
       keyboard: found.keyboard,
@@ -573,14 +585,14 @@ defmodule Tuist.Sandboxes.DeviceActions do
   end
 
   # Each node is covered by what the later siblings of it and of its ancestors
-  # draw over the screen (`overlay/2`). Lists build in reverse.
+  # draw over the screen (`overlay/2`, `covers_for/3`). Lists build in reverse.
   defp collect(nodes, context, found) do
     overlays = Enum.map(nodes, &overlay(&1, context))
 
     nodes
     |> Enum.with_index(1)
     |> Enum.reduce(found, fn {node, later}, found ->
-      covers = context.covers ++ Enum.concat(Enum.drop(overlays, later))
+      covers = covers_for(node, Enum.drop(overlays, later), context)
       collect_node(node, %{context | covers: covers}, found)
     end)
   end
@@ -597,7 +609,7 @@ defmodule Tuist.Sandboxes.DeviceActions do
         found
 
       visible and node["type"] in @actionable[context.platform] ->
-        found = if covered?(node, context.covers), do: found, else: %{found | actionable: [node | found.actionable]}
+        found = if covered?(node, context), do: found, else: %{found | actionable: [node | found.actionable]}
         # Controls inside a control (a switch in a cell) are affordances too;
         # their text belongs to the control.
         %{collect(children, context, found) | text: found.text}
@@ -608,9 +620,21 @@ defmodule Tuist.Sandboxes.DeviceActions do
   end
 
   # Keep in step with `devices/batch.py`'s `overlay`. iOS draws a sheet, an
-  # alert or the keyboard as a later layer that spans the screen: what it
-  # covers is, for each of its surfaces (the outermost parts that do not span
-  # the screen, such as the sheet's card or the keyboard), the box around its
+  # alert, a search view or the keyboard as a later layer that spans the
+  # screen, over the layers before it (`covers_for/3`).
+  # What covers a node: its ancestors' covers and, when it is itself a layer
+  # spanning the screen, what later layers draw. A bar (a toolbar, a tab bar)
+  # is drawn over the layers that follow it whatever its place in the tree:
+  # Safari lists its start page, whose hidden tab bar sits at the top, after
+  # the toolbar it lies under.
+  defp covers_for(node, later, context) do
+    if context.bounds && spans?(node, context.bounds),
+      do: context.covers ++ Enum.concat(later),
+      else: context.covers
+  end
+
+  # What such a layer covers is, for each of its surfaces (the outermost parts that do not span the screen, such as the
+  # sheet's card or the keyboard), the box around its
   # elements other than groups. The box, not the elements: a sheet's
   # background is a group, and the rows under it showed through between its
   # controls. A layer with only a floating search bar covers only the bar.
@@ -655,18 +679,20 @@ defmodule Tuist.Sandboxes.DeviceActions do
   defp spans?(_node, _bounds), do: false
 
   # An element is covered when its center, where a tap lands, is.
-  defp covered?(%{"frame" => %{"x" => x, "y" => y, "width" => w, "height" => h}}, covers)
-       when is_number(x) and is_number(y) and is_number(w) and is_number(h) do
-    {cx, cy} = {x + w / 2, y + h / 2}
-    Enum.any?(covers, fn {left, top, right, bottom} -> cx >= left and cx <= right and cy >= top and cy <= bottom end)
-  end
+  defp covered?(node, %{covers: covers, bounds: bounds}) do
+    case midpoint(node, bounds) do
+      {cx, cy} ->
+        Enum.any?(covers, fn {left, top, right, bottom} -> cx >= left and cx <= right and cy >= top and cy <= bottom end)
 
-  defp covered?(_node, _covers), do: false
+      nil ->
+        false
+    end
+  end
 
   # The keys of iOS's keyboard sit under `UIKeyboardLayoutStar ...`.
   defp keyboard_keys?(node), do: String.starts_with?(node["AXUniqueId"] || "", "UIKeyboardLayout")
 
-  defp uncovered_text(node, context), do: if(covered?(node, context.covers), do: [], else: own_text(node))
+  defp uncovered_text(node, context), do: if(covered?(node, context), do: [], else: own_text(node))
 
   defp own_text(%{"type" => "Application"}), do: []
 
@@ -676,29 +702,46 @@ defmodule Tuist.Sandboxes.DeviceActions do
     |> Enum.uniq()
   end
 
-  defp affordance(node, platform, ids, labels) do
+  defp affordance(node, context, ids, labels) do
     node
     |> brief()
-    |> Map.put(:input, Map.merge(%{"input" => action(node, platform)}, target(node, ids, labels)))
+    |> Map.put(:input, Map.merge(%{"input" => action(node, context.platform)}, target(node, context.bounds, ids, labels)))
   end
 
-  defp action(node, platform), do: if(node["type"] in @fields[platform], do: "fill", else: "tap")
+  defp action(node, platform), do: if(fillable?(node, platform), do: "fill", else: "tap")
 
-  defp target(node, ids, labels) do
+  defp target(node, bounds, ids, labels) do
     id = node["AXUniqueId"]
     label = node["AXLabel"]
 
     cond do
       present?(id) and ids[id] == 1 -> %{"id" => id}
       present?(label) and labels[label] == 1 -> %{"label" => label}
-      true -> center(node)
+      true -> center(node, bounds)
     end
   end
 
-  defp center(%{"frame" => %{"x" => x, "y" => y, "width" => width, "height" => height}}),
-    do: %{"x" => Float.round((x + width / 2) * 1.0, 1), "y" => Float.round((y + height / 2) * 1.0, 1)}
+  defp center(node, bounds) do
+    case midpoint(node, bounds) do
+      {x, y} -> %{"x" => Float.round(x * 1.0, 1), "y" => Float.round(y * 1.0, 1)}
+      nil -> %{}
+    end
+  end
 
-  defp center(_node), do: %{}
+  # Where a tap on the element lands: the middle of its part on the screen,
+  # so a text taller than the screen is tapped where it shows.
+  defp midpoint(%{"frame" => %{"x" => x, "y" => y, "width" => w, "height" => h}}, bounds)
+       when is_number(x) and is_number(y) and is_number(w) and is_number(h) do
+    {left, top, right, bottom} =
+      case bounds do
+        {width, height} -> {max(x, 0), max(y, 0), min(x + w, width), min(y + h, height)}
+        nil -> {x, y, x + w, y + h}
+      end
+
+    {(left + right) / 2, (top + bottom) / 2}
+  end
+
+  defp midpoint(_node, _bounds), do: nil
 
   defp brief(node) do
     %{type: node["type"], label: node["AXLabel"], id: node["AXUniqueId"], value: node["AXValue"]}

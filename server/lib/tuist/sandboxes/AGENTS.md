@@ -1732,8 +1732,15 @@ socket, the poller and the caller share a replica:
   elements whose center it covers (`DeviceActions.overlay/2` and
   `batch.py`'s `overlay`, kept in step): before it, a tap by id on a sign-in
   sheet's Continue with the keyboard up landed on the keyboard and changed
-  nothing. A tap whose only matches are covered waits, then answers
-  `element_covered` (409). The keyboard's keys (under `UIKeyboardLayout*`)
+  nothing. Such a layer covers only earlier siblings that span the screen
+  too (`covers_for/3`): bars are drawn over the layers after them, and
+  Safari's start page, listed after its toolbar, holds a hidden tab bar over
+  it, which reported Back and the address field as covered (production,
+  2026-12-17). A tap lands on the middle of an element's part on the screen.
+  A TextArea holding a link is text that only shows, so it is no `fill`
+  (Messages' editable field shares its "Group" role description, so that
+  does not tell them apart). A tap whose only matches are covered waits,
+  then answers `element_covered` (409). The keyboard's keys (under `UIKeyboardLayout*`)
   are never affordances; `screen.keyboard` says it is up. Settle compares
   tree reads (type, label, id, value, enabled and whole-point frames, since
   AXe's key order varies) until one 300 ms apart agree, for at most 5 s; the

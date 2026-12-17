@@ -123,9 +123,18 @@ def all_elements(nodes):
         yield from all_elements(node.get("children") or [])
 
 
-# Keep in step with `Tuist.Sandboxes.DeviceActions`' `overlay/2`: a later
-# sibling that spans the screen (a sheet, an alert, the keyboard) covers, for
-# each of its surfaces, the box around its elements other than groups.
+# Text that only shows, such as a paragraph with links, reads as a TextArea
+# too: a field holding a link is not one. Keep in step with `DeviceActions`.
+def fillable(node):
+    return node.get("type") in FIELDS and not any(
+        e.get("type") == "Link" for e in all_elements(node.get("children") or []))
+
+
+# Keep in step with `Tuist.Sandboxes.DeviceActions`' `overlay/2` and
+# `covers_for/3`: a later sibling that spans the screen (a sheet, an alert, a
+# search view, the keyboard) covers, for each of its surfaces, the box around
+# its elements other than groups, and it covers only earlier siblings that
+# span the screen too. A bar is drawn over the layers after it.
 def overlay(node, screen):
     if screen is None or not spans(node, screen):
         return []
@@ -150,8 +159,8 @@ def overlay(node, screen):
     return boxes
 
 
-def covered(node, covers):
-    cx, cy = center(node)
+def covered(node, covers, screen):
+    cx, cy = center(node, screen)
     return any(left <= cx <= right and top <= cy <= bottom for left, top, right, bottom in covers)
 
 
@@ -169,7 +178,7 @@ def selected(selector):
     if selector.get("label"):
         return lambda node: node.get("AXLabel") == selector["label"]
     # A fill at a point: the text field there, as `screen` offers a field without an id or label.
-    return lambda node: node.get("type") in FIELDS and contains(node, selector["x"], selector["y"])
+    return lambda node: fillable(node) and contains(node, selector["x"], selector["y"])
 
 
 # The outermost visible elements whose label or identifier is exactly the
@@ -184,12 +193,14 @@ def matches(tree, selector):
     def walk(nodes, inside_match, covers):
         boxes = [overlay(node, screen) for node in nodes]
         for index, node in enumerate(nodes):
-            node_covers = covers + [box for later in boxes[index + 1:] for box in later]
+            node_covers = covers
+            if screen is not None and spans(node, screen):
+                node_covers = covers + [box for later in boxes[index + 1:] for box in later]
             # The app's root carries the app's name, and tapping its middle is never what was meant.
             hit = (not inside_match and wanted(node) and node.get("type") != "Application"
                    and visible(node, screen))
             if hit:
-                (hidden if covered(node, node_covers) else found).append(node)
+                (hidden if covered(node, node_covers, screen) else found).append(node)
             walk(node.get("children") or [], inside_match or hit, node_covers)
 
     walk(tree, False, [])
@@ -232,7 +243,7 @@ def find(op):
         tree = read_tree()
         found, hidden = matches(tree, op)
         if len(found) == 1 and found[0].get("enabled") is not False:
-            return found[0]
+            return found[0], center(found[0], (tree[0].get("frame") if tree else None) or None)
         current = signature(tree)
         if len(found) > 1 and current == previous:
             raise Failure("element_ambiguous", "The %s matches %d elements." % (describe_selector(op), len(found)),
@@ -252,9 +263,16 @@ def find(op):
         time.sleep(POLL_SECONDS)
 
 
-def center(node):
+# Where a tap on the element lands: the middle of its part on the screen,
+# so a text taller than the screen is tapped where it shows.
+def center(node, screen):
     frame = node["frame"]
-    return frame["x"] + frame["width"] / 2, frame["y"] + frame["height"] / 2
+    left, top = frame["x"], frame["y"]
+    right, bottom = left + frame["width"], top + frame["height"]
+    if screen:
+        left, top = max(left, 0), max(top, 0)
+        right, bottom = min(right, screen["width"]), min(bottom, screen["height"])
+    return (left + right) / 2, (top + bottom) / 2
 
 
 def number(value):
@@ -263,8 +281,7 @@ def number(value):
 
 def tap(op):
     if op.get("label") or op.get("id"):
-        node = find(op)
-        x, y = center(node)
+        node, (x, y) = find(op)
         axe(["tap", "-x", number(x), "-y", number(y)])
         cache["tree"] = None
         return {"element": summary(node)}
@@ -275,11 +292,11 @@ def tap(op):
 
 # Focuses the field and replaces its text (`replace_text`).
 def fill(op):
-    node = find(op)
-    if node.get("type") not in FIELDS:
-        raise Failure("not_a_field", "The %s is a %s, not a text field." % (describe_selector(op), node.get("type")),
+    node, (x, y) = find(op)
+    if not fillable(node):
+        what = " that only shows text" if node.get("type") in FIELDS else ", not a text field"
+        raise Failure("not_a_field", "The %s is a %s%s." % (describe_selector(op), node.get("type"), what),
                       [summary(node)])
-    x, y = center(node)
     axe(["tap", "-x", number(x), "-y", number(y)])
     time.sleep(0.3)
     replace_text({"text": op.get("text"), "clear": bool(node.get("AXValue"))})
@@ -322,7 +339,7 @@ def run(op):
     if kind == "describeUI":
         return {"tree": cache["tree"] if cache["tree"] is not None else read_tree()}
     if kind == "find":
-        return {"element": summary(find(op))}
+        return {"element": summary(find(op)[0])}
     if kind == "tap":
         return tap(op)
     if kind == "fill":
