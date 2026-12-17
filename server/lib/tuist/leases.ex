@@ -136,14 +136,27 @@ defmodule Tuist.Leases do
     try do
       fun.(holder)
     after
-      Process.exit(guardian, :kill)
+      stop_guardian(guardian)
       release(key, holder)
+    end
+  end
+
+  # Killing the guardian could land mid-renew, dropping the connection it
+  # had checked out (in tests, the caller's sandboxed one), so ask it to stop
+  # between statements and wait until it has.
+  defp stop_guardian(guardian) do
+    ref = Process.monitor(guardian)
+    send(guardian, :stop)
+
+    receive do
+      {:DOWN, ^ref, :process, _pid, _reason} -> :ok
     end
   end
 
   defp guard(key, holder, ttl, monitor) do
     receive do
       {:DOWN, ^monitor, :process, _pid, _reason} -> release(key, holder)
+      :stop -> :ok
     after
       div(ttl, 3) ->
         case renew(key, holder, ttl) do
