@@ -154,7 +154,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
 
   defp repositories(account) do
     case RepositoryBroker.list(account) do
-      {:ok, repositories} -> repositories
+      {:ok, repositories} -> Enum.sort_by(repositories, &String.downcase(&1.full_name))
       _ -> []
     end
   end

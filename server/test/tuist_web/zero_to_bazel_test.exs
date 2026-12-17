@@ -68,8 +68,9 @@ defmodule TuistWeb.ZeroToBazelTest do
         {:ok,
          %{
            repositories: [
-             %{name: "engine", full_name: "acme/engine", default_branch: "main"},
-             %{name: "engine", full_name: "other/engine", default_branch: "main"}
+             %{name: "engine", full_name: "other/engine", default_branch: "main"},
+             %{name: "Zebra", full_name: "acme/Zebra", default_branch: "main"},
+             %{name: "engine", full_name: "acme/engine", default_branch: "main"}
            ],
            meta: %{next_url: nil}
          }}
@@ -89,7 +90,7 @@ defmodule TuistWeb.ZeroToBazelTest do
       {:ok, lv, html} = live(conn, ~p"/zero-to-bazel/start")
 
       assert html |> Floki.parse_document!() |> Floki.attribute("#zero-to-bazel-repository option", "value") ==
-               ["acme/engine", "other/engine"]
+               ["acme/engine", "acme/Zebra", "other/engine"]
 
       assert has_element?(lv, "#zero-to-bazel-repository option", "acme/engine")
 
