@@ -623,6 +623,9 @@ type CopyDisksArgs struct {
 	// Bytes is the snapshot's DiskSnapshotInfo.Bytes, which a macOS host
 	// admits against its disk budget before downloading.
 	Bytes int64 `json:"bytes,omitempty"`
+	// MemoryMB is the guest memory of a snapshot saved with memory, whose
+	// archive carries the image's index; the copy keeps the disks only.
+	MemoryMB int `json:"memory_mb,omitempty"`
 }
 
 // ArchiveSource is an archive to restore: a presigned GET URL and the size
@@ -746,8 +749,9 @@ type CreateResult struct {
 	// the grant's, or an older one of its lineage when the node's agent kept
 	// only that.
 	CacheGeneration int64 `json:"cache_generation,omitempty"`
-	// MemoryRestored: a create from a disk snapshot with memory resumed the
-	// snapshot's guest, processes included, instead of cold booting.
+	// MemoryRestored: a create from a disk snapshot with memory, or from an
+	// archive with memory, resumed the saved guest, processes included,
+	// instead of cold booting.
 	MemoryRestored bool `json:"memory_restored,omitempty"`
 }
 

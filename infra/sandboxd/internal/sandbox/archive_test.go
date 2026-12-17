@@ -1394,3 +1394,79 @@ func TestARestoreListKeepsRoomForWhatItsConfigureFaultedOn(t *testing.T) {
 		t.Fatalf("short list %s", got)
 	}
 }
+
+func TestArchiveDisksWithMemoryRestoresWarmOnAnotherNode(t *testing.T) {
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	ctx := context.Background()
+	node := func(compat string) *harness {
+		h := newHarness(t)
+		h.m.cfg.SnapshotCompat = compat
+		h.launcher.SizedMemory = true
+		return h
+	}
+	h := node("zen5")
+	_, server := newObjectStore(t)
+	args := protocol.CreateArgs{SandboxID: "src", Template: "default", VCPUs: 2, MemoryMB: 128, WorkspaceGB: 1}
+	if _, err := h.m.Create(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "src", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	memPath := filepath.Join(vm.RootDir(h.jailBase, "src"), "mem")
+	mem, err := os.OpenFile(memPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem.WriteAt(bytes.Repeat([]byte("dev server "), 300), 40<<20); err != nil {
+		t.Fatal(err)
+	}
+	mem.Close()
+	want, _ := os.ReadFile(memPath)
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "src", SnapshotID: "warm", Memory: true}); err != nil {
+		t.Fatal(err)
+	}
+	parts := archiveArgs(server, "")
+	res, err := h.m.ArchiveDisks(ctx, protocol.ArchiveDisksArgs{SnapshotID: "warm", PartSize: parts.PartSize, PartURLs: parts.PartURLs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TailOffset <= 0 || res.Compat != "zen5" || res.MemoryBytes <= 0 {
+		t.Fatalf("a memory snapshot's archive must carry its memory: %+v", res)
+	}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256}
+
+	// A node of the same kind resumes the snapshot's guest from the store.
+	other := node("zen5")
+	restore := args
+	restore.SandboxID, restore.FromArchive = "fork", source
+	created, err := other.m.Create(ctx, restore)
+	if err != nil || !created.MemoryRestored {
+		t.Fatalf("create from a memory snapshot's archive %+v %v", created, err)
+	}
+	other.events.wait(t, protocol.EventMemoryLoaded, 10*time.Second)
+	if !bytes.Equal(other.launcher.Last().Memory(), want) {
+		t.Fatal("the fork's memory differs from the snapshot's image")
+	}
+
+	// Another kind of node cold boots the synced disks instead.
+	cold := node("zen4")
+	restore.SandboxID = "cold"
+	created, err = cold.m.Create(ctx, restore)
+	if err != nil || created.MemoryRestored {
+		t.Fatalf("create on another kind of node %+v %v", created, err)
+	}
+
+	// A copy onto another node's disk takes the disks only.
+	if _, err := cold.m.CopyDisks(ctx, protocol.CopyDisksArgs{SnapshotID: "warm", Template: "default", WorkspaceGB: 1, MemoryMB: 128, FromArchive: source}); err != nil {
+		t.Fatalf("copy of a memory snapshot's archive: %v", err)
+	}
+	if listed := cold.m.DiskSnapshots(); len(listed) != 1 || listed[0].MemoryMB != 0 {
+		t.Fatalf("a copy must hold no memory: %+v", listed)
+	}
+	if vm.Exists(filepath.Join(cold.m.cfg.SnapshotDir, "warm", "mem")) {
+		t.Fatal("a copy must not write the memory image to the node's disk")
+	}
+}
