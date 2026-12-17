@@ -31,16 +31,18 @@ tree() { local c; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
 # returns, so after 5 s it is left behind rather than waited for, and what
 # each process was blocked on goes to stderr for the log.
 run_for() {
-  local secs=$1 f=$2 i=0 pid pids; shift 2
+  # Deadlines use the wall clock: on a VM saturated by booting simulators each
+  # poll takes far longer than its sleep, so counting polls overran by minutes.
+  local end=$((SECONDS + $1)) f=$2 pid pids; shift 2
   "$@" >"$f" 2>"$f.err" &
   pid=$!
-  while kill -0 "$pid" 2>/dev/null && [ $i -lt $((secs * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+  while kill -0 "$pid" 2>/dev/null && [ $SECONDS -lt $end ]; do sleep 0.2; done
   if ! kill -0 "$pid" 2>/dev/null; then wait "$pid"; rc=$?; return; fi
   rc=142
   pids=$(tree "$pid" | tr '\n' ',' | sed 's/,$//')
   ps -o pid=,user=,stat=,wchan=,command= -p "$pids" 2>/dev/null | cut -c1-200 | sed 's/^/      hung: /' >&2
   kill -9 $(tr ',' ' ' <<<"$pids") 2>/dev/null
-  i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  end=$((SECONDS + 5)); while kill -0 "$pid" 2>/dev/null && [ $SECONDS -lt $end ]; do sleep 0.2; done
   kill -0 "$pid" 2>/dev/null && echo "      hung: $pid still alive 5 s after SIGKILL; left behind" >&2
   disown "$pid" 2>/dev/null
   return 0
@@ -68,6 +70,7 @@ expect_ok() {
 STEP=${ESCAPE_TEST_STEP_SECONDS:-180}
 step() { # what command... ; prints the command's stdout
   local what=$1 rc; shift
+  echo "      step: $what" >&2
   run_for "$STEP" "$OUT/step" "$@"
   [ $rc -eq 142 ] && printf '%-5s %-58s %s\n' INFO "$what" "timed out after $STEP s" >&2
   cat "$OUT/step"
