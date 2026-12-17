@@ -361,6 +361,144 @@ extension SandboxCommandService {
         }
     }
 
+    func setSimulatorLocation(
+        options: SandboxOptions.Values,
+        simulatorID: String,
+        location: ServerSimulatorLocationChange,
+        done: String
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let set = try await simulatorsService.setSimulatorLocation(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            location: location
+        )
+        try output(set, options: options) { _ in done }
+    }
+
+    func pushSimulatorNotification(
+        options: SandboxOptions.Values,
+        simulatorID: String,
+        appID: String,
+        payload: ServerSimulatorPushPayload
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let sent = try await simulatorsService.pushSimulatorNotification(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            appID: appID,
+            payload: payload
+        )
+        try output(sent, options: options) { "Delivered the notification to \($0.app_id)." }
+    }
+
+    /// Changes the settings `change` names, if any, and prints all of them.
+    func simulatorSettings(
+        options: SandboxOptions.Values,
+        simulatorID: String,
+        change: ServerSimulatorSettingsChange?
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let settings = if let change {
+            try await simulatorsService.updateSimulatorSettings(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulatorID,
+                settings: change
+            )
+        } else {
+            try await simulatorsService.getSimulatorSettings(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulatorID
+            )
+        }
+        try output(settings, options: options) { settings in
+            let contrast = settings.increase_contrast.map { $0 ? "on" : "off" }
+            return [
+                "Appearance: \(settings.appearance ?? "unknown")",
+                "Increased contrast: \(contrast ?? "unknown")",
+                "Text size: \(settings.content_size ?? "unknown")",
+            ].joined(separator: "\n")
+        }
+    }
+
+    func setSimulatorStatusBar(
+        options: SandboxOptions.Values,
+        simulatorID: String,
+        statusBar: ServerSimulatorStatusBarChange
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let set = try await simulatorsService.setSimulatorStatusBar(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            statusBar: statusBar
+        )
+        try output(set, options: options) { set in
+            set.cleared ? "Cleared the status bar overrides." : "Overrode the status bar."
+        }
+    }
+
+    /// Prints the clipboard's text as it is, or with `text` replaces it first.
+    func simulatorClipboard(options: SandboxOptions.Values, simulatorID: String, text: String?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        if let text {
+            let set = try await simulatorsService.setSimulatorClipboard(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulatorID,
+                text: text
+            )
+            return try output(set, options: options) { "Copied \($0.text.count) characters to the simulator's clipboard." }
+        }
+        let clipboard = try await simulatorsService.getSimulatorClipboard(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        try output(clipboard, options: options) { clipboard in
+            clipboard.truncated ? "\(clipboard.text)\n(The clipboard holds more; only its start is shown.)" : clipboard.text
+        }
+    }
+
+    func setSimulatorPrivacy(
+        options: SandboxOptions.Values,
+        simulatorID: String,
+        privacy: ServerSimulatorPrivacyChange
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let set = try await simulatorsService.setSimulatorPrivacy(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            privacy: privacy
+        )
+        try output(set, options: options) { set in
+            let app = set.app_id.map { " for \($0)" } ?? " for every app"
+            let verb = ["grant": "Granted", "revoke": "Revoked", "reset": "Reset"][set.action] ?? set.action
+            return "\(verb) \(set.service)\(app)."
+        }
+    }
+
+    func simulatorApps(options: SandboxOptions.Values, simulatorID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let apps = try await simulatorsService.listSimulatorApps(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        try output(apps, options: options) { apps in
+            guard !apps.apps.isEmpty else { return "No apps installed. Install one with `tuist simulator install`." }
+            return apps.apps.map { app in
+                let schemes = app.url_schemes.isEmpty ? "" : "  schemes: \(app.url_schemes.joined(separator: ", "))"
+                return [app.app_id, app.name, app.version].compactMap { $0 }.joined(separator: "  ") + schemes
+            }.joined(separator: "\n")
+        }
+    }
+
     /// `--preview` takes a Preview's ID or, as `tuist run` does, its link
     /// (`https://tuist.dev/<account>/<project>/previews/<id>`), whose server and account then apply;
     /// `--account` still names the account.

@@ -36,6 +36,15 @@ public struct SimulatorCommand: AsyncParsableCommand {
                 SimulatorTypeCommand.self,
                 SimulatorKeyCommand.self,
                 SimulatorButtonCommand.self,
+                SimulatorPinchCommand.self,
+                SimulatorRotateCommand.self,
+                SimulatorLocationCommand.self,
+                SimulatorPushCommand.self,
+                SimulatorSettingsCommand.self,
+                SimulatorStatusBarCommand.self,
+                SimulatorClipboardCommand.self,
+                SimulatorPrivacyCommand.self,
+                SimulatorAppsCommand.self,
                 SimulatorLogsCommand.self,
                 SimulatorCrashesCommand.self,
                 SimulatorRecordCommand.self,
@@ -686,5 +695,423 @@ public struct SimulatorRecordStopCommand: AsyncParsableCommand, NooraReadyComman
             simulatorID: simulator.id,
             localPath: out
         )
+    }
+}
+
+public struct SimulatorPinchCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "pinch",
+        abstract: "Pinch with two fingers to zoom in or out, around the screen's center or a point."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(help: "The fingers' end distance over their start, 0.05-10: above 1 zooms in, below 1 out.") var scale: Double
+    @Option(help: "The pinch's center in points from the left, with --y. Defaults to the screen's center.") var x: Double?
+    @Option(help: "The pinch's center in points from the top.") var y: Double?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        if (x == nil) != (y == nil) { throw ValidationError("Pass both --x and --y, or neither for the screen's center.") }
+        guard (0.05 ... 10).contains(scale), scale != 1 else {
+            throw ValidationError("--scale must be between 0.05 and 10, and not 1.")
+        }
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().sendSimulatorInput(
+            options: options.values,
+            simulatorID: simulator.id,
+            input: .init(input: .pinch, scale: scale, x: x, y: y),
+            done: scale > 1 ? "Pinched out to zoom in \(scale)×." : "Pinched in to zoom out \(scale)×."
+        )
+    }
+}
+
+public struct SimulatorRotateCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "rotate",
+        abstract: "Rotate the device a quarter turn, left or right, as an app that supports landscape sees it."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    // A string, because a lone direction first lands in the optional simulator ID before `validate()` moves it.
+    @Argument(help: "left or right.") var direction: String?
+    @OptionGroup var options: SandboxOptions
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        direction = try simulator.resolve(direction)
+        guard let direction else { throw ValidationError("Missing expected argument '<direction>'") }
+        guard ["left", "right"].contains(direction) else { throw ValidationError("The direction must be left or right.") }
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().sendSimulatorInput(
+            options: options.values,
+            simulatorID: simulator.id,
+            input: .init(direction: .init(rawValue: direction ?? ""), input: .rotate),
+            done: "Rotated \(direction ?? "")."
+        )
+    }
+}
+
+public struct SimulatorLocationCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "location",
+        abstract: "Set the simulated GPS location, move along a route or a built-in scenario, or clear it.",
+        discussion: """
+        Pass --latitude and --longitude for a fixed point, --point latitude,longitude at least twice for a route the \
+        device follows at --speed, --scenario for one of the simulator's recorded movements, or --clear. Apps see it \
+        once they have location access; grant it with `tuist simulator privacy --grant location --app-id <id>`.
+        """
+    )
+
+    enum Scenario: String, ExpressibleByArgument, CaseIterable {
+        case cityRun = "city_run"
+        case cityBicycleRide = "city_bicycle_ride"
+        case freewayDrive = "freeway_drive"
+    }
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(parsing: .unconditional, help: "Degrees, -90 to 90, with --longitude.") var latitude: Double?
+    @Option(parsing: .unconditional, help: "Degrees, -180 to 180, with --latitude.") var longitude: Double?
+    @Option(
+        name: .customLong("point"),
+        parsing: .unconditionalSingleValue,
+        help: "A route's point as latitude,longitude, such as 52.52,13.405. Repeat it for each point, in order."
+    )
+    var points: [String] = []
+    @Option(help: "How fast the route is followed, in meters per second. Defaults to 20.") var speed: Double?
+    @Option(help: "city_run, city_bicycle_ride or freeway_drive.") var scenario: Scenario?
+    @Flag(help: "Stop simulating a location.") var clear = false
+
+    public var jsonThroughNoora: Bool { true }
+
+    private var route: [ServerSimulatorLocationChange.routePayloadPayload] {
+        points.compactMap { point in
+            let parts = point.split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+            guard parts.count == 2, let latitude = parts[0], let longitude = parts[1] else { return nil }
+            return .init(latitude: latitude, longitude: longitude)
+        }
+    }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        if (latitude == nil) != (longitude == nil) { throw ValidationError("Pass both --latitude and --longitude.") }
+        guard [latitude != nil, !points.isEmpty, scenario != nil, clear].filter({ $0 }).count == 1 else {
+            throw ValidationError("Pass --latitude and --longitude, --point, --scenario, or --clear.")
+        }
+        guard route.count == points.count
+        else { throw ValidationError("Each --point is latitude,longitude, such as 52.52,13.405.") }
+        if !points.isEmpty, points.count < 2 { throw ValidationError("A route needs at least two --point values.") }
+        if speed != nil, points.isEmpty { throw ValidationError("--speed applies to a route of --point values.") }
+    }
+
+    public func run() async throws {
+        let done = if clear {
+            "Cleared the simulated location."
+        } else if let scenario {
+            "Started the \(scenario.rawValue) scenario."
+        } else if let latitude, let longitude {
+            "Set the location to (\(latitude), \(longitude))."
+        } else {
+            "Started a route through \(points.count) points."
+        }
+        try await SandboxCommandService().setSimulatorLocation(
+            options: options.values,
+            simulatorID: simulator.id,
+            location: .init(
+                clear: clear ? true : nil,
+                latitude: latitude,
+                longitude: longitude,
+                route: points.isEmpty ? nil : route,
+                scenario: scenario.flatMap { .init(rawValue: $0.rawValue) },
+                speed_mps: speed
+            ),
+            done: done
+        )
+    }
+}
+
+public struct SimulatorPushCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "push",
+        abstract: "Deliver a push notification to an installed app, as APNs would.",
+        discussion: """
+        Pass --title and --body for an alert, or --payload with the whole APNs payload as JSON, which needs an `aps` \
+        object and fits in 4096 bytes, such as '{"aps":{"alert":"Hi","badge":1},"orderID":"42"}'. The app shows it as \
+        it would a real one; to see the banner, the app needs notification permission and must be in the background.
+        """
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: .long, help: "The app's bundle identifier, as `install` prints it.") var appID: String
+    @Option(help: "The alert's title.") var title: String?
+    @Option(help: "The alert's body.") var body: String?
+    @Option(help: "The whole APNs payload as JSON, instead of --title and --body.") var payload: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        guard (payload == nil) != (title == nil && body == nil) else {
+            throw ValidationError("Pass --title and --body, or --payload.")
+        }
+        _ = try pushPayload()
+    }
+
+    func pushPayload() throws -> ServerSimulatorPushPayload {
+        let json: Data
+        if let payload {
+            json = Data(payload.utf8)
+        } else {
+            let alert = ["title": title, "body": body].compactMapValues { $0 }
+            json = try JSONSerialization.data(withJSONObject: ["aps": ["alert": alert]])
+        }
+        guard let decoded = try? JSONDecoder().decode(ServerSimulatorPushPayload.self, from: json) else {
+            throw ValidationError("--payload must be a JSON object.")
+        }
+        return decoded
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().pushSimulatorNotification(
+            options: options.values,
+            simulatorID: simulator.id,
+            appID: appID,
+            payload: try pushPayload()
+        )
+    }
+}
+
+public struct SimulatorSettingsCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "settings",
+        abstract: "Print the simulator's appearance, increased contrast and text size, or change them.",
+        discussion: "Running apps follow a change at once, as they do on a device."
+    )
+
+    typealias Appearance = ServerSimulatorSettingsChange.appearancePayload
+    typealias ContentSize = ServerSimulatorSettingsChange.content_sizePayload
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(help: "light or dark.") var appearance: String?
+    @Flag(inversion: .prefixedNo, help: "Turn Increase Contrast on or off.") var increaseContrast: Bool?
+    @Option(
+        help: "Dynamic Type's text size, from extra-small through extra-extra-extra-large and accessibility-medium through accessibility-extra-extra-extra-large."
+    )
+    var contentSize: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        if let appearance, Appearance(rawValue: appearance) == nil {
+            throw ValidationError("--appearance must be light or dark.")
+        }
+        if let contentSize, ContentSize(rawValue: contentSize) == nil {
+            throw ValidationError(
+                "--content-size must be one of \(ContentSize.allCases.map(\.rawValue).joined(separator: ", "))."
+            )
+        }
+    }
+
+    public func run() async throws {
+        let change = ServerSimulatorSettingsChange(
+            appearance: appearance.flatMap(Appearance.init(rawValue:)),
+            content_size: contentSize.flatMap(ContentSize.init(rawValue:)),
+            increase_contrast: increaseContrast
+        )
+        try await SandboxCommandService().simulatorSettings(
+            options: options.values,
+            simulatorID: simulator.id,
+            change: appearance == nil && contentSize == nil && increaseContrast == nil ? nil : change
+        )
+    }
+}
+
+public struct SimulatorStatusBarCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "status-bar",
+        abstract: "Override what the status bar shows, such as 9:41 and full bars for screenshots, or --clear the overrides.",
+        discussion: "Overrides last until --clear or the simulator's deletion. Fields you leave out keep their value."
+    )
+
+    typealias Body = ServerSimulatorStatusBarChange
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(help: "The time shown, such as 9:41.") var time: String?
+    @Option(help: "The carrier name; an empty string hides it.") var operatorName: String?
+    @Option(help: "0-100.") var batteryLevel: Int?
+    @Option(help: "charging, charged or discharging.") var batteryState: String?
+    @Option(help: "0-3.") var wifiBars: Int?
+    @Option(help: "searching, failed or active.") var wifiMode: String?
+    @Option(help: "0-4.") var cellularBars: Int?
+    @Option(help: "notSupported, searching, failed or active.") var cellularMode: String?
+    @Option(help: "hide, wifi, 3g, 4g, lte, lte-a, lte+, 5g, 5g+, 5g-uwb or 5g-uc.") var dataNetwork: String?
+    @Flag(help: "Remove every override.") var clear = false
+
+    public var jsonThroughNoora: Bool { true }
+
+    private var anyOverride: Bool {
+        [time, operatorName, batteryState, wifiMode, cellularMode, dataNetwork].contains { $0 != nil }
+            || [batteryLevel, wifiBars, cellularBars].contains { $0 != nil }
+    }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        guard clear != anyOverride else { throw ValidationError("Pass the fields to override, or --clear alone.") }
+        let enums: [(String, String?, (String) -> Bool)] = [
+            ("--battery-state", batteryState, { Body.battery_statePayload(rawValue: $0) != nil }),
+            ("--wifi-mode", wifiMode, { Body.wifi_modePayload(rawValue: $0) != nil }),
+            ("--cellular-mode", cellularMode, { Body.cellular_modePayload(rawValue: $0) != nil }),
+            ("--data-network", dataNetwork, { Body.data_networkPayload(rawValue: $0) != nil }),
+        ]
+        for (name, value, valid) in enums {
+            if let value, !valid(value) { throw ValidationError("\(name) does not take \(value); see --help.") }
+        }
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().setSimulatorStatusBar(
+            options: options.values,
+            simulatorID: simulator.id,
+            statusBar: .init(
+                battery_level: batteryLevel,
+                battery_state: batteryState.flatMap(Body.battery_statePayload.init(rawValue:)),
+                cellular_bars: cellularBars,
+                cellular_mode: cellularMode.flatMap(Body.cellular_modePayload.init(rawValue:)),
+                clear: clear ? true : nil,
+                data_network: dataNetwork.flatMap(Body.data_networkPayload.init(rawValue:)),
+                operator_name: operatorName,
+                time: time,
+                wifi_bars: wifiBars,
+                wifi_mode: wifiMode.flatMap(Body.wifi_modePayload.init(rawValue:))
+            )
+        )
+    }
+}
+
+public struct SimulatorClipboardCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "clipboard",
+        abstract: "Print the simulator's clipboard text, or replace it with --set.",
+        discussion: "Paste it in an app with a long press and Paste. Past about 900 KB, only the start is printed."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(help: "Text to put on the clipboard.") var set: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().simulatorClipboard(options: options.values, simulatorID: simulator.id, text: set)
+    }
+}
+
+public struct SimulatorPrivacyCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "privacy",
+        abstract: "Grant, revoke or reset an app's access to photos, location, contacts and other protected data.",
+        discussion: """
+        Granting before the app asks skips its permission prompt. --reset without --app-id resets every app, so each \
+        asks again. Services: \(ServerSimulatorPrivacyChange.servicePayload.allCases.map(\.rawValue).joined(separator: ", ")).
+        """
+    )
+
+    typealias Service = ServerSimulatorPrivacyChange.servicePayload
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(help: "The service to grant.") var grant: String?
+    @Option(help: "The service to revoke.") var revoke: String?
+    @Option(help: "The service to reset, so the app asks again.") var reset: String?
+    @Option(name: .long, help: "The app's bundle identifier. Needed to grant or revoke.") var appID: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    private var change: (ServerSimulatorPrivacyChange.actionPayload, String)? {
+        if let grant { return (.grant, grant) }
+        if let revoke { return (.revoke, revoke) }
+        return reset.map { (.reset, $0) }
+    }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        guard [grant, revoke, reset].compactMap({ $0 }).count == 1, let change else {
+            throw ValidationError("Pass one of --grant, --revoke or --reset.")
+        }
+        guard Service(rawValue: change.1) != nil else {
+            throw ValidationError("The service must be one of \(Service.allCases.map(\.rawValue).joined(separator: ", ")).")
+        }
+        if change.0 != .reset, appID == nil { throw ValidationError("--grant and --revoke need --app-id.") }
+    }
+
+    public func run() async throws {
+        guard let change, let service = Service(rawValue: change.1) else { return }
+        try await SandboxCommandService().setSimulatorPrivacy(
+            options: options.values,
+            simulatorID: simulator.id,
+            privacy: .init(action: change.0, app_id: appID, service: service)
+        )
+    }
+}
+
+public struct SimulatorAppsCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "apps",
+        abstract: "List the apps installed on the simulator, with the URL schemes each opens.",
+        discussion: "Open a scheme's deep link with `tuist simulator open-url <scheme>://<path>`."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().simulatorApps(options: options.values, simulatorID: simulator.id)
     }
 }
