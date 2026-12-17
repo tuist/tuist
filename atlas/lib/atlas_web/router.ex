@@ -562,6 +562,14 @@ defmodule AtlasWeb.Router do
       live "/operations/hardware/insurance/:id", InsuranceShowLive, :show
     end
 
+    live_session :scoped_tuist_data,
+      on_mount: [{AtlasWeb.LayoutLive, {:scope, "tuist_data:read"}}],
+      layout: {AtlasWeb.Layouts, :dashboard} do
+      live "/tuist/mcp", AnalyticsLive, :mcp
+      live "/analytics/website", AnalyticsLive, :website
+      live "/analytics/journeys", AnalyticsLive, :journeys
+    end
+
     live_session :scoped_admin,
       on_mount: [{AtlasWeb.LayoutLive, {:scope, "admin:read"}}],
       layout: {AtlasWeb.Layouts, :dashboard} do

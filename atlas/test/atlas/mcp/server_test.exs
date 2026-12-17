@@ -308,6 +308,7 @@ defmodule Atlas.MCP.ServerTest do
 
     refute Enum.any?(tools, &(&1["name"] == "list_audit_activities"))
     refute Enum.any?(tools, &(&1["name"] == "get_audit_activity"))
+    refute Enum.any?(tools, &(&1["name"] == "get_tuist_mcp_analytics"))
     refute Enum.any?(tools, &(&1["name"] == "list_licenses"))
     refute Enum.any?(tools, &(&1["name"] == "create_license"))
     refute Enum.any?(tools, &(&1["name"] == "extend_license"))
@@ -343,6 +344,7 @@ defmodule Atlas.MCP.ServerTest do
 
     assert Enum.any?(tools, &(&1["name"] == "list_audit_activities"))
     assert Enum.any?(tools, &(&1["name"] == "get_audit_activity"))
+    refute Enum.any?(tools, &(&1["name"] == "get_tuist_mcp_analytics"))
     assert Enum.any?(tools, &(&1["name"] == "list_licenses"))
     assert Enum.any?(tools, &(&1["name"] == "create_license"))
     assert Enum.any?(tools, &(&1["name"] == "extend_license"))
@@ -425,7 +427,7 @@ defmodule Atlas.MCP.ServerTest do
   @tuist_database_tool_names ~w(query_tuist_postgres list_tuist_postgres_tables describe_tuist_postgres_table
                                 query_tuist_clickhouse list_tuist_clickhouse_tables describe_tuist_clickhouse_table
                                 get_tuist_kura_rollout get_tuist_runner_image_rollout get_tuist_acquisition_funnel get_tuist_activation_timeline
-                                get_web_traffic get_web_journeys)
+                                get_tuist_mcp_analytics get_web_traffic get_web_journeys)
 
   test "Tuist production database tools require tuist_data:read, including over a personal MCP connection" do
     owner = Sandbox.start_owner!(Atlas.Repo, shared: false)

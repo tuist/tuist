@@ -196,6 +196,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTuistActivationTimeline
   alias Atlas.MCP.Tools.GetTuistFeatureFlag
   alias Atlas.MCP.Tools.GetTuistKuraRollout
+  alias Atlas.MCP.Tools.GetTuistMCPAnalytics
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
   alias Atlas.MCP.Tools.GetTuistRunnerConcurrencyLimits
   alias Atlas.MCP.Tools.GetTuistRunnerImageRollout
@@ -641,6 +642,7 @@ defmodule Atlas.MCP.Server do
     GetTuistRunnerImageRollout,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
+    GetTuistMCPAnalytics,
     GetWebTraffic,
     GetWebJourneys
   ]
@@ -669,6 +671,7 @@ defmodule Atlas.MCP.Server do
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
+    GetTuistMCPAnalytics,
     GetWebTraffic,
     GetWebJourneys
   ]
@@ -996,6 +999,7 @@ defmodule Atlas.MCP.Server do
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
+    GetTuistMCPAnalytics,
     GetWebTraffic,
     GetWebJourneys,
     ListAssets,
@@ -1426,6 +1430,8 @@ defmodule Atlas.MCP.Server do
   end
 
   defp audit_arguments("download_my_slack_file", arguments) when is_map(arguments), do: Map.take(arguments, ["file_id"])
+
+  defp audit_arguments("get_tuist_mcp_analytics", _arguments), do: %{}
 
   defp audit_arguments(name, _arguments)
        when name in ~w(manage_label_session create_signal_source ingest_signal decide_signal update_my_business_profile update_coding_repository_settings save_error_alert_rule update_my_profile connect_claude_provider start_chatgpt_provider_login poll_chatgpt_provider_login cancel_chatgpt_provider_login search_my_gmail get_my_gmail_message save_my_gmail_attachment get_my_gmail_draft search_my_slack read_my_slack_conversation),

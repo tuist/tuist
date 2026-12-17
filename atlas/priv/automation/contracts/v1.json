@@ -271,6 +271,7 @@
     "get_error_event_contexts": "Sensitive event context requires engineering read and production-systems access; keep published error workflow contracts unchanged until an explicit adapter is versioned.",
     "disconnect_llm_provider": "Personal provider credentials and device-login lifecycle are not workflow capabilities.",
     "get_mcp_connection_status": "Provider/network/agent or integration-specific operation is not enabled in the transactional executor; requires an explicit bounded adapter and conformance fixtures.",
+    "get_tuist_mcp_analytics": "Tuist MCP analytics require tuist_data:read and are not workflow outputs.",
     "get_automation_analytics": "Control-plane lifecycle operation; recursive workflow authoring/control is not a business behavior.",
     "recall_memory": "Vector/embedding effects need a bounded, durable operation-specific adapter; local list/get alternatives are available.",
     "search_atlas": "Vector/embedding effects need a bounded, durable operation-specific adapter; local list/get alternatives are available.",
