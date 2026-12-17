@@ -151,13 +151,6 @@ defmodule Tuist.Sandboxes.Capacity do
   # against the node's own 144 ms resume (production, December 2026). CI
   # pressure still shrinks it at once.
   @resume_headroom_bytes 8 * @gib + @vm_overhead_bytes
-  # How long a node keeps one resume's room for its agent sandboxes after
-  # their pause, past the hold that keeps all of them. With room only for
-  # the hold, the carve-out was at its floor for resumes that came later,
-  # which grew it and waited 150 to 340 ms for the kubelet: 59 of 88
-  # resumes 5 to 60 minutes after their pause, against 18 of 112 within 5
-  # (production, 2026-12-17). 90% of resumes came within 30 minutes.
-  @resume_room_seconds 1_800
   @allocation_ttl_seconds 15
   @ci_reclaim_idle_seconds 10
   # How long a placement or resume waits for a growth to be reported, and
@@ -2464,29 +2457,21 @@ defmodule Tuist.Sandboxes.Capacity do
   # Agent sandboxes on the node that paused within the hold: most resume
   # for their session's next turn, so the carve-out keeps their memory and
   # CPU guarantee for them.
-  defp recently_paused(node_name, seconds \\ @shrink_hold_seconds) do
+  defp recently_paused(node_name) do
     Repo.all(
       from s in Sandbox,
         where: s.node_name == ^node_name and s.purpose == :agent and s.state == :paused,
-        where: s.paused_at > ago(^seconds, "second")
+        where: s.paused_at > ago(@shrink_hold_seconds, "second")
     )
   end
 
-  # Room kept for resumes: the sandboxes paused within the hold, the largest
-  # one paused within `@resume_room_seconds`, and at least one default shape
-  # while an agent sandbox runs on the node. Past the hold it keeps one
-  # resume's room, not each sandbox's: it costs a node one warm runner slot,
-  # and a second resume at once still grows the carve-out.
+  # Room kept for resumes: the sandboxes paused within the hold, and at
+  # least one default shape while an agent sandbox runs on the node.
   defp resume_room_bytes(_node_name, true = _urgent), do: 0
 
   defp resume_room_bytes(node_name, false = _urgent) do
     held = node_name |> recently_paused() |> Enum.map(&charge_bytes/1) |> Enum.sum()
-
-    lingering =
-      node_name |> recently_paused(@resume_room_seconds) |> Enum.map(&charge_bytes/1) |> Enum.max(fn -> 0 end)
-
-    room = max(held, lingering)
-    if runs_agent_sandbox?(node_name), do: max(room, @resume_headroom_bytes), else: room
+    if runs_agent_sandbox?(node_name), do: max(held, @resume_headroom_bytes), else: held
   end
 
   # What the running bursting guests on the node can reach past their

@@ -1335,17 +1335,8 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, limit} = Capacity.shrink(node_info(node), true)
       assert limit == 3 * @gib
 
-      # Once nothing runs there, sandboxes paused past the hold keep one
-      # resume's room for half an hour: a 2112 MiB guest and the reserve.
+      # Once nothing runs there, paused sandboxes past the hold keep no room.
       running |> Ecto.Changeset.change(state: :paused, paused_at: ten_minutes_ago) |> Repo.update!()
-      assert {:ok, limit} = Capacity.shrink(node_info(node))
-      assert limit == 3 * @gib
-
-      # After that they keep none.
-      Repo.update_all(from(s in Sandbox, where: s.node_name == ^node),
-        set: [paused_at: DateTime.add(DateTime.utc_now(:second), -1_860, :second)]
-      )
-
       assert {:ok, limit} = Capacity.shrink(node_info(node))
       assert limit == @gib
     end
