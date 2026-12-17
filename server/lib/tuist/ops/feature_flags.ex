@@ -25,6 +25,8 @@ defmodule Tuist.Ops.FeatureFlags do
      "Opt-in organization Pulse dashboards and APIs; configured tenant ownership and membership still apply."},
     {:bazel_remote_execution, "account",
      "Opt-in Linux Bazel execution; configured capacity and project grants still apply."},
+    {:remote_execution_task_sizing, "account",
+     "Remote actions burst to 8 vCPUs and are sized from their measured use; billed by the VM shape reserved."},
     {:immutable_shard_reports, "account",
      "Disabled in code until immutable shard plans support coverage and test selection; the toggle has no effect."},
     {:runner_shard_storage, "account",
@@ -87,6 +89,7 @@ defmodule Tuist.Ops.FeatureFlags do
   @evaluators %{
     pulse: {FeatureFlags, :pulse_enabled?},
     bazel_remote_execution: {FeatureFlags, :bazel_remote_execution_enabled?},
+    remote_execution_task_sizing: {FeatureFlags, :remote_execution_task_sizing_enabled?},
     immutable_shard_reports: {FeatureFlags, :immutable_shard_reports_enabled?},
     runner_shard_storage: {FeatureFlags, :runner_shard_storage_enabled?},
     public_shard_storage: {FeatureFlags, :public_shard_storage_enabled?},

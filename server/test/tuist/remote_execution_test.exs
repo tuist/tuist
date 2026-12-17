@@ -4,6 +4,7 @@ defmodule Tuist.RemoteExecutionTest do
   use TuistTestSupport.Cases.DataCase, async: false
   use Mimic
 
+  import TuistTestSupport.Fixtures.BillingFixtures
   import TuistTestSupport.Fixtures.ProjectsFixtures
 
   alias Tuist.Cache
@@ -334,6 +335,8 @@ defmodule Tuist.RemoteExecutionTest do
   end
 
   test "a burst prepares at most six VMs at a time and charges the rest to the limit", %{project: project} do
+    # Air accounts execute with at most 8 vCPUs (`Limits.effective/1`).
+    subscription_fixture(account_id: project.account_id, plan: :pro)
     {:ok, _settings} = configure(project, max_concurrency: 12)
     test = self()
     # {placing now, most at once, holding}
@@ -554,6 +557,7 @@ defmodule Tuist.RemoteExecutionTest do
     stub(Tuist.Environment, :remote_execution_endpoint, fn -> "grpcs://execution.example" end)
     stub(Kura, :runner_cache_endpoint_url, fn _account, :linux -> "http://kura.tuist.svc:4000" end)
     account = project_fixture().account
+    subscription_fixture(account_id: account.id, plan: :pro)
 
     # 16 vCPUs and 32 GB hold eight VMs of 2 vCPUs and 4 GB.
     assert {:ok,

@@ -144,6 +144,9 @@ defmodule Tuist.Kura.Placement do
       window to prove itself
     * `:relocations_in_window` - applied relocations inside the cap's window
     * `:today` - the evaluation date
+    * `:compute_region` - optional: the region beside the Linux compute the
+      account uses (runners or remote execution), which it is placed in and
+      never taken out of while it uses it
 
   And, when the account reads served hits, all five of:
 
@@ -162,13 +165,67 @@ defmodule Tuist.Kura.Placement do
     plan_policy = Map.get(policy, context.plan, policy.air)
     served = served(context)
 
-    move_primary(context, plan_policy, served, served_policy) ||
+    colocate_compute(context, plan_policy) ||
+      keep_compute(context, plan_policy, move_primary(context, plan_policy, served, served_policy)) ||
       retire_over_cap(context, plan_policy, served, served_policy) ||
       expand(context, plan_policy, served, served_policy) ||
       retire_zero_hits(context, served, served_policy) ||
       retire_idle(context, served, served_policy) ||
       :none
   end
+
+  # An account whose Linux CI jobs or remote actions run in Gravelines holds an
+  # instance in the region beside them (`:compute_region`, set by the sweep):
+  # those jobs and actions read the account's cache there when it has one and
+  # from wherever it has one otherwise, which can be across an ocean for every
+  # input of every action. Read from what the account runs, not from hits:
+  # the compute is ours, so where it sits is known rather than inferred.
+  #
+  # A plan with room opens it beside the others. Air holds one region, so its
+  # primary moves there instead: its Linux jobs then read their cache next
+  # door, and its developers read it from wherever they are, as an Air
+  # account with one region always has.
+  #
+  # The region is never opened against the account's residency (it is not
+  # `permitted` then), nor while it has no room for the account's claim.
+  defp colocate_compute(context, plan_policy) do
+    region = Map.get(context, :compute_region)
+
+    cond do
+      is_nil(region) or is_nil(context.primary) -> nil
+      region in context.serving -> nil
+      region not in context.permitted -> nil
+      over_cap?(context, plan_policy, 1) -> {:relocate, context.primary, region, colocation_evidence(true)}
+      true -> {:expand, region, colocation_evidence(false)}
+    end
+  end
+
+  defp colocation_evidence(retire_source) do
+    %{"signal" => "linux_compute", "retire_source" => retire_source}
+  end
+
+  # The hits rungs never take the account out of its compute region: a move
+  # off it keeps it as a secondary, and one that could not (a plan at its
+  # region cap, or a correction, which always gives its source up) waits.
+  defp keep_compute(context, plan_policy, verdict) do
+    region = Map.get(context, :compute_region)
+
+    case verdict do
+      {:correct, ^region, _to, _evidence} when is_binary(region) ->
+        nil
+
+      {:relocate, ^region, to, evidence} when is_binary(region) ->
+        if over_cap?(context, plan_policy, 1),
+          do: nil,
+          else: {:relocate, region, to, Map.put(evidence, "retire_source", false)}
+
+      verdict ->
+        verdict
+    end
+  end
+
+  # No rung gives the compute region up while the account uses it.
+  defp compute_region?(context, region), do: region == Map.get(context, :compute_region)
 
   defp move_primary(context, plan_policy, served, served_policy) do
     correct_initial(context, plan_policy, by_region_and_date(context, :run_count)) ||
@@ -480,7 +537,7 @@ defmodule Tuist.Kura.Placement do
       totals = totals_in(traffic, window)
 
       context.serving
-      |> Enum.reject(&(&1 == context.primary or &1 in context.retiring))
+      |> Enum.reject(&(&1 == context.primary or &1 in context.retiring or compute_region?(context, &1)))
       |> Enum.min_by(&Map.get(totals, &1, 0), fn -> nil end)
       |> case do
         nil ->
@@ -510,7 +567,9 @@ defmodule Tuist.Kura.Placement do
     today_hits = totals_in(served.hits, Date.range(context.today, context.today))
     serving = context.serving -- context.retiring
 
-    Enum.find_value(serving, fn region ->
+    serving
+    |> Enum.reject(&compute_region?(context, &1))
+    |> Enum.find_value(fn region ->
       held_since = Map.get(context.held_since, region)
       reported = MapSet.new(Map.get(served.reported, region, []))
 
@@ -552,7 +611,7 @@ defmodule Tuist.Kura.Placement do
     totals = totals_in(served.hits, window)
 
     context.serving
-    |> Enum.reject(&(&1 == context.primary or &1 in context.retiring))
+    |> Enum.reject(&(&1 == context.primary or &1 in context.retiring or compute_region?(context, &1)))
     |> Enum.filter(&(held_long_enough?(context, &1, rung.window_days) and idle?(context, served, rung, &1)))
     |> Enum.min_by(&Map.get(totals, &1, 0), fn -> nil end)
     |> case do

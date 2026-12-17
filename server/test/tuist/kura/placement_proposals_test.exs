@@ -17,6 +17,7 @@ defmodule Tuist.Kura.PlacementProposalsTest do
   alias Tuist.Kura.Server
   alias Tuist.Kura.StorageRollup
   alias Tuist.Repo
+  alias Tuist.Runners.WorkflowJob
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.BillingFixtures
 
@@ -350,6 +351,51 @@ defmodule Tuist.Kura.PlacementProposalsTest do
       assert {:ok, %{evaluated: 1, open: 0}} = PlacementProposals.sweep(@today)
     end
 
+    test "places an account running Linux CI beside the runners" do
+      account = paid_account()
+      insert_server!(account, "us-east", held_for_days: 60)
+      insert_linux_job!(account)
+
+      assert {:ok, %{open: 1}} = PlacementProposals.sweep(@today)
+
+      assert %PlacementProposal{kind: :expand, to_region: "eu-west", evidence: %{"signal" => "linux_compute"}} =
+               PlacementProposals.open_proposal_for(account)
+    end
+
+    test "places an account running remote actions beside its workers" do
+      account = paid_account()
+      insert_server!(account, "us-east", held_for_days: 60)
+
+      Tuist.IngestRepo.insert_all(Tuist.RemoteExecution.UsageEvent, [
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          project_id: 1,
+          sandbox_id: UUIDv7.generate(),
+          mode: "scheduled",
+          vcpus: 2,
+          memory_mb: 4096,
+          duration_ms: 1_000,
+          inserted_at: @today |> Date.add(-3) |> NaiveDateTime.new!(~T[12:00:00.000000])
+        }
+      ])
+
+      assert {:ok, _summary} = PlacementProposals.sweep(@today)
+
+      assert %PlacementProposal{kind: :expand, to_region: "eu-west"} = PlacementProposals.open_proposal_for(account)
+    end
+
+    test "keeps a US-resident account running Linux CI out of Europe" do
+      account = paid_account()
+      {:ok, account} = account |> Ecto.Changeset.change(region: :usa) |> Repo.update()
+      insert_server!(account, "us-east", held_for_days: 60)
+      insert_linux_job!(account)
+
+      assert {:ok, _summary} = PlacementProposals.sweep(@today)
+
+      assert PlacementProposals.open_proposal_for(account) == nil
+    end
+
     test "reads an account the backfill never reached from its live instances" do
       account = paid_account()
       insert_server!(account, "us-east")
@@ -553,6 +599,18 @@ defmodule Tuist.Kura.PlacementProposalsTest do
 
     assert {:ok, %PlacementProposal{status: :dismissed}} = PlacementProposals.dismiss(proposal, "operator@tuist.dev")
     assert PlacementProposals.dismiss(proposal, "operator@tuist.dev") == {:error, :not_open}
+  end
+
+  defp insert_linux_job!(account) do
+    Repo.insert!(%WorkflowJob{
+      workflow_job_id: System.unique_integer([:positive]),
+      account_id: account.id,
+      status: "completed",
+      platform: "linux",
+      fleet_name: "tuist-tuist-runner-pool-linux-4vcpu-16gb",
+      enqueued_at: DateTime.utc_now(),
+      claimed_at: DateTime.utc_now()
+    })
   end
 
   defp paid_account do

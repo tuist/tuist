@@ -61,6 +61,17 @@ defmodule Tuist.RemoteExecution.Usage do
 
   def record(_sandbox, _project_id, _mode, _result), do: :ok
 
+  @doc "Which of `account_ids` ran a remote action since `since`."
+  def active_account_ids(account_ids, %DateTime{} = since) do
+    ClickHouseRepo.all(
+      from(e in UsageEvent,
+        where: e.account_id in ^account_ids and e.inserted_at >= ^DateTime.to_naive(since),
+        distinct: true,
+        select: e.account_id
+      )
+    )
+  end
+
   @doc """
   The period's execution time per shape, its value per day, where the period
   lands at its rate so far, how much the previous period came to, and what

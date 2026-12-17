@@ -39,7 +39,8 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
     assert %{
              "cas_endpoint" => "grpcs://cache.example:443",
              "client_cas_endpoint" => "grpcs://same-cache.example:443",
-             "max_concurrency" => 8,
+             # An Air account's 8 vCPUs hold four default VMs.
+             "max_concurrency" => 4,
              "execution_root" => "/workspace/action"
            } =
              conn

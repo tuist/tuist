@@ -29,7 +29,9 @@ defmodule Tuist.Kura.PlacementProposals do
   alias Tuist.Kura.Regions
   alias Tuist.Kura.Server
   alias Tuist.Kura.StorageRollup
+  alias Tuist.RemoteExecution.Usage, as: RemoteExecutionUsage
   alias Tuist.Repo
+  alias Tuist.Runners.WorkflowJob
 
   @doc """
   Evaluates every placeable account and converges its proposal. Returns
@@ -206,8 +208,32 @@ defmodule Tuist.Kura.PlacementProposals do
       live_regions: live_regions(account_ids),
       instance_ages: instance_ages(account_ids),
       relocations: relocation_counts(account_ids, today, policy),
-      served: served_inputs(accounts, served_account_ids, today, served_policy)
+      served: served_inputs(accounts, served_account_ids, today, served_policy),
+      linux_compute: linux_compute_account_ids(accounts, today)
     }
+  end
+
+  # How far back a Linux runner job keeps an account placed beside the Linux
+  # compute. A fortnight, like the hits windows, so a team that pauses CI over
+  # a holiday keeps its cache there.
+  @linux_compute_window_days 14
+
+  # The accounts that use the Linux compute in Gravelines: a remote action or
+  # a Linux runner job claimed in the window. Read from use rather than the
+  # remote execution flag, which every account has once it is generally
+  # available.
+  defp linux_compute_account_ids(accounts, today) do
+    since = today |> Date.add(-@linux_compute_window_days) |> DateTime.new!(~T[00:00:00])
+    account_ids = Enum.map(accounts, & &1.id)
+
+    runners =
+      WorkflowJob
+      |> where([job], job.account_id in ^account_ids and job.platform == "linux" and job.claimed_at >= ^since)
+      |> distinct(true)
+      |> select([job], job.account_id)
+      |> Repo.all()
+
+    MapSet.new(runners ++ RemoteExecutionUsage.active_account_ids(account_ids, since))
   end
 
   # What placement reads about what the account's public regions served. Only
@@ -392,7 +418,8 @@ defmodule Tuist.Kura.PlacementProposals do
       retiring: for(row <- placer_rows, row.status == :retiring, do: row.region),
       held_since: held_since(placer_rows, Map.get(inputs.instance_ages, account.id, %{})),
       relocations_in_window: Map.get(inputs.relocations, account.id, 0),
-      today: today
+      today: today,
+      compute_region: if(MapSet.member?(inputs.linux_compute, account.id), do: Regions.linux_compute_region())
     }
 
     context = Map.merge(context, Map.get(inputs.served, account.id, %{}))

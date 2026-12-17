@@ -18,6 +18,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
 
   alias Tuist.Environment
   alias Tuist.RemoteExecution
+  alias Tuist.RemoteExecution.Limits
   alias Tuist.RemoteExecution.Settings
   alias Tuist.RemoteExecution.Usage
   alias Tuist.RemoteExecution.VMs
@@ -33,6 +34,9 @@ defmodule Tuist.RemoteExecution.Scheduler do
   @idle_stop_ms 600_000
   @destroy_retry_ms 10_000
   @prepare_backoff_ms 5_000
+  # How long queued operations wait on the account's limits before they ask
+  # for them to grow (`Limits.request/2`).
+  @limit_growth_after_ms 15_000
   # Demand sizing for the warm pool: observed preparation time is the lead
   # time, and a build's peak outlives the gap between builds.
   @warm_hold_ms 60_000
@@ -907,7 +911,25 @@ defmodule Tuist.RemoteExecution.Scheduler do
         end
       end)
 
+    request_growth(state.account_id, ops)
     %{state | ops: ops}
+  end
+
+  # Operations the account's limits have held back for 15 seconds ask for
+  # them to grow (`Limits.request/2`), with what they need. Below that, a VM
+  # freeing within a boot would admit them anyway.
+  defp request_growth(account_id, ops) do
+    held =
+      for {_id, %{state: :queued, wait_cause: :account_limit, memory_gb: size} = op} <- ops,
+          Map.get(op.waits, :account_limit, 0) >= @limit_growth_after_ms,
+          do: Settings.shape(size)
+
+    if held != [] do
+      Limits.request(account_id, %{
+        vcpus: Enum.sum_by(held, & &1.vcpus),
+        memory_gb: div(Enum.sum_by(held, & &1.memory_mb), 1024)
+      })
+    end
   end
 
   # What a queued operation without a VM on the way waits on.

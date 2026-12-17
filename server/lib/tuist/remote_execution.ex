@@ -16,6 +16,7 @@ defmodule Tuist.RemoteExecution do
   alias Tuist.OAuth.Introspection
   alias Tuist.Projects
   alias Tuist.Projects.Project
+  alias Tuist.RemoteExecution.Limits
   alias Tuist.RemoteExecution.Scheduler
   alias Tuist.RemoteExecution.Settings
   alias Tuist.RemoteExecution.TaskSizes
@@ -70,15 +71,15 @@ defmodule Tuist.RemoteExecution do
   def available_settings(account_id) do
     with %Account{} = account <- Repo.get(Account, account_id),
          true <- FeatureFlags.bazel_remote_execution_enabled?(account),
-         concurrency when concurrency > 0 <-
-           Settings.max_concurrency(account.remote_execution_vcpus_limit, account.remote_execution_memory_gb_limit),
+         limits = Limits.effective(account),
+         concurrency when concurrency > 0 <- Settings.max_concurrency(limits.vcpus, limits.memory_gb),
          {:image, image_tag} when is_binary(image_tag) <- {:image, Capacity.execution_image_tag()},
          cache_url when is_binary(cache_url) <- Kura.runner_cache_endpoint_url(account, :linux),
          cas_endpoint when is_binary(cas_endpoint) <- cas_endpoint(cache_url) do
       {:ok,
        %Settings{
-         vcpus: account.remote_execution_vcpus_limit,
-         memory_gb: account.remote_execution_memory_gb_limit,
+         vcpus: limits.vcpus,
+         memory_gb: limits.memory_gb,
          max_concurrency: concurrency,
          image_tag: image_tag,
          cas_endpoint: cas_endpoint,

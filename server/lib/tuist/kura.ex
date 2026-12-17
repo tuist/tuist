@@ -1475,7 +1475,7 @@ defmodule Tuist.Kura do
   defp public_in_cluster_runner_cache_url(%Account{} = account, :linux) do
     servers = managed_cli_endpoint_servers(account)
 
-    server = Enum.find(servers, &(&1.region == "eu-west")) || List.first(servers)
+    server = Enum.find(servers, &(&1.region == Regions.linux_compute_region())) || List.first(servers)
 
     in_cluster_url(server, account)
   end

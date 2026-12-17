@@ -41,7 +41,7 @@ To see how one command used the cache, open it from **Invocations**. The invocat
 
 ## Remote execution {#remote-execution}
 
-Tuist can also run your Bazel actions on its Linux executors, so cache misses run remotely instead of on the local machine or CI runner. Remote execution is available for enabled accounts; [email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-bazel-cache) to enable it for yours. Then pass `--remote-execution` to setup:
+Tuist can also run your Bazel actions on its Linux executors, so cache misses run remotely instead of on the local machine or CI runner. Every account can use it; pass `--remote-execution` to setup:
 
 ```bash
 tuist bazel setup --remote-execution
@@ -52,6 +52,19 @@ Setup then points Bazel at Tuist's executor in `.bazelrc.tuist`, next to the rem
 Setup also sets `--jobs` to twice the number of remote actions your account can run at once, so each one has the next action waiting. Without that, Bazel runs as many actions in parallel as the machine has cores, and a 2-core CI runner keeps only two remote actions in flight.
 
 To use a different value, pass `--jobs` on the command line, or set it in `.bazelrc` after the `try-import` line. Bazel uses the last value it reads, so a `--jobs` before that line is replaced by the generated one.
+
+### Limits and billing {#limits-and-billing}
+
+An account's limits cap the vCPUs and memory its remote actions hold at once:
+
+| Plan | vCPUs | Memory |
+| --- | --- | --- |
+| Air | 8 | 16 GB |
+| Pro and Enterprise | 16 to start, growing to 64 | 32 GB to start, growing to 128 GB |
+
+On Pro and Enterprise, the limits grow on their own when actions wait on them for more than a few seconds, at most once an hour, so a growing team does not have to ask. If your builds keep queueing at 64 vCPUs, [contact us](mailto:contact@tuist.dev) with your account handle and how many actions your builds run at once.
+
+Remote execution time is billed like Linux runner time, by the executor's size, and shares the same free monthly minutes. Once an Air account has used them, its remote actions fail until the next month or an upgrade; run setup without `--remote-execution` to build locally in the meantime.
 
 ### Executor sizes {#executor-sizes}
 
