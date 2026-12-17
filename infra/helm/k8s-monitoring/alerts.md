@@ -4733,7 +4733,7 @@ Four rules in folder `Alerts`, group `Server`, read the Oban job histograms
 | Build queue duration | `bfjdm39mehm2oa` | over 1% of `ProcessBuildWorker` jobs waited over 60 s, and at least 3 did |
 | XCResult queue duration | `ffjdm0l99i9z4a` | over 1% of `ProcessXcresultWorker` jobs waited over 10 minutes, and at least 5 did |
 | Build processing duration | `bfjdlkov58oowc` | `ProcessBuildWorker` p99 processing time is over 5 minutes |
-| XCResult processing duration | `efjdlt32nztoga` | `ProcessXcresultWorker` p99 processing time is over 10 minutes |
+| XCResult processing duration | `efjdlt32nztoga` | `ProcessXcresultWorker` p99 processing time is over 10 minutes, and at least 2 jobs took that long |
 
 All four keep a 5 minute pending period, a 2 hour `keep_firing_for` and
 No Data: OK. The queue-age rules above already cover missing telemetry.
@@ -4759,7 +4759,27 @@ histogram_quantile(0.99,
   )
 )
 # C (threshold): A > 300000
+
+# XCResult processing duration adds B, the jobs that took over 10 minutes,
+# and replaces C with a math expression:
+# B:
+  sum(increase(tuist_oban_job_processing_duration_milliseconds_bucket{env="production", worker="Tuist.Tests.Workers.ProcessXcresultWorker", le="+Inf"}[15m]))
+- sum(increase(tuist_oban_job_processing_duration_milliseconds_bucket{env="production", worker="Tuist.Tests.Workers.ProcessXcresultWorker", le="600000.0"}[15m]))
+# C (math): $A > 600000 && $B > 1.5
 ```
+
+**One slow bundle does not page the XCResult processing rule.** The
+processors finish about 100 jobs in 15 minutes, so a single job over 10
+minutes is already 1% of them and puts p99 in the 600000 to 1800000 bucket.
+That happened on 2026-12-17 at 09:12 UTC: one job took over 10 minutes while
+every other finished in under 5, most likely a result bundle with 16,479
+tests and 3,318 failures (that project's other runs had at most 10), and the
+rule paged with p99 at 612 s. B requires a second such job. Its threshold is
+1.5 rather than 2 because `increase()` extrapolates: that single job read as
+1.07. Over 2026-11-11 to 11-29 and 12-09 to 12-17 (Pulse timed out on the
+weeks between) no 15 minute window held two jobs over 10 minutes, so the
+condition removed no page other than that one. The rule keeps Error:
+KeepLast, because Pulse queries time out often enough that Error would page.
 
 The thresholds live in expression C rather than in the PromQL, so A returns
 a value on every evaluation and a healthy rule reads `Normal`. With the
