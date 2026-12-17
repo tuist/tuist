@@ -2,19 +2,22 @@ import Foundation
 import SimstreamCore
 import XPC
 
-/// The device's orientation through dtmotiond, the CoreDevice service behind Simulator's
-/// Rotate Left and Rotate Right. It decodes a Swift enum, `OrientationRequest`, from the
-/// payload: `{"rotate":{"_0":"left"|"right"}}` turns relative to now, `{"currentOrientation":
-/// {}}` only reads. Its reply holds `currentDeviceOrientation`: "portrait", "landscapeLeft",
-/// "landscapeRight" or "portraitUpsideDown".
+/// The device's orientation through dtmotiond, the CoreDevice service behind Simulator's Rotate Left and Rotate
+/// Right. It decodes a Swift enum, `OrientationRequest`, from the payload: `{"changeOrientation":{"_0":"portrait"}}`
+/// sets one and `{"currentOrientation":{}}` only reads. Its reply holds `currentDeviceOrientation`: "portrait",
+/// "landscapeLeft", "landscapeRight", "portraitUpsideDown", or "unknown" on a just-booted simulator.
 ///
-/// The framebuffer keeps its portrait size and draws an app that turns with the device on
-/// its side, the way the panel of a real iPhone does, so viewers turn the picture to match.
+/// A turn is set as the orientation it ends in: its relative `{"rotate":{"_0":"left"}}` answers with a new
+/// orientation but leaves the interface as it was when the simulator started in "unknown" (Xcode 27.3).
+///
+/// The framebuffer keeps its portrait size and draws an app that turns with the device on its side, the way the
+/// panel of a real iPhone does, so viewers turn the picture to match.
 enum Orientation {
     static func rotate(_ device: NSObject, _ direction: Rotation) throws -> String {
+        let target = direction.orientation(after: try current(device))
         let arg = xpc_dictionary_create(nil, nil, 0)
-        xpc_dictionary_set_string(arg, "_0", direction.rawValue)
-        return try request(device, "rotate", arg)
+        xpc_dictionary_set_string(arg, "_0", target)
+        return try request(device, "changeOrientation", arg)
     }
 
     static func current(_ device: NSObject) throws -> String {
