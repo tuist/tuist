@@ -307,10 +307,7 @@
           "port": 29,
           "media": "dac",
           "nic": "n225p-2",
-          "purpose": "data",
-          "vlans": [
-            4002
-          ]
+          "purpose": "data"
         },
         {
           "switch": "larch-tor-b",
@@ -349,7 +346,10 @@
           "port": 30,
           "media": "dac",
           "nic": "n225p-2",
-          "purpose": "data"
+          "purpose": "data",
+          "vlans": [
+            4002
+          ]
         },
         {
           "switch": "larch-tor-a",

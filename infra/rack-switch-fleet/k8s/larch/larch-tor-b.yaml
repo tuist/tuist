@@ -15,7 +15,7 @@ spec:
   applyOrder: 1
   applyNote: Its port 27 holds the spare internet optic and nothing live (the site has one Cogent port, on larch-tor-a), so a bad change costs half the minis and none of the site's connectivity. Always the first switch changed.
   credentialItem: rack-switch-controller picos admin
-  configRevision: f04bea71f72c284e
+  configRevision: b50781bbf03f048d
   config:
     hostname: larch-tor-b
     managementVlan: 20
@@ -199,7 +199,6 @@ spec:
           - 20
           - 4000
           - 4001
-          - 4002
       - port: 30
         description: ""
         spanningTree: true
@@ -209,6 +208,7 @@ spec:
           - 20
           - 4000
           - 4001
+          - 4002
       - port: 31
         description: ""
         spanningTree: true

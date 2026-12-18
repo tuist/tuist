@@ -290,7 +290,8 @@ larch_ready() {
 @test "a link's vlans tag the link VLAN on that one edge leg and nowhere else" {
     run fleet_sh "fleet_render_k8s '$LARCH' larch-tor-b"
     [ "$status" -eq 0 ]
-    # The test across the link needs one edge to reach it, and only that leg:
+    # The test across the link needs one edge to reach it, and only that leg
+    # (larch-edge-b's, since larch-edge-a's ToR B leg has no carrier):
     # the other edge's leg and the ISL stay as they were.
-    [ "$(yq -o=json -I0 '[.spec.config.ports[] | select(.taggedVlans | contains([4002])) | .port]' <<<"$output")" = '[29]' ]
+    [ "$(yq -o=json -I0 '[.spec.config.ports[] | select(.taggedVlans | contains([4002])) | .port]' <<<"$output")" = '[30]' ]
 }
