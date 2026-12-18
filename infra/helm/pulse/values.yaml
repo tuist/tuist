@@ -173,7 +173,7 @@ cluster:
     # runtime and on every later deploy. See README.md, "Kafka WAL TLS".
     tls:
       mode:
-        staging: "internal"
+        staging: "quorum-serve"
         canary: "internal"
         production: "internal"
     heap: 512m
