@@ -25,6 +25,7 @@ defmodule TuistEx.Analytics.TestSelection do
   # Nothing here ever fails a run: anything that goes wrong runs every test,
   # with a warning, as a run the server didn't let select does without one.
 
+  alias TuistEx.Analytics.Coverage
   alias TuistEx.Analytics.Env
   alias TuistEx.Analytics.GitHistory
   alias TuistEx.Analytics.HTTP
@@ -406,7 +407,8 @@ defmodule TuistEx.Analytics.TestSelection do
              for(
                %{"module" => module} = entry <- run["skipped_tests"] || [],
                do: entry(module, entry)
-             )
+             ),
+           coverage_scope: server_scope(run["coverage_scope"])
          }}
 
       # An outcome this client doesn't know runs everything, as a fallback.
@@ -419,6 +421,7 @@ defmodule TuistEx.Analytics.TestSelection do
            run_id: id,
            reason: run["reason"],
            matched_path: run["matched_path"],
+           coverage_scope: server_scope(run["coverage_scope"]),
            dirty_paths:
              Enum.uniq(
                for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path) ++
@@ -431,6 +434,27 @@ defmodule TuistEx.Analytics.TestSelection do
 
       {:error, reason} ->
         {:failed, reason}
+    end
+  end
+
+  # The coverage scope the project's branch rules chose, from a runs request
+  # or a shard read; nil from a server without branch rules.
+  @doc false
+  def server_scope("test"), do: :test
+  def server_scope("run"), do: :run
+  def server_scope(_scope), do: nil
+
+  @doc """
+  The coverage scope the run records at: the one the run set itself
+  (`Coverage.explicit_scope/2`), else the one the project's branch rules
+  chose when the server answered one, else the project's
+  (`Coverage.coverage_scope/2`).
+  """
+  def coverage_scope(outcome, config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    case {Coverage.explicit_scope(config, environment), outcome} do
+      {nil, {_outcome, %{coverage_scope: scope}}} when scope in [:test, :run] -> scope
+      {nil, _outcome} -> Coverage.coverage_scope(config, environment)
+      {scope, _outcome} -> scope
     end
   end
 
@@ -667,6 +691,9 @@ defmodule TuistEx.Analytics.TestSelection do
             )
         )
 
+      {:fallback, %{reason: "run_policy_all_tests"}} ->
+        shell.info("Tuist: every test runs, as the project's branch rules decide for this branch")
+
       {:fallback, %{reason: reason} = fallback} ->
         detail = fallback[:matched_path] || dirty_detail(fallback[:dirty_paths] || [])
 
@@ -691,6 +718,34 @@ defmodule TuistEx.Analytics.TestSelection do
 
     :ok
   end
+
+  @doc """
+  Prints the coverage level the project's branch rules chose, when the run
+  collects coverage at it.
+  """
+  def report_coverage(
+        outcome,
+        coverage?,
+        config \\ Mix.Project.config(),
+        environment \\ &System.get_env/1,
+        shell \\ Mix.shell()
+      )
+
+  def report_coverage({_outcome, %{coverage_scope: scope}}, true, config, environment, shell)
+      when scope in [:test, :run] do
+    if Coverage.explicit_scope(config, environment) == nil do
+      level =
+        if scope == :test,
+          do: "records what each test executed",
+          else: "reports run-level coverage"
+
+      shell.info("Tuist: the run #{level}, as the project's branch rules decide")
+    end
+
+    :ok
+  end
+
+  def report_coverage(_outcome, _coverage?, _config, _environment, _shell), do: :ok
 
   defp dirty_detail([]), do: nil
 

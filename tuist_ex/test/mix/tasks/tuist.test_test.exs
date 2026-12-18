@@ -26,6 +26,26 @@ defmodule Mix.Tasks.Tuist.TestTest do
              Task.split_args(["--no-download", "test/a_test.exs"])
   end
 
+  test "a shard records at the scope its plan's branch rules chose, unless the run set one itself" do
+    strategy = [tuist: [selective_testing: [strategy: :coverage]]]
+    unset = fn _name -> nil end
+    shard = &%{"test_impact_run_id" => "run", "coverage_scope" => &1}
+
+    # The project's own scope would be `test`: the shard read's wins.
+    assert Task.shard_selection([], shard.("run"), strategy, unset)[:coverage_scope] == :run
+    assert Task.shard_selection([], shard.("test"), [tuist: []], unset)[:coverage_scope] == :test
+    assert Task.shard_selection([], shard.(nil), strategy, unset)[:coverage_scope] == :test
+    # A scope a newer server adds is ignored, as if there were none.
+    assert Task.shard_selection([], shard.("file"), strategy, unset)[:coverage_scope] == :test
+
+    explicit = fn
+      "TUIST_TEST_COVERAGE_SCOPE" -> "test"
+      _name -> nil
+    end
+
+    assert Task.shard_selection([], shard.("run"), strategy, explicit)[:coverage_scope] == :test
+  end
+
   test "preparation and prepared-build execution require a shard and cannot be combined" do
     assert :ok = Task.validate_shard_options([], nil)
     assert :ok = Task.validate_shard_options([prepare_only: true], 0)

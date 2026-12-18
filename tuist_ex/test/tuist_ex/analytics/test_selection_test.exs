@@ -223,6 +223,58 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       refute run.dirty
     end
 
+    test "records at the coverage scope the branch rules chose, asking nothing extra", context do
+      write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 3\nend\n")
+      head = commit!(context.repo, "change")
+
+      request =
+        server(
+          nil,
+          {:ok,
+           %{
+             "id" => "run-1",
+             "outcome" => "fallback",
+             "reason" => "run_policy_all_tests",
+             "coverage_scope" => "run"
+           }}
+        )
+
+      outcome =
+        decide(Map.put(context, :head, head), request, %{"CI" => "true"}, files_stored: head)
+
+      assert {:fallback, %{reason: "run_policy_all_tests", coverage_scope: :run}} = outcome
+      assert [{"runs", body}] = requests()
+      refute Map.has_key?(body, :run_policy)
+
+      # The coverage strategy alone would record at `test`.
+      strategy = [tuist: [selective_testing: [strategy: :coverage]]]
+      unset = fn _name -> nil end
+      assert TestSelection.coverage_scope(outcome, strategy, unset) == :run
+    end
+
+    test "a scope the run set itself wins over the branch rules', and a server without them leaves the project's" do
+      strategy = [tuist: [selective_testing: [strategy: :coverage]]]
+      unset = fn _name -> nil end
+      chose_run = {:selected, %{coverage_scope: :run}}
+
+      assert TestSelection.coverage_scope(chose_run, strategy, fn
+               "TUIST_TEST_COVERAGE_SCOPE" -> "test"
+               _name -> nil
+             end) == :test
+
+      configured = [tuist: [selective_testing: [strategy: :coverage], coverage: [scope: :test]]]
+      assert TestSelection.coverage_scope(chose_run, configured, unset) == :test
+
+      assert TestSelection.coverage_scope({:selected, %{coverage_scope: nil}}, strategy, unset) ==
+               :test
+
+      assert TestSelection.coverage_scope(
+               {:selected, %{coverage_scope: :test}},
+               [tuist: []],
+               unset
+             ) == :test
+    end
+
     test "doesn't ask about files the Git history upload already stored", context do
       write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 2\nend\n")
       head = commit!(context.repo, "change")

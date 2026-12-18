@@ -202,6 +202,7 @@ defmodule Mix.Tasks.Tuist.Test do
               :ok
             else
               options = options |> quarantine(test_args) |> select_tests()
+              {options, test_args} = record_evidence(options, test_args)
 
               case retries_for(options, test_args) do
                 0 ->
@@ -366,14 +367,27 @@ defmodule Mix.Tasks.Tuist.Test do
               coverage_summary: CoverageSummary.options(options[:shard_index])
             )
 
-          evidence? = Coverage.coverage_scope() == :test and evidence_supported?()
-          test_args = Coverage.without_cover(test_args)
-
-          {Keyword.put(options, :coverage_evidence, evidence?),
-           if(evidence?, do: one_at_a_time(test_args), else: test_args)}
+          # Whether it records evidence waits for selection, whose answer
+          # carries the scope the project's branch rules chose
+          # (`record_evidence/2`).
+          {options, Coverage.without_cover(test_args)}
         else
           {options, test_args}
         end
+    end
+  end
+
+  # A run counting coverage natively records evidence when its scope is
+  # `test`: the scope the run set itself, else the one the project's branch
+  # rules chose when selection asked the server, else the project's. Shards apply what their plan job decided.
+  defp record_evidence(options, test_args) do
+    if options[:coverage_native] == true and is_nil(Keyword.get(options, :coverage_evidence)) do
+      evidence? = options[:coverage_scope] == :test and evidence_supported?()
+
+      {Keyword.put(options, :coverage_evidence, evidence?),
+       if(evidence?, do: one_at_a_time(test_args), else: test_args)}
+    else
+      {options, test_args}
     end
   end
 
@@ -430,8 +444,25 @@ defmodule Mix.Tasks.Tuist.Test do
   end
 
   # A plan for an impact run that selected tests hands each shard the run's
-  # whole skip list, and the run, which it reports its tests with.
-  defp shard_selection(options, shard) do
+  # whole skip list, and the run, which it reports its tests with. Every
+  # shard of a run records at the scope the plan job's runs request chose,
+  # which the shard read carries, unless the run set one itself.
+  @doc false
+  def shard_selection(
+        options,
+        shard,
+        config \\ Mix.Project.config(),
+        environment \\ &System.get_env/1
+      ) do
+    scope =
+      TestSelection.coverage_scope(
+        {:shard, %{coverage_scope: TestSelection.server_scope(shard["coverage_scope"])}},
+        config,
+        environment
+      )
+
+    options = Keyword.put(options, :coverage_scope, scope)
+
     case shard do
       %{"test_impact_run_id" => run_id, "skipped_tests" => skipped}
       when is_binary(run_id) and is_list(skipped) ->
@@ -471,10 +502,13 @@ defmodule Mix.Tasks.Tuist.Test do
         end
 
       TestSelection.report(outcome)
+      scope = TestSelection.coverage_scope(outcome)
+      TestSelection.report_coverage(outcome, options[:coverage] == true)
+      options = Keyword.put(options, :coverage_scope, scope)
       warn_unrecorded(options, outcome)
       options |> Keyword.put(:history, files_stored(history, outcome)) |> apply_selection(outcome)
     else
-      options
+      Keyword.put_new(options, :coverage_scope, Coverage.coverage_scope())
     end
   end
 
@@ -505,7 +539,7 @@ defmodule Mix.Tasks.Tuist.Test do
   # A selection by a run that records no evidence never refreshes it: what
   # it passes is selected again next time.
   defp warn_unrecorded(options, {:selected, _selection}) do
-    if options[:coverage] != true or Coverage.coverage_scope() != :test do
+    if options[:coverage] != true or options[:coverage_scope] != :test do
       Mix.shell().info(
         "Tuist: this run records no evidence (it needs coverage on and scoped to tests), " <>
           "so the tests it passes are selected again until a run that records evidence passes them"

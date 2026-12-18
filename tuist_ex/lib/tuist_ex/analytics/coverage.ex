@@ -69,6 +69,18 @@ defmodule TuistEx.Analytics.Coverage do
   overrides both, so CI can record evidence on the default branch only.
   """
   def coverage_scope(config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    case explicit_scope(config, environment) do
+      nil -> if TuistEx.Analytics.TestSelection.configured?(config), do: :test, else: :run
+      scope -> scope
+    end
+  end
+
+  @doc """
+  The coverage scope the run set itself, `TUIST_TEST_COVERAGE_SCOPE` over
+  the project's `coverage: [scope:]`, or nil when neither does: then the
+  server's run policy decides on CI.
+  """
+  def explicit_scope(config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
     case environment.("TUIST_TEST_COVERAGE_SCOPE") do
       value when value in ["test", "TEST"] ->
         :test
@@ -80,7 +92,7 @@ defmodule TuistEx.Analytics.Coverage do
         case get_in(config, [:tuist, :coverage, :scope]) do
           scope when scope in [:test, "test"] -> :test
           scope when scope in [:run, "run"] -> :run
-          _unset -> if TuistEx.Analytics.TestSelection.configured?(config), do: :test, else: :run
+          _unset -> nil
         end
     end
   end
