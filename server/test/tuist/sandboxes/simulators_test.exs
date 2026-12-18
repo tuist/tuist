@@ -743,22 +743,41 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 13, stdout: "", stderr: ""}} end)
     assert {:error, :view_unavailable} = Query.run({:simulator, :view}, account, %{"simulator_id" => second.id}, user)
+  end
 
-    # An emulator has no live view, and takes no port asking for one.
+  test "an Android emulator's live view is emuview on its host, through the same path" do
+    stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+    stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    account = user.account
+    test_pid = self()
+    android_host = sandbox_fixture(account: account, platform: :linux, template: "android")
+
     emulator =
       Repo.insert!(%Simulator{
         account_id: account.id,
-        sandbox_id: second.sandbox_id,
+        sandbox_id: android_host.id,
         platform: :android,
         device_type: "pixel_7",
+        device_id: "emulator-5554",
         state: :ready,
         last_active_at: DateTime.utc_now(:second)
       })
 
-    assert {:error, :devices_unsupported} =
-             Query.run({:simulator, :view}, account, %{"simulator_id" => emulator.id}, user)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "stopped\n", stderr: ""}} end)
 
-    assert is_nil(Repo.get!(Simulator, emulator.id).view_port)
+    stub(Commands, :start, fn sandbox, params ->
+      send(test_pid, {:serve, sandbox.id, params})
+      {:ok, %{id: Ecto.UUID.generate()}}
+    end)
+
+    assert {:ok, emulator_view} = Query.run({:simulator, :view}, account, %{"simulator_id" => emulator.id}, user)
+    assert_received {:serve, host_id, %{args: ["-c", script], env: env}}
+    assert host_id == android_host.id
+    assert script =~ "emuview serve"
+    assert %{"TUIST_SESSION" => session, "SIMSTREAM_TOKEN" => token} = env
+    assert {session, token} == {emulator.id, emulator_view.stream_token}
+    assert emulator_view.websocket_url =~ ~r{^wss://[0-9a-f-]+\.ports\.example\.net/$}
   end
 
   test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do

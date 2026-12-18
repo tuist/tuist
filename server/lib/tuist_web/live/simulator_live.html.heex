@@ -13,7 +13,11 @@
     <div data-part="title">
       <h1>{@simulator.device_type}</h1>
       <.badge
-        label={dgettext("dashboard_sandboxes", "iOS simulator")}
+        label={
+          if @simulator.platform == :android,
+            do: dgettext("dashboard_sandboxes", "Android emulator"),
+            else: dgettext("dashboard_sandboxes", "iOS simulator")
+        }
         color="neutral"
         style="light-fill"
         size="medium"
@@ -41,6 +45,18 @@
           <span data-part="dot"></span>
           <span data-part="connection-label">{dgettext("dashboard_sandboxes", "Connecting")}</span>
         </span>
+        <.button
+          :if={@simulator.platform == :android}
+          id="simulator-back"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Back")}
+          title={dgettext("dashboard_sandboxes", "Back")}
+          data-simulator-button="back"
+        >
+          <.icon name="arrow_left" />
+        </.button>
         <.button
           id="simulator-home"
           variant="secondary"
@@ -126,6 +142,7 @@
         </div>
         <div data-part="device-actions">
           <.button
+            :if={@simulator.platform != :android}
             id="simulator-rotate-left"
             variant="secondary"
             size="small"
@@ -135,6 +152,7 @@
             data-direction="left"
           />
           <.button
+            :if={@simulator.platform != :android}
             id="simulator-rotate-right"
             variant="secondary"
             size="small"
@@ -144,6 +162,7 @@
             data-direction="right"
           />
           <.button
+            :if={@simulator.platform != :android}
             id="simulator-shake"
             variant="secondary"
             size="small"
@@ -171,7 +190,9 @@
           </span>
           <span><.shortcut_key size="small">⌘V</.shortcut_key>
           {dgettext("dashboard_sandboxes", "Paste")}</span>
-          <span><.shortcut_key size="small">⌘← ⌘→</.shortcut_key>
+          <span :if={@simulator.platform != :android}><.shortcut_key size="small">
+            ⌘← ⌘→
+          </.shortcut_key>
           {dgettext("dashboard_sandboxes", "Rotate")}</span>
         </div>
       </.card_section>
@@ -207,7 +228,11 @@
               <dd>{@simulator.runtime}</dd>
             </div>
             <div>
-              <dt>{dgettext("dashboard_sandboxes", "Mac")}</dt>
+              <dt>
+                {if @simulator.platform == :android,
+                  do: dgettext("dashboard_sandboxes", "Host"),
+                  else: dgettext("dashboard_sandboxes", "Mac")}
+              </dt>
               <dd>
                 <.link navigate={
                   ~p"/#{@selected_account.name}/sandboxes/#{@simulator.sandbox_id}"
@@ -251,9 +276,7 @@
             data-state="idle"
             data-label-follow={dgettext("dashboard_sandboxes", "Follow")}
             data-label-stop={dgettext("dashboard_sandboxes", "Stop")}
-            data-status-idle={
-              dgettext("dashboard_sandboxes", "Enter a bundle ID to follow the app's log live.")
-            }
+            data-status-idle={@logs_idle}
             data-status-following={
               dgettext("dashboard_sandboxes", "Following the log of %{app}.", app: "{app}")
             }
@@ -266,7 +289,11 @@
             data-status-ended={
               dgettext("dashboard_sandboxes", "The log stopped. Follow it again to resume.")
             }
-            data-status-missing={dgettext("dashboard_sandboxes", "Enter the app's bundle ID.")}
+            data-status-missing={
+              if @simulator.platform == :android,
+                do: dgettext("dashboard_sandboxes", "Enter the app's package name."),
+                else: dgettext("dashboard_sandboxes", "Enter the app's bundle ID.")
+            }
           >
             <form data-part="logs-form">
               <.text_input
@@ -275,7 +302,11 @@
                 value=""
                 placeholder="dev.tuist.app"
                 autocomplete="off"
-                aria-label={dgettext("dashboard_sandboxes", "Bundle ID")}
+                aria-label={
+                  if @simulator.platform == :android,
+                    do: dgettext("dashboard_sandboxes", "Package name"),
+                    else: dgettext("dashboard_sandboxes", "Bundle ID")
+                }
               />
               <.button
                 type="submit"
@@ -285,9 +316,7 @@
                 data-part="logs-toggle"
               />
             </form>
-            <p data-part="logs-status">
-              {dgettext("dashboard_sandboxes", "Enter a bundle ID to follow the app's log live.")}
-            </p>
+            <p data-part="logs-status">{@logs_idle}</p>
             <pre data-part="logs" hidden></pre>
           </div>
         </.card_section>

@@ -1234,7 +1234,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:view_unavailable),
     do:
       {:conflict, "view_unavailable",
-       "The simulator's Mac predates live views. Create a new simulator once its Mac is replaced; its device actions still work."}
+       "The simulator's host predates live views. Create a new simulator once its host is replaced; its device actions still work."}
 
   defp describe(:input_unavailable),
     do:

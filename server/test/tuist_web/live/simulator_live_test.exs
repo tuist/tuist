@@ -65,6 +65,22 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert message =~ "still booting"
   end
 
+  test "an Android emulator's page offers Back and no rotate or shake", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    assert {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    refute has_element?(view, "#simulator-back")
+    assert has_element?(view, "#simulator-rotate-left")
+
+    simulator |> Ecto.Changeset.change(platform: :android, device_type: "pixel_7") |> Repo.update!()
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert has_element?(view, "#simulator-back[data-simulator-button='back']")
+    refute has_element?(view, "#simulator-rotate-left")
+    refute has_element?(view, "#simulator-shake")
+  end
+
   test "shows who created the simulator", %{conn: conn, user: user, account: account, simulator: simulator} do
     simulator |> Ecto.Changeset.change(created_by_user_id: user.id) |> Repo.update!()
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")

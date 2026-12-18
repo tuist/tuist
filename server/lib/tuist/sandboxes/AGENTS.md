@@ -1764,7 +1764,12 @@ socket, the poller and the caller share a replica:
   2026-12-14), so the emulator runs as a sandbox command whose residency keeps
   it awake. An emulator records with its own recorder (`adb emu
   screenrecord`; Android's `screenrecord` crashed it under SwiftShader), and
-  the stop converts the WebM to the same H.264 MP4 a Mac sends. Android has
+  the stop converts the WebM to the same H.264 MP4 a Mac sends. An
+  emulator's live view is emuview (`infra/sandbox-image/emuview`), which
+  speaks simstream's protocol from the emulator's gRPC screen stream (the
+  emulator script starts `-grpc` 3000 above its console port, token
+  required), so the dashboard and `tuist simulator open` need nothing of
+  their own; it has no rotate or shake. Android has
   no crash list; crashes are in its logcat. The
   screenshot is a scaled JPEG because synchronous exec caps stdout at 1 MiB.
 - `Tuist.Sandboxes.Simulators` (cloud simulators, table `simulators`): an
@@ -1843,7 +1848,8 @@ socket, the poller and the caller share a replica:
   from the simulator's ID, besides the gateway's access token, and exits 5
   minutes after its last viewer. The gateway's checks of an open view count
   as activity (`touch_view/1`), and deleting the simulator unexposes the port.
-  A Mac without simstream answers `view_unavailable`. A view encodes at full
+  A Mac without simstream, or an Android host without emuview, answers
+  `view_unavailable`. A view encodes at full
   resolution and 12 Mbit/s, and at half and 6 Mbit/s only while two other
   views on its Mac were active in the last 5 minutes, since six full-size
   streams saturate the Mac's encoder. Reopening a view that already serves

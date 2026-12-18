@@ -932,7 +932,10 @@ defmodule Tuist.Sandboxes.Devices do
   # and a restored guest panicked in the emulator's KVM ioctl (staging,
   # 2026-12-14). Ports are taken under a lock, so concurrent creates on one
   # sandbox never share one. Two cores and 2 GiB each; an idle API 34
-  # emulator held 3.6 GiB resident with its graphics and caches.
+  # emulator held 3.6 GiB resident with its graphics and caches. Its gRPC
+  # control port, which the live view (`@android_view_serve_script`) streams
+  # from, listens on the loopback 3000 above the console port and takes only
+  # the token the emulator writes to its discovery file.
   @android_emulator_script @android_prelude <>
                              """
                              [ -w /dev/kvm ] || sudo -n chmod 666 /dev/kvm 2>/dev/null
@@ -947,6 +950,7 @@ defmodule Tuist.Sandboxes.Devices do
                              echo "$port" > "$dir/port"
                              exec 9>&-
                              exec emulator -avd "$session" -port "$port" -no-window -no-audio -no-boot-anim -no-snapshot \\
+                               -grpc "$((port + 3000))" -grpc-use-token \\
                                -gpu swiftshader_indirect -memory 2048 -cores 2 > "$dir/log" 2>&1 < /dev/null
                              """
 
@@ -1200,6 +1204,55 @@ defmodule Tuist.Sandboxes.Devices do
                          else echo 0; cat "$out"; fi
                          """
 
+  # An emulator's live view is emuview (infra/sandbox-image/emuview), which
+  # speaks simstream's protocol from the emulator's gRPC screen stream, so it
+  # runs, waits and idles out as simstream does on a Mac. A host of a
+  # template from before emuview answers `:view_unavailable`, as does an
+  # emulator started without its control port, which emuview exits 3 on.
+  @android_view_bin "/usr/local/bin/emuview"
+  @android_view """
+  view="$dir/view"
+  pid="$(cat "$view/pid" 2>/dev/null)"
+  serving() { [ -n "$pid" ] && lsof -nP -a -p "$pid" -iTCP:"$TUIST_VIEW_PORT" -sTCP:LISTEN >/dev/null 2>&1; }
+  """
+
+  @android_view_status_script @android_prelude <>
+                                @android_view <>
+                                """
+                                require_emulator
+                                [ -x #{@android_view_bin} ] || exit #{@view_unavailable}
+                                if serving; then echo running; else rm -f "$view/pid"; echo stopped; fi
+                                """
+
+  @android_view_serve_script @android_prelude <>
+                               @android_view <>
+                               """
+                               mkdir -p "$view" || exit 1
+                               echo $$ > "$view/pid"
+                               exec #{@android_view_bin} serve --serial "$s" --port "$TUIST_VIEW_PORT" \\
+                                 --scale "$TUIST_VIEW_SCALE" --bitrate "$TUIST_VIEW_BITRATE" --idle-exit #{@view_idle_seconds} \\
+                                 > "$view/out" 2> "$view/log"
+                               """
+
+  # emuview listens once the emulator answers its first gRPC call, under a
+  # second (production, 2026-12-18).
+  @android_view_wait_script @android_prelude <>
+                              @android_view <>
+                              """
+                              for _ in $(seq #{@view_wait_seconds * 5}); do
+                                pid="$(cat "$view/pid" 2>/dev/null)"
+                                serving && exit 0
+                                if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+                                  grep -q "without its gRPC control port" "$view/log" 2>/dev/null && exit #{@view_unavailable}
+                                  break
+                                fi
+                                sleep 0.2
+                              done
+                              echo "The emulator's view did not start." >&2
+                              tail -c 2000 "$view/log" >&2 2>/dev/null
+                              exit 1
+                              """
+
   @scripts %{
     list: @list_script,
     create: @create_script,
@@ -1241,7 +1294,9 @@ defmodule Tuist.Sandboxes.Devices do
     screenshot: @android_screenshot_script,
     logs: @android_logs_script,
     record_start: @android_record_start_script,
-    record_stop: @android_record_stop_script
+    record_stop: @android_record_stop_script,
+    view_status: @android_view_status_script,
+    view_wait: @android_view_wait_script
   }
 
   @doc false
@@ -1968,17 +2023,12 @@ defmodule Tuist.Sandboxes.Devices do
   end
 
   @doc """
-  Makes `device`'s live view serve on `port` of the Mac, starting simstream
-  as a sandbox command unless it already serves there, and answers once it
-  listens. `token` is the one viewers present to simstream, `encoding` the
-  share of the device's resolution it encodes (`scale`) and its bitrate in
-  Mbit/s (`bitrate`).
+  Makes `device`'s live view serve on `port` of its host, starting simstream
+  on a Mac, or emuview on an Android host, as a sandbox command unless it
+  already serves there, and answers once it listens. `token` is the one
+  viewers present to the daemon, `encoding` the share of the device's
+  resolution it encodes (`scale`) and its bitrate in Mbit/s (`bitrate`).
   """
-  def start_view(sandbox, opts)
-
-  # simstream reads an iOS simulator's framebuffer; emulators have no live view yet.
-  def start_view(%Sandbox{platform: platform}, _opts) when platform != :darwin, do: {:error, :devices_unsupported}
-
   def start_view(%Sandbox{} = sandbox, opts) do
     env =
       with_session(
@@ -2013,7 +2063,9 @@ defmodule Tuist.Sandboxes.Devices do
         "TUIST_VIEW_BITRATE" => to_string(Map.get(encoding, :bitrate, 12))
       })
 
-    case Commands.start(sandbox, %{command: "/bin/bash", args: ["-c", @view_serve_script], env: env, await_setup: false}) do
+    script = if android?(sandbox), do: @android_view_serve_script, else: @view_serve_script
+
+    case Commands.start(sandbox, %{command: "/bin/bash", args: ["-c", script], env: env, await_setup: false}) do
       {:ok, _command} -> :ok
       {:error, _reason} = error -> error
     end

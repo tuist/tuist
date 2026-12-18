@@ -452,8 +452,6 @@ defmodule Tuist.Sandboxes.Simulators do
   survives the exposure's token rotation. Opening a view that already
   serves reuses it.
   """
-  def view(%Simulator{platform: :android}, _viewer), do: {:error, :devices_unsupported}
-
   def view(%Simulator{} = simulator, viewer) do
     with {:ok, exposed} <- open_view(simulator) do
       url = Ports.url(exposed)
@@ -486,8 +484,6 @@ defmodule Tuist.Sandboxes.Simulators do
   (`Ports.issue_page_grant/2`), with `stream_token` as the subprotocol
   `token.<stream_token>`.
   """
-  def page_view(%Simulator{platform: :android}, _session), do: {:error, :devices_unsupported}
-
   def page_view(%Simulator{} = simulator, %UserToken{} = session) do
     host = Repo.preload(Repo.get!(Sandbox, simulator.sandbox_id), :account)
 

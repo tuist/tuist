@@ -35,6 +35,7 @@ defmodule TuistWeb.SimulatorLive do
           "#{simulator.device_type} · #{dgettext("dashboard_sandboxes", "Simulators")} · #{account.name} · Tuist",
         simulator: simulator,
         creator: Simulators.creator(simulator),
+        logs_idle: logs_idle(simulator),
         state: :starting
       )
 
@@ -74,14 +75,19 @@ defmodule TuistWeb.SimulatorLive do
 
   def short_id(id), do: String.slice(id, 0, 8)
 
+  defp logs_idle(%{platform: :android}),
+    do: dgettext("dashboard_sandboxes", "Enter a package name to follow the app's log live.")
+
+  defp logs_idle(_simulator), do: dgettext("dashboard_sandboxes", "Enter a bundle ID to follow the app's log live.")
+
   defp error_message({:invalid_state, _}),
     do: dgettext("dashboard_sandboxes", "The simulator is still booting. Reload the page in a moment.")
 
   defp error_message(reason) when reason in [:forbidden, :creator_only, :integration_sandbox, :guest_grant_exceeded],
     do: dgettext("dashboard_sandboxes", "You don't have access to this simulator's Mac.")
 
-  defp error_message(:devices_unsupported),
-    do: dgettext("dashboard_sandboxes", "Live view is available for iOS simulators only.")
+  defp error_message(:view_unavailable),
+    do: dgettext("dashboard_sandboxes", "This simulator's host predates live view. Create a new simulator to watch it.")
 
   defp error_message(:ports_unavailable),
     do: dgettext("dashboard_sandboxes", "Live view is not available on this server.")
