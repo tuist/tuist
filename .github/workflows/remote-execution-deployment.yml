@@ -282,19 +282,27 @@ jobs:
           SANDBOXD_UPGRADE_REPLACE_READY_SECONDS: "2700"
         run: |
           set -euo pipefail
+          # A minute early, in case the runner's clock runs ahead of the nodes'.
+          rolled_since=$(date -u -d '-1 min' +%Y-%m-%dT%H:%M:%SZ)
           bash .github/scripts/sandboxd-upgrade.sh "$NAMESPACE" "$HELM_RELEASE_NAME-workers"
           # Replaced workers build the template; an upgraded daemon lists the
-          # shapes it finds ready at startup. Only running workers: the
+          # shapes it finds ready at startup. Only daemons this step started:
+          # the check reads those lines from the container's log, and a busy
+          # worker the step left alone rotated them out hours ago, so it
+          # timed out on a daemon and template that had not changed
+          # (production, 2026-12-18). Only running workers: the
           # DaemonSet keeps recreating a worker on a node under disk pressure,
           # and those Pods are evicted before they ever report a template.
           # Only workers on this template tag: the upgrade leaves a worker on
           # a node the DaemonSet no longer schedules on (disk-guard taint),
           # and that one never builds the new tag (production, 2026-12-01).
           for pod in $(kubectl -n "$NAMESPACE" get pods -l "app=$HELM_RELEASE_NAME-workers" \
-            --field-selector status.phase=Running -o json | jq -r --arg tag "$TEMPLATE_IMAGE_TAG" '
+            --field-selector status.phase=Running -o json | jq -r --arg tag "$TEMPLATE_IMAGE_TAG" --arg since "$rolled_since" '
               .items[]
               | select(any(.spec.containers[] | select(.name == "sandboxd") | .env[]?;
                   .name == "TEMPLATE_TAG" and .value == $tag))
+              | select(any(.status.containerStatuses[]? | select(.name == "sandboxd");
+                  (.state.running.startedAt // "") >= $since))
               | .metadata.name'); do
             bash .github/scripts/remote-execution-worker-templates.sh "$NAMESPACE" "$pod" "$TEMPLATE_IMAGE_TAG"
           done
