@@ -130,7 +130,7 @@ defmodule Atlas.MCP.Tools.GetFinanceExpenseReconciliation do
 
   @impl EMCP.Tool
   def description do
-    "Reconcile every cash expense in a date range across all synced Qonto and Mercury accounts. Returns an exact server-side total, account coverage, category totals, source-currency totals, exclusions, and foreign-exchange basis. Use this for month-over-month expense questions instead of summing list_finance_transactions results."
+    "Reconcile every cash expense in a date range across all synced Qonto, Mercury and Wise accounts. Returns an exact server-side total, account coverage, category totals, source-currency totals, exclusions, and foreign-exchange basis. Use this for month-over-month expense questions instead of summing list_finance_transactions results."
   end
 
   def execute(conn, args) do

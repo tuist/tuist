@@ -158,7 +158,14 @@ recorded during a call made with one, such as `mcp.tool_called`, store it as
 `oauth_client_id` metadata, so each action can be traced to the client that made
 it. `finance_transfer_request.created` events store each transfer's beneficiary
 name, IBAN, amount and reference, the same values `mcp.tool_called` already
-keeps as arguments. Both follow existing audit retention and export by actor.
+keeps as arguments. `finance_wise_transfer.created` events store the Wise
+transfer ID, source amount and currency, target amount and currency, the
+destination Qonto IBAN and the reference. Both follow existing audit retention
+and export by actor. A configured Wise source syncs into the existing
+`finance_sources`, `finance_accounts` (one per Wise currency balance) and
+`finance_transactions` tables with provider `wise`; each transaction keeps the
+Wise activity it came from in `raw`, including its title, which names the payer
+or recipient.
 
 Audit events recorded during a Slack agent call also store the Atlas user ID of
 the person who wrote the Slack message as `slack_requester_user_id` metadata

@@ -134,6 +134,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.FinalizeSocialMediaUpload
   alias Atlas.MCP.Tools.FinanceAddTransactionAttachment
   alias Atlas.MCP.Tools.FinanceCreateTransferRequest
+  alias Atlas.MCP.Tools.FinanceCreateWiseTransfer
   alias Atlas.MCP.Tools.FinanceDeleteTransactionAttachment
   alias Atlas.MCP.Tools.FinanceGetTransaction
   alias Atlas.MCP.Tools.FinanceListTransactionAttachments
@@ -450,6 +451,12 @@ defmodule Atlas.MCP.Server do
   details with the vendor and make the first payment in Qonto directly. Each
   transfer is capped at 80,000 EUR; larger payments are made in Qonto directly.
 
+  To move money that arrived in Wise, such as a customer payment, to Qonto, use
+  `finance_create_wise_transfer` with the Wise balance's currency, the amount,
+  the Qonto account's IBAN from `list_finance_accounts`, and a reference such as
+  the invoice number. It drafts the transfer in Wise and moves nothing until
+  someone pays it in Wise. It only sends to Tuist's own Qonto accounts.
+
   For any request to create, draft, prepare, generate, or fill an order form, enterprise contract, Master Services Agreement, or contract package:
   1. Call `generate_enterprise_contract` with `document_scope` set to `order_form` or `contract_package`. Follow the workflow it returns.
   2. Call `get_account` to retrieve the customer identity, legal, billing, signatory, and commercial term fields. Prefer explicit values in the user's current request over pasted conversation context, and prefer both over older values stored on the account.
@@ -505,6 +512,7 @@ defmodule Atlas.MCP.Server do
     FinanceListTransactionAttachments,
     CategorizeFinanceTransaction,
     FinanceCreateTransferRequest,
+    FinanceCreateWiseTransfer,
     FinanceAddTransactionAttachment,
     FinanceDeleteTransactionAttachment
   ]
@@ -832,6 +840,7 @@ defmodule Atlas.MCP.Server do
     GetSentEmail,
     CategorizeFinanceTransaction,
     FinanceCreateTransferRequest,
+    FinanceCreateWiseTransfer,
     FinanceAddTransactionAttachment,
     FinanceDeleteTransactionAttachment,
     FinanceGetTransaction,

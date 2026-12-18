@@ -422,6 +422,29 @@ mercury_source =
       }
   end
 
+# A Wise personal API token reads the business profile's balances and activity
+# and drafts transfers that a person pays in Wise. WISE_PROFILE_ID is the
+# business profile's ID, since one token sees all of its owner's profiles.
+wise_source =
+  case System.get_env("WISE_API_TOKEN") do
+    value when value in [nil, ""] ->
+      nil
+
+    api_token ->
+      %{
+        atlas_account_key: System.get_env("WISE_ATLAS_ACCOUNT_KEY"),
+        atlas_account_name: System.get_env("WISE_ATLAS_ACCOUNT_NAME"),
+        provider: :wise,
+        key: System.get_env("WISE_SOURCE_KEY") || "wise",
+        name: System.get_env("WISE_SOURCE_NAME") || "Wise",
+        api_token: api_token,
+        profile_id:
+          System.get_env("WISE_PROFILE_ID") ||
+            raise("environment variable WISE_PROFILE_ID is required when WISE_API_TOKEN is set"),
+        base_url: System.get_env("WISE_API_BASE_URL")
+      }
+  end
+
 # Cloudflare Email Worker webhook secret. The Worker signs raw RFC822 email
 # payloads sent to /api/inbox/emails with this shared secret.
 inbox_allowed_sender_domains =
@@ -502,7 +525,7 @@ config :atlas, :finance,
   sync_overlap_minutes: positive_integer_env.("ATLAS_FINANCE_SYNC_OVERLAP_MINUTES", 5),
   sales_slack_channel_id: System.get_env("ATLAS_FINANCE_SALES_SLACK_CHANNEL_ID", "C072A0Z53B7"),
   internal_entity_names: finance_internal_entity_names,
-  sources: Enum.reject([qonto_source, mercury_source], &is_nil/1)
+  sources: Enum.reject([qonto_source, mercury_source, wise_source], &is_nil/1)
 
 config :atlas, :granola,
   api_key: System.get_env("GRANOLA_API_KEY"),
