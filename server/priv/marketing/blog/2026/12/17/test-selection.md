@@ -24,7 +24,7 @@ Another is **file-access tracing**, which records the files a command reads and 
 
 Some teams rely on **history-based selection** instead. They track how often changes to a file have made a run fail and skip the checks that rarely catch anything for changes like that. It can save a lot of time, but it's a bet: the skipped tests aren't skipped because the change can't affect them, only because they didn't fail in the past. And then there's **rule-based selection**: static rules like skipping unit tests when a pull request only touches documentation, or running UI tests only at night. They're easy to understand and quick to set up, but someone has to keep them in sync with the code, and they're only as precise as whoever wrote them.
 
-Several of these get sold as "smart" test selection or "smart CI", which doesn't tell you much. What matters is how the tool connects a change to the tests it can affect, and how fine-grained that connection is. We wanted to make that connection at the level of individual tests, whatever the shape of your codebase, and code coverage turned out to give us exactly that.
+We don't think any one of these works for every codebase. Each toolchain and language draws its build and test boundaries differently: some give you a module graph to follow, some run the whole suite through one command, and some have no modules at all. So we believe the answer is picking the right strategy for each project, and combining several when that helps, based on how the code is built and tested. That's why we built test selection into the platform, and coverage is the first strategy we're adding to it, because it connects a change to individual tests whatever the shape of the codebase.
 
 ## How coverage-based test selection works
 
