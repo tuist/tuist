@@ -1,15 +1,16 @@
 defmodule Tuist.Automations.Workers.SlackDigestWorker do
   @moduledoc """
-  Sends the grouped Slack message of a send_slack action with
-  `"delivery" => "grouped"`.
+  Sends the grouped Slack message of a send_slack action whose `delivery` is
+  `"grouped"` or `"daily"`.
 
   `SendSlackAction` stores each matching test as a `SlackDigestEntry` and
-  schedules this worker for the automation and channel five minutes after the
-  first match. The worker turns those entries into one message with the
-  automation's tests grouped by module, queues it for
-  `SlackNotificationWorker`, which owns delivery, and deletes the entries in
-  the same transaction. Entries whose automation is disabled or no longer
-  groups messages for that channel are dropped.
+  schedules this worker for the automation and channel: five minutes after the
+  first match for `"grouped"`, and at the next 09:00 in the project's Slack
+  report timezone (UTC when it has none) for `"daily"`. The worker turns those
+  entries into one message with the automation's tests grouped by module,
+  queues it for `SlackNotificationWorker`, which owns delivery, and deletes
+  the entries in the same transaction. Entries whose automation is disabled or
+  no longer groups messages for that channel are dropped.
   """
   use Oban.Worker, queue: :automation_notifications, max_attempts: 3
 
@@ -19,26 +20,64 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   alias Tuist.Automations.SlackDigestEntry
   alias Tuist.Automations.Workers.SlackNotificationWorker
   alias Tuist.Environment
+  alias Tuist.Projects
   alias Tuist.Repo
 
   @group_delay_seconds 5 * 60
+  @daily_send_time ~T[09:00:00]
+  @grouped_deliveries ["grouped", "daily"]
   # Slack rejects messages with more than 50 blocks or a section text longer
   # than 3000 characters.
   @max_blocks 50
   @max_text_length 3000
 
   @doc """
-  Schedules the grouped message for `alert_id` and `channel`, unless one is
-  already waiting. A send that is already running doesn't count, so tests that
-  match while it runs get their own message.
+  Schedules the grouped message of `alert` for `channel` and `delivery`
+  (`"grouped"` or `"daily"`), unless one is already waiting. A send that is
+  already running doesn't count, so tests that match while it runs get their
+  own message.
   """
-  def schedule(alert_id, channel) do
-    %{alert_id: alert_id, channel: channel}
+  def schedule(alert, channel, delivery) when delivery in @grouped_deliveries do
+    %{alert_id: alert.id, channel: channel}
     |> new(
-      schedule_in: @group_delay_seconds,
+      scheduled_at: send_at(alert, delivery),
       unique: [period: :infinity, keys: [:alert_id, :channel], states: [:available, :scheduled, :retryable]]
     )
     |> Oban.insert()
+  end
+
+  defp send_at(_alert, "grouped"), do: DateTime.add(DateTime.utc_now(), @group_delay_seconds)
+
+  defp send_at(alert, "daily") do
+    timezone =
+      case Projects.get_project_by_id(alert.project_id) do
+        %{report_timezone: timezone} when is_binary(timezone) and timezone != "" -> timezone
+        _ -> "Etc/UTC"
+      end
+
+    case DateTime.shift_zone(DateTime.utc_now(), timezone, Tzdata.TimeZoneDatabase) do
+      {:ok, now} -> next_daily_send(now)
+      {:error, _reason} -> next_daily_send(DateTime.utc_now())
+    end
+  end
+
+  # The first 09:00 in `now`'s timezone after `now`, in UTC.
+  defp next_daily_send(now) do
+    today = DateTime.to_date(now)
+    send_today = local_send_time(today, now.time_zone)
+
+    send_at =
+      if DateTime.after?(send_today, now), do: send_today, else: local_send_time(Date.add(today, 1), now.time_zone)
+
+    DateTime.shift_zone!(send_at, "Etc/UTC", Tzdata.TimeZoneDatabase)
+  end
+
+  defp local_send_time(date, timezone) do
+    case DateTime.new(date, @daily_send_time, timezone, Tzdata.TimeZoneDatabase) do
+      {:ok, datetime} -> datetime
+      {:ambiguous, first, _second} -> first
+      {:gap, _before, just_after} -> just_after
+    end
   end
 
   @impl Oban.Worker
@@ -85,7 +124,9 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
         _ -> []
       end
 
-    Enum.find(actions, &match?(%{"type" => "send_slack", "delivery" => "grouped", "channel" => ^channel}, &1))
+    Enum.find(actions, fn action ->
+      match?(%{"type" => "send_slack", "channel" => ^channel}, action) and action["delivery"] in @grouped_deliveries
+    end)
   end
 
   defp build_blocks(%{project: project} = alert, deliverable) do

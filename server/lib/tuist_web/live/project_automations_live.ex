@@ -901,7 +901,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
         %{"data" => delivery, "index" => index, "context" => context},
         socket
       )
-      when context in ["trigger", "recovery"] and delivery in ["immediate", "grouped"] do
+      when context in ["trigger", "recovery"] and delivery in ["immediate", "grouped", "daily"] do
     key = String.to_existing_atom("create_automation_form_#{context}_actions")
     actions = update_action_at(socket.assigns[key], String.to_integer(index), &Map.put(&1, "delivery", delivery))
 
@@ -1740,6 +1740,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
   def default_digest_message, do: Automations.default_digest_message()
 
   def slack_delivery_label("grouped"), do: dgettext("dashboard_projects", "Grouped")
+  def slack_delivery_label("daily"), do: dgettext("dashboard_projects", "Daily")
   def slack_delivery_label(_immediate), do: dgettext("dashboard_projects", "Immediately")
 
   def slack_delivery_hint("grouped"),
@@ -1747,6 +1748,13 @@ defmodule TuistWeb.ProjectAutomationsLive do
       dgettext(
         "dashboard_projects",
         "Waits 5 minutes after the first match, then sends one message with every matching test, grouped by module."
+      )
+
+  def slack_delivery_hint("daily"),
+    do:
+      dgettext(
+        "dashboard_projects",
+        "Sends one message a day at 09:00, in the time zone of the project's Slack report or UTC, with every test that matched since the last message, grouped by module."
       )
 
   def slack_delivery_hint(_immediate), do: dgettext("dashboard_projects", "One message per test as soon as it matches.")

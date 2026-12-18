@@ -675,6 +675,7 @@ msgstr ""
 msgid "Channel"
 msgstr ""
 
+#: lib/tuist_web/live/project_automations_live.ex:1743
 #: lib/tuist_web/live/project_notifications_live.ex:548
 #: lib/tuist_web/live/project_notifications_live.html.heex:254
 #: lib/tuist_web/live/project_notifications_live.html.heex:267
@@ -773,7 +774,7 @@ msgstr ""
 msgid "Test duration"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1889
+#: lib/tuist_web/live/project_automations_live.ex:1897
 #: lib/tuist_web/live/project_automations_live.html.heex:200
 #: lib/tuist_web/live/project_automations_live.html.heex:361
 #: lib/tuist_web/live/project_automations_live.html.heex:1248
@@ -1442,12 +1443,12 @@ msgstr ""
 msgid "Threshold"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1762
+#: lib/tuist_web/live/project_automations_live.ex:1770
 #, elixir-autogen, elixir-format
 msgid "When flakiness rate %{symbol} %{threshold}% over %{window}"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1775
+#: lib/tuist_web/live/project_automations_live.ex:1783
 #, elixir-autogen, elixir-format
 msgid "When flaky runs %{symbol} %{threshold} over %{window}"
 msgstr ""
@@ -1458,7 +1459,7 @@ msgstr ""
 msgid "Last N runs"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1890
+#: lib/tuist_web/live/project_automations_live.ex:1898
 #: lib/tuist_web/live/project_automations_live.html.heex:354
 #: lib/tuist_web/live/project_automations_live.html.heex:1239
 #, elixir-autogen, elixir-format
@@ -1477,12 +1478,12 @@ msgid "Window"
 msgstr ""
 
 #: lib/tuist_web/live/project_automation_live.ex:336
-#: lib/tuist_web/live/project_automations_live.ex:1877
+#: lib/tuist_web/live/project_automations_live.ex:1885
 #, elixir-autogen, elixir-format
 msgid "the last %{size} runs"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1969
+#: lib/tuist_web/live/project_automations_live.ex:1977
 #, elixir-autogen, elixir-format
 msgid "1–%{max}"
 msgstr ""
@@ -1547,12 +1548,12 @@ msgstr ""
 msgid "Unmarked as flaky"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1816
+#: lib/tuist_web/live/project_automations_live.ex:1824
 #, elixir-autogen, elixir-format
 msgid "When a test is updated"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1820
+#: lib/tuist_web/live/project_automations_live.ex:1828
 #, elixir-autogen, elixir-format
 msgid "When a test is updated: %{events}"
 msgstr ""
@@ -1887,7 +1888,7 @@ msgstr ""
 msgid "That is not a valid GitHub username."
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1788
+#: lib/tuist_web/live/project_automations_live.ex:1796
 #, elixir-autogen, elixir-format
 msgid "When test reliability on the default branch %{symbol} %{threshold}% over %{window}"
 msgstr ""
@@ -2924,7 +2925,7 @@ msgstr[1] ""
 msgid "What"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1955
+#: lib/tuist_web/live/project_automations_live.ex:1963
 #, elixir-autogen, elixir-format
 msgid "e.g. 30d"
 msgstr ""
@@ -3538,7 +3539,7 @@ msgstr ""
 msgid "Statistic"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1801
+#: lib/tuist_web/live/project_automations_live.ex:1809
 #, elixir-autogen, elixir-format
 msgid "When test duration (%{statistic}) %{symbol} %{threshold}s over %{window}"
 msgstr ""
@@ -3658,12 +3659,12 @@ msgid "Webhook: not configured"
 msgstr ""
 
 #: lib/tuist_web/live/project_automation_live.ex:101
-#: lib/tuist_web/live/project_automations_live.ex:1743
+#: lib/tuist_web/live/project_automations_live.ex:1744
 #, elixir-autogen, elixir-format
 msgid "Immediately"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1752
+#: lib/tuist_web/live/project_automations_live.ex:1760
 #, elixir-autogen, elixir-format
 msgid "One message per test as soon as it matches."
 msgstr ""
@@ -3685,7 +3686,7 @@ msgstr ""
 msgid "Grouped"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1747
+#: lib/tuist_web/live/project_automations_live.ex:1748
 #, elixir-autogen, elixir-format
 msgid "Waits 5 minutes after the first match, then sends one message with every matching test, grouped by module."
 msgstr ""
@@ -4176,32 +4177,32 @@ msgstr ""
 msgid "View project history"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1855
+#: lib/tuist_web/live/project_automations_live.ex:1863
 #, elixir-autogen, elixir-format
 msgid "When %{metric} (%{statistic}) increases by %{deviation}% over the last %{size} runs"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1824
+#: lib/tuist_web/live/project_automations_live.ex:1832
 #, elixir-autogen, elixir-format
 msgid "When a build fails"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1828
+#: lib/tuist_web/live/project_automations_live.ex:1836
 #, elixir-autogen, elixir-format
 msgid "When a preview is published"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1825
+#: lib/tuist_web/live/project_automations_live.ex:1833
 #, elixir-autogen, elixir-format
 msgid "When a test run fails"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1838
+#: lib/tuist_web/live/project_automations_live.ex:1846
 #, elixir-autogen, elixir-format
 msgid "When bundle size (%{statistic}) increases by %{deviation}% from the previous bundle"
 msgstr ""
 
-#: lib/tuist_web/live/project_automations_live.ex:1846
+#: lib/tuist_web/live/project_automations_live.ex:1854
 #, elixir-autogen, elixir-format
 msgid "When cache hit rate (%{statistic}) drops by %{deviation}% over the last %{size} builds"
 msgstr ""
@@ -4352,4 +4353,9 @@ msgstr ""
 #: lib/tuist/automations/workers/email_notification_worker.ex:82
 #, elixir-autogen, elixir-format
 msgid "View usage"
+msgstr ""
+
+#: lib/tuist_web/live/project_automations_live.ex:1755
+#, elixir-autogen, elixir-format
+msgid "Sends one message a day at 09:00, in the time zone of the project's Slack report or UTC, with every test that matched since the last message, grouped by module."
 msgstr ""

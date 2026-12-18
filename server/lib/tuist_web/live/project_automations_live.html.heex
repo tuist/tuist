@@ -795,7 +795,7 @@
                                   label={slack_delivery_label(action["delivery"])}
                                 >
                                   <.menu_item
-                                    :for={delivery <- ["immediate", "grouped"]}
+                                    :for={delivery <- ["immediate", "grouped", "daily"]}
                                     value={delivery}
                                     label={slack_delivery_label(delivery)}
                                     on_click="update_create_automation_form_action_delivery"
@@ -807,7 +807,7 @@
                                 </.dropdown>
                               </div>
                               <div
-                                :if={action["delivery"] == "grouped"}
+                                :if={action["delivery"] in ["grouped", "daily"]}
                                 data-part="slack-message-row"
                               >
                                 <div data-part="form-section-header">
@@ -856,7 +856,7 @@
                                 </div>
                               </div>
                               <div
-                                :if={action["delivery"] != "grouped"}
+                                :if={action["delivery"] not in ["grouped", "daily"]}
                                 data-part="slack-message-row"
                               >
                                 <div data-part="form-section-header">
@@ -1441,7 +1441,7 @@
                                   label={slack_delivery_label(action["delivery"])}
                                 >
                                   <.menu_item
-                                    :for={delivery <- ["immediate", "grouped"]}
+                                    :for={delivery <- ["immediate", "grouped", "daily"]}
                                     value={delivery}
                                     label={slack_delivery_label(delivery)}
                                     on_click="update_create_automation_form_action_delivery"
@@ -1453,7 +1453,7 @@
                                 </.dropdown>
                               </div>
                               <div
-                                :if={action["delivery"] == "grouped"}
+                                :if={action["delivery"] in ["grouped", "daily"]}
                                 data-part="slack-message-row"
                               >
                                 <div data-part="form-section-header">
@@ -1502,7 +1502,7 @@
                                 </div>
                               </div>
                               <div
-                                :if={action["delivery"] != "grouped"}
+                                :if={action["delivery"] not in ["grouped", "daily"]}
                                 data-part="slack-message-row"
                               >
                                 <div data-part="form-section-header">

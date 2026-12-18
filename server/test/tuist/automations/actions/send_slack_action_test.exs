@@ -11,6 +11,7 @@ defmodule Tuist.Automations.Actions.SendSlackActionTest do
   alias Tuist.Slack.Client
   alias Tuist.Tests
   alias TuistTestSupport.Fixtures.AutomationsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   test "persists an interpolated message without performing Slack HTTP" do
     alert = AutomationsFixtures.automation_alert_fixture(name: "Quarantine")
@@ -75,6 +76,30 @@ defmodule Tuist.Automations.Actions.SendSlackActionTest do
            } = entry
 
     assert alert_id == alert.id
+  end
+
+  test "daily actions send the group at the next 09:00 in the project's report time zone, or UTC without one" do
+    action = %{"type" => "send_slack", "channel" => "C123", "message" => "unused", "delivery" => "daily"}
+
+    for {timezone, local_zone} <- [{"America/Sao_Paulo", "America/Sao_Paulo"}, {nil, "Etc/UTC"}] do
+      project = ProjectsFixtures.project_fixture() |> Ecto.Changeset.change(report_timezone: timezone) |> Repo.update!()
+      alert = AutomationsFixtures.automation_alert_fixture(project: project)
+      id = Ecto.UUID.generate()
+
+      expect(Tests, :get_test_case_by_id, fn ^id ->
+        {:ok, %{id: id, name: "testPay", module_name: "WalletTests", suite_name: "PaySuite", project_id: project.id}}
+      end)
+
+      before = DateTime.utc_now()
+      assert :ok = SendSlackAction.execute(alert, %{type: :test_case, id: id}, action)
+
+      assert [send] = all_enqueued(worker: SlackDigestWorker, args: %{alert_id: alert.id})
+      assert send.args == %{"alert_id" => alert.id, "channel" => "C123"}
+      local = DateTime.shift_zone!(send.scheduled_at, local_zone, Tzdata.TimeZoneDatabase)
+      assert {local.hour, local.minute, local.second} == {9, 0, 0}
+      assert DateTime.diff(send.scheduled_at, before, :second) in 0..86_400
+      assert Enum.count(Repo.all(SlackDigestEntry), &(&1.alert_id == alert.id)) == 1
+    end
   end
 
   test "grouped entries record the event-driven trigger that fired, sharing one pending send" do
