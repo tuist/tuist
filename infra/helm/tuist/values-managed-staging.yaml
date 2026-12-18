@@ -1446,13 +1446,6 @@ rackFleet:
     enabled: true
     hosts:
       - ber1-runner-b01
-      # Borrowed from production to measure the rack VMs' throughput to
-      # larch-store-a with no customer jobs on the host.
-      - larch-runner-a05
-  # larch-store-a's runner entrance, so the VMs on larch-runner-a05 reach the
-  # larch store through the VM egress firewall as production's do.
-  vmCacheGatewayCIDRs:
-    - 10.20.0.11/32
   # The lent hosts pull golden bases through staging's VM image registry
   # (infra/helm/vm-image-registry), the Tigris-backed replacement for pulling
   # Xcode images from ghcr.io. It serves only what the registry's copy job put
