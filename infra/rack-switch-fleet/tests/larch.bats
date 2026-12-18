@@ -286,3 +286,11 @@ larch_ready() {
     # join their spanning trees, so the link port is on its own VLAN with no STP.
     [ "$(yq -o=json -I0 '.spec.config.ports[] | select(.port == 28) | [.nativeVlan, .taggedVlans, .spanningTree]' <<<"$output")" = '[4002,[],false]' ]
 }
+
+@test "a link's vlans tag the link VLAN on that one edge leg and nowhere else" {
+    run fleet_sh "fleet_render_k8s '$LARCH' larch-tor-b"
+    [ "$status" -eq 0 ]
+    # The test across the link needs one edge to reach it, and only that leg:
+    # the other edge's leg and the ISL stay as they were.
+    [ "$(yq -o=json -I0 '[.spec.config.ports[] | select(.taggedVlans | contains([4002])) | .port]' <<<"$output")" = '[29]' ]
+}

@@ -585,6 +585,8 @@ fleet_prefix_mask() {
 # management VLAN tagged with the rest. A node link's `native_vlan` overrides
 # its port's untagged VLAN and drops it from the tagged ones, such as the
 # management VLAN on the port of an edge whose installer asks for DHCP untagged.
+# A node link's `vlans` adds VLANs that port carries tagged on top of the rest,
+# such as the inter-site VLAN on one edge leg for a test across the link.
 fleet_port_settings() {
   local site_file="$1" device="$2" spec="$3"
   jq -r --argjson d "$device" --argjson spec "$spec" '
@@ -600,6 +602,7 @@ fleet_port_settings() {
     ([.nodes[]? | select(.role as $r | $machine_roles | index($r)) | .links[] |
       select(.purpose == "data" and .switch == $d.name and .port != null) | .port]) as $machine_ports |
     ([.nodes[]? | .links[] | select(.switch == $d.name and .port != null and .native_vlan != null) | {key: (.port | tostring), value: .native_vlan}] | from_entries) as $link_natives |
+    ([.nodes[]? | .links[] | select(.switch == $d.name and .port != null and .vlans != null) | {key: (.port | tostring), value: .vlans}] | from_entries) as $link_vlans |
     ($d.lags // []) as $lags |
     $spec.port_groups[] as $g |
     range($g.first; $g.last + 1) as $n |
@@ -619,7 +622,7 @@ fleet_port_settings() {
       ((if $wan_facing or $link_facing then []
         elif $machine_facing then ((if $lag then $lag.vlans else $p.vlans end) // [])
         else (if $lag then ($lag.vlans // $site_vlans) else ($p.vlans // $site_vlans) end) +
-          (if $edge_facing then $edge_vlans else [] end) end) - [$link_natives[($n | tostring)]] | unique | map(tostring) | join(",")),
+          (if $edge_facing then $edge_vlans else [] end) + ($link_vlans[($n | tostring)] // []) end) - [$link_natives[($n | tostring)]] | unique | map(tostring) | join(",")),
       (if $link_natives[($n | tostring)] != null then ($link_natives[($n | tostring)] | tostring)
        elif $wan_facing then ($wan_vlan | tostring) elif $link_facing then ($link_vlan | tostring) elif $machine_facing then ($machines_vlan | tostring)
        elif $management_on_uplinks and ($members | any(. as $m | $management_ports | index($m)) | not) then "1"

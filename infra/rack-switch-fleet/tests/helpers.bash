@@ -94,7 +94,8 @@ fleet_sh() { bash -c "source '$FLEET_ROOT/lib/config.sh'; $1"; }
 render_as_captured() {
     jq 'del(.management.edge) | del(.vlans) | del(.devices[].lags) |
         (.devices[].ports) |= (if . then with_entries(select(.value.purpose != "wan" and .value.purpose != "inter_site")) else . end) |
-        (.devices[].ports[]?) |= del(.description)' "$SITE_FILE" > "$BATS_TEST_TMPDIR/captured-site.json"
+        (.devices[].ports[]?) |= del(.description) |
+        (.nodes[]?.links[]?) |= del(.vlans)' "$SITE_FILE" > "$BATS_TEST_TMPDIR/captured-site.json"
     fleet_render "$BATS_TEST_TMPDIR/captured-site.json" "$1"
 }
 

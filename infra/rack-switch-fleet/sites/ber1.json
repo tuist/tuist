@@ -275,7 +275,10 @@
           "port": 25,
           "media": "dac",
           "nic": "sfp28-1",
-          "purpose": "data"
+          "purpose": "data",
+          "vlans": [
+            4002
+          ]
         },
         {
           "switch": "ber1-tor-a",
