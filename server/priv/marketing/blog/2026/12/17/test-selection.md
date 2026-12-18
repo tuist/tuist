@@ -65,6 +65,7 @@ Each toolchain has [its own setup](https://tuist.dev/en/docs/guides/features/sel
 </div>
 <div data-part="panels">
 <div data-part="panel" data-index="0" role="tabpanel">
+<template data-part="copy-source"># Cargo.toml&#10;[workspace.metadata.tuist.test_insights.coverage]&#10;upload = true&#10;&#10;[workspace.metadata.tuist.selective_testing]&#10;strategy = &quot;coverage&quot;&#10;&#10;# main&#10;TUIST_TEST_SELECTIVE_TESTING=0 tuist cargo test --workspace&#10;&#10;# Pull requests&#10;tuist cargo test --workspace</template>
 
 ```toml
 # Cargo.toml
@@ -75,16 +76,34 @@ upload = true
 strategy = "coverage"
 ```
 
+```bash
+# main
+TUIST_TEST_SELECTIVE_TESTING=0 tuist cargo test --workspace
+
+# Pull requests
+tuist cargo test --workspace
+```
+
 </div>
 <div data-part="panel" data-index="1" role="tabpanel" data-hidden="true">
+<template data-part="copy-source"># mix.exs, inside project/0&#10;tuist: [selective_testing: [strategy: :coverage]]&#10;&#10;# main&#10;TUIST_TEST_SELECTIVE_TESTING=0 mix test&#10;&#10;# Pull requests&#10;mix test</template>
 
 ```elixir
 # mix.exs, inside project/0
 tuist: [selective_testing: [strategy: :coverage]]
 ```
 
+```bash
+# main
+TUIST_TEST_SELECTIVE_TESTING=0 mix test
+
+# Pull requests
+mix test
+```
+
 </div>
 <div data-part="panel" data-index="2" role="tabpanel" data-hidden="true">
+<template data-part="copy-source">// settings.gradle.kts&#10;tuist &#123;&#10;    coverage &#123; enabled = true &#125;&#10;    selectiveTesting &#123; strategy = &quot;coverage&quot; &#125;&#10;&#125;&#10;&#10;# main&#10;TUIST_TEST_SELECTIVE_TESTING=0 ./gradlew test&#10;&#10;# Pull requests&#10;./gradlew test</template>
 
 ```kotlin
 // settings.gradle.kts
@@ -94,8 +113,17 @@ tuist {
 }
 ```
 
+```bash
+# main
+TUIST_TEST_SELECTIVE_TESTING=0 ./gradlew test
+
+# Pull requests
+./gradlew test
+```
+
 </div>
 <div data-part="panel" data-index="3" role="tabpanel" data-hidden="true">
+<template data-part="copy-source">// Tuist.swift&#10;testInsights: .testInsights(&#10;    coverage: .coverage(upload: true),&#10;    selectiveTesting: .selectiveTesting(strategy: .coverage())&#10;)&#10;&#10;# main&#10;tuist xcodebuild test --no-selective-testing -scheme MyScheme -enableCodeCoverage YES&#10;&#10;# Pull requests&#10;tuist xcodebuild test -scheme MyScheme -enableCodeCoverage YES</template>
 
 ```swift
 // Tuist.swift
@@ -105,19 +133,44 @@ testInsights: .testInsights(
 )
 ```
 
+```bash
+# main
+tuist xcodebuild test --no-selective-testing -scheme MyScheme -enableCodeCoverage YES
+
+# Pull requests
+tuist xcodebuild test -scheme MyScheme -enableCodeCoverage YES
+```
+
 </div>
 <div data-part="panel" data-index="4" role="tabpanel" data-hidden="true">
+<template data-part="copy-source">// Tuist.swift&#10;testInsights: .testInsights(&#10;    coverage: .coverage(upload: true),&#10;    selectiveTesting: .selectiveTesting(strategy: .coverage())&#10;)&#10;&#10;# main&#10;tuist test MyScheme --no-selective-testing&#10;&#10;# Pull requests&#10;tuist test MyScheme</template>
+
+```swift
+// Tuist.swift
+testInsights: .testInsights(
+    coverage: .coverage(upload: true),
+    selectiveTesting: .selectiveTesting(strategy: .coverage())
+)
+```
 
 ```bash
 # main
-tuist test MyApp --no-selective-testing
+tuist test MyScheme --no-selective-testing
 
 # Pull requests
-tuist test MyApp
+tuist test MyScheme
 ```
 
 </div>
 <div data-part="panel" data-index="5" role="tabpanel" data-hidden="true">
+<template data-part="copy-source"># struo.toml, on your test targets&#10;[target.attrs]&#10;coverage_per_test = true&#10;coverage_sources = [&quot;crates/*/src/**/*.rs&quot;]&#10;&#10;# main&#10;struo test --all --coverage-report&#10;&#10;# Pull requests&#10;struo test --all --coverage-selection</template>
+
+```toml
+# struo.toml, on your test targets
+[target.attrs]
+coverage_per_test = true
+coverage_sources = ["crates/*/src/**/*.rs"]
+```
 
 ```bash
 # main
