@@ -5449,8 +5449,8 @@ rack-switch-controller that reports the same switches.
 
 ```promql
 max by (switch, port) (
-  rack_switch_optic_rx_power_dbm{cluster="tuist-production", switch="larch-tor-b", port="28"}
-  or rack_switch_optic_rx_power_dbm{cluster="tuist-production", switch="larch-tor-a", port="27"}
+  clamp_min(rack_switch_optic_rx_power_dbm{cluster="tuist-production", switch="larch-tor-b", port="28"}, -40)
+  or clamp_min(rack_switch_optic_rx_power_dbm{cluster="tuist-production", switch="larch-tor-a", port="27"}, -40)
 )
 or label_replace(label_replace(vector(-100), "switch", "larch-tor-b", "", ""), "port", "28", "", "")
 or label_replace(label_replace(vector(-100), "switch", "larch-tor-a", "", ""), "port", "27", "", "")
