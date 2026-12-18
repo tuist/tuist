@@ -27,7 +27,12 @@ RUN RUST_MIN_STACK=67108864 cargo test --locked -p rustfs-ecstore --lib bucket::
 RUN cargo test --locked -p rustfs --lib startup_server::tests::tls_listener
 
 FROM source AS build
-RUN cargo build --release --locked --target x86_64-unknown-linux-musl -p rustfs --bin rustfs
+# Upstream's release profile compiles every crate as one codegen unit, and
+# rustfs-ecstore's single rustc then peaked at 9.8 GB and hit the runner's
+# container memory limit. Four units for that crate alone fit; the rest of
+# the binary keeps upstream's profile.
+RUN cargo build --release --locked --target x86_64-unknown-linux-musl -p rustfs --bin rustfs \
+  --config 'profile.release.package.rustfs-ecstore.codegen-units=4'
 
 FROM ${BASE_IMAGE}
 COPY --from=build /src/target/x86_64-unknown-linux-musl/release/rustfs /usr/bin/rustfs
