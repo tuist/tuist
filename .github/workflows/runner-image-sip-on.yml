@@ -134,11 +134,12 @@ jobs:
           guest 1800 'sudo -n /opt/tuist/shared-tenants/tenants.sh harden'
           guest 60 "ls -ldeO $ww 2>&1; true"
           # Loaded at every boot from here on.
-          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist'
-          # With SIP on, root run through the guest agent gets EPERM deleting a
-          # tenant's /var/folders entries and parts of its home, so removal
-          # stops. tart exec is the control plane; grant it Full Disk Access
-          # while SIP is still off (the system TCC.db is SIP-protected after).
+          guest 60 'for p in dev.tuist.tenant-netwall.plist dev.tuist.tenant-volumes.plist dev.tuist.tenant-execd.plist; do sudo -n install -m 0644 -o root -g wheel "/opt/tuist/shared-tenants/$p" "/Library/LaunchDaemons/$p"; done'
+          # Scrub runner/base TCC grants from the system TCC.db, grant only
+          # Full Disk Access to /opt/tuist/tart-guest-agent (root cleanup under
+          # SIP) and lock that binary to root:staff 0750. Tenant commands run
+          # through dev.tuist.tenant-execd (zero TCC grants). Must run with SIP
+          # off because the system TCC.db is SIP-protected after.
           guest 60 'sudo -n /opt/tuist/shared-tenants/tenants.sh grant-control-plane'
           # A marker, so the escape test tells a bake that never reached the
           # pushed disk from state macOS resets once SIP is on.
@@ -176,7 +177,7 @@ jobs:
             sleep 5
           done
           # What survived Enable SIP's recovery boot and the first SIP-on boot.
-          perl -e 'alarm shift; exec @ARGV' 60 tart exec "$CHECK_NAME" /bin/sh -c 'cat /private/var/db/tuist-shared-tenants-baked; ls -la /private/var/at/; ls -ldO /Volumes /Library/AppStore /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist; ls -ldeO /System/Library/AssetsV2 /System/Library/AssetsV2/downloadDir; dscl . -read /Groups/_tuisttenants PrimaryGroupID' </dev/null 2>&1 || true
+          perl -e 'alarm shift; exec @ARGV' 60 tart exec "$CHECK_NAME" /bin/sh -c 'cat /private/var/db/tuist-shared-tenants-baked; ls -la /private/var/at/; ls -ldO /Volumes /Library/AppStore /opt/tuist/tart-guest-agent /Library/LaunchDaemons/dev.tuist.tenant-*.plist; ls -ldeO /System/Library/AssetsV2 /System/Library/AssetsV2/downloadDir; dscl . -read /Groups/_tuisttenants PrimaryGroupID; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock' </dev/null 2>&1 || true
           tart stop "$CHECK_NAME" 2>/dev/null || true
           tart delete "$CHECK_NAME" 2>/dev/null || true
           echo "csrutil: ${status:-no answer within 300 s}"

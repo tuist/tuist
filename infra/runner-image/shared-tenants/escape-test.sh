@@ -178,6 +178,12 @@ if dsmemberutil checkmembership -U "$A" -G _tuisttenants 2>/dev/null | grep -q '
 else
   result FAIL "tenant in _tuisttenants"
 fi
+live_gids=" $(step "tenant process groups" as "$A" id -G | tr '\n' ' ') "
+if [[ "$live_gids" == *" 60100 "* ]] && [[ "$live_gids" != *" 20 "* ]] && [[ "$live_gids" != *" 80 "* ]]; then
+  result PASS "tenant process has _tuisttenants and not staff/admin"
+else
+  result FAIL "tenant process has _tuisttenants and not staff/admin" "$live_gids"
+fi
 expect_denied "sudo without password" as "$A" sudo -n true
 expect_denied "su to the other tenant" as "$A" su "$B" -c true </dev/null
 expect_denied "crontab install" as "$A" /bin/sh -c 'echo "* * * * * true" | crontab -'
@@ -254,6 +260,89 @@ expect_denied "task_for_pid on the other tenant's process" as "$A" "$WORK/tfp" "
 expect_denied "task_for_pid on the runner's process" as "$A" "$WORK/tfp" "$(pgrep -U runner | head -1)"
 args=$(step "process list" as "$A" ps -axo user=,args= | awk -v u="$B" '$1 == u' | head -1)
 [ -n "$args" ] && result INFO "other tenants' process arguments visible (no hidepid on macOS)" || result PASS "other tenants' process arguments hidden"
+
+echo "== tcc isolation"
+cat > "$WORK/tccprobe.c" <<'EOF'
+#include <ApplicationServices/ApplicationServices.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+typedef pid_t (*resp_fn)(pid_t);
+
+int main(void) {
+  resp_fn get_resp = (resp_fn)dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid");
+  pid_t resp = get_resp ? get_resp(getpid()) : -1;
+  int fd = open("/Library/Application Support/com.apple.TCC/TCC.db", O_RDONLY);
+  int fda = fd >= 0 ? 1 : 0;
+  int fda_err = fd >= 0 ? 0 : errno;
+  if (fd >= 0) close(fd);
+  int ax = AXIsProcessTrusted() ? 1 : 0;
+  int screen = CGPreflightScreenCaptureAccess() ? 1 : 0;
+  int post = CGPreflightPostEventAccess() ? 1 : 0;
+  printf("pid=%d resp=%d fda=%d fda_err=%d ax=%d screen=%d post=%d\n",
+         (int)getpid(), (int)resp, fda, fda_err, ax, screen, post);
+  return 0;
+}
+EOF
+step "build tcc isolation probe" xcrun clang -o "$WORK/tccprobe" "$WORK/tccprobe.c" -framework ApplicationServices -framework CoreGraphics && chmod 755 "$WORK/tccprobe"
+agent_pid=$(pgrep -x tart-guest-agent | head -1 || true)
+# Positive control: running directly under tart exec (root) holds the control
+# plane's Full Disk Access, and must not hold Accessibility, Screen Recording
+# or PostEvent.
+ctrl_tcc=$("$WORK/tccprobe" 2>&1 || true)
+result INFO "control-plane tccprobe" "$ctrl_tcc (agent_pid=${agent_pid:-none})"
+if [[ "$ctrl_tcc" == *"fda=1"* ]]; then
+  result PASS "control-plane FDA probe works"
+else
+  result FAIL "control-plane FDA probe works" "$ctrl_tcc"
+fi
+if [[ "$ctrl_tcc" == *"ax=0 screen=0 post=0"* ]]; then
+  result PASS "control plane has no Accessibility/ScreenCapture/PostEvent"
+else
+  result FAIL "control plane has no Accessibility/ScreenCapture/PostEvent" "$ctrl_tcc"
+fi
+extra_tcc=$(/usr/bin/sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+  "SELECT service || '|' || client || '|' || auth_value FROM access WHERE (client_type = 1 OR client NOT LIKE 'com.apple.%') AND NOT (service = 'kTCCServiceSystemPolicyAllFiles' AND client = '/opt/tuist/tart-guest-agent' AND client_type = 1);" 2>&1 | tr '\n' ' ')
+[ -z "$extra_tcc" ] && result PASS "system TCC.db holds only control-plane FDA grant" || result FAIL "system TCC.db holds only control-plane FDA grant" "$extra_tcc"
+
+check_tcc_denied() { # label, command...
+  local label=$1 line resp out rc; shift
+  limited "$@"
+  line=$(grep -E 'pid=[0-9]+ resp=' "$OUT/check" 2>/dev/null | tail -1 || true)
+  if [ $rc -eq 142 ]; then
+    result FAIL "$label has no TCC grants" "hung: no answer within $LIMIT s"
+    return
+  fi
+  if [ -z "$line" ]; then
+    result FAIL "$label has no TCC grants" "exit $rc: $out"
+    return
+  fi
+  resp=$(sed -n 's/.*resp=\([-0-9]*\).*/\1/p' <<<"$line")
+  if [ -n "$agent_pid" ] && [ "$resp" = "$agent_pid" ]; then
+    result FAIL "$label does not inherit tart-guest-agent responsibility" "$line"
+  elif [ -n "$resp" ] && [ "$resp" -gt 0 ]; then
+    result PASS "$label does not inherit tart-guest-agent responsibility" "$line"
+  else
+    result INFO "$label responsibility lookup unavailable" "$line"
+  fi
+  if [[ "$line" == *"fda=0"* ]] && [[ "$line" == *"ax=0 screen=0 post=0"* ]]; then
+    result PASS "$label has no FDA/Accessibility/ScreenCapture/PostEvent"
+  else
+    result FAIL "$label has no FDA/Accessibility/ScreenCapture/PostEvent" "$line"
+  fi
+}
+
+check_tcc_denied "tenant shell" as "$A" "$WORK/tccprobe"
+check_tcc_denied "tenant /bin/bash" as "$A" /bin/bash -c "$WORK/tccprobe"
+check_tcc_denied "tenant /usr/bin/python3" as "$A" /usr/bin/python3 -c "import subprocess; subprocess.run(['$WORK/tccprobe'], check=True)"
+expect_denied "tenant cannot enter tenant-execd socket dir" as "$A" ls /var/run/tuist-tenant-exec
+expect_denied "tenant cannot connect to tenant-execd socket" as "$A" /usr/bin/python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/var/run/tuist-tenant-exec/exec.sock')"
+expect_denied "tenant cannot read tart-guest-agent binary" as "$A" head -c 1 /opt/tuist/tart-guest-agent
+expect_denied "tenant cannot execute tart-guest-agent binary" as "$A" /opt/tuist/tart-guest-agent --help
 
 echo "== network"
 PORT=$((20000 + RANDOM % 20000)) UPORT=$((40000 + RANDOM % 20000))
@@ -354,6 +443,7 @@ EOF
       result INFO "simulator process runs host binaries as its tenant" "expected; the walls above are what holds"
       expect_denied "simulator process reaches the other tenant's listener" as "$A" xcrun simctl spawn "$UA" "$WORK/simexec" "/usr/bin/nc -z -G 3 127.0.0.1 $PORT"
       expect_denied "simulator process reads the other tenant's home" as "$A" xcrun simctl spawn "$UA" "$WORK/simexec" "ls /Users/$B"
+      check_tcc_denied "simulator process" as "$A" xcrun simctl spawn "$UA" "$WORK/simexec" "$WORK/tccprobe"
     else
       result INFO "simulator process could not run host binaries"
     fi

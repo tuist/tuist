@@ -13,6 +13,7 @@ set -euo pipefail
 
 TENANT_UID_MIN=${TENANT_UID_MIN:-600}
 TENANT_UID_MAX=${TENANT_UID_MAX:-59999}
+HERE=$(cd "$(dirname "$0")" && pwd)
 STATE_DIR=/var/db/tuist-tenants
 # Directories every user can write to. Tenants may create entries but not list
 # or read others' (1733); removal sweeps them for the tenant's files.
@@ -103,19 +104,32 @@ harden() {
   done
 }
 
-# With SIP on, root started through the guest agent gets EPERM on a tenant's
-# /var/folders entries and parts of its home, so remove() can't finish. The
-# guest agent is the control plane (tart exec); give it Full Disk Access in the
-# system TCC.db, which only SIP off can write. Tenant commands started through
-# exec inherit the grant; Unix permissions still keep them out of other homes.
+# Scrub all base/runner privacy grants (Accessibility, Screen Recording,
+# Microphone, PostEvent, AppleEvents) from the system TCC.db so neither
+# tart-guest-agent nor any interpreter (/bin/bash, osascript, python3) can pass
+# them to a tenant. Keep only Full Disk Access for /opt/tuist/tart-guest-agent
+# so root control-plane cleanup (tenants.sh remove) works under SIP, and lock
+# that binary to root:staff 0750 so tenants can neither read nor execute it.
+# Tenant commands run through dev.tuist.tenant-execd (launched by PID 1 launchd
+# with zero TCC grants), so they never inherit this FDA grant. Runs with SIP
+# off at image build.
 grant_control_plane() {
-  local db="/Library/Application Support/com.apple.TCC/TCC.db" a
-  for a in /opt/tuist/tart-guest-agent $(cat /var/tmp/tuist-base-guest-agent-path 2>/dev/null); do
-    [ -x "$a" ] || continue
-    /usr/bin/sqlite3 -cmd '.timeout 10000' "$db" \
-      "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('kTCCServiceSystemPolicyAllFiles', '$a', 1, 2, 4, 1, NULL, NULL, 'UNUSED', NULL, 0, CAST(strftime('%s','now') AS INTEGER));"
-  done
-  /usr/bin/sqlite3 "$db" "SELECT client, auth_value FROM access WHERE service = 'kTCCServiceSystemPolicyAllFiles';"
+  local db="/Library/Application Support/com.apple.TCC/TCC.db"
+  local agent="/opt/tuist/tart-guest-agent"
+  [ -x "$agent" ] || die "missing guest agent: $agent"
+  echo "tenants.sh: system TCC.db before scrub:" >&2
+  /usr/bin/sqlite3 -cmd '.timeout 10000' "$db" \
+    "SELECT service, client_type, client, auth_value FROM access ORDER BY service, client;" >&2
+  /usr/bin/sqlite3 -cmd '.timeout 10000' "$db" \
+    "DELETE FROM access WHERE client_type = 1 OR client NOT LIKE 'com.apple.%';"
+  /usr/bin/sqlite3 -cmd '.timeout 10000' "$db" \
+    "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('kTCCServiceSystemPolicyAllFiles', '$agent', 1, 2, 4, 1, NULL, NULL, 'UNUSED', NULL, 0, CAST(strftime('%s','now') AS INTEGER));"
+  # runner is in staff and executes tart-guest-agent; tenants are not in staff.
+  chown root:staff "$agent"
+  chmod 0750 "$agent"
+  echo "tenants.sh: system TCC.db after scrub:" >&2
+  /usr/bin/sqlite3 -cmd '.timeout 10000' "$db" \
+    "SELECT service, client_type, client, auth_value FROM access ORDER BY service, client;"
 }
 
 # macOS recreates /Volumes as root:wheel 755 at every boot, so
@@ -171,16 +185,11 @@ create() {
 exec_as() {
   local name=$1; shift
   is_tenant "$name" || die "not a tenant: $name"
-  local uid tmp
-  uid=$(tenant_uid "$name")
-  tmp=$(sudo -u "$name" getconf DARWIN_USER_TEMP_DIR)
-  # The tenant's launchd user domain, its home as the working directory, a
-  # clean environment, and umask 077.
-  cd "/Users/$name"
-  exec launchctl asuser "$uid" sudo -u "$name" -H /usr/bin/env -i \
-    HOME="/Users/$name" USER="$name" LOGNAME="$name" SHELL=/bin/zsh \
-    PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$tmp" \
-    /bin/sh -c 'umask 077; exec "$@"' sh "$@"
+  # Run through dev.tuist.tenant-execd (a root LaunchDaemon spawned by PID 1
+  # launchd with zero TCC grants) so tenant processes never inherit
+  # tart-guest-agent's TCC responsibility chain. Fails closed if the daemon is
+  # unavailable.
+  exec /usr/bin/python3 "$HERE/tenant-execd.py" exec "$name" -- "$@"
 }
 
 remove() {
@@ -192,7 +201,7 @@ remove() {
   # LaunchServices keeps the tenant's database in a data vault under its
   # /var/folders directory, which root can't empty with SIP on. Its own
   # LaunchServices can, so delete it while the tenant's domain still runs.
-  BOUND=30 bounded "lsregister -delete as $name" launchctl asuser "$uid" sudo -u "$name" "$LSREGISTER" -delete
+  BOUND=30 bounded "lsregister -delete as $name" /usr/bin/python3 "$HERE/tenant-execd.py" exec "$name" -- "$LSREGISTER" -delete
 
   # Stop everything the tenant runs, then make sure nothing came back.
   launchctl bootout "user/$uid" 2>/dev/null || true

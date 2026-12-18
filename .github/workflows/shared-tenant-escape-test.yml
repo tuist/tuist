@@ -117,9 +117,9 @@ jobs:
           # reset to root:wheel 755 at boot unless dev.tuist.tenant-volumes runs).
           guest 60 'ls -ldO /Volumes; sudo -n launchctl print system/dev.tuist.tenant-volumes 2>&1 | grep -E "state|last exit" ; true'
           guest 1800 'sudo -n /bin/bash -x /opt/tuist/shared-tenants/tenants.sh harden'
-          # The derived image already loads the daemon at boot: kickstart it so it
-          # runs this checkout's netwall.sh.
-          guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist && { sudo -n launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist 2>/dev/null || sudo -n launchctl kickstart -k system/dev.tuist.tenant-netwall; } && sleep 3 && sudo -n /sbin/pfctl -a tuist-tenants -s rules'
+          # The derived image already loads the daemons at boot: reinstall and
+          # kickstart them so they run this checkout's scripts.
+          guest 60 'for p in dev.tuist.tenant-netwall.plist dev.tuist.tenant-volumes.plist dev.tuist.tenant-execd.plist; do l="${p%.plist}"; sudo -n install -m 0644 -o root -g wheel "/opt/tuist/shared-tenants/$p" "/Library/LaunchDaemons/$p"; sudo -n launchctl bootstrap system "/Library/LaunchDaemons/$p" 2>/dev/null || sudo -n launchctl kickstart -k "system/$l"; done; for _ in $(seq 1 15); do sudo -n test -S /var/run/tuist-tenant-exec/exec.sock && break; sleep 1; done; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock && sudo -n /sbin/pfctl -a tuist-tenants -s rules'
 
       - name: Run the escape test
         timeout-minutes: 50
