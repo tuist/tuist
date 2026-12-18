@@ -5445,6 +5445,44 @@ handoff. Every switch at once usually means Omada cannot reach the rack.
 The `cluster` matcher is load-bearing: staging still runs a
 rack-switch-controller that reports the same switches.
 
+### Larch optic Rx power low
+
+```promql
+max by (switch, port) (
+  rack_switch_optic_rx_power_dbm{cluster="tuist-production", switch="larch-tor-b", port="28"}
+  or rack_switch_optic_rx_power_dbm{cluster="tuist-production", switch="larch-tor-a", port="27"}
+)
+or label_replace(label_replace(vector(-100), "switch", "larch-tor-b", "", ""), "port", "28", "", "")
+or label_replace(label_replace(vector(-100), "switch", "larch-tor-a", "", ""), "port", "27", "", "")
+```
+
+- Threshold: `< -10`
+- Pending period: 15 minutes
+- Severity: critical
+- Already created: rule `bg7n3rwt5258gb`, folder `Alerts`, group `Rack`
+- Summary: `{{ $labels.switch }} te-1/1/{{ $labels.port }} receives {{ $values.A }} dBm`
+
+The two fiber ports larch depends on: larch-tor-b te-1/1/28 carries the
+inter-site link to alder, and larch-tor-a te-1/1/27 is larch's WAN. On 18
+Dec 2026 they received −4.2 and −5.0 dBm. te-1/1/28 is a 10G LR optic, which
+works down to about −14 dBm, so the threshold leaves about 4 dB before the
+link drops: a dirty connector or a bent fiber pages before it fails. Check
+te-1/1/27's module type (`show interface diagnostics optics te-1/1/27`)
+before trusting the same margin there.
+
+rack-switch-controller reads PicOS ports once per 10-minute resync and drops a
+reading two resyncs old, so 15 minutes is two bad reads in a row. Each
+`label_replace(vector(-100))` arm stands in for its port when the reading is
+missing, since `or` keeps it only then: −100 means no reading at all (the
+optic stopped reporting, or the controller stopped reaching the switch), so
+the rule fires instead of going quiet. A port that goes dark reads `-Inf`, and
+that fires too. `rack_switch_telemetry_errors_total{stage="picos-ports"}`
+and [Rack switch disconnected](#rack-switch-disconnected) say which. Another
+port joins by adding both of its arms.
+
+The alder end of the inter-site link is not covered: Omada exports no optic
+power.
+
 ### Keep the probe timing labels unaggregated
 
 Adaptive Metrics must not aggregate `instance`, `job`, `probe`, `target` or
