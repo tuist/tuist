@@ -35,7 +35,8 @@ defmodule TuistWeb.SimulatorLive.DeviceFrame do
     Enum.map_join(vars, " ", fn {name, value} -> "#{name}: #{value};" end)
   end
 
-  def button_style(%{start: start, length: length}), do: "--start: #{start}%; --length: #{length}%;"
+  def button_style(%{start: start, length: length}),
+    do: "--side-button-start: #{start}%; --side-button-length: #{length}%;"
 
   defp cutout_vars(nil, _aspect), do: []
 

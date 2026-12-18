@@ -204,28 +204,28 @@
       pointer-events: none;
 
       &[data-side="right"] {
-        top: var(--start);
+        top: var(--side-button-start);
         inset-inline-start: 100%;
         border-radius: 0 3px 3px 0;
         width: 3px;
-        height: var(--length);
+        height: var(--side-button-length);
       }
 
       &[data-side="left"] {
-        top: var(--start);
+        top: var(--side-button-start);
         inset-inline-end: 100%;
         border-radius: 3px 0 0 3px;
         background: linear-gradient(270deg, #2c2c2e, #48484a);
         width: 3px;
-        height: var(--length);
+        height: var(--side-button-length);
       }
 
       &[data-side="top"] {
         bottom: 100%;
-        inset-inline-start: var(--start);
+        inset-inline-start: var(--side-button-start);
         border-radius: 3px 3px 0 0;
         background: linear-gradient(0deg, #2c2c2e, #48484a);
-        width: var(--length);
+        width: var(--side-button-length);
         height: 3px;
       }
     }
