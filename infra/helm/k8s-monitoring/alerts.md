@@ -5436,6 +5436,9 @@ max by (cluster, env, switch) (rack_switch_up{cluster="tuist-production"})
   controller`
 
 `rack_switch_up` is the Omada controller's view, read by rack-switch-controller.
+For a PicOS switch (larch's ToRs) it is the controller's own: whether its
+pass, once per 10-minute resync, reached the switch over SSH. Such a switch
+is "not connected to the Omada controller" only in the summary's words.
 A ToR down halves the rack's paths, and `ber1-tor-a` also carries the Cogent
 handoff. Every switch at once usually means Omada cannot reach the rack.
 

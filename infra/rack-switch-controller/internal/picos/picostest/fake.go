@@ -1,7 +1,8 @@
 // Package picostest is an in-process PicOS switch: an SSH server whose `cli
 // -c` takes the configure, set, delete, commit and commit confirmed lines the
-// driver writes, and whose netconf subsystem answers get-config with the
-// shapes an S5860-24XMG on PicOS 4.7.1M-EC1 returned on the bench. The CLI
+// driver writes, prints what a test gives it for a show command, and whose
+// netconf subsystem answers get-config with the shapes an S5860-24XMG on PicOS
+// 4.7.1M-EC1 returned on the bench. The CLI
 // echoes each line the way pica_sh does, so a refusal looks like the real one.
 package picostest
 
@@ -35,6 +36,7 @@ type Switch struct {
 	passwords  map[string]string
 	refuse     func(line string) bool
 	writes     [][]string
+	shows      map[string]string
 
 	cli, netconf net.Listener
 }
@@ -146,6 +148,17 @@ func (s *Switch) Expire() {
 	}
 }
 
+// Show makes the CLI print output for command, as the switch prints a show
+// command's table after echoing it.
+func (s *Switch) Show(command, output string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shows == nil {
+		s.shows = map[string]string{}
+	}
+	s.shows[command] = output
+}
+
 // Writes is every `cli -c` that set or deleted something, line by line.
 func (s *Switch) Writes() [][]string {
 	s.mu.Lock()
@@ -218,6 +231,10 @@ func (s *Switch) runCLI(command string) string {
 		if s.refuse != nil && s.refuse(line) {
 			fmt.Fprintf(&out, "ERROR: path %q is not valid.\r\nFailed to execute command line %q\r\n", line, line)
 			return out.String()
+		}
+		if output, ok := s.shows[line]; ok {
+			out.WriteString(output)
+			continue
 		}
 		switch {
 		case line == "configure":

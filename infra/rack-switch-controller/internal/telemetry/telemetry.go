@@ -1,11 +1,15 @@
-// Package telemetry exports the health of the rack's switches, as the Omada
-// controller reports it, on the manager's metrics endpoint.
+// Package telemetry exports the health of the rack's switches on the manager's
+// metrics endpoint: Omada switches as the Omada controller reports them, PicOS
+// switches as the reconciler last read them.
 //
 // It reads the controller rather than the switches. A switch allows only a
 // handful of SSH logins per boot (infra/rack-switch-fleet/AGENTS.md), so
 // polling it directly would lock out the operators, and SNMP is off on every
 // switch in the site. The controller already talks to each adopted switch, so
-// its API is the one read path that costs the switches nothing.
+// its API is the one read path that costs the switches nothing. A PicOS switch
+// has no such controller, so the reconciler reads its ports over the CLI
+// connection it already keeps for the switch (internal/picos) and records
+// them here.
 package telemetry
 
 import (
@@ -20,6 +24,7 @@ import (
 
 	"github.com/tuist/tuist/infra/rack-switch-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/rack-switch-controller/internal/omada"
+	"github.com/tuist/tuist/infra/rack-switch-controller/internal/picos"
 )
 
 const (
@@ -33,7 +38,7 @@ const (
 
 var (
 	upDesc = prometheus.NewDesc("rack_switch_up",
-		"1 when the Omada controller reports the switch connected, 0 when it reports it in any other state.",
+		"1 when the switch is reachable: the Omada controller reports it connected, or a PicOS switch answered the controller over SSH. 0 otherwise.",
 		[]string{"site", "switch"}, nil)
 	cpuDesc = prometheus.NewDesc("rack_switch_cpu_utilization_ratio",
 		"CPU utilization as the Omada controller last measured it.",
@@ -46,6 +51,15 @@ var (
 		[]string{"site", "switch"}, nil)
 	opticDesc = prometheus.NewDesc("rack_switch_optic_temperature_celsius",
 		"Transceiver temperature from its digital diagnostics.",
+		[]string{"site", "switch", "port"}, nil)
+	portUpDesc = prometheus.NewDesc("rack_switch_port_up",
+		"1 when the port's link is up, 0 when it is down. PicOS switches only.",
+		[]string{"site", "switch", "port"}, nil)
+	opticTxDesc = prometheus.NewDesc("rack_switch_optic_tx_power_dbm",
+		"Transceiver transmit power from its digital diagnostics. PicOS switches only.",
+		[]string{"site", "switch", "port"}, nil)
+	opticRxDesc = prometheus.NewDesc("rack_switch_optic_rx_power_dbm",
+		"Transceiver receive power from its digital diagnostics; -Inf is no light. PicOS switches only.",
 		[]string{"site", "switch", "port"}, nil)
 	lastSuccessDesc = prometheus.NewDesc("rack_switch_telemetry_last_success_timestamp_seconds",
 		"When the switches were last read from the Omada controller.",
@@ -62,10 +76,20 @@ type reading struct {
 	optics      []omada.Optic
 }
 
+// picosReading is what the reconciler last read from a PicOS switch.
+type picosReading struct {
+	site, name string
+	up         bool
+	ports      []picos.Port
+	at         time.Time
+}
+
 // Poller reads every switch the controller manages from the Omada controller
-// once a minute. It runs on the leader only, so the controller is read once
-// however many replicas there are, and a replica that is not leading exports
-// nothing.
+// once a minute, and exports what the reconciler records of PicOS switches.
+// Both happen on the leader only, so the controller is read once however many
+// replicas there are, and a replica that is not leading exports nothing.
+// Without an Omada controller it is registered for the PicOS readings alone
+// and never started.
 type Poller struct {
 	Omada     *omada.Client
 	Site      string
@@ -73,12 +97,17 @@ type Poller struct {
 	Namespace string
 	Log       logr.Logger
 	Now       func() time.Time
+	// PicOSMaxAge is how long a PicOS reading is exported after it was taken;
+	// zero exports it until the next. The reconciler reads each switch once
+	// per resync, so an older reading means it stopped reading the switch.
+	PicOSMaxAge time.Duration
 
 	errors *prometheus.CounterVec
 
 	mu          sync.Mutex
 	readings    []reading
 	lastSuccess time.Time
+	picos       map[string]picosReading
 }
 
 // New returns a Poller for the switches in namespace, adopted into site.
@@ -143,7 +172,8 @@ func (p *Poller) poll(ctx context.Context) {
 	for _, sw := range switches.Items {
 		// A standalone switch is changed over SSH and is not adopted, so the
 		// controller has nothing to report for it.
-		if sw.Spec.ManagedBy != v1alpha1.ManagedByController || sw.Spec.MAC == "" {
+		// A PicOS switch's reading comes from the reconciler (RecordPicOS).
+		if sw.Spec.ManagedBy != v1alpha1.ManagedByController || sw.Spec.MAC == "" || sw.Spec.Driver == v1alpha1.DriverPicOS {
 			continue
 		}
 		device, ok := byMAC[omada.ControllerMAC(sw.Spec.MAC)]
@@ -178,6 +208,29 @@ func (p *Poller) poll(ctx context.Context) {
 	p.mu.Unlock()
 }
 
+// RecordPicOS keeps what the reconciler read of the PicOS switch name: whether
+// it reached the switch, and its ports. A failed port read, err, is counted,
+// and the switch is exported without ports.
+func (p *Poller) RecordPicOS(site, name string, up bool, ports []picos.Port, err error) {
+	if err != nil {
+		p.count("picos-ports", name, err)
+		ports = nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.picos == nil {
+		p.picos = map[string]picosReading{}
+	}
+	p.picos[name] = picosReading{site: site, name: name, up: up, ports: ports, at: p.Now()}
+}
+
+// ForgetPicOS stops exporting the switch name, as after it is deleted.
+func (p *Poller) ForgetPicOS(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.picos, name)
+}
+
 // fail drops every reading, since the last ones can no longer be told apart
 // from current ones, and leaves the last success where it was.
 func (p *Poller) fail(stage string, err error) {
@@ -195,7 +248,7 @@ func (p *Poller) count(stage, name string, err error) {
 
 // Describe implements prometheus.Collector.
 func (p *Poller) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{upDesc, cpuDesc, memoryDesc, temperatureDesc, opticDesc, lastSuccessDesc} {
+	for _, d := range []*prometheus.Desc{upDesc, cpuDesc, memoryDesc, temperatureDesc, opticDesc, portUpDesc, opticTxDesc, opticRxDesc, lastSuccessDesc} {
 		ch <- d
 	}
 	p.errors.Describe(ch)
@@ -205,14 +258,30 @@ func (p *Poller) Describe(ch chan<- *prometheus.Desc) {
 func (p *Poller) Collect(ch chan<- prometheus.Metric) {
 	p.mu.Lock()
 	readings, lastSuccess := p.readings, p.lastSuccess
+	var picosReadings []picosReading
+	for _, r := range p.picos {
+		if p.PicOSMaxAge == 0 || p.Now().Sub(r.at) <= p.PicOSMaxAge {
+			picosReadings = append(picosReadings, r)
+		}
+	}
 	p.mu.Unlock()
 
-	for _, r := range readings {
-		up := 0.0
-		if r.up {
-			up = 1
+	for _, r := range picosReadings {
+		ch <- prometheus.MustNewConstMetric(upDesc, prometheus.GaugeValue, gauge(r.up), r.site, r.name)
+		for _, port := range r.ports {
+			labels := []string{r.site, r.name, strconv.Itoa(port.Port)}
+			if port.Up != nil {
+				ch <- prometheus.MustNewConstMetric(portUpDesc, prometheus.GaugeValue, gauge(*port.Up), labels...)
+			}
+			for desc, v := range map[*prometheus.Desc]*float64{opticDesc: port.Temperature, opticTxDesc: port.TxPower, opticRxDesc: port.RxPower} {
+				if v != nil {
+					ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, *v, labels...)
+				}
+			}
 		}
-		ch <- prometheus.MustNewConstMetric(upDesc, prometheus.GaugeValue, up, r.site, r.name)
+	}
+	for _, r := range readings {
+		ch <- prometheus.MustNewConstMetric(upDesc, prometheus.GaugeValue, gauge(r.up), r.site, r.name)
 		if r.cpu != nil {
 			ch <- prometheus.MustNewConstMetric(cpuDesc, prometheus.GaugeValue, float64(*r.cpu)/100, r.site, r.name)
 		}
@@ -232,4 +301,11 @@ func (p *Poller) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(lastSuccessDesc, prometheus.GaugeValue, float64(lastSuccess.UnixNano())/1e9)
 	}
 	p.errors.Collect(ch)
+}
+
+func gauge(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }

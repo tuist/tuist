@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/tuist/tuist/infra/rack-switch-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/rack-switch-controller/internal/omada"
 	"github.com/tuist/tuist/infra/rack-switch-controller/internal/omada/omadatest"
+	"github.com/tuist/tuist/infra/rack-switch-controller/internal/picos"
 )
 
 const (
@@ -56,7 +58,7 @@ func expect(t *testing.T, p *Poller, exposition string, names ...string) {
 }
 
 const (
-	helpUp          = "# HELP rack_switch_up 1 when the Omada controller reports the switch connected, 0 when it reports it in any other state.\n# TYPE rack_switch_up gauge\n"
+	helpUp          = "# HELP rack_switch_up 1 when the switch is reachable: the Omada controller reports it connected, or a PicOS switch answered the controller over SSH. 0 otherwise.\n# TYPE rack_switch_up gauge\n"
 	helpCPU         = "# HELP rack_switch_cpu_utilization_ratio CPU utilization as the Omada controller last measured it.\n# TYPE rack_switch_cpu_utilization_ratio gauge\n"
 	helpMemory      = "# HELP rack_switch_memory_utilization_ratio Memory utilization as the Omada controller last measured it.\n# TYPE rack_switch_memory_utilization_ratio gauge\n"
 	helpTemperature = "# HELP rack_switch_temperature_celsius Chassis temperature from the Omada controller's health detail, averaged over the last ten minutes. Absent on a model without the sensor.\n# TYPE rack_switch_temperature_celsius gauge\n"
@@ -197,4 +199,47 @@ func TestPollerIsLeaderOnly(t *testing.T) {
 	if !p.NeedLeaderElection() {
 		t.Fatal("every replica would poll the controller")
 	}
+}
+
+func TestRecordPicOSExportsPortsUntilTheReadingIsStale(t *testing.T) {
+	p := New(nil, "", nil, namespace, logr.Discard())
+	p.Now = func() time.Time { return now }
+	p.PicOSMaxAge = 20 * time.Minute
+	up, down := true, false
+	p.RecordPicOS("larch", "larch-tor-b", true, []picos.Port{
+		{Port: 2, Up: &down},
+		{Port: 28, Up: &up, Temperature: ptr(32.0), TxPower: ptr(-1.28), RxPower: ptr(-4.18)},
+	}, nil)
+	// A switch reached whose ports could not be read is up, without ports.
+	p.RecordPicOS("larch", "larch-tor-a", true, []picos.Port{{Port: 1, Up: &up}}, errors.New("no output"))
+	p.RecordPicOS("larch", "larch-edge", false, nil, nil)
+
+	names := []string{"rack_switch_up", "rack_switch_port_up", "rack_switch_optic_temperature_celsius",
+		"rack_switch_optic_tx_power_dbm", "rack_switch_optic_rx_power_dbm", "rack_switch_telemetry_errors_total"}
+	expect(t, p, helpUp+`rack_switch_up{site="larch",switch="larch-edge"} 0
+rack_switch_up{site="larch",switch="larch-tor-a"} 1
+rack_switch_up{site="larch",switch="larch-tor-b"} 1
+# HELP rack_switch_port_up 1 when the port's link is up, 0 when it is down. PicOS switches only.
+# TYPE rack_switch_port_up gauge
+rack_switch_port_up{port="2",site="larch",switch="larch-tor-b"} 0
+rack_switch_port_up{port="28",site="larch",switch="larch-tor-b"} 1
+`+helpOptic+`rack_switch_optic_temperature_celsius{port="28",site="larch",switch="larch-tor-b"} 32
+# HELP rack_switch_optic_tx_power_dbm Transceiver transmit power from its digital diagnostics. PicOS switches only.
+# TYPE rack_switch_optic_tx_power_dbm gauge
+rack_switch_optic_tx_power_dbm{port="28",site="larch",switch="larch-tor-b"} -1.28
+# HELP rack_switch_optic_rx_power_dbm Transceiver receive power from its digital diagnostics; -Inf is no light. PicOS switches only.
+# TYPE rack_switch_optic_rx_power_dbm gauge
+rack_switch_optic_rx_power_dbm{port="28",site="larch",switch="larch-tor-b"} -4.18
+`+helpErrors+`rack_switch_telemetry_errors_total{stage="picos-ports"} 1
+`, names...)
+
+	// The reconciler reads each switch once per resync; one it stopped
+	// reading drops out rather than reporting its last ports as current.
+	p.Now = func() time.Time { return now.Add(21 * time.Minute) }
+	p.RecordPicOS("larch", "larch-edge", false, nil, nil)
+	expect(t, p, helpUp+`rack_switch_up{site="larch",switch="larch-edge"} 0
+`, "rack_switch_up", "rack_switch_optic_rx_power_dbm")
+
+	p.ForgetPicOS("larch-edge")
+	expect(t, p, "", "rack_switch_up")
 }

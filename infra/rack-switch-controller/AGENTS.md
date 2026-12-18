@@ -74,22 +74,30 @@ written by `rack:fleet publish`.
 
 ## Telemetry
 
-`internal/telemetry` reads every managed switch from the Omada controller once a
-minute and exports it on the metrics port, which k8s-monitoring's annotation
-autodiscovery scrapes. It asks the controller rather than the switch for the
-same reason the rest of this controller does: a switch allows only a few SSH
-logins per boot, and SNMP is off site-wide. It runs on the leader only and
-shares the reconciler's client, so the controller sees one token and one reader.
+`internal/telemetry` reads every managed Omada switch from the Omada controller
+once a minute and exports it on the metrics port, which k8s-monitoring's
+annotation autodiscovery scrapes. It asks the controller rather than the switch
+for the same reason the rest of this controller does: a switch allows only a
+few SSH logins per boot, and SNMP is off site-wide. It runs on the leader only
+and shares the reconciler's client, so the controller sees one token and one
+reader. A PicOS switch has no such controller, so the reconciler reads its
+ports on every pass, which is every resync (see
+[PicOS switches](#picos-switches)), and the same exporter serves them.
 
-| Metric | Labels | Source |
-| --- | --- | --- |
-| `rack_switch_up` | `site`, `switch` | device list: 1 when connected |
-| `rack_switch_cpu_utilization_ratio` | `site`, `switch` | device list `cpuUtil` |
-| `rack_switch_memory_utilization_ratio` | `site`, `switch` | device list `memUtil` |
-| `rack_switch_temperature_celsius` | `site`, `switch` | `switches/{mac}/health/detail`, 10-minute average |
-| `rack_switch_optic_temperature_celsius` | `site`, `switch`, `port` | `switches/{mac}/ddm/info` |
-| `rack_switch_telemetry_last_success_timestamp_seconds` | | when a poll last completed |
-| `rack_switch_telemetry_errors_total` | `stage` | failed reads, by what was being read |
+| Metric | Labels | Omada source | PicOS source |
+| --- | --- | --- | --- |
+| `rack_switch_up` | `site`, `switch` | device list: 1 when connected | 1 when the pass converged or the port read answered |
+| `rack_switch_cpu_utilization_ratio` | `site`, `switch` | device list `cpuUtil` | |
+| `rack_switch_memory_utilization_ratio` | `site`, `switch` | device list `memUtil` | |
+| `rack_switch_temperature_celsius` | `site`, `switch` | `switches/{mac}/health/detail`, 10-minute average | |
+| `rack_switch_port_up` | `site`, `switch`, `port` | | `show interface brief`, Status |
+| `rack_switch_optic_temperature_celsius` | `site`, `switch`, `port` | `switches/{mac}/ddm/info` | `show interface diagnostics optics all` |
+| `rack_switch_optic_tx_power_dbm` | `site`, `switch`, `port` | | same |
+| `rack_switch_optic_rx_power_dbm` | `site`, `switch`, `port` | | same; `-Inf` is no light |
+| `rack_switch_telemetry_last_success_timestamp_seconds` | | when an Omada poll last completed | |
+| `rack_switch_telemetry_errors_total` | `stage` | failed reads, by what was being read | `picos-ports` |
+
+`port` is the front-panel number, as in the spec: `28` for `te-1/1/28`.
 
 `switch` is the `RackSwitch` name, not the controller's device name, which
 adoption resets to the MAC. `site` is the `RackSwitch`'s `spec.site`, the rack
@@ -108,6 +116,15 @@ What gets exported, and what does not:
   the transceiver, so only a real optic reports.
 - **When the controller cannot be read, every reading is dropped** and the last
   success stays where it was. Alert on its age, not on a missing `rack_switch_up`.
+- **A PicOS reading lasts two resyncs.** The reconciler records one per pass; a
+  switch it has stopped reconciling drops out, so alert on a missing
+  `rack_switch_optic_rx_power_dbm` as well as on its value.
+- **A PicOS switch reached whose ports could not be read** exports
+  `rack_switch_up` without ports and counts `picos-ports`; so does one whose
+  output no longer parses, which a PicOS upgrade that changes the tables would
+  cause. A switch the pass never reached exports `rack_switch_up 0`.
+- **A multi-channel PicOS optic reports its first channel only.** The
+  S5860-24XMG's ports take single-channel modules.
 
 **The chassis temperature's unit is inferred.** The API documents the transceiver
 temperature as Celsius and the health detail's average only as "average value of
@@ -211,6 +228,18 @@ undoes itself when the timer runs out. The engine remembers a write it could
 not confirm, since a read cannot tell a pending commit from a confirmed one,
 and confirms it on the next pass if the switch still matches. A controller
 restart in that window forgets it, and the rollback then shows as drift.
+
+**Ports** are read after every pass that reached the switch, for
+[telemetry](#telemetry): one `cli -c` running `show interface brief` and
+`show interface diagnostics optics all`, as a session on the CLI connection the
+client keeps. Telemetry adds no poller and, while that connection stays up, no
+login; a dropped one costs one new connection per resync, far under sshd's 20
+in 60 seconds. The read gives up after 30 seconds, since one reconcile runs at
+a time. The optics row format is measured (larch-tor-b te-1/1/28, 18 Dec 2026:
+`te-1/1/28  32.00/89.60  3.28  38.51 [C1]  -1.28 [C1]  -4.18 [C1]  10G_BASE_LR`);
+the `all` form, the brief table, and the absence of a pager without a terminal
+are from the PicOS 4.4 to 4.7 references and not yet measured. Check them with
+`TestBenchPorts` before relying on the alert.
 
 What the controller owns, and deletes when the spec stops naming it: the
 hostname, VLANs (not VLAN 1), each port's description, VLAN membership

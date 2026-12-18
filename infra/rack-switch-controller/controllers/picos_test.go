@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/crypto/ssh"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -17,6 +19,7 @@ import (
 	"github.com/tuist/tuist/infra/rack-switch-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/rack-switch-controller/internal/picos"
 	"github.com/tuist/tuist/infra/rack-switch-controller/internal/picos/picostest"
+	"github.com/tuist/tuist/infra/rack-switch-controller/internal/telemetry"
 )
 
 const adminPassword = "Admin-Pass1"
@@ -254,5 +257,52 @@ func TestPicOSConfirmsAnEarlierWrite(t *testing.T) {
 	rs := h.get("larch-tor-a")
 	if rs.Status.ObservedRevision != "rev2" || condition(rs, v1alpha1.ConditionConverged).Status != metav1.ConditionTrue {
 		t.Fatalf("status = %+v", rs.Status)
+	}
+}
+
+func TestPicOSExportsItsPortsOnEachPass(t *testing.T) {
+	h, sw := picosHarness(t, picosSwitch("larch-tor-b", torConfig()))
+	poller := telemetry.New(nil, "", nil, namespace, logr.Discard())
+	h.r.Telemetry = poller
+	sw.Show("show interface brief", `Interface      Management Status Flow Control Duplex Speed   Description
+-------------- ---------- ------ ------------ ------ ------- -----------
+te-1/1/1       Enabled    Down   Disabled     Full   Auto    larch-mini-01
+te-1/1/28      Enabled    Up     Disabled     Full   10Gb/s  inter-site alder
+`)
+	// What larch-tor-b printed for the port on 18 Dec 2026.
+	sw.Show("show interface diagnostics optics all", `Interface      Temp(C/F)               Voltage(V)    Bias(mA)            Tx Power(dBm)         Rx Power(dBm)         Module Type
+-------------  ----------------------  ------------  ------------------  --------------------  --------------------  ----------------
+te-1/1/28      32.00/89.60             3.28          38.51 [C1]          -1.28 [C1]            -4.18 [C1]            10G_BASE_LR
+`)
+
+	h.reconcile("larch-tor-b")
+
+	if c := condition(h.get("larch-tor-b"), v1alpha1.ConditionConverged); c.Status != metav1.ConditionTrue {
+		t.Fatalf("reading the ports got in the converge's way: Converged = %+v", c)
+	}
+	want := `# HELP rack_switch_port_up 1 when the port's link is up, 0 when it is down. PicOS switches only.
+# TYPE rack_switch_port_up gauge
+rack_switch_port_up{port="1",site="larch",switch="larch-tor-b"} 0
+rack_switch_port_up{port="28",site="larch",switch="larch-tor-b"} 1
+# HELP rack_switch_optic_rx_power_dbm Transceiver receive power from its digital diagnostics; -Inf is no light. PicOS switches only.
+# TYPE rack_switch_optic_rx_power_dbm gauge
+rack_switch_optic_rx_power_dbm{port="28",site="larch",switch="larch-tor-b"} -4.18
+`
+	if err := testutil.CollectAndCompare(poller, strings.NewReader(want), "rack_switch_port_up", "rack_switch_optic_rx_power_dbm"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A switch that stops answering is down, with no ports left over.
+	sw.Authorize(nil)
+	h.r.PicOS.Forget(sw.Address())
+	if _, err := h.r.Reconcile(t.Context(), request("larch-tor-b")); err == nil {
+		t.Fatal("reconciled a switch that refuses the key")
+	}
+	want = `# HELP rack_switch_up 1 when the switch is reachable: the Omada controller reports it connected, or a PicOS switch answered the controller over SSH. 0 otherwise.
+# TYPE rack_switch_up gauge
+rack_switch_up{site="larch",switch="larch-tor-b"} 0
+`
+	if err := testutil.CollectAndCompare(poller, strings.NewReader(want), "rack_switch_up", "rack_switch_port_up"); err != nil {
+		t.Fatal(err)
 	}
 }
