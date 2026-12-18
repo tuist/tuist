@@ -36,41 +36,7 @@ Adopting them is usually a one-line change to a job:
 
 ## Android emulators on Linux {#android-emulators}
 
-Linux runners provide hardware-accelerated virtualization through `/dev/kvm` by default. Use your ordinary Linux <.localized_link href="/guides/features/runners/profiles">profile</.localized_link>, such as `tuist-linux`, to run x86_64 Android emulators, including Gradle Managed Devices. No special runner profile, KVM setup action, permission change, or `sudo` is needed to access the device.
-
-The runner image includes the Android SDK. Install the emulator and its runtime libraries before starting a device. For a project that already defines a Gradle Managed Device named `pixel6`, a GitHub Actions job looks like this:
-
-```yaml
-jobs:
-  android-test:
-    runs-on: tuist-linux
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Install emulator dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 \
-            libxrender1 libpulse0 libnss3 libxkbcommon-x11-0 libxcb-cursor0 \
-            libasound2 libglu1-mesa
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator'
-      - name: Check hardware acceleration
-        run: |
-          test -r /dev/kvm && test -w /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-      - name: Run instrumented tests
-        run: ./gradlew :app:pixel6DebugAndroidTest
-```
-
-Use the Java version required by your Android Gradle Plugin and replace the test task with your project's managed-device task. Configure an **x86_64** system image. Choose a runner shape with enough memory for both Gradle and the emulators; concurrent devices share the job's CPU and memory allocation.
-
-Run the emulator as the normal runner user. `sudo` in this example is only for installing operating-system packages.
-
-Emulators use nested virtualization, so their timings can differ from a physical Android device. Treat emulator benchmarks as measurements of that CI environment, rather than physical-device performance.
+Linux runners provide hardware-accelerated virtualization through `/dev/kvm` on every profile, so x86_64 Android emulators, including Gradle Managed Devices, run without extra setup. To install the emulator and boot it from a snapshot in a few seconds, see <.localized_link href="/guides/features/runners/android-emulators">Android emulators</.localized_link>.
 
 ## Concurrency limits {#concurrency-limits}
 

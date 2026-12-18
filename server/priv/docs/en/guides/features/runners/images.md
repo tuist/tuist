@@ -84,7 +84,8 @@ Linux runners are x86_64 (amd64) virtual machines on **Ubuntu 24.04** or **Ubunt
 
 - **Build toolchain:** `build-essential` (GCC, G++, make), autoconf, automake, libtool, `pkg-config`, CMake, Ninja, m4, bison, flex, gettext
 - **Development headers:** OpenSSL, libffi, zlib, bzip2, readline, SQLite, ncurses, libxml2, libxslt, libyaml, libcurl, uuid
-- **Python:** Python 3 with `pip` and `venv` (the Ubuntu release's version)
+- **Java:** OpenJDK 21 (headless), with `JAVA_HOME` and `JAVA_HOME_21_X64` set, as on GitHub's Ubuntu image
+- **Python:** Python 3 with `pip` and `venv` (the Ubuntu release's version); `pip` installs into the system Python without `--break-system-packages`, as on GitHub's Ubuntu image
 - **Containers:** Docker CLI with Buildx and Compose; the daemon runs alongside the job (see <.localized_link href="/guides/features/runners/docker">Docker</.localized_link>)
 - **Kubernetes:** `kubectl`, Helm
 - **Android:** Android SDK at `/usr/local/lib/android/sdk` with command-line tools, platform-tools, and every platform and build-tools release from API 34 up, licenses accepted
@@ -98,14 +99,14 @@ Linux runners are x86_64 (amd64) virtual machines on **Ubuntu 24.04** or **Ubunt
 
 - **User and paths.** Jobs run as `runner` (UID 1000) with home `/home/runner`, in the `docker` group, with passwordless `sudo`.
 - **`ImageOS`** is `ubuntu24` or `ubuntu22`, matching GitHub-hosted runners.
-- **Android.** `ANDROID_HOME` and `ANDROID_SDK_ROOT` point at the SDK. The emulator isn't preinstalled; see <.localized_link href="/guides/features/runners#android-emulators">Android emulators</.localized_link>.
+- **Android.** `ANDROID_HOME` and `ANDROID_SDK_ROOT` point at the SDK. The emulator isn't preinstalled; see <.localized_link href="/guides/features/runners/android-emulators">Android emulators</.localized_link>.
 - **Locale.** `LANG` and `LC_ALL` are `C.UTF-8`, and `DEBIAN_FRONTEND` is `noninteractive`, so `sudo apt-get install` doesn't prompt.
 
 ### Not included {#linux-not-included}
 
 The Linux image covers the build basics rather than every language toolchain GitHub preinstalls. Install what your job needs with the usual setup actions (`actions/setup-java`, `actions/setup-node`, `actions/setup-go`, `ruby/setup-ruby`), with mise, or with `apt-get`:
 
-- **Language runtimes** such as Java, Node.js, Go, Ruby, .NET and Rust.
+- **Other language runtimes** such as other Java versions, Node.js, Go, Ruby, .NET and Rust.
 - **The Android NDK.** Install the version you need with `"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;<version>"`. `ANDROID_NDK_HOME` is left unset so that a build fails clearly instead of pointing at an NDK that isn't there.
 - **Browsers** and cloud CLIs other than `kubectl`, Helm and `gh`.
 

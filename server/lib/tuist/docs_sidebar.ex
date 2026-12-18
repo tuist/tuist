@@ -492,6 +492,11 @@ defmodule Tuist.Docs.Sidebar do
                 icon: "brand_docker"
               },
               %Item{
+                label: "Android emulators",
+                slug: "/en/guides/features/runners/android-emulators",
+                icon: "brand_android"
+              },
+              %Item{
                 label: "Struo remote execution",
                 slug: "/en/guides/features/runners/struo",
                 icon: "brand_once"

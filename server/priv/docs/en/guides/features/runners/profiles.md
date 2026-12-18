@@ -40,7 +40,7 @@ Linux profiles also pick an **Ubuntu release**, the way macOS profiles pick an X
 
 A profile stays on the release you chose until you change it, so a newer default never moves your jobs to another OS on its own. Binaries built on 24.04 need its newer glibc (2.39) and may not run on older systems, and its system Python refuses `pip install` outside a virtual environment (PEP 668). The runner sets `ImageOS` (`ubuntu24` or `ubuntu22`) as GitHub-hosted runners do, so setup actions pick builds for the right release.
 
-Every Linux profile supports <.localized_link href="/guides/features/runners#android-emulators">hardware-accelerated Android emulators</.localized_link> through `/dev/kvm`. No separate KVM profile is required.
+Every Linux profile supports <.localized_link href="/guides/features/runners/android-emulators">hardware-accelerated Android emulators</.localized_link> through `/dev/kvm`. No separate KVM profile is required.
 
 ### macOS {#macos}
 
