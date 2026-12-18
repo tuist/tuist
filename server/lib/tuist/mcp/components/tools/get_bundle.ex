@@ -44,11 +44,15 @@ defmodule Tuist.MCP.Components.Tools.GetBundle do
           "type" => ["object", "null"],
           "description" =>
             "The previous bundle of the same app on the default branch, which the dashboard compares this one against, " <>
-              "with the change in install size as a percentage.",
+              "with the change in install and download size as percentages.",
           "properties" => %{
             "id" => %{"type" => "string"},
             "install_size" => %{"type" => "integer"},
             "install_size_change" => %{"type" => "number"},
+            "download_size_change" => %{
+              "type" => ["number", "null"],
+              "description" => "The change in download size as a percentage; null when either bundle has none."
+            },
             "dashboard_url" => %{"type" => "string"}
           },
           "required" => ["id", "install_size", "install_size_change", "dashboard_url"],
@@ -127,10 +131,17 @@ defmodule Tuist.MCP.Components.Tools.GetBundle do
           id: previous.id,
           install_size: previous.install_size,
           install_size_change: Float.round(Bundles.install_size_deviation(bundle, previous) * 100, 1),
+          download_size_change: download_size_change(bundle, previous),
           dashboard_url: bundle_url(project, previous)
         }
     end
   end
+
+  defp download_size_change(%{download_size: current}, %{download_size: previous})
+       when is_integer(current) and is_integer(previous) and previous > 0,
+       do: Float.round((current / previous - 1) * 100, 1)
+
+  defp download_size_change(_bundle, _previous), do: nil
 
   defp bundle_url(project, bundle),
     do: Tuist.Environment.app_url(path: "/#{project.account.name}/#{project.name}/bundles/#{bundle.id}")

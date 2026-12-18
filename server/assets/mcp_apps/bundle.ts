@@ -35,7 +35,13 @@ interface Bundle {
   git_commit_sha: string | null;
   inserted_at: string;
   dashboard_url: string;
-  previous_bundle: { id: string; install_size: number; install_size_change: number; dashboard_url: string } | null;
+  previous_bundle: {
+    id: string;
+    install_size: number;
+    install_size_change: number;
+    download_size_change: number | null;
+    dashboard_url: string;
+  } | null;
 }
 
 interface Artifact {
@@ -238,6 +244,9 @@ mountCard({
           title: "Download size",
           value: bundle.download_size === null ? null : formatBytes(bundle.download_size),
           emptyLabel: "Not available",
+          trend: bundle.previous_bundle?.download_size_change,
+          trendType: "inverse",
+          trendLabel: typeof bundle.previous_bundle?.download_size_change === "number" ? "vs. last bundle" : undefined,
         }),
       ]),
       card({ icon: "chart-donut-4", title: "Bundle Size Analysis" }, [section]),

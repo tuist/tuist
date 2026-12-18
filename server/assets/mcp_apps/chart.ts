@@ -19,15 +19,21 @@ export function mountChart(container: HTMLElement, option: () => ChartOption): {
   const draw = () => {
     chart?.dispose();
     chart = echarts.init(container, null, { renderer: "canvas" });
+    const own = option();
     chart.setOption({
       textStyle: { fontFamily: "Inter Variable, Inter, sans-serif" },
+      ...own,
+      // Merged, not replaced: a card's own tooltip (its trigger and formatter)
+      // keeps Noora's frameless look and stays inside the card's iframe.
       tooltip: {
+        ...((own.tooltip as object | undefined) ?? {}),
+        confine: true,
         backgroundColor: "transparent",
         borderColor: "transparent",
+        borderWidth: 0,
         padding: 0,
         extraCssText: "box-shadow: none",
       },
-      ...option(),
     });
   };
   onThemeChange(draw);

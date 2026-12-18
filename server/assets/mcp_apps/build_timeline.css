@@ -7,6 +7,8 @@
 
   & > [data-part="lanes"] {
     display: flex;
+
+    position: relative;
     flex-direction: column;
     gap: 3px;
 
@@ -24,6 +26,23 @@
         border-right: 1px solid var(--noora-surface-background-primary);
         border-radius: 3px;
         background: var(--color);
+
+        &[data-hovered] {
+          z-index: 1;
+          outline: 2px solid var(--noora-surface-label-primary);
+          outline-offset: -1px;
+        }
+      }
+    }
+
+    & > [data-part="step-tooltip"] {
+      position: absolute;
+      z-index: 2;
+      max-width: min(360px, 100%);
+      pointer-events: none;
+
+      & [data-part="title"] {
+        overflow-wrap: anywhere;
       }
     }
   }
@@ -137,4 +156,23 @@
   gap: var(--noora-spacing-4);
   color: var(--noora-surface-label-secondary);
   font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+}
+
+/* Step names can run to a whole file list: truncate them so the table fits the card. */
+.tuist-app [data-part="longest"] .noora-table table {
+  min-width: 0;
+  table-layout: fixed;
+
+  & th:first-child,
+  & td:first-child {
+    width: 50%;
+  }
+
+  & [data-part="label"],
+  & [data-part="sublabel"] {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }

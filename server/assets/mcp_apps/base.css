@@ -291,3 +291,10 @@ body {
 .icon-warning {
   color: var(--noora-font-color-warning);
 }
+
+/* Noora draws the table body's border 44px from the top (`table.css`), the
+   header's height at the dashboard's font metrics. Pin the header to it so no
+   gap opens above the first row. */
+.tuist-app .noora-table th {
+  height: 44px;
+}

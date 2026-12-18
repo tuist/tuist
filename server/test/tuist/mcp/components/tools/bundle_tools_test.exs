@@ -166,7 +166,7 @@ defmodule Tuist.MCP.Components.Tools.BundleToolsTest do
       stub(Bundles, :last_project_bundle, fn ^project, opts ->
         assert opts[:git_branch] == "main"
         assert opts[:bundle].id == "bundle-1"
-        %Bundles.Bundle{id: "bundle-0", install_size: 40_000_000}
+        %Bundles.Bundle{id: "bundle-0", install_size: 40_000_000, download_size: 24_000_000}
       end)
 
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
@@ -178,6 +178,7 @@ defmodule Tuist.MCP.Components.Tools.BundleToolsTest do
       assert result["id"] == "bundle-1"
       assert result["previous_bundle"]["id"] == "bundle-0"
       assert result["previous_bundle"]["install_size_change"] == 25.0
+      assert result["previous_bundle"]["download_size_change"] == 25.0
       assert result["install_size"] == 50_000_000
       assert result["custom_metadata"] == %{"tags" => ["paid", "release"]}
       refute Map.has_key?(result, "artifacts")
