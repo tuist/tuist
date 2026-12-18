@@ -81,11 +81,6 @@ Either input mode is mutually exclusive with `-workspace`/`-project`/`-scheme`, 
 
 ## Coverage-based test selection {#coverage-based-test-selection}
 
-> [!NOTE]
-> **Early access**
->
-> Coverage-based test selection is in early access. Contact us to enable it for your account. Until it's enabled, the strategy behaves like the default selective testing.
-
 By default, selective testing skips whole test targets whose hash already passed. The `.coverage()` strategy goes further: in the test targets left, it also skips the tests whose code coverage on an earlier run includes none of the files your change touched. It works with XCTest and XCUITest tests, and with [Swift Testing](#swift-testing) tests in suites set up for it. Enable it in `Tuist.swift`:
 
 ```swift

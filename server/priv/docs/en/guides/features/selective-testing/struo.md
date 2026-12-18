@@ -9,11 +9,6 @@
 
 Struo already selects tests from its build graph: a change runs the test targets that depend on it. With Tuist, `struo test --coverage-selection` narrows that further. It asks Tuist which of each selected target's tests the change since a recent full run can reach, from the code coverage each test recorded, and runs only those.
 
-> [!IMPORTANT]
-> **Early access**
->
-> Coverage-based test selection is in early access. Contact us to enable it for your account. Until it's enabled, every graph-selected test runs.
-
 ## Requirements {#requirements}
 
 - <.localized_link href="/guides/features/test-code-coverage/struo">Code coverage</.localized_link> turned on for the test targets you want to narrow (`coverage_per_test = true`)

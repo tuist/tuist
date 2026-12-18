@@ -7,11 +7,6 @@
 ---
 # Selective testing for Xcode {#selective-testing-for-xcode}
 
-> [!NOTE]
-> **Early access**
->
-> Coverage-based test selection is in early access. Contact us to enable it for your account. Until it's enabled, `tuist xcodebuild test` runs every test.
-
 In an Xcode project Tuist doesn't generate, `tuist xcodebuild test` records which files each test executed on earlier runs and, on later runs, skips the tests whose code your change didn't touch. It works with XCTest and XCUITest tests.
 
 > [!TIP]

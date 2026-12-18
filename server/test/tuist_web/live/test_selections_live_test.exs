@@ -218,18 +218,6 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       assert has_element?(lv, "[data-part='empty-runs']")
     end
 
-    test "is not found without the test impact analysis flag", %{
-      conn: conn,
-      organization: organization,
-      project: project
-    } do
-      stub(Tuist.FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> false end)
-
-      assert_raise NotFoundError, fn ->
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
-      end
-    end
-
     test "shows a Mix project's runs, named by their command as the Test Runs page names them", %{
       conn: conn,
       organization: organization,

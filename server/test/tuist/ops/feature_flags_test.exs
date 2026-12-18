@@ -48,7 +48,7 @@ defmodule Tuist.Ops.FeatureFlagsTest do
     assert {:ok, result} = FeatureFlags.evaluate(%{"account_id" => excluded.id})
     assert result.resource == %{account_id: excluded.id, project_id: nil}
     assert result.environment == "prod"
-    assert length(result.evaluations) == 32
+    assert length(result.evaluations) == 31
     refute enabled?(result, "runner_shard_storage")
     refute enabled?(result, "public_shard_storage")
     refute Enum.any?(result.evaluations, &(&1.actor_type == "project"))
@@ -106,7 +106,7 @@ defmodule Tuist.Ops.FeatureFlagsTest do
 
     assert {:ok, result} = FeatureFlags.evaluate(%{"project_id" => project.id})
     assert result.resource == %{account_id: project.account_id, project_id: project.id}
-    assert length(result.evaluations) == 33
+    assert length(result.evaluations) == 32
     assert enabled?(result, "build_entities")
     assert enabled?(result, "runner_site_cache")
     assert Enum.find(result.evaluations, &(&1.name == "runner_site_cache")).actor_id == project.account_id
@@ -118,32 +118,19 @@ defmodule Tuist.Ops.FeatureFlagsTest do
     assert enabled?(result, "build_entities_kill_switch")
   end
 
-  test "test impact analysis needs its own toggle on production" do
-    account = AccountsFixtures.user_fixture().account
-    stub(Environment, :env, fn -> :prod end)
-
-    assert {:ok, result} = FeatureFlags.evaluate(%{"account_id" => account.id})
-    refute enabled?(result, "test_impact_analysis")
-
-    gate(:test_impact_analysis, :actor, "account:#{account.id}", true)
-    assert {:ok, result} = FeatureFlags.evaluate(%{"account_id" => account.id})
-    assert enabled?(result, "test_impact_analysis")
-  end
-
   test "environment defaults are effective decisions, not empty-rule defaults" do
     account = AccountsFixtures.user_fixture().account
     gate(:immutable_shard_reports, :actor, "account:#{account.id}", true)
 
-    for {env, test_impact_analysis, site, stable} <- [
-          {:prod, false, false, false},
-          {:can, false, true, true},
-          {:stag, true, true, false},
-          {:dev, true, false, false}
+    for {env, site, stable} <- [
+          {:prod, false, false},
+          {:can, true, true},
+          {:stag, true, false},
+          {:dev, false, false}
         ] do
       stub(Environment, :env, fn -> env end)
       assert {:ok, result} = FeatureFlags.evaluate(%{"account_id" => account.id})
       assert result.environment == Atom.to_string(env)
-      assert enabled?(result, "test_impact_analysis") == test_impact_analysis
       assert enabled?(result, "runner_site") == site
       assert enabled?(result, "kura_stable_hostname") == stable
       refute enabled?(result, "immutable_shard_reports")
@@ -244,10 +231,6 @@ defmodule Tuist.Ops.FeatureFlagsTest do
 
     refute Evaluation.immutable_shard_reports_enabled?(account, %{
              immutable_shard_reports: Flag.new(:immutable_shard_reports, [])
-           })
-
-    refute Evaluation.test_impact_analysis_account_enabled?(account, %{
-             test_impact_analysis: Flag.new(:test_impact_analysis, [])
            })
   end
 

@@ -9,11 +9,6 @@
 
 The Hex package can skip the tests your change can't affect. Before `mix test` runs, it asks Tuist which tests the change since a recent full run can reach, from the code each test executed on earlier runs, and runs only those.
 
-> [!IMPORTANT]
-> **Early access**
->
-> Coverage-based test selection is in early access. Contact us to enable it for your account. Until it's enabled, every test runs.
-
 ## Requirements {#requirements}
 
 - The <.localized_link href="/guides/get-started/elixir-project">shared Elixir setup</.localized_link>, which routes `mix test` through the package

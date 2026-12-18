@@ -4,7 +4,6 @@ defmodule Tuist.FeatureFlags do
   alias Tuist.Environment
   alias Tuist.Observability
   alias Tuist.Projects.Project
-  alias Tuist.Tests.Coverage
 
   @doc "Default-off account opt-in to Pulse; configured tenant ownership and membership still apply."
   def pulse_enabled?(account, flags \\ nil) do
@@ -448,17 +447,6 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether coverage-based test selection (test impact analysis) runs for a
-  project: the project needs coverage (`Tuist.Tests.Coverage.supported?/1`)
-  and its account the `:test_impact_analysis` flag. Canary and production
-  require an explicit toggle while development, test, and staging default to
-  enabled.
-  """
-  def test_impact_analysis_enabled?(account, project, flags \\ nil) do
-    Coverage.supported?(project) and test_impact_analysis_account_enabled?(account, flags)
-  end
-
-  @doc """
   Default-off account enrollment in the rack's snapshot store
   (`Tuist.Snapshots.RackStorage`): rack Macs upload and download snapshot
   images there, and the comparison reads it first.
@@ -485,19 +473,6 @@ defmodule Tuist.FeatureFlags do
       :snapshots,
       account,
       Environment.env() not in [:can, :prod] or flag_enabled?(:snapshots, account, flags)
-    )
-  end
-
-  @doc """
-  The account's side of `test_impact_analysis_enabled?/3`, without a project:
-  its `:test_impact_analysis` toggle. It's what `Tuist.Ops.FeatureFlags`,
-  whose evaluations are per account, reports.
-  """
-  def test_impact_analysis_account_enabled?(account, flags \\ nil) do
-    Observability.feature_flag_evaluated(
-      :test_impact_analysis,
-      account,
-      Environment.env() not in [:can, :prod] or flag_enabled?(:test_impact_analysis, account, flags)
     )
   end
 

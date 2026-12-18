@@ -18,8 +18,8 @@ defmodule TuistWeb.TestSelectionsLive do
   import TuistWeb.Helpers.TestLabels
   import TuistWeb.TestSelection.Components
 
-  alias Tuist.FeatureFlags
   alias Tuist.TestImpactAnalysis.BuildSystem
+  alias Tuist.Tests.Coverage
   alias Tuist.Tests.Selections
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Errors.NotFoundError
@@ -31,7 +31,7 @@ defmodule TuistWeb.TestSelectionsLive do
   @widgets ~w(skip_rate time_saved runs)
 
   def mount(_params, _session, %{assigns: %{selected_project: project, selected_account: account}} = socket) do
-    if !enabled?(account, project) do
+    if !enabled?(project) do
       raise NotFoundError, dgettext("dashboard_tests", "Test selection is not enabled for this project.")
     end
 
@@ -107,12 +107,8 @@ defmodule TuistWeb.TestSelectionsLive do
     {:noreply, push_patch(socket, to: path(socket) <> "?" <> query, replace: true)}
   end
 
-  @doc """
-  Whether the project gets the page and its sidebar item: its build system
-  selects (`BuildSystem.selects?/1`), behind `FeatureFlags.test_impact_analysis_enabled?/2`.
-  """
-  def enabled?(account, project),
-    do: BuildSystem.selects?(project.build_system) and FeatureFlags.test_impact_analysis_enabled?(account, project)
+  @doc "Whether the project supports the Test Selection page and its sidebar item."
+  def enabled?(project), do: BuildSystem.selects?(project.build_system) and Coverage.supported?(project)
 
   defp path(%{assigns: %{selected_account: account, selected_project: project}}),
     do: "/#{account.name}/#{project.name}/tests/test-selection"

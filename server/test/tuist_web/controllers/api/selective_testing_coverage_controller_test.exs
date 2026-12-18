@@ -4,7 +4,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
 
   import OpenApiSpex.TestAssertions, only: [assert_schema: 3]
 
-  alias Tuist.FeatureFlags
   alias Tuist.TestImpactAnalysis.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -70,12 +69,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
   end
 
   describe "POST /api/projects/:account_handle/:project_handle/tests/selective-testing/coverage/baseline" do
-    test "answers not_enabled when test impact analysis isn't enabled for the project", %{
+    test "answers not_enabled for an unsupported build system", %{
       conn: conn,
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> false end)
+      {:ok, project} = Tuist.Projects.update_project(project, %{build_system: :bazel})
 
       response =
         conn
@@ -97,7 +96,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+      stub(Tuist.Environment, :env, fn -> :prod end)
 
       repository_id =
         CoverageFixtures.seed_history(user.account, [
@@ -135,8 +134,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
     end
 
     test "scopes a Mix request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       repository_id =
         CoverageFixtures.seed_history(user.account, [
           CoverageFixtures.commit("base", [], 0),
@@ -165,8 +162,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
     end
 
     test "scopes a Gradle request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       repository_id =
         CoverageFixtures.seed_history(user.account, [
           CoverageFixtures.commit("base", [], 0),
@@ -192,8 +187,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
     end
 
     test "returns the reason there's no baseline", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       repository_id =
         CoverageFixtures.seed_history(user.account, [
           CoverageFixtures.commit("base", [], 0),
@@ -280,12 +273,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       xcode: %{scheme: "App"}
     }
 
-    test "is not found when test impact analysis isn't enabled for the project", %{
+    test "is not found for an unsupported build system", %{
       conn: conn,
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> false end)
+      {:ok, project} = Tuist.Projects.update_project(project, %{build_system: :bazel})
 
       conn =
         post(
@@ -298,7 +291,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
     end
 
     test "rejects more, or longer, client globs than it matches", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
       url = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs"
 
       for {key, patterns} <- [
@@ -320,7 +312,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
     end
 
     test "records a fallback without a baseline", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+      stub(Tuist.Environment, :env, fn -> :can end)
 
       response =
         conn
@@ -343,8 +335,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       uncommitted =
         for index <- 1..101, do: %{path: "Docs/#{index}.md", status: "M", blob: "w#{index}", head_blob: "h#{index}"}
 
@@ -370,8 +360,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       conn =
         post(conn, ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs", %{
           build_system: "xcode",
@@ -389,8 +377,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       repository_id =
         CoverageFixtures.seed_history(user.account, [
           CoverageFixtures.commit("base", [], 0),
@@ -433,8 +419,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       CoverageFixtures.seed_history(user.account, [
         CoverageFixtures.commit("base", [], 0),
         CoverageFixtures.commit("head", ["base"], 1)
@@ -479,8 +463,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       CoverageFixtures.seed_history(user.account, [
         CoverageFixtures.commit("base", [], 0),
         CoverageFixtures.commit("head", ["base"], 1)

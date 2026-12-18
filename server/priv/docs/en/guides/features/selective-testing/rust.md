@@ -9,11 +9,6 @@
 
 `tuist cargo test` can skip the tests your change can't affect. It asks Tuist which tests the change since a recent full run can reach, from the code coverage each test recorded on earlier runs, and runs only those.
 
-> [!IMPORTANT]
-> **Early access**
->
-> Coverage-based test selection is in early access. Contact us to enable it for your account. Until it's enabled, every test runs.
-
 ## Requirements {#requirements}
 
 - The <.localized_link href="/guides/get-started/rust-project">Rust project setup</.localized_link>

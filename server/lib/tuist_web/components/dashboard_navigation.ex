@@ -180,7 +180,7 @@ defmodule TuistWeb.DashboardNavigation do
         dgettext("dashboard", "Test Selection"),
         root <> "/tests/test-selection",
         project.name,
-        TuistWeb.TestSelectionsLive.enabled?(account, project)
+        TuistWeb.TestSelectionsLive.enabled?(project)
       ),
       page(
         dgettext("dashboard", "Tasks"),

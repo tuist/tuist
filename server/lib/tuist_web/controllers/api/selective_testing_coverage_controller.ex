@@ -5,11 +5,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
   alias OpenApiSpex.Schema
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
-  alias Tuist.FeatureFlags
   alias Tuist.Projects.Project
   alias Tuist.TestImpactAnalysis.Baselines
   alias Tuist.TestImpactAnalysis.BuildSystem
   alias Tuist.TestImpactAnalysis.Runs
+  alias Tuist.Tests.Coverage
   alias Tuist.Tests.Selections
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
@@ -155,7 +155,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
   )
 
   def baseline(%{assigns: %{selected_project: selected_project}} = conn, _params) do
-    if FeatureFlags.test_impact_analysis_enabled?(selected_project.account, selected_project) do
+    if Coverage.supported?(selected_project) do
       json(conn, resolve_baseline(selected_project, conn.body_params))
     else
       json(conn, %{baseline_sha: nil, reason: "not_enabled", diff_cached: false})
@@ -366,7 +366,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
   )
 
   def create_run(%{assigns: %{selected_project: selected_project}} = conn, _params) do
-    if FeatureFlags.test_impact_analysis_enabled?(selected_project.account, selected_project) do
+    if Coverage.supported?(selected_project) do
       {:ok, %{run: run, skipped_tests: skipped_tests}} = Runs.create(selected_project, conn.body_params, actor(conn))
       json(conn, run_response(run, skipped_tests))
     else
