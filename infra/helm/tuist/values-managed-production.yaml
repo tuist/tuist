@@ -3092,7 +3092,7 @@ sandboxes:
 # end to end on staging and canary. Same builder digest as canary.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:2b2f74e39395ae0bb4ac652d44b2213c6108dac20439a1d4dbc010d6abfd8041
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:2ec113dc7ec12a2c18b260c3e6d39d14ce8b3a51f8fbb3a8eba6a6069c84dd0a
   # Private registry for images built from a Dockerfile. Its token signing
   # material and fleet pull password are generated on first install.
   registry:
