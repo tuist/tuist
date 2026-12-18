@@ -183,6 +183,7 @@ with new configuration (a Pod's environment cannot change).
 {{- end }}
 {{- if .Values.sandboxes.networkPolicy.rustfsNamespace }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts 9000 }}
+{{- $daemonOnlyPorts = append $daemonOnlyPorts 19443 }}
 {{- end }}
 {{- if $checkoutAgent }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts 8090 }}
@@ -1277,7 +1278,8 @@ spec:
           port: 3900
     {{- end }}
     {{- with .Values.sandboxes.networkPolicy.rustfsNamespace }}
-    # The daemon's archive uploads and restores on the RustFS store.
+    # The daemon's archive uploads and restores on the RustFS store, over
+    # plaintext 9000 or the TLS listener on 19443.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -1289,6 +1291,8 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+        - protocol: TCP
+          port: 19443
     {{- end }}
 {{- end }}
 {{- end }}

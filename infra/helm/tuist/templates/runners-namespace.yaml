@@ -298,7 +298,8 @@ spec:
         - protocol: TCP
           port: 3900
     {{- with .Values.runnersFleet.networkPolicy.rustfsNamespace }}
-    # Presigned object requests to the RustFS store's private endpoint.
+    # Presigned object requests to the RustFS store's private endpoint, over
+    # plaintext 9000 or the TLS listener on 19443.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -310,6 +311,8 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+        - protocol: TCP
+          port: 19443
     {{- end }}
     {{- with .Values.runnersFleet.remoteExecutionGateway }}
     {{- if .name }}
