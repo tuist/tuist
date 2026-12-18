@@ -191,10 +191,10 @@
       & > .code-window {
         box-shadow: none;
         border-radius: 0;
-        padding: 0;
         /* The group paints the surface. A square white window would cover
            the group's border where it curves around the bottom corners. */
         background: none;
+        padding: 0;
 
         & > [data-part="bar"] {
           display: none;
