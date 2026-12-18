@@ -16,6 +16,22 @@ test("purple and gray grains share every dune on first paint", () => {
   }
 });
 
+test("a phone-wide canvas draws finer sand, not the desktop's grains packed tighter", () => {
+  const layout = (w) => {
+    const hero = Object.assign(Object.create(SandboxesHeroDunes), { w, h: 332, t: 0 });
+    hero.layout();
+    return hero;
+  };
+  const coverage = ({ grains, w }) => grains.reduce((sum, g) => sum + 2 * g.r, 0) / w;
+  const largest = ({ grains }) => Math.max(...grains.map((g) => g.r));
+  const desktop = layout(1200);
+  const phone = layout(384);
+
+  assert.ok(coverage(phone) < coverage(desktop) * 1.1);
+  assert.ok(largest(phone) < largest(desktop) * 0.75);
+  assert.deepEqual(layout(1600).grains.length, desktop.grains.length);
+});
+
 test("only the airborne grains move, downwind from the first frame", () => {
   const hero = Object.assign(Object.create(SandboxesHeroDunes), { w: 1200, h: 600, t: 0 });
   hero.layout();

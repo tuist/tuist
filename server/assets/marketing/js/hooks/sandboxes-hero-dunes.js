@@ -36,6 +36,11 @@ const TONES = [
   "--marketing-illustration-neutral-7",
 ];
 
+// The grain counts and sizes suit a canvas this wide. Narrower canvases get
+// finer, fewer grains, so the ridges stay thin instead of clumping.
+const FULL_WIDTH = 1200;
+const FINEST_GRAIN = 0.65;
+
 // The page-load intro, in seconds: the dunes rise together, the wind lifts
 // grains off the crests, then the box emerges from behind the dunes.
 const INTRO = { dune: 1.4, windAt: 1.1, wind: 1.6, boxAt: 2.3, box: 1.1 };
@@ -164,17 +169,20 @@ export const SandboxesHeroDunes = {
     }
     this.grains = [];
     this.air = [];
+    const fill = Math.min(1, w / FULL_WIDTH);
+    const grain = Math.max(FINEST_GRAIN, Math.sqrt(fill));
     LAYERS.forEach(({ count, radius, scale, crest }, layer) => {
-      for (let i = 0; i < count; i++) {
+      // Finer grains cover less of the ridge each, so they thin out less than the width does.
+      for (let i = 0; i < (count * fill) / grain; i++) {
         const size = rand();
         const x = rand() * w;
         const face = rand() < 0.17;
-        const depth = face ? (7 + 92 * rand() ** 2) * scale : Math.min(10, -Math.log(1 - rand()) * 3) * scale;
+        const depth = face ? 7 + 92 * rand() ** 2 : Math.min(10, -Math.log(1 - rand()) * 3);
         this.grains.push({
           layer,
           x,
-          y: h * crest(x / w) + depth,
-          r: radius * (0.58 + size * 0.84),
+          y: h * crest(x / w) + depth * scale * grain,
+          r: radius * grain * (0.58 + size * 0.84),
           tone: Math.max(0, layer - (rand() < 0.38 ? 1 : 0)),
           purple: rand() < 0.1,
         });
@@ -187,7 +195,7 @@ export const SandboxesHeroDunes = {
           x: rand() * w,
           height: (9 + height * 84) * scale,
           phase: rand() * 2 * Math.PI,
-          r: radius * (0.65 + rand() * 0.35 - height * 0.25),
+          r: radius * grain * (0.65 + rand() * 0.35 - height * 0.25),
           tone: layer,
           purple: rand() < 0.1,
           speed: (95 + height * 65 + rand() * 65) * scale,
