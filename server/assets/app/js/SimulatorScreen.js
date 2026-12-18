@@ -232,6 +232,7 @@ export default {
       this.canvas.width = width;
       this.canvas.height = height;
       this.el.style.setProperty("--simulator-aspect", `${width} / ${height}`);
+      this.el.style.setProperty("--simulator-hw", `${height / width}`);
     }
     this.context.drawImage(frame, 0, 0);
     frame.close();

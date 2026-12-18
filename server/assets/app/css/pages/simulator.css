@@ -113,7 +113,10 @@
       top: 50%;
       left: 50%;
       translate: -50% -50%;
-      height: min(clamp(420px, calc(100vh - 430px), 820px), calc(100cqw - 2 * var(--bezel) - 16px));
+      --screen-h: min(
+        calc(var(--stage-h) / (1 + 2 * var(--bezel-x))),
+        calc((100cqw - 16px) / (1 + 2 * var(--bezel-y)))
+      );
     }
   }
 
@@ -139,13 +142,27 @@
     }
   }
 
-  /* The device: a dark bezel around the screen with the corner radius of a
-     recent iPhone, and its side buttons. The screen keeps the stream's aspect
-     ratio, set by the hook once the first frame arrives. */
+  /* The device: a dark body around the screen, shaped like the device it
+     represents (`TuistWeb.SimulatorLive.DeviceFrame` sets its bezels, corner
+     radii, camera cutout and side buttons as fractions of the screen's
+     height). The screen keeps the stream's aspect ratio, which the hook sets
+     once the first frame arrives. `--screen-h` is the screen's height: as
+     tall as the stage allows with its bezels, and narrow enough that the whole device fits
+     its width. */
   & [data-part="device"] {
     --simulator-aspect: 1206 / 2622;
+    --simulator-hw: 2.1741;
     --simulator-rotation: 0deg;
-    --bezel: 12px;
+    --bezel-x: 0.017;
+    --bezel-y: 0.017;
+    --screen-radius: 0.071;
+    --body-radius: 0.088;
+    /* Leaves room for the header, the card's toolbar and the shortcuts. */
+    --stage-h: clamp(420px, calc(100vh - 430px), 820px);
+    --screen-h: min(
+      calc(var(--stage-h) / (1 + 2 * var(--bezel-y))),
+      calc((100cqw - 48px) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw)))
+    );
     position: relative;
     rotate: var(--simulator-rotation);
     transition: rotate 0.35s ease;
@@ -156,12 +173,11 @@
       inset 0 0 0 4px #1c1c1e,
       0 1px 2px rgb(0 0 0 / 30%),
       0 30px 60px -20px rgb(0 0 0 / 50%);
-    border-radius: 56px;
+    border-radius: calc(var(--body-radius) * var(--screen-h));
     background: linear-gradient(145deg, #3a3a3c, #1c1c1e 40%, #111113);
-    padding: var(--bezel);
+    padding: calc(var(--bezel-y) * var(--screen-h)) calc(var(--bezel-x) * var(--screen-h));
     aspect-ratio: var(--simulator-aspect);
-    /* Leaves room for the header, the card's toolbar and the shortcuts. */
-    height: clamp(420px, calc(100vh - 430px), 820px);
+    height: var(--screen-h);
     touch-action: none;
     direction: ltr;
     user-select: none;
@@ -171,35 +187,92 @@
       outline-offset: 4px;
     }
 
-    &::before,
-    &::after {
+    /* Pixels have a matte aluminium frame around the glass. */
+    &[data-frame="pixel"],
+    &[data-frame="android-tablet"] {
+      box-shadow:
+        inset 0 0 0 2px #5a5d63,
+        inset 0 0 0 4px #202124,
+        0 1px 2px rgb(0 0 0 / 30%),
+        0 30px 60px -20px rgb(0 0 0 / 50%);
+      background: linear-gradient(160deg, #2f3134, #1b1c1e 45%, #121314);
+    }
+
+    & > [data-part="side-button"] {
       position: absolute;
-      inset-inline-start: 100%;
-      border-radius: 0 3px 3px 0;
       background: linear-gradient(90deg, #2c2c2e, #48484a);
-      width: 3px;
-      content: "";
+      pointer-events: none;
+
+      &[data-side="right"] {
+        top: var(--start);
+        inset-inline-start: 100%;
+        border-radius: 0 3px 3px 0;
+        width: 3px;
+        height: var(--length);
+      }
+
+      &[data-side="left"] {
+        top: var(--start);
+        inset-inline-end: 100%;
+        border-radius: 3px 0 0 3px;
+        background: linear-gradient(270deg, #2c2c2e, #48484a);
+        width: 3px;
+        height: var(--length);
+      }
+
+      &[data-side="top"] {
+        bottom: 100%;
+        inset-inline-start: var(--start);
+        border-radius: 3px 3px 0 0;
+        background: linear-gradient(0deg, #2c2c2e, #48484a);
+        width: var(--length);
+        height: 3px;
+      }
     }
 
-    /* Side button on the right, volume on the left. */
-    &::before {
-      top: 24%;
-      height: 11%;
+    /* The camera cutout over the screen: Dynamic Island, notch or punch hole. */
+    & > [data-part="cutout"] {
+      position: absolute;
+      top: calc((var(--bezel-y) + var(--cutout-top)) * var(--screen-h));
+      left: 50%;
+      translate: -50% 0;
+      z-index: 1;
+      background: #000;
+      width: calc(var(--cutout-width) * var(--screen-h));
+      height: calc(var(--cutout-height) * var(--screen-h));
+      pointer-events: none;
+
+      &[data-kind="island"],
+      &[data-kind="hole"] {
+        border-radius: 999px;
+      }
+
+      &[data-kind="hole"] {
+        box-shadow: 0 0 0 1px #1a1a1a;
+      }
+
+      &[data-kind="notch"] {
+        border-radius: 0 0 calc(0.6 * var(--cutout-height) * var(--screen-h))
+          calc(0.6 * var(--cutout-height) * var(--screen-h));
+      }
     }
 
-    &::after {
-      top: 20%;
-      inset-inline-end: 100%;
-      inset-inline-start: auto;
-      border-radius: 3px 0 0 3px;
-      background: linear-gradient(270deg, #2c2c2e, #48484a);
-      height: 14%;
+    & > [data-part="home-button"] {
+      position: absolute;
+      bottom: calc(var(--bezel-y) * var(--screen-h) / 2);
+      left: 50%;
+      translate: -50% 50%;
+      box-shadow: inset 0 0 0 1.5px #48484a;
+      border-radius: 50%;
+      width: calc(0.1 * var(--screen-h));
+      height: calc(0.1 * var(--screen-h));
+      pointer-events: none;
     }
 
     & > [data-part="screen"] {
       display: block;
       cursor: pointer;
-      border-radius: 44px;
+      border-radius: calc(var(--screen-radius) * var(--screen-h));
       background: #000;
       width: 100%;
       height: 100%;
@@ -212,8 +285,8 @@
       justify-content: center;
       align-items: center;
       gap: var(--noora-spacing-4);
-      inset: var(--bezel);
-      border-radius: 44px;
+      inset: calc(var(--bezel-y) * var(--screen-h)) calc(var(--bezel-x) * var(--screen-h));
+      border-radius: calc(var(--screen-radius) * var(--screen-h));
       padding-inline: var(--noora-spacing-8);
       pointer-events: none;
       color: #d1d1d6;
@@ -265,11 +338,7 @@
     }
 
     & [data-part="device"] {
-      height: calc(100vh - 230px);
-    }
-
-    & [data-part="frame"][data-sideways="true"] > [data-part="device"] {
-      height: min(calc(100vh - 230px), calc(100cqw - 2 * var(--bezel) - 16px));
+      --stage-h: calc(100vh - 230px);
     }
   }
 

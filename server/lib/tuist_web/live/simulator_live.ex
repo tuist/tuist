@@ -17,6 +17,7 @@ defmodule TuistWeb.SimulatorLive do
   alias Tuist.Sandboxes.Simulators
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
+  alias TuistWeb.SimulatorLive.DeviceFrame
 
   @impl true
   def mount(%{"simulator_id" => id}, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
@@ -36,6 +37,7 @@ defmodule TuistWeb.SimulatorLive do
         simulator: simulator,
         creator: Simulators.creator(simulator),
         logs_idle: logs_idle(simulator),
+        frame: DeviceFrame.for_simulator(simulator),
         state: :starting
       )
 

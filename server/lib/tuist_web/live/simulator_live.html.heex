@@ -115,6 +115,8 @@
               <div
                 id="simulator-device"
                 data-part="device"
+                data-frame={@frame.kind}
+                style={DeviceFrame.style(@frame)}
                 phx-hook="SimulatorScreen"
                 data-status-connecting={dgettext("dashboard_sandboxes", "Starting the stream…")}
                 data-status-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting…")}
@@ -132,6 +134,14 @@
                 tabindex="0"
               >
                 <canvas data-part="screen"></canvas>
+                <span
+                  :for={button <- @frame.buttons}
+                  data-part="side-button"
+                  data-side={button.side}
+                  style={DeviceFrame.button_style(button)}
+                ></span>
+                <span :if={@frame[:cutout]} data-part="cutout" data-kind={@frame.cutout.kind}></span>
+                <span :if={@frame[:home_button]} data-part="home-button"></span>
                 <div data-part="status">
                   <span data-part="spinner"></span>
                   <span data-part="label">{dgettext("dashboard_sandboxes", "Starting the stream…")}</span>
