@@ -674,8 +674,9 @@ fi"* ]]
     [[ "$output" != *"95.130.119.16/28"* ]]
     run fleet_edge_bgp "$SITE_FILE"
     [[ "$output" == *"if net.len = 0 then accept;"* ]]
-    # nothing goes into the node's routes: the default is keepalived's
-    [[ "$output" != *"protocol kernel"* ]]
+    # nothing of the upstream's goes into the node's routes: the default is
+    # keepalived's, and the kernel takes only what the link taught
+    [[ "$output" == *$'protocol kernel {\n  ipv4 {\n    import none;\n    export where proto = "link4";'* ]]
     # an IPv4-only announcement has no IPv6 session
     jq '.management.edge.wan.bgp.prefixes = ["95.130.119.0/24"]' "$SITE_FILE" > "$BATS_TEST_TMPDIR/v4only.json"
     run fleet_edge_bgp "$BATS_TEST_TMPDIR/v4only.json"
@@ -734,7 +735,7 @@ fi"* ]]
     run fleet_edge_path "$SITE_FILE"
     [ "$status" -eq 0 ]
     snat='    oifname "wan0" ip saddr { 10.10.0.101, 10.10.0.102, 10.10.0.103, 10.10.0.104, 10.10.0.105, 10.10.0.106, 10.10.0.107, 10.10.0.108, 10.10.0.109, 10.10.0.110, 10.10.0.111, 10.10.0.112, 10.10.0.113, 10.10.0.114, 10.10.0.115, 10.10.0.116, 10.10.0.117, 10.10.0.118, 10.10.0.119, 10.10.0.120, 10.10.0.121 } snat ip to 95.130.119.16-95.130.119.31 persistent'
-    machines='    oifname != { "tailscale0", "machines0", "enp87s0" } ip saddr 10.10.0.0/24 masquerade'
+    machines='    oifname != { "tailscale0", "machines0", "enp87s0", "sites0" } ip saddr 10.10.0.0/24 masquerade'
     # the minis first, so their translation wins over the segment's
     [[ "$output" == *"$snat"$'\n'"$machines"* ]]
     # the storage node, in the cluster under the WAN address, does not move
@@ -751,7 +752,8 @@ fi"* ]]
     jq '.management.edge.wan |= del(.egress)' "$SITE_FILE" > "$BATS_TEST_TMPDIR/noegress.json"
     run fleet_edge_path "$BATS_TEST_TMPDIR/noegress.json"
     [ "$status" -eq 0 ]
-    [[ "$output" != *"snat"* ]]
+    # (the link's storage-node translation stays: it is not egress)
+    [[ "$output" != *"snat ip to 95.130.119"* ]]
     [[ "$output" == *"$machines"* ]]
 }
 
@@ -1267,8 +1269,8 @@ STUB
     source "$FLEET_ROOT/lib/edge.sh"
     run fleet_edge_path "$SITE_FILE"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"ber1-edge-a) vrrp_address=10.255.255.1/29 machines_address=10.10.0.2/24 peer_address=10.255.255.2 uplinks="* ]]
-    [[ "$output" == *"ber1-edge-b) vrrp_address=10.255.255.2/29 machines_address=10.10.0.3/24 peer_address=10.255.255.1 uplinks="* ]]
+    [[ "$output" == *"ber1-edge-a) vrrp_address=10.255.255.1/29 machines_address=10.10.0.2/24 link_address=10.255.254.2/29 peer_address=10.255.255.2 uplinks="* ]]
+    [[ "$output" == *"ber1-edge-b) vrrp_address=10.255.255.2/29 machines_address=10.10.0.3/24 link_address=10.255.254.3/29 peer_address=10.255.255.1 uplinks="* ]]
     # the gateway itself, not a machine address it is a prefix of
     [[ ! "$output" =~ 10\.10\.0\.1([^0-9]|$) ]]
     for edge in ber1-edge-a ber1-edge-b; do
@@ -1294,10 +1296,10 @@ STUB
     source "$FLEET_ROOT/lib/edge.sh"
     run fleet_edge_path "$SITE_FILE"
     [ "$status" -eq 0 ]
-    [[ "$output" == *'oifname != { "tailscale0", "machines0", "enp87s0" } ip saddr 10.10.0.0/24 masquerade'* ]]
+    [[ "$output" == *'oifname != { "tailscale0", "machines0", "enp87s0", "sites0" } ip saddr 10.10.0.0/24 masquerade'* ]]
     [[ "$output" == *'delete table inet tuist_rack_machines'* ]]
     [[ "$output" == *'iifname "machines0" oifname { "tailscale0", "vrrp0", "enp87s0" } drop'* ]]
-    [[ "$output" == *'iifname "machines0" ip daddr { 192.168.0.0/24, 192.168.50.0/24, 10.255.255.0/29 } drop'* ]]
+    [[ "$output" == *'iifname "machines0" ip daddr { 192.168.0.0/24, 192.168.50.0/24, 10.255.255.0/29, 10.255.254.0/29 } drop'* ]]
     # of the edge itself, a machine reaches DHCP and ping and nothing else
     [[ "$output" == *'    iifname "machines0" udp dport 67 accept
     iifname "machines0" icmp type echo-request accept
