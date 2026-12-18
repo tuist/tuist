@@ -80,6 +80,7 @@ defmodule Tuist.MCP.WebMCP do
     Tools.ListTestCaseRunAttachments,
     Tools.ListTestCases,
     Tools.GetTestCase,
+    Tools.GetFlakyTests,
     Tools.ListTestCaseEvents,
     Tools.GetCoverage,
     Tools.ListCoverageFiles,
@@ -98,6 +99,7 @@ defmodule Tuist.MCP.WebMCP do
   @module_cache_tools [
     Tools.ListCacheRuns,
     Tools.GetCacheRun,
+    Tools.GetModuleCacheAnalytics,
     Tools.ListGenerations,
     Tools.GetGeneration,
     Tools.GetRun,

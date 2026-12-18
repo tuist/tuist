@@ -197,6 +197,7 @@ defmodule Tuist.MCP.Server do
     Tools.ListTestCases,
     Tools.ListTestCaseEvents,
     Tools.GetTestCase,
+    Tools.GetFlakyTests,
     Tools.UpdateTestCase,
     Tools.GetTestRun,
     Tools.GetTestCaseRun,
@@ -215,6 +216,7 @@ defmodule Tuist.MCP.Server do
     Tools.GetGeneration,
     Tools.ListCacheRuns,
     Tools.GetCacheRun,
+    Tools.GetModuleCacheAnalytics,
     Tools.GetRun,
     Tools.ListAutomationAlerts,
     Tools.GetAutomationAlert,
@@ -286,7 +288,10 @@ defmodule Tuist.MCP.Server do
         Resources.BuildTimelineApp,
         Resources.BuildApp,
         Resources.BundleApp,
-        Resources.DeviceScreenApp
+        Resources.DeviceScreenApp,
+        Resources.FlakyTestsApp,
+        Resources.ModuleCacheApp,
+        Resources.SelectiveTestingApp
       ]
     )
   end

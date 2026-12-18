@@ -277,6 +277,25 @@ defmodule Tuist.MCP.Tool do
   end
 
   @doc """
+  The output schema of an analytics widget, as the dashboard's analytics cards
+  show one: its `key` (such as `count`) over the period, its change from the
+  previous period in percent, and its series.
+  """
+  def metric_schema(key, type) do
+    %{
+      "type" => "object",
+      "description" => "The #{key} over the period, its change from the previous period in percent, and its series.",
+      "properties" => %{
+        key => %{"type" => type},
+        "trend" => %{"type" => ["number", "null"]},
+        "dates" => %{"type" => "array", "items" => %{"type" => "string"}},
+        "values" => %{"type" => "array", "items" => %{"type" => "number"}}
+      },
+      "additionalProperties" => false
+    }
+  end
+
+  @doc """
   The output schema fragment describing `pagination_metadata/1`. Shared so the schema
   and the payload it describes cannot drift apart.
   """

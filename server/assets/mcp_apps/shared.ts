@@ -267,3 +267,45 @@ export function chartTooltip(title: string, rows: { color: string; label: string
     )
     .join("")}</div>`;
 }
+
+export const PERIODS = [
+  { label: "7 days", value: "7d" },
+  { label: "30 days", value: "30d" },
+  { label: "90 days", value: "90d" },
+];
+
+/** Calls `name` again from the card, such as for another period, dimming the card until its result renders. */
+export async function recall<T>(
+  { app, root }: Card,
+  name: string,
+  args: Record<string, unknown>,
+  errorTitle: string,
+  render: (data: T) => void,
+) {
+  root.style.opacity = "0.6";
+  try {
+    const result = await app.callServerTool({ name, arguments: args });
+    if (result.isError) explain(root, errorTitle, toolErrorText(result));
+    else render(result.structuredContent as unknown as T);
+  } catch (error) {
+    explain(root, errorTitle, String(error));
+  } finally {
+    root.style.opacity = "";
+  }
+}
+
+/** How long ago `iso` was, as the dashboard's `DateFormatter.from_now`. */
+export function fromNow(iso: string): string {
+  const seconds = (Date.now() - new Date(iso).getTime()) / 1000;
+  const format = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  for (const [unit, size] of [
+    ["year", 31_536_000],
+    ["month", 2_592_000],
+    ["day", 86_400],
+    ["hour", 3_600],
+    ["minute", 60],
+  ] as const) {
+    if (seconds >= size) return format.format(-Math.floor(seconds / size), unit);
+  }
+  return "just now";
+}

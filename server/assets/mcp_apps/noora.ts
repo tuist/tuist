@@ -46,6 +46,8 @@ import bulb from "noora/icons/bulb.svg";
 import alert_hexagon from "noora/icons/alert-hexagon.svg";
 import cancel from "noora/icons/cancel.svg";
 import brand_tuist from "noora/icons/brand-tuist.svg";
+import filter_icon from "noora/icons/filter.svg";
+import database from "noora/icons/database.svg";
 
 // The same SVG files `Noora.Icon` compiles in. Import only what the card
 // uses: the full set is 300 KB.
@@ -93,6 +95,8 @@ const iconsByName: Record<string, string> = {
   "alert-hexagon": alert_hexagon,
   cancel: cancel,
   "brand-tuist": brand_tuist,
+  filter: filter_icon,
+  database: database,
 };
 
 function fromHTML(html: string): Element {
@@ -314,16 +318,16 @@ export function table(columns: string[], rows: Node[][]): HTMLElement {
   return node;
 }
 
-/** `Noora.Alert.alert/1` at size medium, for the error status. */
-export function alert(title: string): HTMLElement {
+/** `Noora.Alert.alert/1` at size medium, for the error status unless `status` says otherwise. */
+export function alert(title: string, status: "error" | "warning" = "error"): HTMLElement {
   const node = document.createElement("div");
   node.className = "noora-alert";
   node.dataset.type = "secondary";
-  node.dataset.status = "error";
+  node.dataset.status = status;
   node.dataset.size = "medium";
   const text = document.createElement("span");
   text.dataset.part = "title";
   text.textContent = title;
-  node.append(iconPart("alert-circle"), text);
+  node.append(iconPart(status === "error" ? "alert-circle" : "alert-triangle"), text);
   return node;
 }

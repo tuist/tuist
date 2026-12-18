@@ -7,7 +7,7 @@ import * as echarts from "echarts/core";
 import { BarChart, LineChart, SunburstChart } from "echarts/charts";
 import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
-import { nooraColor, onThemeChange } from "./shared";
+import { chartTooltip, nooraColor, onThemeChange } from "./shared";
 
 echarts.use([BarChart, LineChart, SunburstChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
@@ -69,4 +69,50 @@ export function axes(opts: {
       axisLabel: { color: label, formatter: opts.formatValue },
     },
   };
+}
+
+/** One line over dates, as the dashboard's analytics cards chart their selected widget. */
+export function mountLineChart(
+  container: HTMLElement,
+  opts: {
+    name: string;
+    dates: string[];
+    values: (number | null)[];
+    token: string;
+    format: (v: number) => string;
+    max?: number;
+  },
+) {
+  const shortDate = (d: string) => new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const longDate = (d: string) =>
+    new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return mountChart(container, () => {
+    const color = nooraColor(opts.token);
+    return {
+      ...axes({ dates: opts.dates, formatValue: opts.format, formatDate: shortDate, max: opts.max }),
+      tooltip: {
+        trigger: "axis",
+        formatter: (params: { dataIndex: number }[]) =>
+          chartTooltip(longDate(opts.dates[params[0].dataIndex]), [
+            {
+              color,
+              label: opts.name,
+              value:
+                opts.values[params[0].dataIndex] === null ? "No data" : opts.format(opts.values[params[0].dataIndex]!),
+            },
+          ]),
+      },
+      series: [
+        {
+          name: opts.name,
+          type: "line",
+          data: opts.values,
+          color,
+          showSymbol: false,
+          smooth: 0.1,
+          lineStyle: { width: 2 },
+        },
+      ],
+    };
+  });
 }
