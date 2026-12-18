@@ -162,7 +162,7 @@ test('marketing route shapes across locales and guide roots', () => {
     '/data-processing-addendum', '/trademark-guidelines'];
   checkPaths([...pages, '/', '/customers/acme', '/blog/rss.xml', '/blog/atom.xml',
     '/changelog/rss.xml', '/changelog/atom.xml', '/rss.xml',
-    '/case-studies', '/case-studies/acme', '/flaky-tests', '/test-insights',
+    '/case-studies', '/case-studies/acme', '/flaky-tests', '/test-insights', '/wrapped',
     '/compare', '/compare/github-actions', '/solutions/slow-builds',
     '/build-systems', '/build-systems/bazel'], either, true, methods);
   for (const locale of locales.filter((value) => value !== 'en')) {
@@ -200,7 +200,7 @@ test('marketing rule permits only reads on dashboard host', () => {
 test('marketing HTML trailing slashes are exempt and counted without opening other paths', () => {
   const localized = ['/blog/', '/blog/2024/02/07/unveiling-tuist-4-and-tuist-cloud/',
     '/cache/', '/runners/', '/pricing/', '/changelog/release/', '/customers/example/', '/newsletter/issues/12/'];
-  const paths = [...localized, '/compare/', '/build-systems/', '/case-studies/example/'];
+  const paths = [...localized, '/compare/', '/build-systems/', '/case-studies/example/', '/wrapped/'];
   for (const locale of locales.filter((value) => value !== 'en')) {
     paths.push(`/${locale}/`, ...localized.map((path) => `/${locale}${path}`));
   }
