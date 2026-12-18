@@ -59,7 +59,7 @@ defmodule Tuist.Automations.Actions.SendSlackActionTest do
     assert all_enqueued(worker: SlackNotificationWorker) == []
 
     assert [send] = all_enqueued(worker: SlackDigestWorker)
-    assert send.args == %{"alert_id" => alert.id, "channel" => "C123"}
+    assert send.args == %{"alert_id" => alert.id, "channel" => "C123", "delivery" => "grouped"}
     assert DateTime.diff(send.scheduled_at, before, :second) in 299..301
 
     assert [entry] = Repo.all(SlackDigestEntry)
@@ -94,12 +94,37 @@ defmodule Tuist.Automations.Actions.SendSlackActionTest do
       assert :ok = SendSlackAction.execute(alert, %{type: :test_case, id: id}, action)
 
       assert [send] = all_enqueued(worker: SlackDigestWorker, args: %{alert_id: alert.id})
-      assert send.args == %{"alert_id" => alert.id, "channel" => "C123"}
+      assert send.args == %{"alert_id" => alert.id, "channel" => "C123", "delivery" => "daily"}
       local = DateTime.shift_zone!(send.scheduled_at, local_zone, Tzdata.TimeZoneDatabase)
       assert {local.hour, local.minute, local.second} == {9, 0, 0}
       assert DateTime.diff(send.scheduled_at, before, :second) in 0..86_400
       assert Enum.count(Repo.all(SlackDigestEntry), &(&1.alert_id == alert.id)) == 1
     end
+  end
+
+  test "grouped and daily actions on one channel each get their own send" do
+    alert = AutomationsFixtures.automation_alert_fixture()
+    id = Ecto.UUID.generate()
+    action = %{"type" => "send_slack", "channel" => "C123", "message" => "unused"}
+
+    expect(Tests, :get_test_case_by_id, 2, fn ^id ->
+      {:ok, %{id: id, name: "testPay", module_name: "WalletTests", suite_name: "PaySuite", project_id: alert.project_id}}
+    end)
+
+    assert :ok = SendSlackAction.execute(alert, %{type: :test_case, id: id}, Map.put(action, "delivery", "daily"))
+
+    assert :ok =
+             SendSlackAction.execute(
+               alert,
+               %{type: :test_case, id: id},
+               Map.put(action, "delivery", "grouped"),
+               :recovered
+             )
+
+    sends = all_enqueued(worker: SlackDigestWorker)
+    assert sends |> Enum.map(& &1.args["delivery"]) |> Enum.sort() == ["daily", "grouped"]
+    grouped = Enum.find(sends, &(&1.args["delivery"] == "grouped"))
+    assert DateTime.diff(grouped.scheduled_at, DateTime.utc_now(), :second) in 290..300
   end
 
   test "grouped entries record the event-driven trigger that fired, sharing one pending send" do
