@@ -4,13 +4,20 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   `"grouped"` or `"daily"`.
 
   `SendSlackAction` stores each matching test as a `SlackDigestEntry` and
-  schedules this worker for the automation and channel: five minutes after the
-  first match for `"grouped"`, and at the next 09:00 in the project's Slack
-  report timezone (UTC when it has none) for `"daily"`. The worker turns those
-  entries into one message with the automation's tests grouped by module,
-  queues it for `SlackNotificationWorker`, which owns delivery, and deletes
-  the entries in the same transaction. Entries whose automation is disabled or
-  no longer groups messages for that channel are dropped.
+  schedules this worker for the automation, channel and delivery: five minutes
+  after the first match for `"grouped"`, and at the next 09:00 in the
+  project's Slack report timezone (UTC when it has none) for `"daily"`. Each
+  delivery has its own send, so a grouped trigger action and a daily recovery
+  action on one channel keep their own timing.
+
+  A send takes the entries whose action (trigger or recovery, by phase) now
+  has its delivery, turns them into one message with the automation's tests
+  grouped by module, queues it for `SlackNotificationWorker`, which owns
+  delivery, and deletes them in the same transaction. Entries whose action
+  switched to the other grouping delivery stay for that delivery's send, which
+  it schedules; entries whose action switched to immediate delivery go out
+  with this send. Entries whose automation is disabled or that no longer has
+  a Slack action for the channel are dropped.
   """
   use Oban.Worker, queue: :automation_notifications, max_attempts: 3
 
@@ -33,15 +40,15 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
 
   @doc """
   Schedules the grouped message of `alert` for `channel` and `delivery`
-  (`"grouped"` or `"daily"`), unless one is already waiting. A send that is
+  (`"grouped"` or `"daily"`), unless one for that delivery is already waiting. A send that is
   already running doesn't count, so tests that match while it runs get their
   own message.
   """
   def schedule(alert, channel, delivery) when delivery in @grouped_deliveries do
-    %{alert_id: alert.id, channel: channel}
+    %{alert_id: alert.id, channel: channel, delivery: delivery}
     |> new(
       scheduled_at: send_at(alert, delivery),
-      unique: [period: :infinity, keys: [:alert_id, :channel], states: [:available, :scheduled, :retryable]]
+      unique: [period: :infinity, keys: [:alert_id, :channel, :delivery], states: [:available, :scheduled, :retryable]]
     )
     |> Oban.insert()
   end
@@ -81,8 +88,11 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"alert_id" => alert_id, "channel" => channel}}) do
-    {:ok, _deleted} =
+  def perform(%Oban.Job{args: %{"alert_id" => alert_id, "channel" => channel} = args}) do
+    # Sends scheduled before daily delivery existed have no delivery: they were grouped.
+    delivery = Map.get(args, "delivery", "grouped")
+
+    {:ok, _result} =
       Repo.transaction(fn ->
         entries =
           Repo.all(
@@ -94,29 +104,38 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
             )
           )
 
-        deliverable =
-          Enum.flat_map(entries, fn entry ->
-            case grouped_action(entry) do
-              nil -> []
-              action -> [{entry, action}]
-            end
-          end)
+        classified = Enum.map(entries, &{&1, classify(&1, delivery)})
+        deliverable = for {entry, {:deliver, action}} <- classified, do: {entry, action}
 
         with [{%{alert: alert}, action} | _] <- deliverable do
           blocks = build_blocks(alert, deliverable)
           Oban.insert!(SlackNotificationWorker.new(%{alert_id: alert.id, action: action, blocks: blocks}))
         end
 
-        ids = Enum.map(entries, & &1.id)
+        # Entries whose action now has the other grouping delivery wait for
+        # that delivery's send, which may not be scheduled yet when the
+        # action switched after they matched.
+        classified
+        |> Enum.flat_map(fn
+          {entry, {:keep, other}} -> [{entry.alert, other}]
+          _ -> []
+        end)
+        |> Enum.uniq_by(fn {alert, other} -> {alert.id, other} end)
+        |> Enum.each(fn {alert, other} -> {:ok, _job} = schedule(alert, channel, other) end)
+
+        ids = for {entry, result} <- classified, not match?({:keep, _}, result), do: entry.id
         Repo.delete_all(from(e in SlackDigestEntry, where: e.id in ^ids))
       end)
 
     :ok
   end
 
-  defp grouped_action(%{alert: %{enabled: false}}), do: nil
+  # What a send for `delivery` does with an entry, from the entry's current
+  # action on its channel: `{:deliver, action}`, `{:keep, other_delivery}`
+  # when the action now groups with the other delivery, or `:drop`.
+  defp classify(%{alert: %{enabled: false}}, _delivery), do: :drop
 
-  defp grouped_action(%{alert: alert, phase: phase, channel: channel}) do
+  defp classify(%{alert: alert, phase: phase, channel: channel}, delivery) do
     actions =
       case phase do
         "triggered" -> alert.trigger_actions
@@ -124,9 +143,15 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
         _ -> []
       end
 
-    Enum.find(actions, fn action ->
-      match?(%{"type" => "send_slack", "channel" => ^channel}, action) and action["delivery"] in @grouped_deliveries
-    end)
+    channel_actions = Enum.filter(actions, &match?(%{"type" => "send_slack", "channel" => ^channel}, &1))
+    delivery_of = &Map.get(&1, "delivery", "immediate")
+
+    cond do
+      action = Enum.find(channel_actions, &(delivery_of.(&1) == delivery)) -> {:deliver, action}
+      action = Enum.find(channel_actions, &(delivery_of.(&1) in @grouped_deliveries)) -> {:keep, delivery_of.(action)}
+      action = List.first(channel_actions) -> {:deliver, action}
+      true -> :drop
+    end
   end
 
   defp build_blocks(%{project: project} = alert, deliverable) do

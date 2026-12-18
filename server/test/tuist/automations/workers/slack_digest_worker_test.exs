@@ -24,8 +24,13 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     })
   end
 
+  # Without a delivery, as sends scheduled before daily delivery existed.
   defp run(alert, channel),
     do: SlackDigestWorker.perform(%Oban.Job{args: %{"alert_id" => alert.id, "channel" => channel}})
+
+  defp run(alert, channel, delivery),
+    do:
+      SlackDigestWorker.perform(%Oban.Job{args: %{"alert_id" => alert.id, "channel" => channel, "delivery" => delivery}})
 
   defp texts(blocks), do: blocks |> Enum.map(&get_in(&1, ["text", "text"])) |> Enum.reject(&is_nil/1)
 
@@ -110,7 +115,6 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
   end
 
   test "lists recovered tests with the others under their module, using the recovery action's template" do
-    # The recovery action sends daily: grouped and daily actions share the message.
     project = ProjectsFixtures.project_fixture()
 
     alert =
@@ -121,7 +125,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
         recovery_config: %{"window_type" => "last_days", "window" => "14d"},
         recovery_actions: [
           %{"type" => "remove_label", "label" => "flaky"},
-          Map.put(grouped_action("C1", "daily"), "digest_message", "{{test_case.name}} is back ({{event}})")
+          Map.put(grouped_action("C1"), "digest_message", "{{test_case.name}} is back ({{event}})")
         ]
       )
 
@@ -178,7 +182,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     refute text =~ "Test changes) · "
   end
 
-  test "drops the pending tests when the automation is disabled or no longer groups that channel" do
+  test "drops the pending tests when the automation is disabled or no longer sends to that channel" do
     project = ProjectsFixtures.project_fixture()
 
     disabled =
@@ -188,21 +192,79 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
         trigger_actions: [grouped_action("C1")]
       )
 
-    immediate =
-      AutomationsFixtures.automation_alert_fixture(project: project, trigger_actions: [grouped_action("C1", "immediate")])
-
     moved = AutomationsFixtures.automation_alert_fixture(project: project, trigger_actions: [grouped_action("C2")])
 
     entry(disabled, "C1", "WalletTests", "testPay")
-    entry(immediate, "C1", "WalletTests", "testPay")
     entry(moved, "C1", "WalletTests", "testPay")
     entry(moved, "C2", "WalletTests", "testPay", phase: "recovered", event: "recovered")
 
-    for {alert, channel} <- [{disabled, "C1"}, {immediate, "C1"}, {moved, "C1"}, {moved, "C2"}] do
+    for {alert, channel} <- [{disabled, "C1"}, {moved, "C1"}, {moved, "C2"}] do
       assert :ok = run(alert, channel)
     end
 
     assert all_enqueued(worker: SlackNotificationWorker) == []
+    assert Repo.all(SlackDigestEntry) == []
+  end
+
+  test "a send takes only the tests whose action has its delivery and schedules the other delivery's send" do
+    project = ProjectsFixtures.project_fixture()
+
+    alert =
+      AutomationsFixtures.automation_alert_fixture(
+        project: project,
+        trigger_actions: [grouped_action("C1")],
+        recovery_enabled: true,
+        recovery_config: %{"window_type" => "last_days", "window" => "14d"},
+        recovery_actions: [grouped_action("C1", "daily")]
+      )
+
+    entry(alert, "C1", "WalletTests", "testFlaky()")
+    entry(alert, "C1", "WalletTests", "testBack()", phase: "recovered", event: "recovered")
+
+    assert :ok = run(alert, "C1", "grouped")
+
+    assert [job] = all_enqueued(worker: SlackNotificationWorker)
+    text = job.args["blocks"] |> texts() |> Enum.join("\n")
+    assert text =~ "testFlaky()"
+    refute text =~ "testBack()"
+
+    assert [%{test_case_name: "testBack()"}] = Repo.all(SlackDigestEntry)
+    assert [daily] = all_enqueued(worker: SlackDigestWorker)
+    assert daily.args == %{"alert_id" => alert.id, "channel" => "C1", "delivery" => "daily"}
+    assert DateTime.diff(daily.scheduled_at, DateTime.utc_now(), :second) > 0
+  end
+
+  test "carries pending tests over to the action's new delivery" do
+    project = ProjectsFixtures.project_fixture()
+
+    # Matched while the action sent daily, which is now grouped: the daily
+    # send hands them to a grouped send instead of dropping them.
+    switched = AutomationsFixtures.automation_alert_fixture(project: project, trigger_actions: [grouped_action("C1")])
+    entry(switched, "C1", "WalletTests", "testPay()")
+
+    assert :ok = run(switched, "C1", "daily")
+    assert all_enqueued(worker: SlackNotificationWorker) == []
+    assert [grouped] = all_enqueued(worker: SlackDigestWorker)
+    assert grouped.args == %{"alert_id" => switched.id, "channel" => "C1", "delivery" => "grouped"}
+    assert DateTime.diff(grouped.scheduled_at, DateTime.utc_now(), :second) in 290..300
+
+    assert :ok = run(switched, "C1", "grouped")
+    assert [job] = all_enqueued(worker: SlackNotificationWorker)
+    assert job.args["blocks"] |> texts() |> Enum.join() =~ "testPay()"
+
+    # Matched while grouped, now sent immediately: the waiting send posts them.
+    immediate =
+      AutomationsFixtures.automation_alert_fixture(project: project, trigger_actions: [grouped_action("C2", "immediate")])
+
+    entry(immediate, "C2", "ShippingTests", "testLabel()")
+
+    assert :ok = run(immediate, "C2")
+
+    assert [_, %{args: %{"alert_id" => alert_id, "blocks" => blocks}}] =
+             Enum.sort_by(all_enqueued(worker: SlackNotificationWorker), & &1.id)
+
+    assert alert_id == immediate.id
+    assert blocks |> texts() |> Enum.join() =~ "testLabel()"
     assert Repo.all(SlackDigestEntry) == []
   end
 
