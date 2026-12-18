@@ -1140,6 +1140,15 @@ addresses and the gateways.
   IPv4 addresses. An edge whose WAN bond has no link never becomes master.
   The upstream's own link is not tracked: there is one, and the standby has no
   address to test it from.
+- **Connections survive a failover.** conntrackd on each edge mirrors the
+  kernel's connection tracking to the other edge over the VRRP link
+  (`conntrackd-<edge>.conf`, FTFW, port 3780), and `conntrackd.sh` commits the
+  mirrored entries into the kernel within a second of this edge taking the
+  edge address. The new master then translates the old master's connections
+  the same way, instead of dropping every NAT'd one, which a deploy of the
+  edges did twice. Tested on 2026-12-18 between two staging pods with the
+  rendered files: a TCP and a UDP flow with their source NAT moved to the new
+  master and back. ICMP is not synced (Alpine has no protocol names for it).
 - **The standby goes out through the master.** Every edge routes out through
   the other's VRRP address at metric 200, which keepalived's default route
   beats on the master; the master translates the VRRP prefix onto the WAN.

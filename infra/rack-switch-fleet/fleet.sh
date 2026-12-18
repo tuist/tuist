@@ -212,9 +212,9 @@ render_edge() {
   # that fails them is left to the renders, which report why.
   local FLEET_EDGE_CHECKED=""
   fleet_edge_check "$(site_file)" 2>/dev/null && FLEET_EDGE_CHECKED="$(site_file)"
-  local -a files=(mgmt-path.sh dnsmasq.conf dhcp.sh dnsmasq-machines.conf tailnet-routes.sh)
+  local -a files=(mgmt-path.sh dnsmasq.conf dhcp.sh dnsmasq-machines.conf tailnet-routes.sh conntrackd.sh)
   local node
-  while IFS=$'\t' read -r node _; do files+=("keepalived-$node.conf"); done < <(fleet_edge_members "$(site_file)")
+  while IFS=$'\t' read -r node _; do files+=("keepalived-$node.conf" "conntrackd-$node.conf"); done < <(fleet_edge_members "$(site_file)")
   jq -e '.management.edge.wan.bgp' "$(site_file)" >/dev/null 2>&1 && files+=(bird.conf)
   # A PicOS ToR provisioned from an edge: the bootstrap, and each such edge's
   # dnsmasq configuration behind one script.
@@ -224,7 +224,7 @@ render_edge() {
     files+=(ztp.sh picos-bootstrap.sh)
     for node in "${ztp_nodes[@]}"; do files+=("ztp-$node.conf"); done
   fi
-  for file in "$dir"/keepalived-*.conf "$dir/bird.conf" "$dir"/ztp-*.conf "$dir/ztp.sh" "$dir/picos-bootstrap.sh"; do
+  for file in "$dir"/keepalived-*.conf "$dir"/conntrackd-*.conf "$dir/bird.conf" "$dir"/ztp-*.conf "$dir/ztp.sh" "$dir/picos-bootstrap.sh"; do
     [ -e "$file" ] || continue
     case " ${files[*]} " in *" $(basename "$file") "*) continue;; esac
     if (( check )); then
@@ -242,6 +242,10 @@ render_edge() {
       dhcp.sh) fleet_edge_dhcp_run "$(site_file)" > "$rendered";;
       dnsmasq-machines.conf) fleet_edge_machines_dhcp "$(site_file)" > "$rendered";;
       tailnet-routes.sh) fleet_edge_routes "$(site_file)" > "$rendered";;
+      conntrackd.sh) fleet_edge_conntrackd_run "$(site_file)" > "$rendered";;
+      conntrackd-*.conf)
+        node="${file#conntrackd-}"
+        fleet_edge_conntrackd "$(site_file)" "${node%.conf}" > "$rendered";;
       bird.conf) fleet_edge_bgp "$(site_file)" > "$rendered";;
       ztp.sh) fleet_edge_ztp_run "$(site_file)" > "$rendered";;
       picos-bootstrap.sh) fleet_picos_bootstrap "$(site_file)" > "$rendered";;

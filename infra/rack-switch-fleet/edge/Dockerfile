@@ -1,5 +1,5 @@
 # The image of what runs on a rack's edge node: the rack-edge DaemonSet
-# (infra/helm/rack-edge). The tools its scripts call, keepalived, BIRD for a
+# (infra/helm/rack-edge). The tools its scripts call, keepalived, conntrackd, BIRD for a
 # site that announces prefixes of its own, and one program of its own:
 # rack-tor-console, which reboots a PicOS ToR that zero-touch provisioning
 # missed (tor-console/). Of tailscale only the CLI is used, against the node's
@@ -17,6 +17,6 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
 
 FROM alpine:${ALPINE_VERSION}
 
-RUN apk add --no-cache bird2 dnsmasq ethtool iproute2 nftables keepalived tailscale 'ca-certificates>=20261020-r0' \
+RUN apk add --no-cache bird2 conntrack-tools dnsmasq ethtool iproute2 nftables keepalived tailscale 'ca-certificates>=20261020-r0' \
     && update-ca-certificates
 COPY --from=tor-console /out/rack-tor-console /usr/local/bin/rack-tor-console

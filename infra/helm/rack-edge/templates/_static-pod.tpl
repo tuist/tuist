@@ -117,6 +117,39 @@ spec:
         - name: vrrp
           mountPath: /etc/rack-edge-vrrp
           readOnly: true
+    {{- if $root.Files.Get (printf "sites/%s/conntrackd.sh" $site) }}
+    # The connection tracking table, mirrored to the other edge over the VRRP
+    # link, and committed into this node's kernel when it becomes master, so
+    # a failover keeps the connections the old master translated (see
+    # fleet_edge_conntrackd in lib/edge.sh).
+    - name: conntrackd
+      image: {{ $image | quote }}
+      imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+      command: [sh, /etc/rack-edge/conntrackd.sh]
+      env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+          # The kernel's conntrack table over netlink, and socket buffers
+          # beyond the default maximum.
+          add: [NET_ADMIN]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          # Two caches of up to 131072 flows each.
+          memory: 256Mi
+      volumeMounts:
+        - name: config
+          mountPath: /etc/rack-edge
+          readOnly: true
+    {{- end }}
     - name: dhcp
       image: {{ $image | quote }}
       imagePullPolicy: {{ $root.Values.image.pullPolicy }}
