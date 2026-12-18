@@ -17,13 +17,17 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/metrics"
@@ -317,8 +321,8 @@ func TestClassifyForPreemption(t *testing.T) {
 	if got.freeing != 1 {
 		t.Errorf("freeing = %d, want 1 (7 seats held, including the deleting Pod, against 6 replicas)", got.freeing)
 	}
-	if got.rejected != 1 {
-		t.Errorf("rejected = %d, want 1 (only a capacity refusal past the wait)", got.rejected)
+	if got.rejected != 2 {
+		t.Errorf("rejected = %d, want 2 (both capacity refusals, since one is past the wait; not the taint)", got.rejected)
 	}
 	if len(got.unboundIdle) != 3 {
 		t.Errorf("unboundIdle = %d, want 3", len(got.unboundIdle))
@@ -460,6 +464,121 @@ func TestAutoscaler_FastReclaim(t *testing.T) {
 				t.Fatalf("marked = %v, want %d surplus idle runners", marked, tt.marked)
 			}
 		})
+	}
+}
+
+// On 2026-12-18 from 13:45 one account's burst raised bundle-26 from 32 to 50
+// runners in four steps over 21 s as its jobs queued. Each step's Pods
+// waited out the refusal wait of their own, so its siblings gave runners up
+// one round at a time for 30 s and the last jobs waited 50 s. Once a pool
+// has been refused for the wait, a Pod it adds for a queued job is
+// refused for the same full fleet.
+func TestAutoscaler_ReclaimsForEveryRefusedPodOnceThePoolIsStarved(t *testing.T) {
+	r, c := rackFixture(t, 4, 5*time.Minute)
+	for i := 1; i < 4; i++ {
+		pod := &corev1.Pod{}
+		if err := c.Get(context.Background(), client.ObjectKey{Namespace: "tuist-runners", Name: fmt.Sprintf("smoke-pending-%d", i)}, pod); err != nil {
+			t.Fatal(err)
+		}
+		pod.Status.Conditions[0].LastTransitionTime = metav1.NewTime(preemptionNow.Add(-time.Second))
+		if err := c.Status().Update(context.Background(), pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reconcileOnce(t, r, "macos-ber1-27-0")
+
+	if marked := markedPods(t, c, "macos-ber1-27-0"); len(marked) != 4 {
+		t.Fatalf("marked = %v, want 4: one runner per refused Pod of the starved pool's queued jobs", marked)
+	}
+}
+
+// A macOS host seats two VMs whatever their memory, so a warm sandbox VM of
+// 8 GiB holds a seat a 24 GiB CI runner needs. Priced at its memory, the
+// two warm VMs below cost the allocator 16 GiB of the 24 GiB it believed
+// free, the pool stayed within its allocation, and it never yielded while
+// the CI job it blocked waited.
+func TestAutoscaler_SandboxWarmVMsYieldTheirSlotToAQueuedCIJob(t *testing.T) {
+	const ciMemoryMB = 24576
+	ci := darwinRackPool("macos-ber1-bundle-26", 7)
+	ci.Spec.PodMemoryMB = ciMemoryMB
+	warm := darwinRackPool("macos-sandbox-warm", 2)
+	warm.Labels = map[string]string{podtemplate.MacosSandboxWarmLabel: "true"}
+	warm.Spec.PodMemoryMB = 8192
+	warm.Spec.Autoscaling.MinWarmPoolFloor = ptr.To[int32](2)
+	warm.Status.LastScaleDownAt = ptr.To(metav1.NewTime(preemptionNow.Add(-time.Minute)))
+
+	objs := []client.Object{ci, warm}
+	for i := 1; i <= 4; i++ {
+		node := macosNodeWithResources(fmt.Sprintf("ber1-runner-b%02d", i), rackFleet, 18, 2*ciMemoryMB)
+		node.Status.Allocatable[podtemplate.MacosVMResource] = *resource.NewQuantity(2, resource.DecimalSI)
+		objs = append(objs, node)
+	}
+	for i := 0; i < 6; i++ {
+		objs = append(objs, busyDarwinPod(fmt.Sprintf("ci-busy-%d", i), ci.Name, fmt.Sprintf("ber1-runner-b%02d", i/2+1)))
+	}
+	objs = append(objs, rejectedPod("ci-pending", ci.Name, time.Minute, "0/4 nodes are available: 4 Insufficient tuist.dev/macos-vm."))
+	for i := 0; i < 2; i++ {
+		vm := warmDarwinPod(fmt.Sprintf("warm-vm-%d", i), warm.Name, "ber1-runner-b04", 10*time.Minute)
+		vm.Labels[podtemplate.MacosSandboxWarmLabel] = "true"
+		objs = append(objs, vm)
+	}
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = tuistv1.AddToScheme(scheme)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+	signals := map[string]scaling.Signals{
+		ci.Name:   {Fleet: ci.Name, Claimed: 6, Occupied: 6, Queued: 1},
+		warm.Name: {Fleet: warm.Name},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(signals[r.URL.Query().Get("fleet")])
+	}))
+	t.Cleanup(server.Close)
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(tokenPath, []byte("test-token"), 0o600)
+	sc := scaling.NewClient(server.URL)
+	sc.TokenPath = tokenPath
+	r := &AutoscalerReconciler{Client: c, Scheme: scheme, SignalsClient: sc, PollInterval: time.Millisecond, Now: func() time.Time { return preemptionNow }}
+
+	reconcileOnce(t, r, warm.Name)
+
+	if marked := markedPods(t, c, warm.Name); len(marked) != 1 || !strings.HasSuffix(marked[0], "="+ci.Name) {
+		t.Fatalf("marked = %v, want one warm VM given up for %s's refused job", marked, ci.Name)
+	}
+}
+
+func TestRefusedPodQueuesItsFleetSiblingsOnceThePoolHasWaited(t *testing.T) {
+	starved := darwinRackPool("starved", 2)
+	sibling := darwinRackPool("sibling", 4)
+	otherFleet := macosFleetPool("other-fleet", "runners-macos", 4, 0, 8)
+	linux := darwinRackPool("linux", 4)
+	linux.Spec.OS = "linux"
+	waited := rejectedPod("waited", starved.Name, 7*time.Second, insufficientCPU)
+	fresh := rejectedPod("fresh", starved.Name, 0, insufficientCPU)
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = tuistv1.AddToScheme(scheme)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(starved, sibling, otherFleet, linux, waited, fresh).Build()
+	r := &AutoscalerReconciler{Client: c, Scheme: scheme, Now: func() time.Time { return preemptionNow }}
+
+	queue := priorityqueue.New[reconcile.Request]("autoscaler")
+	defer queue.ShutDown()
+	polling := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "tuist-runners", Name: "other-fleet"}}
+	queue.AddWithOpts(priorityqueue.AddOpts{Priority: new(0)}, polling)
+	unrefused := fresh.DeepCopy()
+	unrefused.Status.Conditions = nil
+	r.refusedPodHandler().Update(context.Background(), event.UpdateEvent{ObjectOld: unrefused, ObjectNew: fresh}, queue)
+
+	first, priority, _ := queue.GetWithPriority()
+	if first.Name != sibling.Name || priority != starvedSiblingPriority {
+		t.Fatalf("first out of the queue = %v at priority %d, want %s at %d: its pool was refused 7 s ago", first, priority, sibling.Name, starvedSiblingPriority)
+	}
+	queue.Done(first)
+	if second, _, _ := queue.GetWithPriority(); second != polling {
+		t.Fatalf("then %v, want only the polling pool: not the starved pool, another fleet or another OS", second)
 	}
 }
 

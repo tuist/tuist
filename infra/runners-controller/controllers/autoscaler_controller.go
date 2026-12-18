@@ -30,6 +30,7 @@ import (
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/metrics"
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 )
 
@@ -885,6 +886,14 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 		return nil, nil, nil, fmt.Errorf("list runner pools: %w", err)
 	}
 
+	var slotCost int64
+	if pool.Spec.OS == "darwin" {
+		var err error
+		if slotCost, err = r.macosSlotMemory(ctx, pool.Spec.FleetSelector); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+
 	var demands []scaling.PoolDemand
 	shapes := map[string]podShape{}
 	members := map[string]fleetMember{}
@@ -911,6 +920,9 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 		cost, err := r.perPodCost(ctx, p)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("calculate per-Pod cost for %q: %w", p.Name, err)
+		}
+		if cost > 0 {
+			cost = max(cost, slotCost)
 		}
 
 		// A costless Pod would consume none of the shared budget, so
@@ -1089,6 +1101,41 @@ func (r *AutoscalerReconciler) macosFleetAllocatableMemory(ctx context.Context, 
 	return total, nil
 }
 
+// macosSlotMemory is the memory one VM slot stands for on the fleet's
+// tightest host: allocatable memory over the tuist.dev/macos-vm slots it
+// advertises, or 0 when no host advertises slots. A host seats two VMs
+// whatever their size, so a VM below that share still takes a whole slot.
+// Priced at its memory, an 8 GiB warm sandbox VM on a 48 GiB, two-slot
+// rack host cost a third of the 24 GiB CI runner whose seat it held: on
+// 2026-12-18 the allocator kept funding six of them while bundle-26's jobs
+// were refused for want of a slot, and their pools regrew within seconds of
+// yielding.
+func (r *AutoscalerReconciler) macosSlotMemory(ctx context.Context, fleetSelector string) (int64, error) {
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes, client.MatchingLabels{
+		macosFleetLabel: fleetSelector,
+		nodeOSLabel:     macosNodeOSDarwin,
+	}); err != nil {
+		return 0, fmt.Errorf("list macOS fleet nodes: %w", err)
+	}
+	var share int64
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		if nodeFilterReason(node) != "" {
+			continue
+		}
+		slots := node.Status.Allocatable[podtemplate.MacosVMResource]
+		memory := node.Status.Allocatable.Memory()
+		if slots.Value() <= 0 || memory == nil {
+			continue
+		}
+		if s := memory.Value() / slots.Value(); share == 0 || s < share {
+			share = s
+		}
+	}
+	return share, nil
+}
+
 func (r *AutoscalerReconciler) applyReplicas(ctx context.Context, pool *tuistv1.RunnerPool, desired int32) error {
 	original := pool.DeepCopy()
 	pool.Spec.Replicas = desired
@@ -1162,7 +1209,18 @@ func (r *AutoscalerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// type but maintain independent workqueues.
 		Named("autoscaler").
 		For(&tuistv1.RunnerPool{}).
-		WithOptions(controller.Options{MaxConcurrentReconciles: autoscalerWorkers})
+		WithOptions(controller.Options{MaxConcurrentReconciles: autoscalerWorkers}).
+		// A runner Pod the scheduler refuses for capacity may need its
+		// siblings' idle runners (preemption.go).
+		Watches(&corev1.Pod{}, r.refusedPodHandler(), builder.WithPredicates(predicate.Funcs{
+			CreateFunc: func(event.CreateEvent) bool { return false },
+			UpdateFunc: func(e event.UpdateEvent) bool {
+				pod, ok := e.ObjectNew.(*corev1.Pod)
+				return ok && pod.Spec.NodeName == "" && pod.Labels["tuist.dev/runner-pool"] != ""
+			},
+			DeleteFunc:  func(event.DeleteEvent) bool { return false },
+			GenericFunc: func(event.GenericEvent) bool { return false },
+		}))
 	if r.ReservationsNamespace != "" {
 		// A new macOS sandbox reservation may be waiting for an idle CI
 		// runner's slot. Reconcile the darwin pools now rather than on the

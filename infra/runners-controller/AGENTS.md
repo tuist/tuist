@@ -139,9 +139,13 @@ cancellable and leaves the reserve intact. See
   idle runners at once instead of deferring:
 
   - *Starved* means the sibling has Pods the scheduler refused with
-    `Insufficient …` for at least `preemptionWait` (5s), backed by
-    dispatchable `queued` jobs its own idle bound Pods cannot absorb:
-    `min(rejected, queued - idleBound)`. `withheld` work (accounts at
+    `Insufficient …`, one of them for at least `preemptionWait` (5s),
+    backed by dispatchable `queued` jobs its own idle bound Pods cannot
+    absorb: `min(rejected, queued - idleBound)`. The wait is the pool's,
+    not each Pod's: a Pod added for a growing burst counts as soon as it
+    is refused. A refusal queues the pool's fleet siblings for the moment
+    the wait ends (`refusedPodHandler`), so they give runners up together
+    instead of each on its own poll. `withheld` work (accounts at
     their concurrency limit) never preempts. Entitlement is not checked
     here: a job is only queued on a rack pool when dispatch routed it
     there (`runner_site` accounts, or the pool's own dispatch label), and
@@ -171,7 +175,7 @@ cancellable and leaves the reserve intact. See
     the allocator already decides: floors are funded only after every
     pool's real load, so a queued job outranks a sibling's warm floor.
   - A Linux pool with `spec.largeShapeHosts` (the 16 vCPU shapes) gives
-    runners up only for Pods refused for `largeSparePreemptionWait` (1m),
+    runners up only to a pool refused for `largeSparePreemptionWait` (1m),
     counted as `rejectedLong`: its runner needs nearly a whole host to come
     back, which on a full fleet takes a reservation, while a smaller runner
     boots again in seconds. Every other pool yields after `preemptionWait`.
@@ -403,9 +407,13 @@ cancellable and leaves the reserve intact. See
   - macOS: budget = sum of allocatable memory across nodes labeled
     `tuist.dev/fleet=<FleetSelector>` + `kubernetes.io/os=darwin`,
     unscaled; cost = `spec.podMemoryMB` (no RuntimeClass — the guest is
-    a Tart VM, not a sandboxed container). The quotient is the fleet's
-    guest-slot budget, which the allocator apportions across competing
-    Xcode pools.
+    a Tart VM, not a sandboxed container), but at least one VM slot's
+    share of a host (allocatable memory over its `tuist.dev/macos-vm`
+    slots, the fleet's smallest share). A host seats two VMs whatever
+    their size, so an 8 GiB warm sandbox VM costs as much as the 24 GiB
+    CI runner whose seat it holds and yields like it. The quotient is the
+    fleet's guest-slot budget, which the allocator apportions across
+    competing Xcode pools.
 
     No reserve fraction here, unlike Linux: `hostMemoryMB` is a number
     the operator picks for tart-kubelet to advertise, already net of

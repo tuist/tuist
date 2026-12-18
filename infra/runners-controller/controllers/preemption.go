@@ -12,7 +12,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
@@ -27,9 +32,13 @@ const (
 	preemptedForAnnotation = "tuist.dev/preempted-for"
 	preemptedAtAnnotation  = "tuist.dev/preempted-at"
 
-	// preemptionWait is how long the scheduler must have refused a Pod for
-	// lack of resources before surplus idle runners can yield. Fresh
-	// dispatchable demand and the victim's allocation still bound every cut.
+	// preemptionWait is how long the scheduler must have refused one of a
+	// pool's Pods for lack of resources before surplus idle runners yield to
+	// it. From then on each Pod it adds counts as soon as it is refused: on
+	// 2026-12-18 a burst that grew bundle-26 by 18 Pods in four steps over
+	// 21 s made every step wait again, and siblings gave up their runners
+	// over 30 s. Fresh dispatchable demand and the victim's allocation
+	// still bound every cut.
 	preemptionWait = 5 * time.Second
 
 	// largeSparePreemptionWait replaces preemptionWait when the runner that
@@ -82,11 +91,11 @@ type preemptionPool struct {
 	// and the pool's alive Pods.
 	replicas int32
 
-	// rejected counts alive Pods the scheduler refused for capacity for at
-	// least preemptionWait.
+	// rejected counts unbound Pods the scheduler refused for capacity, once
+	// one of them has been refused for at least preemptionWait.
 	rejected int32
-	// rejectedLong counts those refused for at least
-	// largeSparePreemptionWait. Only they make a largeShape pool yield.
+	// rejectedLong is rejected once one has been refused for at least
+	// largeSparePreemptionWait. Only it makes a largeShape pool yield.
 	rejectedLong int32
 	// largeShape marks a Linux pool on the large-shape hosts, whose idle
 	// runners yield only to Pods refused for largeSparePreemptionWait.
@@ -222,6 +231,77 @@ func planPreemption(poolName string, pools []*preemptionPool) ([]*corev1.Pod, []
 	return nil, nil
 }
 
+// starvedSiblingPriority queues the pools a refused Pod's pool may take
+// runners from ahead of the pools waiting for their poll, and behind the
+// fleet's sandbox grant reporter (sandboxReporterPriority).
+const starvedSiblingPriority = 50
+
+// refusedPodHandler queues a refused runner Pod's fleet siblings for the
+// moment its pool has been refused for preemptionWait, so they give runners
+// up together at once instead of each on its own 5 s poll. On 2026-12-18
+// from 13:44:55, when bundle-26 had waited out the refusal, its siblings
+// marked runners for it in six reconciles over 44 s, one to five at a time.
+func (r *AutoscalerReconciler) refusedPodHandler() handler.EventHandler {
+	return handler.Funcs{
+		UpdateFunc: func(ctx context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			pod, ok := e.ObjectNew.(*corev1.Pod)
+			if !ok {
+				return
+			}
+			now := r.now()
+			if !rejectedForCapacity(pod, now, 0) {
+				return
+			}
+			if old, ok := e.ObjectOld.(*corev1.Pod); ok && rejectedForCapacity(old, now, 0) {
+				return
+			}
+			requests, after := r.starvedPoolSiblings(ctx, pod, now)
+			for _, request := range requests {
+				if pq, ok := q.(priorityqueue.PriorityQueue[reconcile.Request]); ok {
+					pq.AddWithOpts(priorityqueue.AddOpts{Priority: new(starvedSiblingPriority), After: after}, request)
+				} else {
+					q.AddAfter(request, after)
+				}
+			}
+		},
+	}
+}
+
+// starvedPoolSiblings returns the autoscaling pools sharing the refused Pod's
+// fleet and how long until its pool has been refused for preemptionWait.
+func (r *AutoscalerReconciler) starvedPoolSiblings(ctx context.Context, pod *corev1.Pod, now time.Time) ([]reconcile.Request, time.Duration) {
+	name := pod.Labels["tuist.dev/runner-pool"]
+	starved := &tuistv1.RunnerPool{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: pod.Namespace, Name: name}, starved); err != nil || isRunnerImageCandidate(starved) {
+		return nil, 0
+	}
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(pod.Namespace), client.MatchingLabels{"tuist.dev/runner-pool": name}); err != nil {
+		return nil, 0
+	}
+	after := preemptionWait
+	for i := range pods.Items {
+		if since, ok := unschedulableSince(&pods.Items[i]); ok && rejectedForCapacity(&pods.Items[i], now, 0) {
+			after = min(after, max(since.Add(preemptionWait).Sub(now), 0))
+		}
+	}
+
+	var pools tuistv1.RunnerPoolList
+	if err := r.List(ctx, &pools, client.InNamespace(pod.Namespace)); err != nil {
+		return nil, 0
+	}
+	var requests []reconcile.Request
+	for i := range pools.Items {
+		p := &pools.Items[i]
+		if p.Name == name || p.Spec.OS != starved.Spec.OS || p.Spec.FleetSelector != starved.Spec.FleetSelector ||
+			p.Spec.Autoscaling == nil || !p.Spec.Autoscaling.Enabled {
+			continue
+		}
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+	}
+	return requests, after
+}
+
 // isRunnerImageCandidate reports whether pool runs a line's candidate image.
 func isRunnerImageCandidate(pool *tuistv1.RunnerPool) bool {
 	return pool.Labels[runnerImageCandidateLabel] == "true"
@@ -238,7 +318,8 @@ func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod
 		largeShape: member.pool.Spec.OS == "linux" && member.pool.Spec.LargeShapeHosts,
 	}
 
-	var alive, seated int32
+	var alive, seated, refused int32
+	var waited, waitedLong bool
 	var marked []*corev1.Pod
 	for i := range pods {
 		pod := &pods[i]
@@ -256,11 +337,10 @@ func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod
 		}
 
 		if !bound {
-			if rejectedForCapacity(pod, now, preemptionWait) && !isRunnerImageCandidate(member.pool) {
-				p.rejected++
-				if rejectedForCapacity(pod, now, largeSparePreemptionWait) {
-					p.rejectedLong++
-				}
+			if rejectedForCapacity(pod, now, 0) && !isRunnerImageCandidate(member.pool) {
+				refused++
+				waited = waited || rejectedForCapacity(pod, now, preemptionWait)
+				waitedLong = waitedLong || rejectedForCapacity(pod, now, largeSparePreemptionWait)
 			}
 			if isIdle(pod) && !isStaleRunner(pod, member.pool) {
 				p.unboundIdle = append(p.unboundIdle, pod)
@@ -284,6 +364,16 @@ func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod
 			continue
 		}
 		p.preemptible = append(p.preemptible, pod)
+	}
+
+	// The wait applies to the pool, not to each Pod: once one Pod has been
+	// refused for it, every Pod the pool adds for its queued jobs is refused
+	// by the same full fleet.
+	if waited {
+		p.rejected = refused
+	}
+	if waitedLong {
+		p.rejectedLong = refused
 	}
 
 	p.replicas = replicas
