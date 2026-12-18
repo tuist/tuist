@@ -80,6 +80,10 @@ Server to client, binary `[type][payload]`: `1` avcC record (sent before the fir
 and whenever the parameter sets change), `2` key frame, `3` delta frame. Frames are AVCC
 (4-byte big-endian NAL lengths), which WebCodecs and `AVSampleBufferDisplayLayer` take
 directly. A viewer more than three frames behind skips frames until the next key frame.
+The stream is H.264 High without frame reordering, which the VM's encoder accepts. Measured with the
+lat.mjs flip page, it carried the same taps in about 40% fewer bytes than Constrained Baseline,
+with no added latency. A changed frame is sent again 20 ms later, unless another frame came first,
+because VideoToolbox holds the last frame of an animation until the next one arrives.
 
 Client to server, JSON text:
 

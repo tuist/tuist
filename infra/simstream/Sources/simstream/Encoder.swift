@@ -29,7 +29,9 @@ final class Encoder {
         guard st == noErr, let s else { throw err("VTCompressionSessionCreate failed: \(st)") }
         let props: [CFString: Any] = [
             kVTCompressionPropertyKey_RealTime: true,
-            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel,
+            // High (CABAC, 8x8 transforms) keeps scrolling text sharper than Baseline at the same bitrate;
+            // without frame reordering it adds no delay. WebCodecs and VideoToolbox both decode it.
+            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_High_AutoLevel,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
             kVTCompressionPropertyKey_ExpectedFrameRate: fps,
             kVTCompressionPropertyKey_AverageBitRate: Int(bitrateMbps * 1_000_000),

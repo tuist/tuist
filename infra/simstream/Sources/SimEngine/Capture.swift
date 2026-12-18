@@ -100,8 +100,18 @@ public final class Capture {
         guard CVPixelBufferCreateWithIOSurface(nil, s, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &unmanaged) == kCVReturnSuccess,
               let pb = unmanaged?.takeRetainedValue()
         else { return }
-        lastEmit = nowMs()
+        let emitted = nowMs()
+        lastEmit = emitted
         onFrame?(pb, changed)
+        // VideoToolbox holds a frame until the next one arrives, so the last frame of a scroll or an
+        // animation would wait for the 100 ms refresh below. Sending the screen again 20 ms after a
+        // change, unless another frame came first, pushes it out without encoding an idle screen.
+        if changed {
+            queue.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
+                guard let self, self.lastEmit == emitted else { return }
+                self.grab(force: true)
+            }
+        }
     }
 
     public var size: (Int, Int)? {
