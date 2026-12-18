@@ -804,8 +804,25 @@ rebuild the database by itself, and each clone xcodebuild makes for
 parallel testing copied the dead paths (bundle-26, 2026-12-16). Packer's
 shell runs as admin, which cannot list runner's home, so the step reaches
 the devices only through sudo. It fails the build if either file still
-names admin's device set. The boot, settle wait and shutdown are each bounded by
-wall-clock time. macOS 27 guests skip the step: there a busy warmed device
+names admin's device set. A clone xcodebuild makes for parallel testing
+copies its source's database, which names the source's own containers, so
+the clones' SpringBoards worked in the source device's folders and refused
+test runner launches (`Busy ("Application failed preflight checks")`).
+Deleting the database stopped that but made every boot of the warmed
+device about 10 s slower, since lsd rebuilds it. So the step ends by
+moving each device's main database to `<device>/lsd-store/` and leaving a
+relative symlink in `data/var/db/lsd`. The link resolves only from the
+device's own folder: the device boots on its warmed database, and a clone,
+which xcodebuild puts in `~/Library/Developer/XCTestDevices`, finds a
+dangling link and rebuilds its own. In a sandbox on 9b108f99, 4-worker
+xcodebuild runs on the warmed iPhone 17 Pro Max were refused in 7 of 36
+runs as shipped and 0 of 39 with the link, and the device booted in a
+median 5.3 s with the link against 4.5 s as shipped (8 boots each;
+15.3 s with the database deleted) (2026-12-17). lsd saves by
+renaming a temporary file, which leaves the link in place and its target
+unchanged; after an install and three more boots the device still booted
+in 4 to 6 s and still launched the installed app. The boot, settle wait
+and shutdown are each bounded by wall-clock time. macOS 27 guests skip the step: there a busy warmed device
 took over two hours to shut down (bundle-27-macos-27, 2026-12-17), and the
 clone failure was only seen on bundle-26.
 

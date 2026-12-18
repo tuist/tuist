@@ -1222,8 +1222,21 @@ build {
   # in 8 parallel-testing on one had its "Clone 2" test runner launch refused by
   # SBMainWorkspace, which no job on the cold image saw (2026-12-16). Deleting
   # the database and booting each device once as runner, in runner's desktop
-  # session, rebuilds both with runner's paths; sandboxes drop the database
-  # per clone for the same reason (Tuist.Sandboxes.Devices). Packer's shell
+  # session, rebuilds both with runner's paths. That alone did not stop the
+  # refusals: a clone copies the rebuilt database too, which names the source
+  # device's own containers, so every clone's SpringBoard worked in the source
+  # device's folders at once (2 of 15 Zocdoc shards on 9b108f99). Deleting
+  # the database stops that but costs every boot of the warmed device about
+  # 10 s of rebuilding. So the step ends by moving each device's database to
+  # <device>/lsd-store and leaving a relative link in its place, which
+  # resolves only from the device's own folder: the device boots on its
+  # warmed database, and a clone, which lands in another device set, finds a
+  # dangling link and rebuilds its own, as a never-booted device does. In a
+  # sandbox on 9b108f99, 4-worker runs on the warmed iPhone 17 Pro Max were
+  # refused in 7 of 36 runs as shipped and 0 of 39 with the link, and the
+  # device booted in a median 5.3 s with the link, 4.5 s as shipped and
+  # 15.3 s without a database (2026-12-17). Sandboxes drop the database per
+  # clone for the same reason (Tuist.Sandboxes.Devices). Packer's shell
   # runs as admin, which cannot list runner's home, so every path test and the
   # device loop go through sudo; without it the step found no devices and
   # skipped itself (release 0.91.1). The boot and the settle wait are bounded
@@ -1243,7 +1256,7 @@ build {
       "simcpu() { ps -A -o %cpu=,comm= | awk '/CoreSimulator/ {s+=$1} END {printf \"%d\", s}'; }",
       "stale() { sudo grep -rlas /Users/admin/Library/Developer/CoreSimulator \"$1/data/var/db/lsd\" \"$1/data/Library/Preferences/com.apple.springboard.plist\" 2>/dev/null || true; }",
       "rehomed=0; for device in $(sudo find $DEVICES -mindepth 1 -maxdepth 1 -type d); do sudo test -d \"$device/data\" || continue; [ \"$(sudo du -sk \"$device/data\" | cut -f1)\" -gt 512000 ] || continue; [ -n \"$(stale \"$device\")\" ] || continue; udid=$(basename \"$device\"); sudo rm -rf \"$device/data/var/db/lsd\"; t0=$(date +%s); sim bootstatus $udid -b >/dev/null & boot=$!; while kill -0 $boot 2>/dev/null && [ $(($(date +%s) - t0)) -lt 300 ]; do sleep 2; done; if kill -0 $boot 2>/dev/null; then kill $boot; sim shutdown $udid || true; echo \"re-home: $udid did not finish booting within 300 s\" >&2; exit 1; fi; wait $boot; t1=$(date +%s); quiet=0; while [ $quiet -lt 3 ] && [ $(($(date +%s) - t1)) -lt 180 ]; do sleep 5; if [ \"$(simcpu)\" -lt 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi; done; [ $quiet -ge 3 ] || echo \"re-home: $udid still busy after 180 s; shutting it down anyway\"; t2=$(date +%s); sim shutdown $udid & down=$!; while kill -0 $down 2>/dev/null && [ $(($(date +%s) - t2)) -lt 120 ]; do sleep 2; done; if kill -0 $down 2>/dev/null; then kill $down; echo \"re-home: $udid did not shut down within 120 s\" >&2; exit 1; fi; wait $down || true; left=$(stale \"$device\"); [ -z \"$left\" ] || { echo \"re-home: $udid still names admin's device set in: $left\" >&2; exit 1; }; echo \"re-home: $udid booted as runner in $((t1 - t0)) s, settled in $((t2 - t1)) s, shut down in $(($(date +%s) - t2)) s\"; rehomed=$((rehomed + 1)); done",
-      "for device in $(sudo find $DEVICES -mindepth 1 -maxdepth 1 -type d); do sudo test -d \"$device/data/var/db/lsd\" || continue; left=$(stale \"$device\"); [ -z \"$left\" ] || { echo \"re-home: $(basename \"$device\") still names admin's device set in: $left\" >&2; exit 1; }; done",
+      "for device in $(sudo find $DEVICES -mindepth 1 -maxdepth 1 -type d); do sudo test -d \"$device/data/var/db/lsd\" || continue; left=$(stale \"$device\"); [ -z \"$left\" ] || { echo \"re-home: $(basename \"$device\") still names admin's device set in: $left\" >&2; exit 1; }; udid=$(basename \"$device\"); for db in $(sudo find \"$device/data/var/db/lsd\" -maxdepth 1 -type f -name 'com.apple.LaunchServices-*.csstore'); do name=$(basename \"$db\"); sudo mkdir -p \"$device/lsd-store\"; sudo mv \"$db\" \"$device/lsd-store/$name\"; sudo ln -s \"../../../../../$udid/lsd-store/$name\" \"$db\"; sudo chown -h runner:staff \"$device/lsd-store\" \"$db\"; sudo test -f \"$db\" || { echo \"re-home: $udid cannot reach $name through its link\" >&2; exit 1; }; echo \"re-home: $udid keeps $name out of xcodebuild's clones\"; done; done",
       "echo \"re-home: $rehomed warmed devices re-homed\"",
       "sim shutdown all 2>/dev/null || true"
     ]
