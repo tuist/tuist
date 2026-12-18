@@ -230,6 +230,7 @@ const shipPolicy = [
 	"- Ship the fix yourself: once it is verified, commit it with the repository's conventional commit format and push it to main without asking. Don't open a pull request.",
 	'- Ask a person first, and push nothing, when the fix writes to production or a cluster, changes Grafana, databases, DNS, credentials or secrets, removes or rewrites data or migrations, weakens a security check (such as adding a CVE to an ignore list), needs a force-push, or reverts someone else\'s feature. Follow infra/AGENTS.md\'s elevation rules.',
 	'- After pushing, watch the workflow that failed on your commit, and fix it again if your fix did not work.',
+	"- If you find main already has a fix, such as a later commit that made the workflow pass again or another thread's push, say which commit in one sentence, then archive this thread with Amp's update_thread tool (archived: true). Don't archive a thread that still has other unfinished work.",
 ]
 
 async function loadState(): Promise<State> {
