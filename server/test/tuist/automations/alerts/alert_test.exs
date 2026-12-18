@@ -794,7 +794,7 @@ defmodule Tuist.Automations.Alerts.AlertTest do
       assert changeset.valid?
     end
 
-    test "accepts immediate and grouped delivery for send_slack actions and rejects others" do
+    test "accepts immediate, grouped and daily delivery for send_slack actions and rejects others" do
       project = ProjectsFixtures.project_fixture()
 
       valid? = fn delivery ->
@@ -804,6 +804,7 @@ defmodule Tuist.Automations.Alerts.AlertTest do
 
       assert valid?.("immediate")
       assert valid?.("grouped")
+      assert valid?.("daily")
       refute valid?.("daily_digest")
       refute valid?.(nil)
 

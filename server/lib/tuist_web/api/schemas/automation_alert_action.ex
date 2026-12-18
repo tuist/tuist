@@ -11,9 +11,11 @@ defmodule TuistWeb.API.Schemas.AutomationAlertAction do
     * `change_state` — requires `state` (one of `enabled`, `muted`).
     * `add_label` / `remove_label` — requires `label`.
     * `send_slack` — requires `channel` and `message`. An optional `delivery`
-      of `grouped` collects the tests for five minutes after the first match
-      and sends them in one message instead of sending `message` for each
-      test. `digest_message` optionally sets the template of each test's line.
+      of `grouped` collects the tests for five minutes after the first match,
+      and `daily` until 09:00 in the project's Slack report time zone (UTC
+      when it has none), and sends them in one message instead of sending
+      `message` for each test. `digest_message` optionally sets the template
+      of each test's line.
     * `send_email` — requires `recipient`, a member's @handle.
     * `send_webhook` — requires `webhook_endpoint_id`, an endpoint of the
       project's account subscribed to `automation.triggered` (trigger
@@ -50,14 +52,14 @@ defmodule TuistWeb.API.Schemas.AutomationAlertAction do
       },
       delivery: %Schema{
         type: :string,
-        enum: ["immediate", "grouped"],
+        enum: ["immediate", "grouped", "daily"],
         description:
-          "For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module."
+          "For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module; daily sends that message once a day at 09:00 in the project's Slack report time zone, or UTC when it has none."
       },
       digest_message: %Schema{
         type: :string,
         description:
-          "For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}."
+          "For send_slack actions with grouped or daily delivery. Template of each test's line in the message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}."
       }
     },
     required: [:type]

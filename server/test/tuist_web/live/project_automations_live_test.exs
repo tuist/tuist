@@ -935,7 +935,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
              ] = automation.trigger_actions
     end
 
-    test "switches a Slack action to grouped delivery and edits its line template", %{
+    test "switches a Slack action to grouped, then daily delivery, keeping its line template", %{
       conn: conn,
       organization: organization,
       project: project
@@ -969,13 +969,24 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
         "context" => "trigger"
       })
 
+      html =
+        render_hook(lv, "update_create_automation_form_action_delivery", %{
+          "data" => "daily",
+          "index" => "0",
+          "context" => "trigger"
+        })
+
+      assert html =~ "Sends one message a day at 09:00"
+      refute html =~ "create-automation-trigger-action-message-0"
+      assert html =~ "{{test_case.name}} · {{event}}"
+
       render_hook(lv, "save_automation", %{})
 
       assert {:ok,
               %{
                 trigger_actions: [
                   %{
-                    "delivery" => "grouped",
+                    "delivery" => "daily",
                     "channel" => "C123",
                     "digest_message" => "{{test_case.name}} · {{event}}"
                   }

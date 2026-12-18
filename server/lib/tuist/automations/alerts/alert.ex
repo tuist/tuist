@@ -19,9 +19,10 @@ defmodule Tuist.Automations.Alerts.Alert do
   @valid_states ~w(enabled muted skipped)
   @test_updated_events Signals.test_changes()
   @window_types ~w(last_days rolling)
-  # `grouped` Slack actions collect their tests for five minutes and send them
-  # in one `SlackDigestWorker` message instead of one message per test.
-  @slack_deliveries ~w(immediate grouped)
+  # `grouped` Slack actions collect their tests for five minutes, and `daily`
+  # ones until 09:00 in the project's Slack report timezone, and send them in
+  # one `SlackDigestWorker` message instead of one message per test.
+  @slack_deliveries ~w(immediate grouped daily)
 
   # Trigger windows are served by `test_case_runs_recent_window_per_case`, whose
   # 2000-slot state holds 1000 distinct runs even when every run in the window
@@ -265,7 +266,8 @@ defmodule Tuist.Automations.Alerts.Alert do
   end
 
   defp immediate_notification?(action) do
-    action["type"] in ["send_slack", "send_email", "send_webhook"] and action["delivery"] != "grouped"
+    action["type"] in ["send_slack", "send_email", "send_webhook"] and
+      Map.get(action, "delivery", "immediate") == "immediate"
   end
 
   defp valid_action?(%{"type" => "change_state", "state" => state}) when state in @valid_states, do: true

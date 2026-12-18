@@ -110,6 +110,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
   end
 
   test "lists recovered tests with the others under their module, using the recovery action's template" do
+    # The recovery action sends daily: grouped and daily actions share the message.
     project = ProjectsFixtures.project_fixture()
 
     alert =
@@ -120,7 +121,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
         recovery_config: %{"window_type" => "last_days", "window" => "14d"},
         recovery_actions: [
           %{"type" => "remove_label", "label" => "flaky"},
-          Map.put(grouped_action("C1"), "digest_message", "{{test_case.name}} is back ({{event}})")
+          Map.put(grouped_action("C1", "daily"), "digest_message", "{{test_case.name}} is back ({{event}})")
         ]
       )
 
