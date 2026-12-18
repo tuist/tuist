@@ -38,7 +38,7 @@ spec:
   topology:
     classRef:
       name: tuist-hcloud
-    version: v1.34.6
+    version: v1.35.12
     controlPlane:
       # Atlas is a non-critical internal service; a single-node control
       # plane is enough. A control-plane outage only pauses scheduling —
