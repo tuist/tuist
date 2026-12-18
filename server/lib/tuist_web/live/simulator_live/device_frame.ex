@@ -89,10 +89,14 @@ defmodule TuistWeb.SimulatorLive.DeviceFrame do
     cond do
       String.contains?(type, "SE") -> iphone_with_home_button()
       Regex.match?(~r/iPhone \d+e\b/, type) -> iphone_with_notch()
-      not is_nil(generation) and (generation <= 13 or (generation == 14 and not pro_or_air?)) -> iphone_with_notch()
+      notch?(generation, pro_or_air?) -> iphone_with_notch()
       true -> iphone_with_island(current_island?(generation, pro_or_air?), is_nil(generation) or generation >= 16)
     end
   end
+
+  # iPhone 13 and earlier, and iPhone 14 and 14 Plus, have a notch.
+  defp notch?(nil, _pro_or_air?), do: false
+  defp notch?(generation, pro_or_air?), do: generation <= 13 or (generation == 14 and not pro_or_air?)
 
   # iPhone 16 Pro and later and iPhone 17 and later have the thinner bezels
   # and rounder screen of the current design; the iPhone Air does too.
