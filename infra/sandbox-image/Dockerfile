@@ -315,9 +315,13 @@ EOF
 # kernel (infra/sandbox-kvm-kernel), which sandbox-image.yml passes as
 # KERNEL_URL. Each package is a pinned zip checked by SHA-256 rather than an
 # sdkmanager install, which always takes the channel's newest revision; the
-# versions are the ones the staging proof ran (emulator 37.3.10, AOSP API 34,
-# 2026-12-14). The emulator zip carries no package.xml, which avdmanager needs
-# to see it installed, so one is written from its revision.
+# emulator is the one the staging proof ran (37.3.10, 2026-12-14). The system
+# image is Google APIs API 34 x86_64 rather than AOSP's: it carries Google's
+# ARM translation (`libndk_translation`, abilist `x86_64,arm64-v8a`), so APKs
+# that ship only arm64 native libraries install and run. Google publishes its
+# SHA-1 (e0f6c9a0…); the SHA-256 is of the same zip. The emulator zip carries
+# no package.xml, which avdmanager needs to see it installed, so one is
+# written from its revision.
 FROM guest AS android
 ARG ANDROID_CMDLINE_TOOLS=commandlinetools-linux-17093898_latest.zip
 ARG ANDROID_CMDLINE_TOOLS_SHA256=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
@@ -325,9 +329,9 @@ ARG ANDROID_PLATFORM_TOOLS=platform-tools_r37.0.3-linux.zip
 ARG ANDROID_PLATFORM_TOOLS_SHA256=214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1
 ARG ANDROID_EMULATOR=emulator-linux_x64-16970787.zip
 ARG ANDROID_EMULATOR_SHA256=a4405349d8a9c52136ab7861e5331dc40e85574bd91cb8889a298a2ff4c52e26
-ARG ANDROID_SYSTEM_IMAGE=sys-img/android/x86_64-34_r04.zip
-ARG ANDROID_SYSTEM_IMAGE_SHA256=b57f6386af25b0fe5488e77196b43c03778c6760e6f4311611d090391b9cb2b3
-ARG ANDROID_SYSTEM_IMAGE_PATH=system-images/android-34/default
+ARG ANDROID_SYSTEM_IMAGE=sys-img/google_apis/x86_64-34_r14.zip
+ARG ANDROID_SYSTEM_IMAGE_SHA256=783a40134baf4f3012d4464fbe1571b1612a0dbd2e7a44d14bd8328923443833
+ARG ANDROID_SYSTEM_IMAGE_PATH=system-images/android-34/google_apis
 ENV ANDROID_HOME=/opt/android ANDROID_SDK_ROOT=/opt/android
 # Java for avdmanager and apkanalyzer; the rest are libraries the headless
 # emulator still links (the proof's list).
@@ -360,6 +364,17 @@ RUN set -eu; base=https://dl.google.com/android/repository; tmp="$(mktemp -d)"; 
     chown -R user:user "$ANDROID_HOME"; \
     printf 'export ANDROID_HOME=/opt/android ANDROID_SDK_ROOT=/opt/android\nexport PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"\n' \
         > /etc/profile.d/android.sh
+# emuview, the emulators' live view (emuview/emuview.py): hash-pinned wheels in
+# its own venv, and gRPC stubs generated from the emulator's own proto, so they
+# always match the emulator the template pins.
+COPY --chmod=0755 emuview/emuview /usr/local/bin/emuview
+COPY emuview/emuview.py emuview/requirements.txt /opt/tuist/emuview/
+RUN set -eu; dir=/opt/tuist/emuview; \
+    python3 -m venv "$dir/venv"; \
+    "$dir/venv/bin/pip" install --no-cache-dir --require-hashes --only-binary :all: -r "$dir/requirements.txt" >/dev/null; \
+    "$dir/venv/bin/python" -m grpc_tools.protoc -I "$ANDROID_HOME/emulator/lib" \
+        --python_out="$dir" --grpc_python_out="$dir" emulator_controller.proto; \
+    emuview check
 
 # The sandbox guest contract, added to whichever image GUEST_IMAGE names: the
 # guest binaries, and the accounts and tools sandboxd and the server rely on

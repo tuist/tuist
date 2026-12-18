@@ -171,8 +171,10 @@ sandboxd boots the same pin on KVM (`sandbox-orbs-validation.yml`,
 
 The `android` template is the Dockerfile's `android` stage (the default guest
 plus an Android SDK under `/opt/android`: pinned cmdline-tools, platform-tools,
-emulator and one AOSP x86_64 system image, each checked by SHA-256, about
-2.7 GB) booting the KVM guest kernel that `android-kernel` names (its URL, then
+emulator and the Google APIs API 34 x86_64 system image, whose ARM
+translation runs arm64-only APKs (4.5 GB unzipped), each checked by SHA-256, and
+emuview, the emulators' live view, whose gRPC stubs the stage generates from
+the emulator's own proto) booting the KVM guest kernel that `android-kernel` names (its URL, then
 its SHA-256, which the build checks), a
 `sandbox-kvm-kernel@<kernel>-<revision>` release
 (`infra/sandbox-kvm-kernel`). `sandbox-image.yml` publishes it with every
