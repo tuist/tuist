@@ -52,7 +52,7 @@ msgstr ""
 #: lib/tuist_web/live/test_selection/run_tab.ex:1064
 #: lib/tuist_web/live/test_selection/run_tab.ex:1067
 #: lib/tuist_web/live/test_selection/run_tab.ex:1070
-#: lib/tuist_web/live/test_selections_live.ex:267
+#: lib/tuist_web/live/test_selections_live.ex:263
 #: lib/tuist_web/live/test_selections_live.html.heex:11
 #: lib/tuist_web/live/tests_live.ex:438
 #: lib/tuist_web/live/tests_live.ex:456
@@ -183,7 +183,7 @@ msgstr ""
 #: lib/tuist_web/live/test_cases_live.ex:405
 #: lib/tuist_web/live/test_cases_live.html.heex:22
 #: lib/tuist_web/live/test_runs_live.ex:379
-#: lib/tuist_web/live/test_selections_live.ex:265
+#: lib/tuist_web/live/test_selections_live.ex:261
 #: lib/tuist_web/live/test_selections_live.html.heex:13
 #: lib/tuist_web/live/tests_live.ex:440
 #: lib/tuist_web/live/tests_live.ex:441
@@ -695,7 +695,7 @@ msgstr ""
 #: lib/tuist_web/live/test_cases_live.html.heex:16
 #: lib/tuist_web/live/test_run_live.ex:1569
 #: lib/tuist_web/live/test_runs_live.ex:378
-#: lib/tuist_web/live/test_selections_live.ex:266
+#: lib/tuist_web/live/test_selections_live.ex:262
 #: lib/tuist_web/live/test_selections_live.html.heex:12
 #: lib/tuist_web/live/tests_live.ex:439
 #: lib/tuist_web/live/tests_live.ex:442
@@ -1606,7 +1606,7 @@ msgstr ""
 #: lib/tuist_web/live/test_case_live.ex:256
 #: lib/tuist_web/live/test_cases_live.ex:399
 #: lib/tuist_web/live/test_runs_live.ex:374
-#: lib/tuist_web/live/test_selections_live.ex:276
+#: lib/tuist_web/live/test_selections_live.ex:272
 #: lib/tuist_web/live/tests_live.ex:435
 #, elixir-autogen, elixir-format
 msgid "since last month"
@@ -1624,8 +1624,8 @@ msgstr ""
 #: lib/tuist_web/live/test_cases_live.ex:401
 #: lib/tuist_web/live/test_runs_live.ex:371
 #: lib/tuist_web/live/test_runs_live.ex:376
-#: lib/tuist_web/live/test_selections_live.ex:275
-#: lib/tuist_web/live/test_selections_live.ex:277
+#: lib/tuist_web/live/test_selections_live.ex:271
+#: lib/tuist_web/live/test_selections_live.ex:273
 #: lib/tuist_web/live/tests_live.ex:434
 #: lib/tuist_web/live/tests_live.ex:436
 #, elixir-autogen, elixir-format
@@ -1638,7 +1638,7 @@ msgstr ""
 #: lib/tuist_web/live/test_case_live.ex:251
 #: lib/tuist_web/live/test_cases_live.ex:394
 #: lib/tuist_web/live/test_runs_live.ex:369
-#: lib/tuist_web/live/test_selections_live.ex:273
+#: lib/tuist_web/live/test_selections_live.ex:269
 #: lib/tuist_web/live/tests_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "since last week"
@@ -1650,7 +1650,7 @@ msgstr ""
 #: lib/tuist_web/live/test_case_live.ex:252
 #: lib/tuist_web/live/test_cases_live.ex:395
 #: lib/tuist_web/live/test_runs_live.ex:370
-#: lib/tuist_web/live/test_selections_live.ex:274
+#: lib/tuist_web/live/test_selections_live.ex:270
 #: lib/tuist_web/live/tests_live.ex:433
 #, elixir-autogen, elixir-format
 msgid "since last year"
@@ -1662,7 +1662,7 @@ msgstr ""
 #: lib/tuist_web/live/test_case_live.ex:250
 #: lib/tuist_web/live/test_cases_live.ex:393
 #: lib/tuist_web/live/test_runs_live.ex:368
-#: lib/tuist_web/live/test_selections_live.ex:272
+#: lib/tuist_web/live/test_selections_live.ex:268
 #: lib/tuist_web/live/tests_live.ex:431
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
@@ -2824,7 +2824,7 @@ msgstr ""
 #: lib/tuist_web/components/runs/selective_testing_tab.ex:226
 #: lib/tuist_web/live/test_selection/run_tab.ex:315
 #: lib/tuist_web/live/test_selection/run_tab.ex:760
-#: lib/tuist_web/live/test_selections_live.ex:154
+#: lib/tuist_web/live/test_selections_live.ex:150
 #: lib/tuist_web/live/test_selections_live.html.heex:91
 #, elixir-autogen, elixir-format
 msgid "Est. time saved"
@@ -2993,7 +2993,7 @@ msgstr ""
 msgid "Selected at"
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.ex:147
+#: lib/tuist_web/live/test_selections_live.ex:143
 #: lib/tuist_web/live/test_selections_live.html.heex:105
 #: lib/tuist_web/live/test_selections_live.html.heex:205
 #, elixir-autogen, elixir-format
@@ -3019,7 +3019,7 @@ msgstr ""
 #: lib/tuist_web/live/test_run_live.html.heex:507
 #: lib/tuist_web/live/test_selection/run_tab.ex:296
 #: lib/tuist_web/live/test_selection/run_tab.ex:752
-#: lib/tuist_web/live/test_selections_live.ex:158
+#: lib/tuist_web/live/test_selections_live.ex:154
 #: lib/tuist_web/live/test_selections_live.html.heex:77
 #: lib/tuist_web/live/test_selections_live.html.heex:263
 #, elixir-autogen, elixir-format
@@ -3415,27 +3415,27 @@ msgstr ""
 msgid "your project's Tuist configuration"
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.ex:164
+#: lib/tuist_web/live/test_selections_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "Skipped by coverage"
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.ex:210
+#: lib/tuist_web/live/test_selections_live.ex:206
 #, elixir-autogen, elixir-format
 msgid "The share of the tests in scope the period's selection runs skipped, pooled across runs."
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.ex:224
+#: lib/tuist_web/live/test_selections_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "The time the tests the period's selection runs skipped took at their baseline, summed one after another. Shards and parallel execution make the wall-clock saving smaller."
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.ex:240
+#: lib/tuist_web/live/test_selections_live.ex:236
 #, elixir-autogen, elixir-format
 msgid "Skipped by coverage: %{coverage}. Skipped by module hash: %{module_hash}."
 msgstr ""
 
-#: lib/tuist_web/live/test_selections_live.ex:170
+#: lib/tuist_web/live/test_selections_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Skipped by module hash"
 msgstr ""
