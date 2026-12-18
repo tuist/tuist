@@ -260,6 +260,8 @@ jq -e '
   ([.[] | select(.kind == "NetworkPolicy" and .metadata.name == "rustfs-store") | .spec.ingress[].ports | map(.port)]
     | all(. == [9000, 19443])) and
   ([.[] | select(.kind == "NetworkPolicy" and .metadata.name == "rustfs-store") | .spec.egress[].ports[].port] | all(. != 19443)) and
+  ([.[] | select(.kind == "ExternalSecret" and .metadata.name == "rustfs-targets") | .spec.target.template.data["targets.json"] | fromjson[]]
+    | length > 0 and all(has("private_tls_endpoint") | not)) and
   any(.[]; .kind == "StatefulSet" and
     all(.spec.template.spec.containers[0].env[]; (.name | startswith("RUSTFS_TLS")) | not) and
     all(.spec.template.spec.volumes[]; .name != "tls"))
@@ -279,6 +281,10 @@ jq -e '
     .secret.items == [{key: "tls.crt", path: "rustfs_cert.pem"}, {key: "tls.key", path: "rustfs_key.pem"}]) and
   any(.spec.template.spec.volumes[]; .name == "audit-queue")
 ' "$work/tls-issued.json" >/dev/null
+helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" --set tls.assumeIssued=true |
+  yq -o json -I0 'select(.kind == "ExternalSecret" and .metadata.name == "rustfs-targets")' |
+  jq -e '[.spec.target.template.data["targets.json"] | fromjson[]] | length > 0 and
+    all(.private_tls_endpoint == "https://s3-gra-cluster.tuist.dev:19443")' >/dev/null
 if helm template rustfs "$chart" -n rustfs-staging --set enabled=true --set tls.host=s3.example.invalid >/dev/null 2>&1; then
   echo 'FAIL: TLS listener accepted without a certificate issuer' >&2; exit 1
 fi

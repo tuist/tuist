@@ -247,8 +247,13 @@ store, including customer runner jobs that follow presigned URLs.
 3. In a quiet window, delete the store pod. Its restart is a short outage of
    the store (single member). Check `openssl s_client -connect
    <host>:19443 -groups X25519MLKEM768` from a pod in `tuist`.
-4. Move callers to `https://<host>:19443`. To undo the listener, unset
-   `tls.host` and restart the pod again; callers on 9000 never notice.
+4. Callers move by themselves. From step 2 the target publishes
+   `private_tls_endpoint`, and every server pod probes it every 30 seconds
+   (`Tuist.Shards.PrivateTLS`). In-cluster targets and presigned URLs switch
+   to `https://<host>:19443` after two passing probes, and back to 9000 after
+   one failure. `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` in the server overrides
+   pins everyone to 9000. To undo the listener, unset `tls.host` and restart
+   the pod again.
 
 ## Approval boundary and bootstrap
 

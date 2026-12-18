@@ -33,6 +33,12 @@
 {{- if $public }}
 {{- $_ := set $config "private_endpoint" $inCluster }}
 {{- end }}
+{{- /* The server moves in-cluster callers here only while its probes pass
+  (Tuist.Shards.PrivateTLS), so publishing it before the pods restart onto
+  the listener is harmless. */}}
+{{- if eq (include "rustfs.tlsListenerReady" .) "true" }}
+{{- $_ := set $config "private_tls_endpoint" (printf "https://%s:19443" .Values.tls.host) }}
+{{- end }}
 {{- with .Values.archiveBucket }}
 {{- $_ := set $config "archive_bucket" . }}
 {{- $_ := set $config "archive_budget_bytes" (mul (int64 $.Values.archiveBudgetGiB) 1073741824) }}

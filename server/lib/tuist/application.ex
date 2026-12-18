@@ -476,6 +476,7 @@ defmodule Tuist.Application do
     )
     |> Kernel.++(kura_children())
     |> Kernel.++(sandboxes_children())
+    |> Kernel.++(shard_storage_children())
     # Marketing.Stats polls ClickHouse on init. Skip it in test (tables
     # may not exist) and dev (noisy debug logs every 5 s), and outside web
     # mode — see `RuntimeChildren.marketing_stats/1`.
@@ -586,6 +587,15 @@ defmodule Tuist.Application do
   defp sandboxes_children do
     if Environment.web?() and not Environment.test?() do
       [Tuist.Sandboxes.Anthropic.Supervisor, Tuist.Sandboxes.Gemini.Supervisor]
+    else
+      []
+    end
+  end
+
+  # Probes the shard stores' in-cluster TLS endpoints; see Tuist.Shards.PrivateTLS.
+  defp shard_storage_children do
+    if Environment.web?() and not Environment.test?() do
+      [Tuist.Shards.PrivateTLS]
     else
       []
     end
