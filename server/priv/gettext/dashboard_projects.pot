@@ -77,8 +77,8 @@ msgstr ""
 msgid "Any"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:55
-#: lib/tuist_web/live/project_settings_live.html.heex:76
+#: lib/tuist_web/live/project_settings_live.html.heex:61
+#: lib/tuist_web/live/project_settings_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Anyone with the link"
 msgstr ""
@@ -88,7 +88,7 @@ msgstr ""
 msgid "App:"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:358
+#: lib/tuist_web/live/project_settings_live.html.heex:364
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to delete this?"
 msgstr ""
@@ -153,11 +153,12 @@ msgstr ""
 #: lib/tuist_web/live/project_bundle_settings_live.ex:27
 #: lib/tuist_web/live/project_bundle_settings_live.ex:30
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:25
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:32
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:38
 #: lib/tuist_web/live/project_integrations_live.html.heex:23
 #: lib/tuist_web/live/project_notifications_live.html.heex:25
-#: lib/tuist_web/live/project_notifications_live.html.heex:61
+#: lib/tuist_web/live/project_notifications_live.html.heex:67
 #: lib/tuist_web/live/project_settings_live.html.heex:25
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:25
 #: lib/tuist_web/live/xcode_overview_live.html.heex:631
 #, elixir-autogen, elixir-format
 msgid "Bundles"
@@ -197,15 +198,17 @@ msgid "Cache effectiveness represents the combined hit rate of both Module cache
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:1640
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:227
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:436
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:588
-#: lib/tuist_web/live/project_notifications_live.html.heex:158
-#: lib/tuist_web/live/project_notifications_live.html.heex:318
-#: lib/tuist_web/live/project_notifications_live.html.heex:680
-#: lib/tuist_web/live/project_settings_live.html.heex:171
-#: lib/tuist_web/live/project_settings_live.html.heex:322
-#: lib/tuist_web/live/project_settings_live.html.heex:394
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:233
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:442
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:594
+#: lib/tuist_web/live/project_notifications_live.html.heex:164
+#: lib/tuist_web/live/project_notifications_live.html.heex:324
+#: lib/tuist_web/live/project_notifications_live.html.heex:686
+#: lib/tuist_web/live/project_settings_live.html.heex:177
+#: lib/tuist_web/live/project_settings_live.html.heex:328
+#: lib/tuist_web/live/project_settings_live.html.heex:400
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:125
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:244
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr ""
@@ -237,23 +240,23 @@ msgstr ""
 msgid "Created %{time}"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:402
+#: lib/tuist_web/live/project_settings_live.html.heex:408
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:343
-#: lib/tuist_web/live/project_settings_live.html.heex:364
+#: lib/tuist_web/live/project_settings_live.html.heex:349
+#: lib/tuist_web/live/project_settings_live.html.heex:370
 #, elixir-autogen, elixir-format
 msgid "Delete project"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:376
+#: lib/tuist_web/live/project_settings_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Deleting the project will permanently remove all of its data"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:383
+#: lib/tuist_web/live/project_settings_live.html.heex:389
 #, elixir-autogen, elixir-format
 msgid "Enter this project's name to confirm"
 msgstr ""
@@ -296,12 +299,13 @@ msgstr ""
 #: lib/tuist_web/live/project_integrations_live.html.heex:6
 #: lib/tuist_web/live/project_notifications_live.html.heex:8
 #: lib/tuist_web/live/project_settings_live.html.heex:8
-#: lib/tuist_web/live/project_settings_live.html.heex:31
+#: lib/tuist_web/live/project_settings_live.html.heex:37
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:8
 #, elixir-autogen, elixir-format
 msgid "General"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:47
+#: lib/tuist_web/live/project_settings_live.html.heex:53
 #, elixir-autogen, elixir-format
 msgid "General access"
 msgstr ""
@@ -365,12 +369,12 @@ msgstr ""
 #: lib/tuist_web/live/project_automations_live.html.heex:48
 #: lib/tuist_web/live/project_automations_live.html.heex:1686
 #: lib/tuist_web/live/project_automations_live.html.heex:1740
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:117
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:253
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:322
-#: lib/tuist_web/live/project_notifications_live.html.heex:376
-#: lib/tuist_web/live/project_notifications_live.html.heex:443
-#: lib/tuist_web/live/project_notifications_live.html.heex:604
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:123
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:259
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:328
+#: lib/tuist_web/live/project_notifications_live.html.heex:382
+#: lib/tuist_web/live/project_notifications_live.html.heex:449
+#: lib/tuist_web/live/project_notifications_live.html.heex:610
 #: lib/tuist_web/live/projects_live.ex:394
 #, elixir-autogen, elixir-format
 msgid "Name"
@@ -400,8 +404,8 @@ msgstr ""
 msgid "No recent builds yet"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:53
-#: lib/tuist_web/live/project_settings_live.html.heex:67
+#: lib/tuist_web/live/project_settings_live.html.heex:59
+#: lib/tuist_web/live/project_settings_live.html.heex:73
 #, elixir-autogen, elixir-format
 msgid "Only organization members"
 msgstr ""
@@ -430,7 +434,7 @@ msgstr ""
 msgid "Passed runs"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:39
+#: lib/tuist_web/live/project_settings_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Preview access"
 msgstr ""
@@ -441,8 +445,8 @@ msgstr ""
 msgid "Previews"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:314
-#: lib/tuist_web/live/project_settings_live.html.heex:386
+#: lib/tuist_web/live/project_settings_live.html.heex:320
+#: lib/tuist_web/live/project_settings_live.html.heex:392
 #, elixir-autogen, elixir-format
 msgid "Project name"
 msgstr ""
@@ -459,28 +463,28 @@ msgstr ""
 msgid "Recent projects"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:330
+#: lib/tuist_web/live/project_settings_live.html.heex:336
 #, elixir-autogen, elixir-format
 msgid "Rename"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:277
-#: lib/tuist_web/live/project_settings_live.html.heex:298
+#: lib/tuist_web/live/project_settings_live.html.heex:283
+#: lib/tuist_web/live/project_settings_live.html.heex:304
 #, elixir-autogen, elixir-format
 msgid "Rename project"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:292
+#: lib/tuist_web/live/project_settings_live.html.heex:298
 #, elixir-autogen, elixir-format
 msgid "Rename your project?"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:309
+#: lib/tuist_web/live/project_settings_live.html.heex:315
 #, elixir-autogen, elixir-format
 msgid "Renaming can have unexpected consequences"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:280
+#: lib/tuist_web/live/project_settings_live.html.heex:286
 #, elixir-autogen, elixir-format
 msgid "Renaming your project can have unintended side effects."
 msgstr ""
@@ -509,7 +513,7 @@ msgstr ""
 msgid "Selective test effectiveness"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:42
+#: lib/tuist_web/live/project_settings_live.html.heex:48
 #, elixir-autogen, elixir-format
 msgid "Set your previews to be public or private by default."
 msgstr ""
@@ -540,7 +544,7 @@ msgstr ""
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:346
+#: lib/tuist_web/live/project_settings_live.html.heex:352
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone."
 msgstr ""
@@ -572,6 +576,7 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.ex:31
 #: lib/tuist_web/live/project_notifications_live.ex:132
 #: lib/tuist_web/live/project_settings_live.ex:21
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:26
 #: lib/tuist_web/live/projects_live.ex:502
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
@@ -670,46 +675,47 @@ msgstr ""
 msgid "since yesterday"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:399
+#: lib/tuist_web/live/project_notifications_live.html.heex:405
 #, elixir-autogen, elixir-format
 msgid "Channel"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.ex:1743
 #: lib/tuist_web/live/project_notifications_live.ex:548
-#: lib/tuist_web/live/project_notifications_live.html.heex:254
-#: lib/tuist_web/live/project_notifications_live.html.heex:267
+#: lib/tuist_web/live/project_notifications_live.html.heex:260
+#: lib/tuist_web/live/project_notifications_live.html.heex:273
 #: lib/tuist_web/live/project_settings_live.ex:318
 #, elixir-autogen, elixir-format
 msgid "Daily"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:247
+#: lib/tuist_web/live/project_notifications_live.html.heex:253
 #, elixir-autogen, elixir-format
 msgid "Frequency"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:253
-#: lib/tuist_web/live/project_notifications_live.html.heex:260
+#: lib/tuist_web/live/project_notifications_live.html.heex:259
+#: lib/tuist_web/live/project_notifications_live.html.heex:266
 #, elixir-autogen, elixir-format
 msgid "Never"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:1657
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:445
-#: lib/tuist_web/live/project_notifications_live.html.heex:167
-#: lib/tuist_web/live/project_notifications_live.html.heex:326
-#: lib/tuist_web/live/project_settings_live.html.heex:179
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:451
+#: lib/tuist_web/live/project_notifications_live.html.heex:173
+#: lib/tuist_web/live/project_notifications_live.html.heex:332
+#: lib/tuist_web/live/project_settings_live.html.heex:185
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:251
 #, elixir-autogen, elixir-format
 msgid "Save"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:46
+#: lib/tuist_web/live/project_notifications_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Send test report"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:295
+#: lib/tuist_web/live/project_notifications_live.html.heex:301
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr ""
@@ -747,23 +753,23 @@ msgstr ""
 msgid "Cache hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:379
-#: lib/tuist_web/live/project_notifications_live.html.heex:458
+#: lib/tuist_web/live/project_notifications_live.html.heex:385
+#: lib/tuist_web/live/project_notifications_live.html.heex:464
 #, elixir-autogen, elixir-format
 msgid "Category"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:349
+#: lib/tuist_web/live/project_notifications_live.html.heex:355
 #, elixir-autogen, elixir-format
 msgid "Get notified when metrics regress"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:178
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:131
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:256
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:336
-#: lib/tuist_web/live/project_notifications_live.html.heex:382
-#: lib/tuist_web/live/project_notifications_live.html.heex:487
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:137
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:262
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:342
+#: lib/tuist_web/live/project_notifications_live.html.heex:388
+#: lib/tuist_web/live/project_notifications_live.html.heex:493
 #, elixir-autogen, elixir-format
 msgid "Metric"
 msgstr ""
@@ -778,29 +784,29 @@ msgstr ""
 #: lib/tuist_web/live/project_automations_live.html.heex:200
 #: lib/tuist_web/live/project_automations_live.html.heex:361
 #: lib/tuist_web/live/project_automations_live.html.heex:1248
-#: lib/tuist_web/live/project_notifications_live.html.heex:392
-#: lib/tuist_web/live/project_notifications_live.html.heex:564
+#: lib/tuist_web/live/project_notifications_live.html.heex:398
+#: lib/tuist_web/live/project_notifications_live.html.heex:570
 #, elixir-autogen, elixir-format
 msgid "Rolling window"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:450
+#: lib/tuist_web/live/project_notifications_live.html.heex:456
 #, elixir-autogen, elixir-format
 msgid "Alert name"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:346
+#: lib/tuist_web/live/project_notifications_live.html.heex:352
 #, elixir-autogen, elixir-format
 msgid "Alert rules"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:42
+#: lib/tuist_web/live/project_notifications_live.html.heex:48
 #, elixir-autogen, elixir-format
 msgid "Configure your report notifications"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:198
-#: lib/tuist_web/live/project_notifications_live.html.heex:547
+#: lib/tuist_web/live/project_notifications_live.html.heex:553
 #, elixir-autogen, elixir-format
 msgid "Deviation (%)"
 msgstr ""
@@ -810,50 +816,51 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.ex:37
 #: lib/tuist_web/live/project_notifications_live.ex:40
 #: lib/tuist_web/live/project_notifications_live.html.heex:19
-#: lib/tuist_web/live/project_notifications_live.html.heex:32
+#: lib/tuist_web/live/project_notifications_live.html.heex:38
 #: lib/tuist_web/live/project_settings_live.html.heex:19
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:19
 #, elixir-autogen, elixir-format
 msgid "Notifications"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:276
+#: lib/tuist_web/live/project_notifications_live.html.heex:282
 #, elixir-autogen, elixir-format
 msgid "Repeat"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:39
+#: lib/tuist_web/live/project_notifications_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Reports"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:225
+#: lib/tuist_web/live/project_notifications_live.html.heex:231
 #, elixir-autogen, elixir-format
 msgid "Schedule"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:190
+#: lib/tuist_web/live/project_notifications_live.html.heex:196
 #, elixir-autogen, elixir-format
 msgid "Slack"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:759
 #: lib/tuist_web/live/project_automations_live.html.heex:1405
-#: lib/tuist_web/live/project_notifications_live.html.heex:201
-#: lib/tuist_web/live/project_notifications_live.html.heex:211
-#: lib/tuist_web/live/project_notifications_live.html.heex:654
-#: lib/tuist_web/live/project_notifications_live.html.heex:666
+#: lib/tuist_web/live/project_notifications_live.html.heex:207
+#: lib/tuist_web/live/project_notifications_live.html.heex:217
+#: lib/tuist_web/live/project_notifications_live.html.heex:660
+#: lib/tuist_web/live/project_notifications_live.html.heex:672
 #, elixir-autogen, elixir-format
 msgid "Select channel"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:758
 #: lib/tuist_web/live/project_automations_live.html.heex:1404
-#: lib/tuist_web/live/project_notifications_live.html.heex:653
+#: lib/tuist_web/live/project_notifications_live.html.heex:659
 #, elixir-autogen, elixir-format
 msgid "Update channel"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:642
+#: lib/tuist_web/live/project_notifications_live.html.heex:648
 #, elixir-autogen, elixir-format
 msgid "Slack channel"
 msgstr ""
@@ -890,36 +897,36 @@ msgid "tests"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:1660
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:235
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:241
 #: lib/tuist_web/live/projects_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "Create"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:259
-#: lib/tuist_web/live/project_notifications_live.html.heex:389
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:265
+#: lib/tuist_web/live/project_notifications_live.html.heex:395
 #, elixir-autogen, elixir-format
 msgid "Deviation"
 msgstr ""
 
 #: lib/tuist_web/live/project_automation_live.ex:327
 #: lib/tuist_web/live/project_automation_live.ex:333
-#: lib/tuist_web/live/project_notifications_live.html.heex:402
+#: lib/tuist_web/live/project_notifications_live.html.heex:408
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:689
+#: lib/tuist_web/live/project_notifications_live.html.heex:695
 #, elixir-autogen, elixir-format
 msgid "Update"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:417
+#: lib/tuist_web/live/project_notifications_live.html.heex:423
 #, elixir-autogen, elixir-format
 msgid "Update alert rule"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:368
+#: lib/tuist_web/live/project_notifications_live.html.heex:374
 #, elixir-autogen, elixir-format
 msgid "Metrics"
 msgstr ""
@@ -952,7 +959,7 @@ msgstr ""
 #: lib/tuist_web/live/bazel_invocation_live.ex:434
 #: lib/tuist_web/live/bazel_invocation_live.ex:797
 #: lib/tuist_web/live/project_automations_live.html.heex:201
-#: lib/tuist_web/live/project_notifications_live.html.heex:531
+#: lib/tuist_web/live/project_notifications_live.html.heex:537
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr ""
@@ -970,7 +977,7 @@ msgstr ""
 msgid "Download size"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:509
+#: lib/tuist_web/live/project_notifications_live.html.heex:515
 #, elixir-autogen, elixir-format
 msgid "Size metric"
 msgstr ""
@@ -1001,15 +1008,15 @@ msgid "Alert when the <strong>%{size_label}</strong> of the latest <strong>%{bun
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:202
-#: lib/tuist_web/live/project_notifications_live.html.heex:586
+#: lib/tuist_web/live/project_notifications_live.html.heex:592
 #, elixir-autogen, elixir-format
 msgid "Scheme"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:203
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:410
-#: lib/tuist_web/live/project_notifications_live.html.heex:593
-#: lib/tuist_web/live/project_notifications_live.html.heex:611
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:209
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:416
+#: lib/tuist_web/live/project_notifications_live.html.heex:599
+#: lib/tuist_web/live/project_notifications_live.html.heex:617
 #, elixir-autogen, elixir-format
 msgid "e.g. MyApp (optional)"
 msgstr ""
@@ -1027,7 +1034,7 @@ msgstr ""
 #: lib/tuist_web/live/bazel_invocations_live.ex:1014
 #: lib/tuist_web/live/once_runs_live.ex:1001
 #: lib/tuist_web/live/project_automations_live.html.heex:238
-#: lib/tuist_web/live/project_notifications_live.html.heex:622
+#: lib/tuist_web/live/project_notifications_live.html.heex:628
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr ""
@@ -1037,43 +1044,43 @@ msgstr ""
 msgid "local"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:88
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "Add threshold"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:272
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:277
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:278
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:283
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:182
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:262
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:389
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:188
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:268
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:395
 #, elixir-autogen, elixir-format
 msgid "Baseline branch"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:42
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:48
 #, elixir-autogen, elixir-format
 msgid "Block PRs when bundle size exceeds a threshold compared to a baseline branch"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:203
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:196
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:265
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:403
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:202
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:271
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:409
 #, elixir-autogen, elixir-format
 msgid "Bundle name"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:481
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:487
 #, elixir-autogen, elixir-format
 msgid "Create a threshold to block PRs when bundle size exceeds a limit"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:82
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Create size threshold"
 msgstr ""
@@ -1083,37 +1090,37 @@ msgstr ""
 msgid "Deviation %"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:479
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:485
 #, elixir-autogen, elixir-format
 msgid "No size thresholds"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:39
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Size thresholds"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:124
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:130
 #, elixir-autogen, elixir-format
 msgid "Threshold name"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:77
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:83
 #, elixir-autogen, elixir-format
 msgid "Thresholds"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:286
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:292
 #, elixir-autogen, elixir-format
 msgid "Update size threshold"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:67
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:73
 #, elixir-autogen, elixir-format
 msgid "Connect GitHub"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:57
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "Connect the Tuist GitHub App to enable bundle size check runs on PRs."
 msgstr ""
@@ -1573,12 +1580,12 @@ msgstr ""
 msgid "Branch is required."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:160
+#: lib/tuist_web/live/project_settings_live.html.heex:166
 #, elixir-autogen, elixir-format
 msgid "Branch name"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:125
+#: lib/tuist_web/live/project_settings_live.html.heex:131
 #, elixir-autogen, elixir-format
 msgid "Default branch"
 msgstr ""
@@ -1588,12 +1595,12 @@ msgstr ""
 msgid "Default branch updated."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:149
+#: lib/tuist_web/live/project_settings_live.html.heex:155
 #, elixir-autogen, elixir-format
 msgid "Edit default branch"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:128
+#: lib/tuist_web/live/project_settings_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "The branch Tuist treats as the baseline for analytics, insights, and comparisons."
 msgstr ""
@@ -1785,13 +1792,14 @@ msgstr ""
 msgid "Show more"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:596
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:602
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:132
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:544
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:556
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:550
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:562
 #, elixir-autogen, elixir-format
 msgid "Add approver"
 msgstr ""
@@ -1806,17 +1814,17 @@ msgstr ""
 msgid "Anyone with write access to the repository."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:496
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:502
 #, elixir-autogen, elixir-format
 msgid "Approvals"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:541
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:547
 #, elixir-autogen, elixir-format
 msgid "Approvers"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:498
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:504
 #, elixir-autogen, elixir-format
 msgid "Choose who can accept a bundle size increase that exceeded a threshold."
 msgstr ""
@@ -1831,8 +1839,8 @@ msgstr ""
 msgid "Enter a valid GitHub username that isn't already on the list."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:568
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:611
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:574
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:617
 #, elixir-autogen, elixir-format
 msgid "GitHub username"
 msgstr ""
@@ -1842,12 +1850,12 @@ msgstr ""
 msgid "No GitHub user with that username."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:632
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:638
 #, elixir-autogen, elixir-format
 msgid "No approvers"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:634
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:640
 #, elixir-autogen, elixir-format
 msgid "Nobody can accept a size increase until a GitHub username is added"
 msgstr ""
@@ -1868,12 +1876,12 @@ msgstr ""
 msgid "The approver could not be added."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:546
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:552
 #, elixir-autogen, elixir-format
 msgid "This person can accept a bundle size increase that exceeded a threshold, from the check run on a pull request."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:509
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:515
 #, elixir-autogen, elixir-format
 msgid "Who can accept"
 msgstr ""
@@ -1994,22 +2002,22 @@ msgstr ""
 msgid "The share of completed commands with a zero exit code."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:195
+#: lib/tuist_web/live/project_settings_live.html.heex:201
 #, elixir-autogen, elixir-format
 msgid "A square image that represents the project. PNG, JPEG, or WebP up to 2 MB."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:237
+#: lib/tuist_web/live/project_settings_live.html.heex:243
 #, elixir-autogen, elixir-format
 msgid "Cancel selected file"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:224
+#: lib/tuist_web/live/project_settings_live.html.heex:230
 #, elixir-autogen, elixir-format
 msgid "Choose file"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:208
+#: lib/tuist_web/live/project_settings_live.html.heex:214
 #, elixir-autogen, elixir-format
 msgid "Current project logo"
 msgstr ""
@@ -2035,7 +2043,7 @@ msgstr ""
 msgid "Logo updated."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:228
+#: lib/tuist_web/live/project_settings_live.html.heex:234
 #, elixir-autogen, elixir-format
 msgid "No file chosen"
 msgstr ""
@@ -2045,17 +2053,17 @@ msgstr ""
 msgid "Only one logo can be uploaded at a time."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:192
+#: lib/tuist_web/live/project_settings_live.html.heex:198
 #, elixir-autogen, elixir-format
 msgid "Project logo"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:259
+#: lib/tuist_web/live/project_settings_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Remove"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:261
+#: lib/tuist_web/live/project_settings_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Remove the current project logo?"
 msgstr ""
@@ -2076,7 +2084,7 @@ msgstr ""
 #: lib/tuist_web/live/once_run_live.ex:995
 #: lib/tuist_web/live/once_run_live.ex:1093
 #: lib/tuist_web/live/once_run_live.ex:1116
-#: lib/tuist_web/live/project_settings_live.html.heex:267
+#: lib/tuist_web/live/project_settings_live.html.heex:273
 #, elixir-autogen, elixir-format
 msgid "Upload"
 msgstr ""
@@ -3196,6 +3204,7 @@ msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:31
 #: lib/tuist_web/live/project_notifications_live.ex:41
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:35
 #, elixir-autogen, elixir-format
 msgid "Project settings"
 msgstr ""
@@ -3225,8 +3234,8 @@ msgstr ""
 msgid "Percentage (%)"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:149
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:355
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:155
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:361
 #, elixir-autogen, elixir-format
 msgid "Threshold type"
 msgstr ""
@@ -3264,7 +3273,7 @@ msgstr[1] ""
 msgid "Average time it takes to complete a Cargo invocation during the selected period."
 msgstr ""
 
-#: lib/tuist_web/live/project_integrations_live.html.heex:35
+#: lib/tuist_web/live/project_integrations_live.html.heex:41
 #, elixir-autogen, elixir-format
 msgid "Configure GitHub behavior for this project."
 msgstr ""
@@ -3272,19 +3281,20 @@ msgstr ""
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:13
 #: lib/tuist_web/live/project_integrations_live.ex:20
 #: lib/tuist_web/live/project_integrations_live.html.heex:11
-#: lib/tuist_web/live/project_integrations_live.html.heex:29
+#: lib/tuist_web/live/project_integrations_live.html.heex:35
 #: lib/tuist_web/live/project_notifications_live.html.heex:13
 #: lib/tuist_web/live/project_settings_live.html.heex:13
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr ""
 
-#: lib/tuist_web/live/project_integrations_live.html.heex:43
+#: lib/tuist_web/live/project_integrations_live.html.heex:49
 #, elixir-autogen, elixir-format
 msgid "Post and update Tuist run reports on pull or merge requests. Uploads and CI job summaries are unaffected."
 msgstr ""
 
-#: lib/tuist_web/live/project_integrations_live.html.heex:41
+#: lib/tuist_web/live/project_integrations_live.html.heex:47
 #, elixir-autogen, elixir-format
 msgid "Run report comments"
 msgstr ""
@@ -3346,47 +3356,47 @@ msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:417
 #: lib/tuist_web/live/project_bundle_settings_live.ex:434
-#: lib/tuist_web/live/project_notifications_live.html.heex:64
-#: lib/tuist_web/live/project_notifications_live.html.heex:109
-#: lib/tuist_web/live/project_notifications_live.html.heex:127
+#: lib/tuist_web/live/project_notifications_live.html.heex:70
+#: lib/tuist_web/live/project_notifications_live.html.heex:115
+#: lib/tuist_web/live/project_notifications_live.html.heex:133
 #, elixir-autogen, elixir-format
 msgid "All bundles"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:97
+#: lib/tuist_web/live/project_notifications_live.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "Bundle tag"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:210
+#: lib/tuist_web/live/project_notifications_live.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "Change channel"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:231
+#: lib/tuist_web/live/project_notifications_live.html.heex:237
 #, elixir-autogen, elixir-format
 msgid "Configure scheduled report"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:787
 #: lib/tuist_web/live/project_automations_live.html.heex:1433
-#: lib/tuist_web/live/project_notifications_live.html.heex:178
+#: lib/tuist_web/live/project_notifications_live.html.heex:184
 #, elixir-autogen, elixir-format
 msgid "Delivery"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:82
-#: lib/tuist_web/live/project_notifications_live.html.heex:237
+#: lib/tuist_web/live/project_notifications_live.html.heex:88
+#: lib/tuist_web/live/project_notifications_live.html.heex:243
 #, elixir-autogen, elixir-format
 msgid "Edit"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:69
+#: lib/tuist_web/live/project_notifications_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Filter report bundles"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:56
+#: lib/tuist_web/live/project_notifications_live.html.heex:62
 #, elixir-autogen, elixir-format
 msgid "Included in reports"
 msgstr ""
@@ -3396,19 +3406,19 @@ msgstr ""
 msgid "Not scheduled"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:71
+#: lib/tuist_web/live/project_notifications_live.html.heex:77
 #, elixir-autogen, elixir-format
 msgid "Only bundles with the selected tag are included in the report's bundle size section. Select All bundles to include every bundle."
 msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:428
-#: lib/tuist_web/live/project_notifications_live.html.heex:121
+#: lib/tuist_web/live/project_notifications_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "Search tags"
 msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:427
-#: lib/tuist_web/live/project_notifications_live.html.heex:120
+#: lib/tuist_web/live/project_notifications_live.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "Search tags..."
 msgstr ""
@@ -3428,9 +3438,9 @@ msgstr ""
 msgid "Block PRs when the <strong>%{size_label}</strong> of bundles tagged <strong>%{tag}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle tagged <strong>%{tag}</strong> on <strong>%{baseline_branch}</strong>."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:210
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:275
-#: lib/tuist_web/live/project_bundle_settings_live.html.heex:418
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:216
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:281
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:424
 #, elixir-autogen, elixir-format
 msgid "Tag"
 msgstr ""
@@ -3574,17 +3584,17 @@ msgstr ""
 msgid "Weekly"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:96
+#: lib/tuist_web/live/project_settings_live.html.heex:102
 #, elixir-autogen, elixir-format
 msgid "How often Tuist runs a new prebuild of %{repository} on its own, once the default branch has moved. Each prebuild runs on a Mac for a few minutes and is billed as macOS sandbox minutes. A changed prebuild script always runs a new one."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:105
+#: lib/tuist_web/live/project_settings_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Prebuild schedule"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:93
+#: lib/tuist_web/live/project_settings_live.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Sandbox prebuilds"
 msgstr ""
@@ -4049,7 +4059,7 @@ msgstr ""
 msgid "Delete this automation for all its projects?"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.html.heex:356
+#: lib/tuist_web/live/project_notifications_live.html.heex:362
 #, elixir-autogen, elixir-format
 msgid "Manage these rules in Automations"
 msgstr ""
@@ -4358,4 +4368,280 @@ msgstr ""
 #: lib/tuist_web/live/project_automations_live.ex:1755
 #, elixir-autogen, elixir-format
 msgid "Sends one message a day at 09:00, in the time zone of the project's Slack report or UTC, with every test that matched since the last message, grouped by module."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:149
+#, elixir-autogen, elixir-format
+msgid "%{branch} (default branch)"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:267
+#, elixir-autogen, elixir-format
+msgid "%{pattern} is longer than 255 characters."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:259
+#, elixir-autogen, elixir-format
+msgid "%{pattern} isn't a known token. Use {default_branch}, or {long_lived_branches} in rules."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:271
+#, elixir-autogen, elixir-format
+msgid "%{pattern} isn't a valid branch name or pattern. Branch names can't contain spaces or ~ ^ : [ \\ .., and * and ? are the only wildcards."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:264
+#, elixir-autogen, elixir-format
+msgid "%{pattern} would make every branch long-lived."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:235
+#, elixir-autogen, elixir-format
+msgid "Add at least one branch pattern."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:95
+#, elixir-autogen, elixir-format
+msgid "Add branch"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:89
+#, elixir-autogen, elixir-format
+msgid "Add long-lived branch"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:191
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:198
+#, elixir-autogen, elixir-format
+msgid "Add rule"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:287
+#, elixir-autogen, elixir-format
+msgid "All other branches"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:275
+#, elixir-autogen, elixir-format
+msgid "Always last; can't be deleted"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:108
+#, elixir-autogen, elixir-format
+msgid "Branch or pattern"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:167
+#, elixir-autogen, elixir-format
+msgid "Branch rules"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:213
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:270
+#, elixir-autogen, elixir-format
+msgid "Branches"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:81
+#, elixir-autogen, elixir-format
+msgid "Branches that behave like the default branch in Git history, code coverage and test selection. Rules can refer to them as {long_lived_branches}."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:351
+#, elixir-autogen, elixir-format
+msgid "Check a branch"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:56
+#, elixir-autogen, elixir-format
+msgid "Code coverage guide"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:215
+#, elixir-autogen, elixir-format
+msgid "Comma-separated patterns, such as gh-readonly-queue/**, release/*, {default_branch} or {long_lived_branches}."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:170
+#, elixir-autogen, elixir-format
+msgid "Decide which tests run on each branch and when they record what each test executed. Coverage follows your project's configuration. The first rule that matches a run's branch wins."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:334
+#, elixir-autogen, elixir-format
+msgid "Delete rule"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:337
+#, elixir-autogen, elixir-format
+msgid "Delete this rule?"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:333
+#, elixir-autogen, elixir-format
+msgid "Each test runs in a process of its own while they record, still in parallel."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:190
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:322
+#, elixir-autogen, elixir-format
+msgid "Edit rule"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:297
+#, elixir-autogen, elixir-format
+msgid "Every test runs, with basic coverage per source file. Nothing is recorded per test."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:304
+#, elixir-autogen, elixir-format
+msgid "Every test runs. When the evidence that selection uses is missing, old or affected by a tracked file, the run also records what each test executed."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:110
+#, elixir-autogen, elixir-format
+msgid "For example release/*. Use ** to match across slashes."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:293
+#, elixir-autogen, elixir-format
+msgid "Let Tuist decide"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:78
+#, elixir-autogen, elixir-format
+msgid "Long-lived branches"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:323
+#, elixir-autogen, elixir-format
+msgid "Mix test modules run one at a time while they record."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:226
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:280
+#, elixir-autogen, elixir-format
+msgid "Mode"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:308
+#, elixir-autogen, elixir-format
+msgid "Move down"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:294
+#, elixir-autogen, elixir-format
+msgid "Move up"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:310
+#, elixir-autogen, elixir-format
+msgid "Only tests affected by the change run, with basic coverage per source file."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:22
+#, elixir-autogen, elixir-format
+msgid "Page not found."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:183
+#, elixir-autogen, elixir-format
+msgid "Reset the rules and long-lived branches?"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:178
+#, elixir-autogen, elixir-format
+msgid "Reset to defaults"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:376
+#, elixir-autogen, elixir-format
+msgid "Rule %{position} (%{branches}): %{mode}"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:290
+#, elixir-autogen, elixir-format
+msgid "Run all tests"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:291
+#, elixir-autogen, elixir-format
+msgid "Run all tests, record evidence when needed"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:292
+#, elixir-autogen, elixir-format
+msgid "Select tests"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:46
+#, elixir-autogen, elixir-format
+msgid "Set up code coverage and test selection"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:320
+#, elixir-autogen, elixir-format
+msgid "Swift Testing tests run one at a time while they record."
+msgstr ""
+
+#: lib/tuist_web/live/project_bundle_settings_live.html.heex:31
+#: lib/tuist_web/live/project_integrations_live.html.heex:29
+#: lib/tuist_web/live/project_notifications_live.html.heex:31
+#: lib/tuist_web/live/project_settings_live.html.heex:31
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:31
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:34
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:30
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:37
+#, elixir-autogen, elixir-format
+msgid "Test selection"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:65
+#, elixir-autogen, elixir-format
+msgid "Test selection guide"
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:327
+#, elixir-autogen, elixir-format
+msgid "Tests that run at the same time in one JVM, with JUnit's parallel execution, aren't told apart."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:241
+#, elixir-autogen, elixir-format
+msgid "The last rule already covers every other branch, so * can't be used here."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:79
+#, elixir-autogen, elixir-format
+msgid "The rules couldn't be saved."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:48
+#, elixir-autogen, elixir-format
+msgid "These rules apply once your CI runs tests with Tuist's test selection. Turn on code coverage and test selection in your project first."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:104
+#, elixir-autogen, elixir-format
+msgid "This branch is already long-lived."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:389
+#, elixir-autogen, elixir-format
+msgid "This branch is long-lived."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:390
+#, elixir-autogen, elixir-format
+msgid "This branch isn't long-lived."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.html.heex:353
+#, elixir-autogen, elixir-format
+msgid "Type a branch name to see which rule decides its runs."
+msgstr ""
+
+#: lib/tuist_web/live/project_test_selection_settings_live.ex:314
+#, elixir-autogen, elixir-format
+msgid "When the evidence that selection uses needs refreshing, every test runs and records what it executed. Otherwise only the affected tests run."
 msgstr ""

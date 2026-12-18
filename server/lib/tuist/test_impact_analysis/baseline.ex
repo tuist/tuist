@@ -19,6 +19,11 @@ defmodule Tuist.TestImpactAnalysis.Baseline do
     field :test_run_ids, {:array, Ecto.UUID}, default: []
     # Runs from a dirty checkout: the impact run that recorded its uncommitted files.
     field :dirty_impact_run_id, Ecto.UUID
+    # What the run policy reads (`Tuist.TestImpactAnalysis.RunPolicy`): the
+    # repository files the runs measured (nil before it was written), and
+    # whether one of them recorded test-level evidence.
+    field :measured_files, :integer
+    field :evidence_collected, :boolean, default: false
     field :ran_at, :utc_datetime_usec
     field :expires_at, :utc_datetime_usec
 

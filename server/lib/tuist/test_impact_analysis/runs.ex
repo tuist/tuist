@@ -54,6 +54,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   alias Tuist.TestImpactAnalysis.Checkout
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Run
+  alias Tuist.TestImpactAnalysis.RunPolicy
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.Coverage
@@ -92,7 +93,10 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       |> Map.merge(Map.take(actor, [:auth_subject, :actor_account_id, :auth_token_id]))
       |> Map.put(:id, id)
 
-    case decide(project, params, commit_sha) do
+    {decided, policy} = decide_with_policy(project, params, commit_sha)
+    attrs = Map.put(attrs, :policy, policy)
+
+    case decided do
       {:nothing_left, extra} ->
         attrs = attrs |> Map.put(:outcome, "selected") |> Map.merge(extra)
 
@@ -101,7 +105,11 @@ defmodule Tuist.TestImpactAnalysis.Runs do
         end
 
       {:fallback, reason, extra} ->
-        attrs = attrs |> Map.merge(%{outcome: "fallback", reason: to_string(reason)}) |> Map.merge(extra)
+        attrs =
+          attrs
+          |> Map.merge(%{outcome: "fallback", reason: to_string(reason)})
+          |> Map.merge(extra)
+          |> unskip_hashed(reason)
 
         with {:ok, run} <- Storage.create_run(attrs) do
           {:ok, %{run: run, skipped_tests: nil}}
@@ -109,6 +117,126 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
       {:selected, baseline, decisions, skipped_modules} ->
         record_selection(Map.put(attrs, :skipped_modules, skipped_modules), baseline, decisions)
+    end
+  end
+
+  # A run the policy runs in full doesn't skip the modules hashing would
+  # have: the client drops those skips on this reason, so they're requested
+  # like the rest and nothing counts as skipped by hash.
+  defp unskip_hashed(attrs, :run_policy_all_tests),
+    do: %{attrs | requested_modules: attrs.requested_modules ++ Map.keys(attrs.skipped_modules), skipped_modules: %{}}
+
+  defp unskip_hashed(attrs, _reason), do: attrs
+
+  # Every run of a project the policy is enabled for (`RunPolicy.enabled?/1`)
+  # follows it, and no other: the first
+  # branch rule matching the run's branch picks a mode. A run of every test
+  # records a fallback (`run_policy_all_tests`) without diffing or deciding,
+  # which clients of any version run in full, the Xcode CLI without its
+  # module-hash skips. `auto` asks whether the scope needs fresh evidence
+  # before selecting: then it runs every test instead of letting selection
+  # fall back for the same reason (`tracked_file_changed`, no usable
+  # baseline), which would keep module-hash skips and make no full run. The
+  # coverage level is never the client's: its own override wins on its side.
+  # The run keeps the rules it was decided by and the answer.
+  @evidence_fallbacks ~w(tracked_file_changed no_baseline baseline_too_old no_baseline_evidence)
+
+  defp decide_with_policy(project, params, commit_sha) do
+    if RunPolicy.enabled?(project),
+      do: apply_policy(project, params, commit_sha),
+      else: {decide(project, params, commit_sha), nil}
+  end
+
+  defp apply_policy(project, params, commit_sha) do
+    policy = RunPolicy.get(project)
+    branch = Map.get(params, :git_branch) || ""
+    match = RunPolicy.match(policy, branch, project.default_branch)
+
+    {tests, coverage, reason, facts} =
+      RunPolicy.resolve(match.rule.mode, fn -> evidence_needed(project, params, commit_sha) end)
+
+    {decided, coverage, reason} =
+      if tests == "all" do
+        {{:fallback, :run_policy_all_tests, %{}}, coverage, reason}
+      else
+        case decide(project, params, commit_sha) do
+          {:fallback, fallback, _extra} = decided ->
+            if match.rule.mode == "auto" and to_string(fallback) in @evidence_fallbacks,
+              do: {{:fallback, :run_policy_all_tests, %{}}, "test", to_string(fallback)},
+              else: {decided, coverage, reason}
+
+          decided ->
+            {decided, coverage, reason}
+        end
+      end
+
+    {decided,
+     %{
+       "long_lived_branches" => policy.long_lived_branches,
+       "rules" => Enum.map(policy.rules, &%{"branches" => &1.branches, "mode" => &1.mode}),
+       "position" => match.position,
+       "long_lived" => match.long_lived,
+       "mode" => match.rule.mode,
+       "tests" => if(match?({:fallback, _, _}, decided), do: "all", else: tests),
+       "coverage" => coverage,
+       "reason" => reason,
+       "measured_files" => facts[:measured_files],
+       "diff_files" => facts[:diff_files],
+       "changed_files" => facts[:changed_files],
+       "recorded_at" => facts[:recorded_at] && DateTime.to_iso8601(facts[:recorded_at])
+     }}
+  end
+
+  # Why the run's scope needs fresh evidence, or nil, and what the checks
+  # read (`RunPolicy.evidence_needed/5`).
+  defp evidence_needed(project, params, commit_sha) do
+    baseline = policy_baseline(project, params, commit_sha)
+
+    RunPolicy.evidence_needed(
+      baseline,
+      tracked_changed?(project, params),
+      fn -> RunPolicy.changed_share(project.id, baseline, changed_paths(params)) end,
+      fn -> RunPolicy.last_recorded_at(project.id, baseline) end
+    )
+  end
+
+  # The paths of the run's diff from the baseline inside the coverage paths;
+  # none when the server couldn't diff.
+  defp changed_paths(params) do
+    case Map.get(params, :changed_files) do
+      [_ | _] = files -> params |> paths() |> Scope.new() |> Scope.filter(files) |> Enum.map(& &1.path)
+      _none -> []
+    end
+  end
+
+  # Whether the run's diff from the baseline, the client's or the server's,
+  # changes a tracked file inside the coverage paths.
+  defp tracked_changed?(project, params) do
+    case Map.get(params, :changed_files) do
+      [_ | _] = files ->
+        files = Scope.filter(Scope.new(paths(params)), files)
+        Decision.tracked_path(project, files, tracked_files(params), paths(params)) != nil
+
+      _none ->
+        false
+    end
+  end
+
+  # The baseline `auto` reads: the one the server resolved, or the one the
+  # client diffed against; nil without one.
+  defp policy_baseline(project, params, commit_sha) do
+    case {Map.get(params, :resolved_baseline), Map.get(params, :baseline_sha)} do
+      {%{} = baseline, _sha} ->
+        baseline
+
+      {nil, sha} when is_binary(sha) and sha != "" ->
+        case Baselines.resolve(project, scope(params, commit_sha), baseline_sha: sha) do
+          {:ok, baseline} -> baseline
+          {:error, _reason} -> nil
+        end
+
+      _none ->
+        nil
     end
   end
 
@@ -123,7 +251,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       case Baselines.resolve(project, scope(params, commit_sha)) do
         {:ok, baseline} ->
           params
-          |> Map.put(:baseline_sha, baseline.sha)
+          |> Map.merge(%{baseline_sha: baseline.sha, resolved_baseline: baseline})
           |> put_server_diff(baseline, commit_sha)
 
         {:error, reason} ->

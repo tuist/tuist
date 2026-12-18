@@ -204,6 +204,9 @@ defmodule Tuist.TestImpactAnalysis.Storage do
     count
   end
 
+  @doc "Whether the project recorded any impact run."
+  def any_run?(project_id), do: Repo.exists?(from(r in RunRecord, where: r.project_id == ^project_id))
+
   @doc """
   Records an impact run in PostgreSQL, with its decision when `attrs` has
   one (`Decision.encode/1`). `rule_trace` entries are maps with `rule`,

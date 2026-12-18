@@ -450,6 +450,8 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
                "skipped_tests" => [%{"module" => "AppTests", "suite" => "LoginTests", "name" => "testLogout"}]
              } = response
 
+      # Only a Mix project with the run policy's flag gets a coverage scope.
+      refute Map.has_key?(response, "coverage_scope")
       assert_schema(response, "TestImpactRun", Spec.spec())
 
       assert {:ok, %{baseline_run_ids: [^baseline_run_id], requested_modules: ["AppTests"]}} =

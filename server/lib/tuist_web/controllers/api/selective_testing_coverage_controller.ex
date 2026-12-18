@@ -327,7 +327,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
              type: :string,
              description: "The platform the tests run on. Absent where the build system has none."
            },
-           git_branch: %Schema{type: :string, description: "The git branch, shown on the overview."},
+           git_branch: %Schema{
+             type: :string,
+             description:
+               "The git branch, shown on the overview and matched against the project's branch rules, which decide whether every test runs and at which level coverage is collected."
+           },
            scope: @scope_schema,
            coverage_policy: %Schema{
              type: :string,
@@ -394,17 +398,25 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
     %{auth_subject: subject, actor_account_id: actor_account_id, auth_token_id: token_id}
   end
 
+  defp coverage_scope(%{policy: %{"coverage" => scope}}), do: scope
+  defp coverage_scope(_run), do: nil
+
   defp run_response(%{outcome: "selected"} = run, skipped_tests) do
-    %{
-      id: run.id,
-      outcome: run.outcome,
-      counts: %{requested: run.requested_count, selected: run.selected_count, skipped: run.skipped_count},
-      skipped_tests: skipped_tests
-    }
+    put_present(
+      %{
+        id: run.id,
+        outcome: run.outcome,
+        counts: %{requested: run.requested_count, selected: run.selected_count, skipped: run.skipped_count},
+        skipped_tests: skipped_tests
+      },
+      :coverage_scope,
+      coverage_scope(run)
+    )
   end
 
   defp run_response(run, _skipped_tests) do
     %{id: run.id, outcome: run.outcome}
+    |> put_present(:coverage_scope, coverage_scope(run))
     |> put_present(:reason, run.reason)
     |> put_present(:matched_path, run.matched_path)
     |> put_present(:matched_pattern, run.matched_pattern)

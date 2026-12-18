@@ -67,6 +67,11 @@ defmodule Tuist.TestImpactAnalysis.Run do
     field :actor_account_id, :integer, default: 0
     field :auth_token_id, :string, default: ""
 
+    # The run policy's answer, for a client that asked for it
+    # (`Tuist.TestImpactAnalysis.RunPolicy`): the rule that matched and what
+    # it decided, as they were when the run asked. Nil for other clients.
+    field :policy, :map
+
     field :requested_count, :integer, default: 0
     field :skipped_count, :integer, default: 0
     field :selected_count, :integer, default: 0
@@ -114,6 +119,7 @@ defmodule Tuist.TestImpactAnalysis.Run do
       :auth_subject,
       :actor_account_id,
       :auth_token_id,
+      :policy,
       :requested_count,
       :skipped_count,
       :selected_count

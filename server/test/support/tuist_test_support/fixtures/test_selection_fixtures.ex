@@ -102,7 +102,8 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
           Keyword.get(attrs, :requested_count, if(outcome == "fallback", do: 0, else: length(selected) + skipped_count)),
         selected_count: Keyword.get(attrs, :selected_count, if(outcome == "fallback", do: 0, else: length(selected))),
         skipped_count: if(outcome == "fallback", do: Keyword.get(attrs, :skipped_count, 0), else: skipped_count),
-        skipped_modules: skipped_modules
+        skipped_modules: skipped_modules,
+        policy: Keyword.get(attrs, :policy)
       })
 
     decision = if decided?, do: store_decided(run, selected, skipped), else: %{}
@@ -184,6 +185,8 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
       scheme: Keyword.get(attrs, :scheme, "App"),
       platform: Keyword.get(attrs, :platform, "ios"),
       test_run_ids: Keyword.get(attrs, :test_run_ids, []),
+      measured_files: Keyword.get(attrs, :measured_files),
+      evidence_collected: Keyword.get(attrs, :evidence_collected, false),
       ran_at: Keyword.get(attrs, :ran_at, now),
       expires_at: DateTime.add(now, 31, :day)
     })

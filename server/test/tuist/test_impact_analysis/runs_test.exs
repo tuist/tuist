@@ -4,6 +4,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
 
   import Ecto.Query
 
+  alias Tuist.Accounts.Account
   alias Tuist.GitHistory
   alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.FileChanges
@@ -12,6 +13,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
   alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.DiffRecord
+  alias Tuist.TestImpactAnalysis.RunPolicy
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
@@ -45,6 +47,8 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
 
   # A full run of the baseline's tests at c1, `extra` merged into its attributes.
   defp c1_run(project, account, extra \\ %{}) do
+    {evidence_status, extra} = Map.pop(extra, :evidence_status, "")
+
     test_case = fn name, suite, duration ->
       %{name: name, test_suite_name: suite, status: "success", duration: duration}
     end
@@ -75,6 +79,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
             %{name: "CoreTests", status: "success", duration: 1, test_cases: [test_case.("testCore()", "CoreSuite", 50)]}
           ],
           coverage_evidence: %{
+            status: evidence_status,
             paths: @sources,
             scopes: [
               scope.("AppTests", "MathTests", "testAdd()", 0),
@@ -87,6 +92,21 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
         extra
       )
     )
+  end
+
+  # Another run of every test at c1 that recorded test-level evidence, which
+  # the fold makes a newer baseline that recorded (`Baseline.evidence_collected`).
+  defp record_evidence(project) do
+    c1_run(project, Repo.get!(Account, project.account_id), %{evidence_status: "collected"})
+  end
+
+  # A change to a file the baseline's runs didn't measure.
+  defp readme_change, do: %{path: "README.md", status: "M", blob: "new", affected_modules: []}
+
+  # The run policy applies to Mix projects with its flag on.
+  defp enable_policy(project) do
+    FunWithFlags.enable(:test_selection_run_policy, for_actor: project)
+    project |> Ecto.Changeset.change(build_system: :mix) |> Repo.update!()
   end
 
   defp params(attrs \\ %{}) do
@@ -304,7 +324,151 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert selected(project, run) == []
     end
 
-    test "selects on the default branch like on any other", %{project: project} do
+    test "follows the run policy and keeps the rules and its answer on the run", %{project: project} do
+      project = enable_policy(project)
+
+      # Default rules: the default branch runs every test, and records since
+      # no run of the scope reported test-level evidence. The change is to a
+      # file the baseline didn't measure, so it didn't diverge.
+      main = params(%{git_branch: project.default_branch, changed_files: [readme_change()]})
+      assert {:ok, %{run: run, skipped_tests: nil}} = Runs.create(project, main)
+
+      assert {run.outcome, run.reason} == {"fallback", "run_policy_all_tests"}
+
+      assert %{
+               "mode" => "all_record",
+               "tests" => "all",
+               "coverage" => "test",
+               "reason" => "not_recorded_recently",
+               "long_lived" => true,
+               "position" => 1,
+               "long_lived_branches" => ["{default_branch}"],
+               "rules" => [
+                 %{"branches" => ["{default_branch}"], "mode" => "all_record"},
+                 %{"branches" => ["*"], "mode" => "select"}
+               ]
+             } = run.policy
+
+      assert {:ok, %{policy: %{"coverage" => "test"}}} = Storage.get_run(project.id, run.id)
+
+      # The answer alone isn't evidence: the client may have overridden it, so
+      # until a baseline records evidence, the run keeps recording.
+      assert {:ok, %{run: %{policy: %{"coverage" => "test"}}}} = Runs.create(project, main)
+
+      record_evidence(project)
+
+      assert {:ok, %{run: %{outcome: "fallback", policy: %{"coverage" => "run", "reason" => "evidence_recent"}}}} =
+               Runs.create(project, main)
+
+      # Any other branch selects at run level.
+      assert {:ok, %{run: %{outcome: "selected", policy: %{"tests" => "select", "coverage" => "run"}}}} =
+               Runs.create(project, params())
+    end
+
+    test "auto selects while evidence is fresh, and runs every test to record when it isn't", %{project: project} do
+      project = enable_policy(project)
+
+      {:ok, _policy} =
+        RunPolicy.update(project, %{
+          long_lived_branches: ["{default_branch}"],
+          rules: [%{branches: ["{default_branch}"], mode: "auto"}, %{branches: ["*"], mode: "select"}]
+        })
+
+      main = params(%{git_branch: project.default_branch, changed_files: [readme_change()]})
+
+      assert {:ok, %{run: run}} = Runs.create(project, main)
+      assert {run.outcome, run.reason, run.policy["coverage"]} == {"fallback", "run_policy_all_tests", "test"}
+
+      record_evidence(project)
+
+      # The run keeps what the checks read: the fold stored the baseline's 4
+      # measured files, and the diff's one path isn't among them.
+      assert {:ok, %{run: %{outcome: "selected", policy: policy}}} = Runs.create(project, main)
+
+      assert %{
+               "coverage" => "run",
+               "reason" => "evidence_recent",
+               "measured_files" => 4,
+               "diff_files" => 1,
+               "changed_files" => 0,
+               "recorded_at" => "" <> _
+             } = policy
+
+      # One of the baseline's 4 measured files changed: more than 10%, so
+      # every test runs and records.
+      assert {:ok,
+              %{
+                run: %{
+                  reason: "run_policy_all_tests",
+                  policy: %{"coverage" => "test", "reason" => "baseline_diverged", "changed_files" => 1}
+                }
+              }} = Runs.create(project, params(%{git_branch: project.default_branch}))
+
+      # A tracked file changed: rather than selection's own fallback, which
+      # keeps module-hash skips, every test runs and records.
+      tracked = %{path: "mix.lock", status: "M", blob: "new", affected_modules: []}
+
+      assert {:ok, %{run: run}} =
+               Runs.create(project, %{main | changed_files: main.changed_files ++ [tracked]})
+
+      assert {run.outcome, run.reason} == {"fallback", "run_policy_all_tests"}
+      assert %{"coverage" => "test", "reason" => "tracked_file_changed"} = run.policy
+
+      # Without a baseline, too.
+      assert {:ok, %{run: %{reason: "run_policy_all_tests", policy: %{"reason" => "no_baseline"}}}} =
+               Runs.create(project, %{main | baseline_sha: nil})
+    end
+
+    test "runs every test without recording on a branch whose rule says so", %{project: project} do
+      project = enable_policy(project)
+
+      {:ok, _policy} =
+        RunPolicy.update(project, %{
+          long_lived_branches: ["{default_branch}"],
+          rules: [%{branches: ["gh-readonly-queue/**"], mode: "all"}, %{branches: ["*"], mode: "select"}]
+        })
+
+      # CoreTests was skipped by hash; the client runs it anyway on this reason.
+      modules = [%{name: "AppTests", skipped: false}, %{name: "CoreTests", skipped: true}]
+
+      assert {:ok, %{run: run}} =
+               Runs.create(project, params(%{git_branch: "gh-readonly-queue/main/pr-1-abc", modules: modules}))
+
+      assert {run.outcome, run.reason, run.policy["coverage"]} == {"fallback", "run_policy_all_tests", "run"}
+
+      assert {:ok, %{requested_modules: ["AppTests", "CoreTests"], skipped_modules: skipped}} =
+               Storage.get_run(project.id, run.id)
+
+      assert skipped == %{}
+    end
+
+    test "ignores the run policy without its flag, or for a project other than Mix", %{project: project, account: account} do
+      main = params(%{git_branch: project.default_branch})
+
+      # An Xcode project with the flag, on its own or its account, selects on
+      # the default branch as before, with no policy kept.
+      FunWithFlags.enable(:test_selection_run_policy, for_actor: project)
+      assert {:ok, %{run: %{outcome: "selected", policy: nil}}} = Runs.create(project, main)
+
+      # A Mix project without the flag, too.
+      mix = project |> Ecto.Changeset.change(build_system: :mix) |> Repo.update!()
+      FunWithFlags.disable(:test_selection_run_policy, for_actor: project)
+      assert {:ok, %{run: %{outcome: "selected", policy: nil}}} = Runs.create(mix, main)
+
+      # Enabled for its account, it follows the policy.
+      FunWithFlags.enable(:test_selection_run_policy, for_actor: account)
+      assert {:ok, %{run: %{reason: "run_policy_all_tests", policy: %{"mode" => "all_record"}}}} = Runs.create(mix, main)
+    end
+
+    test "selects on the default branch when a rule says so", %{project: project} do
+      project = enable_policy(project)
+
+      {:ok, _policy} =
+        RunPolicy.update(project, %{
+          long_lived_branches: ["{default_branch}"],
+          rules: [%{branches: ["*"], mode: "select"}]
+        })
+
       assert {:ok, %{run: %{outcome: "selected"}}} = Runs.create(project, params(%{git_branch: project.default_branch}))
     end
 

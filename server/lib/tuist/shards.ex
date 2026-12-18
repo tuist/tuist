@@ -718,20 +718,43 @@ defmodule Tuist.Shards do
   # reports with its tests, and the tests selection skipped within what the
   # shard runs. The catch-all shard runs every suite the other shards don't
   # own, so its list also covers those suites. A plan that distributes it by
-  # module gives every shard the run's whole skip list.
+  # module gives every shard the run's whole skip list. Shards never ask the
+  # server themselves, so each also carries the run's fallback reason and
+  # the coverage scope its run policy chose, which the plan job's client got
+  # from the runs request.
   defp put_skipped_tests(shard, _project, %ShardPlan{test_impact_run_id: nil}, _shard_index, _opts), do: shard
 
-  defp put_skipped_tests(shard, project, %ShardPlan{granularity: "module"} = plan, _shard_index, _opts) do
-    shard = Map.put(shard, :test_impact_run_id, plan.test_impact_run_id)
+  defp put_skipped_tests(shard, project, plan, shard_index, opts) do
+    shard
+    |> put_impact_run(project, plan.test_impact_run_id)
+    |> put_run_skips(project, plan, shard_index, opts)
+  end
 
+  defp put_impact_run(shard, project, run_id) do
+    shard = Map.put(shard, :test_impact_run_id, run_id)
+
+    case TestImpactAnalysis.Storage.get_run(project.id, run_id) do
+      {:ok, run} ->
+        shard
+        |> put_present(:test_impact_fallback_reason, if(run.outcome == "fallback", do: run.reason))
+        |> put_present(:coverage_scope, get_in(run.policy || %{}, ["coverage"]))
+
+      {:error, :not_found} ->
+        shard
+    end
+  end
+
+  defp put_present(map, _key, value) when value in [nil, ""], do: map
+  defp put_present(map, key, value), do: Map.put(map, key, value)
+
+  defp put_run_skips(shard, project, %ShardPlan{granularity: "module"} = plan, _shard_index, _opts) do
     case TestImpactAnalysis.Runs.skipped_tests(project.id, plan.test_impact_run_id) do
       nil -> shard
       skipped_tests -> Map.put(shard, :skipped_tests, skipped_tests)
     end
   end
 
-  defp put_skipped_tests(shard, project, plan, shard_index, opts) do
-    shard = Map.put(shard, :test_impact_run_id, plan.test_impact_run_id)
+  defp put_run_skips(shard, project, plan, shard_index, opts) do
     plan = preload_assignments(plan, [:test_suites, :modules])
     {own, other} = Enum.split_with(plan.test_suites, &(&1.shard_index == shard_index))
     own = MapSet.new(own, &{&1.module_name, &1.test_suite_name})

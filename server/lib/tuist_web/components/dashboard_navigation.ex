@@ -265,6 +265,7 @@ defmodule TuistWeb.DashboardNavigation do
           "/settings/integrations" -> dgettext("dashboard", "Integrations")
           "/settings/notifications" -> dgettext("dashboard", "Notifications")
           "/settings/bundles" -> dgettext("dashboard", "Bundles")
+          "/settings/test-selection" -> dgettext("dashboard", "Test selection")
           _ -> page.title
         end
 

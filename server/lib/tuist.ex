@@ -217,6 +217,8 @@ defmodule Tuist do
       TestImpactAnalysis,
       TestImpactAnalysis.Baselines,
       TestImpactAnalysis.BuildSystem,
+      TestImpactAnalysis.RunPolicy,
+      TestImpactAnalysis.RunPolicy.Rule,
       TestImpactAnalysis.Runs,
       TestImpactAnalysis.Storage,
       Shards,

@@ -552,6 +552,22 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Default-off enrollment in the test selection run policy
+  (`Tuist.TestImpactAnalysis.RunPolicy`): branch rules that decide, per CI
+  run, whether every test runs and when it records test-level evidence.
+  Enabled for a project or for its whole account; which build systems it
+  applies to is the policy's decision, not the flag's.
+  """
+  def test_selection_run_policy_enabled?(%Project{} = project, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :test_selection_run_policy,
+      project,
+      flag_enabled?(:test_selection_run_policy, project, flags) or
+        flag_enabled?(:test_selection_run_policy, %Tuist.Accounts.Account{id: project.account_id}, flags)
+    )
+  end
+
+  @doc """
   Persistent build inventories are opt-in per project. The kill switch stops
   derivation and hides the new surfaces without changing native ingestion.
   """

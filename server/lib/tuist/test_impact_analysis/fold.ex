@@ -35,6 +35,7 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Checkout
+  alias Tuist.TestImpactAnalysis.RunPolicy
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
   alias Tuist.TestImpactAnalysis.TrackedFiles
@@ -79,16 +80,26 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   end
 
   # One row per scope and set of runs: the id is derived from them, so a fold
-  # that repeats writes nothing, and a later full run adds a newer row.
-  defp insert_baseline(project, {repository_id, commit_sha, scheme, platform} = scope, runs) do
+  # that repeats writes nothing, and a later full run adds a newer row. A new
+  # row keeps what the run policy reads (`RunPolicy`): its measured files,
+  # counted once here rather than at every decision, and whether a run
+  # recorded test-level evidence.
+  defp insert_baseline(project, scope, runs) do
     run_ids = runs |> Enum.map(& &1.test_run_id) |> Enum.sort()
+    id = snapshot_id(["baseline", project.id | Tuple.to_list(scope)] ++ run_ids)
+
+    if not Repo.exists?(from(b in Baseline, where: b.id == ^id)),
+      do: insert_baseline(project, scope, runs, run_ids, id)
+  end
+
+  defp insert_baseline(project, {repository_id, commit_sha, scheme, platform}, runs, run_ids, id) do
     ran_at = runs |> Enum.map(&utc(&1.ran_at)) |> Enum.max(DateTime)
 
     Repo.insert_all(
       Baseline,
       [
         %{
-          id: snapshot_id(["baseline", project.id | Tuple.to_list(scope)] ++ run_ids),
+          id: id,
           project_id: project.id,
           repository_id: repository_id,
           commit_sha: commit_sha,
@@ -97,6 +108,8 @@ defmodule Tuist.TestImpactAnalysis.Fold do
           git_branch: Map.get(List.first(runs), :git_branch) || "",
           test_run_ids: run_ids,
           dirty_impact_run_id: Map.get(List.first(runs), :dirty_impact_run_id),
+          measured_files: RunPolicy.measured_files(project.id, run_ids),
+          evidence_collected: Enum.any?(runs, &(Map.get(&1, :coverage_evidence_status) == "collected")),
           ran_at: ran_at,
           expires_at: expires_at(ran_at),
           inserted_at: DateTime.truncate(DateTime.utc_now(), :second)

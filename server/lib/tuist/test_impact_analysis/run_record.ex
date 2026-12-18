@@ -45,6 +45,7 @@ defmodule Tuist.TestImpactAnalysis.RunRecord do
     field :dirty_statuses, {:array, :string}, default: []
     field :dirty_blobs, {:array, :string}, default: []
     field :dirty_head_blobs, {:array, :string}, default: []
+    field :policy, :map
     field :requested_count, :integer, default: 0
     field :skipped_count, :integer, default: 0
     field :selected_count, :integer, default: 0

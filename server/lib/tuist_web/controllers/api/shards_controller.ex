@@ -631,6 +631,8 @@ defmodule TuistWeb.API.ShardsController do
     response
     |> put_present(:skipped_tests, Map.get(result, :skipped_tests))
     |> put_present(:test_impact_run_id, Map.get(result, :test_impact_run_id))
+    |> put_present(:test_impact_fallback_reason, Map.get(result, :test_impact_fallback_reason))
+    |> put_present(:coverage_scope, Map.get(result, :coverage_scope))
   end
 
   defp put_present(response, _key, nil), do: response

@@ -2449,6 +2449,7 @@ defmodule TuistWeb.Router do
       live "/settings/automations/:automation_id", ProjectAutomationLive, :legacy_project
       live "/settings/bundles", ProjectBundleSettingsLive
       live "/settings/notifications", ProjectNotificationsLive
+      live "/settings/test-selection", ProjectTestSelectionSettingsLive
     end
 
     # Redirects for renamed routes

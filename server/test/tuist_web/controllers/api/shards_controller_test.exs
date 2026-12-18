@@ -142,6 +142,8 @@ defmodule TuistWeb.API.ShardsControllerTest do
       # to restore it from, so its report reads it from here.
       shard = get_lagging_shard(conn, user, project, response["id"], 0, :reference, & &1, "github-123-impact")
       assert shard["test_impact_run_id"] == run.id
+      refute Map.has_key?(shard, "test_impact_fallback_reason")
+      refute Map.has_key?(shard, "coverage_scope")
     end
 
     test "answers a retryable 503 for an impact run it can't read, storing no plan", %{
@@ -164,12 +166,21 @@ defmodule TuistWeb.API.ShardsControllerTest do
       assert Repo.aggregate(from(r in RecentShardPlan, where: r.project_id == ^project.id), :count) == 0
     end
 
-    test "plans as without a selection when the run fell back, keeping the run", %{
+    test "plans as without a selection when the run fell back, keeping the run and its policy's answer", %{
       conn: conn,
       user: user,
       project: project
     } do
-      run = TestSelectionFixtures.run_fixture(project_id: project.id, outcome: "fallback", baseline_sha: nil)
+      # Shards never ask the server themselves: each learns from its read
+      # that the run policy ran every test, and at which coverage scope.
+      run =
+        TestSelectionFixtures.run_fixture(
+          project_id: project.id,
+          outcome: "fallback",
+          reason: "run_policy_all_tests",
+          baseline_sha: nil,
+          policy: %{"mode" => "all_record", "tests" => "all", "coverage" => "test"}
+        )
 
       response =
         conn
@@ -188,6 +199,7 @@ defmodule TuistWeb.API.ShardsControllerTest do
 
       shard = get_lagging_shard(conn, user, project, response["id"], 0, :reference, & &1, "github-123-impact")
       assert shard["test_impact_run_id"] == run.id
+      assert {shard["test_impact_fallback_reason"], shard["coverage_scope"]} == {"run_policy_all_tests", "test"}
       refute Map.has_key?(shard, "skipped_tests")
     end
 

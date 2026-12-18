@@ -1,0 +1,400 @@
+<div id="project-test-selection-settings">
+  <h1 data-part="title">
+    {@selected_project.name}
+  </h1>
+
+  <.tab_menu_horizontal>
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_projects", "General")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings"}
+    />
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_projects", "Integrations")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/integrations"}
+    />
+    <.tab_menu_horizontal_item
+      :if={Tuist.Projects.Project.xcode_project?(@selected_project)}
+      label={dgettext("dashboard_projects", "Notifications")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/notifications"}
+    />
+    <.tab_menu_horizontal_item
+      :if={Tuist.Projects.Project.supports_bundles?(@selected_project)}
+      label={dgettext("dashboard_projects", "Bundles")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/bundles"}
+    />
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_projects", "Test selection")}
+      selected={true}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/test-selection"}
+    />
+  </.tab_menu_horizontal>
+
+  <h2 data-part="subtitle">
+    {dgettext("dashboard_projects", "Test selection")}
+  </h2>
+
+  <.alert
+    :if={not @has_impact_runs?}
+    id="test-selection-setup"
+    status="information"
+    type="secondary"
+    size="large"
+    title={dgettext("dashboard_projects", "Set up code coverage and test selection")}
+    description={
+      dgettext(
+        "dashboard_projects",
+        "These rules apply once your CI runs tests with Tuist's test selection. Turn on code coverage and test selection in your project first."
+      )
+    }
+  >
+    <:action>
+      <.link_button
+        label={dgettext("dashboard_projects", "Code coverage guide")}
+        href={coverage_docs_url(@selected_project)}
+        target="_blank"
+        size="medium"
+        variant="primary"
+      />
+    </:action>
+    <:action>
+      <.link_button
+        label={dgettext("dashboard_projects", "Test selection guide")}
+        href={selective_testing_docs_url(@selected_project)}
+        target="_blank"
+        size="medium"
+        variant="primary"
+      />
+    </:action>
+  </.alert>
+
+  <.card_section data-part="test-selection-card-section" id="long-lived-branches">
+    <div data-part="header">
+      <div data-part="title-group">
+        <span data-part="title">
+          {dgettext("dashboard_projects", "Long-lived branches")}
+        </span>
+        <span data-part="subtitle">
+          {dgettext(
+            "dashboard_projects",
+            "Branches that behave like the default branch in Git history, code coverage and test selection. Rules can refer to them as {long_lived_branches}."
+          )}
+        </span>
+      </div>
+      <.modal
+        id="add-long-lived-branch-modal"
+        title={dgettext("dashboard_projects", "Add long-lived branch")}
+        header_size="large"
+        on_dismiss="close_branch_modal"
+      >
+        <:trigger :let={attrs}>
+          <.button
+            label={dgettext("dashboard_projects", "Add branch")}
+            variant="secondary"
+            size="medium"
+            {attrs}
+          />
+        </:trigger>
+        <.content_divider />
+        <div data-part="automation-form">
+          <form phx-change="update_branch_form" phx-submit="add_long_lived_branch">
+            <.text_input
+              type="basic"
+              id="long-lived-branch-input"
+              name="branch"
+              label={dgettext("dashboard_projects", "Branch or pattern")}
+              hint={
+                dgettext(
+                  "dashboard_projects",
+                  "For example release/*. Use ** to match across slashes."
+                )
+              }
+              value={@branch_form}
+              error={@branch_form_error}
+              placeholder="release/*"
+            />
+          </form>
+        </div>
+        <:footer>
+          <.modal_footer>
+            <:action>
+              <.button
+                label={dgettext("dashboard_projects", "Cancel")}
+                variant="secondary"
+                phx-click="close_branch_modal"
+              />
+            </:action>
+            <:action>
+              <.button
+                label={dgettext("dashboard_projects", "Add")}
+                variant="primary"
+                phx-click="add_long_lived_branch"
+              />
+            </:action>
+          </.modal_footer>
+        </:footer>
+      </.modal>
+    </div>
+    <div data-part="content">
+      <div data-part="tags">
+        <.tag
+          :for={branch <- @long_lived_branches}
+          id={"long-lived-#{branch}"}
+          label={
+            if branch == "{default_branch}",
+              do:
+                dgettext("dashboard_projects", "%{branch} (default branch)",
+                  branch: @selected_project.default_branch
+                ),
+              else: branch
+          }
+          icon="git_branch"
+          dismissible={branch != "{default_branch}"}
+          on_dismiss="remove_long_lived_branch"
+          dismiss_value={branch}
+        />
+      </div>
+    </div>
+  </.card_section>
+
+  <.card_section data-part="test-selection-card-section" id="branch-rules">
+    <div data-part="header">
+      <div data-part="title-group">
+        <span data-part="title">
+          {dgettext("dashboard_projects", "Branch rules")}
+        </span>
+        <span data-part="subtitle">
+          {dgettext(
+            "dashboard_projects",
+            "Decide which tests run on each branch and when they record what each test executed. Coverage follows your project's configuration. The first rule that matches a run's branch wins."
+          )}
+        </span>
+      </div>
+      <div data-part="actions">
+        <.button
+          label={dgettext("dashboard_projects", "Reset to defaults")}
+          variant="secondary"
+          size="medium"
+          phx-click="reset_rules"
+          data-confirm={
+            dgettext("dashboard_projects", "Reset the rules and long-lived branches?")
+          }
+        />
+        <.modal
+          id="rule-modal"
+          title={
+            if @rule_form_id,
+              do: dgettext("dashboard_projects", "Edit rule"),
+              else: dgettext("dashboard_projects", "Add rule")
+          }
+          header_size="large"
+          on_dismiss="close_rule_modal"
+        >
+          <:trigger :let={attrs}>
+            <.button
+              label={dgettext("dashboard_projects", "Add rule")}
+              variant="secondary"
+              size="medium"
+              phx-click="open_rule_modal"
+              {attrs}
+            />
+          </:trigger>
+          <.content_divider />
+          <div data-part="automation-form">
+            <form phx-change="update_rule_branches" phx-submit="save_rule">
+              <.text_input
+                :if={!catch_all?(@rule_form_id && Enum.find(@rules, &(&1.id == @rule_form_id)))}
+                type="basic"
+                id="rule-branches-input"
+                name="branches"
+                label={dgettext("dashboard_projects", "Branches")}
+                hint={
+                  dgettext(
+                    "dashboard_projects",
+                    "Comma-separated patterns, such as gh-readonly-queue/**, release/*, {default_branch} or {long_lived_branches}."
+                  )
+                }
+                value={@rule_form_branches}
+                error={@rule_form_error}
+                placeholder="gh-readonly-queue/**"
+              />
+            </form>
+            <div data-part="form-row" data-size="dropdown">
+              <label data-part="label">{dgettext("dashboard_projects", "Mode")}</label>
+              <.dropdown id="rule-mode-dropdown" label={mode_label(@rule_form_mode)}>
+                <.menu_item
+                  :for={value <- @modes}
+                  value={value}
+                  label={mode_label(value)}
+                  on_click="update_rule_mode"
+                  phx-value-data={value}
+                  selected={@rule_form_mode == value}
+                />
+              </.dropdown>
+            </div>
+            <.hint_text label={mode_description(@rule_form_mode, @selected_project)} />
+          </div>
+          <:footer>
+            <.modal_footer>
+              <:action>
+                <.button
+                  label={dgettext("dashboard_projects", "Cancel")}
+                  variant="secondary"
+                  phx-click="close_rule_modal"
+                />
+              </:action>
+              <:action>
+                <.button
+                  label={dgettext("dashboard_projects", "Save")}
+                  variant="primary"
+                  phx-click="save_rule"
+                />
+              </:action>
+            </.modal_footer>
+          </:footer>
+        </.modal>
+      </div>
+    </div>
+    <div data-part="content">
+      <.table
+        id="branch-rules-table"
+        rows={Enum.with_index(@rules, 1)}
+        row_key={fn {rule, _} -> "rule-#{rule.id}" end}
+      >
+        <:col :let={{_rule, index}} label="#">
+          <.text_cell label={Integer.to_string(index)} />
+        </:col>
+        <:col :let={{rule, _}} label={dgettext("dashboard_projects", "Branches")}>
+          <.text_cell
+            label={branches_label(rule.branches)}
+            sublabel={
+              if catch_all?(rule),
+                do: dgettext("dashboard_projects", "Always last; can't be deleted")
+            }
+            icon="git_branch"
+          />
+        </:col>
+        <:col :let={{rule, _}} label={dgettext("dashboard_projects", "Mode")}>
+          <.badge_cell
+            label={mode_label(rule.mode)}
+            color={badge_color(rule.mode)}
+            style="light-fill"
+          />
+        </:col>
+        <:col :let={{rule, index}} label="">
+          <.button_cell>
+            <:button :if={!catch_all?(rule)}>
+              <.button
+                icon_only
+                size="small"
+                variant="secondary"
+                aria-label={dgettext("dashboard_projects", "Move up")}
+                disabled={index == 1}
+                phx-click="move_rule"
+                phx-value-id={rule.id}
+                phx-value-direction="up"
+              >
+                <.icon name="chevron_up" />
+              </.button>
+            </:button>
+            <:button :if={!catch_all?(rule)}>
+              <.button
+                icon_only
+                size="small"
+                variant="secondary"
+                aria-label={dgettext("dashboard_projects", "Move down")}
+                disabled={index >= length(@rules) - 1}
+                phx-click="move_rule"
+                phx-value-id={rule.id}
+                phx-value-direction="down"
+              >
+                <.icon name="chevron_down" />
+              </.button>
+            </:button>
+            <:button>
+              <.button
+                icon_only
+                size="small"
+                variant="secondary"
+                aria-label={dgettext("dashboard_projects", "Edit rule")}
+                phx-click="edit_rule"
+                phx-value-id={rule.id}
+              >
+                <.icon name="pencil" />
+              </.button>
+            </:button>
+            <:button :if={!catch_all?(rule)}>
+              <.button
+                icon_only
+                size="small"
+                variant="secondary"
+                aria-label={dgettext("dashboard_projects", "Delete rule")}
+                phx-click="delete_rule"
+                phx-value-id={rule.id}
+                data-confirm={dgettext("dashboard_projects", "Delete this rule?")}
+              >
+                <.icon name="trash" />
+              </.button>
+            </:button>
+          </.button_cell>
+        </:col>
+      </.table>
+      <form phx-change="try_branch" onsubmit="return false">
+        <.text_input
+          type="search"
+          show_suffix={false}
+          id="try-branch-input"
+          name="branch"
+          label={dgettext("dashboard_projects", "Check a branch")}
+          hint={
+            dgettext(
+              "dashboard_projects",
+              "Type a branch name to see which rule decides its runs."
+            )
+          }
+          value={@try_branch}
+          placeholder={@selected_project.default_branch}
+        />
+      </form>
+      <%= if String.trim(@try_branch) != "" do %>
+        <% result =
+          evaluate(
+            String.trim(@try_branch),
+            @rules,
+            @long_lived_branches,
+            @selected_project.default_branch
+          ) %>
+        <.alert
+          id="try-branch-result"
+          status="information"
+          type="secondary"
+          size="large"
+          title={
+            dgettext(
+              "dashboard_projects",
+              "Rule %{position} (%{branches}): %{mode}",
+              position: result.position,
+              branches: branches_label(result.rule.branches),
+              mode: mode_label(result.rule.mode)
+            )
+          }
+          description={
+            Enum.join(
+              [
+                mode_description(result.rule.mode, @selected_project),
+                if(result.long_lived,
+                  do: dgettext("dashboard_projects", "This branch is long-lived."),
+                  else: dgettext("dashboard_projects", "This branch isn't long-lived.")
+                )
+              ],
+              " "
+            )
+          }
+        />
+      <% end %>
+    </div>
+  </.card_section>
+</div>
