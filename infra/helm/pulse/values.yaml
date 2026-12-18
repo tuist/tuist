@@ -174,7 +174,7 @@ cluster:
     tls:
       mode:
         staging: "quorum"
-        canary: "internal"
+        canary: "quorum-serve"
         production: "internal"
     heap: 512m
     # Hetzner's smallest volume.
