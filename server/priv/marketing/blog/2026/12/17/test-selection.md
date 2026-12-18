@@ -86,7 +86,7 @@ tuist cargo test --workspace
 
 </div>
 <div data-part="panel" data-index="1" role="tabpanel" data-hidden="true">
-<template data-part="copy-source"># mix.exs, inside project/0&#10;tuist: [selective_testing: [strategy: :coverage]]&#10;&#10;# main&#10;TUIST_TEST_SELECTIVE_TESTING=0 mix test&#10;&#10;# Pull requests&#10;mix test</template>
+<template data-part="copy-source"># mix.exs, inside project/0&#10;tuist: [selective_testing: [strategy: :coverage]]&#10;&#10;# main&#10;mix test --no-selective-testing&#10;&#10;# Pull requests&#10;mix test</template>
 
 ```elixir
 # mix.exs, inside project/0
@@ -95,7 +95,7 @@ tuist: [selective_testing: [strategy: :coverage]]
 
 ```bash
 # main
-TUIST_TEST_SELECTIVE_TESTING=0 mix test
+mix test --no-selective-testing
 
 # Pull requests
 mix test
