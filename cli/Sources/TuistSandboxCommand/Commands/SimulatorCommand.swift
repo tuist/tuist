@@ -125,10 +125,6 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     public var jsonThroughNoora: Bool { true }
 
-    public func validate() throws {
-        if open, platform == .android { throw ValidationError("--open shows iOS simulators only.") }
-    }
-
     public func run() async throws {
         try await SandboxCommandService().createSimulator(
             options: options.values,
