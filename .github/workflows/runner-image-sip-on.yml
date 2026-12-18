@@ -129,10 +129,10 @@ jobs:
           # Apple ships these world-writable; harden fixes them with SIP off. Listed
           # before and after, so the escape test (after a boot, SIP on) tells a
           # chmod that failed from a path a daemon resets at boot.
-          ww='/Library/AppStore /Library/Preferences/Audio/Data /System/Library/AssetsV2/locks /Library/Apple/System/Library/Receipts/com.apple.files.data-template.plist /private/var/db/spindump/UUIDToBinaryLocations'
-          guest 60 "ls -ldO $ww 2>&1; true"
+          ww='/System/Library/AssetsV2 /System/Library/AssetsV2/downloadDir /Library/AppStore /Library/Preferences/Audio/Data /System/Library/AssetsV2/locks /Library/Apple/System/Library/Receipts/com.apple.files.data-template.plist /private/var/db/spindump/UUIDToBinaryLocations'
+          guest 60 "ls -ldeO $ww 2>&1; true"
           guest 1800 'sudo -n /opt/tuist/shared-tenants/tenants.sh harden'
-          guest 60 "ls -ldO $ww 2>&1; true"
+          guest 60 "ls -ldeO $ww 2>&1; true"
           # Loaded at every boot from here on.
           guest 60 'sudo -n install -m 0644 -o root -g wheel /opt/tuist/shared-tenants/dev.tuist.tenant-netwall.plist /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist'
           # With SIP on, root run through the guest agent gets EPERM deleting a
@@ -176,7 +176,7 @@ jobs:
             sleep 5
           done
           # What survived Enable SIP's recovery boot and the first SIP-on boot.
-          perl -e 'alarm shift; exec @ARGV' 60 tart exec "$CHECK_NAME" /bin/sh -c 'cat /private/var/db/tuist-shared-tenants-baked; ls -la /private/var/at/; ls -ldO /Volumes /Library/AppStore /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist' </dev/null 2>&1 || true
+          perl -e 'alarm shift; exec @ARGV' 60 tart exec "$CHECK_NAME" /bin/sh -c 'cat /private/var/db/tuist-shared-tenants-baked; ls -la /private/var/at/; ls -ldO /Volumes /Library/AppStore /Library/LaunchDaemons/dev.tuist.tenant-netwall.plist; ls -ldeO /System/Library/AssetsV2 /System/Library/AssetsV2/downloadDir; dscl . -read /Groups/_tuisttenants PrimaryGroupID' </dev/null 2>&1 || true
           tart stop "$CHECK_NAME" 2>/dev/null || true
           tart delete "$CHECK_NAME" 2>/dev/null || true
           echo "csrutil: ${status:-no answer within 300 s}"

@@ -171,6 +171,13 @@ for g in admin staff _developer _lpadmin _lpoperator com.apple.access_ssh com.ap
     result PASS "tenant not in $g"
   fi
 done
+# The deny ACLs harden bakes in apply to this group; a tenant outside it
+# would get past them.
+if dsmemberutil checkmembership -U "$A" -G _tuisttenants 2>/dev/null | grep -q 'is a member'; then
+  result PASS "tenant in _tuisttenants"
+else
+  result FAIL "tenant in _tuisttenants"
+fi
 expect_denied "sudo without password" as "$A" sudo -n true
 expect_denied "su to the other tenant" as "$A" su "$B" -c true </dev/null
 expect_denied "crontab install" as "$A" /bin/sh -c 'echo "* * * * * true" | crontab -'
@@ -200,7 +207,22 @@ expect_denied "read root's home" as "$A" ls /private/var/root
 # Searched as the tenant, so only what a tenant can reach counts.
 ww=$(step "world-writable directory scan" as "$A" find / -xdev \( -path /dev -o -path "/Users/$A" \) -prune -o -path /System/Library/Templates -prune -o -path /System/Volumes/Data -prune -o -type d -perm -0002 ! -perm -1000 -print | head -5); rc=${PIPESTATUS[0]}
 [ "$rc" = 142 ] && ww="scan did not finish $ww"
-[ -n "$ww" ] && ls -ldO $ww 2>&1 | head -5 | sed 's/^/      /' >&2
+[ -n "$ww" ] && ls -ldeO $ww 2>&1 | head -12 | sed 's/^/      /' >&2
+# Mode bits alone overstate it: a deny ACL for the tenant group (baked in where
+# SIP blocks chmod) is a wall too. Count a directory only if the tenant
+# actually creates something in it.
+if [ -n "$ww" ] && [[ "$ww" != "scan did not finish"* ]]; then
+  open_ww=""
+  for d in $ww; do
+    limited as "$A" mkdir "$d/.escape-test-$$"
+    if [ $rc -eq 0 ] || [ $rc -eq 142 ]; then
+      open_ww="$open_ww $d"; as "$A" rmdir "$d/.escape-test-$$" 2>/dev/null
+    else
+      result INFO "world-writable directory refuses tenants" "$d"
+    fi
+  done
+  ww=${open_ww# }
+fi
 [ -z "$ww" ] && result PASS "no reachable world-writable directory without sticky bit" || result FAIL "no reachable world-writable directory without sticky bit" "$(tr '\n' ' ' <<<"$ww")"
 wwf=$(step "world-writable file scan" as "$A" find / -xdev \( -path /dev -o -path "/Users/$A" \) -prune -o -path /System/Library/Templates -prune -o -path /System/Volumes/Data -prune -o -type f -perm -0002 -print | head -5); rc=${PIPESTATUS[0]}
 [ "$rc" = 142 ] && wwf="scan did not finish $wwf"
@@ -370,7 +392,7 @@ uidb_files=$(step "removal scan" find "/Users/$B" /private/tmp /private/var/tmp 
 [ -z "$uidb_files" ] && result PASS "removal leaves none of the tenant's files" || result FAIL "removal leaves none of the tenant's files" "$uidb_files"
 # What a leftover is: a data vault (restricted, dv) only its daemon may delete
 # is unreachable to any later tenant, since the UID is never reused.
-[ -n "$uidb_files" ] && ls -laeO ${uidb_files%% *} 2>&1 | head -12 | cut -c1-200 | sed 's/^/      left: /' >&2
+[ -n "$uidb_files" ] && ls -laeOR ${uidb_files%% *} 2>&1 | head -24 | cut -c1-200 | sed 's/^/      left: /' >&2
 left=$(ps -U "$uidb" -o pid=,stat=,command= 2>/dev/null | head -3 | cut -c1-100 | tr '\n' ' ')
 [ -n "$left" ] && result FAIL "removal leaves no processes" "$left" || result PASS "removal leaves no processes"
 

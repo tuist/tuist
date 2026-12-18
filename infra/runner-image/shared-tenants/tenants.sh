@@ -17,6 +17,11 @@ STATE_DIR=/var/db/tuist-tenants
 # Directories every user can write to. Tenants may create entries but not list
 # or read others' (1733); removal sweeps them for the tenant's files.
 SHARED_DIRS=(/private/tmp /private/var/tmp /Users/Shared)
+# Every tenant is a member, so ACLs baked in with SIP off can wall tenants out
+# of SIP-protected paths macOS keeps world-writable. Outside the tenant range.
+TENANT_GROUP=_tuisttenants
+TENANT_GROUP_ID=60100
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 die() { echo "tenants.sh: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
@@ -64,6 +69,19 @@ harden() {
     -type d -perm -0002 ! -perm -1000 -print0 2>/dev/null | xargs -0 chmod +t 2>&1 | sed 's/^/tenants.sh: /' >&2 || true
   sudo -u nobody find / -xdev \( -path /dev -o -path /Users \) -prune -o \
     -type f -perm -0002 -print0 2>/dev/null | xargs -0 chmod o-w 2>&1 | sed 's/^/tenants.sh: /' >&2 || true
+
+  # macOS creates /System/Library/AssetsV2/downloadDir world-writable without
+  # the sticky bit after every boot, under SIP, where chmod gets EPERM. An
+  # inheritable deny on AssetsV2, set here with SIP off, reaches every folder
+  # created under it later: tenants can't create, delete or rename in any of
+  # them. Daemons are not tenants and are unaffected.
+  bounded "creating $TENANT_GROUP" /bin/sh -c "dscl . -read /Groups/$TENANT_GROUP >/dev/null 2>&1 || dseditgroup -o create -i $TENANT_GROUP_ID -r 'Tuist tenants' $TENANT_GROUP"
+  local d deny="group:$TENANT_GROUP deny add_file,add_subdirectory,delete_child,delete,writeattr,writeextattr,writesecurity,chown,file_inherit,directory_inherit"
+  for d in /System/Library/AssetsV2 /System/Library/AssetsV2/*/ /System/Library/AssetsV2/*/*/; do
+    [ -d "$d" ] || continue
+    ls -led "$d" | grep -q "group:$TENANT_GROUP deny" && continue
+    chmod +a "$deny" "$d" 2>&1 | sed 's/^/tenants.sh: /' >&2 || true
+  done
 
   # Default umask for every launchd user domain (applies from the next boot);
   # exec sets it for commands started before then.
@@ -143,6 +161,7 @@ create() {
   dscl . -create "/Users/$name" RealName "Tuist tenant $name"
   dscl . -create "/Users/$name" Password '*'
   dscl . -create "/Users/$name" IsHidden 1
+  dscl . -append "/Groups/$TENANT_GROUP" GroupMembership "$name"
   createhomedir -c -u "$name" >/dev/null
   chown -R "$name:$name" "$home"
   chmod 700 "$home"
@@ -170,6 +189,11 @@ remove() {
   is_tenant "$name" || die "not a tenant: $name"
   uid=$(tenant_uid "$name")
 
+  # LaunchServices keeps the tenant's database in a data vault under its
+  # /var/folders directory, which root can't empty with SIP on. Its own
+  # LaunchServices can, so delete it while the tenant's domain still runs.
+  BOUND=30 bounded "lsregister -delete as $name" launchctl asuser "$uid" sudo -u "$name" "$LSREGISTER" -delete
+
   # Stop everything the tenant runs, then make sure nothing came back.
   launchctl bootout "user/$uid" 2>/dev/null || true
   launchctl bootout "gui/$uid" 2>/dev/null || true
@@ -182,6 +206,9 @@ remove() {
 
   local userdir
   userdir=$(dirname "$(sudo -u "$name" getconf DARWIN_USER_DIR)")
+  # dirhelper flags the per-user folders sunlnk (no unlink), which rm can't
+  # pass; root may clear it, SIP permitting.
+  chflags -R nosunlnk,nouchg,noschg "$userdir" 2>&1 | sed 's/^/tenants.sh: /' >&2 || true
   rm -rf "/Users/$name" "$userdir" "/private/var/db/mds/messages/$uid" ||
     echo "tenants.sh: could not delete all of $name's home and folders" >&2
   rm -f "/private/var/db/com.apple.xpc.launchd/disabled.$uid.plist" \
@@ -203,6 +230,7 @@ remove() {
     BOUND=120 bounded "dscl . -delete /Users/$name" dscl . -delete "/Users/$name"
   fi
   dscl . -read "/Users/$name" >/dev/null 2>&1 && die "could not delete the user $name"
+  dscl . -delete "/Groups/$TENANT_GROUP" GroupMembership "$name" 2>/dev/null || true
   dscl . -read "/Groups/$name" >/dev/null 2>&1 &&
     BOUND=60 bounded "dscl . -delete /Groups/$name" dscl . -delete "/Groups/$name"
 }
