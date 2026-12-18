@@ -158,7 +158,7 @@ test('federation issuer discovery and keys are readable by Anthropic', () => {
 test('marketing route shapes across locales and guide roots', () => {
   const pages = ['/blog', '/blog/2026/09/09/bazel', '/blog/2026/09/09/bazel/iframe.html',
     '/changelog', '/changelog/2026.09.05-bazel-build-insights', '/customers', '/cache', '/previews', '/pricing',
-    '/compute', '/runners', '/tests', '/about', '/brand', '/download', '/newsletter', '/newsletter/issues/12', '/privacy',
+    '/compute', '/runners', '/sandboxes', '/tests', '/about', '/brand', '/download', '/newsletter', '/newsletter/issues/12', '/privacy',
     '/data-processing-addendum', '/trademark-guidelines'];
   checkPaths([...pages, '/', '/customers/acme', '/blog/rss.xml', '/blog/atom.xml',
     '/changelog/rss.xml', '/changelog/atom.xml', '/rss.xml',
@@ -179,6 +179,7 @@ test('combined rules protect deeper dashboards, auth and case-variant account pa
     '/blogs/acme/builds', '/changelogs/acme/builds', '/globe', '/en', '/xx/blog/2026/09/09/bazel',
     '/blog/acme/builds', '/Blog/acme/builds', '/changelog/acme/builds', '/Changelog/acme/builds',
     '/runners/acme/builds', '/es/runners/builds', '/Runners/acme/builds',
+    '/sandboxes/acme/builds', '/es/sandboxes/builds', '/Sandboxes/acme/builds', '/sandboxes/nodes/connect',
     '/newsletter/issues/builds', '/Newsletter/issues/builds', '/es/Customers/builds',
     '/blog/2026/09/09/bazel/builds', '/blog/2026/09/09/bazel%2Fbuilds',
     '/es/blog/2026/09/09/bazel/iframe.html/builds', '/newsletter/issues/12/builds'], either, false, methods);
@@ -193,13 +194,13 @@ test('combined rules protect deeper dashboards, auth and case-variant account pa
 });
 
 test('marketing rule permits only reads on dashboard host', () => {
-  checkPaths(['/pricing', '/newsletter', '/runners'], (p, m) => exempt(marketingRule, p, m), false, writes);
+  checkPaths(['/pricing', '/newsletter', '/runners', '/sandboxes'], (p, m) => exempt(marketingRule, p, m), false, writes);
   assert.equal(exempt(marketingRule, '/pricing', 'GET', 'search.tuist.dev'), false);
 });
 
 test('marketing HTML trailing slashes are exempt and counted without opening other paths', () => {
   const localized = ['/blog/', '/blog/2024/02/07/unveiling-tuist-4-and-tuist-cloud/',
-    '/cache/', '/runners/', '/pricing/', '/changelog/release/', '/customers/example/', '/newsletter/issues/12/'];
+    '/cache/', '/runners/', '/sandboxes/', '/pricing/', '/changelog/release/', '/customers/example/', '/newsletter/issues/12/'];
   const paths = [...localized, '/compare/', '/build-systems/', '/case-studies/example/', '/wrapped/'];
   for (const locale of locales.filter((value) => value !== 'en')) {
     paths.push(`/${locale}/`, ...localized.map((path) => `/${locale}${path}`));
@@ -274,7 +275,7 @@ test('both crawler classes count header-free public reads and retain existing pu
       request['http.request.method'] = method;
       assert.equal(evaluate(rule, request), true, `${file}: ${method}`);
       for (const path of ['/pricing', '/blog/2026/11/06/continuous-localization', '/es/customers/acme',
-        '/newsletter/issues/12', '/robots.txt', '/runners', '/es/runners',
+        '/newsletter/issues/12', '/robots.txt', '/runners', '/es/runners', '/sandboxes', '/es/sandboxes',
         '/llms-full.txt', '/marketing-markdown/missing', '/en/docs/guides/install-tuist', '/ar/docs-markdown/']) {
         request[field] = path;
         assert.equal(evaluate(counts[index], request), true, `${file}: ${method} ${path}`);
