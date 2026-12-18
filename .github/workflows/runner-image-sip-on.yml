@@ -177,7 +177,7 @@ jobs:
             sleep 5
           done
           # What survived Enable SIP's recovery boot and the first SIP-on boot.
-          perl -e 'alarm shift; exec @ARGV' 60 tart exec "$CHECK_NAME" /bin/sh -c 'cat /private/var/db/tuist-shared-tenants-baked; ls -la /private/var/at/; ls -ldO /Volumes /Library/AppStore /opt/tuist/tart-guest-agent /Library/LaunchDaemons/dev.tuist.tenant-*.plist; ls -ldeO /System/Library/AssetsV2 /System/Library/AssetsV2/downloadDir; dscl . -read /Groups/_tuisttenants PrimaryGroupID; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock' </dev/null 2>&1 || true
+          perl -e 'alarm shift; exec @ARGV' 60 tart exec "$CHECK_NAME" /bin/sh -c 'cat /private/var/db/tuist-shared-tenants-baked; ls -la /private/var/at/; ls -ldO /Volumes /Library/AppStore /opt/tuist/tart-guest-agent /Library/LaunchDaemons/dev.tuist.tenant-*.plist; ls -ldeO /System/Library/AssetsV2 /System/Library/AssetsV2/downloadDir; for _ in $(seq 1 15); do sudo -n test -S /var/run/tuist-tenant-exec/exec.sock && break; sleep 1; done; dscl . -read /Groups/_tuisttenants PrimaryGroupID; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock; sudo -n cat /private/var/log/tuist-tenant-execd.log 2>&1' </dev/null 2>&1 || true
           tart stop "$CHECK_NAME" 2>/dev/null || true
           tart delete "$CHECK_NAME" 2>/dev/null || true
           echo "csrutil: ${status:-no answer within 300 s}"

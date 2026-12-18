@@ -10,6 +10,7 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+cd /
 T="$HERE/tenants.sh"
 A=tesca$$ B=tescb$$
 WORK=$(mktemp -d /private/var/tmp/escape-test.XXXXXX)
@@ -41,8 +42,20 @@ run_for() {
   rc=142
   pids=$(tree "$pid" | tr '\n' ',' | sed 's/,$//')
   ps -o pid=,user=,stat=,wchan=,command= -p "$pids" 2>/dev/null | cut -c1-200 | sed 's/^/      hung: /' >&2
-  spin "$(tr ',' '\n' <<<"$pids" | tail -1)"
-  recent_log "$(ps -o comm= -p "$(tr ',' '\n' <<<"$pids" | tail -1)" 2>/dev/null | xargs basename 2>/dev/null)"
+  local sample_pid
+  sample_pid=$(tr ',' '\n' <<<"$pids" | tail -1)
+  if ps -o command= -p "$sample_pid" 2>/dev/null | grep -q 'tenant-execd\.py exec'; then
+    local tenant_pids
+    tenant_pids=$(pgrep -U "${A},${B}" 2>/dev/null | tr '\n' ',' | sed 's/,$//' || true)
+    if [ -n "$tenant_pids" ]; then
+      ps -o pid=,user=,stat=,wchan=,command= -p "$tenant_pids" 2>/dev/null | grep -E 'simctl|xcrun|tccprobe|drop-privs' | cut -c1-200 | sed 's/^/      hung-tenant: /' >&2 || true
+      local sim_pid
+      sim_pid=$(ps -o pid=,comm= -p "$tenant_pids" 2>/dev/null | awk '$2 ~ /simctl|tccprobe/ {print $1}' | tail -1 || true)
+      [ -n "$sim_pid" ] && sample_pid=$sim_pid
+    fi
+  fi
+  spin "$sample_pid"
+  recent_log "$(ps -o comm= -p "$sample_pid" 2>/dev/null | xargs basename 2>/dev/null)"
   kill -9 $(tr ',' ' ' <<<"$pids") 2>/dev/null
   end=$((SECONDS + 5)); while kill -0 "$pid" 2>/dev/null && [ $SECONDS -lt $end ]; do sleep 0.2; done
   kill -0 "$pid" 2>/dev/null && echo "      hung: $pid still alive 5 s after SIGKILL; left behind" >&2
@@ -306,7 +319,7 @@ else
   result FAIL "control plane has no Accessibility/ScreenCapture/PostEvent" "$ctrl_tcc"
 fi
 extra_tcc=$(/usr/bin/sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
-  "SELECT service || '|' || client || '|' || auth_value FROM access WHERE (client_type = 1 OR client NOT LIKE 'com.apple.%') AND NOT (service = 'kTCCServiceSystemPolicyAllFiles' AND client = '/opt/tuist/tart-guest-agent' AND client_type = 1);" 2>&1 | tr '\n' ' ')
+  "SELECT service || '|' || client || '|' || auth_value FROM access WHERE auth_value != 0 AND (client_type = 1 OR client NOT LIKE 'com.apple.%') AND NOT (service = 'kTCCServiceSystemPolicyAllFiles' AND client = '/opt/tuist/tart-guest-agent' AND client_type = 1);" 2>&1 | tr '\n' ' ')
 [ -z "$extra_tcc" ] && result PASS "system TCC.db holds only control-plane FDA grant" || result FAIL "system TCC.db holds only control-plane FDA grant" "$extra_tcc"
 
 check_tcc_denied() { # label, command...
