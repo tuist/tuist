@@ -8,9 +8,9 @@
 enabled: true
 namespace: rustfs-larch
 # Upstream 1.0.6 with the sharded quota refill fix (infra/rustfs-image), which
-# snapshots.shardedQuota needs. The StatefulSet is OnDelete: the store pod
-# takes it only when recreated.
-image: ghcr.io/tuist/rustfs:1.0.6-tuist.1@sha256:a41c7c2aa86204efcf6b5b121388573334e505667d2495910e8c699aa9064961
+# snapshots.shardedQuota needs, and the TLS listener on 19443 (patch 0002).
+# The StatefulSet is OnDelete: the store pod takes it only when recreated.
+image: ghcr.io/tuist/rustfs:1.0.6-tuist.2@sha256:1e42958c3803ae9a2429c93008e201194917e8ed4356f0671c959de1f6b874ee
 generateCredentials: true
 target:
   id: rustfs-larch-production-v1
