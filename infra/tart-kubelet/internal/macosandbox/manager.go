@@ -484,6 +484,9 @@ func (m *Manager) donePreparing(id string) {
 }
 
 func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
+	if a.Disposable && (a.FromDiskSnapshot != "" || a.FromArchive != nil) {
+		return errDisposable
+	}
 	// A restore of an archive made on an earlier image first needs that
 	// image, whose pull took 23 minutes on ber1 b03 on 2026-12-02. CI launches
 	// need the gate (LaunchGuard), so under it the host refused every CI
@@ -719,6 +722,9 @@ func (m *Manager) SaveDisks(ctx context.Context, sandboxID, snapshotID string, s
 	}
 	if !validID(snapshotID) {
 		return protocol.DiskSnapshotInfo{}, errors.New("invalid disk snapshot id")
+	}
+	if r.Disposable {
+		return protocol.DiskSnapshotInfo{}, errDisposable
 	}
 	if r.State != "paused" || r.Operation != "" || !r.DisksSynced {
 		return protocol.DiskSnapshotInfo{}, errors.New("sandbox is not paused with synced disks")

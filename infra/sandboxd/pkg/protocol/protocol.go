@@ -470,6 +470,13 @@ type CreateArgs struct {
 	// open. The node keeps it across resumes and restarts. Only a daemon
 	// that says Hello.Egress enforces it.
 	Egress *Egress `json:"egress,omitempty"`
+	// Disposable makes the VM's disks die with it: the host never saves them
+	// as a disk snapshot or archives them, and boots the VM only from its
+	// template, never from a snapshot or archive. Shared simulator VMs are
+	// disposable, because their tenants leave files that SIP keeps even root
+	// from deleting, so the VM is deleted after them instead of reused. Only
+	// the macOS sandbox host (tart-kubelet) honours it.
+	Disposable bool `json:"disposable,omitempty"`
 }
 
 // Egress is the whole of what a guest may reach: the addresses in CIDRs, and
