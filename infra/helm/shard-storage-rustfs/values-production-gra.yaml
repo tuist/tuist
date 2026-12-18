@@ -18,6 +18,10 @@ target:
   aliases: [gra-production-v1]
 # Linux runners, sandboxd and the server reach the store in-cluster, never
 # through s3.tuist.dev.
+# TLS beside plaintext 9000 for in-cluster callers (values.yaml `tls`).
+tls:
+  host: s3-gra-cluster.tuist.dev
+  clusterIssuer: letsencrypt-cloudflare
 privateNetwork:
   enabled: true
   clients:

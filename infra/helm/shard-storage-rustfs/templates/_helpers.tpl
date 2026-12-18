@@ -93,3 +93,20 @@ default.conf: |
     location / { return 404; }
   }
 {{- end }}
+
+{{/*
+"true" once the TLS listener's certificate is Ready, so a store never starts
+with a TLS path whose files do not exist yet.
+*/}}
+{{- define "rustfs.tlsListenerReady" -}}
+{{- if .Values.tls.host -}}
+{{- if .Values.tls.assumeIssued -}}
+true
+{{- else -}}
+{{- $cert := lookup "cert-manager.io/v1" "Certificate" .Release.Namespace (printf "%s-s3-tls" .Release.Name) -}}
+{{- range (dig "status" "conditions" (list) $cert) -}}
+{{- if and (eq .type "Ready") (eq .status "True") -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}

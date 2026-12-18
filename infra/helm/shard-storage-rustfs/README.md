@@ -230,6 +230,26 @@ publishing a target. Enabled public targets are chosen in ID order, so
 `rustfs-staging-ovh-v1` takes precedence over `rustfs-staging-v1` for
 enrolled test accounts; disable it in the target map to switch back.
 
+## TLS beside plaintext
+
+`tls.host` adds a second S3 listener on 9443 (infra/rustfs-image patch 0002)
+while 9000 keeps serving plaintext, so in-cluster callers move one at a time
+with no extra hop. The host gets a public Let's Encrypt certificate and an A
+record at the `-s3` Service's cluster IP: clients verify it with the OS trust
+store, including customer runner jobs that follow presigned URLs.
+
+1. Deploy with `tls.host` set. The Certificate, the DNSEndpoint, the Service
+   port and the policy ports appear; the store pod is untouched.
+2. Once the Certificate is Ready, the next deploy adds the listener's
+   environment and certificate mount to the StatefulSet. It is `OnDelete`, so
+   nothing restarts. The image must carry patch 0002 (`1.0.6-tuist.2` or
+   later); older images ignore the variables.
+3. In a quiet window, delete the store pod. Its restart is a short outage of
+   the store (single member). Check `openssl s_client -connect
+   <host>:9443 -groups X25519MLKEM768` from a pod in `tuist`.
+4. Move callers to `https://<host>:9443`. To undo the listener, unset
+   `tls.host` and restart the pod again; callers on 9000 never notice.
+
 ## Approval boundary and bootstrap
 
 Everything below that creates resources, buckets, users, flags, plans or objects

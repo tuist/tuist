@@ -55,6 +55,20 @@ runnerEntrances: []
 runnerEntranceTLS:
   # DNS-01 issuer: the entrance names resolve to private addresses.
   clusterIssuer: ""
+# A second S3 listener that serves TLS on 9443 beside plaintext 9000, so
+# in-cluster clients move to TLS one at a time. Needs an image with
+# infra/rustfs-image's patch 0002. host gets a public Let's Encrypt certificate
+# (DNS-01 through clusterIssuer) and an A record at the s3 Service's cluster IP,
+# so clients that trust only the OS store, customer runner jobs included,
+# verify it. The store passes the listener its certificate only once
+# cert-manager reports it Ready, and the StatefulSet is OnDelete, so the
+# listener starts at the store's next manual restart. Empty host: no listener.
+tls:
+  host: ""
+  clusterIssuer: ""
+  # Render tests only: treat the certificate as Ready, since `helm template`
+  # cannot look it up.
+  assumeIssued: false
 # In-cluster S3 (<release>-s3:9000) for callers on the private network, which
 # reach every bucket the service user may use, unlike the public gateway.
 # sandboxd must keep its guests off port 9000 (DAEMON_ONLY_TCP_PORTS), since

@@ -241,6 +241,48 @@ if helm template rustfs-larch "$chart" -n rustfs-larch -f "$chart/values-product
   --set privateNetwork.enabled=false >/dev/null 2>&1; then
   echo 'FAIL: runner entrances accepted without the in-cluster endpoint' >&2; exit 1
 fi
+# TLS beside plaintext: off without tls.host; with it, the certificate, the 9443
+# Service port and policy ports render at once, but the store gets the listener
+# only once the certificate is issued.
+helm template rustfs "$chart" -n rustfs-staging --set enabled=true |
+  yq -o json -I0 'select(.kind != null)' | jq -s . >"$work/no-tls.json"
+jq -e '
+  all(.[]; .kind != "Certificate" and .kind != "DNSEndpoint") and
+  all(.[] | select(.kind == "Service"); all(.spec.ports[]; .port != 9443)) and
+  all(.[] | select(.kind == "StatefulSet"); all(.spec.template.spec.containers[0].env[]; (.name | startswith("RUSTFS_TLS")) | not))
+' "$work/no-tls.json" >/dev/null
+helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" |
+  yq -o json -I0 'select(.kind != null)' | jq -s . >"$work/tls-dark.json"
+jq -e '
+  any(.[]; .kind == "Certificate" and .spec.secretName == "rustfs-s3-tls" and
+    .spec.dnsNames == ["s3-gra-cluster.tuist.dev"] and .spec.issuerRef.name == "letsencrypt-cloudflare") and
+  any(.[]; .kind == "Service" and .metadata.name == "rustfs-s3" and any(.spec.ports[]; .name == "s3-tls" and .port == 9443)) and
+  ([.[] | select(.kind == "NetworkPolicy" and .metadata.name == "rustfs-store") | .spec.ingress[].ports | map(.port)]
+    | all(. == [9000, 9443])) and
+  ([.[] | select(.kind == "NetworkPolicy" and .metadata.name == "rustfs-store") | .spec.egress[].ports[].port] | all(. != 9443)) and
+  any(.[]; .kind == "StatefulSet" and
+    all(.spec.template.spec.containers[0].env[]; (.name | startswith("RUSTFS_TLS")) | not) and
+    all(.spec.template.spec.volumes[]; .name != "tls"))
+' "$work/tls-dark.json" >/dev/null
+helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" --set tls.assumeIssued=true |
+  yq -o json -I0 'select(.kind == "StatefulSet")' >"$work/tls-issued.json"
+jq -e '
+  .spec.updateStrategy.type == "OnDelete" and
+  (.spec.template.spec.containers[0] |
+    any(.env[]; .name == "RUSTFS_TLS_LISTENER_ADDRESS" and .value == "0.0.0.0:9443") and
+    any(.env[]; .name == "RUSTFS_TLS_LISTENER_PATH" and .value == "/tls") and
+    any(.env[]; .name == "RUSTFS_ADDRESS" and .value == "0.0.0.0:9000") and
+    any(.ports[]; .name == "s3-tls" and .containerPort == 9443) and
+    any(.volumeMounts[]; .name == "tls" and .mountPath == "/tls" and .readOnly) and
+    .readinessProbe.httpGet.port == "s3") and
+  any(.spec.template.spec.volumes[]; .name == "tls" and .secret.secretName == "rustfs-s3-tls" and
+    .secret.items == [{key: "tls.crt", path: "rustfs_cert.pem"}, {key: "tls.key", path: "rustfs_key.pem"}]) and
+  any(.spec.template.spec.volumes[]; .name == "audit-queue")
+' "$work/tls-issued.json" >/dev/null
+if helm template rustfs "$chart" -n rustfs-staging --set enabled=true --set tls.host=s3.example.invalid >/dev/null 2>&1; then
+  echo 'FAIL: TLS listener accepted without a certificate issuer' >&2; exit 1
+fi
+echo 'PASS: TLS listener: off by default; certificate, port and policies first; the store listens on 9443 only once issued'
 echo 'PASS: rack Macs store: private target on larch-store-a, an entrance per rack site, published only once ready'
 echo 'PASS: production GRA store: one 1000G drive, generated credentials, in-cluster setup, public target, OTLP drive metrics, query-free gateway access log, scrubbed audit sidecar, private endpoint with archive and Actions cache buckets'
 echo 'PASS: single-member OVH performance variant: one member, eight drives, EC:4, kura-eu-west ingress'
