@@ -19,7 +19,10 @@ let tuist = Tuist(
                 "examples/xcode/**",
             ]
         ),
-        selectiveTesting: .selectiveTesting(strategy: .coverage())
+        // Only acceptance tests read the `examples/xcode` fixtures, and they record no evidence,
+        // so selection runs them anyway. A fixture's manifests or test plans would otherwise
+        // match Xcode's default tracked files and make every unit test run.
+        selectiveTesting: .selectiveTesting(strategy: .coverage(trackedFiles: ["!examples/**"]))
     ),
     project: .tuist(
         generationOptions: .options(
