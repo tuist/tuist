@@ -48,7 +48,7 @@ You can also use [automations](https://tuist.dev/en/docs/guides/features/automat
 
 ## Get started
 
-Each toolchain has [its own setup](https://tuist.dev/en/docs/guides/features/selective-testing): a bit of configuration, plus either a Tuist integration for your test runner or a wrapper around the command you already use to run your tests. Tuist selects tests on your pull requests based on coverage from `main`, so you'll need to keep running the full suite there.
+Each toolchain has [its own setup](https://tuist.dev/en/docs/guides/features/selective-testing): a bit of configuration, plus either a Tuist integration for your test runner or a wrapper around the command you already use to run your tests. Tuist selects tests on your pull requests based on coverage from `main`, so you'll need to keep running the full suite there. Wherever we own the command, you do that with the same `--no-selective-testing` flag. Gradle's built-in `test` task can't take new options, so there you set `TUIST_TEST_SELECTIVE_TESTING=0` instead, and Struo records its full run with `--coverage-report`.
 
 <div id="test-selection-setup" phx-hook="CodeGroup">
 <div class="code-group">
