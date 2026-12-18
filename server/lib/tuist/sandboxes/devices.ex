@@ -1672,9 +1672,17 @@ defmodule Tuist.Sandboxes.Devices do
   def push(%Sandbox{} = sandbox, params, opts) do
     with {:ok, payload} <- push_payload(Map.update(params, "payload", nil, &stringify/1)),
          env = %{"TUIST_APP_ID" => params["app_id"], "TUIST_PAYLOAD" => payload},
-         {:ok, _} <- run(sandbox, :push, device_env(env, opts), @background_boot_wait_seconds + 60, opts[:device]),
+         {:ok, _} <-
+           sandbox
+           |> run(:push, device_env(env, opts), @background_boot_wait_seconds + 60, opts[:device])
+           |> name_missing_app(params["app_id"]),
          do: {:ok, %{device: device(opts), app_id: params["app_id"]}}
   end
+
+  # Push and privacy name an installed app, not one to install, so their
+  # `app_not_found` carries its bundle ID and points to the installed apps.
+  defp name_missing_app({:error, :app_not_found}, app_id), do: {:error, {:app_not_found, app_id}}
+  defp name_missing_app(result, _app_id), do: result
 
   def content_sizes, do: @content_sizes
 
@@ -1775,7 +1783,10 @@ defmodule Tuist.Sandboxes.Devices do
       true ->
         env = %{"TUIST_PRIVACY" => action, "TUIST_SERVICE" => service, "TUIST_APP_ID" => app_id || ""}
 
-        with {:ok, _} <- run(sandbox, :privacy, device_env(env, opts), @background_boot_wait_seconds + 60, opts[:device]),
+        with {:ok, _} <-
+               sandbox
+               |> run(:privacy, device_env(env, opts), @background_boot_wait_seconds + 60, opts[:device])
+               |> name_missing_app(app_id),
              do: {:ok, %{device: device(opts), action: action, service: service, app_id: app_id}}
     end
   end

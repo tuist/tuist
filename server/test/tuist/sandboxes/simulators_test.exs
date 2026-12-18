@@ -354,6 +354,20 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     assert_received {:env, %{"TUIST_PRIVACY" => "reset", "TUIST_SERVICE" => "all", "TUIST_APP_ID" => ""}}
 
+    # Push and privacy name an installed app, so their miss says which one, not how to install a build.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 6, stdout: "", stderr: ""}} end)
+
+    for {verb, params} <- [
+          push: %{"app_id" => "dev.tuist.Missing", "payload" => %{"aps" => %{"alert" => "x"}}},
+          privacy: %{"action" => "grant", "service" => "photos", "app_id" => "dev.tuist.Missing"}
+        ] do
+      assert {:error, reason} = Query.run({:simulator, verb}, account, Map.merge(args, params))
+      assert %{status: :not_found, code: "app_not_found", message: message} = Query.error(reason)
+      assert message =~ "dev.tuist.Missing"
+      assert message =~ "list_simulator_apps"
+      refute message =~ "app_path"
+    end
+
     # Without a UTF-8 locale, pbcopy stores "é" as MacRoman "√©".
     expect(Sandboxes, :exec, fn _sandbox, cmd, opts ->
       send(test_pid, {:set_clipboard, cmd, opts[:env]})

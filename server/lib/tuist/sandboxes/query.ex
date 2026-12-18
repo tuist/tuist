@@ -1226,6 +1226,11 @@ defmodule Tuist.Sandboxes.Query do
       {:not_found, "app_not_found",
        "The app is not installed on the device, `app_path` is not an .app in the sandbox, or the installed archive holds no .app. Build it there, for example with `tuist sandbox exec`, and pass the built .app's path as `app_path`, or install it on a simulator first."}
 
+  defp describe({:app_not_found, app_id}),
+    do:
+      {:not_found, "app_not_found",
+       "No app with the bundle ID #{app_id} is installed on the device. `list_simulator_apps` lists the installed apps' bundle IDs; install the app with `install_simulator_app` first."}
+
   defp describe(:view_unavailable),
     do:
       {:conflict, "view_unavailable",
