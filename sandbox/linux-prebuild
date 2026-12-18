@@ -165,6 +165,12 @@ done
 
 mise trust --quiet "$repo_root/mise.toml"
 mise trust --quiet "$repo_root/server/mise.toml"
+# Orb images also ship a newer mise in /usr/local/bin, and any run of it
+# rewrites ~/.local/state/mise/trusted-configs in a format this pinned version
+# doesn't read, which leaves services and mise shims refusing the checkout.
+# Trusting it in the global settings survives that rewrite.
+mise settings get trusted_config_paths 2>/dev/null | grep -Fq "\"$repo_root\"" ||
+  mise settings add trusted_config_paths "$repo_root"
 
 # Pin this checkout's development instance so ports and database names are
 # stable across orbs: server on 8180, databases tuist_development_100.
