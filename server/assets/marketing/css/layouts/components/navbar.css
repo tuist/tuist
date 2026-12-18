@@ -1061,80 +1061,27 @@
     }
   }
 
-  /* Cache illustration hover: the right chart line turns purple and the
-     area beneath it fills. */
-  & [data-illustration="cache"] {
-    & [data-part="chart-right"] {
-      transition: stroke 0.2s ease;
-    }
-
-    & [data-part="chart-right-fill"] {
-      transition: fill 0.2s ease;
-      fill: transparent;
-    }
-  }
-
-  & [data-part="feature"]:hover [data-illustration="cache"] {
-    & [data-part="chart-right"] {
-      stroke: light-dark(var(--noora-purple-500), var(--noora-purple-400));
-    }
-
-    & [data-part="chart-right-fill"] {
-      fill: var(--marketing-tint-purple);
-    }
-  }
-
-  /* Compute illustration hover: a scatter of chips lights up purple. */
-  & [data-illustration="compute"] {
-    & [data-part="chip-highlight"] {
-      transition:
-        stroke 0.2s ease,
-        fill 0.2s ease;
-      fill: transparent;
-    }
-  }
-
-  & [data-part="feature"]:hover [data-illustration="compute"] {
-    & [data-part="chip-highlight"] {
-      fill: var(--marketing-tint-purple);
-      stroke: light-dark(var(--noora-purple-500), var(--noora-purple-400));
-    }
-  }
-
-  /* Tests illustration hover: a scatter of squares lights up purple. */
-  & [data-illustration="tests"] {
-    & [data-part="square-highlight"] {
-      transition:
-        stroke 0.2s ease,
-        fill 0.2s ease;
-      fill: transparent;
-    }
-  }
-
-  & [data-part="feature"]:hover [data-illustration="tests"] {
-    & [data-part="square-highlight"] {
-      fill: var(--marketing-tint-purple);
-      stroke: light-dark(var(--noora-purple-500), var(--noora-purple-400));
-    }
-  }
-
   /* ── Features ──
-     Figma: 3x2 hairline grid. Top-row cells have NO cell padding — the text
-     block carries its own (12px top, 20px sides/bottom) and the 400x152
-     illustration frame fills the cell width, pinned to the row's bottom:
-     12 + 24 + 4 + 40 + 20 + 152 = the 252px top row. The bottom row keeps
-     regular 20px cell padding (20 + 24 + 4 + 40 + 20 = 108px). */
+     The Resources grid: two columns of 90px rows (4 x 90 = the panel's
+     360px) in column flow, so the left column reads Runners, Sandboxes,
+     Cache, Tests and the right Previews, Generated projects, Registry. A
+     spacer pinned to the right column's last row closes the grid under
+     Registry. */
   & > [data-part="panel"] > [data-dropdown="features"] {
     display: grid;
-    grid-template-rows: 252px 108px;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(4, 90px);
+    grid-template-columns: repeat(2, 1fr);
+    grid-auto-flow: column;
 
     & > [data-part="feature"] {
       display: flex;
       flex-direction: column;
+      gap: var(--noora-spacing-2);
       box-sizing: border-box;
       padding: var(--noora-spacing-7);
-      overflow: hidden;
+      /* Lets the 1fr tracks shrink below the nowrap subtitle's width, so
+         the ellipsis engages instead of the panel widening. */
+      min-width: 0;
       text-decoration: none;
 
       & > [data-part="title"] {
@@ -1143,47 +1090,30 @@
       }
 
       & > [data-part="subtitle"] {
-        margin-top: var(--noora-spacing-2);
+        overflow: hidden;
         color: var(--noora-surface-label-secondary);
         font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
-      /* Middle/right columns carry the vertical hairlines. */
-      &:not(:nth-child(3n + 1)) {
+      /* Right column cells (Previews onwards) carry the vertical hairline. */
+      &:nth-child(n + 5) {
         border-inline-start: 1px solid var(--marketing-stroke-default);
       }
 
-      /* Second row carries the horizontal hairline. */
-      &:nth-child(n + 4) {
+      /* Hairlines between rows: every cell below the first row of its
+         column, i.e. all but Runners (1st) and Previews (5th). */
+      &:not(:nth-child(1)):not(:nth-child(5)) {
         border-top: 1px solid var(--marketing-stroke-default);
       }
     }
 
-    /* Top row (illustrated cells): padding lives on the text, not the cell. */
-    & > [data-part="feature"]:nth-child(-n + 3) {
-      padding: 0;
-
-      & > [data-part="title"] {
-        margin: var(--noora-spacing-5) var(--noora-spacing-7) 0;
-      }
-
-      & > [data-part="subtitle"] {
-        margin: var(--noora-spacing-2) var(--noora-spacing-7) var(--noora-spacing-7);
-      }
-
-      & > [data-part="illustration"] {
-        flex: none;
-        margin-top: auto;
-        width: 100%;
-        height: 152px;
-        user-select: none;
-
-        & > svg {
-          display: block;
-          width: 100%;
-          height: 100%;
-        }
-      }
+    & > [data-part="spacer"] {
+      grid-row: 4;
+      grid-column: 2;
+      border-top: 1px solid var(--marketing-stroke-default);
+      border-inline-start: 1px solid var(--marketing-stroke-default);
     }
   }
 

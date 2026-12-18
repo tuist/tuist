@@ -181,12 +181,16 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       end
     end
 
-    test "links the runners section to the runners guide", %{conn: conn} do
+    test "links to the runners guide followed by the sandboxes page", %{conn: conn} do
       document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
       link = Floki.find(document, ~s([data-part="compute"] a))
 
       assert Floki.attribute(link, "href") == ["/en/docs/guides/features/runners"]
       assert link |> Floki.text() |> String.trim() == "Learn more"
+
+      sandboxes = Floki.find(document, ~s([data-part="compute"] + [data-part="sandboxes"]))
+      assert Floki.attribute(sandboxes, "a", "href") == ["/sandboxes"]
+      assert sandboxes |> Floki.find("a") |> Floki.text() |> String.trim() == "Learn more"
     end
 
     test "preserves signup and contact actions in the homepage hero", %{conn: conn} do

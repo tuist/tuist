@@ -839,6 +839,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     "/cache",
     "/tests",
     "/runners",
+    "/sandboxes",
     "/globe",
     "/previews",
     "/download",
@@ -1120,6 +1121,30 @@ defmodule TuistWeb.Marketing.MarketingController do
     # Runners are billed per minute on every plan, so the node claims no free offer.
     |> assign_feature_structured_data(dgettext("marketing", "Runners"), description, "/runners", free: false)
     |> render(:runners, layout: false)
+  end
+
+  def sandboxes(conn, _params) do
+    description =
+      dgettext(
+        "marketing",
+        "Linux and macOS sandboxes for coding agents, next to your team's build cache. Sessions pause when idle and resume with their files intact."
+      )
+
+    conn
+    |> assign(:head_title, dgettext("marketing", "Sandboxes for coding agents · Tuist"))
+    # Rendered title card until a designed `sandboxes` card ships, as on the
+    # runners page.
+    |> assign(
+      :head_image,
+      SocialCards.head_image("sandboxes", fn ->
+        OpenGraph.image_path(:marketing, title: dgettext("marketing", "Sandboxes"))
+      end)
+    )
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:head_description, description)
+    # Sandboxes are billed per use like runners, so the node claims no free offer.
+    |> assign_feature_structured_data(dgettext("marketing", "Sandboxes"), description, "/sandboxes", free: false)
+    |> render(:sandboxes, layout: false)
   end
 
   def tests(conn, _params) do

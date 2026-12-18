@@ -428,6 +428,39 @@
         </div>
       </div>
 
+      <div data-part="sandboxes">
+        <div data-part="text">
+          <span data-part="eyebrow">{dgettext("marketing", "Sandboxes")}</span>
+          <h2>{dgettext("marketing", "Your agent starts where CI left off.")}</h2>
+          <p>
+            {dgettext(
+              "marketing",
+              "Give coding agents an isolated Linux or macOS machine with access to your team's build cache and test history."
+            )}
+          </p>
+          <.button
+            href={localized_href("/sandboxes")}
+            variant="secondary"
+            size="medium"
+            label={dgettext("marketing", "Learn more")}
+          >
+            <:icon_right><.chevron_right /></:icon_right>
+          </.button>
+        </div>
+        <div
+          data-part="illustration"
+          id="home-sandboxes"
+          phx-hook="SandboxesHeroDunes"
+          phx-update="ignore"
+          aria-hidden="true"
+        >
+          <canvas data-part="canvas">
+            <img src={~p"/marketing/images/download/menubar/apple.svg"} alt="" />
+            <img src={~p"/marketing/images/home/linux.svg"} alt="" />
+          </canvas>
+        </div>
+      </div>
+
       <div data-part="cache">
         <div data-part="text">
           <span data-part="eyebrow">{dgettext("marketing", "Cache")}</span>

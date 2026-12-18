@@ -60,6 +60,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
                  "/runners/buildkite",
                  "/runners/github-actions",
                  "/runners/gitlab-ci",
+                 "/sandboxes",
                  "/security",
                  "/solutions/bazel-github-actions",
                  "/solutions/bazel-remote-cache",

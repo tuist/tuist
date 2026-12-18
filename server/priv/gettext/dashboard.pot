@@ -3594,3 +3594,8 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Images"
 msgstr ""
+
+#: lib/tuist_web/components/terminal.ex:24
+#, elixir-autogen, elixir-format
+msgid "Copy command"
+msgstr ""

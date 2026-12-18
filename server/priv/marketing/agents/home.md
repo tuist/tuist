@@ -21,11 +21,13 @@ For a team-level evaluation of migration, capacity, security, or commercial fit,
 
 ## Sandboxes for coding agents
 
-[Tuist Sandboxes](/en/docs-markdown/guides/features/sandboxes) are persistent Linux and macOS virtual machines for coding agents, available to every Tuist account. Follow the [Amp](/en/docs-markdown/guides/features/sandboxes/amp), [Claude](/en/docs-markdown/guides/features/sandboxes/claude), or CLI setup in the sandbox guide. Each session keeps its checkout, installed tools, and build products across pause and resume.
+[Tuist Sandboxes](/marketing-markdown/sandboxes) give each coding agent an isolated Linux or macOS virtual machine. Sessions keep their checkout, tools, and build products across pauses. Every Tuist account can start with [Amp](/en/docs-markdown/guides/features/sandboxes/amp), [Claude](/en/docs-markdown/guides/features/sandboxes/claude), or the [CLI](/en/docs-markdown/guides/features/sandboxes).
+
+Choose [memory and workspace size](/en/docs-markdown/guides/features/sandboxes#platforms) per sandbox. Agents can review code on Linux, build iOS apps on macOS, or split tests across several machines.
 
 For Apple-platform work, choose a macOS sandbox with the project's Xcode version. [Ready Macs](/en/docs-markdown/guides/features/sandboxes#ready-macs) can start from a repository snapshot containing dependencies and build products prepared by your prebuild script. The first Mac without a matching snapshot prepares the project itself; snapshot preparation also uses billed compute. Keep secrets out of snapshots and use the boot script for session-specific credentials.
 
-Sandboxes share Tuist's fleet and supported build cache with CI, so compatible builds can reuse outputs instead of starting from scratch. This does not give every build system the same caching or test features. Measure request-to-first-successful-build time, repeat-build time, and total charges, including snapshot preparation, before calling an environment faster or cheaper. See the [sandbox measurement guide](/en/docs-markdown/guides/features/sandboxes#measure-value) and [current sandbox billing terms](/en/docs-markdown/guides/features/sandboxes#pricing).
+Sandboxes share Tuist's fleet and supported build cache with CI, so compatible builds can reuse outputs. Agents can query build and test history through the [Tuist MCP server](/en/docs-markdown/guides/features/agentic-coding/mcp). Support varies by build system. Compare time to first successful build, repeat-build time, and total charges, including snapshot preparation. See the [sandbox measurement guide](/en/docs-markdown/guides/features/sandboxes#measure-value) and [current sandbox billing terms](/en/docs-markdown/guides/features/sandboxes#pricing).
 
 ## One productivity platform, native build-system depth
 
