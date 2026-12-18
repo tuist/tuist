@@ -14,7 +14,7 @@ Code coverage tells you which lines of your code your tests executed. Struo meas
 >
 > - Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>, with a Tuist project in `[infrastructures]`
 > - A test target kind that supports per-test coverage (see [supported targets](#supported-targets))
-> - Your workspace in a Git repository with an `origin` remote, and Struo run from the repository root
+> - Your workspace in a Git repository with an `origin` remote, and Struo run from the workspace root, which can be a subdirectory of the repository
 
 ## Setup {#setup}
 
@@ -39,7 +39,7 @@ Workspace kinds such as Cargo, SwiftPM, Xcode, Nx and Turborepo forward the opt-
 
 `coverage_sources` is the universe a target's coverage is measured against: files outside it are never uploaded and never let selection skip a test. Leave test code out of it.
 
-To keep the files of other products in the same repository out of the stored coverage, list this workspace's files under `[coverage] paths` in the root `struo.toml`. Patterns are relative to the workspace root, and a leading `!` excludes:
+To keep the files of other products in the same repository out of the stored coverage, list this workspace's files under `[coverage] paths` in the root `struo.toml`. Patterns are relative to the workspace root, and a leading `!` excludes. Tuist names files from the repository root, so a workspace in `luft/` reports `luft/crates/core/src/lib.rs`:
 
 ```toml
 [coverage]

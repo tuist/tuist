@@ -18,7 +18,7 @@ Struo already selects tests from its build graph: a change runs the test targets
 
 - <.localized_link href="/guides/features/test-code-coverage/struo">Code coverage</.localized_link> turned on for the test targets you want to narrow (`coverage_per_test = true`)
 - Test targets whose runner accepts one exact test at a time, which every target kind that supports per-test coverage does
-- Your workspace in a Git repository with an `origin` remote, and Struo run from the repository root on a clean checkout
+- Your workspace in a Git repository with an `origin` remote, and Struo run from the workspace root on a clean checkout. The workspace can be a subdirectory of the repository, such as one product of a monorepo
 - **Full test runs, often enough.** A `--coverage-report` run executes every test and becomes a baseline. A selective run compares against the nearest one in its commit's history, and runs every graph-selected test without one. We recommend running them on every commit of your default branch: a full run there also catches, before a change ships, what coverage can't see, such as a fixture or a service a test depends on.
 
 ## Setup {#setup}
@@ -89,7 +89,7 @@ To keep a file from making every test run, move it out of the target's inputs or
 tracked_files = ["crates/core/migrations/**", "!docs/**"]
 ```
 
-Patterns are relative to the workspace root and use `*`, `**`, `?` and `[...]`.
+Patterns are relative to the workspace root and use `*`, `**`, `?` and `[...]`. In a workspace below the repository root, Struo prefixes them with the workspace's directory, so Tuist matches them against the repository's paths.
 
 ### Coverage paths {#coverage-paths}
 
