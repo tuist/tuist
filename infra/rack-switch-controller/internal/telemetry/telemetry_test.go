@@ -114,6 +114,31 @@ func TestPollExportsOnlyOpticReadingsTheControllerMarksValid(t *testing.T) {
 `, "rack_switch_optic_temperature_celsius")
 }
 
+func TestPollExportsOpticPowerInDbm(t *testing.T) {
+	o := omadatest.New()
+	defer o.Close()
+	o.AddSwitch(omadatest.Switch{MAC: torMAC, State: omadatest.Connected, Optics: []omada.Optic{
+		{Port: 29, Temperature: ptr(36.5), TxPowerDbm: ptr(-1.9), RxPowerDbm: ptr(-4.6), LossOfSignal: ptr(0), DataReady: ptr(1)},
+		// A receiver without light: its dBm field is whatever the switch
+		// computed from 0 mW, so loss of signal decides.
+		{Port: 30, Temperature: ptr(37.0), TxPowerDbm: ptr(-2.2), RxPowerDbm: ptr(-40.0), LossOfSignal: ptr(1), DataReady: ptr(1)},
+		{Port: 31, Temperature: ptr(0.0), TxPowerDbm: ptr(0.0), RxPowerDbm: ptr(0.0), DataReady: ptr(0)},
+	}})
+	p, _ := newPoller(t, o, rackSwitch("ber1-tor-b", torMAC, v1alpha1.ManagedByController))
+
+	p.poll(context.Background())
+
+	expect(t, p, `# HELP rack_switch_optic_tx_power_dbm Transceiver transmit power from its digital diagnostics.
+# TYPE rack_switch_optic_tx_power_dbm gauge
+rack_switch_optic_tx_power_dbm{port="29",site="ber1",switch="ber1-tor-b"} -1.9
+rack_switch_optic_tx_power_dbm{port="30",site="ber1",switch="ber1-tor-b"} -2.2
+# HELP rack_switch_optic_rx_power_dbm Transceiver receive power from its digital diagnostics; -Inf is no light.
+# TYPE rack_switch_optic_rx_power_dbm gauge
+rack_switch_optic_rx_power_dbm{port="29",site="ber1",switch="ber1-tor-b"} -4.6
+rack_switch_optic_rx_power_dbm{port="30",site="ber1",switch="ber1-tor-b"} -Inf
+`, "rack_switch_optic_tx_power_dbm", "rack_switch_optic_rx_power_dbm")
+}
+
 func ptr[T any](v T) *T { return &v }
 
 func TestPollExportsNoTemperatureForAModelWithoutTheSensor(t *testing.T) {
@@ -224,10 +249,10 @@ rack_switch_up{site="larch",switch="larch-tor-b"} 1
 rack_switch_port_up{port="2",site="larch",switch="larch-tor-b"} 0
 rack_switch_port_up{port="28",site="larch",switch="larch-tor-b"} 1
 `+helpOptic+`rack_switch_optic_temperature_celsius{port="28",site="larch",switch="larch-tor-b"} 32
-# HELP rack_switch_optic_tx_power_dbm Transceiver transmit power from its digital diagnostics. PicOS switches only.
+# HELP rack_switch_optic_tx_power_dbm Transceiver transmit power from its digital diagnostics.
 # TYPE rack_switch_optic_tx_power_dbm gauge
 rack_switch_optic_tx_power_dbm{port="28",site="larch",switch="larch-tor-b"} -1.28
-# HELP rack_switch_optic_rx_power_dbm Transceiver receive power from its digital diagnostics; -Inf is no light. PicOS switches only.
+# HELP rack_switch_optic_rx_power_dbm Transceiver receive power from its digital diagnostics; -Inf is no light.
 # TYPE rack_switch_optic_rx_power_dbm gauge
 rack_switch_optic_rx_power_dbm{port="28",site="larch",switch="larch-tor-b"} -4.18
 `+helpErrors+`rack_switch_telemetry_errors_total{stage="picos-ports"} 1

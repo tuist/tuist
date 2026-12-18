@@ -92,8 +92,8 @@ ports on every pass, which is every resync (see
 | `rack_switch_temperature_celsius` | `site`, `switch` | `switches/{mac}/health/detail`, 10-minute average | |
 | `rack_switch_port_up` | `site`, `switch`, `port` | | `show interface brief`, Status |
 | `rack_switch_optic_temperature_celsius` | `site`, `switch`, `port` | `switches/{mac}/ddm/info` | `show interface diagnostics optics all` |
-| `rack_switch_optic_tx_power_dbm` | `site`, `switch`, `port` | | same |
-| `rack_switch_optic_rx_power_dbm` | `site`, `switch`, `port` | | same; `-Inf` is no light |
+| `rack_switch_optic_tx_power_dbm` | `site`, `switch`, `port` | `ddm/info` `txPowerDbm` | same |
+| `rack_switch_optic_rx_power_dbm` | `site`, `switch`, `port` | `ddm/info` `rxPowerDbm`, `-Inf` on `lossOfSignal` | same; `-Inf` is no light |
 | `rack_switch_telemetry_last_success_timestamp_seconds` | | when an Omada poll last completed | |
 | `rack_switch_telemetry_errors_total` | `stage` | failed reads, by what was being read | `picos-ports` |
 
@@ -114,6 +114,9 @@ What gets exported, and what does not:
   zero: the health detail says `support: false` for it.
 - **A port with a passive DAC has no optic reading.** Digital diagnostics come from
   the transceiver, so only a real optic reports.
+- **An Omada optic reports only with `dataReady` 1**, power included; an
+  empty cage reports nothing. The dBm fields are documented from controller
+  6.3 on and not yet measured.
 - **When the controller cannot be read, every reading is dropped** and the last
   success stays where it was. Alert on its age, not on a missing `rack_switch_up`.
 - **A PicOS reading lasts two resyncs.** The reconciler records one per pass; a

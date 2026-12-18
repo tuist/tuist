@@ -284,7 +284,7 @@ te-1/1/28      32.00/89.60             3.28          38.51 [C1]          -1.28 [
 # TYPE rack_switch_port_up gauge
 rack_switch_port_up{port="1",site="larch",switch="larch-tor-b"} 0
 rack_switch_port_up{port="28",site="larch",switch="larch-tor-b"} 1
-# HELP rack_switch_optic_rx_power_dbm Transceiver receive power from its digital diagnostics; -Inf is no light. PicOS switches only.
+# HELP rack_switch_optic_rx_power_dbm Transceiver receive power from its digital diagnostics; -Inf is no light.
 # TYPE rack_switch_optic_rx_power_dbm gauge
 rack_switch_optic_rx_power_dbm{port="28",site="larch",switch="larch-tor-b"} -4.18
 `

@@ -56,10 +56,10 @@ var (
 		"1 when the port's link is up, 0 when it is down. PicOS switches only.",
 		[]string{"site", "switch", "port"}, nil)
 	opticTxDesc = prometheus.NewDesc("rack_switch_optic_tx_power_dbm",
-		"Transceiver transmit power from its digital diagnostics. PicOS switches only.",
+		"Transceiver transmit power from its digital diagnostics.",
 		[]string{"site", "switch", "port"}, nil)
 	opticRxDesc = prometheus.NewDesc("rack_switch_optic_rx_power_dbm",
-		"Transceiver receive power from its digital diagnostics; -Inf is no light. PicOS switches only.",
+		"Transceiver receive power from its digital diagnostics; -Inf is no light.",
 		[]string{"site", "switch", "port"}, nil)
 	lastSuccessDesc = prometheus.NewDesc("rack_switch_telemetry_last_success_timestamp_seconds",
 		"When the switches were last read from the Omada controller.",
@@ -292,8 +292,15 @@ func (p *Poller) Collect(ch chan<- prometheus.Metric) {
 			ch <- prometheus.MustNewConstMetric(temperatureDesc, prometheus.GaugeValue, float64(*r.temperature), r.site, r.name)
 		}
 		for _, o := range r.optics {
-			if o.Valid() {
-				ch <- prometheus.MustNewConstMetric(opticDesc, prometheus.GaugeValue, *o.Temperature, r.site, r.name, strconv.Itoa(o.Port))
+			if !o.Valid() {
+				continue
+			}
+			port := strconv.Itoa(o.Port)
+			ch <- prometheus.MustNewConstMetric(opticDesc, prometheus.GaugeValue, *o.Temperature, r.site, r.name, port)
+			for desc, v := range map[*prometheus.Desc]*float64{opticTxDesc: o.TxPowerDbm, opticRxDesc: o.RxPower()} {
+				if v != nil {
+					ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, *v, r.site, r.name, port)
+				}
 			}
 		}
 	}
