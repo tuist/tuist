@@ -29,6 +29,12 @@
 # keeps its base under, which the rack's image cache prewarms
 # (.github/scripts/ghcr-mount-base.sh).
 #
+# SIP=enabled builds the shared simulator tier's Xcode image on a SIP-on
+# Golden Gate base (macos-golden-gate-base.yml -f sip=enabled): it publishes
+# `<tag>-sip-on`, which no profile names, so it moves no channel, tags no base
+# and starts no release. It runs on runner-image-builder-2, where that base was
+# built and stays cached, keeping that builder's profile bases.
+#
 # Writes tag, channel_tag, runs-on, keep, free-floor-gb, populate-cache and
 # base-tags to GITHUB_OUTPUT.
 # Resolves digests with `oras resolve`, so it needs a GHCR login for the
@@ -50,6 +56,18 @@ else
   if [[ "$slug" =~ ^(.+-(beta|rc|release-candidate))-[0-9]+$ ]]; then
     channel_tag="${BASH_REMATCH[1]}"
   fi
+fi
+
+sip="${SIP:-disabled}"
+if [ "$sip" = enabled ]; then
+  if [ "${MACOS_VERSION:-26}" != 27 ] || [ -n "${BUNDLE_TAG:-}" ]; then
+    echo "::error::sip=enabled builds single-Xcode Golden Gate images only (macos_version 27, no bundle_tag)" >&2; exit 1
+  fi
+  if ! [[ "${BASE_IMAGE:-}" =~ ^ghcr\.io/tuist/macos-golden-gate-base:[0-9-]+-sip-on$ ]]; then
+    echo "::error::sip=enabled needs base_image set to a SIP-on base (ghcr.io/tuist/macos-golden-gate-base:<version>-sip-on), not '${BASE_IMAGE:-}'" >&2; exit 1
+  fi
+  tag="${tag}-sip-on"
+  channel_tag=""
 fi
 
 case "${MACOS_VERSION:-26}" in
@@ -83,11 +101,13 @@ for profile in $(jq -r '.[]' "$profiles_file"); do
   fi
 done
 
+[ "$sip" = enabled ] && builder=runner-image-builder-2
+
 keep=()
 if [ -n "$builder" ]; then
   runs_on="$(jq -cn --arg builder "$builder" '["self-hosted", "macos", "bare-metal", "macos-27", $builder]')"
   free_floor_gb=$((80 + 40 * $(wc -w <<< "$XCODE_VERSION")))
-  populate_cache=true
+  populate_cache=$([ "$sip" = enabled ] && echo false || echo true)
   # reclaim-tart-disk never evicts the first image, the one this build clones:
   # ours by digest, as stacked builds cache them, and a macOS base by the tag
   # it is pulled by.
