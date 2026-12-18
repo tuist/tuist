@@ -16,6 +16,7 @@ test checks it from a simulator process as well as from a shell.
 | `tenants.sh create/exec/remove` | root, per session | Creates a hidden tenant with no password, a private primary group (so it is not in `staff`, which keeps it out of `_developer`), a `700` home and a UID that is never reused in the VM's life. Runs commands in the tenant's launchd domain with a clean environment. Removal boots out its domains, kills its processes, and deletes the user and the files it owns. |
 | `netwall.sh` + `dev.tuist.tenant-netwall.plist` | root LaunchDaemon | The network wall, described below. |
 | `tenants.sh lock-volumes` + `dev.tuist.tenant-volumes.plist` | root LaunchDaemon | macOS recreates `/Volumes` as `root:wheel 755` at every boot. The daemon makes it `root:staff 750` at load and whenever it changes, so tenants can't reach host shares. |
+| `harden`'s tenant group | root, at image build, SIP off | Creates `_tuisttenants`, which `create` adds every tenant to, and denies the group writes under `/System/Library/AssetsV2`, inherited by folders macOS creates there later. |
 | `tenants.sh grant-control-plane` | root, at image build, SIP off | Gives `tart exec`'s guest agent Full Disk Access. Without it root, started through the agent, can't delete a tenant's files with SIP on. |
 | `escape-test.sh [--simulators]` | root, on a hardened VM | Creates two tenants, tries to cross between them and into the VM's services, checks that tenants still work, and exits non-zero on any FAIL. |
 
@@ -64,28 +65,34 @@ off, runs `harden`, installs both LaunchDaemons and the Full Disk Access grant,
 then turns SIP on. `shared-tenant-escape-test.yml` clones the pushed image by
 digest (cloning the tag reused the builder's cached copy, and earlier runs
 tested a stale image) and runs the suite with 8 vCPU and 8 GiB.
-[Run 50177437326](https://github.com/tuist/tuist/actions/runs/50177437326):
-64 checks passed, 2 failed.
+[Run 50267238131](https://github.com/tuist/tuist/actions/runs/50267238131):
+65 checks passed, 2 failed.
 
 Everything that passed with SIP off still passes, and so do the checks that
 failed on 2026-12-17 before the lockdown was baked in: tenants get a refusal
-from `crontab` and `at` and no job lands; no world-writable file is reachable;
-tenants can't enter `/Volumes`; tenants' own simulators open URLs and take
-screenshots; removal deletes the user and leaves no processes.
+from `crontab` and `at` and no job lands; no world-writable file or directory
+is open to tenants; tenants can't enter `/Volumes`; removal deletes the user
+and leaves no processes.
+
+`/System/Library/AssetsV2/downloadDir` is recreated world-writable at every
+boot and SIP refuses `chmod` on it. `harden` (SIP off) puts every tenant in
+`_tuisttenants` and sets an inheritable deny ACL for that group on `AssetsV2`;
+the recreated `downloadDir` inherits it and refuses tenants. The escape test
+counts a world-writable directory only when the tenant can create in it.
 
 Failed:
 
-- **`/System/Library/AssetsV2/downloadDir` is world-writable without the
-  sticky bit.** macOS creates it after boot, it is SIP-protected
-  (`restricted`), and `chmod` gets EPERM. A tenant could delete or replace
-  another tenant's files in it, though nothing puts tenant data there unless a
-  tenant does. Endpoint Security can deny tenants writes to it; until then,
-  recycle VMs from the image between sessions instead of reusing them.
-- **Removal leaves the tenant's `/private/var/folders/<xx>/<id>` directory**
-  (`C`, `T`, `X`, `0` and `0/com.apple.LaunchServices.dv`), flagged `sunlnk`,
-  which root can't remove with SIP on. The directories are the deleted UID's
-  and `700` or empty, and the UID is never reused in the VM's life, so no later
-  tenant can open them. The VM recycling step removes them.
+- **Removal leaves the tenant's `/private/var/folders/<xx>/<id>` directory.**
+  dirhelper flags it and its `0`, `C`, `T` and `X` folders `sunlnk`; with SIP
+  on, `chflags nosunlnk` as root returns without error but the flag stays, and
+  `rm` gets EPERM on them, on LaunchServices' data vault in `0`, and on
+  `T/com.apple.MTLCompilerService` and `T/com.apple.trustd`. Everything left is
+  owned by the deleted UID, which is never reused, and is `700` or empty, so a
+  later tenant can't open it; root still can. Only discarding the VM removes
+  it.
+- **`openurl` on a tenant's own device** timed out. It fails the same way for
+  `runner` and on the SIP-off release on this 16 GiB builder, so it is the
+  builder's capacity, not SIP or isolation; measure on the production shape.
 
 Reported, not failures: Developer mode is on and process arguments are
 visible. TCC refuses Contacts, Calendar, Reminders and the microphone to
@@ -97,5 +104,3 @@ should start tenant sessions some other way.
 
 Simulator boots are slow on the 16 GiB builder: 37 to 206 s for the first,
 and the second often outlasts its 180 s limit at load averages of 100 to 500.
-`openurl` timed out on the same builder with SIP off, as `runner` too, so this
-is capacity, not SIP or isolation; measure on the production sandbox shape.
