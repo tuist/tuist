@@ -114,8 +114,9 @@ jobs:
           # the log's own timestamps, so a slow pass and a stuck command look
           # different.
           # Before harden: what the image's boot daemons left (/Volumes is
-          # reset to root:wheel 755 at boot unless dev.tuist.tenant-volumes runs).
-          guest 60 'ls -ldO /Volumes; sudo -n launchctl print system/dev.tuist.tenant-volumes 2>&1 | grep -E "state|last exit" ; true'
+          # reset to root:wheel 755 at boot unless dev.tuist.tenant-volumes runs,
+          # and dev.tuist.tenant-execd must already be listening on exec.sock).
+          guest 60 'ls -ldO /Volumes; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock 2>&1; for l in dev.tuist.tenant-volumes dev.tuist.tenant-execd; do echo "=== $l ==="; sudo -n launchctl print "system/$l" 2>&1 | grep -E "state|last exit|pid"; done; sudo -n cat /private/var/log/tuist-tenant-execd.log 2>&1; true'
           guest 1800 'sudo -n /bin/bash -x /opt/tuist/shared-tenants/tenants.sh harden'
           # The derived image already loads the daemons at boot: reinstall and
           # kickstart them so they run this checkout's scripts.
