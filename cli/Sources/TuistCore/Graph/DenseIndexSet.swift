@@ -13,11 +13,13 @@ public struct DenseIndexSet: Sequence, Sendable {
     }
 
     public func contains(_ index: Int) -> Bool {
+        guard index >= 0 else { return false }
         let wordIndex = index >> 6
         return wordIndex < words.count && words[wordIndex] & (1 << UInt64(index & 63)) != 0
     }
 
     public mutating func insert(_ index: Int) {
+        precondition(index >= 0, "DenseIndexSet only supports non-negative indices")
         let wordIndex = index >> 6
         if wordIndex >= words.count {
             words.append(contentsOf: repeatElement(0, count: wordIndex - words.count + 1))
@@ -26,6 +28,7 @@ public struct DenseIndexSet: Sequence, Sendable {
     }
 
     public mutating func remove(_ index: Int) {
+        guard index >= 0 else { return }
         let wordIndex = index >> 6
         guard wordIndex < words.count else { return }
         words[wordIndex] &= ~(1 << UInt64(index & 63))
