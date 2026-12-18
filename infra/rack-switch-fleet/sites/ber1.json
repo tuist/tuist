@@ -110,7 +110,7 @@
             "address": "10.255.254.3"
           }
         ],
-        "status": "planned"
+        "status": "live"
       }
     },
     "controller": {
@@ -167,7 +167,7 @@
           "media": "fibre",
           "description": "inter-site larch",
           "spanning_tree": false,
-          "status": "planned"
+          "status": "installed"
         }
       },
       "note": "Carries the spare LR optic in port 30, rendered as a WAN port like ber1-tor-a 30, so a failover is a matter of moving the LC jumper rather than sourcing hardware or changing the switch.",
@@ -288,10 +288,7 @@
           "port": 25,
           "media": "dac",
           "nic": "sfp28-1",
-          "purpose": "data",
-          "vlans": [
-            4002
-          ]
+          "purpose": "data"
         },
         {
           "switch": "ber1-tor-a",

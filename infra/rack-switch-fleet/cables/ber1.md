@@ -58,7 +58,7 @@ RackHost's, in the tuist chart's `rackFleet.hosts`.
 | ber1-tor-b | 25 | ber1-edge-a | sfp28-1 | dac | data | installed |
 | ber1-tor-b | 26 | ber1-edge-b | sfp28-1 | dac | data | installed |
 | ber1-tor-b | 27 | alder-store-a | n225p-1 | dac | data | installed |
-| ber1-tor-b | 29 | cogent larch |  | fibre | inter_site | planned |
+| ber1-tor-b | 29 | cogent larch |  | fibre | inter_site | installed |
 | ber1-tor-b | 30 | cogent spare |  | fibre | wan | installed |
 | ber1-tor-b | 31 | ber1-tor-a |  | dac | isl | planned |
 | ber1-tor-b | 32 | ber1-tor-a |  | dac | isl | installed |

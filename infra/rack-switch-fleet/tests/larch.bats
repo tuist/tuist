@@ -106,9 +106,9 @@ larch_ready() {
     # larch-pdu-b's card and larch-edge-b's BMC.
     [ "$(port 23)" = '[20,[]]' ]
     [ "$(port 28)" = '[20,[]]' ]
-    # larch-edge-a's leg and the ISL carry the management VLAN tagged, not untagged too.
-    [ "$(port 29)" = '[1,[10,20,4000,4001]]' ]
-    [ "$(port 25)" = '[1,[10,20,4000,4001]]' ]
+    # larch-edge-a's leg and the ISL carry the management VLAN tagged, not untagged too, and the live link's VLAN.
+    [ "$(port 29)" = '[1,[10,20,4000,4001,4002]]' ]
+    [ "$(port 25)" = '[1,[10,20,4000,4001,4002]]' ]
     [ "$(port 27)" = '[4001,[]]' ]
     # larch-store-a's leg, on the machines VLAN.
     [ "$(port 31)" = '[10,[]]' ]
@@ -187,7 +187,7 @@ larch_ready() {
 @test "an edge whose NICs hold fewer descriptors sizes its rings to them" {
     run edge_sh "fleet_edge_path '$LARCH'"
     [ "$status" -eq 0 ]
-    [[ "$output" == *'larch-edge-a) vrrp_address=10.255.255.1/29 machines_address=10.20.0.2/24 peer_address=10.255.255.2 ring=2047 uplinks='* ]]
+    [[ "$output" == *'larch-edge-a) vrrp_address=10.255.255.1/29 machines_address=10.20.0.2/24 link_address=10.255.254.5/29 peer_address=10.255.255.2 ring=2047 uplinks='* ]]
     [[ "$output" == *'ethtool -G "$uplink" rx "$ring" tx "$ring"'* ]]
     run edge_sh "fleet_edge_path '$SITE_FILE'"
     [[ "$output" == *'ethtool -G "$uplink" rx 4096 tx 4096'* ]]
@@ -288,7 +288,9 @@ larch_ready() {
 }
 
 @test "a link's vlans tag the link VLAN on that one edge leg and nowhere else" {
-    run fleet_sh "fleet_render_k8s '$LARCH' larch-tor-b"
+    site="$(larch_with '.management.edge.inter_site.status = "planned"
+        | (.nodes[] | select(.name == "larch-edge-b") | .links[] | select(.switch == "larch-tor-b")).vlans = [4002]')"
+    run fleet_sh "fleet_render_k8s '$site' larch-tor-b"
     [ "$status" -eq 0 ]
     # The test across the link needs one edge to reach it, and only that leg
     # (larch-edge-b's, since larch-edge-a's ToR B leg has no carrier):
@@ -305,15 +307,20 @@ live() {
     echo "$BATS_TEST_TMPDIR/$(basename "$1")"
 }
 
+planned() {
+    jq '.management.edge.inter_site.status = "planned"' "$1" > "$BATS_TEST_TMPDIR/$(basename "$1")"
+    echo "$BATS_TEST_TMPDIR/$(basename "$1")"
+}
+
 @test "the link port carries the link VLAN untagged and nothing else, and once live the edges carry it tagged" {
-    run fleet_sh "fleet_render_k8s '$LARCH' larch-tor-b"
+    run fleet_sh "fleet_render_k8s '$(planned "$LARCH")' larch-tor-b"
     [ "$status" -eq 0 ]
     ports="$(yq -o=json '.spec.config.ports' <<<"$output")"
     port() { jq -c --argjson n "$1" '.[] | select(.port == $n) | [.nativeVlan, .taggedVlans]' <<<"$ports"; }
     [ "$(port 28)" = '[4002,[]]' ]
     # planned: an edge leg carries it only when its link names it
     [[ "$(port 29)" != *4002* ]]
-    run fleet_sh "fleet_render_k8s '$(live "$LARCH")' larch-tor-b"
+    run fleet_sh "fleet_render_k8s '$LARCH' larch-tor-b"
     [ "$status" -eq 0 ]
     ports="$(yq -o=json '.spec.config.ports' <<<"$output")"
     [ "$(port 28)" = '[4002,[]]' ]
@@ -372,16 +379,16 @@ live() {
     run edge_sh "fleet_edge_bgp '$site'"
     [[ "$output" != *"link4"* ]]
     # the planned end renders exactly what no link does, on every edge file
-    [ "$(jq -r .management.edge.inter_site.status "$LARCH")" = planned ]
-    run edge_sh "fleet_edge_path '$LARCH'"
+    p="$(planned "$LARCH")"
+    run edge_sh "fleet_edge_path '$p'"
     [ "$output" = "$without" ]
     for render in "fleet_edge_bgp %s" "fleet_edge_keepalived %s larch-edge-a"; do
-        a="$(edge_sh "$(printf "$render" "'$LARCH'")")"
+        a="$(edge_sh "$(printf "$render" "'$p'")")"
         b="$(edge_sh "$(printf "$render" "'$site'")")"
         [ "$a" = "${b//larch-edit/larch}" ]
     done
     # and going live is what puts it there
-    run edge_sh "fleet_edge_path '$(live "$LARCH")'"
+    run edge_sh "fleet_edge_path '$LARCH'"
     [[ "$output" == *"sites0"* ]]
     # a status the edges would not know is refused
     site="$(larch_with '.management.edge.inter_site.status = "patched"')"
