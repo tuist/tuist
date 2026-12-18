@@ -20,9 +20,11 @@ ENV PROTOC=/usr/bin/protoc \
     RUSTUP_TOOLCHAIN=1.99.1
 
 # The patched quota module's tests, the new regression test included. One of
-# them overflows the default test thread stack.
+# them overflows the default test thread stack. Then the TLS listener's config
+# test from patch 0002.
 FROM source AS test
 RUN RUST_MIN_STACK=67108864 cargo test --locked -p rustfs-ecstore --lib bucket::quota::reservation
+RUN cargo test --locked -p rustfs --lib startup_server::tests::tls_listener
 
 FROM source AS build
 RUN cargo build --release --locked --target x86_64-unknown-linux-musl -p rustfs --bin rustfs
