@@ -11,7 +11,7 @@ spec:
     - from:
         - podSelector:
             matchLabels: {app: {{ .Release.Name }}}
-      ports: [{protocol: TCP, port: 9000}{{ if .Values.tls.host }}, {protocol: TCP, port: 9443}{{ end }}]
+      ports: [{protocol: TCP, port: 9000}{{ if .Values.tls.host }}, {protocol: TCP, port: 19443}{{ end }}]
     {{- if and .Values.privateNetwork.enabled .Values.privateNetwork.clients }}
     # In-cluster callers on the private network.
     - from:
@@ -23,7 +23,7 @@ spec:
             matchLabels: {{- toYaml . | nindent 14 }}
           {{- end }}
         {{- end }}
-      ports: [{protocol: TCP, port: 9000}{{ if .Values.tls.host }}, {protocol: TCP, port: 9443}{{ end }}]
+      ports: [{protocol: TCP, port: 9000}{{ if .Values.tls.host }}, {protocol: TCP, port: 19443}{{ end }}]
     {{- end }}
   egress:
     - to:

@@ -55,7 +55,7 @@ runnerEntrances: []
 runnerEntranceTLS:
   # DNS-01 issuer: the entrance names resolve to private addresses.
   clusterIssuer: ""
-# A second S3 listener that serves TLS on 9443 beside plaintext 9000, so
+# A second S3 listener that serves TLS on 19443 beside plaintext 9000, so
 # in-cluster clients move to TLS one at a time. Needs an image with
 # infra/rustfs-image's patch 0002. host gets a public Let's Encrypt certificate
 # (DNS-01 through clusterIssuer) and an A record at the s3 Service's cluster IP,

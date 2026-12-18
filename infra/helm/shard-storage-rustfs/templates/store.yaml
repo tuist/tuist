@@ -34,7 +34,7 @@ spec:
       port: 9000
     {{- if .Values.tls.host }}
     - name: s3-tls
-      port: 9443
+      port: 19443
     {{- end }}
 ---
 apiVersion: apps/v1
@@ -102,7 +102,7 @@ spec:
               value: "false"
             {{- if $tlsReady }}
             - name: RUSTFS_TLS_LISTENER_ADDRESS
-              value: "0.0.0.0:9443"
+              value: "0.0.0.0:19443"
             - name: RUSTFS_TLS_LISTENER_PATH
               value: /tls
             {{- end }}
@@ -156,7 +156,7 @@ spec:
               containerPort: 9000
             {{- if $tlsReady }}
             - name: s3-tls
-              containerPort: 9443
+              containerPort: 19443
             {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
