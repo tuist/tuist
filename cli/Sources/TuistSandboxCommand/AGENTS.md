@@ -68,11 +68,14 @@
   type's `capabilities.plist` and `chrome.json`), so a Mac without Xcode gets a plain rounded screen.
   `simulator create --open` opens it after the create. The window copies Simulator.app: a clear window
   whose content is the device's frame under a title bar (`TitlebarBackdropView` draws its material) with the
-  device and runtime on the left and Home, Save Screen and Rotate as a trailing titlebar accessory, since
-  toolbar items fold into an overflow menu on a window as narrow as the device. The Device menu presses
-  Home and Lock, rotates, shakes, opens the app switcher and saves a screenshot with Simulator.app's
-  shortcuts; menu shortcuts are tried before a Cmd key goes to iOS. simstream's framebuffer stays
-  portrait, so `RotatingView` turns the whole device by the orientation simstream sends and AppKit maps
+  device and runtime on the left and Home, Save Screen, Record Screen and Rotate as a trailing titlebar
+  accessory, since toolbar items fold into an overflow menu on a window as narrow as the device. The Device
+  menu presses Home and Lock, rotates, shakes, opens the app switcher, saves a screenshot, records the
+  screen and shows stream stats, with Simulator.app's shortcuts; menu shortcuts are tried before a Cmd key
+  goes to iOS. A screenshot flashes the screen; it and a finished recording slide a thumbnail
+  (`CaptureThumbnailView`) into the window's corner that opens or drags the file. `SimulatorScreenRecorder`
+  re-encodes the decoded frames to a `.mov` on the Desktop, since simstream's key frames are up to 10 s apart.
+  simstream's framebuffer stays portrait, so `RotatingView` turns the whole device by the orientation simstream sends and AppKit maps
   clicks back. `SimulatorAppIdentity` names the process "Tuist
   Simulator" and sets the Tuist app's icon before AppKit starts, since the `tuist` executable has no bundle.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.

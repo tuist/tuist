@@ -71,6 +71,14 @@
         private var pinger: Timer?
         /// Counterclockwise degrees the device is turned on screen: simstream's orientation.
         private var rotation: CGFloat = 0
+        private var recorder: SimulatorScreenRecorder?
+        private var recordButton: NSButton?
+        private var thumbnail: CaptureThumbnailView?
+        /// Stream statistics since the overlay last drew them (Device > Show Stream Stats).
+        private var received = (frames: 0, bytes: 0, decodeSeconds: 0.0)
+        private var statsLabel: NSTextField?
+        private var statsTimer: Timer?
+        private var statsSince: CFTimeInterval = 0
 
         /// Like Simulator.app: the device's frame is the window, under a title bar with the device and its runtime on
         /// the left and Home, Screenshot and Rotate on the right; dragging the frame moves the window (`DeviceView`).
@@ -113,6 +121,9 @@
                 button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
                 return button
             })
+            recordButton = buttons.views
+                .compactMap { $0 as? NSButton }
+                .first { $0.action == #selector(SimulatorWindow.toggleRecording) }
             buttons.spacing = 10
             buttons.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 12)
             buttons.frame.size = buttons.fittingSize
@@ -237,6 +248,7 @@
 
         private func frame(_ data: Data) {
             guard let type = data.first else { return }
+            received.bytes += data.count
             let payload = data.dropFirst()
             switch type {
             case 1:
@@ -250,6 +262,7 @@
                       let sample = Self.sampleBuffer(payload, format: format)
                 else { return }
                 let screen = screen
+                let submitted = CACurrentMediaTime()
                 let status = VTDecompressionSessionDecodeFrame(
                     decoder,
                     sampleBuffer: sample,
@@ -260,7 +273,14 @@
                         Self.onMain { self?.waitingForKeyFrame = true }
                         return
                     }
-                    Self.onMain { screen.show(image) }
+                    let decoded = CACurrentMediaTime()
+                    Self.onMain {
+                        screen.show(image)
+                        guard let self else { return }
+                        self.recorder?.append(image)
+                        self.received.frames += 1
+                        self.received.decodeSeconds += decoded - submitted
+                    }
                 }
                 if status != noErr { waitingForKeyFrame = true }
                 failedAttempts = 0
@@ -498,12 +518,118 @@
             let name = "Simulator Screenshot - \(title) - \(formatter.string(from: Date())).png"
             let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser
+            let url = desktop.appendingPathComponent(name)
             do {
-                try png.write(to: desktop.appendingPathComponent(name))
+                try png.write(to: url)
                 NSSound(named: "Grab")?.play()
+                screen.flash()
+                if let cgImage = rep.cgImage { showThumbnail(cgImage, url: url, isMovie: false) }
             } catch {
                 NSSound.beep()
             }
+        }
+
+        /// Starts or stops recording the screen to a movie on the Desktop. The button turns into a red Stop while it
+        /// records, and the finished movie leaves a thumbnail like a screenshot's.
+        @objc private func toggleRecording() {
+            if let recorder {
+                self.recorder = nil
+                updateRecordingControls(recording: false)
+                let quarterTurns = Int((rotation / 90).rounded())
+                let poster = recorder.poster.flatMap { Self.cgImage($0, quarterTurns: quarterTurns) }
+                recorder.finish { [weak self] url in
+                    Self.onMain {
+                        guard let self, let url else { return NSSound.beep() }
+                        if let poster { self.showThumbnail(poster, url: url, isMovie: true) }
+                    }
+                }
+                return
+            }
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+            let name = "Simulator Screen Recording - \(title) - \(formatter.string(from: Date())).mov"
+            let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser
+            do {
+                let recorder = try SimulatorScreenRecorder(url: desktop.appendingPathComponent(name), rotation: rotation)
+                if let frame = screen.currentFrame { recorder.append(frame) }
+                self.recorder = recorder
+                updateRecordingControls(recording: true)
+            } catch {
+                NSSound.beep()
+            }
+        }
+
+        /// Frames a second, the stream's bitrate and the mean decode time, under the Dynamic Island.
+        @objc private func toggleStats() {
+            if let statsLabel {
+                statsLabel.removeFromSuperview()
+                self.statsLabel = nil
+                statsTimer?.invalidate()
+                statsTimer = nil
+                return
+            }
+            let label = NSTextField(labelWithString: "")
+            label.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+            label.textColor = .white
+            label.drawsBackground = true
+            label.backgroundColor = NSColor.black.withAlphaComponent(0.6)
+            // Below the status bar and Dynamic Island, which the screen's rounded corners would clip.
+            label.translatesAutoresizingMaskIntoConstraints = false
+            screen.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: screen.centerXAnchor),
+                label.topAnchor.constraint(equalTo: screen.topAnchor, constant: 56),
+            ])
+            statsLabel = label
+            received = (0, 0, 0)
+            statsSince = CACurrentMediaTime()
+            statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let label = self.statsLabel else { return }
+                    let now = CACurrentMediaTime()
+                    let elapsed = max(0.001, now - self.statsSince)
+                    self.statsSince = now
+                    let frames = self.received.frames
+                    let decode = frames > 0 ? self.received.decodeSeconds / Double(frames) * 1000 : 0
+                    label.stringValue = String(
+                        format: " %.0f fps  %.1f Mbit/s  decode %.1f ms ",
+                        Double(frames) / elapsed,
+                        Double(self.received.bytes) * 8 / elapsed / 1_000_000,
+                        decode
+                    )
+                    self.received = (0, 0, 0)
+                }
+            }
+        }
+
+        private func updateRecordingControls(recording: Bool) {
+            let symbol = recording ? "stop.circle.fill" : "record.circle"
+            let title = recording ? "Stop Recording" : "Record Screen"
+            recordButton?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            recordButton?.contentTintColor = recording ? .systemRed : .secondaryLabelColor
+            recordButton?.toolTip = title
+            NSApp.mainMenu?.items
+                .compactMap(\.submenu)
+                .flatMap(\.items)
+                .filter { $0.action == #selector(SimulatorWindow.toggleRecording) }
+                .forEach { $0.title = title }
+        }
+
+        private static func cgImage(_ frame: CVImageBuffer, quarterTurns: Int) -> CGImage? {
+            let image = CIImage(cvImageBuffer: frame).oriented(orientation(forQuarterTurns: quarterTurns))
+            return CIContext().createCGImage(image, from: image.extent)
+        }
+
+        /// The capture's thumbnail in the window's bottom-right corner, replacing the previous one.
+        private func showThumbnail(_ image: CGImage, url: URL, isMovie: Bool) {
+            thumbnail?.removeFromSuperview()
+            let view = CaptureThumbnailView(image: image, url: url, isMovie: isMovie)
+            let width = min(160, max(90, (backdrop.bounds.width * 0.28).rounded()))
+            let height = (width * CGFloat(image.height) / CGFloat(max(1, image.width))).rounded()
+            view.onDismiss = { [weak self, weak view] in if self?.thumbnail === view { self?.thumbnail = nil } }
+            view.present(in: backdrop, size: NSSize(width: width, height: height), margin: 14)
+            thumbnail = view
         }
 
         /// The orientation that turns the unturned frame `turns` quarter turns counterclockwise.
@@ -560,6 +686,20 @@
                     key: "s",
                     modifiers: [.command]
                 ),
+                Action(
+                    title: "Record Screen",
+                    selector: #selector(SimulatorWindow.toggleRecording),
+                    key: "r",
+                    modifiers: [.command]
+                ),
+            ],
+            [
+                Action(
+                    title: "Show Stream Stats",
+                    selector: #selector(SimulatorWindow.toggleStats),
+                    key: "i",
+                    modifiers: [.command, .option]
+                ),
             ],
         ]
 
@@ -612,6 +752,7 @@
         private static let titlebarButtons = [
             TitlebarButton(symbol: "house", title: "Home", selector: #selector(SimulatorWindow.pressHome)),
             TitlebarButton(symbol: "camera", title: "Save Screen", selector: #selector(SimulatorWindow.saveScreenshot)),
+            TitlebarButton(symbol: "record.circle", title: "Record Screen", selector: #selector(SimulatorWindow.toggleRecording)),
             TitlebarButton(symbol: "rotate.left", title: "Rotate", selector: #selector(SimulatorWindow.rotateLeft)),
         ]
 
@@ -653,6 +794,14 @@
 
         func windowWillClose(_: Notification) {
             closed = true
+            statsTimer?.invalidate()
+            // The process ends with the window, so a recording is finished before it does.
+            if let recorder {
+                self.recorder = nil
+                let done = DispatchSemaphore(value: 0)
+                recorder.finish { _ in done.signal() }
+                _ = done.wait(timeout: .now() + 5)
+            }
             pinger?.invalidate()
             socket?.cancel(with: .goingAway, reason: nil)
             socket = nil
@@ -725,6 +874,24 @@
             status.isHidden = false
             spinner.isHidden = false
             spinner.startAnimation(nil)
+        }
+
+        /// A screenshot's white flash over the screen.
+        func flash() {
+            let flash = CALayer()
+            flash.frame = bounds
+            flash.backgroundColor = NSColor.white.cgColor
+            flash.opacity = 0
+            layer?.addSublayer(flash)
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { flash.removeFromSuperlayer() }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.9
+            fade.toValue = 0
+            fade.duration = 0.35
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            flash.add(fade, forKey: "flash")
+            CATransaction.commit()
         }
 
         func show(_ image: CVImageBuffer) {
