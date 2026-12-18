@@ -8,7 +8,13 @@ cta_title: "Run fewer tests on each push."
 live: true
 ---
 
-In conversations with teams about how they keep their CI bill down, we've been surprised by how many have built their own test selection tools. Over the past few weeks we've been working on an approach that doesn't depend on how you organized your code. It uses the coverage data test runners already produce, and you can now use **coverage-based test selection**, also known as test impact analysis, with Xcode, Elixir, Gradle, Rust, and Struo.
+In conversations with teams about how they keep their CI bill down, we've been surprised by how many have built their own test selection tools. Over the past few weeks we've been working on an approach that doesn't depend on how you organized your code. It uses the coverage data test runners already produce, and you can now use **coverage-based test selection**, also known as test impact analysis, with Xcode, Elixir, Gradle, Rust, and Struo. In our own CI, it took a typical unit test run from three to five minutes down to **under 40 seconds**.
+
+## Unit tests in under 40 seconds in our own CI
+
+The Tuist CLI is a generated Xcode project split into dozens of modules, so it has used [test selection by module hash](/blog/2025/02/18/selective-testing-for-xcode-projects) for a long time: when a test target and everything it depends on are unchanged since a run that passed, Tuist skips the whole target. For Xcode projects, coverage now runs on top of that. Once hashing has ruled out the modules you didn't touch, Tuist looks at the tests left in the modules you did change and runs only the ones whose coverage includes the files you edited. Over the past week, Tuist skipped about two thirds of the tests in our CI runs: hashing accounted for roughly 45% and coverage for another 20% on top. The difference shows most in our unit tests. When hashing alone decides, a run still executes over 5,000 of them and takes three to five minutes. When coverage narrows what's left, a typical run executes around 450 tests and finishes in **under 40 seconds**.
+
+<img src="/marketing/images/blog/2026/12/17/test-selection/results.svg" alt="Over the last 7 days of Tuist CLI CI runs, module hashing skipped 45% of tests, coverage skipped another 20%, and 35% ran. Unit test runs went from over 5,000 tests in 3 to 5 minutes with module hashing alone to about 450 tests in under 40 seconds with coverage." style="display: block; width: 100%; max-width: 600px; margin: 24px auto;" />
 
 ## How teams select tests today
 
@@ -27,10 +33,6 @@ Most test runners can tell you which lines of your code ran during your tests. T
 Tuist builds that map from your full runs on `main`. When you push a branch, it looks up the files you changed and runs only the tests the map ties to them, along with any new tests it hasn't seen yet. Every run adds to the map, so it keeps up as your code changes. Some changes don't show up in coverage at all, like bumping a dependency, changing a build setting, or editing a fixture a test reads. Tuist tracks the common ones for each toolchain and lets you add your own, and a change to any of them runs the whole suite rather than risk skipping a test that matters. We're also working on APIs so you can plug your own selection rules into the same decision.
 
 <img src="/marketing/images/blog/2026/12/17/test-selection/coverage-map.svg" alt="Coverage links rounding.rs to the checkout total and receipt tests. Changing it selects both and skips the delivery address test, which only covered address.rs." style="display: block; width: 100%; max-width: 540px; margin: 24px auto;" />
-
-## Module hashing and coverage together in our own CI
-
-The Tuist CLI is a generated Xcode project split into dozens of modules, so it has used [test selection by module hash](/blog/2025/02/18/selective-testing-for-xcode-projects) for a long time: when a test target and everything it depends on are unchanged since a run that passed, Tuist skips the whole target. For Xcode projects, coverage now runs on top of that. Once hashing has ruled out the modules you didn't touch, Tuist looks at the tests left in the modules you did change and runs only the ones whose coverage includes the files you edited. Over the past week, Tuist skipped about two thirds of the tests in our CI runs: hashing accounted for roughly 45% and coverage for another 20% on top. The difference shows most in our unit tests. When hashing alone decides, a run still executes over 5,000 of them and takes three to five minutes. When coverage narrows what's left, a typical run executes around 450 tests and finishes in **under 40 seconds**.
 
 The data behind each selection, from which tests ran and which were skipped to why, is available everywhere Tuist is: the dashboard, the CLI, our [REST API](/api/docs), and [MCP](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp), so your coding agent can dig into it too.
 

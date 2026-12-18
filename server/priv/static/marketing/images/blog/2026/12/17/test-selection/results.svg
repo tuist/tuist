@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 408">
+  <style>
+    svg { --purple: oklch(54.8% 0.266 287.4); --hash: #a1a1aa; }
+    text { font: 500 18px system-ui, sans-serif; fill: #222226; }
+    .heading { font-size: 16px; fill: #67676e; }
+    .small { font-size: 15px; fill: #4a4a52; }
+    .value { font-size: 15px; font-weight: 600; }
+    .inside { font-size: 15px; font-weight: 600; fill: white; }
+    .hash { fill: var(--hash); }
+    .coverage { fill: var(--purple); }
+    .ran { fill: white; stroke: #dcdce0; }
+    .range { fill: var(--hash); opacity: 0.4; }
+  </style>
+  <defs>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse">
+      <circle cx="7" cy="7" r="1" fill="#dedee5"/>
+    </pattern>
+    <clipPath id="stack"><rect x="24" y="96" width="552" height="40" rx="8"/></clipPath>
+  </defs>
+  <rect width="600" height="408" fill="#fafafa"/>
+  <rect width="600" height="408" fill="url(#dots)"/>
+
+  <text class="heading" x="24" y="40">Tuist CLI on CI, last 7 days</text>
+
+  <text x="24" y="80">Tests per run</text>
+  <g clip-path="url(#stack)">
+    <rect class="hash" x="24" y="96" width="248.4" height="40"/>
+    <rect class="coverage" x="272.4" y="96" width="110.4" height="40"/>
+    <rect class="ran" x="382.8" y="96" width="193.2" height="40"/>
+  </g>
+  <rect x="24.5" y="96.5" width="551" height="39" rx="8" fill="none" stroke="#dcdce0"/>
+  <text class="inside" x="40" y="121">45%</text>
+  <text class="inside" x="288" y="121">20%</text>
+  <text class="value" x="398" y="121">35%</text>
+  <rect class="hash" x="24" y="156" width="12" height="12" rx="3"/>
+  <text class="small" x="44" y="167">Skipped by module hash</text>
+  <rect class="coverage" x="262" y="156" width="12" height="12" rx="3"/>
+  <text class="small" x="282" y="167">Skipped by coverage</text>
+  <rect class="ran" x="460.5" y="156.5" width="11" height="11" rx="3"/>
+  <text class="small" x="480" y="167">Ran</text>
+
+  <text x="24" y="226">Unit tests per run</text>
+  <text class="heading" x="24" y="256">Tests executed</text>
+  <text class="heading" x="312" y="256">Duration</text>
+
+  <text class="small" x="24" y="286">Module hash only</text>
+  <rect class="hash" x="24" y="294" width="200" height="24" rx="6"/>
+  <text class="value" x="232" y="312">5,000+</text>
+  <rect class="hash" x="312" y="294" width="120" height="24" rx="6"/>
+  <rect class="range" x="312" y="294" width="200" height="24" rx="6"/>
+  <text class="value" x="520" y="312">3–5 min</text>
+
+  <text class="small" x="24" y="346">Module hash + coverage</text>
+  <rect class="coverage" x="24" y="354" width="18" height="24" rx="6"/>
+  <text class="value" x="50" y="372">~450</text>
+  <rect class="coverage" x="312" y="354" width="27" height="24" rx="6"/>
+  <text class="value" x="347" y="372">&lt;40 s</text>
+</svg>
