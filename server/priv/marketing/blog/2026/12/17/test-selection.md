@@ -65,7 +65,7 @@ Each toolchain has [its own setup](https://tuist.dev/en/docs/guides/features/sel
 </div>
 <div data-part="panels">
 <div data-part="panel" data-index="0" role="tabpanel">
-<template data-part="copy-source"># Cargo.toml&#10;[workspace.metadata.tuist.test_insights.coverage]&#10;upload = true&#10;&#10;[workspace.metadata.tuist.selective_testing]&#10;strategy = &quot;coverage&quot;&#10;&#10;# main&#10;TUIST_TEST_SELECTIVE_TESTING=0 tuist cargo test --workspace&#10;&#10;# Pull requests&#10;tuist cargo test --workspace</template>
+<template data-part="copy-source"># Cargo.toml&#10;[workspace.metadata.tuist.test_insights.coverage]&#10;upload = true&#10;&#10;[workspace.metadata.tuist.selective_testing]&#10;strategy = &quot;coverage&quot;&#10;&#10;# main&#10;tuist cargo test --no-selective-testing --workspace&#10;&#10;# Pull requests&#10;tuist cargo test --workspace</template>
 
 ```toml
 # Cargo.toml
@@ -78,7 +78,7 @@ strategy = "coverage"
 
 ```bash
 # main
-TUIST_TEST_SELECTIVE_TESTING=0 tuist cargo test --workspace
+tuist cargo test --no-selective-testing --workspace
 
 # Pull requests
 tuist cargo test --workspace

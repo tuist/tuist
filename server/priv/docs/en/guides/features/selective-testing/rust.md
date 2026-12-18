@@ -45,7 +45,7 @@ strategy = "coverage"
 local = true
 ```
 
-`TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) turns local selection on or off for one run, whatever the configuration says. Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
+`TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) turns local selection on or off for one run, whatever the configuration says. Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `--no-selective-testing` (or `TUIST_TEST_SELECTIVE_TESTING=0`).
 
 ### Recording what each test executed {#recording-what-each-test-executed}
 
@@ -61,8 +61,8 @@ Either scope runs each test in a process of its own; the run scope only stops re
 
 | What the run does | Command |
 | --- | --- |
-| Runs every test and records what each executed (default branch) | `TUIST_TEST_SELECTIVE_TESTING=0 TUIST_TEST_COVERAGE_SCOPE=test tuist cargo test --workspace` |
-| Runs every test and reports coverage | `TUIST_TEST_SELECTIVE_TESTING=0 TUIST_TEST_COVERAGE_SCOPE=run tuist cargo test --workspace` |
+| Runs every test and records what each executed (default branch) | `TUIST_TEST_COVERAGE_SCOPE=test tuist cargo test --no-selective-testing --workspace` |
+| Runs every test and reports coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist cargo test --no-selective-testing --workspace` |
 | Selects, reports coverage and records what each test executed | `TUIST_TEST_COVERAGE_SCOPE=test tuist cargo test --workspace` |
 | Selects and reports coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist cargo test --workspace` |
 | Selects, without coverage | `TUIST_TEST_COVERAGE=0 tuist cargo test --workspace` |
