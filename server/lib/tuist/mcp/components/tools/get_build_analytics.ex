@@ -160,18 +160,7 @@ defmodule Tuist.MCP.Components.Tools.GetBuildAnalytics do
              p99_trend: number(p99.trend)
            },
            trend_label: @trend_labels[period],
-           builds: %{
-             total: total.count,
-             total_trend: number(total.trend),
-             failed: failed.count,
-             failed_trend: number(failed.trend),
-             success_rate: Float.round(number(success.success_rate) * 100.0, 1),
-             success_rate_trend: number(success.trend),
-             dates: Enum.map(total.dates, &to_string/1),
-             total_values: Enum.map(total.values, &(number(&1) || 0)),
-             failed_values: Enum.map(failed.values, &(number(&1) || 0)),
-             success_rate_values: Enum.map(success.values, &Float.round((number(&1) || 0.0) * 100.0, 1))
-           },
+           builds: builds(total, failed, success),
            points:
              [avg.dates, avg.values, p50.values, p90.values, p99.values]
              |> Enum.zip()
@@ -186,6 +175,21 @@ defmodule Tuist.MCP.Components.Tools.GetBuildAnalytics do
              end)
          }}
     end
+  end
+
+  defp builds(total, failed, success) do
+    %{
+      total: total.count,
+      total_trend: number(total.trend),
+      failed: failed.count,
+      failed_trend: number(failed.trend),
+      success_rate: Float.round(number(success.success_rate) * 100.0, 1),
+      success_rate_trend: number(success.trend),
+      dates: Enum.map(total.dates, &to_string/1),
+      total_values: Enum.map(total.values, &(number(&1) || 0)),
+      failed_values: Enum.map(failed.values, &(number(&1) || 0)),
+      success_rate_values: Enum.map(success.values, &Float.round((number(&1) || 0.0) * 100.0, 1))
+    }
   end
 
   defp analytics(:xcode), do: {XcodeAnalytics, []}
