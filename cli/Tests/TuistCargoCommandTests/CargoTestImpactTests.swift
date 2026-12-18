@@ -16,6 +16,21 @@ struct CargoTestImpactTests {
         #expect(!CargoTestImpact.selectsHere(locally: true, isCI: false, environment: notLocal))
     }
 
+    @Test func noSelectiveTestingIsTuistsOnlyBeforeTheSeparatorOfATestRun() {
+        let optedOut = CargoTestImpact.optingOut(of: ["+nightly", "test", "--no-selective-testing", "--workspace"])
+        #expect(optedOut.optedOut && optedOut.arguments == ["+nightly", "test", "--workspace"])
+        let nextest = CargoTestImpact.optingOut(of: ["nextest", "run", "--no-selective-testing"])
+        #expect(nextest.optedOut && nextest.arguments == ["nextest", "run"])
+        let repeated = CargoTestImpact.optingOut(of: ["test", "--no-selective-testing", "--no-selective-testing"])
+        #expect(repeated.optedOut && repeated.arguments == ["test"])
+        let plan = CargoTestImpact.optingOut(of: ["test-build", "--shard-max", "2", "--no-selective-testing"])
+        #expect(plan.optedOut && plan.arguments == ["test-build", "--shard-max", "2"])
+        let binaryArgument = ["test", "--", "--no-selective-testing"]
+        #expect(CargoTestImpact.optingOut(of: binaryArgument) == (binaryArgument, false))
+        let build = ["build", "--no-selective-testing"]
+        #expect(CargoTestImpact.optingOut(of: build) == (build, false))
+    }
+
     @Test func skipListBecomesAFiltersetOverTheRunsBinaries() {
         let skipped = [
             SkippedTest(module: "calc", suite: "ops::tests", name: "adds"),

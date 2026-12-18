@@ -9,7 +9,7 @@ public struct CargoCommand: AsyncParsableCommand {
     public static let configuration = CommandConfiguration(
         commandName: "cargo",
         abstract: "Run Cargo with Tuist build and test insights.",
-        discussion: "Cargo arguments are forwarded unchanged except Tuist shard options. Use 'test --no-run --shard-max N' to plan target-level shards, then set TUIST_SHARD_INDEX and TUIST_SHARD_PLAN_ID for 'test'. Plain tests apply mute/skip quarantine; TUIST_TEST_SKIP_QUARANTINE=1 disables it. With '[test_insights.coverage] upload = true' in tuist.toml (or '[workspace.metadata.tuist.test_insights.coverage]' in Cargo.toml), test runs report code coverage; once every test job of a commit has finished, 'coverage-complete [--commit <sha>]', an alias of 'tuist coverage complete', marks the commit's coverage complete."
+        discussion: "Cargo arguments are forwarded unchanged except Tuist shard options. Use 'test --no-run --shard-max N' to plan target-level shards, then set TUIST_SHARD_INDEX and TUIST_SHARD_PLAN_ID for 'test'. '--no-selective-testing' runs every test of a 'test' or 'nextest' run, or of a shard plan when given to the planning command. Plain tests apply mute/skip quarantine; TUIST_TEST_SKIP_QUARANTINE=1 disables it. With '[test_insights.coverage] upload = true' in tuist.toml (or '[workspace.metadata.tuist.test_insights.coverage]' in Cargo.toml), test runs report code coverage; once every test job of a commit has finished, 'coverage-complete [--commit <sha>]', an alias of 'tuist coverage complete', marks the commit's coverage complete."
     )
 
     private static let testBuildHelp = """

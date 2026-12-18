@@ -31,6 +31,10 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
     ) async throws {
         var environment = environment
         let directory = try directory ?? AbsolutePath(validating: FileManager.default.currentDirectoryPath)
+        // The flag sets the variable `CargoTestImpact.applies` reads from the run's environment.
+        let optOut = CargoTestImpact.optingOut(of: arguments)
+        let arguments = optOut.arguments
+        if optOut.optedOut { environment["TUIST_TEST_SELECTIVE_TESTING"] = "0" }
         let parsed = ["test", "t"].contains(CargoInvocation(arguments).command ?? "")
             ? try CargoTestSelection.planning(arguments) : (arguments: arguments, options: [:])
         let invocation = CargoInvocation(parsed.arguments)

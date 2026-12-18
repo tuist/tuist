@@ -65,6 +65,20 @@ struct CargoTestImpact {
             )
     }
 
+    /// `--no-selective-testing`, as `tuist test` takes it, turns selection off like `TUIST_TEST_SELECTIVE_TESTING=0`:
+    /// the arguments of a run that selects (`test`, `t`, `nextest`, or a shard plan's `test-build`) without it, and
+    /// whether it was there. Only the arguments before `--` count; after it, they belong to the test binaries.
+    static func optingOut(of arguments: [String]) -> (arguments: [String], optedOut: Bool) {
+        let flag = "--no-selective-testing"
+        guard ["test", "t", "nextest", "test-build"].contains(CargoInvocation(arguments).command ?? "") else {
+            return (arguments, false)
+        }
+        let separator = arguments.firstIndex(of: "--") ?? arguments.endIndex
+        let own = arguments[..<separator].filter { $0 != flag }
+        guard own.count < separator else { return (arguments, false) }
+        return (own + arguments[separator...], true)
+    }
+
     /// Whether selection runs where the invocation runs, as for `tuist test`: always on CI, and locally only with
     /// `[selective_testing] local = true` or `TUIST_TEST_SELECTIVE_TESTING_LOCAL=1`; `0` turns local selection off.
     static func selectsHere(locally: Bool, isCI: Bool, environment: [String: String]) -> Bool {
