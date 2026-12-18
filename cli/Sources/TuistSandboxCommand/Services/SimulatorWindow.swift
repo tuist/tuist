@@ -89,6 +89,9 @@
             shape = chrome?.size ?? NSSize(width: 390, height: 844)
             let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window = NSWindow(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
+            // Swift owns the window; AppKit's default release on close would free it a second time, which crashed
+            // when `show`'s autorelease pool drained after the window closed.
+            window.isReleasedWhenClosed = false
             super.init()
             window.title = title
             window.subtitle = subtitle
