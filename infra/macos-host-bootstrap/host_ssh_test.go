@@ -562,6 +562,11 @@ if [ "$1" = /bin/sh ] && [ "$2" = -c ]; then
   prog="$3"; shift 3
   [ "$prog" = 'trap "" HUP; exec "$0" "$@"' ] || { echo "unexpected launch: $prog" >&2; exit 1; }
 fi
+# A pull runs tart through env, which sets TART_NO_AUTO_PRUNE.
+if [ "$1" = /usr/bin/env ]; then
+  shift
+  while [ "${1#*=}" != "$1" ]; do echo "$1" >>"$STUB_DIR/env"; shift; done
+fi
 shift # tart
 case "$1" in
   list) cat "$STUB_DIR/local" ;;
@@ -658,8 +663,8 @@ func newVMHost(t *testing.T, local, running []string, free int) vmHost {
 func (h vmHost) run(t *testing.T, args []string, env ...string) vmRun {
 	t.Helper()
 	dir, bin, free := h.dir, filepath.Join(h.dir, "bin"), h.free
-	script := fmt.Sprintf("ADMIN_USER=tuist\nTART=/usr/local/bin/tart\nPFCTL="+filepath.Join(bin, "pfctl")+"\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=%d\n",
-		filepath.Join(dir, "scratch"), filepath.Join(dir, "env"), filepath.Join(dir, "state"), filepath.Join(dir, "auth.log"), hostSSHVMMinFreePercent) + hostSSHVMWrapperBody
+	script := fmt.Sprintf("ADMIN_USER=tuist\nTART=/usr/local/bin/tart\nPFCTL="+filepath.Join(bin, "pfctl")+"\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=%d\nLINUX_IMAGE=%s\n",
+		filepath.Join(dir, "scratch"), filepath.Join(dir, "env"), filepath.Join(dir, "state"), filepath.Join(dir, "auth.log"), hostSSHVMMinFreePercent, hostSSHVMLinuxImage) + hostSSHVMWrapperBody
 	cmd := exec.Command("/bin/sh", append([]string{"-c", script, "tuist-diag-vm"}, args...)...)
 	cmd.Env = append(os.Environ(), append([]string{
 		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
@@ -747,6 +752,10 @@ func TestHostSSH_VMWrapperRefuses(t *testing.T) {
 		{name: "a golden that is a runner", local: []string{golden, "tuist-runner-x1"}, free: 50,
 			args: []string{"start", "diag-a", "--golden", "tuist-runner-x1"}, want: "not a golden base"},
 		{name: "the VM exists", local: []string{golden, "diag-a"}, free: 50, args: []string{"start", "diag-a"}, want: "exists"},
+		{name: "a golden and --linux", local: []string{golden}, free: 50,
+			args: []string{"start", "diag-a", "--linux", "--golden", golden}, want: "not a golden base"},
+		{name: "--linux with a value", local: []string{golden}, free: 50,
+			args: []string{"start", "diag-a", "--linux", "ghcr.io/x/y:latest"}, want: "usage"},
 		{name: "too many CPUs", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--cpu", "9"}, want: "--cpu is 1 to 8"},
 		{name: "too much memory", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--memory", "16385"}, want: "--memory"},
 		{name: "a CPU count that is not a number", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--cpu", "4 --dir x:/"}, want: "takes a number"},
@@ -859,6 +868,44 @@ func TestHostSSH_VMWrapperRemovesAVMThatDidNotStart(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(run.dir, "state", "diag-a")); !os.IsNotExist(err) {
 		t.Errorf("record left behind: %v", err)
+	}
+}
+
+// start --linux pulls only the pinned Linux image, with Tart's auto-prune
+// off so the pull cannot delete the host's runner images, runs it with
+// nested virtualization, and cleanup deletes the image with the VM.
+func TestHostSSH_VMWrapperStartsANestedLinuxVM(t *testing.T) {
+	golden := "tuist-golden-0a1b2c3d4e5f6a7b"
+	host := newVMHost(t, []string{golden}, nil, 50)
+	run := host.run(t, []string{"start", "diag-kvm", "--linux", "--cpu", "8"})
+	if run.code != 0 {
+		t.Fatalf("exit %d:\n%s", run.code, run.out)
+	}
+	want := [][]string{
+		{"list", "--source", "local", "--quiet"},
+		{"clone", hostSSHVMLinuxImage, "diag-kvm"},
+		{"set", "diag-kvm", "--cpu", "8"},
+		{"run", "diag-kvm", "--no-graphics", "--no-audio",
+			"--dir", "scratch:" + filepath.Join(run.dir, "scratch"), "--dir", "env:" + filepath.Join(run.dir, "env") + ":ro", "--nested"},
+	}
+	if got := run.tartCalls(); !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("tart calls = %q, want %q", got, want)
+	}
+	if env, _ := os.ReadFile(filepath.Join(run.dir, "env")); string(env) != "TART_NO_AUTO_PRUNE=1\n" {
+		t.Errorf("clone env = %q, want only TART_NO_AUTO_PRUNE=1", env)
+	}
+
+	_ = os.WriteFile(filepath.Join(run.dir, "running"), nil, 0o644)
+	_ = os.Remove(filepath.Join(run.dir, "calls"))
+	cleanup := host.run(t, []string{"cleanup"})
+	if cleanup.code != 0 {
+		t.Fatalf("cleanup: exit %d:\n%s", cleanup.code, cleanup.out)
+	}
+	if got := cleanup.tartCalls(); !slices.ContainsFunc(got, func(c []string) bool { return slices.Equal(c, []string{"delete", hostSSHVMLinuxImage}) }) {
+		t.Errorf("cleanup did not delete the pulled image: %q", got)
+	}
+	if local, _ := os.ReadFile(filepath.Join(run.dir, "local")); string(local) != golden+"\n" {
+		t.Errorf("VMs left = %q", local)
 	}
 }
 

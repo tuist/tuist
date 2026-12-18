@@ -64,6 +64,11 @@ const (
 	// a copy-on-write clone of a golden base, so 20% leaves room for it
 	// without blocking most hosts.
 	hostSSHVMMinFreePercent = 20
+	// hostSSHVMLinuxImage is the one image `start --linux` pulls, pinned by
+	// digest: Cirrus Labs' Ubuntu 24.04 arm64, which ships Tart's guest agent
+	// for `tart exec`. It runs with nested virtualization, the only way to
+	// test /dev/kvm on a Mac (Apple offers it to Linux guests only).
+	hostSSHVMLinuxImage = "ghcr.io/cirruslabs/ubuntu@sha256:a7d48cd6b781947ca17d11c32e8477ef9bc1ac2ada166683b6542583177ebd47"
 	// hostSSHOpsBlocked is every destination tuist-ops-diag's own
 	// connections may not reach: loopback, the machines segments, the
 	// tailnet, the pod and VM ranges, link-local and multicast.
@@ -186,7 +191,7 @@ MAX_SESSION_SECONDS=%d
 		maxMemoryMB = 16384
 	}
 	return "set -eu\n" + fmt.Sprintf("CA_KEY=%s\nMACHINE=%s\nADMIN_USER=%s\n", shellQuote(caKey), shellQuote(cfg.NodeName), shellQuote(cfg.SSHUser)) +
-		vars + fmt.Sprintf("MAX_CPU=%d\nMAX_MEMORY_MB=%d\nMIN_FREE_PERCENT=%d\nOPS_BLOCKED=%s\n", maxCPU, maxMemoryMB, hostSSHVMMinFreePercent, shellQuote(hostSSHOpsBlocked)) +
+		vars + fmt.Sprintf("MAX_CPU=%d\nMAX_MEMORY_MB=%d\nMIN_FREE_PERCENT=%d\nLINUX_IMAGE=%s\nOPS_BLOCKED=%s\n", maxCPU, maxMemoryMB, hostSSHVMMinFreePercent, shellQuote(hostSSHVMLinuxImage), shellQuote(hostSSHOpsBlocked)) +
 		strings.NewReplacer("@DROPIN_CONFIG@\n", hostSSHDropInConfig(), "@GUARD_BODY@\n", hostSSHGuardBody, "@WRAPPER_BODY@\n", hostSSHVMWrapperBody).Replace(hostSSHInstallScript)
 }
 
@@ -386,8 +391,8 @@ GUARD
 # keeps PATH from (secure_path above is the other half), so it sets its own.
 {
   printf '#!/bin/sh\n# Managed by macos-host-bootstrap (installHostSSH).\nPATH=/usr/bin:/bin:/usr/sbin:/sbin\nexport PATH\n'
-  printf 'ADMIN_USER=%s\nTART=/usr/local/bin/tart\nPFCTL=/sbin/pfctl\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=%s\nMAX_MEMORY_MB=%s\nMIN_FREE_PERCENT=%s\n' \
-    "$ADMIN_USER" "$OPS_HOME/scratch" "$OPS_HOME/env" "$VM_STATE" "$AUTH_LOG" "$MAX_CPU" "$MAX_MEMORY_MB" "$MIN_FREE_PERCENT"
+  printf 'ADMIN_USER=%s\nTART=/usr/local/bin/tart\nPFCTL=/sbin/pfctl\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=%s\nMAX_MEMORY_MB=%s\nMIN_FREE_PERCENT=%s\nLINUX_IMAGE=%s\n' \
+    "$ADMIN_USER" "$OPS_HOME/scratch" "$OPS_HOME/env" "$VM_STATE" "$AUTH_LOG" "$MAX_CPU" "$MAX_MEMORY_MB" "$MIN_FREE_PERCENT" "$LINUX_IMAGE"
   cat <<'WRAPPER'
 @WRAPPER_BODY@
 WRAPPER
@@ -576,9 +581,11 @@ exit "$status"
 // install script): the operator tier's one command as root. sudoers cannot
 // limit arguments safely (`*` also matches spaces), so every argument is
 // checked here before tart runs, as the admin user, and only on VMs named
-// diag-*. `start` boots one from a local golden base, and only on a host
+// diag-*. `start` boots one from a local golden base, or with `--linux`
+// from hostSSHVMLinuxImage with nested virtualization on, and only on a host
 // that runs no other VM, so the host has to be cordoned and drained first;
-// it never pulls, pushes, resizes, suspends or shares any other directory.
+// it pulls only that pinned image (cleanup deletes it again) and never
+// pushes, resizes, suspends or shares any other directory.
 // `powermode` sets the host's energy mode (automatic, low or high) and
 // records the mode it found in the VM state directory, so the guard's
 // cleanup restores it once the operator's session ends.
@@ -602,7 +609,7 @@ refuse() {
   exit 2
 }
 usage() {
-  refuse "usage: tuist-diag-vm start <diag-name> [--golden <tuist-golden-name>] [--cpu N] [--memory MB]
+  refuse "usage: tuist-diag-vm start <diag-name> [--golden <tuist-golden-name> | --linux] [--cpu N] [--memory MB]
        tuist-diag-vm exec <diag-name> <command...>
        tuist-diag-vm ip|stop|delete <diag-name>
        tuist-diag-vm powermode [automatic|low|high]
@@ -614,6 +621,11 @@ current_powermode() {
 }
 as_admin() {
   sudo -n -u "$ADMIN_USER" -H "$TART" "$@"
+}
+# Tart's auto-prune sizes a pull by the image's virtual disk and deletes the
+# host's cached runner images until that fits (tart-kubelet/AGENTS.md).
+pull_as_admin() {
+  sudo -n -u "$ADMIN_USER" -H /usr/bin/env TART_NO_AUTO_PRUNE=1 "$TART" "$@"
 }
 check_name() {
   case "$1" in
@@ -649,8 +661,13 @@ case "$command" in
     name="$1"
     shift
     check_name "$name"
-    golden= cpu= memory=
+    golden= cpu= memory= linux=
     while [ $# -gt 0 ]; do
+      if [ "$1" = --linux ]; then
+        linux=1
+        shift
+        continue
+      fi
       [ $# -ge 2 ] || usage
       case "$1" in
         --golden) golden="$2" ;;
@@ -660,6 +677,7 @@ case "$command" in
       esac
       shift 2
     done
+    [ -z "$linux" ] || [ -z "$golden" ] || refuse "--linux boots the pinned Linux image, not a golden base"
     if [ -n "$cpu" ] && { [ "$cpu" -lt 1 ] || [ "$cpu" -gt "$MAX_CPU" ]; }; then
       refuse "--cpu is 1 to $MAX_CPU on this host"
     fi
@@ -683,7 +701,9 @@ case "$command" in
       refuse "$name exists: delete it first"
     fi
     goldens="$(printf '%s\n' "$vms" | grep '^tuist-golden-' || true)"
-    if [ -z "$golden" ]; then
+    if [ -n "$linux" ]; then
+      golden="$LINUX_IMAGE"
+    elif [ -z "$golden" ]; then
       [ -n "$goldens" ] || refuse "this host has no golden base"
       [ "$(printf '%s\n' "$goldens" | wc -l | tr -d ' ')" = 1 ] ||
         refuse "pick a golden base with --golden: $(printf '%s\n' "$goldens" | tr '\n' ' ')"
@@ -699,10 +719,19 @@ case "$command" in
     printf 'golden=%s\n' "$golden" >"$VM_STATE/$name"
     # Clone and run in one call: tart-kubelet's GC reaps a VM that is not
     # a golden base, has no Pod and is not running.
-    as_admin clone "$golden" "$name" || exit 1
+    if [ -n "$linux" ]; then
+      # Cleanup deletes the pulled image too, so it leaves no cache behind.
+      : >"$VM_STATE/linux-image"
+      pull_as_admin clone "$golden" "$name" || exit 1
+    else
+      as_admin clone "$golden" "$name" || exit 1
+    fi
     if [ -n "$cpu" ]; then as_admin set "$name" --cpu "$cpu" || exit 1; fi
     if [ -n "$memory" ]; then as_admin set "$name" --memory "$memory" || exit 1; fi
     set -- run "$name" --no-graphics --no-audio --dir "scratch:$OPS_SCRATCH" --dir "env:$ENV_SHARE:ro"
+    # Apple offers nested virtualization only to Linux guests (M3 or newer,
+    # macOS 15 or newer); Tart refuses --nested for macOS VMs.
+    [ -z "$linux" ] || set -- "$@" --nested
     # Not nohup: macOS's refuses outside a console session ("can't detach
     # from console"). An ignored SIGHUP survives exec, so the VM outlives
     # the SSH connection that started it.
@@ -781,6 +810,9 @@ case "$command" in
       as_admin stop "$vm" --timeout 10 >/dev/null 2>&1
       as_admin delete "$vm" || exit 1
     done
+    if [ -f "$VM_STATE/linux-image" ]; then
+      as_admin delete "$LINUX_IMAGE" >/dev/null 2>&1
+    fi
     if [ -f "$VM_STATE/powermode" ]; then
       restore="$(cat "$VM_STATE/powermode")"
       case "$restore" in

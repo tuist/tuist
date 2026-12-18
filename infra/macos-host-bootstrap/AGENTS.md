@@ -110,10 +110,15 @@ removes all but the account.
   one extra sudo command is
   `/usr/local/libexec/tuist-diag-vm` (`hostSSHVMWrapperBody`), which checks
   every argument because sudoers cannot: it touches only `diag-*` VMs, starts
-  one only from a local `tuist-golden-*` base, within `HostCPU`/`HostMemoryMB`,
+  one only from a local `tuist-golden-*` base or, with `start --linux`, from
+  the one Linux image pinned by digest (`hostSSHVMLinuxImage`) with nested
+  virtualization on, within `HostCPU`/`HostMemoryMB`,
   with at least 20% free disk (rack hosts sit between 15% and 30%) and while no other VM runs, and shares only the
   operator's scratch directory and an empty `env`. Never give it a `tart`
-  subcommand that pulls, pushes, resizes or shares another path. It records its
+  subcommand that pulls anything but that pinned image, pushes, resizes or
+  shares another path. The pull runs with `TART_NO_AUTO_PRUNE=1`, since Tart's
+  auto-prune would delete the host's runner images, and `cleanup` deletes the
+  pulled image. It records its
   VMs in `/private/var/db/tuist-diag-vm`, and the guard runs its `cleanup` once
   no operator session is left. Its `powermode automatic|low|high` sets the
   host's energy mode without a drain, records the mode it found there first,
