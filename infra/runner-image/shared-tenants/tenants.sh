@@ -208,7 +208,12 @@ remove() {
   userdir=$(dirname "$(sudo -u "$name" getconf DARWIN_USER_DIR)")
   # dirhelper flags the per-user folders sunlnk (no unlink), which rm can't
   # pass; root may clear it, SIP permitting.
-  chflags -R nosunlnk,nouchg,noschg "$userdir" 2>&1 | sed 's/^/tenants.sh: /' >&2 || true
+  local f
+  for f in "$userdir"/0/com.apple.LaunchServices.dv "$userdir"/0 "$userdir"/C "$userdir"/T "$userdir"/X "$userdir"; do
+    [ -e "$f" ] || continue
+    chflags nosunlnk,nouchg,noschg "$f" 2>&1 | sed "s|^|tenants.sh: chflags $f: |" >&2 || true
+  done
+  ls -ldO "$userdir" "$userdir"/* 2>&1 | sed 's/^/tenants.sh: after chflags: /' >&2 || true
   rm -rf "/Users/$name" "$userdir" "/private/var/db/mds/messages/$uid" ||
     echo "tenants.sh: could not delete all of $name's home and folders" >&2
   rm -f "/private/var/db/com.apple.xpc.launchd/disabled.$uid.plist" \

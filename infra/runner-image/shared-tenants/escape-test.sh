@@ -383,6 +383,8 @@ uidb=$(id -u "$B")
 ( sleep 30; p=$(pgrep -x sysadminctl || pgrep -x dscl) && { spin "$p"; spin opendirectoryd; } ) &
 watcher=$!
 step "remove the tenant" "$T" remove "$B" >/dev/null
+# Its warnings even when it succeeds: what it couldn't delete, and why.
+grep -v '^+' "$OUT/step.err" 2>/dev/null | tail -15 | cut -c1-200 | sed 's/^/      remove: /' >&2
 wait "$watcher" 2>/dev/null # its spindumps finish within 2 minutes
 dscl . -read "/Users/$B" >/dev/null 2>&1 && result FAIL "removal deletes the user" || result PASS "removal deletes the user"
 # Everywhere a tenant can write: its home, the shared directories, its
