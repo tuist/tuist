@@ -51,6 +51,14 @@ bird.conf: |
 {{ base $path }}: |
   {{- $.Files.Get $path | nindent 2 }}
 {{- end }}
+{{- with .Files.Get (printf "sites/%s/conntrackd.sh" $site) }}
+conntrackd.sh: |
+  {{- . | nindent 2 }}
+{{- end }}
+{{- range $path, $_ := .Files.Glob (printf "sites/%s/conntrackd-*.conf" $site) }}
+{{ base $path }}: |
+  {{- $.Files.Get $path | nindent 2 }}
+{{- end }}
 {{- with .Files.Get (printf "sites/%s/ztp.sh" $site) }}
 ztp.sh: |
   {{- . | nindent 2 }}

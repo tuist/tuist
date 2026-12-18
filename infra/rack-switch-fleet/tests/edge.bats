@@ -459,6 +459,25 @@ STUB
     [[ "$output" == *"ber1-store-a is not one of ber1.json's edges"* ]]
 }
 
+@test "each edge's conntrackd syncs with the other edge over the VRRP link and commits when it holds the edge address" {
+    source "$FLEET_ROOT/lib/edge.sh"
+    run fleet_edge_conntrackd "$SITE_FILE" ber1-edge-a
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'IPv4_address 10.255.255.1\n    IPv4_Destination_Address 10.255.255.2\n    Port 3780\n    Interface vrrp0'* ]]
+    # its own sync traffic is not itself synced
+    [[ "$output" == *"IPv4_address 10.255.255.0/29"* ]]
+    run fleet_edge_conntrackd "$SITE_FILE" ber1-edge-b
+    [[ "$output" == *$'IPv4_address 10.255.255.2\n    IPv4_Destination_Address 10.255.255.1'* ]]
+    run fleet_edge_conntrackd "$SITE_FILE" ber1-store-a
+    [ "$status" -ne 0 ]
+    run fleet_edge_conntrackd_run "$SITE_FILE"
+    [ "$status" -eq 0 ]
+    bash -n <<<"$output"
+    [[ "$output" == *"ip -4 -o addr show dev enp87s0 2>/dev/null | grep -qF ' 192.168.0.10/'"* ]]
+    # becoming master commits what the other edge synced before resyncing its own
+    [[ "$output" == *'{ ctl -c; ctl -f internal; ctl -R; }'* ]]
+}
+
 @test "a WAN address floats only through keepalived, so the standby holds none until it takes over" {
     source "$FLEET_ROOT/lib/edge.sh"
     for edge in ber1-edge-a ber1-edge-b; do
