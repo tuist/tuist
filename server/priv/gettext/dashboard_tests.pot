@@ -2748,7 +2748,7 @@ msgstr ""
 msgid "A file that can affect any test without showing up in coverage changed, such as a dependency pin or build settings."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:368
+#: lib/tuist_web/live/test_selection/components.ex:389
 #, elixir-autogen, elixir-format
 msgid "Added"
 msgstr ""
@@ -2801,7 +2801,7 @@ msgstr ""
 msgid "Decision:"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:369
+#: lib/tuist_web/live/test_selection/components.ex:390
 #, elixir-autogen, elixir-format
 msgid "Deleted"
 msgstr ""
@@ -2877,7 +2877,7 @@ msgstr ""
 msgid "Matched path"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:370
+#: lib/tuist_web/live/test_selection/components.ex:391
 #, elixir-autogen, elixir-format
 msgid "Modified"
 msgstr ""
@@ -3412,7 +3412,7 @@ msgstr ""
 msgid "Tuist default"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:365
+#: lib/tuist_web/live/test_selection/components.ex:386
 #, elixir-autogen, elixir-format
 msgid "your project's Tuist configuration"
 msgstr ""
@@ -4000,7 +4000,7 @@ msgstr ""
 msgid "The project's branch rules ran every test on this branch, recording what each one executed when they needed fresh evidence."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:325
+#: lib/tuist_web/live/test_selection/components.ex:346
 #, elixir-autogen, elixir-format
 msgid "%{changed} of %{measured} (%{percent}%)"
 msgstr ""
@@ -4010,12 +4010,12 @@ msgstr ""
 msgid "%{share} of the files the baseline measured changed, more than the 10% past which selection would pick most tests anyway."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:309
+#: lib/tuist_web/live/test_selection/components.ex:326
 #, elixir-autogen, elixir-format
 msgid "A run recorded it %{ago}, and %{share} of the files the baseline measured changed."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:306
+#: lib/tuist_web/live/test_selection/components.ex:323
 #, elixir-autogen, elixir-format
 msgid "A run recorded it %{ago}."
 msgstr ""
@@ -4030,7 +4030,7 @@ msgstr ""
 msgid "All other branches"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:300
+#: lib/tuist_web/live/test_selection/components.ex:317
 #, elixir-autogen, elixir-format
 msgid "It didn't record what each test executed because the evidence is fresh."
 msgstr ""
@@ -4085,12 +4085,12 @@ msgstr ""
 msgid "The branch rule always selects tests."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:301
+#: lib/tuist_web/live/test_selection/components.ex:318
 #, elixir-autogen, elixir-format
 msgid "The evidence selection uses is fresh."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:340
+#: lib/tuist_web/live/test_selection/components.ex:361
 #, elixir-autogen, elixir-format
 msgid "recently"
 msgstr ""
@@ -4118,4 +4118,14 @@ msgstr ""
 #: lib/tuist_web/live/test_selection/run_tab.ex:845
 #, elixir-autogen, elixir-format
 msgid "The branch rules as they were when the run asked. The first one matching its branch decided which tests ran and whether they recorded what each one executed."
+msgstr ""
+
+#: lib/tuist_web/live/test_selection/components.ex:300
+#, elixir-autogen, elixir-format
+msgid "%{path} changed, and %{share} of the tests executed it. Past 25%, every run until the next recording would select them all."
+msgstr ""
+
+#: lib/tuist_web/live/test_selection/components.ex:309
+#, elixir-autogen, elixir-format
+msgid "A changed file was executed by more than 25% of the tests, so every run until the next recording would select them all."
 msgstr ""

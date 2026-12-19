@@ -657,6 +657,34 @@ defmodule TuistWeb.TestSelectionsLiveTest do
                "#test-selection-policy",
                "Selection then fell back, so every test ran: Tracked file changed."
              )
+
+      # A changed file most tests executed names the file and its share.
+      %{test_run: wide} =
+        selection(project,
+          outcome: "fallback",
+          reason: "run_policy_all_tests",
+          selected: [],
+          policy: %{
+            "rules" => rules,
+            "position" => 1,
+            "mode" => "auto",
+            "tests" => "all",
+            "coverage" => "test",
+            "reason" => "wide_reach",
+            "reach_path" => "lib/env.ex",
+            "reach_tests" => 139,
+            "evidence_tests" => 180
+          }
+        )
+
+      {:ok, lv, _html} =
+        live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{wide.id}?tab=test-optimizations")
+
+      assert has_element?(
+               lv,
+               "#test-selection-policy",
+               "lib/env.ex changed, and 139 of 180 (77.2%) of the tests executed it."
+             )
     end
 
     test "shows a dirty checkout's fallback, and why it has no changed files", %{

@@ -185,20 +185,25 @@ defmodule Tuist.TestImpactAnalysis.Runs do
        "measured_files" => facts[:measured_files],
        "diff_files" => facts[:diff_files],
        "changed_files" => facts[:changed_files],
-       "recorded_at" => facts[:recorded_at] && DateTime.to_iso8601(facts[:recorded_at])
+       "recorded_at" => facts[:recorded_at] && DateTime.to_iso8601(facts[:recorded_at]),
+       "reach_path" => facts[:reach_path],
+       "reach_tests" => facts[:reach_tests],
+       "evidence_tests" => facts[:evidence_tests]
      }}
   end
 
   # Why the run's scope needs fresh evidence, or nil, and what the checks
-  # read (`RunPolicy.evidence_needed/5`).
+  # read (`RunPolicy.evidence_needed/6`).
   defp evidence_needed(project, params, commit_sha) do
     baseline = policy_baseline(project, params, commit_sha)
+    changed_paths = changed_paths(params)
 
     RunPolicy.evidence_needed(
       baseline,
       tracked_changed?(project, params),
-      fn -> RunPolicy.changed_share(project.id, baseline, changed_paths(params)) end,
-      fn -> RunPolicy.last_recorded_at(project.id, baseline) end
+      fn -> RunPolicy.changed_share(project.id, baseline, changed_paths) end,
+      fn -> RunPolicy.last_recorded_at(project.id, baseline) end,
+      fn -> RunPolicy.widest_reach(project.id, baseline, changed_paths) end
     )
   end
 

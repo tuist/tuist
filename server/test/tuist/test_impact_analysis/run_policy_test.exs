@@ -2,6 +2,7 @@ defmodule Tuist.TestImpactAnalysis.RunPolicyTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
   alias Tuist.TestImpactAnalysis.RunPolicy
+  alias Tuist.TestImpactAnalysis.TestEvidence
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -45,29 +46,89 @@ defmodule Tuist.TestImpactAnalysis.RunPolicyTest do
     end
   end
 
-  describe "evidence_needed/5" do
-    test "needs evidence without a baseline, after a tracked change, when the baseline diverged, or when none was recorded lately, asking the costly checks last" do
+  describe "evidence_needed/6" do
+    test "needs evidence without a baseline, after a tracked change, when the baseline diverged, when none was recorded lately, or when a changed file reaches too many tests, asking the costly checks last" do
       baseline = %{run_ids: ["run"]}
       now = ~U[2026-12-18 12:00:00Z]
       share = %{measured_files: 100, diff_files: 3, changed_files: nil}
       kept = fn -> Map.put(share, :diverged, false) end
       diverged = fn -> Map.put(%{share | changed_files: 11}, :diverged, true) end
       at = fn seconds_ago -> fn -> DateTime.add(now, -seconds_ago, :second) end end
+      reach = %{reach_path: "lib/env.ex", reach_tests: 30, evidence_tests: 100}
+      narrow = fn -> Map.put(reach, :wide, false) end
+      wide = fn -> Map.put(reach, :wide, true) end
       never = fn -> flunk("must not be asked") end
 
-      assert RunPolicy.evidence_needed(nil, true, never, never, now) == {"no_baseline", %{}}
-      assert RunPolicy.evidence_needed(baseline, true, never, never, now) == {"tracked_file_changed", %{}}
+      assert RunPolicy.evidence_needed(nil, true, never, never, never, now) == {"no_baseline", %{}}
+      assert RunPolicy.evidence_needed(baseline, true, never, never, never, now) == {"tracked_file_changed", %{}}
 
-      assert RunPolicy.evidence_needed(baseline, false, diverged, never, now) ==
+      assert RunPolicy.evidence_needed(baseline, false, diverged, never, never, now) ==
                {"baseline_diverged", %{share | changed_files: 11}}
 
       # 24 hours is the boundary: one second past it needs evidence.
       assert {"not_recorded_recently", %{recorded_at: nil}} =
-               RunPolicy.evidence_needed(baseline, false, kept, fn -> nil end, now)
+               RunPolicy.evidence_needed(baseline, false, kept, fn -> nil end, never, now)
 
-      assert {"not_recorded_recently", _facts} = RunPolicy.evidence_needed(baseline, false, kept, at.(86_401), now)
-      assert {nil, facts} = RunPolicy.evidence_needed(baseline, false, kept, at.(86_400), now)
-      assert facts == Map.put(share, :recorded_at, DateTime.add(now, -86_400, :second))
+      assert {"not_recorded_recently", _facts} =
+               RunPolicy.evidence_needed(baseline, false, kept, at.(86_401), never, now)
+
+      recorded = %{recorded_at: DateTime.add(now, -86_400, :second)}
+
+      assert RunPolicy.evidence_needed(baseline, false, kept, at.(86_400), wide, now) ==
+               {"wide_reach", share |> Map.merge(recorded) |> Map.merge(reach)}
+
+      assert RunPolicy.evidence_needed(baseline, false, kept, at.(86_400), narrow, now) ==
+               {nil, share |> Map.merge(recorded) |> Map.merge(reach)}
+    end
+  end
+
+  describe "widest_reach/3" do
+    # Eight tests confirmed by the baseline run, in its scope: lib/env.ex is
+    # in three of their versions, lib/b.ex in two and lib/a.ex in one. A test of another run, and
+    # one of the same run in another scope, also executed lib/env.ex.
+    setup do
+      project = ProjectsFixtures.project_fixture()
+      run_id = UUIDv7.generate()
+      scope = TestEvidence.scope("App", "linux")
+
+      evidence = fn index, files, attrs ->
+        test = %{test_case_id: UUIDv7.generate(), module_name: "M", suite_name: "S#{index}"}
+
+        TestSelectionFixtures.evidence_fixture(
+          Keyword.merge([project_id: project.id, test: test, files: files, test_run_id: run_id, scope: scope], attrs)
+        )
+      end
+
+      for index <- 1..3, do: evidence.(index, ["lib/env.ex", "lib/s#{index}.ex"], [])
+      evidence.(4, ["lib/a.ex"], [])
+      for index <- 5..6, do: evidence.(index, ["lib/b.ex", "lib/s#{index}.ex"], [])
+      for index <- 7..8, do: evidence.(index, ["lib/s#{index}.ex"], [])
+      evidence.(9, ["lib/env.ex"], test_run_id: UUIDv7.generate())
+      evidence.(10, ["lib/env.ex"], scope: TestEvidence.scope("Other", "linux"))
+
+      %{project: project, baseline: %{run_ids: [run_id], record: %{scheme: "App", platform: "linux"}}}
+    end
+
+    test "is the changed path the most of the baseline's tests executed, wide past 25% of them", %{
+      project: project,
+      baseline: baseline
+    } do
+      # 3 of 8 is 37.5%; lib/a.ex alone is 1 of 8, 12.5%.
+      assert RunPolicy.widest_reach(project.id, baseline, ["lib/a.ex", "lib/env.ex", "README.md"]) ==
+               %{wide: true, reach_path: "lib/env.ex", reach_tests: 3, evidence_tests: 8}
+
+      assert RunPolicy.widest_reach(project.id, baseline, ["lib/a.ex"]) ==
+               %{wide: false, reach_path: "lib/a.ex", reach_tests: 1, evidence_tests: 8}
+
+      # 2 of 8 is 25%, not more.
+      assert %{wide: false, reach_path: "lib/b.ex", reach_tests: 2} =
+               RunPolicy.widest_reach(project.id, baseline, ["lib/a.ex", "lib/b.ex"])
+
+      assert RunPolicy.widest_reach(project.id, baseline, ["README.md"]) ==
+               %{wide: false, reach_path: nil, reach_tests: 0, evidence_tests: 8}
+
+      assert RunPolicy.widest_reach(project.id, baseline, []) ==
+               %{wide: false, reach_path: nil, reach_tests: 0, evidence_tests: 0}
     end
   end
 

@@ -13,11 +13,14 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
 
   Evidence is needed when the scope has no baseline, a tracked file changed
   since it, more than #{10}% of the files its runs measured changed since
-  it, or no baseline of the scope recorded test-level evidence in the last
-  #{24} hours. Only files the baseline measured count, so commits to other
+  it, no baseline of the scope recorded test-level evidence in the last
+  #{24} hours, or one changed file was executed by more than #{25}% of the
+  baseline's tests: every run until the next recording would select those
+  tests again. Only files the baseline measured count, so commits to other
   projects of a monorepo don't. The fold stores on each baseline how many
   files its runs measured and whether they recorded, so a decision reads
-  ClickHouse only for a diff large enough to cross the threshold. Only a run of every test refreshes evidence, so a
+  ClickHouse only for a diff large enough to cross the threshold, and reads
+  each changed file's reach last. Only a run of every test refreshes evidence, so a
   selective run never records. These thresholds are Tuist's: they aren't
   configurable and can change.
 
@@ -45,6 +48,8 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
+  alias Tuist.TestImpactAnalysis.Storage
+  alias Tuist.TestImpactAnalysis.TestEvidence
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.CoverageRunFile
 
@@ -54,6 +59,10 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
   # percent, before the scope needs fresh evidence.
   @max_changed_percent 10
   @max_recording_age_hours 24
+  # The share of the baseline's tests one changed file may reach, in
+  # percent, before the scope needs fresh evidence.
+  @max_reach_percent 25
+  @no_reach %{wide: false, reach_path: nil, reach_tests: 0, evidence_tests: 0}
   # Changed paths per numerator query: each chunk is one array parameter,
   # which ClickHouse caps at 128 KiB.
   @changed_chunk 1_000
@@ -274,27 +283,90 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
   reason nil when it doesn't, checked cheapest first: `no_baseline`,
   `tracked_file_changed` (a tracked file changed since the baseline),
   `baseline_diverged` (`changed_share`, a function returning
-  `changed_share/3`'s answer, said so), or `not_recorded_recently`
+  `changed_share/3`'s answer, said so), `not_recorded_recently`
   (`recorded_at`, a function returning `last_recorded_at/2`'s answer, is
-  nil or older than #{@max_recording_age_hours} hours at `now`). Each
-  function is asked only when every check before it passed, and `facts`
-  holds what they returned: `measured_files`, `diff_files`,
-  `changed_files` and `recorded_at`.
+  nil or older than #{@max_recording_age_hours} hours at `now`), or
+  `wide_reach` (`reach`, a function returning `widest_reach/3`'s answer,
+  said so). Each function is asked only when every check before it passed,
+  and `facts` holds what they returned: `measured_files`, `diff_files`,
+  `changed_files`, `recorded_at`, `reach_path`, `reach_tests` and
+  `evidence_tests`.
   """
-  def evidence_needed(baseline, tracked_changed?, changed_share, recorded_at, now \\ DateTime.utc_now())
-  def evidence_needed(nil, _tracked_changed?, _changed_share, _recorded_at, _now), do: {"no_baseline", %{}}
-  def evidence_needed(_baseline, true, _changed_share, _recorded_at, _now), do: {"tracked_file_changed", %{}}
+  def evidence_needed(baseline, tracked_changed?, changed_share, recorded_at, reach, now \\ DateTime.utc_now())
+  def evidence_needed(nil, _tracked_changed?, _changed_share, _recorded_at, _reach, _now), do: {"no_baseline", %{}}
 
-  def evidence_needed(_baseline, false, changed_share, recorded_at, now) do
+  def evidence_needed(_baseline, true, _changed_share, _recorded_at, _reach, _now), do: {"tracked_file_changed", %{}}
+
+  def evidence_needed(_baseline, false, changed_share, recorded_at, reach, now) do
     {diverged, facts} = Map.pop(changed_share.(), :diverged)
 
     if diverged do
       {"baseline_diverged", facts}
     else
       at = recorded_at.()
+      facts = Map.put(facts, :recorded_at, at)
       since = DateTime.add(now, -@max_recording_age_hours * 3_600, :second)
-      reason = if at == nil or DateTime.before?(at, since), do: "not_recorded_recently"
-      {reason, Map.put(facts, :recorded_at, at)}
+
+      if at == nil or DateTime.before?(at, since) do
+        {"not_recorded_recently", facts}
+      else
+        {wide, reach_facts} = Map.pop(reach.(), :wide)
+        {if(wide, do: "wide_reach"), Map.merge(facts, reach_facts)}
+      end
+    end
+  end
+
+  @doc """
+  The changed path the most of the baseline's tests executed, by the
+  version of each test its runs confirmed, and whether more than
+  #{@max_reach_percent}% of the tests with evidence did, as `%{wide,
+  reach_path, reach_tests, evidence_tests}`: the path nil and its count 0
+  when no test executed any of `changed_paths`, and nothing read for an
+  empty diff. The ClickHouse read the
+  decision makes too, so it's the last check.
+  """
+  def widest_reach(_project_id, _baseline, []), do: @no_reach
+  def widest_reach(_project_id, %{run_ids: []}, _changed_paths), do: @no_reach
+
+  def widest_reach(project_id, %{run_ids: run_ids, record: record}, changed_paths) do
+    {diff_sql, diff_params} = Storage.strings_param("diff", Enum.uniq(changed_paths))
+
+    """
+    WITH base_versions AS (
+      SELECT test_case_id, argMax(fileset_id, recorded_at) AS fileset_id FROM test_evidence_confirmations
+      WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64} AND test_run_id IN {run_ids:Array(UUID)}
+      GROUP BY test_case_id
+    ),
+    reached AS (
+      SELECT fileset_id, arrayJoin(arrayIntersect(paths, #{diff_sql})) AS path
+      FROM test_evidence_filesets FINAL
+      WHERE project_id = {project_id:Int64} AND fileset_id IN (SELECT fileset_id FROM base_versions)
+    ),
+    widest AS (
+      SELECT r.path AS path, count() AS tests
+      FROM base_versions AS b
+      INNER JOIN reached AS r ON r.fileset_id = b.fileset_id
+      GROUP BY r.path
+      ORDER BY tests DESC, r.path
+      LIMIT 1
+    )
+    SELECT (SELECT count() FROM base_versions), (SELECT tuple(path, tests) FROM widest)
+    """
+    |> Storage.query!(
+      Map.merge(diff_params, %{
+        project_id: project_id,
+        run_ids: run_ids,
+        scope: TestEvidence.scope(record.scheme, record.platform)
+      })
+    )
+    |> Map.fetch!(:rows)
+    |> case do
+      [[total, {path, tests}]] ->
+        # More than the threshold: tests * 100 > total * percent.
+        %{wide: tests * 100 > total * @max_reach_percent, reach_path: path, reach_tests: tests, evidence_tests: total}
+
+      [[total, nil]] ->
+        %{@no_reach | evidence_tests: total || 0}
     end
   end
 

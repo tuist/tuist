@@ -196,7 +196,8 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
   Records the content-addressed evidence of `test` (a map with
   `test_case_id`, `module_name` and `suite_name`): a version over `files`
   (the paths it executed, `Tests/` ones its test code), created `at`, and a
-  passing confirmation by the run `test_run_id` at `commit_sha`.
+  passing confirmation by the run `test_run_id` at `commit_sha`, in the
+  evidence `scope` (0 unless given).
   """
   def evidence_fixture(attrs \\ []) do
     test = Keyword.fetch!(attrs, :test)
@@ -205,6 +206,7 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
 
     params = %{
       project_id: Keyword.fetch!(attrs, :project_id),
+      scope: Keyword.get(attrs, :scope, 0),
       test_case_id: test.test_case_id,
       module_name: test.module_name,
       suite_name: test.suite_name,
@@ -224,14 +226,14 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
           """
           INSERT INTO test_evidence_versions
             (project_id, scope, test_case_id, fileset_id, state_digest, module_name, suite_name, created_at, confirmed_at)
-          SELECT {project_id:Int64}, 0, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {module_name:String},
+          SELECT {project_id:Int64}, {scope:UInt64}, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {module_name:String},
             {suite_name:String}, {at:DateTime64(6)}, {at:DateTime64(6)}
           """,
           """
           INSERT INTO test_evidence_confirmations
             (project_id, scope, test_case_id, fileset_id, state_digest, commit_sha, status, test_run_id, epoch,
              test_line_set, suite_line_set, recorded_at)
-          SELECT {project_id:Int64}, 0, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {commit_sha:String},
+          SELECT {project_id:Int64}, {scope:UInt64}, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {commit_sha:String},
             'passed', toUUID({test_run_id:String}), toMonday({at:DateTime64(6)}), 0, 0, {at:DateTime64(6)}
           """
         ],

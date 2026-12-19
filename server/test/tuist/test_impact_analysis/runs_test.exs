@@ -390,7 +390,8 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       record_evidence(project)
 
       # The run keeps what the checks read: the fold stored the baseline's 4
-      # measured files, and the diff's one path isn't among them.
+      # measured files, and the diff's one path isn't among them nor executed
+      # by any of the baseline's 4 tests with evidence.
       assert {:ok, %{run: %{outcome: "selected", policy: policy}}} = Runs.create(project, main)
 
       assert %{
@@ -399,7 +400,10 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                "measured_files" => 4,
                "diff_files" => 1,
                "changed_files" => 0,
-               "recorded_at" => "" <> _
+               "recorded_at" => "" <> _,
+               "reach_path" => nil,
+               "reach_tests" => 0,
+               "evidence_tests" => 4
              } = policy
 
       # One of the baseline's 4 measured files changed: more than 10%, so

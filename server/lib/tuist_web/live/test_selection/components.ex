@@ -294,6 +294,23 @@ defmodule TuistWeb.TestSelection.Components do
   defp policy_reason(%{"reason" => "not_recorded_recently"}),
     do: dgettext("dashboard_tests", "No run recorded what each test executed in the last 24 hours.")
 
+  defp policy_reason(%{"reason" => "wide_reach", "reach_path" => "" <> path, "reach_tests" => tests} = policy)
+       when is_integer(tests),
+       do:
+         dgettext(
+           "dashboard_tests",
+           "%{path} changed, and %{share} of the tests executed it. Past 25%, every run until the next recording would select them all.",
+           path: path,
+           share: share(tests, policy["evidence_tests"])
+         )
+
+  defp policy_reason(%{"reason" => "wide_reach"}),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "A changed file was executed by more than 25% of the tests, so every run until the next recording would select them all."
+      )
+
   defp policy_reason(%{"reason" => "evidence_recent", "mode" => mode} = policy) do
     lead =
       if mode == "all_record",
@@ -320,15 +337,19 @@ defmodule TuistWeb.TestSelection.Components do
   defp policy_reason(%{"reason" => reason}), do: reason
 
   defp changed_share(%{"changed_files" => changed, "measured_files" => measured})
-       when is_integer(changed) and is_integer(measured) and measured > 0,
-       do:
-         dgettext("dashboard_tests", "%{changed} of %{measured} (%{percent}%)",
-           changed: changed,
-           measured: measured,
-           percent: Float.round(changed / measured * 100, 1)
-         )
+       when is_integer(changed) and is_integer(measured) and measured > 0, do: share(changed, measured)
 
   defp changed_share(_policy), do: nil
+
+  defp share(part, total) when is_integer(total) and total > 0,
+    do:
+      dgettext("dashboard_tests", "%{changed} of %{measured} (%{percent}%)",
+        changed: part,
+        measured: total,
+        percent: Float.round(part / total * 100, 1)
+      )
+
+  defp share(part, _total), do: to_string(part)
 
   defp recorded_ago("" <> at) do
     case DateTime.from_iso8601(at) do
