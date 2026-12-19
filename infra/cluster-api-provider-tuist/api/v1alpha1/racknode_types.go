@@ -63,6 +63,19 @@ type RackNodeConfig struct {
 	// here. A file in Nftables declares each set without flushing it.
 	// +optional
 	ClusterNodeSets []RackNodeNftSet `json:"clusterNodeSets,omitempty"`
+
+	// Rings raises the receive and transmit rings of every interface a
+	// driver binds to at least Size descriptors, every apply. A ring already
+	// that large is left alone, since resizing one resets the interface.
+	// +optional
+	Rings []RackNodeRing `json:"rings,omitempty"`
+}
+
+// RackNodeRing is the ring size the interfaces of one driver run.
+type RackNodeRing struct {
+	Driver string `json:"driver"`
+	// +kubebuilder:validation:Minimum=1
+	Size int32 `json:"size"`
 }
 
 // RackNodeNftSet names an nftables set of IPv4 addresses.

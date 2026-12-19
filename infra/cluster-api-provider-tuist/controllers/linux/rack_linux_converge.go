@@ -55,8 +55,12 @@ type rackConvergeOptions struct {
 	// NetdevBudget doubles an edge's softirq budget (rackEdgeFiles). It is on
 	// for the edges of the sites --rack-edge-netdev-budget-site lists.
 	NetdevBudget bool
-	NodeIP       string
-	ProviderID   string
+	// StoreRings raises a storage node's Broadcom N225P rings to their 2047
+	// maximum (RackNodeConfig.Rings). It is on for the storage nodes of the
+	// sites --rack-store-ring-site lists.
+	StoreRings bool
+	NodeIP     string
+	ProviderID string
 	// KubeletVersion is the exact kubelet release to run, without the `v`.
 	KubeletVersion string
 	// K8sMinor is the pkgs.k8s.io channel, e.g. "v1.34".
@@ -283,6 +287,14 @@ func rackNodeConfig(o rackConvergeOptions) infrav1.RackNodeConfig {
 	cfg.Absent = append(cfg.Absent, edgeAbsent...)
 	if o.Role == "edge" {
 		cfg.Sysctl = append(cfg.Sysctl, infrav1.RackNodeSysctl{Path: rackEdgeSysctlPath})
+	}
+	// A storage node takes the cluster's traffic to its cache through one
+	// N225P port, and at bnxt_en's default of 511 descriptors its receive
+	// ring overflowed (rx_total_ring_discards; larch-store-a, 73 million by
+	// 2026-12-19). It changes the node's hash, which restarts containerd and
+	// the kubelet, and resizing resets the port for a moment.
+	if o.Role == "storage" && o.StoreRings {
+		cfg.Rings = []infrav1.RackNodeRing{{Driver: "bnxt_en", Size: 2047}}
 	}
 	body, _ := json.Marshal(cfg)
 	sum := sha256.Sum256(body)

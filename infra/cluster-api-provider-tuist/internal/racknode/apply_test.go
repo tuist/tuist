@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,82 @@ func TestApplyWritesTheConfigurationAndRestartsWhatItChanged(t *testing.T) {
 	again := apply(t, h, Request{Config: testConfig()})
 	if len(again.Changed) != 0 || len(again.Restarted) != 0 || h.ranAny("systemctl restart") || h.ranAny("networkctl") {
 		t.Fatalf("a second apply of the same configuration changed %v and restarted %v", again.Changed, again.Restarted)
+	}
+}
+
+// ethtoolRings is `ethtool -g` as a Broadcom N225P prints it: the maximums
+// first, under the same names as the current sizes.
+func ethtoolRings(rx, tx int) string {
+	return fmt.Sprintf("Ring parameters for x:\nPre-set maximums:\nRX:\t\t\t2047\nRX Mini:\t\tn/a\nRX Jumbo:\t\t8191\nTX:\t\t\t2047\n"+
+		"Current hardware settings:\nRX:\t\t\t%d\nRX Mini:\t\tn/a\nRX Jumbo:\t\t2044\nTX:\t\t\t%d\nRX Buf Len:\t\tn/a\n", rx, tx)
+}
+
+// Resizing a ring resets the interface, so only an interface of the driver
+// whose rings are smaller than the size is resized, and every apply after
+// leaves it alone.
+func TestApplyRaisesTheRingsOfTheDriversInterfacesThatAreSmaller(t *testing.T) {
+	h := newFakeHost()
+	h.withIdentity(t, testNow.Add(24*time.Hour))
+	h.answers["ls /sys/class/net"] = "cilium_wg0\neno1\nens17f0np0\nens17f1np1\nlo\n"
+	h.failures["readlink /sys/class/net/cilium_wg0/device/driver"] = 1
+	h.failures["readlink /sys/class/net/lo/device/driver"] = 1
+	h.answers["readlink /sys/class/net/eno1/device/driver"] = "../../../../bus/pci/drivers/igb\n"
+	h.answers["readlink /sys/class/net/ens17f0np0/device/driver"] = "../../../../bus/pci/drivers/bnxt_en\n"
+	h.answers["readlink /sys/class/net/ens17f1np1/device/driver"] = "../../../../bus/pci/drivers/bnxt_en\n"
+	h.answers["ethtool -g ens17f0np0"] = ethtoolRings(511, 511)
+	h.answers["ethtool -g ens17f1np1"] = ethtoolRings(2047, 2047)
+	h.onRun = func(command string) {
+		if command == "ethtool -G ens17f0np0 rx 2047 tx 2047" {
+			h.answers["ethtool -g ens17f0np0"] = ethtoolRings(2047, 2047)
+		}
+	}
+	cfg := testConfig()
+	cfg.Rings = []infrav1.RackNodeRing{{Driver: "bnxt_en", Size: 2047}}
+
+	res := apply(t, h, Request{Config: cfg})
+
+	if res.Applied != "hash-1" || !slices.Contains(res.Changed, "rings ens17f0np0") {
+		t.Fatalf("result %+v", res)
+	}
+	var resized []string
+	for _, c := range h.ran {
+		if strings.HasPrefix(c, "ethtool -G") {
+			resized = append(resized, c)
+		}
+	}
+	if !slices.Equal(resized, []string{"ethtool -G ens17f0np0 rx 2047 tx 2047"}) {
+		t.Fatalf("resized %v", resized)
+	}
+
+	h.ran = nil
+	again := apply(t, h, Request{Config: cfg})
+	if h.ranAny("ethtool -G") || slices.Contains(again.Changed, "rings ens17f0np0") {
+		t.Fatalf("a second apply resized again: ran %v", h.ran)
+	}
+}
+
+// A NIC that refuses a size keeps the hash from being recorded, so the next
+// apply retries it, but the kubelet and containerd have been seen to first.
+func TestApplyRecordsNoHashWhenARingResizeFails(t *testing.T) {
+	h := newFakeHost()
+	h.withIdentity(t, testNow.Add(24*time.Hour))
+	h.answers["ls /sys/class/net"] = "ens17f0np0\n"
+	h.answers["readlink /sys/class/net/ens17f0np0/device/driver"] = "../../../../bus/pci/drivers/bnxt_en\n"
+	h.answers["ethtool -g ens17f0np0"] = ethtoolRings(511, 511)
+	h.failures["ethtool -G ens17f0np0 rx 2047 tx 2047"] = 1
+	cfg := testConfig()
+	cfg.Rings = []infrav1.RackNodeRing{{Driver: "bnxt_en", Size: 2047}}
+
+	res, err := Apply(context.Background(), h, Request{Config: cfg}, Options{Now: func() time.Time { return testNow }, Sleep: func(time.Duration) {}})
+
+	if err == nil || res.Applied != "" {
+		t.Fatalf("err %v, result %+v", err, res)
+	}
+	if _, ok := h.files[HashPath]; ok {
+		t.Fatal("recorded the hash of a configuration whose rings are not applied")
+	}
+	if !h.ranAny("systemctl restart kubelet") {
+		t.Fatalf("the kubelet waited on the rings; ran %v", h.ran)
 	}
 }
 

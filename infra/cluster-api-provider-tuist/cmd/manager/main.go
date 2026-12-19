@@ -393,6 +393,14 @@ func main() {
 			rackEdgeNetdevBudgetSites = append(rackEdgeNetdevBudgetSites, v)
 			return nil
 		})
+	var rackStoreRingSites []string
+	flag.Func("rack-store-ring-site",
+		"A rack site whose storage nodes run their Broadcom N225P rings at 2047 descriptors instead of the driver's 511. "+
+			"Repeatable. Adding a site restarts containerd and the kubelet on its storage nodes and resets their N225P ports for a moment.",
+		func(v string) error {
+			rackStoreRingSites = append(rackStoreRingSites, v)
+			return nil
+		})
 	var rackLinuxAMTAddressRange, rackLinuxAMTGateway string
 	flag.StringVar(&rackLinuxAMTAddressRange, "rack-linux-amt-address-range", "",
 		"The CIDR the RackLinuxHost controller gives activated AMT static addresses from, for hosts without spec.amt.address. "+
@@ -1195,6 +1203,7 @@ func main() {
 		EgressProxyTags:          egressProxyTags,
 		AMTProducts:              rackLinuxAMTProducts,
 		EdgeNetdevBudgetSites:    rackEdgeNetdevBudgetSites,
+		StoreRingSites:           rackStoreRingSites,
 		NodeBinary:               rackNodeBinary,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackLinuxMachineReconciler")

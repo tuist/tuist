@@ -1949,6 +1949,13 @@ converge writes:
 Another role gets these files removed, so a role change cleans up; the
 sysctls' values stay in the kernel until the host reboots.
 
+Storage nodes at the sites `--rack-store-ring-site` lists (chart
+`rackLinuxFleet.storeRingSites`) carry `rings` in their configuration: the
+agent raises every bnxt_en interface's rings from the driver's 511 to 2047
+descriptors after the kubelet is up, and leaves an interface already that
+large alone. Adding a site changes its storage nodes' hash, which restarts
+containerd and the kubelet, and the resize resets each N225P port for a moment.
+
 **A freshly installed edge goes out through the other edge.** At the colo
 nothing serves DHCP on the management VLAN, and an edge is converged over the
 tailnet, so its first boot needs a way out that neither DHCP nor its own

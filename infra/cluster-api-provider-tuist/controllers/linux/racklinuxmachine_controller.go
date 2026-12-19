@@ -120,6 +120,10 @@ type RackLinuxMachineReconciler struct {
 	// budget (--rack-edge-netdev-budget-site, rackEdgeFiles).
 	EdgeNetdevBudgetSites []string
 
+	// StoreRingSites are the sites whose storage nodes run their N225P rings
+	// at the maximum (--rack-store-ring-site, rackNodeConfig).
+	StoreRingSites []string
+
 	ConvergeInterval time.Duration
 
 	// NodeBinary is the rack-node binary (linux/amd64) a converge runs on the
@@ -494,6 +498,7 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 		Edge:           host.Spec.Edge,
 		FirstEdgeWAN:   firstEdgeWAN,
 		NetdevBudget:   slices.Contains(r.EdgeNetdevBudgetSites, host.Spec.Location.Site),
+		StoreRings:     slices.Contains(r.StoreRingSites, host.Spec.Location.Site),
 		NodeIP:         nodeIP,
 		ClusterNetwork: host.Spec.ClusterNetwork,
 		Forwards:       forwards,

@@ -284,6 +284,11 @@ func Apply(ctx context.Context, h Host, req Request, opts Options) (Result, erro
 		}
 	}
 
+	// Last, with the kubelet running: a NIC that refuses a size holds back
+	// only the rings and the applied hash, so the apply retries it.
+	if err := a.rings(ctx, cfg.Rings); err != nil {
+		return a.res, err
+	}
 	if err := h.WriteFile(HashPath, []byte(cfg.Hash+"\n"), 0o644); err != nil {
 		return a.res, err
 	}
@@ -357,6 +362,76 @@ func parseMode(s string) (fs.FileMode, error) {
 		return 0, fmt.Errorf("mode %q is not an octal permission", s)
 	}
 	return fs.FileMode(v), nil
+}
+
+// rings raises the rings of each interface a ring's driver binds to. A NIC
+// that drops what no longer fits its receive ring counts it as a ring
+// discard, and bnxt_en's default of 511 descriptors overflowed on
+// larch-store-a: 73 million discards in its first six days (2026-12-19),
+// against a maximum of 2047. Resizing resets the interface, which drops its
+// link for a moment, so an interface whose rings are already that large is
+// left alone.
+func (a *applier) rings(ctx context.Context, rings []infrav1.RackNodeRing) error {
+	if len(rings) == 0 {
+		return nil
+	}
+	out, err := a.h.Run(ctx, nil, "ls", "/sys/class/net")
+	if err != nil {
+		return err
+	}
+	for _, dev := range strings.Fields(string(out)) {
+		link, err := a.h.Run(ctx, nil, "readlink", "/sys/class/net/"+dev+"/device/driver")
+		if err != nil {
+			continue // virtual: no device, so no driver
+		}
+		driver := strings.TrimSpace(string(link))
+		driver = driver[strings.LastIndex(driver, "/")+1:]
+		for _, r := range rings {
+			if r.Driver != driver {
+				continue
+			}
+			current, err := a.h.Run(ctx, nil, "ethtool", "-g", dev)
+			if err != nil {
+				return err
+			}
+			rx, tx, ok := currentRings(string(current))
+			if !ok {
+				return fmt.Errorf("ethtool -g %s printed no current ring sizes", dev)
+			}
+			if rx >= int(r.Size) && tx >= int(r.Size) {
+				continue
+			}
+			size := strconv.Itoa(int(r.Size))
+			if _, err := a.h.Run(ctx, nil, "ethtool", "-G", dev, "rx", size, "tx", size); err != nil {
+				return err
+			}
+			a.res.Changed = append(a.res.Changed, "rings "+dev)
+		}
+	}
+	return nil
+}
+
+// currentRings reads the RX and TX sizes under "Current hardware settings"
+// in `ethtool -g`, which prints the maximums first under the same names.
+func currentRings(out string) (rx, tx int, ok bool) {
+	_, current, found := strings.Cut(out, "Current hardware settings:")
+	if !found {
+		return 0, 0, false
+	}
+	sizes := map[string]int{}
+	for _, line := range strings.Split(current, "\n") {
+		name, value, found := strings.Cut(line, ":")
+		name = strings.TrimSpace(name)
+		if _, seen := sizes[name]; !found || seen || (name != "RX" && name != "TX") {
+			continue
+		}
+		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+			sizes[name] = n
+		}
+	}
+	rx, rxOK := sizes["RX"]
+	tx, txOK := sizes["TX"]
+	return rx, tx, rxOK && txOK
 }
 
 var swapLine = regexp.MustCompile(`(?m)^([^#\n][^\n]*\sswap\s[^\n]*)$`)

@@ -2668,6 +2668,13 @@ rackLinuxFleet:
   # edge at a time: add one while its runners are cordoned.
   edgeNetdevBudgetSites: []
 
+  # Sites whose storage nodes run their Broadcom N225P rings at 2047
+  # descriptors instead of the driver's 511, which overflow under the cache's
+  # bursts. Adding a site restarts containerd and the kubelet on its storage
+  # nodes and resets their N225P ports for a moment: add one while its
+  # runners are cordoned.
+  storeRingSites: []
+
   # The rack's boot server (cmd/rack-boot, from the operator's image), on each
   # edge node of the site. The operator publishes an install for each host that
   # is not on the tailnet yet, or whose reinstallGeneration asks for one, and

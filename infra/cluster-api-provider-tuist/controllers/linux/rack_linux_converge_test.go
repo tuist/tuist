@@ -288,6 +288,32 @@ func TestRackNodeConfigRunsAnEdgesUplinksWithoutAnAddress(t *testing.T) {
 	}
 }
 
+// Raising a storage node's rings restarts containerd and the kubelet on it and
+// resets its N225P port, so only a storage node at a site that asks gets them,
+// and every other host keeps the configuration and hash it has.
+func TestRackNodeConfigRaisesOnlyAskedStorageNodesRings(t *testing.T) {
+	storage := edgeConvergeOptions()
+	storage.Role = "storage"
+	asked := storage
+	asked.StoreRings = true
+	edge := edgeConvergeOptions()
+	edge.StoreRings = true
+
+	cfg := rackNodeConfig(asked)
+	if !slices.Equal(cfg.Rings, []infrav1.RackNodeRing{{Driver: "bnxt_en", Size: 2047}}) {
+		t.Fatalf("rings %+v", cfg.Rings)
+	}
+	if cfg.Hash == rackNodeConfig(storage).Hash {
+		t.Fatal("the rings do not change the storage node's hash, so it would never apply them")
+	}
+	if rings := rackNodeConfig(storage).Rings; rings != nil {
+		t.Fatalf("a storage node at a site that does not ask runs rings %+v", rings)
+	}
+	if got := rackNodeConfig(edge); got.Rings != nil || got.Hash != rackNodeConfig(edgeConvergeOptions()).Hash {
+		t.Fatalf("an edge at an asking site took rings %+v or a new hash", got.Rings)
+	}
+}
+
 // A host that is not an edge keeps DHCP on its uplinks, and one that stops
 // being an edge drops the edge's files.
 func TestRackNodeConfigDropsTheEdgeNetworkingFromOtherRoles(t *testing.T) {
