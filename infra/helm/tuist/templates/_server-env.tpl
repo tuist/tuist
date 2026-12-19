@@ -674,23 +674,17 @@ environment.
             {{- end }}
             {{- $redisUrl := include "tuist.redisUrl" . }}
             {{- if and .Values.redis.enabled $redisUrl }}
-            {{- /* With runtime overrides the URL, password included, is in the server-defaults Secret. */}}
-            {{- $urlInEnv := not (include "tuist.redisURLInDefaults" .) }}
             {{- if include "tuist.redisTLS" . }}
-            {{- if $urlInEnv }}
             - name: TUIST_REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "tuist.redisTLSSecretName" . }}
                   key: password
-            {{- end }}
             - name: TUIST_REDIS_CA_CERT_FILE
               value: /var/run/secrets/redis-ca/ca.crt
             {{- end }}
-            {{- if $urlInEnv }}
             - name: TUIST_REDIS_URL
               value: {{ $redisUrl | quote }}
-            {{- end }}
             {{- end }}
             {{- if and .Values.observability.enabled (include "tuist.observabilityOtlpEndpoint" .) }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

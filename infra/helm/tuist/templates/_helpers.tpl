@@ -960,25 +960,10 @@ back to plaintext with `kubectl set env` (internal-tls-cap.sh).
     name: {{ include "tuist.internalCAName" . }}
 {{- end -}}
 
-{{/*
-The embedded Valkey's TLS mode in effect: "off" without an embedded Valkey.
-With runtime overrides, the TUIST_REDIS_TLS_CAP key of the operator-owned
-server overrides ConfigMap caps it (`mise run k8s:server-runtime-switch
-redis off` writes it) to revert serve: no server uses the TLS Valkey before
-use, and every later deploy renders the capped mode.
-*/}}
+{{/* The embedded Valkey's TLS mode: "off" without an embedded Valkey. */}}
 {{- define "tuist.redisTLSMode" -}}
 {{- if and .Values.redis.enabled (eq .Values.redis.mode "embedded") -}}
-{{- $mode := .Values.redis.embedded.tls.mode | default "off" -}}
-{{- $cap := "" -}}
-{{- if .Values.server.runtimeOverrides.enabled -}}
-{{- $overrides := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) -}}
-{{- $cap = get (($overrides | default dict).data | default dict) "TUIST_REDIS_TLS_CAP" -}}
-{{- end -}}
-{{- if and $cap (ne $cap "off") -}}
-{{- fail (printf "TUIST_REDIS_TLS_CAP in the server overrides ConfigMap must be off, got %q." $cap) -}}
-{{- end -}}
-{{- if and $cap (has $mode (list "off" "serve")) -}}off{{- else if $cap -}}{{- fail (printf "redis.embedded.tls.mode moves to %q, but TUIST_REDIS_TLS_CAP=off in the server overrides ConfigMap reverted serve. Clear it (mise run k8s:server-runtime-switch -- <context> %s redis clear) first." $mode .Release.Namespace) -}}{{- else -}}{{ $mode }}{{- end -}}
+{{- .Values.redis.embedded.tls.mode | default "off" -}}
 {{- else -}}off{{- end -}}
 {{- end -}}
 
@@ -1004,22 +989,6 @@ Call with (dict "root" $ "modes" <list> "mode" <new mode> "annotation" <key>
 {{- fail (printf "%s must be one of %s, got %q." .value (join ", " .modes) .mode) -}}
 {{- end -}}
 {{- $live := lookup "apps/v1" "Deployment" $root.Release.Namespace (include "tuist.componentName" (dict "root" $root "component" "server")) -}}
-{{- if and $live .overrideKey $root.Values.server.runtimeOverrides.enabled -}}
-{{- $liveMode := get ($live.metadata.annotations | default dict) .annotation | default "off" -}}
-{{- if ne $liveMode .mode -}}
-{{- /*
-A runtime override (a revert) beats the values file, so moving the mode under
-it would leave pods on a mode the next step does not expect.
-*/ -}}
-{{- $overrides := include "tuist.componentName" (dict "root" $root "component" "server-overrides") -}}
-{{- range $kind := list "ConfigMap" "Secret" -}}
-{{- $object := lookup "v1" $kind $root.Release.Namespace $overrides -}}
-{{- if and $object (hasKey ($object.data | default dict) $.overrideKey) -}}
-{{- fail (printf "%s moves from %q to %q, but %s %s overrides %s at runtime. Clear the override (mise run k8s:server-runtime-switch -- <context> %s <link> clear) once the values file holds the mode you want, then deploy again." $.value $liveMode $.mode $kind $overrides $.overrideKey $root.Release.Namespace) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
 {{- if and $live (not .allowJump) -}}
 {{- $liveMode := get ($live.metadata.annotations | default dict) .annotation | default "off" -}}
 {{- if ne $liveMode .mode -}}
@@ -1037,13 +1006,6 @@ it would leave pods on a mode the next step does not expect.
 {{- end -}}
 {{- end -}}
 
-{{/*
-"true" when the embedded Valkey's URL reaches the server through the
-server-defaults Secret instead of env, so a runtime override can replace it.
-*/}}
-{{- define "tuist.redisURLInDefaults" -}}
-{{- if and .Values.server.runtimeOverrides.enabled .Values.redis.enabled (eq .Values.redis.mode "embedded") -}}true{{- end -}}
-{{- end -}}
 
 {{- define "tuist.redisTLSSecretName" -}}
 {{- .Values.redis.embedded.tls.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "redis-tls")) -}}
