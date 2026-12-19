@@ -649,7 +649,7 @@ clickhouse:
     # off -> serve -> use -> only. Back the same way. See "Encrypting
     # internal links" in README.md.
     tls:
-      mode: "use"
+      mode: "only"
     # `use` needs a ClickHouse whose secure Keeper client verifies Keeper's
     # host name, not its address (see clickhouse-managed.yaml). The chart's
     # floating "26.3" left this node on 26.3.29.7.
