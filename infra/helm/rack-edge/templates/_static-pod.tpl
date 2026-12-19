@@ -250,7 +250,13 @@ spec:
     - name: bgp
       image: {{ $image | quote }}
       imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+      {{- if $root.Files.Get (printf "sites/%s/bgp.sh" $site) }}
+      # BIRD, with BFD restarted when this edge takes the link address (see
+      # fleet_edge_bgp_run in lib/edge.sh).
+      command: [sh, /etc/rack-edge/bgp.sh]
+      {{- else }}
       command: [bird, -f, -c, /etc/rack-edge/bird.conf, -s, /run/bird/bird.ctl]
+      {{- end }}
       securityContext:
         allowPrivilegeEscalation: false
         capabilities:

@@ -216,6 +216,7 @@ render_edge() {
   local node
   while IFS=$'\t' read -r node _; do files+=("keepalived-$node.conf" "conntrackd-$node.conf"); done < <(fleet_edge_members "$(site_file)")
   jq -e '.management.edge.wan.bgp' "$(site_file)" >/dev/null 2>&1 && files+=(bird.conf)
+  fleet_edge_inter_site_live "$(site_file)" && files+=(bgp.sh)
   # A PicOS ToR provisioned from an edge: the bootstrap, and each such edge's
   # dnsmasq configuration behind one script.
   local -a ztp_nodes=()
@@ -224,7 +225,7 @@ render_edge() {
     files+=(ztp.sh picos-bootstrap.sh)
     for node in "${ztp_nodes[@]}"; do files+=("ztp-$node.conf"); done
   fi
-  for file in "$dir"/keepalived-*.conf "$dir"/conntrackd-*.conf "$dir/bird.conf" "$dir"/ztp-*.conf "$dir/ztp.sh" "$dir/picos-bootstrap.sh"; do
+  for file in "$dir"/keepalived-*.conf "$dir"/conntrackd-*.conf "$dir/bird.conf" "$dir/bgp.sh" "$dir"/ztp-*.conf "$dir/ztp.sh" "$dir/picos-bootstrap.sh"; do
     [ -e "$file" ] || continue
     case " ${files[*]} " in *" $(basename "$file") "*) continue;; esac
     if (( check )); then
@@ -247,6 +248,7 @@ render_edge() {
         node="${file#conntrackd-}"
         fleet_edge_conntrackd "$(site_file)" "${node%.conf}" > "$rendered";;
       bird.conf) fleet_edge_bgp "$(site_file)" > "$rendered";;
+      bgp.sh) fleet_edge_bgp_run "$(site_file)" > "$rendered";;
       ztp.sh) fleet_edge_ztp_run "$(site_file)" > "$rendered";;
       picos-bootstrap.sh) fleet_picos_bootstrap "$(site_file)" > "$rendered";;
       ztp-*.conf)

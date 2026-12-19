@@ -1276,7 +1276,11 @@ addresses and the gateways.
   addresses and announce each other their machines segment and WAN address,
   nothing else, and BIRD exports only those two routes into the node
   (`protocol kernel`, which is why the `bgp` container gets NET_ADMIN at a
-  linked site). So:
+  linked site). BIRD opens BFD's socket on the floating address only once,
+  so on an edge that started as the backup BFD never comes up; `bgp.sh`
+  restarts `link_bfd` whenever the edge takes the address, and
+  `error wait time 1, 10` brings a session BFD dropped back in seconds
+  (BIRD's default waits at least a minute). So:
   - the machines segments reach each other over the link only:
     `mgmt-path.sh` holds an unreachable route under the far segment, which
     the learned route beats while the session is up, and the edges never

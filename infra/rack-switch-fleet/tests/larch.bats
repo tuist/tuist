@@ -341,6 +341,8 @@ planned() {
     [[ "$output" == *"local 10.255.254.1 as 218377;"* ]]
     [[ "$output" == *"neighbor 10.255.254.4 as 218377;"* ]]
     [[ "$output" == *"bfd on;"* ]]
+    # BFD drops a session, so the link is back seconds after a failover, not BIRD's default minute
+    [[ "$output" == *"error wait time 1, 10;"* ]]
     # alder accepts larch's machines and WAN address, and nothing of its own
     [[ "$output" == *"if net ~ [ 10.20.0.0/24, 149.6.170.1/32 ] then accept;"* ]]
     [[ "$output" == *$'route 10.10.0.0/24 blackhole;\n  route 149.6.170.31/32 blackhole;'* ]]
@@ -349,6 +351,13 @@ planned() {
     run edge_sh "fleet_edge_bgp '$LARCH'"
     [[ "$output" == *"neighbor 10.255.254.1 as 218377;"* ]]
     [[ "$output" == *"if net ~ [ 10.10.0.0/24, 149.6.170.31/32 ] then accept;"* ]]
+    # BFD can only open its socket once this edge holds the link address, so taking it restarts BFD
+    run edge_sh "fleet_edge_bgp_run '$SITE_FILE'"
+    [ "$status" -eq 0 ]
+    sh -n <<<"$output"
+    [[ "$output" == *"ip -4 -o addr show dev sites0 2>/dev/null | grep -qF ' 10.255.254.1/'"* ]]
+    [[ "$output" == *'if [ "$now" = master ]; then
+    birdc -s /run/bird/bird.ctl restart link_bfd'* ]]
 }
 
 @test "the other site's machines are reached over the link or not at all" {
@@ -378,6 +387,9 @@ planned() {
     without="${output//larch-edit/larch}"
     run edge_sh "fleet_edge_bgp '$site'"
     [[ "$output" != *"link4"* ]]
+    # BIRD runs as it did, without the BFD wrapper
+    run edge_sh "fleet_edge_bgp_run '$(planned "$LARCH")'"
+    [ -z "$output" ]
     # the planned end renders exactly what no link does, on every edge file
     p="$(planned "$LARCH")"
     run edge_sh "fleet_edge_path '$p'"
