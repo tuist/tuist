@@ -829,6 +829,18 @@ postgresql:
     # that finish together after up to 1.5 s (December 2026). Group commit
     # makes a committing backend wait 0.2 ms while at least 5 transactions
     # are open, so concurrent commits share one flush. Also reload-only.
+    #
+    # auto_explain logs the plan of every statement that runs 1 s or more.
+    # On 2026-12-16 the Oban unique check flipped from oban_jobs_args_index
+    # to a parallel full scan and nothing recorded which plan ran; this
+    # would have shown it in the first minute. Plans carry estimates only
+    # (no log_analyze, so no timing overhead) and no bind values. The
+    # operator adds auto_explain to shared_preload_libraries when an
+    # auto_explain.* parameter is set, which restarts every instance. With
+    # primaryUpdateStrategy supervised the operator restarts the standbys and
+    # then waits for someone to promote one; the primary only loads it after
+    # that switchover, so apply it off-peak with someone ready to promote.
+    # Later threshold changes only reload.
     parameters:
       max_connections: "400"
       shared_buffers: "4GB"
@@ -842,6 +854,8 @@ postgresql:
       track_wal_io_timing: "on"
       commit_delay: "200"
       commit_siblings: "5"
+      auto_explain.log_min_duration: "1s"
+      auto_explain.log_parameter_max_length: "0"
     # `shared_preload_libraries` is a fixed parameter managed by the CNPG
     # operator and rejected by the admission webhook if listed under
     # `parameters` above — extra libs go in this list instead and the

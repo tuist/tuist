@@ -615,6 +615,10 @@ postgresql:
       effective_cache_size: "6GB"
       work_mem: "32MB"
       maintenance_work_mem: "512MB"
+      # Same as production, so canary takes the restart that loading
+      # auto_explain causes first. See the production values.
+      auto_explain.log_min_duration: "1s"
+      auto_explain.log_parameter_max_length: "0"
     # See values.yaml for why this is a list at the CR level instead of
     # an entry under `parameters`.
     sharedPreloadLibraries:
