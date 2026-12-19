@@ -6,6 +6,10 @@ set -euo pipefail
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/runner-image-staging-gate.sh"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+# Cases that test holds name their own file; the rest must not read the
+# repository's, whose lines change with operations.
+echo '{}' > "$scratch/no-holds.json"
+export HELD_LINES_FILE="$scratch/no-holds.json"
 
 repo=ghcr.io/tuist/tuist-runner
 old="sha256:$(printf 'a%.0s' {1..64})"

@@ -6,6 +6,10 @@ cd "$(dirname "$0")"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# Cases that test holds name their own file; the rest must not read the
+# repository's, whose lines change with operations.
+echo '{}' > "$tmp/no-holds.json"
+export HELD_LINES_FILE="$tmp/no-holds.json"
 
 repo=ghcr.io/tuist/tuist-runner
 a="sha256:$(printf 'a%.0s' {1..64})"
