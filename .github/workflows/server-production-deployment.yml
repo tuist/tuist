@@ -205,19 +205,15 @@ jobs:
           install_args: "--locked git-cliff jq yq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      # Every run builds both Debian suites of the server image, so an
-      # operator can flip canary or production to the other one without a
-      # deploy (infra/helm/tuist/scripts/server-debian-suite-switch.sh) and
-      # later deploys find the image the runtime switch names. Only the
-      # suites canary's and production's overlays name (production's alone for
-      # a hotfix) are required; a failure of the other one doesn't block the
-      # cascade. Temporary: back
-      # to one suite once every environment is on trixie.
+      # Build the Debian suites canary's and production's overlays name. A
+      # hotfix requires production's alone; a failure of another suite
+      # doesn't block it.
       - id: server-suites
         if: steps.supersede.outputs.superseded != 'true'
         run: |
-          echo 'suites=["bookworm","trixie"]' >> "$GITHUB_OUTPUT"
-          echo "required=$(.github/scripts/server-debian-suite.sh canary production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+          suites="$(.github/scripts/server-debian-suite.sh canary production | jq -Rnc '[inputs]')"
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+          echo "required=$suites" >> "$GITHUB_OUTPUT"
           echo "required-hotfix=$(.github/scripts/server-debian-suite.sh production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
       - id: cliff-cache
         if: steps.supersede.outputs.superseded != 'true'

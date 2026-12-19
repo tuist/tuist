@@ -167,29 +167,15 @@ plain tag. It comes from `tuist.serverDebianSuite`.
 {{- printf "%s:%s" .Values.server.image.repository $tag -}}
 {{- end -}}
 
-{{/*
-The server image's Debian suite. An operator switch wins over the overlay:
-the `TUIST_SERVER_DEBIAN_SUITE` key of the `<release>-server-overrides`
-ConfigMap, the same unowned ConfigMap `server.runtimeOverrides` loads into the
-server's environment. The chart never renders it, so a deploy can't reset
-it, and a revert set at runtime (scripts/server-debian-suite-switch.sh) holds
-through later deploys. `helm template` has no cluster, so it renders the
-overlay's value. Temporary: remove with the switch once every environment is
-on trixie.
-*/}}
+{{/* The server image's Debian suite: `server.image.debianSuite`, bookworm by default. */}}
 {{- define "tuist.serverDebianSuite" -}}
-{{- $switches := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) -}}
-{{- $switched := "" -}}
-{{- if $switches -}}
-{{- $switched = index ($switches.data | default dict) "TUIST_SERVER_DEBIAN_SUITE" | default "" -}}
-{{- end -}}
-{{- $switched | default .Values.server.image.debianSuite | default "bookworm" -}}
+{{- .Values.server.image.debianSuite | default "bookworm" -}}
 {{- end -}}
 
 {{/*
 The CNPG operand image. An operator switch wins over the overlay: the
-`TUIST_CNPG_IMAGE_TAG` key of the `<release>-server-overrides` ConfigMap
-(unowned, like the server Debian suite switch above). An operator reverts the
+`TUIST_CNPG_IMAGE_TAG` key of the `<release>-server-overrides` ConfigMap,
+which the chart never renders. An operator reverts the
 operand by setting that key and patching the Cluster's `imageName` to the
 same tag, and later deploys render the tag they set. Temporary: remove once
 every environment runs the trixie operand.

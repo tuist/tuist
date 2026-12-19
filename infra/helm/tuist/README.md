@@ -443,13 +443,14 @@ If the ConfigMap already exists, `kubectl -n kura patch configmap kura-overrides
 
 ### Post-quantum key exchange (Debian trixie images)
 
-Erlang's TLS and PostgreSQL offer `X25519MLKEM768` only on OpenSSL 3.5, which the Debian trixie images ship. The overlays move an environment forward (`server.image.debianSuite: trixie`, and `postgresql.cnpg.image.tag: <version>-standard-trixie`), one deploy per environment, staging first. Every deploy builds the server in both suites, so either build of the running commit exists.
+Erlang's TLS and PostgreSQL offer `X25519MLKEM768` only on OpenSSL 3.5, which the Debian trixie images ship. The overlays move an environment forward (`server.image.debianSuite: trixie`, and `postgresql.cnpg.image.tag: <version>-standard-trixie`), one deploy per environment, staging first. A deploy builds the server only in the suites its environments run.
 
-The revert needs no deploy. An operator sets a key in the `<release>-server-overrides` ConfigMap, which the chart reads with `lookup` and never renders, and patches the running objects. Later deploys render what the key says, until the key is cleared. Canary and production need a cluster elevation first.
+Every managed environment runs the server on trixie. To move one back, dispatch the server deployment with `debian_suite=bookworm`, which builds and deploys the bookworm image of that commit.
 
-- Server, processor and registry sync: `scripts/server-debian-suite-switch.sh <context> <namespace> bookworm` sets `TUIST_SERVER_DEBIAN_SUITE` and runs `kubectl set image` on the three Deployments. It refuses a build that doesn't exist. On staging, this took 1–7 minutes, depending on image pulls.
+The CNPG operand reverts without a deploy. An operator sets a key in the `<release>-server-overrides` ConfigMap, which the chart reads with `lookup` and never renders, and patches the running Cluster. Later deploys render what the key says, until the key is cleared. Canary and production need a cluster elevation first.
+
 - CNPG operand: `scripts/cnpg-operand-switch.sh <context> <namespace> 16.16-standard-bookworm` sets `TUIST_CNPG_IMAGE_TAG` and patches the Cluster's `imageName`. CNPG rolls the replicas, then switches over, which costs about 30 seconds of connection errors. It refuses a change of PostgreSQL major. On staging, this took 80–100 seconds.
-- Back to the overlay: run the same script with `trixie` (or the trixie tag), then with `clear` once the key matches the overlay.
+- Back to the overlay: run the same script with the trixie tag, then with `clear` once the key matches the overlay.
 
 ### Distribution (`server.cluster.tls.mode`)
 

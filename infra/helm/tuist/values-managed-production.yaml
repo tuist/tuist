@@ -107,8 +107,7 @@ registry:
 
 server:
   # The trixie image (OpenSSL 3.5), so Erlang TLS offers x25519mlkem768.
-  # Revert without a deploy (the next deploy keeps it):
-  # scripts/server-debian-suite-switch.sh tuist-k8s-production tuist bookworm
+  # Revert: dispatch the server deployment with debian_suite=bookworm.
   image:
     debianSuite: trixie
   # Two new pods at a time: at the autoscaler's 7 replicas, one at a time took

@@ -360,16 +360,9 @@ jobs:
       server-required-suites: ${{ steps.server-suites.outputs.required }}
       proceed: ${{ steps.order.outputs.proceed || 'true' }}
     steps:
-      # Build both Debian suites of the server image, so an operator can flip
-      # a running environment to the other one without a deploy
-      # (infra/helm/tuist/scripts/server-debian-suite-switch.sh) and the next
-      # deploy still finds the image its switch names. Only the suite the
-      # environment's overlay (or a debian_suite input) names is required: a
-      # failure of the other one doesn't block the deploy, and the image check
-      # before the cluster is touched stops a deploy whose runtime switch names
-      # a build that failed. Commits from before the trixie build have no suite
+      # Build the Debian suite the environment's overlay (or a debian_suite
+      # input) names. Commits from before the trixie build have no suite
       # support, so they build bookworm only.
-      # Temporary: back to one suite once every environment is on trixie.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
@@ -389,8 +382,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ -f .github/scripts/server-debian-suite.sh ]; then
-            echo 'suites=["bookworm","trixie"]' >> "$GITHUB_OUTPUT"
-            echo "required=$(bash .github/scripts/server-debian-suite.sh "$TARGET_ENVIRONMENT" | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+            suites="$(bash .github/scripts/server-debian-suite.sh "$TARGET_ENVIRONMENT" | jq -Rnc '[inputs]')"
+            echo "suites=$suites" >> "$GITHUB_OUTPUT"
+            echo "required=$suites" >> "$GITHUB_OUTPUT"
           else
             echo 'suites=["bookworm"]' >> "$GITHUB_OUTPUT"
             echo 'required=["bookworm"]' >> "$GITHUB_OUTPUT"
@@ -1473,30 +1467,6 @@ jobs:
           API="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')"
           echo "Reaching apiserver at $API"
           kubectl --request-timeout=10s get --raw /version >/dev/null
-      # The operator switch (`TUIST_SERVER_DEBIAN_SUITE` in the unowned
-      # `tuist-tuist-server-overrides` ConfigMap) wins over the overlay, as it does
-      # in the chart, so a no-deploy revert holds through this deploy. A
-      # dispatch's debian_suite input sets that switch, so one source decides.
-      # Every step below reads the overlay, so the effective suite is written
-      # into it. Temporary: remove with the switch.
-      - name: Honour the server Debian suite switch
-        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
-        env:
-          DEBIAN_SUITE: ${{ inputs.debian_suite }}
-          TARGET_ENVIRONMENT: ${{ inputs.environment }}
-        run: |
-          set -euo pipefail
-          if [ -n "$DEBIAN_SUITE" ]; then
-            kubectl -n "$NAMESPACE" create configmap tuist-tuist-server-overrides --dry-run=client -o json \
-              | jq --arg suite "$DEBIAN_SUITE" '.data["TUIST_SERVER_DEBIAN_SUITE"] = $suite' \
-              | kubectl -n "$NAMESPACE" apply --server-side --field-manager=rollout-switch -f - >/dev/null
-          fi
-          switched="$(kubectl -n "$NAMESPACE" get configmap tuist-tuist-server-overrides \
-            -o jsonpath='{.data.TUIST_SERVER_DEBIAN_SUITE}' 2>/dev/null || true)"
-          if [ -n "$switched" ]; then
-            echo "Runtime switch: server Debian suite $switched"
-            SUITE="$switched" yq -i '.server.image.debianSuite = strenv(SUITE)' "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
-          fi
       # A pinned image_tag from before an environment moved to trixie has no
       # `-trixie` build; stop before the cluster is touched instead of
       # rolling pods into ImagePullBackOff.

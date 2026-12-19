@@ -32,7 +32,7 @@ if [ "${RESOLVE_DEPLOYED:-0}" = "1" ] && [ -z "$server_sha" ]; then
   shas="$(gh run list -R "$repo" --workflow server-production-deployment.yml --branch main \
     --status success --limit 30 --json headSha --jq '.[].headSha')"
   for sha in $shas; do
-    if published tuist/tuist "sha-${sha:0:12}"; then server_sha="$sha"; break; fi
+    if published tuist/tuist "sha-${sha:0:12}" || published tuist/tuist "sha-${sha:0:12}-trixie"; then server_sha="$sha"; break; fi
   done
 fi
 
@@ -43,7 +43,9 @@ add() {
 
 if [ -n "$server_sha" ]; then
   tag="sha-${server_sha:0:12}"
-  if published tuist/tuist "$tag"; then
+  # A deploy builds the server only in the Debian suites its environments
+  # run, so either build marks the cascade as having built this commit.
+  if published tuist/tuist "$tag" || published tuist/tuist "$tag-trixie"; then
     for name in tuist registry codebase-search kura-controller; do
       if published "tuist/$name" "$tag"; then
         add "$name" "ghcr.io/tuist/$name:$tag" "$server_sha"
