@@ -260,12 +260,12 @@ case "serve":
         let w = Int(Double(width) * scale) & ~1, h = Int(Double(height) * scale) & ~1
         do {
             let e = try Encoder(width: w, height: h, fps: fps, bitrateMbps: bitrate)
-            e.onPacket = { config, frame, isKey in
+            e.onPacket = { config, frame, isKey, time in
                 if trace, traceCaptured > 0, frame.count > 8000 {
                     log(String(format: "[trace] captured +%.1f ms, encoded +%.1f ms", traceCaptured - traceInput, nowMs() - traceInput))
                     traceCaptured = 0; traceInput = 0
                 }
-                if server.broadcast(config: config, currentConfig: e.currentConfig, frame: frame, isKey: isKey) {
+                if server.broadcast(config: config, currentConfig: e.currentConfig, frame: frame, isKey: isKey, time: time) {
                     e.forceKeyFrame = true
                 }
             }

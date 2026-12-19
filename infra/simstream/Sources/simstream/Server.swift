@@ -3,7 +3,10 @@ import SimEngine
 import Network
 
 /// One WebSocket per viewer on 127.0.0.1. Server → client binary messages are
-/// `[type][payload]`: 1 avcC config, 2 key frame, 3 delta frame (AVCC). Client → server text
+/// `[type][payload]`: 1 avcC config, 2 key frame, 3 delta frame (AVCC). A viewer that sends
+/// {"t":"hello","timestamps":true} gets 4 key frame and 5 delta frame instead, whose payload starts
+/// with the frame's capture time, in microseconds as a big-endian UInt64, so it can show frames as
+/// evenly as they were captured however unevenly the network delivers them. Client → server text
 /// messages are JSON input: {"t":"touch","x":0.5,"y":0.6,"p":0|1|2,"x2":..,"y2":..,"id":7},
 /// {"t":"key","u":4,"d":true}, {"t":"button","b":"home","d":true}. Messages with an "id" get
 /// {"ack":7,"ok":true} once dtuhidd has taken the event. Other server → client text
@@ -22,6 +25,7 @@ final class Server {
         let conn: NWConnection
         var pending = 0
         var needsKey = true
+        var timestamps = false
         init(_ conn: NWConnection) { self.conn = conn }
     }
 
@@ -73,11 +77,20 @@ final class Server {
     private func receive(_ v: Viewer) {
         v.conn.receiveMessage { [weak self] data, _, _, error in
             guard let self, error == nil else { v.conn.cancel(); return }
-            if let data, !data.isEmpty {
+            if let data, Self.isHello(data) {
+                v.timestamps = true
+            } else if let data, !data.isEmpty {
                 self.input(data, ObjectIdentifier(v)) { reply in self.send(to: ObjectIdentifier(v), reply) }
             }
             self.receive(v)
         }
+    }
+
+    private static func isHello(_ data: Data) -> Bool {
+        guard data.count < 256,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        return object["t"] as? String == "hello" && object["timestamps"] as? Bool == true
     }
 
     private func send(_ v: Viewer, _ data: Data, binary: Bool, done: (() -> Void)? = nil) {
@@ -89,8 +102,11 @@ final class Server {
     /// Sends a frame to every viewer. A viewer with more than three frames unsent skips
     /// delta frames until the next key frame, so a slow link drops frames instead of lagging.
     /// Returns true when some viewer needs a key frame.
-    func broadcast(config: Data?, currentConfig: Data, frame: Data, isKey: Bool) -> Bool {
+    func broadcast(config: Data?, currentConfig: Data, frame: Data, isKey: Bool, time: UInt64) -> Bool {
         var wantKey = false
+        let plain = Data([isKey ? 2 : 3]) + frame
+        var stamp = time.bigEndian
+        let timed = Data([isKey ? 4 : 5]) + Data(bytes: &stamp, count: 8) + frame
         queue.sync {
             for v in clients.values {
                 if v.needsKey && !isKey { wantKey = true; continue }
@@ -100,7 +116,7 @@ final class Server {
                 }
                 v.needsKey = false
                 v.pending += 1
-                send(v, Data([isKey ? 2 : 3]) + frame, binary: true) { v.pending -= 1 }
+                send(v, v.timestamps ? timed : plain, binary: true) { v.pending -= 1 }
             }
         }
         return wantKey

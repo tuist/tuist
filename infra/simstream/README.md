@@ -80,6 +80,12 @@ Server to client, binary `[type][payload]`: `1` avcC record (sent before the fir
 and whenever the parameter sets change), `2` key frame, `3` delta frame. Frames are AVCC
 (4-byte big-endian NAL lengths), which WebCodecs and `AVSampleBufferDisplayLayer` take
 directly. A viewer more than three frames behind skips frames until the next key frame.
+A viewer that sends `{"t":"hello","timestamps":true}` gets `4` key frame and `5` delta frame
+instead, whose payload starts with the frame's capture time on the daemon's clock, in
+microseconds as a big-endian UInt64. Both viewers show those frames on the display's refresh,
+spaced as they were captured, behind a jitter buffer of at most 60 ms: through the ports gateway,
+a tenth of frames arrived 65 ms or more later than the fastest, and shown on arrival they made a
+scroll stutter (2026-12-18).
 The stream is H.264 High without frame reordering, which the VM's encoder accepts. Measured with the
 lat.mjs flip page, it carried the same taps in about 40% fewer bytes than Constrained Baseline,
 with no added latency. A changed frame is sent again 20 ms later, unless another frame came first,

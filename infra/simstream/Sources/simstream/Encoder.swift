@@ -13,8 +13,8 @@ final class Encoder {
     private var inFlight = 0
     private let lock = NSLock()
     var forceKeyFrame = true
-    /// (avcC or nil, frame AVCC, isKeyFrame)
-    var onPacket: ((Data?, Data, Bool) -> Void)?
+    /// (avcC or nil, frame AVCC, isKeyFrame, capture time in microseconds on the daemon's clock)
+    var onPacket: ((Data?, Data, Bool, UInt64) -> Void)?
 
     init(width: Int, height: Int, fps: Int, bitrateMbps: Double) throws {
         let spec = [
@@ -88,7 +88,8 @@ final class Encoder {
         var ptr: UnsafeMutablePointer<CChar>?
         guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length,
                                           dataPointerOut: &ptr) == noErr, let ptr else { return }
-        onPacket?(config, Data(bytes: ptr, count: length), isKey)
+        let pts = CMSampleBufferGetPresentationTimeStamp(sbuf)
+        onPacket?(config, Data(bytes: ptr, count: length), isKey, UInt64(max(0, pts.value)))
     }
 
     var currentConfig: Data { lastConfig }
