@@ -108,7 +108,16 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
   describe "one client sending campaign links in a loop" do
     @long_campaign String.duplicate("c", 200)
 
-    defp from_address(address), do: %{build_conn() | remote_ip: address}
+    # A client address no earlier test or repeat has sent from, so the whole
+    # per-address budget is this test's. Other tests spend the same budget
+    # (PageviewController's struo.run landings, from 10.77.0.x), so the
+    # fd00:77::/32 block is this module's alone. All 64 bits of the unique
+    # integer go into the address: it advances in strides, so folding it into
+    # a few bits repeats addresses.
+    defp new_client do
+      <<a::16, b::16, c::16, d::16>> = <<System.unique_integer([:positive])::64>>
+      %{build_conn() | remote_ip: {0xFD00, 0x77, 0, 0, a, b, c, d}}
+    end
 
     defp held_oauth_states(cache) do
       # The cache is shared with other modules, whose keys need not be strings.
@@ -125,11 +134,10 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
 
       before = held_oauth_states(:tuist)
 
+      client = new_client()
+
       for i <- 1..1_000 do
-        conn =
-          {10, 77, 0, 1}
-          |> from_address()
-          |> visit("/users/auth/github?utm_source=s#{i}&utm_campaign=#{@long_campaign}", nil)
+        conn = visit(client, "/users/auth/github?utm_source=s#{i}&utm_campaign=#{@long_campaign}", nil)
 
         assert conn.status == 302
       end
@@ -140,10 +148,10 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
     test "counts a bounded number of landings" do
       tag = "flood-#{System.unique_integer([:positive])}"
 
+      client = new_client()
+
       for i <- 1..1_000 do
-        {10, 77, 0, 2}
-        |> from_address()
-        |> visit("/about?utm_source=#{tag}-#{i}&utm_campaign=#{tag}", nil)
+        visit(client, "/about?utm_source=#{tag}-#{i}&utm_campaign=#{tag}", nil)
       end
 
       assert length(landings(tag)) == 20
@@ -152,8 +160,9 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
     test "keeps counting other clients after one is limited" do
       tag = "other-#{System.unique_integer([:positive])}"
 
-      for i <- 1..200, do: {10, 77, 0, 3} |> from_address() |> visit("/about?utm_source=x#{i}&utm_campaign=#{tag}", nil)
-      {10, 77, 0, 4} |> from_address() |> visit("/about?utm_source=real&utm_campaign=#{tag}", nil)
+      limited = new_client()
+      for i <- 1..200, do: visit(limited, "/about?utm_source=x#{i}&utm_campaign=#{tag}", nil)
+      visit(new_client(), "/about?utm_source=real&utm_campaign=#{tag}", nil)
 
       assert Enum.any?(landings(tag), &(&1.source == "real"))
     end
