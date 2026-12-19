@@ -289,6 +289,13 @@ server:
       value: https://registry-staging.tuist.dev/swift
     - name: TUIST_DATABASE_POOL_SIZE
       value: "15"
+    # With server.database.viaPooler, a paused pooler holds queries for the
+    # length of a switchover (about 14 s on staging). Keep the Repo's queue
+    # from shedding them meanwhile; the default 200 ms / 2 s drops them.
+    - name: TUIST_DATABASE_QUEUE_TARGET
+      value: "15000"
+    - name: TUIST_DATABASE_QUEUE_INTERVAL
+      value: "30000"
     # Must equal the first tier of each runner Price below (2 macOS and
     # 50 Linux minutes). Production leaves these unset and takes the 100
     # and 2,500 minute defaults.
