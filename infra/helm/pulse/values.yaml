@@ -161,6 +161,7 @@ cluster:
     # a time (minReadySeconds) and metasrv (its wait-for-wal uses the image).
     images:
       staging: ghcr.io/tuist/kafka:4.3.2-tuist.1@sha256:fe62e26698041213769553652bfd0c2d58ed128b98033a0b0b1ec6220ce207d4
+      canary: ghcr.io/tuist/kafka:4.3.2-tuist.1@sha256:fe62e26698041213769553652bfd0c2d58ed128b98033a0b0b1ec6220ce207d4
     # KRaft cluster ID, fixed at first format. Never change it on a live cluster.
     clusterId: BU3lmXwlRG6RgWY0S-ihGg
     # TLS on the WAL's traffic, per environment and one step per deploy:
