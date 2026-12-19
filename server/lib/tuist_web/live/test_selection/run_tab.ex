@@ -233,7 +233,10 @@ defmodule TuistWeb.TestSelection.RunTab do
         data-part="test-details"
       >
         <.card_section
-          :if={!Selections.selection?(@selection_run)}
+          :if={
+            !Selections.selection?(@selection_run) and
+              !(@selection_run.policy && @selection_run.reason == "run_policy_all_tests")
+          }
           data-part="selection-verdict-section"
         >
           <.alert
@@ -322,6 +325,25 @@ defmodule TuistWeb.TestSelection.RunTab do
               value={format_duration(@summary.skipped_duration)}
             />
           </div>
+        </.card_section>
+        <.card_section :if={@selection_run.policy} data-part="selection-policy-section">
+          <.alert
+            id="test-selection-policy"
+            type="secondary"
+            status="information"
+            size="large"
+            title={policy_decision(@selection_run.policy)}
+            description={policy_reason(@selection_run.policy, @selection_run)}
+          >
+            <:action>
+              <.button
+                label={dgettext("dashboard_tests", "View branch rule")}
+                variant="secondary"
+                size="small"
+                patch={"?#{@uri.query |> Query.put("selection-tab", "config") |> drop_tab_params()}"}
+              />
+            </:action>
+          </.alert>
         </.card_section>
         <.card_section
           :if={Selections.has_baseline?(@selection_run)}
@@ -816,6 +838,43 @@ defmodule TuistWeb.TestSelection.RunTab do
       icon="settings"
       data-part="selection-config-card"
     >
+      <.card_section :if={@selection_run.policy} data-part="selection-table-section">
+        <div data-part="section-header">
+          <h3 data-part="section-title">{dgettext("dashboard_tests", "Branch rules")}</h3>
+          <span data-part="section-description">
+            {dgettext(
+              "dashboard_tests",
+              "The branch rules as they were when the run asked. The first one matching its branch decided which tests ran and whether they recorded what each one executed."
+            )}
+          </span>
+        </div>
+        <div data-part="selection-table">
+          <.table
+            id="selection-branch-rules-table"
+            rows={policy_rules(@selection_run.policy)}
+            row_key={&"branch-rule-#{&1.position}"}
+          >
+            <:col :let={rule} label="#">
+              <.text_cell label={"#{rule.position}"} />
+            </:col>
+            <:col :let={rule} label={dgettext("dashboard_tests", "Branches")}>
+              <.text_cell label={rule.branches} />
+            </:col>
+            <:col :let={rule} label={dgettext("dashboard_tests", "Mode")}>
+              <.text_cell label={rule.mode} />
+            </:col>
+            <:col :let={rule} label={dgettext("dashboard_tests", "This run")}>
+              <.badge_cell
+                :if={rule.matched}
+                label={dgettext("dashboard_tests", "Matched")}
+                color="information"
+                style="light-fill"
+              />
+              <.text_cell :if={!rule.matched} label="–" />
+            </:col>
+          </.table>
+        </div>
+      </.card_section>
       <.card_section data-part="selection-table-section">
         <div data-part="section-header">
           <h3 data-part="section-title">{dgettext("dashboard_tests", "Coverage paths")}</h3>

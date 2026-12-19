@@ -202,6 +202,143 @@ defmodule TuistWeb.TestSelection.Components do
 
   def fallback_description(reason), do: reason
 
+  @doc """
+  What the run policy (`Tuist.TestImpactAnalysis.RunPolicy`) decided for a run,
+  from the policy it kept: which tests ran and at what coverage level.
+  """
+  def policy_decision(%{"tests" => "all", "coverage" => "test"}),
+    do: dgettext("dashboard_tests", "Ran every test and recorded what each one executed")
+
+  def policy_decision(%{"tests" => "all"}), do: dgettext("dashboard_tests", "Ran every test")
+  def policy_decision(_policy), do: dgettext("dashboard_tests", "Ran the tests the changes reach")
+
+  @doc """
+  The branch rules a run was decided by, as they were when it asked, each
+  with its position, branches, mode and whether it's the one that matched.
+  """
+  def policy_rules(%{"rules" => rules} = policy) do
+    rules
+    |> Enum.with_index(1)
+    |> Enum.map(fn {rule, position} ->
+      %{
+        position: position,
+        branches: policy_branches_label(rule["branches"]),
+        mode: TuistWeb.ProjectTestSelectionSettingsLive.mode_label(rule["mode"]),
+        matched: position == policy["position"]
+      }
+    end)
+  end
+
+  def policy_rules(_policy), do: []
+
+  defp policy_branches_label(["*"]), do: dgettext("dashboard_tests", "All other branches")
+  defp policy_branches_label(branches), do: Enum.join(branches, ", ")
+
+  @doc """
+  Why the run policy decided what it did, with what its checks read. `run`
+  is the impact run: when the policy selected but selection then fell back,
+  it says so, since every test ran anyway.
+  """
+  def policy_reason(policy, %{outcome: "fallback", reason: reason}) when reason != "run_policy_all_tests",
+    do:
+      policy_reason(policy) <>
+        " " <>
+        dgettext("dashboard_tests", "Selection then fell back, so every test ran: %{reason}.",
+          reason: fallback_label(reason)
+        )
+
+  def policy_reason(policy, _run), do: policy_reason(policy)
+
+  defp policy_reason(%{"reason" => "rule", "mode" => "all"}),
+    do: dgettext("dashboard_tests", "The branch rule always runs every test.")
+
+  defp policy_reason(%{"reason" => "rule"}), do: dgettext("dashboard_tests", "The branch rule always selects tests.")
+
+  defp policy_reason(%{"reason" => "no_baseline"}),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "No earlier run of this scope could be the baseline, so there was no evidence to select from."
+      )
+
+  defp policy_reason(%{"reason" => "tracked_file_changed"}),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "A tracked file changed since the baseline, and it can affect any test without showing up in coverage."
+      )
+
+  defp policy_reason(%{"reason" => "baseline_diverged"} = policy) do
+    case changed_share(policy) do
+      nil ->
+        dgettext(
+          "dashboard_tests",
+          "More than 10% of the files the baseline measured changed, past which selection would pick most tests anyway."
+        )
+
+      share ->
+        dgettext(
+          "dashboard_tests",
+          "%{share} of the files the baseline measured changed, more than the 10% past which selection would pick most tests anyway.",
+          share: share
+        )
+    end
+  end
+
+  defp policy_reason(%{"reason" => "not_recorded_recently", "recorded_at" => "" <> at}),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "No run recorded what each test executed in the last 24 hours. The last one did %{ago}.", ago: recorded_ago(at))
+
+  defp policy_reason(%{"reason" => "not_recorded_recently"}),
+    do: dgettext("dashboard_tests", "No run recorded what each test executed in the last 24 hours.")
+
+  defp policy_reason(%{"reason" => "evidence_recent", "mode" => mode} = policy) do
+    lead =
+      if mode == "all_record",
+        do: dgettext("dashboard_tests", "It didn't record what each test executed because the evidence is fresh."),
+        else: dgettext("dashboard_tests", "The evidence selection uses is fresh.")
+
+    facts =
+      case changed_share(policy) do
+        nil ->
+          dgettext("dashboard_tests", "A run recorded it %{ago}.", ago: recorded_ago(policy["recorded_at"]))
+
+        share ->
+          dgettext(
+            "dashboard_tests",
+            "A run recorded it %{ago}, and %{share} of the files the baseline measured changed.",
+            ago: recorded_ago(policy["recorded_at"]),
+            share: share
+          )
+      end
+
+    lead <> " " <> facts
+  end
+
+  defp policy_reason(%{"reason" => reason}), do: reason
+
+  defp changed_share(%{"changed_files" => changed, "measured_files" => measured})
+       when is_integer(changed) and is_integer(measured) and measured > 0,
+       do:
+         dgettext("dashboard_tests", "%{changed} of %{measured} (%{percent}%)",
+           changed: changed,
+           measured: measured,
+           percent: Float.round(changed / measured * 100, 1)
+         )
+
+  defp changed_share(_policy), do: nil
+
+  defp recorded_ago("" <> at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, at, _offset} -> Tuist.Utilities.DateFormatter.from_now(at)
+      _invalid -> at
+    end
+  end
+
+  defp recorded_ago(_at), do: dgettext("dashboard_tests", "recently")
+
   @doc "The docs on a build system's tracked files, or the selective testing overview for one without a guide."
   def tracked_files_docs_url("xcode"), do: tracked_files_docs_url("generated-xcode-project", "#tracked-files")
   def tracked_files_docs_url("mix"), do: tracked_files_docs_url("elixir", "#tracked-files")

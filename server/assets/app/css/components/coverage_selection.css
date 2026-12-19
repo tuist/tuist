@@ -92,3 +92,24 @@
     }
   }
 }
+
+/* The run policy's notice keeps its "View branch rule" action beside the
+   text, so the button doesn't add a row to the card's height. */
+#test-selection-policy[data-size="large"] > [data-part="column"] {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: var(--noora-spacing-6);
+  flex: 1;
+  align-items: center;
+
+  & > [data-part="title"],
+  & > [data-part="description"] {
+    grid-column: 1;
+  }
+
+  & > [data-part="actions"] {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+    margin-top: 0;
+  }
+}

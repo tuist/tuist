@@ -585,6 +585,80 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       refute has_element?(lv, "#selection-tests-table", "Project.swift")
     end
 
+    test "says what the run policy decided and why, with the rule that decided it", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      rules = [%{"branches" => ["{default_branch}"], "mode" => "auto"}, %{"branches" => ["*"], "mode" => "select"}]
+
+      %{test_run: recorded} =
+        selection(project,
+          outcome: "fallback",
+          reason: "run_policy_all_tests",
+          selected: [],
+          requested_count: 4,
+          selected_count: 4,
+          policy: %{
+            "rules" => rules,
+            "position" => 1,
+            "mode" => "auto",
+            "tests" => "all",
+            "coverage" => "test",
+            "reason" => "baseline_diverged",
+            "measured_files" => 40,
+            "changed_files" => 5
+          }
+        )
+
+      {:ok, lv, _html} =
+        live(
+          conn,
+          ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{recorded.id}?tab=test-optimizations"
+        )
+
+      assert has_element?(lv, "#test-selection-policy", "Ran every test and recorded what each one executed")
+      assert has_element?(lv, "#test-selection-policy", "5 of 40 (12.5%) of the files the baseline measured changed")
+      refute has_element?(lv, "#test-selection-fallback")
+
+      # The rule that decided it is in the Config tab, which the notice links to.
+      lv |> element("#test-selection-policy a", "View branch rule") |> render_click()
+      # Every rule the run was decided by, the matched one marked, with no way to edit a rule that may be gone.
+      assert has_element?(lv, "#selection-branch-rules-table tr", "{default_branch}")
+      assert has_element?(lv, "#selection-branch-rules-table tr", "All other branches")
+      assert lv |> element("#selection-branch-rules-table tbody tr:first-child") |> render() =~ "Matched"
+      refute lv |> element("#selection-branch-rules-table tbody tr:last-child") |> render() =~ "Matched"
+      refute has_element?(lv, "[data-part='selection-config-card'] a[href$='/settings/test-selection']")
+
+      # A rule that selects, whose selection then fell back, says every test ran anyway.
+      %{test_run: fell_back} =
+        selection(project,
+          outcome: "fallback",
+          reason: "tracked_file_changed",
+          selected: [],
+          policy: %{
+            "rules" => rules,
+            "position" => 2,
+            "mode" => "select",
+            "tests" => "all",
+            "coverage" => "run",
+            "reason" => "rule"
+          }
+        )
+
+      {:ok, lv, _html} =
+        live(
+          conn,
+          ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{fell_back.id}?tab=test-optimizations"
+        )
+
+      assert has_element?(
+               lv,
+               "#test-selection-policy",
+               "Selection then fell back, so every test ran: Tracked file changed."
+             )
+    end
+
     test "shows a dirty checkout's fallback, and why it has no changed files", %{
       conn: conn,
       organization: organization,
