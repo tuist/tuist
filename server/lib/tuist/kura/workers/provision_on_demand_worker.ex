@@ -16,15 +16,17 @@ defmodule Tuist.Kura.Workers.ProvisionOnDemandWorker do
   At most one job per account runs in any five seconds. Every client of an
   account asks while it has no endpoint, a CI fleet included, and an account
   refused for capacity keeps asking; each extra pass would take the region's
-  admission lock only to reach the same answer.
+  admission lock only to reach the same answer. That limit is a
+  `Tuist.JobClaims` claim rather than Oban's `unique`, because this is
+  enqueued from cache requests.
   """
   use Oban.Worker,
     queue: :kura_provisioning,
-    max_attempts: 1,
-    unique: [keys: [:account_id], period: 5, states: :successful]
+    max_attempts: 1
 
   alias Tuist.Accounts.Account
   alias Tuist.Environment
+  alias Tuist.JobClaims
   alias Tuist.Kura.Lifecycle
   alias Tuist.Kura.Reconciler
   alias Tuist.Kura.Workers.AwaitActivationWorker
@@ -41,7 +43,7 @@ defmodule Tuist.Kura.Workers.ProvisionOnDemandWorker do
       traffic: Keyword.get(opts, :traffic, false)
     }
     |> new()
-    |> Oban.insert()
+    |> JobClaims.insert("kura_provision_on_demand:#{account_id}", 5)
   end
 
   @impl Oban.Worker

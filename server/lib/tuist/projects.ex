@@ -14,6 +14,7 @@ defmodule Tuist.Projects do
   alias Tuist.Automations
   alias Tuist.Base64
   alias Tuist.CommandEvents
+  alias Tuist.JobClaims
   alias Tuist.Kura.Workers.SeedProjectCacheDemandWorker
   alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.Projects.Project
@@ -430,7 +431,11 @@ defmodule Tuist.Projects do
   # its first cache request. Anything that raises here is schema drift or a
   # dead connection rather than a cache decision, so it is left to surface.
   defp seed_kura_cache_demand(%Project{account_id: account_id}, origin) do
-    case %{account_id: account_id, origin: origin} |> SeedProjectCacheDemandWorker.new() |> Oban.insert() do
+    # One seed per account in five minutes (`Tuist.JobClaims`): an account
+    # creating several projects needs one instance.
+    case %{account_id: account_id, origin: origin}
+         |> SeedProjectCacheDemandWorker.new()
+         |> JobClaims.insert("kura_seed_project_cache_demand:#{account_id}", 300) do
       {:ok, _job} ->
         :ok
 
