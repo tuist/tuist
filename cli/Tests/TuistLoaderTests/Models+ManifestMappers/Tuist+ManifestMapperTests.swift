@@ -104,7 +104,13 @@ struct TuistManifestMapperTests {
         let got = try await TuistConfig.Tuist.from(manifest: manifest, rootDirectory: path, at: path)
 
         // Then
-        #expect(got.testInsights.coverage == TuistConfig.Tuist.TestInsights.Coverage(upload: false, scope: .test))
+        #expect(
+            got.testInsights.coverage == TuistConfig.Tuist.TestInsights.Coverage(
+                upload: false,
+                scope: .test,
+                scopeIsExplicit: true
+            )
+        )
         #expect(got.testInsights.selectiveTesting == TuistConfig.Tuist.TestInsights.SelectiveTesting(strategy: .coverage))
     }
 
@@ -131,8 +137,10 @@ struct TuistManifestMapperTests {
         )
 
         // When / Then
-        #expect(try await TuistConfig.Tuist.from(manifest: withStrategy, rootDirectory: path, at: path)
-            .testInsights.coverage.scope == .test)
+        let defaulted = try await TuistConfig.Tuist.from(manifest: withStrategy, rootDirectory: path, at: path)
+        #expect(defaulted.testInsights.coverage.scope == .test)
+        // A defaulted scope follows the one the project's branch rules choose.
+        #expect(!defaulted.testInsights.coverage.scopeIsExplicit)
         #expect(try await TuistConfig.Tuist.from(manifest: withStrategyScopedToRun, rootDirectory: path, at: path)
             .testInsights.coverage.scope == .run)
         #expect(try await TuistConfig.Tuist.from(manifest: withoutStrategy, rootDirectory: path, at: path)

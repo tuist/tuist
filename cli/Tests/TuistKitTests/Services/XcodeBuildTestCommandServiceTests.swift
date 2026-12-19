@@ -629,7 +629,9 @@ struct XcodeBuildTestCommandServiceTests {
     /// `directory` (`CoreTests` and `UITests`), skips `skippedTests`.
     private func coverageSelectingSubject(
         directory temporaryDirectory: AbsolutePath,
-        skippedTests: [SkippedTest]
+        skippedTests: [SkippedTest],
+        outcome: TestImpactRunOutcome? = nil,
+        coverage: Tuist.TestInsights.Coverage = .init()
     ) -> (subject: XcodeBuildTestCommandService, createRunService: MockCreateTestImpactRunServicing, projectPath: AbsolutePath) {
         Environment.mocked?.variables["TUIST_TEST_SELECTIVE_TESTING_LOCAL"] = "1"
         let projectPath = temporaryDirectory.appending(component: "App.xcodeproj")
@@ -668,7 +670,7 @@ struct XcodeBuildTestCommandServiceTests {
             .willReturn(.stored)
         let createRunService = MockCreateTestImpactRunServicing()
         given(createRunService).createTestImpactRun(fullHandle: .any, serverURL: .any, request: .any)
-            .willReturn(.selected(TestImpactSelection(
+            .willReturn(outcome ?? .selected(TestImpactSelection(
                 runID: "run",
                 requested: 3,
                 selected: 3 - skippedTests.count,
@@ -712,7 +714,7 @@ struct XcodeBuildTestCommandServiceTests {
             .loadConfig(path: .any)
             .willReturn(.test(
                 fullHandle: "acme/app",
-                testInsights: .init(selectiveTesting: .init(strategy: .coverage))
+                testInsights: .init(coverage: coverage, selectiveTesting: .init(strategy: .coverage))
             ))
         given(cacheDirectoriesProvider)
             .cacheDirectory(for: .value(.runs))
@@ -763,6 +765,54 @@ struct XcodeBuildTestCommandServiceTests {
         let skipped = zip(arguments, arguments.dropFirst()).filter { $0.0 == "-skip-testing" }.map(\.1)
         #expect(skipped == ["UITests"])
         #expect(skipFileDuringRun.value == "CoreTests/MoneyTests/testAdd()\n")
+    }
+
+    /// The branch rules' coverage scope decides whether the run records what each test executed,
+    /// unless the run set one itself.
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedEnvironment(),
+        .withMockedDependencies(),
+        arguments: [
+            ("run", false, false),
+            ("test", false, true),
+            ("run", true, true),
+        ]
+    )
+    func recordsEvidenceAtTheScopeTheBranchRulesChose(
+        answeredScope: String,
+        explicitScope: Bool,
+        records: Bool
+    ) async throws {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let (subject, _, projectPath) = coverageSelectingSubject(
+            directory: temporaryDirectory,
+            skippedTests: [],
+            outcome: .fallback(
+                runID: "run",
+                reason: .runPolicyAllTests,
+                matchedPath: nil,
+                coverageScope: answeredScope
+            ),
+            coverage: .init(upload: true, scope: .test, scopeIsExplicit: explicitScope)
+        )
+        let attributionDirectoryDuringRun = LockedValue<String?>(nil)
+        given(xcodeBuildController)
+            .run(arguments: .any)
+            .willProduce { _ in
+                attributionDirectoryDuringRun.mutate {
+                    $0 = XcodeBuildEnvironment.additionalVariables["TEST_RUNNER_TEST_COVERAGE_ATTRIBUTION_DIR"]
+                }
+            }
+
+        try await subject.run(
+            passthroughXcodebuildArguments: [
+                "test", "-project", projectPath.pathString, "-scheme", "App", "-destination", "platform=macOS",
+            ],
+            mode: .off
+        )
+
+        #expect((attributionDirectoryDuringRun.value != nil) == records)
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment(), .withMockedDependencies())

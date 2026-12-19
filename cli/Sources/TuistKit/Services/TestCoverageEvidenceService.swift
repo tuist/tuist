@@ -106,6 +106,36 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
         }
     }
 
+    /// The coverage scope a run follows when the project's branch rules chose one (`answered`, as the server sent it)
+    /// and the run didn't set one itself: `TUIST_TEST_COVERAGE_SCOPE` and an explicit `Tuist.swift` scope win. Nil
+    /// for any other value, which this client doesn't know.
+    static func answeredScope(_ answered: String?, config: Tuist) -> Tuist.TestInsights.Coverage.Scope? {
+        guard let scope = answered.flatMap(Tuist.TestInsights.Coverage.Scope.init(rawValue:)),
+              !config.testInsights.coverage.scopeIsExplicit,
+              !["test", "run"].contains(Environment.current.variables[scopeVariable]?.lowercased())
+        else { return nil }
+        return scope
+    }
+
+    /// The configuration with the scope the project's branch rules chose (`answeredScope(_:config:)`) in place of its
+    /// own unset one, for `records(config:)` and `prepare(platform:config:)`.
+    static func config(_ config: Tuist, answeredScope answered: String?) -> Tuist {
+        guard let scope = answeredScope(answered, config: config) else { return config }
+        let coverage = config.testInsights.coverage
+        return Tuist(
+            project: config.project,
+            fullHandle: config.fullHandle,
+            inspectOptions: config.inspectOptions,
+            xcodeCache: config.xcodeCache,
+            testInsights: .init(
+                coverage: .init(upload: coverage.upload, paths: coverage.paths, scope: scope),
+                selectiveTesting: config.testInsights.selectiveTesting
+            ),
+            url: config.url,
+            network: config.network
+        )
+    }
+
     private let fileSystem: FileSysteming
     private let commandRunner: CommandRunning
     private let xcResultService: XCResultServicing

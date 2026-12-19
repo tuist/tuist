@@ -8,8 +8,9 @@ import XcodeGraph
 /// targets whose hash already passed, and before they are pruned.
 ///
 /// It asks `TestImpactSelector.current` about the test targets in scope that hashing left. Modules none
-/// of whose tests was selected are tagged prunable like hash hits, so they aren't built. Without a
-/// selector, the graph is unchanged.
+/// of whose tests was selected are tagged prunable like hash hits, so they aren't built. When the
+/// project's branch rules run every test (`run_policy_all_tests`), the hash hits are undone instead.
+/// Without a selector, the graph is unchanged.
 struct TestImpactGraphMapper: GraphMapping {
     private static let prunableTag = "tuist:prunable"
 
@@ -47,6 +48,17 @@ struct TestImpactGraphMapper: GraphMapping {
             packageDirectories: CoveragePaths.localPackageDirectories(graph: graph),
             affectedModules: { affectedModules.affectedModules(path: $0) }
         )
+
+        // The project's branch rules run every test: what hashing tagged is untagged and its hits are
+        // dropped, as `--no-selective-testing` leaves them, so the run is full and every passing target's
+        // hash is stored. Other fallbacks keep hashing's skips.
+        if await selector.outcome?.runsEveryTest == true {
+            var environment = environment
+            environment.targetTestCacheItems = [:]
+            return (graph.mappingTargets { reference, target in
+                if !prunableBefore.contains(reference) { target.metadata.tags.remove(Self.prunableTag) }
+            }, [], environment)
+        }
 
         let pruned = Set(left.filter { unselected.contains($0.target.name) }.map(Self.reference))
         guard !pruned.isEmpty else { return (graph, [], environment) }

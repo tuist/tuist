@@ -5646,6 +5646,11 @@ components:
     Shard:
       description: A shard with its assigned modules, suites, and download URLs.
       properties:
+        coverage_scope:
+          description: "The coverage scope the plan's impact run chose from the project's branch rules, as the runs request returned it: `test` or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly wins on the client. Absent when the run's project doesn't follow branch rules."
+          type: string
+          x-struct:
+          x-validate:
         download_url:
           description: Presigned URL to download the legacy single test products bundle. Present only for plans uploaded as one bundle; omitted when per-shard artifacts are used.
           type: string
@@ -5702,6 +5707,11 @@ components:
             x-validate:
           description: The test suites assigned to this shard, grouped by module name.
           type: object
+          x-struct:
+          x-validate:
+        test_impact_fallback_reason:
+          description: "When the plan's impact run is a fallback: its reason, as the runs request returned it (an open set that may grow, such as `run_policy_all_tests` when the project's branch rules run every test; a client treats a reason it doesn't know as any other fallback and runs every test). Absent for a selection and for plans without a run."
+          type: string
           x-struct:
           x-validate:
         test_impact_run_id:
@@ -20338,6 +20348,11 @@ components:
               x-struct:
               x-validate:
           type: object
+          x-struct:
+          x-validate:
+        coverage_scope:
+          description: "The level at which the run collects coverage, from the project's branch rules: `test` (record what each test executed) or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly, such as `TUIST_TEST_COVERAGE_SCOPE`, wins on the client. Whether every test runs is the outcome: `fallback` (`run_policy_all_tests` when the rules run every test) or `selected`."
+          type: string
           x-struct:
           x-validate:
         id:

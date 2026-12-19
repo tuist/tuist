@@ -148,6 +148,9 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             recordsEvidence: CargoCoverage.recordsEvidence(
                 scopedToTests: config?.testInsights.coverage.scope == .test, environment: environment
             ),
+            coverageScopeIsExplicit: CargoCoverage.scopeIsExplicit(
+                configured: config?.testInsights.coverage.scopeIsExplicit == true, environment: environment
+            ),
             coveragePaths: config?.testInsights.coverage.paths ?? [],
             // A report that waits for its upload asks while Cargo runs; a detached sender asks itself.
             metadataLimit: CargoReporting.detachesBuilds(environment: environment)
@@ -485,7 +488,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 context, binaries: nextest.inventory?.binaries ?? [:], executables: nextest.inventory?.executables,
                 modules: modules, failed: executionError != nil, remaps: nextest.inventory?.sourceRemaps ?? [],
                 // What a selection left out isn't the caller's, but the run's coverage doesn't hold it.
-                selectionSkipped: !nextest.selection.skippedTests.isEmpty
+                selectionSkipped: !nextest.selection.skippedTests.isEmpty, answeredScope: nextest.selection.coverageScope
             )
             await context.reporting.tests(run: nextest, metadata: metadata, failed: executionError != nil, coverage: coverage)
         }
@@ -493,7 +496,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             let selection = cargoTests?.selection ?? .none
             let coverage = await coverageReport(
                 context, binaries: report.binaries, modules: report.modules, failed: executionError != nil,
-                selectionSkipped: !selection.skippedTests.isEmpty
+                selectionSkipped: !selection.skippedTests.isEmpty, answeredScope: selection.coverageScope
             )
             await context.reporting.tests(
                 report: report, metadata: metadata, failed: executionError != nil,
@@ -515,7 +518,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
     private func coverageReport(
         _ context: CargoExecutionContext, binaries: [String: String], executables: [String]? = nil,
         modules: [[String: Any]], failed: Bool,
-        remaps: [(from: String, to: String)] = [], selectionSkipped: Bool = false
+        remaps: [(from: String, to: String)] = [], selectionSkipped: Bool = false, answeredScope: String? = nil
     ) async -> CargoCoverage.Report {
         guard let coverage = context.coverage else { return CargoCoverage.Report(enabled: false) }
         var tests: [(module: String, suite: String, name: String)] = [] // swiftlint:disable:this large_tuple
@@ -569,6 +572,9 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
         ) ?? CargoCoverage.unexecuted(
             selectionSkipped: selectionSkipped, tests: tests.count, ran: instrumentedRan, paths: paths
         )
+        if CargoCoverage.dropsEvidence(answeredScope: answeredScope, explicit: context.reporting.coverageScopeIsExplicit) {
+            report.result?.evidence = nil
+        }
         return report
     }
 

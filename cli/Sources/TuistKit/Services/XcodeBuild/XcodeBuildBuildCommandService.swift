@@ -114,12 +114,18 @@ struct XcodeBuildBuildCommandService {
            )?.outcome
         {
             await RunMetadataStorage.current.update(testImpactRunId: outcome.runID)
+            await RunMetadataStorage.current.update(testImpactCoverageScope: outcome.coverageScope)
             if !isSharding {
                 await RunMetadataStorage.current.update(testImpactSkip: outcome.skipList?.identifiers)
             }
+            TestService.logAnsweredCoverageScope(outcome.coverageScope, config: buildForTestingConfig)
             TestService.logTestImpactOutcome(
                 outcome,
-                recordsEvidence: TestCoverageEvidenceService.records(config: buildForTestingConfig)
+                recordsEvidence: TestCoverageEvidenceService.records(
+                    config: TestCoverageEvidenceService.config(
+                        buildForTestingConfig, answeredScope: outcome.coverageScope
+                    )
+                )
             )
         }
 

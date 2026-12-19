@@ -16217,6 +16217,10 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Shard`.
         public struct Shard: Codable, Hashable, Sendable {
+            /// The coverage scope the plan's impact run chose from the project's branch rules, as the runs request returned it: `test` or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly wins on the client. Absent when the run's project doesn't follow branch rules.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Shard/coverage_scope`.
+            public var coverage_scope: Swift.String?
             /// Presigned URL to download the legacy single test products bundle. Present only for plans uploaded as one bundle; omitted when per-shard artifacts are used.
             ///
             /// - Remark: Generated from `#/components/schemas/Shard/download_url`.
@@ -16265,6 +16269,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Shard/suites`.
             public var suites: Components.Schemas.Shard.suitesPayload
+            /// When the plan's impact run is a fallback: its reason, as the runs request returned it (an open set that may grow, such as `run_policy_all_tests` when the project's branch rules run every test; a client treats a reason it doesn't know as any other fallback and runs every test). Absent for a selection and for plans without a run.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Shard/test_impact_fallback_reason`.
+            public var test_impact_fallback_reason: Swift.String?
             /// For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans.
             ///
             /// - Remark: Generated from `#/components/schemas/Shard/test_impact_run_id`.
@@ -16272,6 +16280,7 @@ public enum Components {
             /// Creates a new `Shard`.
             ///
             /// - Parameters:
+            ///   - coverage_scope: The coverage scope the plan's impact run chose from the project's branch rules, as the runs request returned it: `test` or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly wins on the client. Absent when the run's project doesn't follow branch rules.
             ///   - download_url: Presigned URL to download the legacy single test products bundle. Present only for plans uploaded as one bundle; omitted when per-shard artifacts are used.
             ///   - download_urls: Presigned URLs to download the products this shard needs: the shared artifact plus one per assigned module (or the single legacy bundle).
             ///   - modules: The test modules assigned to this shard.
@@ -16279,8 +16288,10 @@ public enum Components {
             ///   - skip: Test identifiers this shard must skip (`-skip-testing`). Set on the final suite catch-all shard, which runs everything not explicitly assigned to earlier shards so newly added or un-enumerated suites are not dropped. Empty for regular shards.
             ///   - skipped_tests: For plans created with a `test_impact_run_id`: the tests in this shard's suites that coverage-based test selection skipped. The final catch-all shard's list also has the other shards' suites and everything selection skipped outside them. A plan that distributes the selection by module (Mix) gives every shard the run's whole list. Absent for other plans.
             ///   - suites: The test suites assigned to this shard, grouped by module name.
+            ///   - test_impact_fallback_reason: When the plan's impact run is a fallback: its reason, as the runs request returned it (an open set that may grow, such as `run_policy_all_tests` when the project's branch rules run every test; a client treats a reason it doesn't know as any other fallback and runs every test). Absent for a selection and for plans without a run.
             ///   - test_impact_run_id: For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans.
             public init(
+                coverage_scope: Swift.String? = nil,
                 download_url: Swift.String? = nil,
                 download_urls: [Swift.String],
                 modules: [Swift.String],
@@ -16288,8 +16299,10 @@ public enum Components {
                 skip: [Swift.String]? = nil,
                 skipped_tests: [Components.Schemas.SkippedTest]? = nil,
                 suites: Components.Schemas.Shard.suitesPayload,
+                test_impact_fallback_reason: Swift.String? = nil,
                 test_impact_run_id: Swift.String? = nil
             ) {
+                self.coverage_scope = coverage_scope
                 self.download_url = download_url
                 self.download_urls = download_urls
                 self.modules = modules
@@ -16297,9 +16310,11 @@ public enum Components {
                 self.skip = skip
                 self.skipped_tests = skipped_tests
                 self.suites = suites
+                self.test_impact_fallback_reason = test_impact_fallback_reason
                 self.test_impact_run_id = test_impact_run_id
             }
             public enum CodingKeys: String, CodingKey {
+                case coverage_scope
                 case download_url
                 case download_urls
                 case modules
@@ -16307,6 +16322,7 @@ public enum Components {
                 case skip
                 case skipped_tests
                 case suites
+                case test_impact_fallback_reason
                 case test_impact_run_id
             }
         }
@@ -39144,6 +39160,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestImpactRun/counts`.
             public var counts: Components.Schemas.TestImpactRun.countsPayload?
+            /// The level at which the run collects coverage, from the project's branch rules: `test` (record what each test executed) or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly, such as `TUIST_TEST_COVERAGE_SCOPE`, wins on the client. Whether every test runs is the outcome: `fallback` (`run_policy_all_tests` when the rules run every test) or `selected`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TestImpactRun/coverage_scope`.
+            public var coverage_scope: Swift.String?
             /// The impact run. Sent as `test_impact_run_id` when planning shards (on `selected`) and when uploading the test run (always).
             ///
             /// - Remark: Generated from `#/components/schemas/TestImpactRun/id`.
@@ -39176,6 +39196,7 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - counts: Test counts for the client's output. Present when the outcome is `selected`.
+            ///   - coverage_scope: The level at which the run collects coverage, from the project's branch rules: `test` (record what each test executed) or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly, such as `TUIST_TEST_COVERAGE_SCOPE`, wins on the client. Whether every test runs is the outcome: `fallback` (`run_policy_all_tests` when the rules run every test) or `selected`.
             ///   - id: The impact run. Sent as `test_impact_run_id` when planning shards (on `selected`) and when uploading the test run (always).
             ///   - matched_path: The file that caused the fallback, such as the tracked file that changed.
             ///   - matched_pattern: On `tracked_file_changed`, the tracked-file pattern `matched_path` matched: one of the build system's defaults or one of the request's `tracked_files`.
@@ -39185,6 +39206,7 @@ public enum Components {
             ///   - skipped_tests: The tests not to run, present when the outcome is `selected`. Sharded runs ignore it and read each shard's list from the shard instead. A test the server doesn't know, such as one added in this change, is never on it and runs.
             public init(
                 counts: Components.Schemas.TestImpactRun.countsPayload? = nil,
+                coverage_scope: Swift.String? = nil,
                 id: Swift.String,
                 matched_path: Swift.String? = nil,
                 matched_pattern: Swift.String? = nil,
@@ -39194,6 +39216,7 @@ public enum Components {
                 skipped_tests: [Components.Schemas.SkippedTest]? = nil
             ) {
                 self.counts = counts
+                self.coverage_scope = coverage_scope
                 self.id = id
                 self.matched_path = matched_path
                 self.matched_pattern = matched_pattern
@@ -39204,6 +39227,7 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case counts
+                case coverage_scope
                 case id
                 case matched_path
                 case matched_pattern

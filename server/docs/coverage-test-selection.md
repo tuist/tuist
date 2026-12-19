@@ -564,9 +564,10 @@ What each outcome does to the generated graph:
 | Outcome | Graph |
 | --- | --- |
 | `selected` | Modules with a `{module}` entry are pruned too, so they aren't built at all. A run whose diff the server took gets none, so a module with no selected test is built and launched, and the skip file removes its tests |
-| A reason, `not_enabled`, a failed or timed-out request | As hashing left it |
+| `run_policy_all_tests` | As `--no-selective-testing` leaves it: the targets hashing tagged are untagged and its hits (`targetTestCacheItems`) dropped, so the run is full, reports no selective-testing hit and stores every passing target's hash |
+| Another reason, `not_enabled`, a failed or timed-out request | As hashing left it |
 
-`TestImpactSelector.decide` returns the modules to prune, empty for a run with a reason. The impact run's ID goes into `RunMetadataStorage.testImpactRunId`, so every `createTest` of the invocation sends `test_impact_run_id`, including the skipped-run upload of an invocation whose modules hashing all skipped.
+`TestImpactSelector.decide` returns the modules to prune, empty for a run with a reason. The request already went out with the hash-skipped modules marked `skipped`; on `run_policy_all_tests` the server records them as requested instead. The answered `coverage_scope` goes into `RunMetadataStorage.testImpactCoverageScope` (persisted with the build's run metadata, and set from the shard read on a shard), and the run records evidence at it unless `TUIST_TEST_COVERAGE_SCOPE` or an explicit `.coverage(scope:)` set one (`TestCoverageEvidenceService.config(_:answeredScope:)`); an unknown value is ignored. `tuist xcodebuild test` and `build-for-testing` follow it the same way. The impact run's ID goes into `RunMetadataStorage.testImpactRunId`, so every `createTest` of the invocation sends `test_impact_run_id`, including the skipped-run upload of an invocation whose modules hashing all skipped.
 
 A target stores its selective-testing hash once every one of its tests passed or was skipped by coverage: a skipped test is verified at that hash by the evidence that skipped it, so a target some of whose tests the skip file removed is stored when the rest pass, and a target coverage skipped whole (a `{module}` entry, pruned or `-skip-testing`) is stored when the run passes. Otherwise coverage's own narrowing would keep the hash from ever being stored at an unchanged hash, and hashing could skip the target only after a run that executed it in full. A target narrowed by `-only-testing` still stores nothing: what the caller left out was verified by neither. A later run then skips the target by hash, before building it, until its hash changes.
 
@@ -822,7 +823,9 @@ Under plain `cargo test` the skip list goes into the runner's plan file (`TUIST_
 - `test_impact_run_id` goes on every test upload of the invocation, a run with a reason included.
 - **A selection that leaves nothing to run** (only `#[ignore]` tests selected, or none) starts no instrumented test process: the crate's doctests still run, since selection doesn't filter them, but rustdoc isn't instrumented, so no profile is written and no warning about missing instrumentation is shown. The run sends an empty `partial` `coverage` block, so the server folds its commit with every skipped test carried (see [The outcome on the client](#the-outcome-on-the-client)).
 
-**Output**, on standard error: `Tuist: coverage-based test selection: N of R tests selected, S skipped`, then the binaries with nothing selected. A fallback is a warning when the command completes, as `tuist test` reports it: `Coverage-based test selection not applied:` with the reason and matched path, and up to five of the checkout's uncommitted files (`and N more`) when they aren't only the matched path.
+**Coverage scope.** The test recorder is set up before selection answers, so a run that selects records at its own scope (`test` unless `[test_insights.coverage] scope` or `TUIST_TEST_COVERAGE_SCOPE` says otherwise) and, when the server answered `coverage_scope: run` and the run set no scope itself, drops the evidence from its report (`CargoCoverage.dropsEvidence`). Shards read the scope from the shard.
+
+**Output**, on standard error: `Tuist: coverage-based test selection: N of R tests selected, S skipped`, then the binaries with nothing selected. `run_policy_all_tests` prints that every test runs, as the branch rules decide, instead of a warning. Any other fallback is a warning when the command completes, as `tuist test` reports it: `Coverage-based test selection not applied:` with the reason and matched path, and up to five of the checkout's uncommitted files (`and N more`) when they aren't only the matched path.
 
 ### Tests
 

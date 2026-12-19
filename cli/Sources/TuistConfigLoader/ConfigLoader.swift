@@ -87,7 +87,8 @@ public struct ConfigLoader: ConfigLoading {
                         // Unset: scoped to tests for a project with the coverage strategy.
                         default: return tomlConfig.selectiveTesting?.strategy == "coverage" ? .test : .run
                         }
-                    }()
+                    }(),
+                    scopeIsExplicit: ["test", "run"].contains(tomlConfig.testInsights?.coverage?.scope)
                 ),
                 // Tracked files stay relative to the workspace root, which the Cargo client resolves them from.
                 selectiveTesting: tomlConfig.selectiveTesting.map {

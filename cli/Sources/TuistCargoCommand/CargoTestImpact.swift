@@ -24,23 +24,31 @@ import TuistServer
 /// test, with a warning.
 struct CargoTestImpact {
     enum Decision: Equatable {
-        /// The server's skip list, and the impact run every test upload of the invocation reports.
-        case selected(runID: String, skippedTests: [SkippedTest])
+        /// The server's skip list, and the impact run every test upload of the invocation reports. `coverageScope` is
+        /// the scope the project's branch rules chose, as the server answered it.
+        case selected(runID: String, skippedTests: [SkippedTest], coverageScope: String? = nil)
         /// The server recorded a reason not to select: every test runs, reporting the impact run.
-        case fallback(runID: String)
+        case fallback(runID: String, coverageScope: String? = nil)
         /// No impact run: every test runs, as without selection.
         case none
 
         var runID: String? {
             switch self {
-            case let .selected(runID, _), let .fallback(runID): runID
+            case let .selected(runID, _, _), let .fallback(runID, _): runID
             case .none: nil
             }
         }
 
         var skippedTests: [SkippedTest] {
-            if case let .selected(_, skippedTests) = self { return skippedTests }
+            if case let .selected(_, skippedTests, _) = self { return skippedTests }
             return []
+        }
+
+        var coverageScope: String? {
+            switch self {
+            case let .selected(_, _, coverageScope), let .fallback(_, coverageScope): coverageScope
+            case .none: nil
+            }
         }
     }
 
@@ -171,9 +179,16 @@ struct CargoTestImpact {
             paths: patterns.paths,
             uncommittedFiles: uncommittedFiles
         )
-        switch await createRunService.createTestImpactRun(
+        let outcome = await createRunService.createTestImpactRun(
             fullHandle: context.reporting.handle, serverURL: context.reporting.serverURL, request: request
-        ) {
+        )
+        if context.reporting.uploadsCoverage, !context.reporting.coverageScopeIsExplicit,
+           let scope = outcome.coverageScope, ["test", "run"].contains(scope)
+        {
+            let level = scope == "test" ? "records what each test executed" : "reports run-level coverage"
+            Self.print("Tuist: the run \(level), as the project's branch rules decide")
+        }
+        switch outcome {
         case let .selected(selection):
             let unselected = Self.unselectedModules(selection.skippedTests)
             Self.print(
@@ -185,8 +200,11 @@ struct CargoTestImpact {
                     + (recordsEvidence ? "" : "\n  This run records no evidence (it needs coverage on and scoped to tests), "
                         + "so the tests it passes are selected again until a run that records evidence passes them.")
             )
-            return .selected(runID: selection.runID, skippedTests: selection.skippedTests)
-        case let .fallback(runID, reason, matchedPath):
+            return .selected(runID: selection.runID, skippedTests: selection.skippedTests, coverageScope: selection.coverageScope)
+        case let .fallback(runID, reason, _, coverageScope) where reason == .runPolicyAllTests:
+            Self.print("Tuist: every test runs, as the project's branch rules decide for this branch")
+            return .fallback(runID: runID, coverageScope: coverageScope)
+        case let .fallback(runID, reason, matchedPath, coverageScope):
             var dirtyPaths = uncommittedFiles.map(\.path)
             if case let .baseline(_, changedFiles, _) = basis {
                 dirtyPaths += (changedFiles ?? []).filter(\.dirty).map(\.path)
@@ -199,7 +217,7 @@ struct CargoTestImpact {
             let uncommitted = dirty.map { " Uncommitted changes in the checkout: \($0)." } ?? ""
             let message = "Coverage-based test selection not applied: \(reason?.rawValue ?? "unknown reason")\(path)."
             AlertController.current.warning(.alert("\(message) Every test ran.\(uncommitted)"))
-            return .fallback(runID: runID)
+            return .fallback(runID: runID, coverageScope: coverageScope)
         case .notEnabled:
             return .none
         case let .failed(message):

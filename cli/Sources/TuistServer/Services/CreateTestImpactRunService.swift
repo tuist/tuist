@@ -126,7 +126,8 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
                     return .fallback(
                         runID: run.id,
                         reason: run.reason.map(TestImpactFallbackReason.init(rawValue:)),
-                        matchedPath: run.matched_path
+                        matchedPath: run.matched_path,
+                        coverageScope: run.coverage_scope
                     )
                 }
                 return .selected(TestImpactSelection(
@@ -134,7 +135,9 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
                     requested: run.counts?.requested,
                     selected: run.counts?.selected,
                     skipped: run.counts?.skipped,
-                    skippedTests: (run.skipped_tests ?? []).map { SkippedTest(module: $0.module, suite: $0.suite, name: $0.name) }
+                    skippedTests: (run.skipped_tests ?? [])
+                        .map { SkippedTest(module: $0.module, suite: $0.suite, name: $0.name) },
+                    coverageScope: run.coverage_scope
                 ))
             }
         case let .badRequest(response):

@@ -36,6 +36,9 @@ public struct TestImpactFallbackReason: RawRepresentable, Hashable, Sendable, Cu
     public static let commitFilesUnavailable = TestImpactFallbackReason(rawValue: "commit_files_unavailable")
     /// What an older server answered for a dirty checkout.
     public static let dirtyCheckout = TestImpactFallbackReason(rawValue: "dirty_checkout")
+    /// The project's branch rules run every test on this branch, so the run skips nothing, module-hash hits
+    /// included, and can serve as a baseline.
+    public static let runPolicyAllTests = TestImpactFallbackReason(rawValue: "run_policy_all_tests")
 
     /// The reasons the baseline request returns that still create an impact run, so the server
     /// records the fallback.
@@ -207,13 +210,23 @@ public struct TestImpactSelection: Equatable, Sendable {
     public let skipped: Int?
     /// The tests not to run, empty for sharded runs, which read theirs from the shard.
     public let skippedTests: [SkippedTest]
+    /// The coverage scope the project's branch rules chose (`coverageScope` on `TestImpactRunOutcome`).
+    public let coverageScope: String?
 
-    public init(runID: String, requested: Int?, selected: Int?, skipped: Int?, skippedTests: [SkippedTest]) {
+    public init(
+        runID: String,
+        requested: Int?,
+        selected: Int?,
+        skipped: Int?,
+        skippedTests: [SkippedTest],
+        coverageScope: String? = nil
+    ) {
         self.runID = runID
         self.requested = requested
         self.selected = selected
         self.skipped = skipped
         self.skippedTests = skippedTests
+        self.coverageScope = coverageScope
     }
 }
 
@@ -221,12 +234,22 @@ public struct TestImpactSelection: Equatable, Sendable {
 public enum TestImpactRunOutcome: Equatable, Sendable {
     case selected(TestImpactSelection)
     /// The server recorded a fallback: default selective testing, uploading with `runID`.
-    case fallback(runID: String, reason: TestImpactFallbackReason?, matchedPath: String?)
+    case fallback(runID: String, reason: TestImpactFallbackReason?, matchedPath: String?, coverageScope: String? = nil)
     /// Selection isn't enabled for the project (404), which a request with `resolve_baseline` learns
     /// here rather than from the baseline request: default selective testing, without a warning.
     case notEnabled
     /// The request failed or timed out: default selective testing, with a warning and no impact run.
     case failed(String)
+
+    /// The coverage scope the project's branch rules chose for the run, as the server answered it: `test` or
+    /// `run`, an open set a client ignores values of it doesn't know. Nil from a server without branch rules.
+    public var coverageScope: String? {
+        switch self {
+        case let .selected(selection): selection.coverageScope
+        case let .fallback(_, _, _, coverageScope): coverageScope
+        case .notEnabled, .failed: nil
+        }
+    }
 }
 
 /// Selection blocks the build, so a request that outlasts `timeout` is abandoned and the run falls

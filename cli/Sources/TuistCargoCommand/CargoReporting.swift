@@ -54,6 +54,9 @@ struct CargoReporting {
     /// Whether a run with coverage records per-test evidence: coverage scoped to tests (`[test_insights.coverage] scope`,
     /// `TUIST_TEST_COVERAGE_SCOPE`).
     var recordsEvidence = false
+    /// Whether the run set its coverage scope itself (`CargoCoverage.scopeIsExplicit`), which then wins over the one
+    /// the project's branch rules choose.
+    var coverageScopeIsExplicit = false
     /// The coverage paths (`[test_insights.coverage] paths`), relative to the workspace root (`CargoCoveragePaths`).
     var coveragePaths: [String] = []
     /// The server's custom-metadata limit, discovered while Cargo runs so the report does not wait on another request.

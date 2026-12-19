@@ -38,6 +38,17 @@ struct CargoCoverageTests {
         #expect(CargoCoverage.narrowed(arguments) == expected)
     }
 
+    @Test func dropsTheEvidenceOnlyWhenTheBranchRulesChoseTheRunScopeAndTheRunSetNone() {
+        #expect(CargoCoverage.dropsEvidence(answeredScope: "run", explicit: false))
+        #expect(!CargoCoverage.dropsEvidence(answeredScope: "run", explicit: true))
+        #expect(!CargoCoverage.dropsEvidence(answeredScope: "test", explicit: false))
+        #expect(!CargoCoverage.dropsEvidence(answeredScope: "line", explicit: false))
+        #expect(!CargoCoverage.dropsEvidence(answeredScope: nil, explicit: false))
+        #expect(CargoCoverage.scopeIsExplicit(configured: false, environment: ["TUIST_TEST_COVERAGE_SCOPE": "RUN"]))
+        #expect(!CargoCoverage.scopeIsExplicit(configured: false, environment: ["TUIST_TEST_COVERAGE_SCOPE": "line"]))
+        #expect(CargoCoverage.scopeIsExplicit(configured: true, environment: [:]))
+    }
+
     @Test func partialWhenAFailureStoppedTheRun() {
         #expect(!CargoCoverage.partial(["test"], failed: false))
         #expect(CargoCoverage.partial(["test"], failed: true))

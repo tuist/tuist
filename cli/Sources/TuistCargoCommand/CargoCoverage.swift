@@ -56,6 +56,20 @@ struct CargoCoverage {
         }
     }
 
+    /// Whether the run set its coverage scope itself, by `TUIST_TEST_COVERAGE_SCOPE` or the configuration's
+    /// `[test_insights.coverage] scope`.
+    static func scopeIsExplicit(configured: Bool, environment: [String: String]) -> Bool {
+        configured || ["test", "run"].contains(environment[scopeVariable]?.lowercased())
+    }
+
+    /// Whether the run reports its coverage without the evidence it recorded: the project's branch rules chose the
+    /// `run` scope and the run set none itself. Recording is set up before the server answers, so a run scoped to tests
+    /// by default drops what it recorded. An answered `test` changes nothing: a run that selects is scoped to tests
+    /// unless it set otherwise.
+    static func dropsEvidence(answeredScope: String?, explicit: Bool) -> Bool {
+        !explicit && answeredScope == "run"
+    }
+
     /// The commands whose test binaries coverage instruments: those that run tests, and the archive build their
     /// shards run.
     static func instruments(_ invocation: CargoInvocation) -> Bool {

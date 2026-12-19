@@ -405,7 +405,8 @@ struct CargoTestSelection {
             // single tests it skipped.
             if let runID = shard.test_impact_run_id {
                 let skipped = (shard.skipped_tests ?? []).map { SkippedTest(module: $0.module, suite: $0.suite, name: $0.name) }
-                selection = skipped.isEmpty ? .fallback(runID: runID) : .selected(runID: runID, skippedTests: skipped)
+                selection = skipped.isEmpty ? .fallback(runID: runID, coverageScope: shard.coverage_scope)
+                    : .selected(runID: runID, skippedTests: skipped, coverageScope: shard.coverage_scope)
             }
         }
         var tested = context

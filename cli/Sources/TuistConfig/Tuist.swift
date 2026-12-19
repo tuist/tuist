@@ -47,11 +47,15 @@ public struct Tuist: Equatable, Hashable, Sendable {
             /// What a run that uploads coverage records: `.test` adds per-test evidence (`TUIST_TEST_COVERAGE_SCOPE`
             /// wins). The loaders resolve an unset scope: `.test` with the coverage strategy, `.run` otherwise.
             public let scope: Scope
+            /// Whether the configuration set `scope` itself rather than the loaders resolving an unset one. An unset
+            /// scope follows the one the project's branch rules choose, when the server answers one.
+            public let scopeIsExplicit: Bool
 
-            public init(upload: Bool = false, paths: [String] = [], scope: Scope = .run) {
+            public init(upload: Bool = false, paths: [String] = [], scope: Scope = .run, scopeIsExplicit: Bool = false) {
                 self.upload = upload
                 self.paths = paths
                 self.scope = scope
+                self.scopeIsExplicit = scopeIsExplicit
             }
         }
 

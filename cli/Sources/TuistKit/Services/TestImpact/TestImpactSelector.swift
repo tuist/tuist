@@ -14,14 +14,35 @@ enum TestImpactOutcome: Equatable {
     case selected(TestImpactSelection, skippedModules: [String])
     /// The server recorded a fallback, so the run uploads with `runID`. `dirtyPaths` are the tracked
     /// files the checkout changed, which the server doesn't echo back, so a `dirty_checkout` fallback
-    /// can name what made the checkout dirty.
-    case fallback(runID: String, reason: TestImpactFallbackReason?, matchedPath: String?, dirtyPaths: [String] = [])
+    /// can name what made the checkout dirty. `coverageScope` is the server's (`TestImpactRunOutcome.coverageScope`).
+    case fallback(
+        runID: String,
+        reason: TestImpactFallbackReason?,
+        matchedPath: String?,
+        dirtyPaths: [String] = [],
+        coverageScope: String? = nil
+    )
 
     var runID: String {
         switch self {
         case let .selected(selection, _): selection.runID
-        case let .fallback(runID, _, _, _): runID
+        case let .fallback(runID, _, _, _, _): runID
         }
+    }
+
+    /// The coverage scope the project's branch rules chose, as the server answered it.
+    var coverageScope: String? {
+        switch self {
+        case let .selected(selection, _): selection.coverageScope
+        case let .fallback(_, _, _, _, coverageScope): coverageScope
+        }
+    }
+
+    /// Whether the project's branch rules run every test (`run_policy_all_tests`): the run then skips nothing,
+    /// module-hash hits included, as with `--no-selective-testing`, so it can serve as a baseline.
+    var runsEveryTest: Bool {
+        guard case let .fallback(_, reason, _, _, _) = self else { return false }
+        return reason == .runPolicyAllTests
     }
 
     var skippedModules: [String] {
@@ -216,7 +237,7 @@ actor TestImpactSelector {
             let unselectedModules = Set(TestImpactSkipList(selection.skippedTests).modules).intersection(modules)
             outcome = .selected(selection, skippedModules: unselectedModules.sorted())
             return unselectedModules
-        case let .fallback(runID, reason, matchedPath):
+        case let .fallback(runID, reason, matchedPath, coverageScope):
             var dirtyPaths = uncommittedFiles.map(\.path)
             if case let .baseline(_, changedFiles, _) = basis {
                 dirtyPaths += (changedFiles ?? []).filter(\.dirty).map(\.path)
@@ -225,7 +246,8 @@ actor TestImpactSelector {
                 runID: runID,
                 reason: reason,
                 matchedPath: matchedPath,
-                dirtyPaths: Array(Set(dirtyPaths)).sorted()
+                dirtyPaths: Array(Set(dirtyPaths)).sorted(),
+                coverageScope: coverageScope
             )
             return []
         case .notEnabled:

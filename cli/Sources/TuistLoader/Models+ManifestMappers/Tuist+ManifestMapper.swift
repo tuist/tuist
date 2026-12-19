@@ -152,7 +152,9 @@ extension TuistConfig.Tuist.TestInsights {
         let scope: Coverage.Scope = manifest.coverage.scope.map { $0 == .test ? .test : .run }
             ?? (strategy == .coverage ? .test : .run)
         return Self(
-            coverage: .init(upload: manifest.coverage.upload, paths: paths, scope: scope),
+            coverage: .init(
+                upload: manifest.coverage.upload, paths: paths, scope: scope, scopeIsExplicit: manifest.coverage.scope != nil
+            ),
             selectiveTesting: manifest.selectiveTesting.map { _ in
                 SelectiveTesting(strategy: strategy, trackedFiles: trackedFiles, local: manifestStrategy?.local ?? false)
             }

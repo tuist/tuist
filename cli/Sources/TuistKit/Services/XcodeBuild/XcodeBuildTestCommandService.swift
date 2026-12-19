@@ -126,6 +126,7 @@ struct XcodeBuildTestCommandService { // swiftlint:disable:this type_body_length
         // What coverage-based test selection skips: the shard's share of the build's selection, the
         // selection a `build-for-testing` persisted with the products, or this run's own.
         var testImpactSkipList: TestImpactSkipList?
+        var shardCoverageScope: String?
         if let shardIndex, let fullHandle = config.fullHandle {
             let serverURL = try serverEnvironmentService.url(configServerURL: config.url)
 
@@ -168,6 +169,7 @@ struct XcodeBuildTestCommandService { // swiftlint:disable:this type_body_length
             // suites) rather than dropping it.
             passthroughXcodebuildArguments += shard.skipTestIdentifiers.flatMap { ["-skip-testing", $0] }
             testImpactSkipList = TestImpactSkipList(shard.skippedTests)
+            shardCoverageScope = shard.coverageScope
         }
 
         let testedModules: [String]?
@@ -179,6 +181,10 @@ struct XcodeBuildTestCommandService { // swiftlint:disable:this type_body_length
             sharded: shardIndex != nil,
             shardSkipList: testImpactSkipList
         )
+        // The shard read carries the scope the plan's impact run chose, over what the products recorded.
+        if let shardCoverageScope {
+            await RunMetadataStorage.current.update(testImpactCoverageScope: shardCoverageScope)
+        }
         // xcodebuild fails a run whose every test bundle is skipped, so it doesn't run at all.
         if let testImpactSkipList, let testedModules, !testedModules.isEmpty,
            Set(testedModules).isSubset(of: testImpactSkipList.modules)
@@ -494,7 +500,14 @@ extension XcodeBuildTestCommandService {
         let outcome = decision.outcome
         await RunMetadataStorage.current.update(testImpactRunId: outcome.runID)
         await RunMetadataStorage.current.update(testImpactSkip: outcome.skipList?.identifiers)
-        TestService.logTestImpactOutcome(outcome, recordsEvidence: TestCoverageEvidenceService.records(config: config))
+        await RunMetadataStorage.current.update(testImpactCoverageScope: outcome.coverageScope)
+        TestService.logAnsweredCoverageScope(outcome.coverageScope, config: config)
+        TestService.logTestImpactOutcome(
+            outcome,
+            recordsEvidence: TestCoverageEvidenceService.records(
+                config: TestCoverageEvidenceService.config(config, answeredScope: outcome.coverageScope)
+            )
+        )
         return (outcome.skipList, decision.testTargets)
     }
 
@@ -838,7 +851,9 @@ extension XcodeBuildTestCommandService {
             .update(testPlatform: destination.flatMap(XcodeGraph.Platform.init(xcodebuildDestination:)))
         let session = await testCoverageEvidenceService.prepare(
             platform: destination.flatMap(TestCoverageEvidencePlatform.init(destination:)),
-            config: config
+            config: TestCoverageEvidenceService.config(
+                config, answeredScope: await RunMetadataStorage.current.testImpactCoverageScope
+            )
         )
         let runStartedAt = Date()
         var runError: Error?

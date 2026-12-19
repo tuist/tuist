@@ -479,6 +479,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
         }
         let testImpactOutcome = await testImpactSelector?.outcome
         await RunMetadataStorage.current.update(testImpactRunId: testImpactOutcome?.runID)
+        await RunMetadataStorage.current.update(testImpactCoverageScope: testImpactOutcome?.coverageScope)
+        Self.logAnsweredCoverageScope(testImpactOutcome?.coverageScope, config: config)
         var testImpactSkipList = testImpactOutcome?.skipList
         if !isSharding {
             await RunMetadataStorage.current.update(testImpactSkip: testImpactSkipList?.identifiers)
@@ -567,7 +569,11 @@ public struct TestService { // swiftlint:disable:this type_body_length
                         ?? graphTraverser.schemes()
                 if let scheme = schemes.first(where: { $0.name == schemeName }) {
                     Self.logTestImpactOutcome(
-                        testImpactOutcome, recordsEvidence: TestCoverageEvidenceService.records(config: config)
+                        testImpactOutcome, recordsEvidence: TestCoverageEvidenceService.records(
+                            config: TestCoverageEvidenceService.config(
+                                config, answeredScope: testImpactOutcome?.coverageScope
+                            )
+                        )
                     )
                     Logger.current.log(
                         level: .info,
@@ -688,7 +694,11 @@ public struct TestService { // swiftlint:disable:this type_body_length
             requestedTestTargets: testTargets,
             passthroughXcodeBuildArguments: passthroughXcodeBuildArguments,
             testImpactOutcome: testImpactOutcome,
-            recordsEvidence: TestCoverageEvidenceService.records(config: config)
+            recordsEvidence: TestCoverageEvidenceService.records(
+                config: TestCoverageEvidenceService.config(
+                    config, answeredScope: testImpactOutcome?.coverageScope
+                )
+            )
         ) {
             try await finishSkippedTests(
                 schemes: schemes,
@@ -998,7 +1008,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     "This run records no evidence (it needs coverage upload scoped to tests), so the tests it passes are selected again until a run that records evidence passes them."
                 )
             }
-        case let .fallback(_, reason, matchedPath, dirtyPaths):
+        case .fallback where outcome?.runsEveryTest == true:
+            Logger.current.notice("Every test runs, as the project's branch rules decide for this branch.")
+        case let .fallback(_, reason, matchedPath, dirtyPaths, _):
             // A completion warning, not a notice mid-run: a dirty checkout that turns selection off is
             // easy to miss otherwise. The server reports most dirty checkouts as the tracked file they
             // changed, so the dirty files show whenever there are any.
@@ -1008,6 +1020,16 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 "Coverage-based test selection not applied: \(reason?.rawValue ?? "unknown reason")\(path). Every test of the targets selective testing left ran.\(dirty.map { " Uncommitted changes in the checkout: \($0)." } ?? "")"
             ))
         }
+    }
+
+    /// Says which coverage scope the run follows when the project's branch rules chose it
+    /// (`TestCoverageEvidenceService.answeredScope(_:config:)`) and the run collects coverage.
+    static func logAnsweredCoverageScope(_ answered: String?, config: Tuist) {
+        guard UploadResultBundleService.uploadsCoverage(config: config),
+              let scope = TestCoverageEvidenceService.answeredScope(answered, config: config)
+        else { return }
+        let level = scope == .test ? "records what each test executed" : "reports run-level coverage"
+        Logger.current.notice("The run \(level), as the project's branch rules decide.")
     }
 
     /// Up to five of the files that made the checkout dirty, so a CI log shows the cause.
@@ -1149,6 +1171,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
         )
 
         await RunMetadataStorage.current.restoreMetadata(from: shard.testProductsPath)
+        if let coverageScope = shard.coverageScope {
+            await RunMetadataStorage.current.update(testImpactCoverageScope: coverageScope)
+        }
 
         // A shard run is restricted from four directions, and all four would otherwise go out as
         // `-only-testing`, which xcodebuild runs the union of: a shard scoped to a whole module
@@ -1373,7 +1398,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
             .update(testPlatform: destination.flatMap(XcodeGraph.Platform.init(xcodebuildDestination:)))
         let session = await testCoverageEvidenceService.prepare(
             platform: destination.flatMap(TestCoverageEvidencePlatform.init(destination:)),
-            config: config
+            config: TestCoverageEvidenceService.config(
+                config, answeredScope: await RunMetadataStorage.current.testImpactCoverageScope
+            )
         )
         let runStartedAt = Date()
         var runError: Error?
@@ -3084,8 +3111,12 @@ public struct TestService { // swiftlint:disable:this type_body_length
         // soon as the run ends, before a stress pass runs tests over the same derived data and
         // replaces the profile both read.
         await RunMetadataStorage.current.update(testPlatform: testPlatform)
-        let evidenceSession = action == .build ? nil : await testCoverageEvidenceService
-            .prepare(platform: evidencePlatform, config: config)
+        let evidenceSession = action == .build ? nil : await testCoverageEvidenceService.prepare(
+            platform: evidencePlatform,
+            config: TestCoverageEvidenceService.config(
+                config, answeredScope: await RunMetadataStorage.current.testImpactCoverageScope
+            )
+        )
         let runStartedAt = Date()
         let recordCoverageEvidence = {
             if let evidenceSession {
