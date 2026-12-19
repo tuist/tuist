@@ -71,6 +71,8 @@ data class TuistGradleConfig(
     val coverageEnabled: Boolean = false,
     /** Whether a run with coverage reports per-test evidence too: coverage scoped to tests (`coverage { scope }`, `test` by default under the coverage strategy, `TUIST_TEST_COVERAGE_SCOPE`). */
     val coverageEvidence: Boolean = false,
+    /** Whether the build set the coverage scope itself, which wins over the one the server's run policy answers. */
+    val coverageScopeExplicit: Boolean = false,
     /** Whether coverage also records what the Gradle TestKit builds of tests run (`coverage { testKit }`). */
     val coverageTestKit: Boolean = true,
     /**
@@ -144,6 +146,10 @@ data class TuistGradleConfig(
                     extensionValue = extension.coverage.scope,
                     selectsByCoverage = SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy)
                 ),
+                coverageScopeExplicit = CoverageSettings.explicitTestScope(
+                    environmentValue = System.getenv(CoverageSettings.SCOPE_ENVIRONMENT_VARIABLE),
+                    extensionValue = extension.coverage.scope
+                ) != null,
                 coverageTestKit = extension.coverage.testKit ?: true,
                 testSelection = SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy) &&
                     !SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE)) &&

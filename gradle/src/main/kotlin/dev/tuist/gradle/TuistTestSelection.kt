@@ -2,6 +2,7 @@ package dev.tuist.gradle
 
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
+import dev.tuist.gradle.api.model.Shard
 import dev.tuist.gradle.api.model.SkippedTest
 import org.gradle.api.GradleException
 import org.gradle.api.Project
@@ -131,7 +132,13 @@ internal data class TestSelectionSkips(
     /** Each module's skipped tests, as `Class<TAB>name`. */
     val tests: Map<String, List<String>>,
     /** What the run's coverage reports as skipped: `Module` and `Module/Suite/test` identifiers. */
-    val identifiers: List<String>
+    val identifiers: List<String>,
+    /**
+     * The server's run policy decided a full run (`run_policy_all_tests`), so every test task
+     * executes, even one that is up to date or in the build cache, which would run no test and
+     * leave the run partial, unusable as a baseline.
+     */
+    val runsEveryTest: Boolean = false
 ) : Serializable {
     val isEmpty: Boolean get() = modules.isEmpty() && tests.isEmpty()
 
@@ -141,6 +148,9 @@ internal data class TestSelectionSkips(
      * filter has to load it.
      */
     fun apply(task: Test, module: String, loadsFilter: Boolean) {
+        // Not part of the cache key: the task still stores its outputs under the key a normal
+        // run has, and later runs can load them.
+        if (runsEveryTest) task.outputs.upToDateWhen { false }
         if (module in modules) {
             task.onlyIf("Tuist coverage-based test selection selected no test in $module") { false }
             return
@@ -156,6 +166,10 @@ internal data class TestSelectionSkips(
 
     companion object {
         val NONE = TestSelectionSkips(emptyList(), emptyMap(), emptyList())
+
+        /** A shard's skips, forcing its test tasks to run when its plan's impact run is a run policy's full run. */
+        fun of(shard: Shard): TestSelectionSkips =
+            of(shard.skippedTests.orEmpty()).copy(runsEveryTest = shard.testImpactFallbackReason == TestImpactOutcome.RUN_POLICY_ALL_TESTS)
 
         // A plain method's name (`adds()`, or `adds` for JUnit 4) is a test the platform discovers;
         // anything else may be an invocation made while the test runs, which no filter reaches.
@@ -235,7 +249,9 @@ internal class TestSelectionRecord(rootDirectory: File) {
         @SerializedName("test_impact_run_id") val testImpactRunId: String?,
         @SerializedName("skip_test_identifiers") val skipTestIdentifiers: List<String>?,
         /** The [GitHistoryHandoff] id of the history selection published, which the report reuses. */
-        @SerializedName("git_history_id") val gitHistoryId: String? = null
+        @SerializedName("git_history_id") val gitHistoryId: String? = null,
+        /** The coverage scope the server's run policy answered, which the report follows unless the build set one. */
+        @SerializedName("coverage_scope") val coverageScope: String? = null
     )
 
     fun clear() {
@@ -514,7 +530,8 @@ internal sealed class TestImpactOutcome {
         val requested: Int,
         val selected: Int,
         val skipped: Int,
-        val skippedTests: List<SkippedTest>
+        val skippedTests: List<SkippedTest>,
+        val coverageScope: String? = null
     ) : TestImpactOutcome()
 
     /**
@@ -522,7 +539,13 @@ internal sealed class TestImpactOutcome {
      * [dirtyPaths] are the tracked files the checkout changed, which the server doesn't echo back,
      * so a `dirty_checkout` fallback can name what made the checkout dirty.
      */
-    data class Fallback(val runId: String, val reason: String?, val matchedPath: String?, val dirtyPaths: List<String> = emptyList()) : TestImpactOutcome()
+    data class Fallback(
+        val runId: String,
+        val reason: String?,
+        val matchedPath: String?,
+        val dirtyPaths: List<String> = emptyList(),
+        val coverageScope: String? = null
+    ) : TestImpactOutcome()
 
     /** The impact run the server recorded, which the run's report names. */
     val recordedRunId: String?
@@ -531,6 +554,27 @@ internal sealed class TestImpactOutcome {
             is Fallback -> runId
             else -> null
         }
+
+    /** The coverage scope the server's run policy chose, as answered; absent from a server without one. */
+    val answeredCoverageScope: String?
+        get() = when (this) {
+            is Selected -> coverageScope
+            is Fallback -> coverageScope
+            else -> null
+        }
+
+    /** What the build's test tasks apply: the selection's skips, or a run policy's full run. */
+    val skips: TestSelectionSkips
+        get() = when {
+            this is Selected -> TestSelectionSkips.of(skippedTests)
+            this is Fallback && reason == RUN_POLICY_ALL_TESTS -> TestSelectionSkips.NONE.copy(runsEveryTest = true)
+            else -> TestSelectionSkips.NONE
+        }
+
+    companion object {
+        /** The fallback of a project whose branch rules run every test on this branch: a full run, a baseline. */
+        const val RUN_POLICY_ALL_TESTS = "run_policy_all_tests"
+    }
 }
 
 /**
@@ -615,7 +659,9 @@ internal class TestImpactClient(
         val reason: String?,
         @SerializedName("matched_path") val matchedPath: String?,
         val counts: Counts?,
-        @SerializedName("skipped_tests") val skippedTests: List<SkippedTest>?
+        @SerializedName("skipped_tests") val skippedTests: List<SkippedTest>?,
+        /** The coverage scope the project's branch rules chose, `test` or `run`; absent without them. */
+        @SerializedName("coverage_scope") val coverageScope: String? = null
     )
 
     fun baseline(request: BaselineRequest): BaselineResponse =
@@ -737,14 +783,15 @@ internal class TestImpactSelector(
                 requested = response.counts?.requested ?: 0,
                 selected = response.counts?.selected ?: 0,
                 skipped = response.counts?.skipped ?: 0,
-                skippedTests = response.skippedTests.orEmpty()
+                skippedTests = response.skippedTests.orEmpty(),
+                coverageScope = response.coverageScope
             )
         } else {
             val dirtyPaths = (uncommitted.map { it.path } + request.changedFiles.orEmpty().filter { it.dirty == true }.map { it.path })
                 .distinct()
                 .sorted()
             // An outcome this plugin doesn't know is a fallback, so a newer server can add one.
-            TestImpactOutcome.Fallback(response.id, response.reason, response.matchedPath, dirtyPaths)
+            TestImpactOutcome.Fallback(response.id, response.reason, response.matchedPath, dirtyPaths, response.coverageScope)
         }
     }
 
@@ -906,6 +953,9 @@ internal data class TestSelectionInvocation(
         }
 
     companion object {
+        const val RUN_POLICY_MESSAGE =
+            "Tuist: Every test runs, as the project's branch rules decide for this branch; test tasks run even when up to date or in the build cache."
+
         /** Logs what selection decided, as the CLI prints it. */
         fun log(outcome: TestImpactOutcome, logger: Logger) {
             when (outcome) {
@@ -913,7 +963,9 @@ internal data class TestSelectionInvocation(
                 is TestImpactOutcome.Unavailable -> logger.warn(
                     "Tuist: Coverage-based test selection is unavailable, every test runs: ${outcome.message}"
                 )
-                is TestImpactOutcome.Fallback -> {
+                is TestImpactOutcome.Fallback -> if (outcome.reason == TestImpactOutcome.RUN_POLICY_ALL_TESTS) {
+                    logger.lifecycle(RUN_POLICY_MESSAGE)
+                } else {
                     // A dirty checkout that turns selection off is easy to miss above the test output,
                     // so it warns with what made it dirty, unless that's the path the server named.
                     val dirty = if (outcome.dirtyPaths == listOfNotNull(outcome.matchedPath)) null
@@ -982,8 +1034,15 @@ internal abstract class TuistTestSelectionValueSource : ValueSource<TestSelectio
         )
         val outcome = invocation.decide(parameters.modules.get())
         TestSelectionInvocation.log(outcome, Logging.getLogger(TuistTestSelectionValueSource::class.java))
-        val skips = (outcome as? TestImpactOutcome.Selected)?.let { TestSelectionSkips.of(it.skippedTests) } ?: TestSelectionSkips.NONE
-        record.write(TestSelectionRecord.Content(outcome.recordedRunId, skips.identifiers, invocation.historyPublisher?.let(GitHistoryHandoff::offer)))
+        val skips = outcome.skips
+        record.write(
+            TestSelectionRecord.Content(
+                outcome.recordedRunId,
+                skips.identifiers,
+                invocation.historyPublisher?.let(GitHistoryHandoff::offer),
+                outcome.answeredCoverageScope
+            )
+        )
         TestSelectionDecision.remember(key, skips)
         return skips
     }

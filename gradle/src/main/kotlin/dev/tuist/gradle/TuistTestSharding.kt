@@ -516,8 +516,10 @@ abstract class TuistTestShardingPlugin @Inject constructor(
         // The final shard of a plan selects no modules. It runs every test task, excluding the
         // suites assigned to the other shards, so suites without history still run.
         val isCatchAll = shard.modules.isEmpty()
-        // What coverage-based test selection skipped within the shard's work.
-        val selectionSkips = shard.skippedTests?.let { TestSelectionSkips.of(it) } ?: TestSelectionSkips.NONE
+        // What coverage-based test selection skipped within the shard's work, or that its plan's
+        // run policy runs every test, restored test tasks included.
+        val selectionSkips = TestSelectionSkips.of(shard)
+        if (selectionSkips.runsEveryTest && project.path == ":") logger.lifecycle(TestSelectionInvocation.RUN_POLICY_MESSAGE)
         val skippedSuitesByModule = shard.skip.orEmpty()
             .groupBy({ it.substringBefore("/") }, { it.substringAfter("/") })
         if (isCatchAll) {

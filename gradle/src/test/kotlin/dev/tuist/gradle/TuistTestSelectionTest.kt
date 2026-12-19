@@ -27,6 +27,21 @@ class TuistTestSelectionTest {
     }
 
     @Test
+    fun `a scope the build set wins over the server's run policy, which wins over the default, and unknown scopes are ignored`() {
+        assertEquals(null, CoverageSettings.explicitTestScope(environmentValue = null, extensionValue = null))
+        assertEquals(false, CoverageSettings.explicitTestScope(environmentValue = "run", extensionValue = "test"))
+        assertEquals(true, CoverageSettings.explicitTestScope(environmentValue = "", extensionValue = "test"))
+
+        // Explicit `run` keeps the run's evidence out even when the rules want it.
+        assertFalse(CoverageSettings.recordsEvidence(configured = false, explicit = true, serverScope = "test"))
+        // Not explicit: the default `test` under the coverage strategy gives way to the rules' `run`, and back.
+        assertFalse(CoverageSettings.recordsEvidence(configured = true, explicit = false, serverScope = "run"))
+        assertTrue(CoverageSettings.recordsEvidence(configured = false, explicit = false, serverScope = "test"))
+        assertTrue(CoverageSettings.recordsEvidence(configured = true, explicit = false, serverScope = "line"))
+        assertFalse(CoverageSettings.recordsEvidence(configured = false, explicit = false, serverScope = null))
+    }
+
+    @Test
     fun `skipped tests become module skips and exact test skips, leaving names no filter can match`() {
         val skips = TestSelectionSkips.of(
             listOf(

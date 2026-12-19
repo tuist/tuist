@@ -446,6 +446,10 @@ abstract class TuistTestInsightsService :
         val shardSelectionSkips: ListProperty<String>
         /** The impact run the shard's plan was created with, which `getShard` returns. */
         val shardTestImpactRunId: Property<String>
+        /** The coverage scope the shard's plan's run policy chose, which `getShard` returns. */
+        val shardCoverageScope: Property<String>
+        /** Whether the build set the coverage scope itself, so the run policy's doesn't apply. */
+        val coverageScopeExplicit: Property<Boolean>
     }
 
     private val logger = Logging.getLogger(TuistTestInsightsService::class.java)
@@ -696,7 +700,7 @@ abstract class TuistTestInsightsService :
         val isCi = ciDetector.isCi()
         val gitHistory = publishGitHistory()
         val selection = testSelection()
-        val coverage = if (coverageEnabled()) measureCoverage(selection?.skipTestIdentifiers.orEmpty()) else null
+        val coverage = if (coverageEnabled()) measureCoverage(selection?.skipTestIdentifiers.orEmpty(), selection?.coverageScope) else null
         val reportShardPlanId = shardPlanId ?: parameters.shardPlanId.orNull
         val reportShardIndex = shardIndex ?: parameters.shardIndex.orNull
 
@@ -804,13 +808,15 @@ abstract class TuistTestInsightsService :
         } else {
             val skips = parameters.shardSelectionSkips.getOrElse(emptyList())
             val runId = parameters.shardTestImpactRunId.orNull
-            if (skips.isEmpty() && runId == null) null else TestSelectionRecord.Content(testImpactRunId = runId, skipTestIdentifiers = skips)
+            val scope = parameters.shardCoverageScope.orNull
+            if (skips.isEmpty() && runId == null && scope == null) null
+            else TestSelectionRecord.Content(testImpactRunId = runId, skipTestIdentifiers = skips, coverageScope = scope)
         }
 
     private class MeasuredCoverage(val result: CoverageResult?, val dirty: Boolean)
 
     /** Best effort: a coverage problem is logged and never fails or loses the run. */
-    private fun measureCoverage(selectionSkips: List<String>): MeasuredCoverage? =
+    private fun measureCoverage(selectionSkips: List<String>, serverScope: String?): MeasuredCoverage? =
         try {
             val projectDir = parameters.projectDir.asFile.get()
             val repository = CoverageRepository.load(projectDir)
@@ -851,8 +857,20 @@ abstract class TuistTestInsightsService :
                 ).build()
                 val paths = CoveragePaths.repositoryRelative(parameters.coveragePaths.getOrElse(emptyList()), rootDirectory)
                 // Scoped to the run, the listener still segments probes, which keeps TestKit builds'
-                // coverage, but the report carries the run's coverage alone.
-                val evidence = result.evidence.takeIf { parameters.coverageEvidence.getOrElse(false) }
+                // coverage, but the report carries the run's coverage alone. Test files stay in the
+                // coverage with their blobs either way, so evidence recorded earlier matches the run
+                // when it becomes a baseline. The server's run policy chooses the scope when the
+                // build didn't.
+                val configured = parameters.coverageEvidence.getOrElse(false)
+                val explicit = parameters.coverageScopeExplicit.getOrElse(false)
+                val recordsEvidence = CoverageSettings.recordsEvidence(configured, explicit, serverScope)
+                if (!explicit && serverScope in setOf("test", "run")) {
+                    logger.lifecycle(
+                        "Tuist: The run " + (if (recordsEvidence) "records what each test executed" else "reports run-level coverage") +
+                            ", as the project's branch rules decide."
+                    )
+                }
+                val evidence = result.evidence.takeIf { recordsEvidence }
                 MeasuredCoverage(result.copy(coverage = CoveragePaths.within(result.coverage, paths), evidence = evidence), dirty)
             }
         } catch (e: Exception) {
@@ -965,7 +983,9 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
                     TestSelectionSupport.supported(buildFeatures, project.gradle.startParameter.isConfigureOnDemand)
             )
             parameters.shardSelectionSkips.set(config.shard?.skippedTests?.let { TestSelectionSkips.of(it).identifiers }.orEmpty())
-            config.shard?.testImpactRunId?.let { parameters.shardTestImpactRunId.set(it) }
+            config.shard?.testImpactRunId?.let { parameters.shardTestImpactRunId.set(it.toString()) }
+            config.shard?.coverageScope?.let { parameters.shardCoverageScope.set(it) }
+            parameters.coverageScopeExplicit.set(config.coverageScopeExplicit)
         }
 
         val repetition = config.stressRepetition

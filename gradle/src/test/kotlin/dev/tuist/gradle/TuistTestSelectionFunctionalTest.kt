@@ -519,6 +519,78 @@ class TuistTestSelectionFunctionalTest {
     }
 
     @Test
+    fun `a run policy's full run executes test tasks that are up to date or in the build cache, and follows the scope it answers`() {
+        outcome = """{"id":"RUN_ID","outcome":"fallback","reason":"run_policy_all_tests","matched_path":null,"coverage_scope":"run"}"""
+        // Twice: the first build in a fresh TestKit home writes the listener's jar, which the
+        // configuration cache records, so only the build after the second can reuse it.
+        runner("test", "--build-cache").build()
+        runner("test", "--build-cache").build()
+
+        // Unchanged inputs would leave the tasks up to date, which runs no test and makes the run partial.
+        runId = "00000000-0000-0000-0000-0000000000a2"
+        val again = runner("test", "--build-cache").build()
+        assertTrue(again.output.contains(TestSelectionInvocation.RUN_POLICY_MESSAGE), again.output)
+        assertTrue(again.output.contains("Reusing configuration cache"), again.output)
+        assertEquals(TaskOutcome.SUCCESS, again.task(":core:test")?.outcome, again.output)
+        assertEquals(TaskOutcome.SUCCESS, again.task(":app:test")?.outcome, again.output)
+        assertEquals(listOf("adds()", "multiplies()"), ranTests("core"))
+        val full = run(again)
+        assertEquals(runId, full.get("test_impact_run_id").asString)
+        assertEquals(false, full.getAsJsonObject("coverage").get("partial").asBoolean, again.output)
+        assertFalse(full.has("skip_test_identifiers"), full.toString())
+        // The rules chose run-level coverage over the strategy's default, test-level.
+        assertTrue(again.output.contains("Tuist: The run reports run-level coverage, as the project's branch rules decide."), again.output)
+        assertFalse(full.has("coverage_evidence"), full.toString())
+        // Its test files keep their blobs, so evidence recorded earlier matches it as a baseline.
+        val testFile = full.getAsJsonObject("coverage").getAsJsonArray("files").map { it.asJsonObject }
+            .single { it.get("path").asString == "core/src/test/java/dev/tuist/fixture/CalcTest.java" }
+        assertEquals(true, testFile.get("is_test").asBoolean)
+        assertEquals(fixture.git(projectDir, "rev-parse", "HEAD:core/src/test/java/dev/tuist/fixture/CalcTest.java"), testFile.get("git_blob_id").asString)
+
+        // A cache entry is there to load once the outputs are gone, and the task runs anyway.
+        File(projectDir, "core/build").deleteRecursively()
+        val fromCache = runner("test", "--build-cache").build()
+        assertEquals(TaskOutcome.SUCCESS, fromCache.task(":core:test")?.outcome, fromCache.output)
+        assertEquals(false, run(fromCache).getAsJsonObject("coverage").get("partial").asBoolean, fromCache.output)
+
+        // A scope the build sets itself wins over the rules'.
+        val explicit = runner("test", "--build-cache", environment = mapOf("TUIST_TEST_COVERAGE_SCOPE" to "test")).build()
+        assertTrue(run(explicit).has("coverage_evidence"), explicit.output)
+
+        // Any other fallback restores the tasks, as before.
+        outcome = """{"id":"RUN_ID","outcome":"fallback","reason":"global_input_changed","matched_path":null}"""
+        val other = runner("test", "--build-cache").build()
+        assertEquals(TaskOutcome.UP_TO_DATE, other.task(":core:test")?.outcome, other.output)
+        assertEquals(true, run(other).getAsJsonObject("coverage").get("partial").asBoolean, other.output)
+    }
+
+    @Test
+    fun `a shard of a run policy's full run executes its restored test tasks, the catch-all included, and follows the scope`() {
+        // A catch-all shard: no modules, every test task.
+        shard = """{"download_urls":[],"modules":[],"shard_plan_id":"00000000-0000-0000-0000-0000000000b1","suites":{},"skip":[],""" +
+            """"test_impact_run_id":"$runId","test_impact_fallback_reason":"run_policy_all_tests","coverage_scope":"run"}"""
+        val environment = mapOf("TUIST_SHARD_INDEX" to "0", "TUIST_SHARD_REFERENCE" to "reference")
+        val first = runner("test", "--build-cache", environment = environment).build()
+        assertTrue(first.output.contains(TestSelectionInvocation.RUN_POLICY_MESSAGE), first.output)
+
+        val again = runner("test", "--build-cache", environment = environment).build()
+
+        assertEquals(0, selectionRequests(), again.output)
+        assertEquals(TaskOutcome.SUCCESS, again.task(":core:test")?.outcome, again.output)
+        assertEquals(listOf("adds()", "multiplies()"), ranTests("core"))
+        assertEquals(2, requests.count { it.first == apiPath }, again.output)
+        val run = run(again)
+        assertEquals(runId, run.get("test_impact_run_id").asString)
+        assertEquals(false, run.getAsJsonObject("coverage").get("partial").asBoolean, again.output)
+        assertFalse(run.has("coverage_evidence"), run.toString())
+
+        // Another fallback's shard restores them, as before.
+        shard = shard.replace("run_policy_all_tests", "no_baseline").replace(""","coverage_scope":"run"""", "")
+        val other = runner("test", "--build-cache", environment = environment).build()
+        assertEquals(TaskOutcome.UP_TO_DATE, other.task(":core:test")?.outcome, other.output)
+    }
+
+    @Test
     fun `a shard applies the skipped tests its plan names`() {
         shard = """{"download_urls":[],"modules":[":core"],"shard_plan_id":"00000000-0000-0000-0000-0000000000b1","suites":{":core":["dev.tuist.fixture.CalcTest"]},"skip":[],""" +
             """"skipped_tests":[{"module":":core","suite":"dev.tuist.fixture.CalcTest","name":"multiplies()"}],"test_impact_run_id":"$runId"}"""

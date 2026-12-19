@@ -178,15 +178,34 @@ internal object CoverageSettings {
      * Whether coverage is scoped to tests; the environment variable wins over the build's
      * `coverage { scope }`, which wins over the default, `test` when [selectsByCoverage].
      */
-    fun testScope(environmentValue: String?, extensionValue: String?, selectsByCoverage: Boolean): Boolean {
-        val value = environmentValue?.trim()?.lowercase()?.ifEmpty { null } ?: extensionValue?.trim()?.lowercase()
-            ?: if (selectsByCoverage) "test" else "run"
+    fun testScope(environmentValue: String?, extensionValue: String?, selectsByCoverage: Boolean): Boolean =
+        explicitTestScope(environmentValue, extensionValue) ?: selectsByCoverage
+
+    /**
+     * Whether the build set its scope to tests itself, through the environment variable or
+     * `coverage { scope }`; null when it set none, so the server's run policy can choose it.
+     */
+    fun explicitTestScope(environmentValue: String?, extensionValue: String?): Boolean? {
+        val value = environmentValue?.trim()?.lowercase()?.ifEmpty { null } ?: extensionValue?.trim()?.lowercase()?.ifEmpty { null }
         return when (value) {
+            null -> null
             "test" -> true
             "run" -> false
             else -> throw org.gradle.api.GradleException("Tuist: Unknown coverage scope '$value'; use \"run\" or \"test\".")
         }
     }
+
+    /**
+     * Whether the run reports per-test evidence: a scope the build set itself wins, then the
+     * `coverage_scope` the server's run policy answered (`test` or `run`; any other value is
+     * ignored, as the set may grow), then the build's default.
+     */
+    fun recordsEvidence(configured: Boolean, explicit: Boolean, serverScope: String?): Boolean =
+        if (explicit) configured else when (serverScope) {
+            "test" -> true
+            "run" -> false
+            else -> configured
+        }
 }
 
 /** What a test task needs measured, recorded when Gradle decides to run it or restore its outputs. */
