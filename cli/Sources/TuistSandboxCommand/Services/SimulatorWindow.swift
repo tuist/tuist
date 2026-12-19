@@ -8,7 +8,9 @@
     /// A window that shows a cloud simulator's live view and sends it the mouse and keyboard, like Simulator.app.
     ///
     /// The view is simstream's WebSocket (`infra/simstream/README.md`): binary `[1 avcC | 2 key | 3 delta]` H.264
-    /// frames in AVCC, which VideoToolbox decodes in hardware, and JSON input. A click is a touch,
+    /// frames in AVCC, which VideoToolbox decodes in hardware, and JSON input. The window asks for `[4 key | 5 delta]`,
+    /// which carry each frame's capture time, and shows them on the display's refresh as evenly as they were captured
+    /// (`SimulatorFramePacer`); a simstream without them sends 2 and 3, shown as they decode. A click is a touch,
     /// Option adds a second finger mirrored through the center, keys go as HID usages by their physical position,
     /// Cmd+V pastes this Mac's clipboard, and the Device menu and the toolbar press Home and the side button, turn
     /// and shake the device and open the app switcher, with Simulator.app's shortcuts. The window opens at once with a
@@ -79,6 +81,8 @@
         private var statsLabel: NSTextField?
         private var statsTimer: Timer?
         private var statsSince: CFTimeInterval = 0
+        private var pacer = SimulatorFramePacer<CVImageBuffer>()
+        private var displayLink: CADisplayLink?
 
         /// Like Simulator.app: the device's frame is the window, under a title bar with the device and its runtime on
         /// the left and Home, Screenshot and Rotate on the right; dragging the frame moves the window (`DeviceView`).
@@ -184,7 +188,9 @@
             socket.maximumMessageSize = 32 << 20
             self.socket = socket
             waitingForKeyFrame = true
+            pacer.reset()
             socket.resume()
+            socket.send(.string(#"{"t":"hello","timestamps":true}"#)) { _ in }
             receive(on: socket)
         }
 
@@ -256,12 +262,18 @@
                 self.format = format
                 startDecoder(format)
                 resize(to: CMVideoFormatDescriptionGetDimensions(format))
-            case 2, 3:
-                if type == 2 { waitingForKeyFrame = false }
+            case 2, 3, 4, 5:
+                var payload = payload
+                var captured: Double?
+                if type >= 4 {
+                    guard payload.count > 8 else { return }
+                    captured = Double(payload.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }) / 1_000_000
+                    payload = payload.dropFirst(8)
+                }
+                if type == 2 || type == 4 { waitingForKeyFrame = false }
                 guard !waitingForKeyFrame, let decoder, let format,
                       let sample = Self.sampleBuffer(payload, format: format)
                 else { return }
-                let screen = screen
                 let submitted = CACurrentMediaTime()
                 let status = VTDecompressionSessionDecodeFrame(
                     decoder,
@@ -275,9 +287,13 @@
                     }
                     let decoded = CACurrentMediaTime()
                     Self.onMain {
-                        screen.show(image)
                         guard let self else { return }
-                        self.recorder?.append(image)
+                        if let captured {
+                            self.pacer.add(image, captured: captured, arrived: decoded)
+                            self.startDisplayLink()
+                        } else {
+                            self.display(image)
+                        }
                         self.received.frames += 1
                         self.received.decodeSeconds += decoded - submitted
                     }
@@ -287,6 +303,27 @@
             default:
                 break
             }
+        }
+
+        private func display(_ image: CVImageBuffer) {
+            screen.show(image)
+            recorder?.append(image)
+        }
+
+        private func startDisplayLink() {
+            if let displayLink {
+                displayLink.isPaused = false
+                return
+            }
+            let link = screen.displayLink(target: self, selector: #selector(SimulatorWindow.refresh(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+
+        /// Each refresh of the display the screen is on shows the newest frame due by the time it reaches the glass.
+        @objc private func refresh(_ link: CADisplayLink) {
+            if let image = pacer.frame(dueBy: link.targetTimestamp) { display(image) }
+            if pacer.isEmpty { link.isPaused = true }
         }
 
         /// Without a device frame, the window takes the stream's aspect ratio.
@@ -593,10 +630,11 @@
                     let frames = self.received.frames
                     let decode = frames > 0 ? self.received.decodeSeconds / Double(frames) * 1000 : 0
                     label.stringValue = String(
-                        format: " %.0f fps  %.1f Mbit/s  decode %.1f ms ",
+                        format: " %.0f fps  %.1f Mbit/s  decode %.1f ms  buffer %.0f ms ",
                         Double(frames) / elapsed,
                         Double(self.received.bytes) * 8 / elapsed / 1_000_000,
-                        decode
+                        decode,
+                        self.pacer.delay * 1000
                     )
                     self.received = (0, 0, 0)
                 }
@@ -795,6 +833,8 @@
         func windowWillClose(_: Notification) {
             closed = true
             statsTimer?.invalidate()
+            displayLink?.invalidate()
+            displayLink = nil
             // The process ends with the window, so a recording is finished before it does.
             if let recorder {
                 self.recorder = nil
