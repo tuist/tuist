@@ -933,7 +933,18 @@ for uplink in $uplinks; do
 done
 SCRIPT
   fi
+  # The storage nodes' WireGuard between the sites is one UDP flow per pair
+  # of nodes, so RSS hands all of it to one receive queue and one core, and
+  # the kernel forwards it a packet at a time. ber1-edge-a's core 12 (an
+  # efficiency core) sat at 98% softirq while 8 TCP streams between
+  # alder-store-a and larch-store-a reached 2.3 Gbit/s (2026-12-19). UDP GRO
+  # for forwarded traffic batches that flow's packets through routing, NAT
+  # and the firewall, and the NIC segments them again on the way out. It is a
+  # software feature, so every NIC has it.
   cat <<'SCRIPT'
+for uplink in $uplinks; do
+  ethtool -K "$uplink" rx-udp-gro-forwarding on rx-gro-list off
+done
 edge_vlan_bond() {
   bond=$1 vlan=$2 i=0
   ip link show "$bond" >/dev/null 2>&1 || ip link add "$bond" type bond mode active-backup miimon 100

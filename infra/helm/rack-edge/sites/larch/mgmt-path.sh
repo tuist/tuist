@@ -17,6 +17,9 @@ esac
 for uplink in $uplinks; do
   ethtool -G "$uplink" rx "$ring" tx "$ring"
 done
+for uplink in $uplinks; do
+  ethtool -K "$uplink" rx-udp-gro-forwarding on rx-gro-list off
+done
 edge_vlan_bond() {
   bond=$1 vlan=$2 i=0
   ip link show "$bond" >/dev/null 2>&1 || ip link add "$bond" type bond mode active-backup miimon 100
