@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds ghcr.io/tuist/kafka:<KAFKA_VERSION>-tuist.<TUIST_BUILD>, starts a
-# one-node KRaft broker from it with a TLS 1.3 listener, checks that an
-# OpenSSL client limited to X25519MLKEM768 completes a handshake and that
-# Kafka's own tools work over TLS, and writes the image reference to
-# <out>/image.env.
+# one-node KRaft broker from it on each of its JREs with TLS 1.3 listeners,
+# checks that Kafka's own tools work over TLS and which group an OpenSSL
+# client negotiates (X25519MLKEM768 on Temurin 25, X25519 on the Temurin 21
+# kept for the revert), and writes the image reference to <out>/image.env.
 set -euo pipefail
 out=${1:?usage: build.sh <output directory>}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -39,9 +39,16 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
 openssl pkcs8 -topk8 -nocrypt -in key.pem | cat - tls.crt > keystore.pem
 chmod 0644 key.pem tls.crt keystore.pem'
 
-# The same SSL settings as the chart's ssl.properties, with the controller and
-# inter-broker links on TLS as in `quorum`.
-docker run -d --name "$name" -v "$tls:/tls:ro" -e LOG_DIR=/tmp/logs --entrypoint sh "$image" -ec '
+# Starts a one-node broker on the JRE at $1 with the same SSL settings as the
+# chart's ssl.properties (controller and inter-broker links on TLS, as in
+# `quorum`), runs Kafka's client over TLS, and checks that a default OpenSSL
+# 3.5 client negotiates group $2 on 9094 and 9095.
+check_broker() {
+  local java_home=$1 group=$2
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker run -d --name "$name" -v "$tls:/tls:ro" -e LOG_DIR=/tmp/logs \
+    -e JAVA_HOME="$java_home" -e PATH="$java_home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    --entrypoint sh "$image" -ec '
 cat > /tmp/server.properties <<EOF
 process.roles=broker,controller
 node.id=0
@@ -64,28 +71,39 @@ EOF
 /opt/kafka/bin/kafka-storage.sh format --cluster-id BU3lmXwlRG6RgWY0S-ihGg --config /tmp/server.properties
 exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties' >/dev/null
 
-client='security.protocol=SSL
+  local client='security.protocol=SSL
 ssl.truststore.type=PEM
 ssl.truststore.location=/tls/tls.crt'
-for _ in $(seq 60); do
-  if docker exec "$name" sh -c "printf '%s\n' '$client' > /tmp/client.properties && /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9094 --command-config /tmp/client.properties --create --if-not-exists --topic check --partitions 1 --replication-factor 1" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 2
-done
-docker exec "$name" /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9094 --command-config /tmp/client.properties --describe --topic check ||
-  { docker logs "$name" 2>&1 | tail -50; exit 1; }
+  for _ in $(seq 60); do
+    if docker exec "$name" sh -c "printf '%s\n' '$client' > /tmp/client.properties && /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9094 --command-config /tmp/client.properties --create --if-not-exists --topic check --partitions 1 --replication-factor 1" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
+  docker exec "$name" /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9094 --command-config /tmp/client.properties --describe --topic check ||
+    { docker logs "$name" 2>&1 | tail -50; exit 1; }
+  # The broker's own java binary, to prove which JRE served the handshakes.
+  local java_bin
+  java_bin=$(docker exec "$name" sh -c 'for p in /proc/[0-9]*; do if tr "\0" " " < "$p/cmdline" | grep -q kafka.Kafka; then readlink "$p/exe"; break; fi; done')
+  echo "broker runs $java_bin"
+  [[ "$java_bin" == "$java_home/"* ]]
 
-for port in 9094 9095; do
-  handshake=$(docker run --rm --network "container:$name" "$CHECK_IMAGE" sh -ec \
-    "apk add --no-cache -q openssl >/dev/null && openssl s_client -connect localhost:$port -servername localhost -tls1_3 -groups X25519MLKEM768 </dev/null 2>&1" || true)
-  if ! grep -q '^New, TLSv1.3' <<<"$handshake" ||
-    ! grep -qE '(Negotiated TLS1.3 group|Peer Temp Key): X25519MLKEM768' <<<"$handshake"; then
-    echo "$handshake"
-    echo "::error::port $port did not negotiate X25519MLKEM768"
-    exit 1
-  fi
-  echo "port $port: $(grep -m1 -E 'Negotiated TLS1.3 group|Peer Temp Key' <<<"$handshake")"
-done
+  local port handshake
+  for port in 9094 9095; do
+    handshake=$(docker run --rm --network "container:$name" "$CHECK_IMAGE" sh -ec \
+      "apk add --no-cache -q openssl >/dev/null && openssl s_client -connect localhost:$port -servername localhost -tls1_3 </dev/null 2>&1" || true)
+    if ! grep -q '^New, TLSv1.3' <<<"$handshake" ||
+      ! grep -qE "(Negotiated TLS1.3 group|Peer Temp Key): ${group}\$" <<<"$handshake"; then
+      echo "$handshake"
+      echo "::error::$java_home: port $port did not negotiate $group"
+      exit 1
+    fi
+    echo "$java_home port $port: $(grep -m1 -E 'Negotiated TLS1.3 group|Peer Temp Key' <<<"$handshake")"
+  done
+}
+
+check_broker /opt/java/openjdk X25519MLKEM768
+# The chart's revert switch (PULSE_KAFKA_JRE=21) runs the broker on this JRE.
+check_broker /opt/java/openjdk-21 X25519
 
 echo "IMAGE=$image" >"$out/image.env"
