@@ -93,7 +93,7 @@ ssl.truststore.location=/tls/tls.crt'
     handshake=$(docker run --rm --network "container:$name" "$CHECK_IMAGE" sh -ec \
       "apk add --no-cache -q openssl >/dev/null && openssl s_client -connect localhost:$port -servername localhost -tls1_3 </dev/null 2>&1" || true)
     if ! grep -q '^New, TLSv1.3' <<<"$handshake" ||
-      ! grep -qE "(Negotiated TLS1.3 group|Peer Temp Key): ${group}\$" <<<"$handshake"; then
+      ! grep -qE "(Negotiated TLS1.3 group|Peer Temp Key): ${group}(,|$)" <<<"$handshake"; then
       echo "$handshake"
       echo "::error::$java_home: port $port did not negotiate $group"
       exit 1
