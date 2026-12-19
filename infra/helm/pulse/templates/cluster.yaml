@@ -330,6 +330,12 @@ spec:
           args:
             {{- if eq $kafkaTls "off" }}
             - |
+              # PULSE_KAFKA_JRE=21, from pulse-kafka-jre-override, runs the
+              # broker on the image's Temurin 21 when it has one: the no-deploy
+              # revert of ghcr.io/tuist/kafka's Temurin 25 (classical TLS again).
+              if [ "${PULSE_KAFKA_JRE:-}" = 21 ] && [ -d /opt/java/openjdk-21 ]; then
+                export JAVA_HOME=/opt/java/openjdk-21
+              fi
               config=/tmp/server.properties
               cp /etc/kafka-config/server.properties "$config"
               printf 'node.id=%s\nadvertised.listeners=PLAINTEXT://%s.pulse-kafka.observability.svc.cluster.local:9092\n' \
@@ -340,6 +346,12 @@ spec:
             # PULSE_KAFKA_TLS_CAP=off, from pulse-kafka-tls-override, starts
             # the broker without its SSL listener.
             - |
+              # PULSE_KAFKA_JRE=21, from pulse-kafka-jre-override, runs the
+              # broker on the image's Temurin 21 when it has one: the no-deploy
+              # revert of ghcr.io/tuist/kafka's Temurin 25 (classical TLS again).
+              if [ "${PULSE_KAFKA_JRE:-}" = 21 ] && [ -d /opt/java/openjdk-21 ]; then
+                export JAVA_HOME=/opt/java/openjdk-21
+              fi
               config=/tmp/server.properties
               host="$POD_NAME.pulse-kafka.observability.svc.cluster.local"
               cp /etc/kafka-config/server.properties "$config"
@@ -378,7 +390,10 @@ spec:
               printf 'node.id=%s\nadvertised.listeners=%s\n' "$POD_INDEX" "$advertised" >> "$config"
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
               exec /opt/kafka/bin/kafka-server-start.sh "$config"
+            {{- end }}
           envFrom:
+            - configMapRef: {name: pulse-kafka-jre-override, optional: true}
+            {{- if ne $kafkaTls "off" }}
             - configMapRef: {name: pulse-kafka-tls-override, optional: true}
             {{- end }}
           env:

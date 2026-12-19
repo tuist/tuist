@@ -420,14 +420,29 @@ pulse-kafka-<n>`, waiting until `kafka-topics.sh --describe
 TLS 1.3 only and does not ask clients for certificates.
 
 Post-quantum key exchange: Pulse's WAL client is rskafka on rustls 0.23 with
-aws-lc-rs. No crate in Pulse's graph enables rustls' `prefer-post-quantum`
-feature, so the client offers X25519 first and lists X25519MLKEM768 after the
-classical groups. The brokers run the Temurin 21.0.12 JRE of
-`apache/kafka:4.3.2`, whose TLS 1.3 has no ML-KEM hybrid groups (JEP 527 is in
-JDK 27 and 25.0.5; the 21 backport is 21.0.14), so the handshake negotiates
-X25519. Broker-to-broker TLS in `internal` uses the same JRE on both ends and
-negotiates X25519 too. The controller quorum in `quorum` negotiates X25519 as well. Treat Kafka WAL TLS as classical-only until the broker
-image's JDK gains JEP 527.
+aws-lc-rs, and offers X25519MLKEM768 first. `apache/kafka:4.3.2` runs Temurin
+21.0.12, whose TLS 1.3 has no ML-KEM hybrid groups (JEP 527 is in JDK 27 and
+25.0.5; the 21 backport is 21.0.14), so its brokers negotiate X25519 with
+every client, with each other and on the controller quorum.
+`ghcr.io/tuist/kafka` (`infra/kafka-image`) is the same Kafka on Temurin
+25.0.5.1, which negotiates X25519MLKEM768 on all of those links with no
+Kafka setting. `cluster.kafka.images` moves one environment at a time to it;
+`cluster.kafka.image` is the default.
+
+The image keeps upstream's Temurin 21 at `/opt/java/openjdk-21`. ConfigMap
+`pulse-kafka-jre-override` with `PULSE_KAFKA_JRE=21`, which only an operator
+creates, starts the brokers on it (classical X25519 again) without a deploy,
+and every later deploy keeps it:
+
+```sh
+kubectl -n observability create configmap pulse-kafka-jre-override --from-literal=PULSE_KAFKA_JRE=21
+kubectl -n observability rollout restart sts/pulse-kafka
+kubectl -n observability rollout status sts/pulse-kafka
+```
+
+Undo it with `kubectl -n observability delete configmap pulse-kafka-jre-override`
+and the same restart. The restart rolls one broker at a time with
+`minReadySeconds`. On `apache/kafka` the switch does nothing.
 
 #### Reverting without a deploy
 

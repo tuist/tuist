@@ -198,7 +198,9 @@ jq -e '
   ([.[] | select(.kind == "StatefulSet")] | all(.[]; .spec.persistentVolumeClaimRetentionPolicy == {whenDeleted:"Retain",whenScaled:"Retain"})) and
   (one("StatefulSet"; "pulse-etcd") | .spec.replicas == 3 and spread("etcd")) and
   (one("StatefulSet"; "pulse-kafka") | .spec.replicas == 3 and spread("kafka") and
-    (.spec.template.spec.containers[0].image | test("^(docker.io/apache/kafka:[0-9.]+|ghcr.io/tuist/kafka:[0-9.]+-tuist[.][0-9]+)@sha256:[0-9a-f]{64}$"))) and
+    (.spec.template.spec.containers[0].image | test("^(docker.io/apache/kafka:[0-9.]+|ghcr.io/tuist/kafka:[0-9.]+-tuist[.][0-9]+)@sha256:[0-9a-f]{64}$")) and
+    # The no-deploy revert of the Temurin 25 image reads this ConfigMap.
+    .spec.template.spec.containers[0].envFrom[0].configMapRef == {name:"pulse-kafka-jre-override",optional:true}) and
   (one("Deployment"; "pulse-metasrv") | .spec.replicas == 3 and spread("metasrv") and
     # Topic creation runs once per leader: wait for the WAL or every broker.
     .spec.template.spec.initContainers[0].name == "wait-for-wal" and
@@ -374,7 +376,7 @@ for environment in staging canary production; do
     all($internal[]; .kind != "Secret") and
     ($off | tostring | contains("pulse-kafka-tls") or contains("9094") | not) and
     ($serve | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "serve" and
-      (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-tls-override", optional: true}}] and
+      (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-jre-override", optional: true}}, {configMapRef: {name: "pulse-kafka-tls-override", optional: true}}] and
         any(.ports[]; .containerPort == 9094)) and
       [.spec.template.spec.volumes[] | select(.name == "tls").secret | .secretName, [.items[].key]] ==
         ["pulse-kafka-cert", ["tls.crt", "tls.key"]]) and
