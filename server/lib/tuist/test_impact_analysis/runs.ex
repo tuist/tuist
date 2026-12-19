@@ -157,12 +157,14 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
     {decided, coverage, reason} =
       if tests == "all" do
-        {{:fallback, :run_policy_all_tests, %{}}, coverage, reason}
+        {{:fallback, :run_policy_all_tests, policy_counts(project, params, commit_sha)}, coverage, reason}
       else
         case decide(project, params, commit_sha) do
           {:fallback, fallback, _extra} = decided ->
             if match.rule.mode == "auto" and to_string(fallback) in @evidence_fallbacks,
-              do: {{:fallback, :run_policy_all_tests, %{}}, "test", to_string(fallback)},
+              do:
+                {{:fallback, :run_policy_all_tests, policy_counts(project, params, commit_sha)}, "test",
+                 to_string(fallback)},
               else: {decided, coverage, reason}
 
           decided ->
@@ -219,6 +221,25 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
       _none ->
         false
+    end
+  end
+
+  # A run the policy runs in full counts its tests like a rule fallback, all
+  # selected, against the baseline it found: the hash-skipped modules too,
+  # since `unskip_hashed/2` requests them. Without a baseline it has nothing
+  # to count them from and keeps zeros.
+  defp policy_counts(project, params, commit_sha) do
+    case policy_baseline(project, params, commit_sha) do
+      nil ->
+        %{}
+
+      baseline ->
+        requested =
+          project.id
+          |> Decision.module_counts(baseline.record, params.decided_modules ++ params.skipped_modules)
+          |> total()
+
+        %{baseline_run_ids: baseline.run_ids, requested_count: requested, selected_count: requested}
     end
   end
 

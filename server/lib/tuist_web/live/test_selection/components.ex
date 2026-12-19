@@ -125,6 +125,7 @@ defmodule TuistWeb.TestSelection.Components do
   def fallback_label("commit_files_pending"), do: dgettext("dashboard_tests", "Commit files pending")
   def fallback_label("commit_files_unavailable"), do: dgettext("dashboard_tests", "Commit files not uploaded")
   def fallback_label("history_unknown"), do: dgettext("dashboard_tests", "Commit unknown")
+  def fallback_label("run_policy_all_tests"), do: dgettext("dashboard_tests", "Full run")
   def fallback_label(reason), do: reason
 
   def fallback_description("no_baseline"),
@@ -190,6 +191,13 @@ defmodule TuistWeb.TestSelection.Components do
       dgettext(
         "dashboard_tests",
         "Tuist's commit history has neither the checked-out commit nor its parents, so it couldn't look for a baseline."
+      )
+
+  def fallback_description("run_policy_all_tests"),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "The project's branch rules ran every test on this branch, recording what each one executed when they needed fresh evidence."
       )
 
   def fallback_description(reason), do: reason

@@ -379,6 +379,14 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert {:ok, %{run: run}} = Runs.create(project, main)
       assert {run.outcome, run.reason, run.policy["coverage"]} == {"fallback", "run_policy_all_tests", "test"}
 
+      # It counts the baseline's tests as selected, those of the modules
+      # hashing would have skipped included, since it runs them too.
+      modules = [%{name: "AppTests", skipped: false}, %{name: "CoreTests", skipped: true}]
+      assert {:ok, %{run: run}} = Runs.create(project, Map.put(main, :modules, modules))
+      assert {run.reason, run.baseline_sha, run.skipped_modules} == {"run_policy_all_tests", "c1", %{}}
+      assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 5, 0}
+      assert run.baseline_run_ids != []
+
       record_evidence(project)
 
       # The run keeps what the checks read: the fold stored the baseline's 4
@@ -414,8 +422,8 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert {run.outcome, run.reason} == {"fallback", "run_policy_all_tests"}
       assert %{"coverage" => "test", "reason" => "tracked_file_changed"} = run.policy
 
-      # Without a baseline, too.
-      assert {:ok, %{run: %{reason: "run_policy_all_tests", policy: %{"reason" => "no_baseline"}}}} =
+      # Without a baseline, too, with nothing to count its tests from.
+      assert {:ok, %{run: %{reason: "run_policy_all_tests", policy: %{"reason" => "no_baseline"}, requested_count: 0}}} =
                Runs.create(project, %{main | baseline_sha: nil})
     end
 

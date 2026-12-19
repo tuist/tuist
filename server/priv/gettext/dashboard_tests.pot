@@ -2742,12 +2742,12 @@ msgstr ""
 msgid "%{selected} of %{requested} tests"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:152
+#: lib/tuist_web/live/test_selection/components.ex:153
 #, elixir-autogen, elixir-format
 msgid "A file that can affect any test without showing up in coverage changed, such as a dependency pin or build settings."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:223
+#: lib/tuist_web/live/test_selection/components.ex:231
 #, elixir-autogen, elixir-format
 msgid "Added"
 msgstr ""
@@ -2800,7 +2800,7 @@ msgstr ""
 msgid "Decision:"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:224
+#: lib/tuist_web/live/test_selection/components.ex:232
 #, elixir-autogen, elixir-format
 msgid "Deleted"
 msgstr ""
@@ -2876,7 +2876,7 @@ msgstr ""
 msgid "Matched path"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:225
+#: lib/tuist_web/live/test_selection/components.ex:233
 #, elixir-autogen, elixir-format
 msgid "Modified"
 msgstr ""
@@ -2886,12 +2886,12 @@ msgstr ""
 msgid "Modules (%{count})"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:165
+#: lib/tuist_web/live/test_selection/components.ex:166
 #, elixir-autogen, elixir-format
 msgid "More than 5,000 files changed since the baseline."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:132
+#: lib/tuist_web/live/test_selection/components.ex:133
 #, elixir-autogen, elixir-format
 msgid "No ancestor of this commit has a complete run of the requested scope on this platform."
 msgstr ""
@@ -3058,7 +3058,7 @@ msgstr ""
 msgid "Tests skipped"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:148
+#: lib/tuist_web/live/test_selection/components.ex:149
 #, elixir-autogen, elixir-format
 msgid "The CLI couldn't fetch enough history to diff against the baseline in time."
 msgstr ""
@@ -3078,7 +3078,7 @@ msgstr ""
 msgid "The invocation requested no tests"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:138
+#: lib/tuist_web/live/test_selection/components.ex:139
 #, elixir-autogen, elixir-format
 msgid "The nearest baseline is more than 20 measured commits back."
 msgstr ""
@@ -3104,7 +3104,7 @@ msgstr ""
 msgid "Tracked files"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:190
+#: lib/tuist_web/live/test_selection/components.ex:191
 #, elixir-autogen, elixir-format
 msgid "Tuist's commit history has neither the checked-out commit nor its parents, so it couldn't look for a baseline."
 msgstr ""
@@ -3305,7 +3305,7 @@ msgstr ""
 msgid "See recent coverage commits"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:142
+#: lib/tuist_web/live/test_selection/components.ex:143
 #, elixir-autogen, elixir-format
 msgid "A complete run of the requested scope is recent enough to be the baseline, but none of its tests recorded per-test coverage, so Tuist can't tell what any of them depends on."
 msgstr ""
@@ -3336,7 +3336,7 @@ msgstr ""
 msgid "The changed files expired"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:159
+#: lib/tuist_web/live/test_selection/components.ex:160
 #, elixir-autogen, elixir-format
 msgid "The checkout had uncommitted changes, so the code under test isn't the commit's and coverage measured at the baseline can't narrow it."
 msgstr ""
@@ -3410,7 +3410,7 @@ msgstr ""
 msgid "Tuist default"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:220
+#: lib/tuist_web/live/test_selection/components.ex:228
 #, elixir-autogen, elixir-format
 msgid "your project's Tuist configuration"
 msgstr ""
@@ -3600,17 +3600,17 @@ msgstr ""
 msgid "Only changed files these patterns match were considered, before the tracked files below. A pattern starting with ! excludes the files it matches."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:169
+#: lib/tuist_web/live/test_selection/components.ex:170
 #, elixir-autogen, elixir-format
 msgid "The changed files since the baseline couldn't be read: Tuist has neither the diff nor the files of both commits, usually because the baseline's files were never uploaded or have expired."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:183
+#: lib/tuist_web/live/test_selection/components.ex:184
 #, elixir-autogen, elixir-format
 msgid "The checked-out commit's files couldn't be uploaded to Tuist, so it couldn't diff them against the baseline: the upload failed, or the repository's remote URL is unknown."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:176
+#: lib/tuist_web/live/test_selection/components.ex:177
 #, elixir-autogen, elixir-format
 msgid "Tuist was still storing the checked-out commit's files, so it couldn't diff them against the baseline."
 msgstr ""
@@ -3986,4 +3986,14 @@ msgstr ""
 #: lib/tuist_web/live/test_case_live.html.heex:772
 #, elixir-autogen, elixir-format
 msgid "Failure Window"
+msgstr ""
+
+#: lib/tuist_web/live/test_selection/components.ex:128
+#, elixir-autogen, elixir-format
+msgid "Full run"
+msgstr ""
+
+#: lib/tuist_web/live/test_selection/components.ex:198
+#, elixir-autogen, elixir-format
+msgid "The project's branch rules ran every test on this branch, recording what each one executed when they needed fresh evidence."
 msgstr ""
