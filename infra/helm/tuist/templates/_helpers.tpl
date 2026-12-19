@@ -1336,9 +1336,9 @@ it.
 */}}
 {{- define "tuist.clickhouseManagedTailnetEnv" -}}
 {{- if .Values.clickhouse.managed.tailscale.enabled }}
-{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url-tailnet" "macos" true) }}
+{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url-tailnet") }}
 {{- else }}
-{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url" "macos" true) }}
+{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url") }}
 {{- end }}
 {{- end }}
 
@@ -1378,7 +1378,6 @@ let it fall back to another URL.
 */}}
 {{- define "tuist.clickhouseManagedUrlEnvForKey" -}}
 {{- $key := .key }}
-{{- $macos := .macos }}
 {{- with .root }}
 {{- if eq .Values.clickhouse.mode "managed" }}
 {{- if not .Values.clickhouse.managed.enabled }}
@@ -1401,36 +1400,10 @@ Secret also holds the CA's key.
     secretKeyRef:
       name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse") }}-credentials
       key: ca.crt
-{{- /*
-The runtime revert of `use` for clients: with TUIST_CLICKHOUSE_TLS_OVERRIDE
-set to `serve`, a restarted client dials the plaintext URL instead
-(Tuist.Environment.clickhouse_url/1). In-cluster clients read it from the
-operator-owned `<release>-server-overrides` ConfigMap (`server.runtimeOverrides`),
-by key so the processor and registry sync follow it too. The xcresult VMs read
-it from a ConfigMap of their own holding only that key: a macOS host is granted
-every ConfigMap its Pod's env names, and server-overrides gathers other
-switches. The chart renders neither, so a deploy leaves a revert in place.
-*/}}
-- name: TUIST_CLICKHOUSE_PLAINTEXT_URL
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse") }}-credentials
-      key: {{ $key }}
-- name: TUIST_CLICKHOUSE_TLS_OVERRIDE
-  valueFrom:
-    configMapKeyRef:
-      name: {{ include "tuist.componentName" (dict "root" . "component" (ternary "xcresult-processor-clickhouse-tls" "server-overrides" (eq (toString $macos) "true"))) }}
-      key: TUIST_CLICKHOUSE_TLS_OVERRIDE
-      optional: true
 {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
-
-{{/* The ConfigMap an operator creates to revert `use` on the replicas without a deploy. The chart never renders it. */}}
-{{- define "tuist.clickhouseTLSRevertName" -}}
-{{- include "tuist.componentName" (dict "root" . "component" "clickhouse") -}}-tls-revert
-{{- end -}}
 
 {{/* The managed ClickHouse's TLS mode in effect: "off" without a managed server. */}}
 {{- define "tuist.clickhouseTLSMode" -}}

@@ -371,50 +371,7 @@ Part fetches are the one link with no accept-both: ClickHouse refuses to fetch a
 
 Before `use`, the tailnet policy (`infra/tailscale/acls.json`) must admit 8443 from the Mac minis, which the xcresult VMs then dial. Before `only`, move anything else that reads 8123 from outside the chart, such as a Grafana data source through the PDC agent.
 
-Each step also reverts at runtime, without a deploy, through objects the chart never renders, so later deploys of the server leave a revert in place. A deploy that moves the mode forward refuses to run while one is in place; a deploy of the previous mode makes the revert permanent, after which the objects can go. `<ns>` is `tuist-staging`, `tuist-canary` or `tuist`; canary and production need a write elevation.
-
-- Revert from `only` (seconds, no restart): apply the plaintext-admitting policies the chart keeps in a ConfigMap. NetworkPolicies add up, so they reopen 8123, 9000, 9009 and 9181 beside the chart's.
-
-  ```sh
-  kubectl -n <ns> get configmap tuist-tuist-clickhouse-plaintext-revert \
-    -o jsonpath='{.data.networkpolicies\.yaml}' | kubectl -n <ns> apply -f -
-  ```
-
-- Revert from `use`, clients (one rolling restart, about two minutes on production's server): set `TUIST_CLICKHOUSE_TLS_OVERRIDE` to `serve` in two operator-owned ConfigMaps, then restart. The server, processor, registry sync, migration job and backups read it from `tuist-tuist-server-overrides` (`server.runtimeOverrides`); the xcresult VMs read it from `tuist-tuist-xcresult-processor-clickhouse-tls`, which holds only that key, because a macOS host is granted every ConfigMap its Pod's env names. Patch the shared one rather than `apply`, which would drop its other keys.
-
-  ```sh
-  kubectl -n <ns> patch configmap tuist-tuist-server-overrides --type merge \
-    -p '{"data":{"TUIST_CLICKHOUSE_TLS_OVERRIDE":"serve"}}' ||
-    kubectl -n <ns> create configmap tuist-tuist-server-overrides \
-      --from-literal=TUIST_CLICKHOUSE_TLS_OVERRIDE=serve
-  kubectl -n <ns> create configmap tuist-tuist-xcresult-processor-clickhouse-tls \
-    --from-literal=TUIST_CLICKHOUSE_TLS_OVERRIDE=serve --dry-run=client -o yaml |
-    kubectl -n <ns> apply -f -
-  kubectl -n <ns> rollout restart deploy/tuist-tuist-server deploy/tuist-tuist-processor \
-    deploy/tuist-tuist-swift-registry-sync deploy/tuist-tuist-xcresult-processor
-  ```
-
-- Revert from `use`, replicas (one rolling restart of ClickHouse): copy the previous step's config from the chart's ConfigMap into `tuist-tuist-clickhouse-tls-revert`, which each replica mounts as `config.d/tuist-zz-tls-revert.xml`, merged last. Part fetches, peer queries and Keeper sessions go back to 9009, 9000 and 9181, with the same part-fetch window as a `serve`↔`use` roll. The TLS listeners stay, so clients on HTTPS keep working.
-
-  ```sh
-  kubectl -n <ns> get configmap tuist-tuist-clickhouse-config \
-    -o jsonpath='{.data.tls-revert\.xml}' > replicas.xml
-  kubectl -n <ns> create configmap tuist-tuist-clickhouse-tls-revert --from-file=replicas.xml
-  kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse
-  ```
-
-- Revert from `serve` (one rolling restart of each StatefulSet): the same, with the `serve` step's `tls-revert.xml` from both ConfigMaps. It stops the TLS listeners; nothing uses them yet. Restart Keeper first and wait for it: a ClickHouse replica that starts while Keeper is down exits (code 999, `KEEPER_EXCEPTION`) and crash-loops until Keeper is back. Undo it in the same order.
-
-  ```sh
-  kubectl -n <ns> get configmap tuist-tuist-clickhouse-config -o jsonpath='{.data.tls-revert\.xml}' > replicas.xml
-  kubectl -n <ns> get configmap tuist-tuist-clickhouse-keeper-config -o jsonpath='{.data.tls-revert\.xml}' > keeper.xml
-  kubectl -n <ns> create configmap tuist-tuist-clickhouse-tls-revert --from-file=replicas.xml --from-file=keeper.xml
-  kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse-keeper
-  kubectl -n <ns> rollout status statefulset/tuist-tuist-clickhouse-keeper
-  kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse
-  ```
-
-To undo a revert, delete what it created (the NetworkPolicies, the revert ConfigMaps, `tuist-tuist-xcresult-processor-clickhouse-tls`, or the shared override key with `kubectl patch ... --type json -p '[{"op":"remove","path":"/data/TUIST_CLICKHOUSE_TLS_OVERRIDE"}]'`) and restart the same workloads. By deploy, the previous mode reverts each step as before: `only` to `use`, `use` to `serve`, `serve` to `off`.
+Revert by stepping back one mode per deploy (`only` to `use`, `use` to `serve`, `serve` to `off`); the chart refuses a bigger step.
 
 ### Pulse (`pulseTLS`)
 

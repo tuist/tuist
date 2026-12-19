@@ -104,27 +104,7 @@ spec:
 {{- if .Values.clickhouse.managed.enabled }}
 {{- $tailscale := .Values.clickhouse.managed.tailscale }}
 {{- $chName := include "tuist.componentName" (dict "root" . "component" "clickhouse") }}
-{{- include "tuist.clickhouseNetworkPolicies" (dict "root" . "plaintext" (include "tuist.clickhousePlaintextAdmitted" .) "tls" (include "tuist.clickhouseTLSServed" .) "suffix" "") }}
-{{- if not (include "tuist.clickhousePlaintextAdmitted" .) }}
-{{- /*
-The runtime revert of `only`, as a manifest rather than objects: an operator
-applies it with kubectl, so the chart never owns the policies and a deploy
-leaves them in place. NetworkPolicies add up, so they admit the plaintext
-ports again beside the policies above. See "Encrypting internal links" in the
-README.
-*/}}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse-plaintext-revert") }}
-  labels:
-    {{- include "tuist.labels" . | nindent 4 }}
-    app.kubernetes.io/component: clickhouse
-data:
-  networkpolicies.yaml: |
-    {{- include "tuist.clickhouseNetworkPolicies" (dict "root" . "plaintext" "true" "tls" "" "suffix" "-plaintext-revert") | nindent 4 }}
-{{- end }}
+{{- include "tuist.clickhouseNetworkPolicies" (dict "root" . "plaintext" (include "tuist.clickhousePlaintextAdmitted" .) "tls" (include "tuist.clickhouseTLSServed" .)) }}
 {{- end }}
 {{- end }}
 
@@ -141,7 +121,7 @@ data:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse-managed-ingress") }}{{ $p.suffix }}
+  name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse-managed-ingress") }}
   labels:
     {{- include "tuist.labels" . | nindent 4 }}
     app.kubernetes.io/component: clickhouse-managed-ingress
@@ -207,7 +187,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse-keeper-ingress") }}{{ $p.suffix }}
+  name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse-keeper-ingress") }}
   labels:
     {{- include "tuist.labels" . | nindent 4 }}
     app.kubernetes.io/component: clickhouse-keeper-ingress
