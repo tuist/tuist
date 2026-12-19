@@ -45,6 +45,9 @@ defmodule TuistWeb.RunnerJobReportsController do
   An API job's executor flushes on a short interval, so the response to it
   is how a cancellation reaches the VM: `{"cancel_requested": true}` once
   the caller asked to cancel the job.
+
+  A Postgres or ClickHouse pool that cannot serve the request answers 503
+  with `Retry-After`, which the hook and executor retry.
   """
   def logs(conn, params) do
     first_line_number = params |> Map.get("first_line_number", 1) |> to_integer(1)
@@ -68,6 +71,14 @@ defmodule TuistWeb.RunnerJobReportsController do
     else
       error -> render_error(conn, error, "runner log ingest")
     end
+  rescue
+    error in DBConnection.ConnectionError ->
+      Logger.warning("runners: log ingest unavailable", reason: inspect(error.reason))
+
+      conn
+      |> put_resp_header("retry-after", "1")
+      |> put_status(:service_unavailable)
+      |> json(%{error: "log ingest temporarily unavailable"})
   end
 
   @doc """
