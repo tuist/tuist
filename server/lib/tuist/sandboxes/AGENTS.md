@@ -173,10 +173,15 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   a resume fits without growing and waiting for the daemon to report it
   (admission was 866 ms p50, 3.1 s p99, against a 144 ms node resume, in
   December 2026); this costs one 8 GiB warm-runner slot per such node, so
-  watch CI queue p90 (about a minute is the limit). It keeps a growth, and the room (memory and CPU
-  guarantee) of an agent sandbox paused on the node, for five minutes, since
-  each deferred growth retires an idle warm runner and each shrink lets a new
-  one take the room; CI pressure or reclaim shrinks at once. No shrink,
+  watch CI queue p90 (about a minute is the limit). It keeps a growth for five
+  minutes, and the room (memory and CPU guarantee) of an agent sandbox paused
+  on the node for 30 minutes (`@resume_hold_seconds`), unless a placement
+  paused it for room, since each deferred growth retires an idle warm runner
+  and each shrink lets a new one take the room; CI pressure or reclaim shrinks
+  at once. That paused sandbox's room is held for its own resume: other
+  placements and resumes reserve around it and grow the carve-out, and take
+  it only when every other way would refuse them, so the hold never refuses
+  a create that fits. No shrink,
   urgent or not, goes below what the running bursting guests can reach (each
   one's boot memory plus its VMM, `burst_reach_bytes/1`): the daemon caps each
   VM's `memory.max` at its share of the carve-out's headroom, and shrinking

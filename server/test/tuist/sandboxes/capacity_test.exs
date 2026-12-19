@@ -1171,11 +1171,13 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.memory_limit_bytes(node_info(node)) == 9 * @gib
     end
 
-    test "a placement leaves the room held for a sandbox that paused a moment ago to its resume", %{template: template} do
+    test "a placement leaves the room held for a sandbox that paused 20 minutes ago to its resume", %{
+      template: template
+    } do
       node = connect_elastic(template, %{capacity: %{memory_bytes: 9 * @gib, cpus: 16}})
       resident(template, node)
       apply_resizes(node)
-      paused_at = DateTime.add(DateTime.utc_now(:second), -60, :second)
+      paused_at = DateTime.add(DateTime.utc_now(:second), -1200, :second)
 
       paused =
         sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096, paused_at: paused_at)
@@ -1188,6 +1190,24 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
       assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
       assert Capacity.memory_limit_bytes(node_info(node)) == 13 * @gib
+    end
+
+    test "a placement takes the room held for a resume when no node can grow", %{template: template} do
+      node =
+        connect_elastic(template, %{
+          capacity: %{memory_bytes: 9 * @gib, cpus: 16},
+          elastic: %{memory_ceiling_bytes: 9 * @gib}
+        })
+
+      resident(template, node)
+      apply_resizes(node)
+      paused_at = DateTime.add(DateTime.utc_now(:second), -60, :second)
+      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096, paused_at: paused_at)
+
+      # The carve-out is at its ceiling, so the new sandbox takes the paused
+      # one's room instead of being refused.
+      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+      assert Capacity.memory_limit_bytes(node_info(node)) == 9 * @gib
     end
 
     test "a resume goes ahead once the kubelet applied its growth, before the daemon reports it", %{
@@ -1353,9 +1373,9 @@ defmodule Tuist.Sandboxes.CapacityTest do
         })
 
       insert_row(node, "sandboxd-" <> node, 12 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
-      ten_minutes_ago = DateTime.add(DateTime.utc_now(:second), -600, :second)
+      an_hour_ago = DateTime.add(DateTime.utc_now(:second), -3600, :second)
       running = resident(template, node, 2048)
-      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 2048, paused_at: ten_minutes_ago)
+      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 2048, paused_at: an_hour_ago)
       stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
       stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
 
@@ -1368,7 +1388,7 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert limit == 3 * @gib
 
       # Once nothing runs there, paused sandboxes past the hold keep no room.
-      running |> Ecto.Changeset.change(state: :paused, paused_at: ten_minutes_ago) |> Repo.update!()
+      running |> Ecto.Changeset.change(state: :paused, paused_at: an_hour_ago) |> Repo.update!()
       assert {:ok, limit} = Capacity.shrink(node_info(node))
       assert limit == @gib
     end
@@ -1383,13 +1403,13 @@ defmodule Tuist.Sandboxes.CapacityTest do
       for _ <- 1..2,
           do: sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 8192, paused_at: ago.(60))
 
-      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 8192, paused_at: ago.(600))
+      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 8192, paused_at: ago.(3600))
       stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
       stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
 
       # The running guest and the two paused a minute ago (4160 + 2 × 8256
-      # MiB plus the reserve) round up to 21 GiB; the one paused ten minutes
-      # ago is not kept.
+      # MiB plus the reserve) round up to 21 GiB; the one paused an hour ago
+      # is not kept.
       assert {:ok, limit} = Capacity.shrink(node_info(node))
       assert limit == 21 * @gib
 

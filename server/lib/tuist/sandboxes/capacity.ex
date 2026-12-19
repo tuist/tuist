@@ -135,10 +135,11 @@ defmodule Tuist.Sandboxes.Capacity do
   @advisory_lock_namespace 7_302
   # Elastic carve-outs move in whole GiB.
   @carve_out_step_bytes @gib
-  # How long a carve-out keeps a growth, and the room of an agent sandbox
-  # that paused, before a shrink gives them back; CI pressure shrinks at
-  # once. Each growth the kubelet defers makes the runners-controller retire
-  # an idle warm runner, and a shrink lets a new one take the room, so
+  # How long a carve-out keeps a growth before a shrink gives it back (a
+  # paused agent sandbox's room has its own `@resume_hold_seconds`); CI
+  # pressure shrinks at once. Each growth the kubelet defers makes the
+  # runners-controller retire an idle warm runner, and a shrink lets a new
+  # one take the room, so
   # giving memory back between an Orb's pause and its next turn, or as a
   # remote execution worker's warm floor moves between workers, retired a
   # warm runner per cycle (production, November 2026).
@@ -151,6 +152,14 @@ defmodule Tuist.Sandboxes.Capacity do
   # against the node's own 144 ms resume (production, December 2026). CI
   # pressure still shrinks it at once.
   @resume_headroom_bytes 8 * @gib + @vm_overhead_bytes
+  # How long a node keeps a paused agent sandbox's memory and CPU guarantee
+  # for its resume (`recently_paused/1`). With the shrink hold's 5 minutes,
+  # 11 of 12 slow resumes from 19:08 to 20:08 UTC on 2026-12-17 came 12 to
+  # 73 minutes after their pause and grew the carve-out, 157 to 427 ms; 9
+  # came within 30 minutes. That day 251 of 809 pauses resumed within 5
+  # minutes and 160 more within 30. The hold is soft: a placement takes the
+  # room before it would be refused (`spend_held_room/3`).
+  @resume_hold_seconds 1_800
   @allocation_ttl_seconds 15
   @ci_reclaim_idle_seconds 10
   # How long a placement or resume waits for a growth to be reported, and
@@ -1614,8 +1623,12 @@ defmodule Tuist.Sandboxes.Capacity do
            nil <- grow_preferred(preferred, charge, reserve),
            nil <- reserve_first(others, reserve) do
         case place_by_reclaiming(ranked, charge, reserve) do
-          {:ok, node_name} -> {:ok, node_name, :reclaimed}
-          {:error, :no_capacity} -> place_by_growing(ranked, charge, reserve, prefer)
+          {:ok, node_name} ->
+            {:ok, node_name, :reclaimed}
+
+          {:error, :no_capacity} ->
+            with {:error, :no_capacity} <- place_by_growing(ranked, charge, reserve, prefer),
+                 do: spend_held_room(ranked, reserve, sandbox)
         end
       end
 
@@ -1637,6 +1650,21 @@ defmodule Tuist.Sandboxes.Capacity do
     end
 
     with {:ok, node_name, _path} <- result, do: {:ok, node_name}
+  end
+
+  # The resume hold is soft: a placement every node refused, by room, by
+  # pausing idle sandboxes and by growing, takes the room held for paused
+  # sandboxes' resumes instead of being refused. Those resumes grow the
+  # carve-out again, as they did before the hold.
+  defp spend_held_room(ranked, reserve, %Sandbox{} = sandbox) do
+    case ranked |> Enum.map(&Map.put(&1, :spend_hold, true)) |> reserve_first(reserve) do
+      {:ok, node_name, _path} ->
+        Logger.info("sandboxes: a placement took room held for a resume", sandbox_id: sandbox.id, node: node_name)
+        {:ok, node_name, :held_room}
+
+      nil ->
+        {:error, :no_capacity}
+    end
   end
 
   defp reserve_first(nodes, reserve) do
@@ -1737,9 +1765,10 @@ defmodule Tuist.Sandboxes.Capacity do
         with true <- admit_phase(:disk, fn -> disk_space?(node, sandbox) and resume_disk_room?(node, sandbox) end),
              :no_capacity <- reserve.(node),
              {:error, :no_capacity} <- admit_phase(:reclaim, fn -> reclaim_and_reserve(node, charge, reserve) end),
-             {:ok, grown} <- admit_phase(:grow, fn -> grow_for_resume(Map.put(node, :resuming, sandbox.id), charge) end),
-             :ok <- reserve.(grown) do
-          admitted(sandbox)
+             :no_capacity <- grow_and_reserve(node, sandbox, charge, reserve),
+             # The resume hold is soft for other sandboxes' resumes too.
+             :no_capacity <- admit_phase(:spend_hold, fn -> reserve.(Map.put(node, :spend_hold, true)) end) do
+          {:error, :no_capacity}
         else
           :ok ->
             admitted(sandbox)
@@ -1764,6 +1793,14 @@ defmodule Tuist.Sandboxes.Capacity do
       # sandbox paused and the next resume is budgeted once it connects.
       {:error, :not_connected} = error ->
         error
+    end
+  end
+
+  defp grow_and_reserve(node, sandbox, charge, reserve) do
+    case admit_phase(:grow, fn -> grow_for_resume(Map.put(node, :resuming, sandbox.id), charge) end) do
+      {:ok, grown} -> reserve.(grown)
+      {:error, :no_capacity} -> :no_capacity
+      other -> other
     end
   end
 
@@ -2461,14 +2498,16 @@ defmodule Tuist.Sandboxes.Capacity do
 
   defp at_least_floor(row, _floor), do: row
 
-  # Agent sandboxes on the node that paused within the hold: most resume
-  # for their session's next turn, so the carve-out keeps their memory and
-  # CPU guarantee for them.
+  # Agent sandboxes on the node that paused within the resume hold: most
+  # resume for their session's next turn, so the carve-out keeps their
+  # memory and CPU guarantee for them. A sandbox a placement paused for room
+  # (`paused_for_room`) is not kept: its memory went to that placement.
   defp recently_paused(node_name) do
     Repo.all(
       from s in Sandbox,
         where: s.node_name == ^node_name and s.purpose == :agent and s.state == :paused,
-        where: s.paused_at > ago(@shrink_hold_seconds, "second")
+        where: s.paused_at > ago(@resume_hold_seconds, "second"),
+        where: is_nil(s.paused_for_room) or not s.paused_for_room
     )
   end
 
@@ -2478,18 +2517,18 @@ defmodule Tuist.Sandboxes.Capacity do
   # room went to whatever came next: from 13:05 to 14:05 UTC on 2026-12-17,
   # 14 of 16 resumes that grew the carve-out (150 to 340 ms) followed another
   # create or resume on their node since their pause, against 8 of 22 that
-  # did not grow. CI pressure takes it, as it does in the shrink. A sandbox
-  # a placement paused for room (`paused_for_room`) holds none: its memory
-  # went to that placement.
+  # did not grow. CI pressure takes it, as it does in the shrink, and so
+  # does a placement that would otherwise be refused (a node map with
+  # `:spend_hold`, `spend_held_room/3`).
   defp held_resume_bytes(%{name: node_name} = node) do
-    if execution_daemon?(node) or ci_reclaim?(node_name) do
+    if execution_daemon?(node) or Map.get(node, :spend_hold, false) or ci_reclaim?(node_name) do
       0
     else
       resuming = Map.get(node, :resuming)
 
       node_name
       |> recently_paused()
-      |> Enum.reject(&(&1.id == resuming or &1.paused_for_room == true))
+      |> Enum.reject(&(&1.id == resuming))
       |> Enum.map(&charge_bytes/1)
       |> Enum.sum()
     end
