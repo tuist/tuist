@@ -121,28 +121,36 @@ be observed a few seconds late; a claim without that label is not covered
 (the controller's claim templates always carry it). Local kind 1.34 harness
 only; not yet installed on a hosted cluster.
 
-**Key-service transport (v2 deployed; v3 implemented, not yet deployed):** the
-key service no longer trusts the TLS terminators on the public edge. Each fetch
-mints a pod-bound token whose only audience is the SHA-256 of that request's
-X25519 key, so a terminator replaying the token with its own key fails
-TokenReview, and a replay with the original key yields only a response sealed
-to the plugin. The response is additionally keyed by a static server X25519 key
-that the plugin pins, and the AAD binds volume id and key version, so a
-terminator cannot forge or relabel a passphrase. A terminator still sees
-request metadata (volume ids, timing) and can deny service. A compromised node
-plugin can still fetch keys for volumes pinned to its own node; that boundary
-is unchanged. As of 2026-12-03 this v2 transport is live wherever the plugin
-runs with a pinned key (staging, canary and production) and for sandboxd's
-node data key on staging.
+**Key-service transport (hybrid v3, the only transport):** the key service
+does not trust the TLS terminators on the public edge. Each fetch carries a
+fresh X25519 key and a fresh ML-KEM-768 key and mints a pod-bound token whose
+only audience is the SHA-256 of both, so a terminator replaying the token with
+its own keys fails TokenReview, and a replay with the original keys yields
+only a response sealed to the plugin. The sealing key is derived from the
+ML-KEM shared secret and two X25519 secrets, one with a static server key the
+plugin pins, so recorded traffic stays secret unless both X25519 and ML-KEM-768
+break, and only the key service can produce a response that opens. The AAD
+binds volume id and key version, so a terminator cannot forge or relabel a
+passphrase. A client refuses an answer without the ML-KEM ciphertext. A
+terminator still sees request metadata (volume ids, timing) and can deny
+service. A compromised node plugin can still fetch keys for volumes pinned to
+its own node; that boundary is unchanged. The server's ML-KEM encapsulation is
+pure Elixir and not constant time; its secrets are single-use, and a leak of
+them leaves the transport as strong as X25519 alone (see
+`Tuist.Kura.VolumeKeys.MLKEM768`). The Kura CSI plugin, Linux sandboxd's
+data-key init container and the macOS tart-kubelet hosts all speak it, and the
+server answers a request without an ML-KEM key with 400
+`v2_transport_refused`.
 
-v2 is X25519 only, so traffic recorded today opens once X25519 does. The v3
-transport adds a fresh ML-KEM-768 key per request, hashed into the token
-audience with the X25519 key, and derives the sealing key from the ML-KEM
-shared secret and both X25519 secrets, so recorded traffic stays secret unless
-both break. A v3 client refuses a v3 answer without the ML-KEM ciphertext. The
-server's ML-KEM encapsulation is pure Elixir and not constant time; its
-secrets are single-use, and a leak of them leaves the transport as strong as
-v2 (see `Tuist.Kura.VolumeKeys.MLKEM768`).
+The classical X25519-only v2 transport and the `v3-fallback` client mode were
+removed on 19 Dec 2026, after every client in staging, canary and production
+ran strict v3 and the server refused v2. The clients no longer read
+`KEY_TRANSPORT` or `KEY_TRANSPORT_PERCENT`. The charts still pass the
+`kura-volumes-csi-key-transport` (`kura-volumes`) and `sandboxd-key-transport`
+(`tuist-sandboxes`) ConfigMaps through an optional `envFrom`, because a client
+image from before the removal reads an empty `KEY_TRANSPORT` as v2. Remove
+both `envFrom` entries, then the ConfigMaps, once the CSI image and sandboxd
+built from this change run in every environment.
 
 Enabling the transport per environment requires an operator, in order:
 generate an X25519 keypair offline; store the base64 private key in the
@@ -151,83 +159,6 @@ environment vault as item `KURA_VOLUME_TRANSPORT_KEYS`, field `value`; set
 `kuraVolumesCSI.keyServicePublicKey` and explicitly upgrade the CSI digest.
 Mounted volumes are unaffected by any step. To rotate, prepend the new private
 key, deploy, re-pin the plugin, then remove the old key.
-
-Moving an environment to v3 is a switch on the clients, flipped deliberately
-at runtime; merging the code changes nothing, because the clients default to
-v2 and the server accepts both. The switch is two optional ConfigMaps that no
-chart renders, so a deploy never resets them and every revert is a kubectl
-command: `kura-volumes-csi-key-transport` in `kura-volumes` (the CSI plugin
-reads it through `envFrom` at start) and `sandboxd-key-transport` in
-`tuist-sandboxes` (the data-key init container reads it on each Pod's next
-start, never restarting a running sandbox). Each holds `KEY_TRANSPORT` (`v2`,
-`v3-fallback` or `v3`; missing means `v2`, and a value a client does not know
-keeps `v2` with an error log) and optionally `KEY_TRANSPORT_PERCENT` (0 to
-100, nodes picked by a hash of their name). Never add either name to a
-chart's `env`, which beats `envFrom`. Steps, each with its revert:
-
-1. Deploy a server that accepts v3 (any ordinary deploy). Revert: roll the
-   server back; no client asks for v3 yet.
-2. Ship clients that know the switch, with no ConfigMap, so still on v2:
-   dispatch the CSI image and upgrade its digest; sandboxd's data-key ships
-   with ordinary deploys. Revert: the previous digest or deploy; nothing reads
-   the switch yet.
-3. Switch to `v3-fallback`:
-
-   ```sh
-   kubectl -n kura-volumes create configmap kura-volumes-csi-key-transport \
-     --from-literal=KEY_TRANSPORT=v3-fallback   # optionally KEY_TRANSPORT_PERCENT=10
-   kubectl -n kura-volumes rollout restart daemonset   # every CSI plugin DaemonSet
-   kubectl -n tuist-sandboxes create configmap sandboxd-key-transport \
-     --from-literal=KEY_TRANSPORT=v3-fallback
-   ```
-
-   Watch the server's `issued ... over v3` logs and the clients' `retrying
-   over v2` warnings. Revert, taking effect as the plugin pods restart (one
-   node at a time per DaemonSet, so about 36 pod restarts in production) and
-   on each sandbox Pod's next start:
-
-   ```sh
-   kubectl -n kura-volumes patch configmap kura-volumes-csi-key-transport \
-     --type merge -p '{"data":{"KEY_TRANSPORT":"v2"}}'
-   kubectl -n kura-volumes rollout restart daemonset   # every CSI plugin DaemonSet
-   kubectl -n tuist-sandboxes patch configmap sandboxd-key-transport \
-     --type merge -p '{"data":{"KEY_TRANSPORT":"v2"}}'
-   ```
-
-   A server rollback past step 1 is also safe here: clients get 401 and
-   repeat over v2.
-4. Later, as its own change: patch `KEY_TRANSPORT` to `v3`, which removes that
-   fallback (an active man in the middle can otherwise force v2 by answering
-   401). From here the server cannot roll back past step 1: a server before
-   v3 refuses every fetch, so no volume stages and no sandbox node opens its
-   data until the server rolls forward or the switch is patched back to
-   `v3-fallback` (and the plugin restarted). No key is lost either way; they
-   stay in the database.
-5. Only once every client in every environment runs `v3` (Kura CSI, Linux
-   sandboxd, and the macOS tart-kubelet hosts, which still hard-code
-   `v3-fallback`): stop accepting v2 on the server. The switch is
-   `TUIST_KEY_TRANSPORT_REQUIRE_V3`, off by default and never a Helm value; it
-   lives in the operator-owned `tuist-tuist-server-overrides` ConfigMap
-   (`server/docs/signature-algorithms.md`, "Where the switches live"), per
-   environment (`tuist-staging`, `tuist-canary`, `tuist`):
-
-   ```sh
-   kubectl -n tuist-staging patch configmap tuist-tuist-server-overrides \
-     --type merge -p '{"data":{"TUIST_KEY_TRANSPORT_REQUIRE_V3":"1"}}'
-   kubectl -n tuist-staging rollout restart deploy/tuist-tuist-server
-   ```
-
-   Before flipping, the server's `issued ... over v2` logs must be gone. After,
-   both endpoints answer an authenticated v2 request with 400
-   `v2_transport_refused` and log a `refused a v2 key request for <volume/node>`
-   warning naming who still sends v2. It is deliberately not 401: `v3-fallback`
-   clients repeat over v2 only on 401, and treat any other 4xx as permanent, so
-   a straggler fails loudly instead of looping. Revert: patch the value to `0`
-   (or delete the key) and restart the server again; v2 is accepted as the
-   pods come back.
-
-Cleanup later, once step 5 ships everywhere: remove the v2 and `v3-fallback`
-paths from both clients, the `envFrom` entries and both ConfigMaps.
 
 RBAC still lets the distributed provisioner manage cluster-scoped PVs, which
 cannot be namespace-scoped. Five fail-closed ValidatingAdmissionPolicies (the claim/node policy above and four below) add

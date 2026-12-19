@@ -8,15 +8,11 @@
 //     pinned here, so only the key service can produce a response that opens.
 //     The key version is authenticated with the volume id.
 //
-// Transport selects the protocol. v2 (the default) is X25519 only. v3 adds a
-// fresh ML-KEM-768 key whose hash joins the audience, and mixes an ML-KEM
-// shared secret into the sealing key, so recorded traffic stays secret unless
-// both X25519 and ML-KEM-768 are broken; a v3 response without its ML-KEM
-// ciphertext is refused, never opened classically. v3-fallback asks for v3
-// and repeats the request over v2 when the key service answers 401, which is
-// what a server that predates v3 answers: it keeps a server rollback from
-// taking nodes down while the rollout is reversible, at the cost of letting an
-// active man in the middle force v2.
+// The only transport is the hybrid v3: each request also carries a fresh
+// ML-KEM-768 key whose hash joins the audience, and an ML-KEM shared secret is
+// mixed into the sealing key, so recorded traffic stays secret unless both
+// X25519 and ML-KEM-768 are broken. A response without its ML-KEM ciphertext
+// is refused.
 package volumekeys
 
 import (
@@ -30,7 +26,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -47,12 +42,10 @@ import (
 )
 
 const (
-	Path          = "/_internal/kura/volume-keys"
-	TransportInfo = "kura-volume-key-transport/v3"
-	// ClassicalTransportInfo is the HKDF info of the X25519-only v2 transport.
-	ClassicalTransportInfo = "kura-volume-key-transport/v2"
-	AudiencePrefix         = "kura-volume-keys.tuist.dev/v2/"
-	KeySize                = 32
+	Path           = "/_internal/kura/volume-keys"
+	TransportInfo  = "kura-volume-key-transport/v3"
+	AudiencePrefix = "kura-volume-keys.tuist.dev/v2/"
+	KeySize        = 32
 
 	requestTimeout   = 15 * time.Second
 	maxResponseBytes = 64 << 10
@@ -63,52 +56,9 @@ type TokenSource interface {
 	Token(ctx context.Context, audience string) (string, error)
 }
 
-// Transport is the key-transport protocol a client speaks.
-type Transport string
-
-const (
-	TransportV2         Transport = "v2"
-	TransportV3Fallback Transport = "v3-fallback"
-	TransportV3         Transport = "v3"
-)
-
-// ParseTransport resolves KEY_TRANSPORT and KEY_TRANSPORT_PERCENT for node.
-// An empty mode is v2. A percent below 100 keeps the nodes outside that
-// share, chosen by a hash of the node name so a node keeps its choice across
-// restarts, on v2.
-func ParseTransport(mode, percent, node string) (Transport, error) {
-	transport := Transport(strings.TrimSpace(mode))
-	switch transport {
-	case "":
-		return TransportV2, nil
-	case TransportV2, TransportV3Fallback, TransportV3:
-	default:
-		return "", fmt.Errorf("KEY_TRANSPORT %q is not v2, v3-fallback or v3", mode)
-	}
-	share := 100
-	if percent = strings.TrimSpace(percent); percent != "" {
-		var err error
-		if share, err = strconv.Atoi(percent); err != nil || share < 0 || share > 100 {
-			return "", fmt.Errorf("KEY_TRANSPORT_PERCENT %q is not an integer from 0 to 100", percent)
-		}
-	}
-	if transport != TransportV2 && NodeBucket(node) >= share {
-		return TransportV2, nil
-	}
-	return transport, nil
-}
-
-// NodeBucket places node in one of 100 stable buckets: the first four bytes
-// of SHA-256(node), big-endian, modulo 100. sandboxd's nodekey uses the same.
-func NodeBucket(node string) int {
-	sum := sha256.Sum256([]byte(node))
-	return int(binary.BigEndian.Uint32(sum[:4]) % 100)
-}
-
 type Client struct {
 	endpoint     string
 	serverPublic *ecdh.PublicKey
-	transport    Transport
 	tokens       TokenSource
 	http         *http.Client
 	attempts     int
@@ -125,9 +75,6 @@ func WithRetry(attempts int, backoff time.Duration) Option {
 }
 
 func WithLogger(l *slog.Logger) Option { return func(cl *Client) { cl.logger = l } }
-
-// WithTransport selects the protocol; the default is v2.
-func WithTransport(t Transport) Option { return func(cl *Client) { cl.transport = t } }
 
 // ParseServerPublicKey decodes the pinned base64 X25519 key-service key.
 func ParseServerPublicKey(encoded string) (*ecdh.PublicKey, error) {
@@ -146,7 +93,6 @@ func New(baseURL string, serverPublic *ecdh.PublicKey, tokens TokenSource, opts 
 	c := &Client{
 		endpoint:     strings.TrimRight(baseURL, "/") + Path,
 		serverPublic: serverPublic,
-		transport:    TransportV2,
 		tokens:       tokens,
 		http:         &http.Client{},
 		attempts:     4,
@@ -160,8 +106,7 @@ func New(baseURL string, serverPublic *ecdh.PublicKey, tokens TokenSource, opts 
 }
 
 // Audience is the token audience that authorizes a request for clientPublic
-// and mlkemPublic: SHA-256(clientPublic || mlkemPublic). A v2 request has no
-// mlkemPublic, so its audience is SHA-256(clientPublic).
+// and mlkemPublic: SHA-256(clientPublic || mlkemPublic).
 func Audience(clientPublic, mlkemPublic []byte) string {
 	h := sha256.New()
 	h.Write(clientPublic)
@@ -174,7 +119,7 @@ type request struct {
 	PublicKey       string `json:"public_key"`
 	ServerPublicKey string `json:"server_public_key"`
 	KeyVersion      int    `json:"key_version,omitempty"`
-	MLKEMPublicKey  string `json:"mlkem_public_key,omitempty"`
+	MLKEMPublicKey  string `json:"mlkem_public_key"`
 }
 
 type response struct {
@@ -183,15 +128,6 @@ type response struct {
 	Nonce              string `json:"nonce"`
 	Ciphertext         string `json:"ciphertext"`
 	MLKEMCiphertext    string `json:"mlkem_ciphertext"`
-}
-
-// unauthorizedError is a 401 from the key service. It surfaces as
-// PermissionDenied; v3-fallback repeats the request over v2 on it.
-type unauthorizedError struct{ err error }
-
-func (e unauthorizedError) Error() string { return e.err.Error() }
-func (e unauthorizedError) GRPCStatus() *status.Status {
-	return status.New(codes.PermissionDenied, e.err.Error())
 }
 
 type retryableError struct{ err error }
@@ -215,7 +151,7 @@ func (c *Client) Fetch(ctx context.Context, volumeID string, version int) ([]byt
 	var lastErr error
 	delay := c.backoff
 	for attempt := 1; attempt <= c.attempts; attempt++ {
-		key, keyVersion, err := c.fetchOnce(ctx, volumeID, version)
+		key, keyVersion, err := c.exchange(ctx, volumeID, version)
 		if err == nil {
 			return key, keyVersion, nil
 		}
@@ -238,24 +174,7 @@ func (c *Client) Fetch(ctx context.Context, volumeID string, version int) ([]byt
 	return nil, 0, status.Errorf(codes.Unavailable, "fetch volume key: %v", lastErr)
 }
 
-func (c *Client) fetchOnce(ctx context.Context, volumeID string, version int) ([]byte, int, error) {
-	switch c.transport {
-	case TransportV3:
-		return c.exchange(ctx, volumeID, version, true)
-	case TransportV3Fallback:
-		key, keyVersion, err := c.exchange(ctx, volumeID, version, true)
-		var unauthorized unauthorizedError
-		if !errors.As(err, &unauthorized) {
-			return key, keyVersion, err
-		}
-		c.logger.Warn("key service refused the v3 transport; retrying over v2", "volume_id", volumeID, "error", err)
-		return c.exchange(ctx, volumeID, version, false)
-	default:
-		return c.exchange(ctx, volumeID, version, false)
-	}
-}
-
-func (c *Client) exchange(ctx context.Context, volumeID string, version int, hybrid bool) ([]byte, int, error) {
+func (c *Client) exchange(ctx context.Context, volumeID string, version int) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 
@@ -264,14 +183,11 @@ func (c *Client) exchange(ctx context.Context, volumeID string, version int, hyb
 		return nil, 0, status.Errorf(codes.Internal, "generate ephemeral key: %v", err)
 	}
 	clientPublic := private.PublicKey().Bytes()
-	var decapsulationKey *mlkem.DecapsulationKey768
-	var mlkemPublic []byte
-	if hybrid {
-		if decapsulationKey, err = mlkem.GenerateKey768(); err != nil {
-			return nil, 0, status.Errorf(codes.Internal, "generate ML-KEM-768 key: %v", err)
-		}
-		mlkemPublic = decapsulationKey.EncapsulationKey().Bytes()
+	decapsulationKey, err := mlkem.GenerateKey768()
+	if err != nil {
+		return nil, 0, status.Errorf(codes.Internal, "generate ML-KEM-768 key: %v", err)
 	}
+	mlkemPublic := decapsulationKey.EncapsulationKey().Bytes()
 	bearer, err := c.tokens.Token(ctx, Audience(clientPublic, mlkemPublic))
 	if err != nil {
 		var retryable retryableError
@@ -285,7 +201,7 @@ func (c *Client) exchange(ctx context.Context, volumeID string, version int, hyb
 		PublicKey:       base64.StdEncoding.EncodeToString(clientPublic),
 		ServerPublicKey: base64.StdEncoding.EncodeToString(c.serverPublic.Bytes()),
 		KeyVersion:      version,
-		MLKEMPublicKey:  encodeOptional(mlkemPublic),
+		MLKEMPublicKey:  base64.StdEncoding.EncodeToString(mlkemPublic),
 	})
 	if err != nil {
 		return nil, 0, status.Errorf(codes.Internal, "encode request: %v", err)
@@ -326,22 +242,8 @@ func (c *Client) exchange(ctx context.Context, volumeID string, version int, hyb
 	if err != nil {
 		return nil, 0, status.Errorf(codes.Internal, "open volume key: %v", err)
 	}
-	c.logger.Debug("fetched volume key", "volume_id", volumeID, "key_version", sealed.KeyVersion, "transport", transportName(hybrid))
+	c.logger.Debug("fetched volume key", "volume_id", volumeID, "key_version", sealed.KeyVersion)
 	return key, sealed.KeyVersion, nil
-}
-
-func encodeOptional(raw []byte) string {
-	if raw == nil {
-		return ""
-	}
-	return base64.StdEncoding.EncodeToString(raw)
-}
-
-func transportName(hybrid bool) Transport {
-	if hybrid {
-		return TransportV3
-	}
-	return TransportV2
 }
 
 func statusError(code int, payload []byte) error {
@@ -356,9 +258,7 @@ func statusError(code int, payload []byte) error {
 	switch {
 	case code >= 500:
 		return retryableError{err}
-	case code == http.StatusUnauthorized:
-		return unauthorizedError{err}
-	case code == http.StatusForbidden:
+	case code == http.StatusUnauthorized, code == http.StatusForbidden:
 		return status.Error(codes.PermissionDenied, err.Error())
 	case code == http.StatusNotFound:
 		return status.Error(codes.NotFound, err.Error())
@@ -367,25 +267,22 @@ func statusError(code int, payload []byte) error {
 	}
 }
 
-// open opens a v3 response when decapsulationKey is set and a v2 one when it
-// is nil.
+// open opens a v3 response.
 func open(private *ecdh.PrivateKey, decapsulationKey *mlkem.DecapsulationKey768, serverStatic *ecdh.PublicKey, volumeID string, sealed response) ([]byte, error) {
-	var mlkemShared, mlkemCiphertext []byte
-	if decapsulationKey != nil {
-		// A v3 request answered without an ML-KEM ciphertext is refused
-		// rather than opened with the classical derivation.
-		if sealed.MLKEMCiphertext == "" {
-			return nil, errors.New("response has no mlkem_ciphertext; the key service did not use the hybrid transport")
-		}
-		var err error
-		if mlkemCiphertext, err = base64.StdEncoding.DecodeString(sealed.MLKEMCiphertext); err != nil {
-			return nil, fmt.Errorf("mlkem_ciphertext: %w", err)
-		}
-		if mlkemShared, err = decapsulationKey.Decapsulate(mlkemCiphertext); err != nil {
-			return nil, fmt.Errorf("mlkem_ciphertext: %w", err)
-		}
-		defer clear(mlkemShared)
+	// An answer without an ML-KEM ciphertext is refused: the key service did
+	// not use the hybrid transport.
+	if sealed.MLKEMCiphertext == "" {
+		return nil, errors.New("response has no mlkem_ciphertext; the key service did not use the hybrid transport")
 	}
+	mlkemCiphertext, err := base64.StdEncoding.DecodeString(sealed.MLKEMCiphertext)
+	if err != nil {
+		return nil, fmt.Errorf("mlkem_ciphertext: %w", err)
+	}
+	mlkemShared, err := decapsulationKey.Decapsulate(mlkemCiphertext)
+	if err != nil {
+		return nil, fmt.Errorf("mlkem_ciphertext: %w", err)
+	}
+	defer clear(mlkemShared)
 	ephemeralBytes, err := base64.StdEncoding.DecodeString(sealed.EphemeralPublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("ephemeral_public_key: %w", err)
@@ -412,21 +309,16 @@ func open(private *ecdh.PrivateKey, decapsulationKey *mlkem.DecapsulationKey768,
 		return nil, err
 	}
 	defer clear(staticShared)
-	var sealingKey []byte
-	if decapsulationKey != nil {
-		sealingKey, err = SealingKey(Secrets{
-			MLKEMShared:     mlkemShared,
-			EphemeralShared: ephemeralShared,
-			StaticShared:    staticShared,
-			ServerEphemeral: ephemeralBytes,
-			ClientPublic:    private.PublicKey().Bytes(),
-			ServerStatic:    serverStatic.Bytes(),
-			MLKEMPublic:     decapsulationKey.EncapsulationKey().Bytes(),
-			MLKEMCiphertext: mlkemCiphertext,
-		})
-	} else {
-		sealingKey, err = ClassicalSealingKey(ephemeralShared, staticShared, ephemeralBytes, private.PublicKey().Bytes(), serverStatic.Bytes())
-	}
+	sealingKey, err := SealingKey(Secrets{
+		MLKEMShared:     mlkemShared,
+		EphemeralShared: ephemeralShared,
+		StaticShared:    staticShared,
+		ServerEphemeral: ephemeralBytes,
+		ClientPublic:    private.PublicKey().Bytes(),
+		ServerStatic:    serverStatic.Bytes(),
+		MLKEMPublic:     decapsulationKey.EncapsulationKey().Bytes(),
+		MLKEMCiphertext: mlkemCiphertext,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -472,15 +364,6 @@ func SealingKey(s Secrets) ([]byte, error) {
 	defer clear(ikm)
 	salt := concat(s.ServerEphemeral, s.ClientPublic, s.ServerStatic, s.MLKEMPublic, s.MLKEMCiphertext)
 	return hkdf.Key(sha256.New, ikm, salt, TransportInfo, 32)
-}
-
-// ClassicalSealingKey is the v2 key: HKDF-SHA256(ikm = X25519(ephemeral) ||
-// X25519(static), salt = server ephemeral public || client public || server
-// static public, info = "kura-volume-key-transport/v2").
-func ClassicalSealingKey(ephemeralShared, staticShared, serverEphemeral, clientPublic, serverStatic []byte) ([]byte, error) {
-	ikm := concat(ephemeralShared, staticShared)
-	defer clear(ikm)
-	return hkdf.Key(sha256.New, ikm, concat(serverEphemeral, clientPublic, serverStatic), ClassicalTransportInfo, 32)
 }
 
 func concat(parts ...[]byte) []byte {

@@ -19,7 +19,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -86,8 +85,8 @@ func TestSealingKeyMatchesTheSharedVector(t *testing.T) {
 
 // sealed mirrors the server with an independent HKDF: it seals key to the
 // client public key with the static key and AAD = volume id and key version.
-// classical seals with the v2 derivation and no ML-KEM ciphertext, as a
-// server that predates v3 (or a downgrading terminator) would answer.
+// classical seals with the X25519-only derivation and no ML-KEM ciphertext,
+// as a downgrading terminator would answer.
 type sealed struct {
 	static     *ecdh.PrivateKey
 	volumeID   string
@@ -310,7 +309,7 @@ func TestFetch(t *testing.T) {
 			defer server.Close()
 
 			client := New(server.URL+"/", static.PublicKey(), tokens,
-				WithHTTPClient(server.Client()), WithRetry(3, time.Millisecond), WithTransport(TransportV3))
+				WithHTTPClient(server.Client()), WithRetry(3, time.Millisecond))
 			got, _, err := client.Fetch(context.Background(), testVolumeID, 0)
 			if status.Code(err) != tt.wantCode {
 				t.Fatalf("code = %v (%v), want %v", status.Code(err), err, tt.wantCode)
@@ -337,7 +336,7 @@ func TestFetchMintsATokenPerRequestKey(t *testing.T) {
 	defer server.Close()
 
 	tokens := &fakeTokens{}
-	client := New(server.URL, static.PublicKey(), tokens, WithHTTPClient(server.Client()), WithRetry(2, time.Millisecond), WithTransport(TransportV3))
+	client := New(server.URL, static.PublicKey(), tokens, WithHTTPClient(server.Client()), WithRetry(2, time.Millisecond))
 	_, _, _ = client.Fetch(context.Background(), testVolumeID, 0)
 	if len(requests) != 2 || requests[0].PublicKey == requests[1].PublicKey || requests[0].MLKEMPublicKey == requests[1].MLKEMPublicKey {
 		t.Fatalf("requests = %v, want two with distinct keys", requests)
@@ -391,7 +390,7 @@ func TestFetchRecoversAfterTransientFailure(t *testing.T) {
 	defer server.Close()
 
 	client := New(server.URL, static.PublicKey(), &fakeTokens{},
-		WithHTTPClient(server.Client()), WithRetry(3, time.Millisecond), WithTransport(TransportV3))
+		WithHTTPClient(server.Client()), WithRetry(3, time.Millisecond))
 	got, _, err := client.Fetch(context.Background(), testVolumeID, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -436,163 +435,13 @@ func TestFetchKeyVersion(t *testing.T) {
 			}))
 			defer server.Close()
 
-			client := New(server.URL, static.PublicKey(), &fakeTokens{}, WithHTTPClient(server.Client()), WithRetry(1, time.Millisecond), WithTransport(TransportV3))
+			client := New(server.URL, static.PublicKey(), &fakeTokens{}, WithHTTPClient(server.Client()), WithRetry(1, time.Millisecond))
 			got, version, err := client.Fetch(context.Background(), testVolumeID, tt.requested)
 			requireCode(t, err, tt.wantCode)
 			if version != tt.wantVersion || bytes.Equal(got, key) != tt.wantKeyResult {
 				t.Fatalf("version = %d, key returned = %v", version, got != nil)
 			}
 		})
-	}
-}
-
-// keyService answers the way the server does: a request with an ML-KEM key
-// gets the v3 seal when the server speaks v3. A server that predates v3
-// ignores the ML-KEM key, so it checks the token against the X25519-only
-// audience and answers 401 to a v3 request.
-type keyService struct {
-	t        *testing.T
-	static   *ecdh.PrivateKey
-	key      []byte
-	speaksV3 bool
-	mu       sync.Mutex
-	requests []request
-}
-
-func (k *keyService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var req request
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	k.mu.Lock()
-	k.requests = append(k.requests, req)
-	k.mu.Unlock()
-	clientPublic, _ := base64.StdEncoding.DecodeString(req.PublicKey)
-	mlkemPublic, _ := base64.StdEncoding.DecodeString(req.MLKEMPublicKey)
-	if !k.speaksV3 || len(mlkemPublic) == 0 {
-		mlkemPublic = nil
-	}
-	if r.Header.Get("Authorization") != "Bearer token-for:"+Audience(clientPublic, mlkemPublic) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"unauthenticated"}`))
-		return
-	}
-	_ = json.NewEncoder(w).Encode(sealed{static: k.static, volumeID: req.VolumeID, keyVersion: 1, classical: mlkemPublic == nil}.seal(k.t, req, k.key))
-}
-
-func TestFetchTransports(t *testing.T) {
-	key := bytes.Repeat([]byte{0x5a}, KeySize)
-	tests := []struct {
-		name      string
-		transport Transport // "" is the default
-		speaksV3  bool
-		wantCode  codes.Code
-		// The ML-KEM key presence of each request the server saw.
-		wantRequests []bool
-	}{
-		{name: "the default is v2, against a v3 server", speaksV3: true, wantRequests: []bool{false}},
-		{name: "the default is v2, against a server before v3", wantRequests: []bool{false}},
-		{name: "v3-fallback uses v3 on a v3 server", transport: TransportV3Fallback, speaksV3: true, wantRequests: []bool{true}},
-		{name: "v3-fallback repeats over v2 on a server before v3", transport: TransportV3Fallback, wantRequests: []bool{true, false}},
-		{name: "v3 uses v3 on a v3 server", transport: TransportV3, speaksV3: true, wantRequests: []bool{true}},
-		{name: "v3 never falls back", transport: TransportV3, wantCode: codes.PermissionDenied, wantRequests: []bool{true}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			service := &keyService{t: t, static: newStatic(t), key: key, speaksV3: tt.speaksV3}
-			server := httptest.NewTLSServer(service)
-			defer server.Close()
-			opts := []Option{WithHTTPClient(server.Client()), WithRetry(1, time.Millisecond)}
-			if tt.transport != "" {
-				opts = append(opts, WithTransport(tt.transport))
-			}
-			got, _, err := New(server.URL, service.static.PublicKey(), &fakeTokens{}, opts...).Fetch(context.Background(), testVolumeID, 0)
-			requireCode(t, err, tt.wantCode)
-			if tt.wantCode == codes.OK && !bytes.Equal(got, key) {
-				t.Fatalf("key = %x, want %x", got, key)
-			}
-			var sent []bool
-			for _, req := range service.requests {
-				sent = append(sent, req.MLKEMPublicKey != "")
-			}
-			if !slices.Equal(sent, tt.wantRequests) {
-				t.Fatalf("requests with an ML-KEM key = %v, want %v", sent, tt.wantRequests)
-			}
-		})
-	}
-}
-
-// Only a 401 triggers the fallback: a v3 request answered classically is
-// refused, not reopened over v2.
-func TestFetchFallbackDoesNotOpenAClassicalAnswerToV3(t *testing.T) {
-	static := newStatic(t)
-	var hits atomic.Int32
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		var req request
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		_ = json.NewEncoder(w).Encode(sealed{static: static, volumeID: req.VolumeID, keyVersion: 1, classical: true}.seal(t, req, bytes.Repeat([]byte{1}, KeySize)))
-	}))
-	defer server.Close()
-	client := New(server.URL, static.PublicKey(), &fakeTokens{}, WithHTTPClient(server.Client()), WithRetry(1, time.Millisecond), WithTransport(TransportV3Fallback))
-	_, _, err := client.Fetch(context.Background(), testVolumeID, 0)
-	requireCode(t, err, codes.Internal)
-	if hits.Load() != 1 {
-		t.Fatalf("hits = %d, want 1", hits.Load())
-	}
-}
-
-// Any other refusal fails the v3 request as it is: repeating over v2 on a 400
-// (an ML-KEM key the server rejects), 403 or 404 would hand an attacker more
-// ways to force v2.
-func TestFetchFallbackRepeatsOnlyOn401(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			var requests []bool
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var req request
-				_ = json.NewDecoder(r.Body).Decode(&req)
-				requests = append(requests, req.MLKEMPublicKey != "")
-				w.WriteHeader(status)
-			}))
-			defer server.Close()
-			client := New(server.URL, newStatic(t).PublicKey(), &fakeTokens{}, WithHTTPClient(server.Client()), WithRetry(1, time.Millisecond), WithTransport(TransportV3Fallback))
-			if _, _, err := client.Fetch(context.Background(), testVolumeID, 0); err == nil {
-				t.Fatal("Fetch succeeded, want an error")
-			}
-			if !slices.Equal(requests, []bool{true}) {
-				t.Fatalf("requests with an ML-KEM key = %v, want [true]", requests)
-			}
-		})
-	}
-}
-
-func TestParseTransport(t *testing.T) {
-	// Buckets computed independently with Python's hashlib: kura-node-a 21,
-	// kura-node-b 56, kura-node-c 92.
-	tests := []struct {
-		mode, percent, node string
-		want                Transport
-		wantErr             bool
-	}{
-		{mode: "", want: TransportV2},
-		{mode: "v2", percent: "100", node: "kura-node-a", want: TransportV2},
-		{mode: "v3-fallback", node: "kura-node-c", want: TransportV3Fallback},
-		{mode: "v3", percent: "100", node: "kura-node-c", want: TransportV3},
-		{mode: "v3-fallback", percent: "0", node: "kura-node-a", want: TransportV2},
-		{mode: "v3-fallback", percent: "22", node: "kura-node-a", want: TransportV3Fallback},
-		{mode: "v3-fallback", percent: "21", node: "kura-node-a", want: TransportV2},
-		{mode: "v3-fallback", percent: "57", node: "kura-node-b", want: TransportV3Fallback},
-		{mode: "v3-fallback", percent: "57", node: "kura-node-c", want: TransportV2},
-		{mode: "v4", wantErr: true},
-		{mode: "V3", wantErr: true},
-		{mode: "v3", percent: "101", wantErr: true},
-		{mode: "v3", percent: "-1", wantErr: true},
-		{mode: "v3", percent: "half", wantErr: true},
-	}
-	for _, tt := range tests {
-		got, err := ParseTransport(tt.mode, tt.percent, tt.node)
-		if (err != nil) != tt.wantErr || got != tt.want {
-			t.Errorf("ParseTransport(%q, %q, %q) = %q, %v; want %q, error %v", tt.mode, tt.percent, tt.node, got, err, tt.want, tt.wantErr)
-		}
 	}
 }
 
