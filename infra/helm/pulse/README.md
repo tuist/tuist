@@ -444,38 +444,14 @@ Undo it with `kubectl -n observability delete configmap pulse-kafka-jre-override
 and the same restart. The restart rolls one broker at a time with
 `minReadySeconds`. On `apache/kafka` the switch does nothing.
 
-#### Reverting without a deploy
+#### Reverting
 
-ConfigMap `pulse-kafka-tls-override` (key `PULSE_KAFKA_TLS_CAP`, `use`,
-`serve` or `off`) caps the mode; key `PULSE_KAFKA_QUORUM_TLS_CAP` (`serve` or
-`off`) caps only the controller quorum, to `quorum-serve` or `internal`. The
-task takes `quorum-serve` and `internal` as caps too, and lowers the quorum one
-roll at a time before any lower cap. The chart never renders it. The pods read it
-through `envFrom` when they start: with any cap, brokers start without the
-`internal` replication settings; in `use`, metasrv and the datanodes start on the
-plaintext `config.toml` the chart keeps beside `config-kafka-tls.toml`, and
-`wait-for-wal` uses 9092; with `off`, the brokers start without the SSL
-listener. The chart reads the cap with `lookup` and renders the capped mode, so
-every later deploy keeps the revert. The task sets the cap, restarts what it
-affects, and lowers the StatefulSet's annotation (`observability` write;
-canary and production need an elevation):
-
-```sh
-mise -C infra run k8s:pulse-kafka-tls-cap <env> use    # brokers replicate over plaintext 9092 again, one at a time
-mise -C infra run k8s:pulse-kafka-tls-cap <env> serve  # WAL clients back to plaintext 9092; brokers keep 9094
-mise -C infra run k8s:pulse-kafka-tls-cap <env> off    # also restarts the brokers one at a time without 9094
-mise -C infra run k8s:pulse-kafka-tls-cap <env> clear  # deletes the cap once the values match it
-```
-
-Any cap first restarts brokers that run `internal`, one at a time with the
-same under-replication wait as `off` below, so no broker later drops 9094 while
-a peer still replicates from it there. `serve` restarts metasrv, then the datanodes through
-`pulse-datanode-rollout.sh` (regions move away first). `off` then deletes
-`pulse-kafka-2`, `-1`, `-0` in turn and waits until no partition is
-under-replicated before the next, because `min.insync.replicas=2` refuses
-writes while two brokers are behind. Before stepping forward again, lower
-`cluster.kafka.tls.mode` to the cap and `clear` it; the chart refuses `use`
-over a capped `off`.
+Deploy `cluster.kafka.tls.mode` one step back (`quorum` to `quorum-serve`,
+and so on); `pulse.validate` refuses a move of more than one step from what
+the brokers run (their `tuist.dev/kafka-tls-mode` annotation). The
+no-deploy cap (`pulse-kafka-tls-override`, `mise run k8s:pulse-kafka-tls-cap`)
+was removed on 19 December 2026, after the controller quorum had run on TLS
+in every environment since 19 December 09:37 UTC.
 
 #### Risks
 

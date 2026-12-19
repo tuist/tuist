@@ -179,9 +179,9 @@ log.segment.bytes=134217728
 {{- end }}
 
 {{/* The SSL listener (cluster.kafka.tls serve and use), appended to
-server.properties at start unless PULSE_KAFKA_TLS_CAP is off; the later keys
-win. Inter-broker traffic stays on PLAINTEXT 9092 until `internal`, and
-controller traffic on PLAINTEXT 9093 in every mode.
+server.properties at start; the later keys win. Inter-broker traffic stays on
+PLAINTEXT 9092 until `internal`, and controller traffic on PLAINTEXT 9093
+until `quorum`.
 Kafka reads the PEM key unencrypted only as PKCS#8, which the Certificate
 asks cert-manager for, and loads the file once: see README.md for renewals. */}}
 {{- define "pulse.kafkaSslProperties" -}}

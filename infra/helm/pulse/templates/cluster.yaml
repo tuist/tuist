@@ -274,8 +274,7 @@ metadata:
   name: pulse-kafka
   {{- if ne $kafkaTls "off" }}
   annotations:
-    # Read back by pulse.validate, which refuses a move of more than one step;
-    # mise run k8s:pulse-kafka-tls-cap lowers it with the cap.
+    # Read back by pulse.validate, which refuses a move of more than one step.
     tuist.dev/kafka-tls-mode: {{ $kafkaTls | quote }}
   {{- end }}
 spec:
@@ -343,8 +342,6 @@ spec:
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
               exec /opt/kafka/bin/kafka-server-start.sh "$config"
             {{- else }}
-            # PULSE_KAFKA_TLS_CAP=off, from pulse-kafka-tls-override, starts
-            # the broker without its SSL listener.
             - |
               # PULSE_KAFKA_JRE=21, from pulse-kafka-jre-override, runs the
               # broker on the image's Temurin 21 when it has one: the no-deploy
@@ -355,37 +352,17 @@ spec:
               config=/tmp/server.properties
               host="$POD_NAME.pulse-kafka.observability.svc.cluster.local"
               cp /etc/kafka-config/server.properties "$config"
-              advertised="PLAINTEXT://$host:9092"
-              if [ "${PULSE_KAFKA_TLS_CAP:-}" != off ]; then
-                mkdir -p /tmp/kafka-tls
-                (umask 077; cat /etc/kafka-tls/tls.key /etc/kafka-tls/tls.crt > /tmp/kafka-tls/keystore.pem)
-                cat /etc/kafka-config/ssl.properties >> "$config"
-                advertised="$advertised,SSL://$host:9094"
-              fi
-              {{- if eq $kafkaTls "internal" }}
-              # Replicate between brokers over SSL too, unless any cap (use,
-              # serve or off) is set.
-              if [ -z "${PULSE_KAFKA_TLS_CAP:-}" ]; then
-                cat /etc/kafka-config/ssl-internal.properties >> "$config"
-              fi
-              {{- else if $kafkaQuorum }}
-              # Replicate between brokers over SSL and serve the controller API
-              # on SSL 9095{{ if eq $kafkaTls "quorum" }}, with the voters there{{ end }},
-              # unless a cap lowers it: PULSE_KAFKA_QUORUM_TLS_CAP=serve keeps
-              # the voters on 9093, off drops 9095; any PULSE_KAFKA_TLS_CAP
-              # drops all of it. The cap task lowers the quorum one roll at a time.
-              if [ -z "${PULSE_KAFKA_TLS_CAP:-}" ]; then
-                cat /etc/kafka-config/ssl-internal.properties >> "$config"
-                case "${PULSE_KAFKA_QUORUM_TLS_CAP:-}" in
-                  off) ;;
-                  {{- if eq $kafkaTls "quorum" }}
-                  serve) cat /etc/kafka-config/ssl-quorum-serve.properties >> "$config" ;;
-                  *) cat /etc/kafka-config/ssl-quorum-serve.properties /etc/kafka-config/ssl-quorum.properties >> "$config" ;;
-                  {{- else }}
-                  *) cat /etc/kafka-config/ssl-quorum-serve.properties >> "$config" ;;
-                  {{- end }}
-                esac
-              fi
+              mkdir -p /tmp/kafka-tls
+              (umask 077; cat /etc/kafka-tls/tls.key /etc/kafka-tls/tls.crt > /tmp/kafka-tls/keystore.pem)
+              cat /etc/kafka-config/ssl.properties >> "$config"
+              advertised="PLAINTEXT://$host:9092,SSL://$host:9094"
+              {{- if $kafkaInternal }}
+              # Replicate between brokers over SSL too.
+              cat /etc/kafka-config/ssl-internal.properties >> "$config"
+              {{- end }}
+              {{- if $kafkaQuorum }}
+              # Serve the controller API on SSL 9095{{ if eq $kafkaTls "quorum" }}, with the voters there{{ end }}.
+              cat /etc/kafka-config/ssl-quorum-serve.properties{{ if eq $kafkaTls "quorum" }} /etc/kafka-config/ssl-quorum.properties{{ end }} >> "$config"
               {{- end }}
               printf 'node.id=%s\nadvertised.listeners=%s\n' "$POD_INDEX" "$advertised" >> "$config"
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
@@ -393,9 +370,6 @@ spec:
             {{- end }}
           envFrom:
             - configMapRef: {name: pulse-kafka-jre-override, optional: true}
-            {{- if ne $kafkaTls "off" }}
-            - configMapRef: {name: pulse-kafka-tls-override, optional: true}
-            {{- end }}
           env:
             - name: POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
@@ -506,24 +480,16 @@ spec:
                 sleep 5
               done
             {{- else }}
-            # SSL on 9094, verifying the brokers against the Pulse CA, unless
-            # PULSE_KAFKA_TLS_CAP (pulse-kafka-tls-override) is set.
+            # SSL on 9094, verifying the brokers against the Pulse CA.
             - |
               client=/tmp/kafka-client.properties
-              if [ -z "${PULSE_KAFKA_TLS_CAP:-}" ]; then
-                servers={{ include "pulse.peers" (list "pulse-kafka" 9094) | replace "\"" "" | trimPrefix "[" | trimSuffix "]" | replace ", " "," }}
-                printf 'security.protocol=SSL\nssl.truststore.type=PEM\nssl.truststore.location=%s\n' {{ include "pulse.kafkaCaPath" nil }} > "$client"
-              else
-                servers={{ include "pulse.peers" (list "pulse-kafka" 9092) | replace "\"" "" | trimPrefix "[" | trimSuffix "]" | replace ", " "," }}
-                printf 'security.protocol=PLAINTEXT\n' > "$client"
-              fi
+              servers={{ include "pulse.peers" (list "pulse-kafka" 9094) | replace "\"" "" | trimPrefix "[" | trimSuffix "]" | replace ", " "," }}
+              printf 'security.protocol=SSL\nssl.truststore.type=PEM\nssl.truststore.location=%s\n' {{ include "pulse.kafkaCaPath" nil }} > "$client"
               until /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$servers" --command-config "$client" --list 2>/dev/null | grep -q '^{{ include "pulse.walTopicPrefix" . }}_' ||
                 [ "$(/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server "$servers" --command-config "$client" 2>/dev/null | grep -c ' (id: ')" -ge 3 ]; do
                 echo 'Waiting for the WAL topics or all three Kafka brokers'
                 sleep 5
               done
-          envFrom:
-            - configMapRef: {name: pulse-kafka-tls-override, optional: true}
             {{- end }}
           env:
             - {name: KAFKA_HEAP_OPTS, value: -Xmx128m}
@@ -541,20 +507,8 @@ spec:
       containers:
         - name: metasrv
           image: {{ .Values.image | quote }}
-          {{- if not $kafkaClientTls }}
-          args: [metasrv, start, --config-file, /etc/pulse/config/config.toml, --grpc-server-addr, "$(POD_IP):3002"]
-          {{- else }}
-          # The WAL over SSL (config-kafka-tls.toml), or over plaintext
-          # (config.toml) while pulse-kafka-tls-override sets PULSE_KAFKA_TLS_CAP.
-          command: [sh, -ec]
-          args:
-            - |
-              config=/etc/pulse/config/config-kafka-tls.toml
-              [ -z "${PULSE_KAFKA_TLS_CAP:-}" ] || config=/etc/pulse/config/config.toml
-              exec pulse metasrv start --config-file "$config" --grpc-server-addr "$POD_IP:3002"
-          envFrom:
-            - configMapRef: {name: pulse-kafka-tls-override, optional: true}
-          {{- end }}
+          # The WAL over SSL from cluster.kafka.tls `use` on (config-kafka-tls.toml).
+          args: [metasrv, start, --config-file, /etc/pulse/config/{{ ternary "config-kafka-tls.toml" "config.toml" $kafkaClientTls }}, --grpc-server-addr, "$(POD_IP):3002"]
           env:
             - name: POD_IP
               valueFrom: {fieldRef: {fieldPath: status.podIP}}
@@ -630,23 +584,12 @@ spec:
           # process's spill quota. This volume is this datanode's alone.
           command: [sh, -ec]
           args:
-            {{- if not $kafkaClientTls }}
+            # The WAL over SSL from cluster.kafka.tls `use` on (config-kafka-tls.toml).
             - |
               rm -rf /data/pulse/spill
-              exec pulse datanode start --config-file /etc/pulse/config/config.toml \
+              exec pulse datanode start --config-file /etc/pulse/config/{{ ternary "config-kafka-tls.toml" "config.toml" $kafkaClientTls }} \
                 --node-id "$POD_INDEX" \
                 --grpc-server-addr "$POD_NAME.pulse-datanode.observability.svc.cluster.local:3001"
-            {{- else }}
-            # The WAL over SSL (config-kafka-tls.toml), or over plaintext
-            # (config.toml) while pulse-kafka-tls-override sets PULSE_KAFKA_TLS_CAP.
-            - |
-              rm -rf /data/pulse/spill
-              config=/etc/pulse/config/config-kafka-tls.toml
-              [ -z "${PULSE_KAFKA_TLS_CAP:-}" ] || config=/etc/pulse/config/config.toml
-              exec pulse datanode start --config-file "$config" \
-                --node-id "$POD_INDEX" \
-                --grpc-server-addr "$POD_NAME.pulse-datanode.observability.svc.cluster.local:3001"
-            {{- end }}
           env:
             - name: POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
@@ -655,9 +598,6 @@ spec:
           envFrom:
             - secretRef:
                 name: pulse-credentials
-            {{- if $kafkaClientTls }}
-            - configMapRef: {name: pulse-kafka-tls-override, optional: true}
-            {{- end }}
           ports:
             - {name: grpc, containerPort: 3001}
             - {name: http, containerPort: 4000}

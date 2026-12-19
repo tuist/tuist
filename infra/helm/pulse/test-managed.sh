@@ -376,7 +376,7 @@ for environment in staging canary production; do
     all($internal[]; .kind != "Secret") and
     ($off | tostring | contains("pulse-kafka-tls") or contains("9094") | not) and
     ($serve | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "serve" and
-      (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-jre-override", optional: true}}, {configMapRef: {name: "pulse-kafka-tls-override", optional: true}}] and
+      (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-jre-override", optional: true}}] and
         any(.ports[]; .containerPort == 9094)) and
       [.spec.template.spec.volumes[] | select(.name == "tls").secret | .secretName, [.items[].key]] ==
         ["pulse-kafka-cert", ["tls.crt", "tls.key"]]) and
@@ -393,8 +393,8 @@ for environment in staging canary production; do
     all($use | clients[]; .spec.template.spec |
       any(.volumes[]; .name == "kafka-ca" and .secret.secretName == "pulse-tls-ca" and .secret.items == [{key: "ca.crt", path: "ca.crt"}]) and
       all(.containers[0], (.initContainers // [])[];
-        any(.envFrom[]?; .configMapRef.name == "pulse-kafka-tls-override" and .configMapRef.optional) and
-        (.args[0] | contains("PULSE_KAFKA_TLS_CAP")))) and
+        (.args | tostring | test("config-kafka-tls[.]toml|:9094")) and
+        ((.envFrom // []) | all(.configMapRef.name? != "pulse-kafka-tls-override")))) and
     all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
       ($use | one("ConfigMap"; $name).data) as $data |
       $data["config.toml"] == ($off | one("ConfigMap"; $name).data["config.toml"]) and
@@ -424,7 +424,7 @@ for environment in staging canary production; do
     all($qs, $q; kafka as $k | ($k.metadata.annotations["tuist.dev/kafka-tls-mode"] | IN("quorum-serve", "quorum")) and
       ($k.spec.template.spec.containers[0] | any(.ports[]; .containerPort == 9095) and
         any(.volumeMounts[]; .name == "kafka-ca" and .mountPath == "/etc/kafka-ca") and
-        (.args[0] | contains("PULSE_KAFKA_QUORUM_TLS_CAP") and contains("ssl-internal.properties")))) and
+        (.args[0] | contains("ssl-internal.properties")))) and
     ($q | kafka.spec.template.spec.containers[0].args[0] | contains("ssl-quorum.properties")) and
     ($qs | kafka.spec.template.spec.containers[0].args[0] | contains("ssl-quorum.properties") | not) and
     ([$qs, $q | kafka.spec.template.metadata.annotations["checksum/config"]] | unique | length == 2) and

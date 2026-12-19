@@ -179,10 +179,8 @@ cluster:
     #   quorum: the voters and the controller quorum move to 9095. Rolls the
     #          brokers.
     # Brokers replicate over plaintext 9092 until internal, and 9092 stays open
-    # in every mode (the topic-init Job and a revert use it). ConfigMap
-    # `pulse-kafka-tls-override`, which only an
-    # operator creates (mise run k8s:pulse-kafka-tls-cap), caps the mode at
-    # runtime and on every later deploy. See README.md, "Kafka WAL TLS".
+    # in every mode (the topic-init Job and a revert use it). Revert by
+    # deploying one mode back. See README.md, "Kafka WAL TLS".
     tls:
       mode:
         staging: "quorum"
