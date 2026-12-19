@@ -21,9 +21,9 @@ defmodule Tuist.MixProject do
         # The lumis and mdex_native NIFs exceed the 64 MiB snapshot limit. Their
         # builders still let the dependents (mdex) be cached.
         cache: [portable: true, builders: cache_builders(), exclude: [:lumis, :mdex_native]],
-        # --cover runs on main and pull requests skip the tests their changes
-        # can't reach; server.yml's nightly run plans with
-        # --no-selective-testing and gives them their baseline (see
+        # CI runs skip the tests their changes can't reach. The project's run
+        # policy on the server decides when a run on main runs every test and
+        # records the per-test evidence selection reads (see
         # docs/coverage-test-selection.md).
         selective_testing: [strategy: :coverage],
         # Coverage and selection only look at the server and its in-repository
