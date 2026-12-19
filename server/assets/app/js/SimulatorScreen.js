@@ -1,8 +1,13 @@
+import { SimulatorFramePacer } from "./SimulatorFramePacer.mjs";
+
 // Plays a cloud simulator's simstream view (infra/simstream/README.md) and
 // sends input back. The LiveView pushes `simulator-view` with the gateway
 // WebSocket URL, which carries a grant for this page, and simstream's token,
 // sent as the subprotocol `token.<token>`. Frames are `[type][payload]`:
-// 1 avcC, 2 key frame, 3 delta frame, in AVCC, which WebCodecs decodes.
+// 1 avcC, 2 key frame, 3 delta frame, in AVCC, which WebCodecs decodes. The
+// page asks for 4 key and 5 delta frames instead, whose payload starts with
+// the capture time (big-endian microseconds), and shows them on the display's
+// refresh as evenly as they were captured (SimulatorFramePacer.mjs).
 // Text frames are JSON: acks, the device's orientation and app log lines.
 //
 // The framebuffer stays portrait when the device turns and draws the app on
@@ -151,7 +156,10 @@ export default {
     const socket = new WebSocket(url, [`token.${token}`]);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
-    socket.onopen = () => this.logApp && this.requestLogs();
+    socket.onopen = () => {
+      socket.send(JSON.stringify({ t: "hello", timestamps: true }));
+      if (this.logApp) this.requestLogs();
+    };
     socket.onmessage = (event) =>
       typeof event.data === "string" ? this.receiveText(event.data) : this.receive(new Uint8Array(event.data));
     socket.onclose = () => {
@@ -196,13 +204,23 @@ export default {
     const payload = bytes.subarray(1);
     if (type === 1) {
       this.configure(payload);
-    } else if ((type === 2 || type === 3) && this.decoder?.state === "configured") {
-      if (type === 3 && this.needsKeyFrame) return;
+    } else if (type >= 2 && type <= 5 && this.decoder?.state === "configured") {
+      const key = type === 2 || type === 4;
+      if (!key && this.needsKeyFrame) return;
       this.needsKeyFrame = false;
-      this.timestamp = (this.timestamp || 0) + 1;
-      this.decoder.decode(
-        new EncodedVideoChunk({ type: type === 2 ? "key" : "delta", timestamp: this.timestamp, data: payload }),
-      );
+      let data = payload;
+      let timestamp;
+      if (type >= 4) {
+        if (payload.length <= 8) return;
+        timestamp = Number(new DataView(payload.buffer, payload.byteOffset, 8).getBigUint64(0));
+        data = payload.subarray(8);
+        this.timed = true;
+      } else {
+        this.timestamp = (this.timestamp || 0) + 1;
+        timestamp = this.timestamp;
+        this.timed = false;
+      }
+      this.decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp, data }));
     }
   },
 
@@ -210,7 +228,7 @@ export default {
     this.closeDecoder();
     const hex = (byte) => byte.toString(16).padStart(2, "0");
     this.decoder = new VideoDecoder({
-      output: (frame) => this.draw(frame),
+      output: (frame) => this.present(frame),
       error: () => this.socket?.close(),
     });
     this.decoder.configure({
@@ -224,6 +242,29 @@ export default {
   closeDecoder() {
     if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
     this.decoder = null;
+    this.pacer?.reset();
+  },
+
+  // Timed frames wait in the pacer for their refresh; others draw at once.
+  present(frame) {
+    if (!this.timed) return this.draw(frame);
+    this.pacer ||= new SimulatorFramePacer();
+    this.pacer.add(frame, frame.timestamp / 1000, performance.now());
+    if (!this.refreshing) {
+      this.refreshing = true;
+      requestAnimationFrame((time) => this.refresh(time));
+    }
+  },
+
+  refresh(time) {
+    // rAF's time is the frame's start; the frame reaches the glass about one refresh later.
+    const frame = this.pacer.frameDueBy(time + 16);
+    if (frame) this.draw(frame);
+    if (this.pacer.isEmpty || this.closed) {
+      this.refreshing = false;
+      return;
+    }
+    requestAnimationFrame((next) => this.refresh(next));
   },
 
   draw(frame) {
