@@ -2259,6 +2259,57 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert {:ok, %Sandbox{state: :running, node_name: ^pulling_on}} = Sandboxes.resume(session)
     end
 
+    # From 2026-12-08 to 12-19 every pull on an encrypted store failed as it
+    # saved the image, and each resume went back to the Mac whose pull had
+    # failed. A Mac that answers its pull failed is no longer preferred.
+    test "an archived session whose image pull failed on a Mac is placed again on the next resume",
+         %{account: account} do
+      connect([mac("mac-c", tag: "image:27.0"), mac("mac-d", tag: "image:27.0")])
+      tag = "image:26.1-#{System.unique_integer([:positive])}"
+
+      session =
+        evicted(account, mac("mac-a"),
+          template_tag: tag,
+          state: :archived,
+          node_name: nil,
+          archive_key: "k",
+          archive_bytes: 1,
+          archive_sha256: "s",
+          archived_at: hours_ago(1)
+        )
+
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+      stub(Storage, :delete_object, fn _key, _account -> :ok end)
+      test_pid = self()
+
+      expect(Nodes, :call, fn node_name, "create", %{template_tag: ^tag}, _opts ->
+        send(test_pid, {:pulling_on, node_name})
+        {:error, "macOS archived image downloading: ghcr.io/tuist/tuist-runner@sha256:aa"}
+      end)
+
+      assert {:error, {:host_busy, :archived_image_pulling}} = Sandboxes.resume(session)
+      assert_received {:pulling_on, pulling_on}
+      [other] = ["mac-c", "mac-d"] -- [pulling_on]
+
+      expect(Nodes, :call, fn ^pulling_on, "create", %{template_tag: ^tag}, _opts ->
+        {:error,
+         "preparing archived image ghcr.io/tuist/tuist-runner@sha256:aa: tart pull: exit status 1 (stderr: Error: The file couldn't be saved in the folder \"tuist-runner\".)"}
+      end)
+
+      assert {:error, _reason} = Sandboxes.resume(session)
+      assert %Sandbox{state: :archived} = Repo.reload!(session)
+
+      # A sandbox on the Mac whose pull failed ranks it below the other one,
+      # which placement now picks.
+      evicted(account, %{name: pulling_on, generation: "uid-#{pulling_on}"}, state: :running, resident: true)
+
+      expect(Nodes, :call, fn ^other, "create", %{template_tag: ^tag}, _opts ->
+        {:ok, %{"template_tag" => tag}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: ^other}} = Sandboxes.resume(session)
+    end
+
     test "an archived session a Mac refuses restores on the next one, trying Macs without a warm VM first",
          %{account: account} do
       warm = mac("mac-w")

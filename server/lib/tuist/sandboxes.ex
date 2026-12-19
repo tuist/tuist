@@ -85,7 +85,12 @@ defmodule Tuist.Sandboxes do
   # next Mac would start another pull of 60 to 170 GB there. The next resume
   # of that image goes to the same Mac first, for as long as it holds it.
   @archived_image_pulling "macOS archived image downloading"
-  @archived_image_pull_ttl to_timeout(hour: 6)
+  # How long a Mac can hold an archived image it pulled: the pull runs up to
+  # 3 hours and the host keeps the image 6 hours after it ends (tart-kubelet's
+  # archivePullTimeout and archivePullHold). A resume within that goes back to
+  # it; on 2026-12-18 one 8 hours after the first started a pull on another Mac.
+  @archived_image_pull_ttl to_timeout(hour: 9)
+  @archived_image_pull_failed "preparing archived image "
   # How often a restore whose node connection dropped asks the node about it.
   @restore_poll_ms 2_000
   # How long a node whose connection dropped gets to reconnect. A
@@ -1682,6 +1687,13 @@ defmodule Tuist.Sandboxes do
           )
 
           {:error, {:host_busy, :archived_image_pulling}}
+
+        # The Mac's pull failed. Forget it, so the next resume does not keep
+        # landing on a Mac whose pulls fail (every one on encrypted stores
+        # until 2026-12-19) and placement picks one again.
+        {:error, @archived_image_pull_failed <> _detail} = error ->
+          KeyValueStore.invalidate(archived_image_pull_key(args.template_tag), persist_across_deployments: true)
+          error
 
         {:error, reason} = error ->
           if host_refused?(reason) do
