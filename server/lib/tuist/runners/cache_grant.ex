@@ -68,12 +68,8 @@ defmodule Tuist.Runners.CacheGrant do
 
   # `kid` lets a CLI that pins several keys pick the one that signed. It is
   # the key's RFC 7638 thumbprint, which the CLI computes from its pinned key
-  # the same way, and is stamped only once an environment turns it on.
-  defp header(jwk) do
-    if Environment.cache_grant_key_id_enabled?(),
-      do: %{"alg" => "EdDSA", "kid" => JOSE.JWK.thumbprint(jwk)},
-      else: %{"alg" => "EdDSA"}
-  end
+  # the same way. Released CLIs ignore it.
+  defp header(jwk), do: %{"alg" => "EdDSA", "kid" => JOSE.JWK.thumbprint(jwk)}
 
   # A grant without `kid` predates the header; one with it must name this key.
   defp key_id_matches?(jwk, token) do

@@ -30,8 +30,7 @@ nor resets them:
 
 | Switch | Object | Namespace (staging / canary / production) |
 | --- | --- | --- |
-| `TUIST_CACHE_GRANT_KEY_ID` | ConfigMap `tuist-tuist-server-overrides` | `tuist-staging` / `tuist-canary` / `tuist` |
-| `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS` | Secret `tuist-tuist-server-overrides` | same |
+| `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS` | Secret `tuist-tuist-server-overrides` | `tuist-staging` / `tuist-canary` / `tuist` |
 | `TUIST_OPERATOR_GRANT_ALGORITHMS` | ConfigMap `tuist-tuist-server-overrides` | same |
 | `PROJECT_ACCESS_KEY_ID` | ConfigMap `tuist-ops-overrides` | `tuist-ops` (production only) |
 
@@ -49,9 +48,10 @@ code's default or the chart, delete it from the overrides objects, and drop
 
 ## Cache-signing grants
 
-- Issuer: `Tuist.Runners.CacheGrant`. With `TUIST_CACHE_GRANT_KEY_ID=1` it
-  stamps `kid`; off by default. `runner_site/2` rejects a grant whose `kid`
-  doesn't name the server's key, and accepts grants without one.
+- Issuer: `Tuist.Runners.CacheGrant`. It stamps `kid` on every grant (a
+  switch until 2026-12-19, on everywhere since 2026-12-05). `runner_site/2`
+  rejects a grant whose `kid` doesn't name the server's key, and accepts
+  grants without one, which older servers minted.
 - Verifier: `CacheSigningGrantVerifier` in `cli/TuistCacheEE`. It holds a list
   of `TrustedKey`s (algorithm, key ID, verify function) and an `Algorithm`
   enum, today only `EdDSA` with the one baked key.
@@ -60,28 +60,10 @@ code's default or the chart, delete it from the overrides objects, and drop
 
 ### Rollout
 
-1. Ship the server and a CLI release with the new verifier. Nothing changes:
-   grants carry no `kid` until the key below is set.
-2. Per environment, staging, then canary, then production. Other switches
-   share `tuist-tuist-server-overrides`, so patch it: `create … | apply`
-   would record only this key as applied, and the next `apply` of another
-   switch would drop it. Create the ConfigMap only if it doesn't exist yet.
-
-   ```sh
-   kubectl -n <ns> patch configmap tuist-tuist-server-overrides --type merge \
-     -p '{"data":{"TUIST_CACHE_GRANT_KEY_ID":"1"}}' ||
-     kubectl -n <ns> create configmap tuist-tuist-server-overrides \
-       --from-literal=TUIST_CACHE_GRANT_KEY_ID=1
-   kubectl -n <ns> rollout restart deploy/tuist-tuist-server
-   ```
-
-   Watch runner jobs for cache hits falling back to the machine MAC (a grant
-   every CLI rejects makes cache volumes cold, not jobs fail).
-
-   The key is on in every environment since 2026-12-05. Production had no
-   overrides ConfigMap until then: it was created on 2026-12-05 holding only
-   this key, so the next switch in production must patch it too.
-3. ML-DSA, later: a CLI release adds the `ML-DSA-65` case and its pinned key
+1. Done: the server and a CLI release with the new verifier shipped, and
+   every grant carries `kid` (on everywhere since 2026-12-05; the switch was
+   removed on 2026-12-19). Released CLIs ignore the header.
+2. ML-DSA, later: a CLI release adds the `ML-DSA-65` case and its pinned key
    next to the Ed25519 one. Once enough runner images carry that CLI, the
    server signs with the ML-DSA key. Older CLIs reject those grants and fall
    back to the MAC, so this step waits on the runner image rollout, and it
@@ -89,16 +71,9 @@ code's default or the chart, delete it from the overrides objects, and drop
 
 ### Revert
 
-```sh
-kubectl -n <ns> patch configmap tuist-tuist-server-overrides --type merge \
-  -p '{"data":{"TUIST_CACHE_GRANT_KEY_ID":"0"}}'
-kubectl -n <ns> rollout restart deploy/tuist-tuist-server
-```
-
-New grants lose `kid` once the restart finishes. Grants already handed out
-keep working on every CLI and expire with the job (7 hours). Reverting the
-server code is safe at any step: both old and new CLIs accept grants without
-`kid`.
+Revert the commit that made `kid` the default: both old and new CLIs accept
+grants with and without `kid`, and grants already handed out expire with the
+job (7 hours).
 
 ## Operator project-access grants
 
