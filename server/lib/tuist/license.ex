@@ -167,8 +167,7 @@ defmodule Tuist.License do
   # A malformed key never compiles. An empty one fails only self-hosted
   # production builds (TUIST_HOSTED unset or 0, the public release images),
   # which must not ship without it, and never managed builds, so it cannot
-  # block a managed deploy or revert. TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY=1
-  # waives it for a self-hosted build; see docs/license-signatures.md.
+  # block a managed deploy or revert.
   @atlas_mldsa65_verify_key_path Path.expand("../../priv/license/atlas_mldsa65_verify_key.hex", __DIR__)
   @external_resource @atlas_mldsa65_verify_key_path
   @atlas_mldsa65_verify_key @atlas_mldsa65_verify_key_path |> File.read!() |> String.trim()
@@ -181,8 +180,7 @@ defmodule Tuist.License do
       self_hosted_prod_build? =
         Code.ensure_loaded?(Mix) and Mix.env() == :prod and
           System.get_env("TUIST_HOSTED", "0") in ["", "0", "false"] and
-          System.get_env("TUIST_CLOUD_HOSTED", "0") in ["", "0", "false"] and
-          System.get_env("TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY", "0") in ["", "0", "false"]
+          System.get_env("TUIST_CLOUD_HOSTED", "0") in ["", "0", "false"]
 
       if @atlas_mldsa65_verify_key != "" or self_hosted_prod_build? do
         raise CompileError,

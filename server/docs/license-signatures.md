@@ -54,15 +54,8 @@ file). Licenses outside the scope keep checking out as Ed25519-only.
    builds of the server (`TUIST_HOSTED` unset or 0: the public release
    images) fail while the server file is empty, so a public release cannot
    ship without a key. Managed builds (`TUIST_HOSTED=1`) never check it, so
-   an empty key cannot block a managed deploy or revert. To publish a
-   self-hosted image before the key exists (a hotfix), set the repository
-   variable `TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY=1`, which
-   `server-build-publish.yml` passes to the build. Such an image verifies
-   hybrid files on their Ed25519 signature alone and logs a warning, as
-   releases from before the format do, so it keeps booting once Atlas
-   issues them (unless its operator set `TUIST_LICENSE_ALGORITHMS` to the
-   hybrid format only, which they undo by unsetting it). Unset the variable
-   again once the key is pinned.
+   an empty key cannot block a managed deploy or revert. Done: the key has
+   been pinned since 4 December 2026, and the build has no waiver.
 2. **Release the server and deploy Atlas** with the seed still unset.
    Nothing changes for anyone.
 3. **Ship the switch dark.** Create the 1Password item

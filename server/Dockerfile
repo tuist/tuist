@@ -135,10 +135,6 @@ ARG MIX_ENV=prod
 ENV MIX_ENV=$MIX_ENV
 ARG TUIST_HOSTED=1
 ENV TUIST_HOSTED=$TUIST_HOSTED
-# Waives the self-hosted build check for an empty pinned ML-DSA license key
-# (Tuist.License); server-build-publish.yml passes the repository variable.
-ARG TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY=
-ENV TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY=$TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY
 
 # Longer per-request hex.pm timeout to absorb transient network hiccups
 # during the first resolver fetch. No measurable effect on fast networks.
