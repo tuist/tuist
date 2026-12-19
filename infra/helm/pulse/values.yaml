@@ -154,15 +154,10 @@ cluster:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 512Mi}
   kafka:
-    image: docker.io/apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
-    # Per-environment image while the brokers move one environment at a time to
-    # ghcr.io/tuist/kafka (infra/kafka-image): upstream 4.3.2 on a Temurin 25
-    # JRE that negotiates X25519MLKEM768. Changing it rolls the brokers one at
-    # a time (minReadySeconds) and metasrv (its wait-for-wal uses the image).
-    images:
-      staging: ghcr.io/tuist/kafka:4.3.2-tuist.2@sha256:8c0c60ecdf3025d62a269c81b0174aaf17fa604683be308270ff80743a41ba01
-      canary: ghcr.io/tuist/kafka:4.3.2-tuist.2@sha256:8c0c60ecdf3025d62a269c81b0174aaf17fa604683be308270ff80743a41ba01
-      production: ghcr.io/tuist/kafka:4.3.2-tuist.2@sha256:8c0c60ecdf3025d62a269c81b0174aaf17fa604683be308270ff80743a41ba01
+    # Kafka 4.3.2 on a Temurin 25 JRE that negotiates X25519MLKEM768
+    # (infra/kafka-image). It keeps Temurin 21 for the no-deploy revert,
+    # pulse-kafka-jre-override (README.md, "Kafka WAL TLS").
+    image: ghcr.io/tuist/kafka:4.3.2-tuist.2@sha256:8c0c60ecdf3025d62a269c81b0174aaf17fa604683be308270ff80743a41ba01
     # KRaft cluster ID, fixed at first format. Never change it on a live cluster.
     clusterId: BU3lmXwlRG6RgWY0S-ihGg
     # TLS on the WAL's traffic, per environment and one step per deploy:

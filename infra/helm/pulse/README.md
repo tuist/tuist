@@ -426,8 +426,7 @@ aws-lc-rs, and offers X25519MLKEM768 first. `apache/kafka:4.3.2` runs Temurin
 every client, with each other and on the controller quorum.
 `ghcr.io/tuist/kafka` (`infra/kafka-image`) is the same Kafka on Temurin
 25.0.5.1, which negotiates X25519MLKEM768 on all of those links with no
-Kafka setting. `cluster.kafka.images` moves one environment at a time to it;
-`cluster.kafka.image` is the default.
+Kafka setting. Every environment runs it since 19 December 2026.
 
 The image keeps upstream's Temurin 21 at `/opt/java/openjdk-21`. ConfigMap
 `pulse-kafka-jre-override` with `PULSE_KAFKA_JRE=21`, which only an operator

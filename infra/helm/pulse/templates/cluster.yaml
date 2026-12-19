@@ -6,7 +6,6 @@
 {{- /* internal and both quorum modes replicate between brokers over SSL. */}}
 {{- $kafkaInternal := has $kafkaTls (list "internal" "quorum-serve" "quorum") }}
 {{- $kafkaQuorum := has $kafkaTls (list "quorum-serve" "quorum") }}
-{{- $kafkaImage := index (.Values.cluster.kafka.images | default dict) .Values.environment | default .Values.cluster.kafka.image }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -324,7 +323,7 @@ spec:
         {{- include "pulse.podSecurityContext" . | nindent 8 }}
       containers:
         - name: kafka
-          image: {{ $kafkaImage | quote }}
+          image: {{ .Values.cluster.kafka.image | quote }}
           command: [sh, -ec]
           args:
             {{- if eq $kafkaTls "off" }}
@@ -468,7 +467,7 @@ spec:
         # leaves every region creation failing. Once the topics exist, a
         # degraded Kafka no longer holds metasrv back.
         - name: wait-for-wal
-          image: {{ $kafkaImage | quote }}
+          image: {{ .Values.cluster.kafka.image | quote }}
           command: [sh, -ec]
           args:
             {{- if not $kafkaClientTls }}
