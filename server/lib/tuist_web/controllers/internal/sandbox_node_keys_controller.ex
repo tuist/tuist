@@ -7,24 +7,25 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
   ## Request
 
       Authorization: Bearer <ServiceAccount token>
-      {"public_key": "<base64 X25519 public key>", "server_public_key": "<base64 X25519 public key>"}
+      {"public_key": "<base64 X25519 public key>", "server_public_key": "<base64 X25519 public key>",
+       "mlkem_public_key": "<base64 ML-KEM-768 encapsulation key>"}
 
   The token is one the sandboxd ServiceAccount minted for its own pod with the
   single audience `sandbox-node-keys.tuist.dev/v1/<lowercase hex SHA-256 of
-  public_key>`. The node is the one the token is bound to; the request cannot
-  name another.
+  public_key || mlkem_public_key>`. The node is the one the token is bound to;
+  the request cannot name another.
 
   ## Response
 
-      200 {"key_version": 1, "ephemeral_public_key": "<base64>", "nonce": "<base64>", "ciphertext": "<base64>"}
+      200 {"key_version": 1, "ephemeral_public_key": "<base64>", "nonce": "<base64>", "ciphertext": "<base64>",
+           "mlkem_ciphertext": "<base64>"}
 
-  Sealed exactly as `TuistWeb.Internal.KuraVolumeKeysController` documents,
-  with `"sandbox-node/" <> node_name` in place of the volume id in the AAD:
-  `aad = "sandbox-node/<node>" || 0x00 || decimal key_version`. An optional
-  `"mlkem_public_key"` selects the hybrid v3 transport the same way: the
-  audience then names the SHA-256 of `public_key || mlkem_public_key`, and the
-  response adds `"mlkem_ciphertext"`. With `TUIST_KEY_TRANSPORT_REQUIRE_V3` on,
-  an authenticated request without it gets 400 `v2_transport_refused`.
+  Sealed with the hybrid v3 transport exactly as
+  `TuistWeb.Internal.KuraVolumeKeysController` documents, with
+  `"sandbox-node/" <> node_name` in place of the volume id in the AAD:
+  `aad = "sandbox-node/<node>" || 0x00 || decimal key_version`. An
+  authenticated request without `mlkem_public_key` gets 400
+  `v2_transport_refused`.
 
   ## Errors
 

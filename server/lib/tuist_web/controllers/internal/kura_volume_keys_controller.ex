@@ -8,13 +8,15 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
       Authorization: Bearer <ServiceAccount token>
       {"volume_id": "<PersistentVolume name>", "public_key": "<base64 X25519 public key>",
        "server_public_key": "<base64 X25519 public key>", "key_version": 1,
-       "mlkem_public_key": "<base64 ML-KEM-768 encapsulation key, optional>"}
+       "mlkem_public_key": "<base64 ML-KEM-768 encapsulation key>"}
 
-  `public_key` is the raw 32-byte X25519 public key of a keypair the plugin
-  generated for this request. The token is a ServiceAccount token the plugin
-  minted for its own pod with the single audience
-  `kura-volume-keys.tuist.dev/v2/<lowercase hex SHA-256 of public_key>`, so a
-  TLS terminator replaying it cannot substitute its own key.
+  `public_key` is the raw 32-byte X25519 public key, and `mlkem_public_key`
+  the 1184-byte ML-KEM-768 encapsulation key, of keypairs the plugin generated
+  for this request. The token is a ServiceAccount token the plugin minted for
+  its own pod with the single audience
+  `kura-volume-keys.tuist.dev/v2/<lowercase hex SHA-256 of public_key || mlkem_public_key>`,
+  so a TLS terminator replaying it can neither substitute its own keys nor
+  drop the ML-KEM key.
   `server_public_key` is the transport key the plugin pins
   (`Tuist.Environment.kura_volume_transport_keys/1`).
   `key_version` is optional: without it the account's active tenant key is
@@ -22,19 +24,29 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
 
   ## Response
 
-      200 {"key_version": 1, "ephemeral_public_key": "<base64>", "nonce": "<base64>", "ciphertext": "<base64>"}
+      200 {"key_version": 1, "ephemeral_public_key": "<base64>", "nonce": "<base64>", "ciphertext": "<base64>",
+           "mlkem_ciphertext": "<base64>"}
 
-  The 32-byte passphrase is sealed to `public_key` and authenticated by the
-  pinned transport key, so only the key service can produce a response that opens:
+  The 32-byte passphrase is sealed to both request keys and authenticated by
+  the pinned transport key (the hybrid v3 transport), so only the key service
+  can produce a response that opens, and recorded traffic stays secret unless
+  both X25519 and ML-KEM fall:
 
     1. The server generates an ephemeral X25519 keypair; `ephemeral_public_key`
        is its raw 32-byte public key.
     2. `ephemeral_shared = X25519(server_ephemeral_private, client_public)` and
        `static_shared = X25519(server_static_private, client_public)`. An
-       all-zero result is rejected as an invalid public key.
-    3. `sealing_key = HKDF-SHA256(ikm = ephemeral_shared || static_shared,
-       salt = ephemeral_public_key || client_public_key || server_public_key,
-       info = "kura-volume-key-transport/v2", length = 32)`.
+       all-zero result is rejected as an invalid public key. The server
+       encapsulates `mlkem_shared` to `mlkem_public_key`; `mlkem_ciphertext`
+       (1088 bytes) is the encapsulation.
+    3. The sealing key (`Tuist.Kura.VolumeKeys.hybrid_sealing_key/1`) is
+
+           sealing_key = HKDF-SHA256(
+             ikm = mlkem_shared || ephemeral_shared || static_shared,
+             salt = ephemeral_public_key || client_public_key || server_public_key
+                    || mlkem_public_key || mlkem_ciphertext,
+             info = "kura-volume-key-transport/v3", length = 32)
+
     4. `ciphertext || tag = AES-256-GCM(sealing_key, nonce, plaintext = passphrase,
        aad = volume_id || 0x00 || decimal key_version)` with a random 12-byte
        `nonce`; `ciphertext` carries the 32 encrypted bytes followed by the
@@ -43,27 +55,8 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
   The plugin opens it with its private key against both server keys and the
   same derivation. All binary fields use standard base64 with padding.
 
-  ## Hybrid transport (v3)
-
-  A request may add `"mlkem_public_key"`: the 1184-byte ML-KEM-768
-  encapsulation key of a decapsulation key the plugin generated for this
-  request. The token's audience then names the SHA-256 of `public_key ||
-  mlkem_public_key` (same prefix), so the ML-KEM key can neither be swapped
-  nor dropped on the way. The server encapsulates to it and the response adds
-  `"mlkem_ciphertext"` (1088 bytes). Step 3 becomes
-
-      sealing_key = HKDF-SHA256(
-        ikm = mlkem_shared || ephemeral_shared || static_shared,
-        salt = ephemeral_public_key || client_public_key || server_public_key
-               || mlkem_public_key || mlkem_ciphertext,
-        info = "kura-volume-key-transport/v3", length = 32)
-
-  (`Tuist.Kura.VolumeKeys.hybrid_sealing_key/1`), and everything else is
-  unchanged. A plugin that sent an ML-KEM key accepts only a response sealed
-  this way, so recorded traffic stays secret unless both X25519 and ML-KEM
-  fall. Requests without the field keep the v2 transport above, unless
-  `TUIST_KEY_TRANSPORT_REQUIRE_V3` is on (`Tuist.Environment.key_transport_require_v3?/0`):
-  then an authenticated request without it gets 400 `v2_transport_refused`.
+  v3 is the only transport: an authenticated request without
+  `mlkem_public_key` gets 400 `v2_transport_refused`.
 
   ## Errors
 
@@ -71,8 +64,7 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
 
     * 400 `invalid_volume_id`, `invalid_public_key`, `invalid_server_public_key`,
       `unknown_server_public_key`, `invalid_mlkem_public_key`, `invalid_key_version`,
-      `v2_transport_refused` (never 401: clients in `v3-fallback` repeat a
-      request over v2 only on 401, and treat other 4xx as permanent)
+      `v2_transport_refused` (never 401: older clients retried over v2 on 401)
     * 401 `unauthenticated`: the token is rejected, is not the node plugin's
       ServiceAccount, is not bound to a node, or was minted for another key
     * 403 `forbidden`: the volume is not a `kura-volumes` volume pinned to the

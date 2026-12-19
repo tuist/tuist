@@ -17,14 +17,14 @@ defmodule Tuist.Sandboxes.NodeKeys do
   not per account: one filesystem holds every account's sandboxes on that node.
   Per-account keys apply to archives, which leave the node.
 
-  Issuance reuses Kura's end-to-end transport (`Tuist.Kura.VolumeKeys.seal/5`):
+  Issuance reuses Kura's end-to-end transport (`Tuist.Kura.VolumeKeys.seal/6`):
   the caller's token must be a sandbox ServiceAccount's, bound to a node and
   minted for the audience naming the request's public key, and the key is
   sealed with the context `"sandbox-node/" <> node_name`. Kura volume ids
   cannot contain `/`, so a sandbox key never opens as a Kura passphrase or the
-  reverse. The node comes from the token alone. A request that carries an
-  ML-KEM-768 key gets the hybrid v3 seal, and its audience names both keys;
-  one without it is refused once `TUIST_KEY_TRANSPORT_REQUIRE_V3` is on.
+  reverse. The node comes from the token alone. The request must carry an
+  ML-KEM-768 key for the hybrid v3 seal, and its audience names both keys; one
+  without it is refused after authentication.
 
   Root rotation: `Tuist.Kura.VolumeKeys.Rotation` rewraps Kura tenant keys
   only. Rewrap these rows too before retiring a root, or every sandbox node
@@ -66,17 +66,15 @@ defmodule Tuist.Sandboxes.NodeKeys do
          {:ok, key} <- unwrap(node_key),
          {:ok, sealed} <-
            VolumeKeys.seal(key, context(node_name), node_key.version, client_public_key, transport_key, mlkem_public_key) do
-      Logger.info(
-        "[Sandboxes.NodeKeys] issued key version #{node_key.version} for node #{node_name} over #{VolumeKeys.transport_name(mlkem_public_key)}"
-      )
+      Logger.info("[Sandboxes.NodeKeys] issued key version #{node_key.version} for node #{node_name}")
 
       {:ok, Map.put(sealed, :key_version, node_key.version)}
     end
   end
 
   @doc """
-  The token audience that authorizes a request for `client_public_key` and,
-  in the hybrid transport, `mlkem_public_key` (see `VolumeKeys.audience/2`).
+  The token audience that authorizes a request for `client_public_key` and
+  `mlkem_public_key` (see `VolumeKeys.audience/2`).
   """
   def audience(client_public_key, mlkem_public_key \\ nil),
     do:

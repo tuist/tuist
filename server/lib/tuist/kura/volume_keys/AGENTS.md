@@ -16,20 +16,14 @@ volume passphrases and key-service sealing.
 - Issuance must stay independent of TLS terminators: TokenReview only for the
   audience derived from the request key, and seal with the pinned transport key
   plus volume id and key version as AAD. Never accept a key-independent audience.
-- The hybrid v3 transport (`mlkem_public_key` in the request) must keep the
-  ML-KEM key inside the audience hash and the combiner pinned to the vector the
-  Go clients share. `MLKEM768` is encapsulate-only pure Elixir because the
-  image's OpenSSL 3.0 has no ML-KEM; keep its Go-generated fixtures passing.
-  The clients switch to v3 per environment (`KEY_TRANSPORT` from an
-  unrendered ConfigMap); keep accepting
-  v2 until every client in every environment runs strict `v3`
+- The hybrid v3 transport (`mlkem_public_key` in the request) is the only
+  transport in both issuers. It must keep the ML-KEM key inside the audience
+  hash and the combiner pinned to the vector the Go clients share. `MLKEM768`
+  is encapsulate-only pure Elixir because the image's OpenSSL 3.0 has no
+  ML-KEM; keep its Go-generated fixtures passing.
+- A request without `mlkem_public_key` is refused after authentication with
+  400 `v2_transport_refused`, never 401: older clients retried over v2 on 401
   (infra/kura-volumes-csi/security/key-management.md).
-- Step 5 refuses v2 in both issuers through `TUIST_KEY_TRANSPORT_REQUIRE_V3`
-  (`Environment.key_transport_require_v3?/0`), off by default and read only
-  from the `<release>-server-overrides` ConfigMap, never a Helm value, so it
-  reverts without a deploy. Refuse after authentication with 400
-  `v2_transport_refused`, never 401: `v3-fallback` clients repeat over v2 only
-  on 401.
 - An already-mounted LUKS volume remains accessible after key-service denial.
   Never promise immediate revocation or protection against a privileged node.
 - `Tuist.Sandboxes.NodeKeys` wraps Linux sandbox node keys
