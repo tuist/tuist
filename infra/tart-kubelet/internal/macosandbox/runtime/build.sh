@@ -12,7 +12,8 @@ cd "$root/source"
 test "$(git rev-parse HEAD)" = 6430e84ab0bb4f3fede93abb9a91402800b20e06
 # Always start from the pinned sources after an interrupted build.
 git checkout -- Sources/tart/CI/CI.swift Sources/tart/Commands/Run.swift Sources/tart/GuestAgentChannel.swift \
-  Sources/tart/Commands/Set.swift Sources/tart/Platform/Darwin.swift Sources/tart/VMConfig.swift
+  Sources/tart/Commands/Set.swift Sources/tart/Platform/Darwin.swift Sources/tart/VMConfig.swift \
+  Sources/tart/VMStorageOCI.swift
 git apply "$assets/tart.patch"
 cp "$assets/ResidentControl.swift" Sources/tart/ResidentControl.swift
 swift build -c release --jobs 1

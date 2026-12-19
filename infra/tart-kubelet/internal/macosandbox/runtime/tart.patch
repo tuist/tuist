@@ -166,3 +166,59 @@ index 7fd58d9..8c84b5e 100644
    }
  }
  
+diff --git a/Sources/tart/VMStorageOCI.swift b/Sources/tart/VMStorageOCI.swift
+index e95ed70..b2ee382 100644
+--- a/Sources/tart/VMStorageOCI.swift
++++ b/Sources/tart/VMStorageOCI.swift
+@@ -207,16 +207,49 @@ class VMStorageOCI: PrunableStorage {
+     try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(),
+                                             withIntermediateDirectories: true)
+ 
++    // replaceItemAt only moves within one volume. A Tuist sandbox store keeps
++    // TART_HOME (tmp and vms) on its own encrypted volume and links cache to
++    // the Data volume, so a pulled record is copied next to the cache first.
++    // The record holds the VM's small files; a stacked image's disks are
++    // already in the content store, and the in-progress manifest in tmp keeps
++    // them referenced until the source is removed.
++    var source = from.baseURL
++    var staged: URL? = nil
++    if try !sameVolume(source, targetURL.deletingLastPathComponent()) {
++      let staging = baseURL.deletingLastPathComponent().appendingPathComponent(".tart-move-\(UUID().uuidString)", isDirectory: true)
++      try FileManager.default.copyItem(at: source, to: staging)
++      source = staging
++      staged = staging
++    }
++    defer {
++      if let staged {
++        try? FileManager.default.removeItem(at: staged)
++      }
++    }
++
+     let target = VMDirectory(baseURL: targetURL)
+     if FileManager.default.fileExists(atPath: from.manifestURL.path) ||
+       FileManager.default.fileExists(atPath: target.manifestURL.path) {
+       let contentStore = try ContentStore()
+       try contentStore.withPruneLock {
+-        _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: from.baseURL)
++        _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: source)
+       }
+     } else {
+-      _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: from.baseURL)
++      _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: source)
+     }
++    if staged != nil {
++      try? FileManager.default.removeItem(at: from.baseURL)
++    }
++  }
++
++  private func sameVolume(_ left: URL, _ right: URL) throws -> Bool {
++    let key = URLResourceKey.volumeIdentifierKey
++    guard let leftVolume = try left.resolvingSymlinksInPath().resourceValues(forKeys: [key]).volumeIdentifier,
++          let rightVolume = try right.resolvingSymlinksInPath().resourceValues(forKeys: [key]).volumeIdentifier else {
++      return true
++    }
++
++    return leftVolume.isEqual(rightVolume)
+   }
+ 
+   func delete(_ name: RemoteName) throws {

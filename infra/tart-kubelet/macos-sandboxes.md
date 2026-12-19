@@ -517,6 +517,13 @@ server releases the key, and deleting the key's row erases the store.
   logs, checkpoints and disk snapshots are on the volume. A standalone image
   would be copied across volumes on every clone, so only enable it on hosts
   that run stacked images.
+- Tart's `tmp` stays on the volume beside `vms`, because a clone is built
+  there and moved in. A pull is built there too and moved into `tart/cache`,
+  across volumes, which stock Tart's `replaceItemAt` refuses ("couldn't be
+  saved in the folder"): from 2026-12-08 to 12-19 every pull of an archived
+  image on an encrypted store failed so. The runtime's `tart.patch` copies the
+  pulled record (its small files; a stacked image's disks are already in the
+  content store) next to the cache first.
 - A volume the node key cannot unlock (its key row was deleted, so its data
   is already unreadable) stays locked. To replace it, annotate the Node
   `sandboxes.tuist.dev/macos-store-reset=true`: on the next failed unlock the
