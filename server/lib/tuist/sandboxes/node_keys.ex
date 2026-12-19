@@ -23,7 +23,8 @@ defmodule Tuist.Sandboxes.NodeKeys do
   sealed with the context `"sandbox-node/" <> node_name`. Kura volume ids
   cannot contain `/`, so a sandbox key never opens as a Kura passphrase or the
   reverse. The node comes from the token alone. A request that carries an
-  ML-KEM-768 key gets the hybrid v3 seal, and its audience names both keys.
+  ML-KEM-768 key gets the hybrid v3 seal, and its audience names both keys;
+  one without it is refused once `TUIST_KEY_TRANSPORT_REQUIRE_V3` is on.
 
   Root rotation: `Tuist.Kura.VolumeKeys.Rotation` rewraps Kura tenant keys
   only. Rewrap these rows too before retiring a root, or every sandbox node
@@ -60,6 +61,7 @@ defmodule Tuist.Sandboxes.NodeKeys do
          :ok <- VolumeKeys.validate_mlkem_public_key(mlkem_public_key),
          :ok <- ensure_available(),
          {:ok, node_name} <- authenticate(token, audience(client_public_key, mlkem_public_key)),
+         :ok <- VolumeKeys.ensure_transport_allowed(mlkem_public_key, "sandbox node #{node_name}"),
          {:ok, node_key} <- ensure_key(node_name),
          {:ok, key} <- unwrap(node_key),
          {:ok, sealed} <-

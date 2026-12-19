@@ -61,14 +61,18 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
   (`Tuist.Kura.VolumeKeys.hybrid_sealing_key/1`), and everything else is
   unchanged. A plugin that sent an ML-KEM key accepts only a response sealed
   this way, so recorded traffic stays secret unless both X25519 and ML-KEM
-  fall. Requests without the field keep the v2 transport above.
+  fall. Requests without the field keep the v2 transport above, unless
+  `TUIST_KEY_TRANSPORT_REQUIRE_V3` is on (`Tuist.Environment.key_transport_require_v3?/0`):
+  then an authenticated request without it gets 400 `v2_transport_refused`.
 
   ## Errors
 
   Every error is `{"error": "<code>"}`:
 
     * 400 `invalid_volume_id`, `invalid_public_key`, `invalid_server_public_key`,
-      `unknown_server_public_key`, `invalid_mlkem_public_key`, `invalid_key_version`
+      `unknown_server_public_key`, `invalid_mlkem_public_key`, `invalid_key_version`,
+      `v2_transport_refused` (never 401: clients in `v3-fallback` repeat a
+      request over v2 only on 401, and treat other 4xx as permanent)
     * 401 `unauthenticated`: the token is rejected, is not the node plugin's
       ServiceAccount, is not bound to a node, or was minted for another key
     * 403 `forbidden`: the volume is not a `kura-volumes` volume pinned to the
@@ -112,7 +116,8 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
               :invalid_server_public_key,
               :unknown_server_public_key,
               :invalid_mlkem_public_key,
-              :invalid_key_version
+              :invalid_key_version,
+              :v2_transport_refused
             ], do: error(conn, :bad_request, Atom.to_string(reason))
 
   defp error_response(conn, :unauthenticated), do: error(conn, :unauthorized, "unauthenticated")

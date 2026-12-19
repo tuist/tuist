@@ -122,6 +122,31 @@ defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
     assert conn |> recycle() |> post_key.(%{}) |> json_response(401) == %{"error" => "unauthenticated"}
   end
 
+  test "refuses v2 with 400 once TUIST_KEY_TRANSPORT_REQUIRE_V3 is on, and still issues over v3",
+       %{conn: conn} = context do
+    stub(Environment, :key_transport_require_v3?, fn -> false end)
+    {response, client} = request(conn, context)
+    assert byte_size(open(response, client, context)) == 32
+    Repo.delete_all(from(k in NodeKey, where: k.node_name == ^context.node))
+
+    stub(Environment, :key_transport_require_v3?, fn -> true end)
+    assert {%{"error" => "v2_transport_refused"}, _} = conn |> recycle() |> request(context, 400)
+    refute Repo.get_by(NodeKey, node_name: context.node)
+
+    {client_public, _} = :crypto.generate_key(:ecdh, :x25519)
+
+    assert %{"mlkem_ciphertext" => _} =
+             conn
+             |> recycle()
+             |> put_req_header("authorization", "Bearer node-token")
+             |> post(~p"/_internal/sandboxes/node-key", %{
+               "public_key" => Base.encode64(client_public),
+               "server_public_key" => Base.encode64(context.static_public),
+               "mlkem_public_key" => Base.encode64(mlkem_public_key())
+             })
+             |> json_response(200)
+  end
+
   test "rejects a token of another ServiceAccount", %{conn: conn} = context do
     stub(Client, :create_bound_token_review, fn _token, _audience, _opts ->
       {:ok,

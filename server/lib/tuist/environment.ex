@@ -356,6 +356,13 @@ defmodule Tuist.Environment do
     tuist_hosted?() and truthy?(System.get_env("TUIST_KURA_CAPACITY_ADMISSION_ENABLED", "0"))
   end
 
+  # Step 5 of the key transport rollout (infra/kura-volumes-csi/security/key-management.md):
+  # refuse classical v2 key requests. Set only in the `<release>-server-overrides`
+  # ConfigMap, never as a Helm value, so it turns off without a deploy.
+  def key_transport_require_v3? do
+    truthy?(System.get_env("TUIST_KEY_TRANSPORT_REQUIRE_V3", "0"))
+  end
+
   def turnstile_enabled? do
     truthy?(System.get_env("TUIST_TURNSTILE_ENABLED", "0"))
   end

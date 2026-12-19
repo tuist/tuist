@@ -23,12 +23,13 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
   `aad = "sandbox-node/<node>" || 0x00 || decimal key_version`. An optional
   `"mlkem_public_key"` selects the hybrid v3 transport the same way: the
   audience then names the SHA-256 of `public_key || mlkem_public_key`, and the
-  response adds `"mlkem_ciphertext"`.
+  response adds `"mlkem_ciphertext"`. With `TUIST_KEY_TRANSPORT_REQUIRE_V3` on,
+  an authenticated request without it gets 400 `v2_transport_refused`.
 
   ## Errors
 
   `{"error": "<code>"}`: 400 `invalid_public_key`, `invalid_server_public_key`,
-  `unknown_server_public_key`, `invalid_mlkem_public_key`; 401 `unauthenticated`; 429 `rate_limited`;
+  `unknown_server_public_key`, `invalid_mlkem_public_key`, `v2_transport_refused`; 401 `unauthenticated`; 429 `rate_limited`;
   503 `unavailable`.
   """
   use TuistWeb, :controller
@@ -59,7 +60,8 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
               :invalid_public_key,
               :invalid_server_public_key,
               :unknown_server_public_key,
-              :invalid_mlkem_public_key
+              :invalid_mlkem_public_key,
+              :v2_transport_refused
             ], do: error(conn, :bad_request, Atom.to_string(reason))
 
   defp error_response(conn, :unauthenticated), do: error(conn, :unauthorized, "unauthenticated")

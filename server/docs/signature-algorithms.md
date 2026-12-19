@@ -33,6 +33,7 @@ nor resets them:
 | `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS` | Secret `tuist-tuist-server-overrides` | `tuist-staging` / `tuist-canary` / `tuist` |
 | `TUIST_OPERATOR_GRANT_ALGORITHMS` | ConfigMap `tuist-tuist-server-overrides` | same |
 | `PROJECT_ACCESS_KEY_ID` | ConfigMap `tuist-ops-overrides` | `tuist-ops` (production only) |
+| `TUIST_KEY_TRANSPORT_REQUIRE_V3` ([key transport step 5](../../infra/kura-volumes-csi/security/key-management.md)) | ConfigMap `tuist-tuist-server-overrides` | `tuist-staging` / `tuist-canary` / `tuist` |
 
 `server.runtimeOverrides.enabled` (on in `values-managed-common.yaml`, off for
 self-hosting) adds the server's references; tuist-ops always has its own. The

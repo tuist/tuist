@@ -143,6 +143,7 @@ defmodule Tuist.Kura.VolumeKeys do
          {:ok, _static_shared} <- shared_secret(client_public_key, static_private),
          :ok <- ensure_available(),
          {:ok, node_name} <- authenticate(token, audience(client_public_key, mlkem_public_key)),
+         :ok <- ensure_transport_allowed(mlkem_public_key, "volume #{volume_id} on node #{node_name}"),
          {:ok, claim_ref, parent_id} <- authorize_volume(volume_id, node_name),
          {:ok, account} <- claim_account(claim_ref, parent_id),
          {:ok, tenant_key} <- tenant_key(account, Keyword.get(opts, :key_version)),
@@ -309,6 +310,23 @@ defmodule Tuist.Kura.VolumeKeys do
   @doc "The transport a request with `mlkem_public_key` (or `nil`) is sealed with, for logs."
   def transport_name(nil), do: "v2"
   def transport_name(_mlkem_public_key), do: "v3"
+
+  @doc """
+  Refuses a classical v2 request (`mlkem_public_key` is `nil`) once
+  `Environment.key_transport_require_v3?/0` is on, logging `subject` so
+  operators see who still sends v2. Called after authentication, so `subject`
+  names a verified node.
+  """
+  def ensure_transport_allowed(nil, subject) do
+    if Environment.key_transport_require_v3?() do
+      Logger.warning("[Kura.VolumeKeys] refused a v2 key request for #{subject}: v3 is required")
+      {:error, :v2_transport_refused}
+    else
+      :ok
+    end
+  end
+
+  def ensure_transport_allowed(_mlkem_public_key, _subject), do: :ok
 
   @doc "Validates an optional ML-KEM-768 encapsulation key before any TokenReview."
   def validate_mlkem_public_key(nil), do: :ok

@@ -203,8 +203,28 @@ chart's `env`, which beats `envFrom`. Steps, each with its revert:
    data until the server rolls forward or the switch is patched back to
    `v3-fallback` (and the plugin restarted). No key is lost either way; they
    stay in the database.
-5. Only once every client in every environment runs `v3`: stop accepting v2
-   on the server.
+5. Only once every client in every environment runs `v3` (Kura CSI, Linux
+   sandboxd, and the macOS tart-kubelet hosts, which still hard-code
+   `v3-fallback`): stop accepting v2 on the server. The switch is
+   `TUIST_KEY_TRANSPORT_REQUIRE_V3`, off by default and never a Helm value; it
+   lives in the operator-owned `tuist-tuist-server-overrides` ConfigMap
+   (`server/docs/signature-algorithms.md`, "Where the switches live"), per
+   environment (`tuist-staging`, `tuist-canary`, `tuist`):
+
+   ```sh
+   kubectl -n tuist-staging patch configmap tuist-tuist-server-overrides \
+     --type merge -p '{"data":{"TUIST_KEY_TRANSPORT_REQUIRE_V3":"1"}}'
+   kubectl -n tuist-staging rollout restart deploy/tuist-tuist-server
+   ```
+
+   Before flipping, the server's `issued ... over v2` logs must be gone. After,
+   both endpoints answer an authenticated v2 request with 400
+   `v2_transport_refused` and log a `refused a v2 key request for <volume/node>`
+   warning naming who still sends v2. It is deliberately not 401: `v3-fallback`
+   clients repeat over v2 only on 401, and treat any other 4xx as permanent, so
+   a straggler fails loudly instead of looping. Revert: patch the value to `0`
+   (or delete the key) and restart the server again; v2 is accepted as the
+   pods come back.
 
 Cleanup later, once step 5 ships everywhere: remove the v2 and `v3-fallback`
 paths from both clients, the `envFrom` entries and both ConfigMaps.

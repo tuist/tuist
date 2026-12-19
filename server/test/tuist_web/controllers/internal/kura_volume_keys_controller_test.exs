@@ -83,6 +83,18 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
              %{"error" => "invalid_key_version"}
   end
 
+  test "issues over v2 while TUIST_KEY_TRANSPORT_REQUIRE_V3 is off, and refuses v2 with 400 once it is on",
+       %{conn: conn, account: account} = context do
+    stub(Environment, :key_transport_require_v3?, fn -> false end)
+    assert conn |> request(context) |> json_response(200) |> open(context) |> byte_size() == 32
+
+    Repo.delete_all(TenantKey)
+    stub(Environment, :key_transport_require_v3?, fn -> true end)
+
+    assert conn |> recycle() |> request(context) |> json_response(400) == %{"error" => "v2_transport_refused"}
+    refute Repo.get_by(TenantKey, account_id: account.id)
+  end
+
   describe "hybrid transport" do
     setup %{client_public: client_public} do
       [mlkem_public_key, other_mlkem_public_key | _] = mlkem_public_keys()
@@ -122,6 +134,15 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
       assert open_hybrid(response, context, mlkem_shared) == passphrase
       # The classical derivation, which a downgraded client would use, fails.
       assert open(response, context) == :error
+    end
+
+    test "still issues over v3 once v3 is required", %{conn: conn} = context do
+      stub(Environment, :key_transport_require_v3?, fn -> true end)
+
+      assert %{"mlkem_ciphertext" => _} =
+               conn
+               |> request(context, %{"mlkem_public_key" => Base.encode64(context.mlkem_public_key)})
+               |> json_response(200)
     end
 
     test "rejects a request whose ML-KEM key was dropped or swapped", %{conn: conn} = context do
