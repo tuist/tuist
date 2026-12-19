@@ -2479,6 +2479,8 @@ rackLinuxFleet:
   site: ber1
   # Each site's edges take it one at a time, a minute apart.
   edgeNetdevBudgetSites: [ber1, larch]
+  # larch first (2026-12-19); alder (ber1) once larch-store-a's discards stop.
+  storeRingSites: [larch]
   sshExternalSecret:
     enabled: true
     item: BER1_FLEET_SSH
