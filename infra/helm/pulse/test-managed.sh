@@ -198,7 +198,7 @@ jq -e '
   ([.[] | select(.kind == "StatefulSet")] | all(.[]; .spec.persistentVolumeClaimRetentionPolicy == {whenDeleted:"Retain",whenScaled:"Retain"})) and
   (one("StatefulSet"; "pulse-etcd") | .spec.replicas == 3 and spread("etcd")) and
   (one("StatefulSet"; "pulse-kafka") | .spec.replicas == 3 and spread("kafka") and
-    (.spec.template.spec.containers[0].image | test("^docker.io/apache/kafka:[0-9.]+@sha256:[0-9a-f]{64}$"))) and
+    (.spec.template.spec.containers[0].image | test("^(docker.io/apache/kafka:[0-9.]+|ghcr.io/tuist/kafka:[0-9.]+-tuist[.][0-9]+)@sha256:[0-9a-f]{64}$"))) and
   (one("Deployment"; "pulse-metasrv") | .spec.replicas == 3 and spread("metasrv") and
     # Topic creation runs once per leader: wait for the WAL or every broker.
     .spec.template.spec.initContainers[0].name == "wait-for-wal" and
