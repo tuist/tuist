@@ -59,6 +59,66 @@ data:
             description: "Cumulative rows processed by the statements"
       target_databases:
         - {{ .Values.postgresql.cnpg.database | quote }}
+    # oban_jobs health (cnpg_tuist_oban_jobs_*). On 2026-12-16 the unique-job
+    # check flipped from oban_jobs_args_index to a full table scan twice and
+    # nothing recorded it: seq_scan rising while args_index_scans stalls is
+    # that flip, and args_index_bytes is the bloat behind it (20 GB then).
+    # Every value is per instance; alert on instance_role="primary". No row
+    # before Oban's tables exist.
+    tuist_oban_jobs:
+      query: |
+        SELECT
+          t.seq_scan,
+          coalesce(t.idx_scan, 0) AS idx_scan,
+          coalesce(i.idx_scan, 0) AS args_index_scans,
+          t.n_live_tup,
+          t.n_dead_tup,
+          t.autovacuum_count,
+          t.autoanalyze_count,
+          coalesce(extract(epoch FROM now() - greatest(t.last_autoanalyze, t.last_analyze)), -1) AS seconds_since_analyze,
+          (SELECT count(*) FROM pg_stat_progress_vacuum p WHERE p.relid = t.relid) AS vacuums_running,
+          pg_relation_size(t.relid) AS table_bytes,
+          coalesce(pg_relation_size(to_regclass('public.oban_jobs_args_index')), 0) AS args_index_bytes
+        FROM pg_stat_user_tables t
+        LEFT JOIN pg_stat_user_indexes i
+          ON i.relid = t.relid AND i.indexrelname = 'oban_jobs_args_index'
+        WHERE t.schemaname = 'public' AND t.relname = 'oban_jobs'
+      metrics:
+        - seq_scan:
+            usage: "COUNTER"
+            description: "Sequential scans started on oban_jobs"
+        - idx_scan:
+            usage: "COUNTER"
+            description: "Index scans started on oban_jobs, all indexes"
+        - args_index_scans:
+            usage: "COUNTER"
+            description: "Scans of oban_jobs_args_index, which backs Oban unique checks"
+        - n_live_tup:
+            usage: "GAUGE"
+            description: "Estimated live rows in oban_jobs"
+        - n_dead_tup:
+            usage: "GAUGE"
+            description: "Estimated dead rows in oban_jobs"
+        - autovacuum_count:
+            usage: "COUNTER"
+            description: "Completed autovacuums of oban_jobs"
+        - autoanalyze_count:
+            usage: "COUNTER"
+            description: "Completed autoanalyzes of oban_jobs"
+        - seconds_since_analyze:
+            usage: "GAUGE"
+            description: "Seconds since oban_jobs statistics were last refreshed, -1 if never"
+        - vacuums_running:
+            usage: "GAUGE"
+            description: "VACUUMs (manual or auto) running on oban_jobs right now"
+        - table_bytes:
+            usage: "GAUGE"
+            description: "oban_jobs heap size in bytes"
+        - args_index_bytes:
+            usage: "GAUGE"
+            description: "oban_jobs_args_index size in bytes, 0 if absent"
+      target_databases:
+        - {{ .Values.postgresql.cnpg.database | quote }}
 ---
 # Adopts the application database the Cluster bootstrapped (the operator
 # reserves `postgres`, so the extension lives here) to declare the

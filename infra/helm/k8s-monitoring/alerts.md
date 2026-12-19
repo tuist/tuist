@@ -5530,6 +5530,84 @@ Every rack mini must come back as its own series.
 
 ## Warning alerts
 
+### PostgreSQL oban_jobs rules
+
+[`oban-jobs-alert-rules.json`](oban-jobs-alert-rules.json) holds three warning
+rules, folder `Alerts`, group **PostgreSQL oban_jobs**, **No Data: OK**,
+**Error: Keep last state**. Helm does not install them; create them in Grafana
+after the chart change that adds the `tuist_oban_jobs` CNPG query has deployed
+and `cnpg_tuist_oban_jobs_*` shows up in Pulse. Preview each query first:
+an empty result here means the metric is missing, not that Postgres is healthy.
+
+They come from the 2026-12-16 outages (18:17-18:30 and 19:05-19:41 UTC). The
+Oban unique-job check (`oban_jobs ... args @> ... LIMIT 1`) ran about 15 times
+a second. `oban_jobs_args_index`, a 20 GB GIN index, had a fastupdate pending
+list that inserts stopped flushing while a vacuum or analyze held its cleanup
+lock. At about 48 MB of pending entries the planner priced the index above a
+parallel scan of the table, every check took 2-3 s, the connection pool ran out
+and tuist.dev answered about half its requests with 5xx, paging as **Tuist
+production HTTP 5xx rate high**. Nothing recorded the plan change at the time.
+The index is now rebuilt and has fastupdate off, the three runner workers no
+longer use `unique`, and these rules catch the same shape earlier. The 5xx
+rule still pages for the outage itself.
+
+`cnpg_tuist_oban_jobs_*` comes from the `tuist_oban_jobs` query in
+`infra/helm/tuist/templates/postgresql-cnpg-monitoring-queries.yaml`, scraped
+once a minute from every instance. Select `instance_role="primary"`: replicas
+read no unique checks.
+
+#### oban_jobs args index over 1 GB
+
+Rule `oban-jobs-args-index-large`, A > 1e9 for **30m**.
+
+```promql
+max by (cluster) (cnpg_tuist_oban_jobs_args_index_bytes{cluster="tuist-production", instance_role="primary"})
+```
+
+The index was about 70 MB after the rebuild and 20 GB before the incident.
+Growth means some worker puts large values in `args`. Find it, move the payload
+to `meta`, and rebuild off-peak with `REINDEX INDEX CONCURRENTLY
+oban_jobs_args_index` under a production elevation.
+
+#### oban_jobs read by full table scans
+
+Rule `oban-jobs-seq-scans`, A > 1 for **5m**.
+
+```promql
+max by (cluster) (rate(cnpg_tuist_oban_jobs_seq_scan{cluster="tuist-production", instance_role="primary"}[5m]))
+```
+
+The flip shows as this rate rising while
+`rate(cnpg_tuist_oban_jobs_args_index_scans[5m])` falls. The threshold has
+no baseline yet: measure the healthy rate once the metric ships and raise
+it if Oban's own maintenance queries scan the table. Triage:
+
+- Read the plan of the slow statement from the `auto_explain` lines in the
+  postgres logs (any statement over 1 s).
+- `cnpg_tuist_oban_jobs_vacuums_running` and `seconds_since_analyze` show
+  whether a vacuum is running or the statistics are stale. `ANALYZE oban_jobs`
+  is cheap and resets the estimates; a stuck merge needs that vacuum to finish.
+
+#### Production Postgres cancelling statements
+
+Rule `postgres-statement-cancellations`, Pulse SQL, A > 100, no pending period.
+
+```sql
+SELECT count(*) AS value
+FROM opentelemetry_logs
+WHERE timestamp > now() - INTERVAL '5 minutes'
+  AND json_get_string(resource_attributes, 'cluster') = 'tuist-production'
+  AND json_get_string(resource_attributes, 'job') = 'tuist/postgres'
+  AND body LIKE '%"sql_state_code":"57014"%'
+```
+
+SQLSTATE 57014 is a statement timeout or a client cancel. It catches any
+query that starts timing out, not only Oban's. There were at least 100 in the
+single minute 19:19 on 2026-12-16, and almost none on normal days. This rule
+has not been backtested over a full week: on 2026-12-17 Pulse SQL failed
+wider windows with storage read timeouts. Backtest it before turning it into
+a page.
+
 ### CI remote compilation-cache reads slow for an account
 
 Data source: ClickHouse `Tuist Production ClickHouse` (uid `cg1vnyjs65blsc`), the
