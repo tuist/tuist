@@ -175,7 +175,7 @@ cluster:
       mode:
         staging: "quorum"
         canary: "quorum"
-        production: "internal"
+        production: "quorum-serve"
     heap: 512m
     # Hetzner's smallest volume.
     storageSize: 10Gi
