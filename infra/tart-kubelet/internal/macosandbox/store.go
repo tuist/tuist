@@ -418,13 +418,15 @@ func (s *Service) StoreLabels(context.Context) (map[string]string, error) {
 
 // NodeKey fetches the host's sandbox node key from the server, end to end
 // with the pinned key-service key, with a token bound to the control Pod.
+// It speaks the hybrid v3 transport and repeats a refused request over v2, so
+// a host keeps unlocking its store against a server without v3.
 func NodeKey(kube kubernetes.Interface) func(context.Context, *corev1.Pod, Config) ([]byte, error) {
 	return func(ctx context.Context, control *corev1.Pod, cfg Config) ([]byte, error) {
 		public, err := nodekey.ParseServerPublicKey(cfg.KeyServicePublicKey)
 		if err != nil {
 			return nil, err
 		}
-		client := &nodekey.Client{Endpoint: cfg.URL, ServerPublic: public, Tokens: controlTokens{kube: kube, pod: control}, Node: control.Spec.NodeName}
+		client := &nodekey.Client{Endpoint: cfg.URL, ServerPublic: public, Tokens: controlTokens{kube: kube, pod: control}, Node: control.Spec.NodeName, Transport: nodekey.TransportV3Fallback, Warn: slog.Warn}
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		key, _, err := client.Fetch(ctx)

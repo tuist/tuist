@@ -499,7 +499,9 @@ server releases the key, and deleting the key's row erases the store.
   `POST /_internal/sandboxes/node-key` with a token bound to its control Pod
   (`tuist-macos-sandboxd`, audience naming the request key), over the same
   sealed transport as Linux, pinned to the control config's
-  `key_service_public_key` (`sandboxes.macos.encryptedStore.enabled`). A host
+  `key_service_public_key` (`sandboxes.macos.encryptedStore.enabled`). It
+  always speaks v3-fallback: hybrid v3, repeated over v2 when the server
+  refuses it. A host
   can bind tokens only to Pods on its own Node, so the key is the host's.
 - An existing volume is unlocked and mounted. Without one, a store with no
   journal, sandbox VM, warm VM or disk snapshot is converted: its `tart/cache`
