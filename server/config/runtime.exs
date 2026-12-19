@@ -517,6 +517,11 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
         ] ++ ops_clickhouse_connection[:tls_options]
   end
 
+  # Behind a transaction-mode pooler, the work that needs one backend for a
+  # whole session (Tuist.Repo.SessionLock, the Atlas SQL runner's logins)
+  # connects straight to the primary through `TUIST_DATABASE_SESSION_HOST`.
+  session_host = Tuist.Environment.database_session_host()
+
   config :tuist, Tuist.IngestRepo,
     url: Tuist.Environment.clickhouse_url(secrets),
     scheme: clickhouse_connection[:scheme],
@@ -537,6 +542,17 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       ] ++ clickhouse_connection[:tls_options]
 
   config :tuist, Tuist.Repo, database_options
+
+  if pooled? and session_host do
+    config :tuist,
+           :session_database,
+           Keyword.merge(database_options,
+             hostname: session_host,
+             pool_size: 3,
+             prepare: :named,
+             parameters: [tcp_keepalives_idle: "60", tcp_keepalives_interval: "30", tcp_keepalives_count: "3"]
+           )
+  end
 
   config :tuist,
     ecto_repos: [Tuist.Repo, Tuist.IngestRepo],

@@ -682,13 +682,23 @@ defmodule Tuist.Ops.Database do
   defp with_login(nil, fun), do: fun.()
 
   defp with_login({username, password}, fun) do
+    # A statement may take a session-level advisory lock, which the cleanup in
+    # run_read_only/2 can only release on the same backend. Behind a
+    # transaction-mode pooler, connect straight to the primary instead.
+    direct =
+      :tuist
+      |> Application.get_env(:session_database, [])
+      |> Keyword.take([:hostname, :prepare])
+
     {:ok, repo} =
       Repo.start_link(
-        name: nil,
-        username: username,
-        password: password,
-        pool: DBConnection.ConnectionPool,
-        pool_size: 1
+        Keyword.merge(direct,
+          name: nil,
+          username: username,
+          password: password,
+          pool: DBConnection.ConnectionPool,
+          pool_size: 1
+        )
       )
 
     previous = Repo.put_dynamic_repo(repo)

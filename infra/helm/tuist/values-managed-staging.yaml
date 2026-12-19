@@ -171,6 +171,11 @@ server:
   # debian_suite=bookworm and the previous image_tag.
   image:
     debianSuite: trixie
+  # Trial of the web tier behind the transaction-mode pooler, so a paused
+  # pooler holds queries through a Postgres switchover instead of failing
+  # them. See server.database.viaPooler in values.yaml.
+  database:
+    viaPooler: true
   cacheS3:
     bucket: tuist-stag-storage
     xcodeCacheBucket: tuist-xcode-cache-staging

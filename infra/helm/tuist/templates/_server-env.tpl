@@ -42,6 +42,10 @@ environment.
             # compatibility. The service hostname (`<cluster>-rw`) only
             # resolves to the current primary; CNPG fails the Service over
             # during a promotion.
+            {{- $viaPooler := .Values.server.database.viaPooler }}
+            {{- if and $viaPooler (not (and .Values.postgresql.cnpg.pooler.enabled .Values.server.managedSecrets)) }}
+            {{- fail "server.database.viaPooler needs postgresql.cnpg.pooler.enabled and server.managedSecrets" }}
+            {{- end }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -50,8 +54,16 @@ environment.
                   {{- else }}
                   name: {{ include "tuist.cnpgAppSecretName" . }}
                   {{- end }}
-                  key: uri
-            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
+                  key: {{ ternary "pooler-uri" "uri" $viaPooler }}
+            {{- if $viaPooler }}
+            # Transaction-mode PgBouncer: unnamed prepares, no startup
+            # parameters. Session-scoped work connects to `-rw` directly.
+            - name: TUIST_DATABASE_POOLED
+              value: "1"
+            - name: TUIST_DATABASE_SESSION_HOST
+              value: {{ include "tuist.cnpgServiceRW" . | quote }}
+            {{- end }}
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" $viaPooler) | nindent 12 }}
             {{- if .Values.server.managedSecrets }}
             # The internal Atlas SQL runner logs in as this role on a connection
             # of its own; Tuist.Release grants it every column but credentials.

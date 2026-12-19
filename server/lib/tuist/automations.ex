@@ -19,6 +19,7 @@ defmodule Tuist.Automations do
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Repo
+  alias Tuist.Repo.SessionLock
   alias Tuist.Signals
   alias Tuist.Tests
   alias Tuist.Tests.TestCase
@@ -929,22 +930,12 @@ defmodule Tuist.Automations do
     # leaves the pending attempt for the next scheduled evaluation.
     lock_name = "automation-baseline:#{attempt.alert_id}"
 
-    Repo.checkout(
-      fn ->
-        case Repo.query!("SELECT pg_try_advisory_lock(hashtextextended($1, 0))", [lock_name]) do
-          %{rows: [[true]]} ->
-            try do
-              do_publish_and_commit_alert_baseline(attempt, evaluate_batch, apply_match)
-            after
-              Repo.query!("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lock_name])
-            end
-
-          %{rows: [[false]]} ->
-            :ok
-        end
-      end,
-      timeout: :infinity
-    )
+    case SessionLock.with_lock(lock_name, fn ->
+           do_publish_and_commit_alert_baseline(attempt, evaluate_batch, apply_match)
+         end) do
+      {:ok, result} -> result
+      :locked -> :ok
+    end
   end
 
   defp do_publish_and_commit_alert_baseline(attempt, evaluate_batch, apply_match) when is_function(apply_match, 2) do

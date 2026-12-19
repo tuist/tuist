@@ -32,6 +32,7 @@ defmodule Tuist.Application do
   alias Tuist.Marketing.Attribution.Pageview, as: MarketingPageview
   alias Tuist.RemoteExecution.Action, as: RemoteExecutionAction
   alias Tuist.RemoteExecution.UsageEvent, as: RemoteExecutionUsageEvent
+  alias Tuist.Repo.SessionLock
   alias Tuist.Sandboxes.Commands, as: SandboxCommands
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.UsageEvent, as: SandboxUsageEvent
@@ -333,7 +334,10 @@ defmodule Tuist.Application do
       RuntimeChildren.cluster(Application.get_env(:libcluster, :topologies, [])) ++
         [
           {DBConnection.TelemetryListener, name: TelemetryListener},
-          {Tuist.Repo, connection_listeners: {[TelemetryListener], :postgres}},
+          {Tuist.Repo, connection_listeners: {[TelemetryListener], :postgres}}
+        ] ++
+        session_lock_children() ++
+        [
           {Tuist.ClickHouseRepo, connection_listeners: {[TelemetryListener], :clickhouse_read}},
           {Tuist.IngestRepo, connection_listeners: {[TelemetryListener], :clickhouse_write}},
           Supervisor.child_spec(CommandEvents.Event.Buffer, id: CommandEvents.Event.Buffer),
@@ -497,6 +501,10 @@ defmodule Tuist.Application do
     else
       []
     end
+  end
+
+  defp session_lock_children do
+    if SessionLock.configured?(), do: [SessionLock], else: []
   end
 
   defp ops_clickhouse_children do

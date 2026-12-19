@@ -1269,6 +1269,13 @@ server:
       certificateBase64: server-license-certificate-base64
   database:
     ssl: false
+    # Route the web tier's Postgres traffic through the CNPG transaction-mode
+    # pooler (`postgresql.cnpg.pooler`), so pausing it holds queries through a
+    # switchover instead of failing them. Session-scoped work (advisory locks
+    # held across external calls, the Atlas SQL runner) still connects to
+    # `<cluster>-rw` directly. Needs postgresql.mode=cnpg, pooler.enabled and
+    # server.managedSecrets.
+    viaPooler: false
   storage:
     # Storage backend used by the Tuist server for build archives, previews,
     # test attachments, runner log archives, and other server-owned artifacts.

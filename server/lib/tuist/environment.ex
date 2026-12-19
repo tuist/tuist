@@ -1964,6 +1964,13 @@ defmodule Tuist.Environment do
     truthy?(System.get_env("TUIST_DATABASE_POOLED", "0"))
   end
 
+  def database_session_host do
+    case System.get_env("TUIST_DATABASE_SESSION_HOST") do
+      host when host in [nil, ""] -> nil
+      host -> host
+    end
+  end
+
   def process_build_queue_concurrency do
     case System.get_env("TUIST_PROCESS_BUILD_QUEUE_CONCURRENCY") do
       value when is_binary(value) and value != "" -> String.to_integer(value)

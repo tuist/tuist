@@ -356,6 +356,7 @@ defmodule Tuist do
       ClickHouseTimeSeries,
       Telemetry.QueryErrorContext,
       Repo.PromExPlugin,
+      Repo.SessionLock,
       Readiness,
       Readiness.Plug,
       ClickHouseRepo.PromExPlugin,

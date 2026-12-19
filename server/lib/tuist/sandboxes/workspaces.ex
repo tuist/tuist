@@ -4,6 +4,7 @@ defmodule Tuist.Sandboxes.Workspaces do
   import Ecto.Query, only: [from: 2]
 
   alias Tuist.Repo
+  alias Tuist.Repo.SessionLock
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.ProviderEnvironment
@@ -13,24 +14,10 @@ defmodule Tuist.Sandboxes.Workspaces do
   def ensure(account, key) do
     case Ecto.UUID.cast(key) do
       {:ok, key} ->
-        Repo.checkout(
-          fn ->
-            lock = "sandbox-workspace:#{account.id}:#{key}"
-
-            case Repo.query!("SELECT pg_try_advisory_lock(hashtextextended($1, 0))", [lock]).rows do
-              [[true]] ->
-                try do
-                  allocate(account, key)
-                after
-                  Repo.query!("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lock])
-                end
-
-              _ ->
-                {:error, :workspace_busy}
-            end
-          end,
-          timeout: :infinity
-        )
+        case SessionLock.with_lock("sandbox-workspace:#{account.id}:#{key}", fn -> allocate(account, key) end) do
+          {:ok, result} -> result
+          :locked -> {:error, :workspace_busy}
+        end
 
       _ ->
         {:error, :invalid_request}
