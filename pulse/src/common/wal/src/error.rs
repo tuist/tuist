@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 use common_macro::stack_trace_debug;
 use snafu::{Location, Snafu};
 
@@ -40,6 +42,14 @@ pub enum Error {
         path: String,
         #[snafu(source)]
         error: std::io::Error,
+        #[snafu(implicit)]
+        location: Location,
+    },
+
+    #[snafu(display("Failed to build TLS config"))]
+    BuildTlsConfig {
+        #[snafu(source)]
+        error: rustls::Error,
         #[snafu(implicit)]
         location: Location,
     },

@@ -301,6 +301,14 @@ covered by this list.
   under a 10-second deadline. rustls on aws-lc-rs offers X25519MLKEM768
   first, so clients that support it get hybrid post-quantum key exchange.
   `disable` (the default) keeps upstream's listener unchanged.
+- **Post-quantum key exchange to Kafka**
+  (`KafkaClientTls::to_tls_config` in
+  [`src/common/wal/src/config/kafka/common.rs`](src/common/wal/src/config/kafka/common.rs)).
+  The WAL's Kafka client builds its rustls config on aws-lc-rs with
+  X25519MLKEM768 first instead of X25519, so a broker whose JDK supports the
+  hybrid group negotiates it. A broker without it picks X25519 from the same
+  ClientHello. Only the Kafka client changes; other rustls clients keep the
+  process default provider.
 - **Range queries split by day** (`do_range_query` in
   [`src/servers/src/http/prometheus.rs`](src/servers/src/http/prometheus.rs),
   `ParsedPromQuery::split_by_time` in
