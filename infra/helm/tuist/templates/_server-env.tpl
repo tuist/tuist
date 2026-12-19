@@ -554,11 +554,8 @@ environment.
               value: {{ .Values.server.cluster.applicationName | quote }}
             - name: TUIST_CLUSTER_DISTRIBUTION_PORT
               value: {{ .Values.server.cluster.distributionPort | quote }}
-            {{- /* With runtime overrides the server-defaults ConfigMap carries it: an env entry would beat the override. */}}
-            {{- if not .Values.server.runtimeOverrides.enabled }}
             - name: TUIST_CLUSTER_DISTRIBUTION_TLS
               value: {{ include "tuist.distributionTLSMode" . | quote }}
-            {{- end }}
             {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
             - name: TUIST_CLUSTER_TLS_DISTRIBUTION_PORT
               value: {{ .Values.server.cluster.tls.port | quote }}

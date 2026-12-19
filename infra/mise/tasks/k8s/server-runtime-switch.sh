@@ -4,17 +4,13 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: server-runtime-switch.sh CONTEXT NAMESPACE distribution MODE|clear
-       server-runtime-switch.sh CONTEXT NAMESPACE redis serve|off|clear
+Usage: server-runtime-switch.sh CONTEXT NAMESPACE redis serve|off|clear
        server-runtime-switch.sh CONTEXT NAMESPACE status
 
 Reverts a TLS link the values file moved forward, without a deploy. It writes
 the key into the server-overrides ConfigMap (server.runtimeOverrides), which
 beats the chart's server-defaults on every later deploy, and rolls the server.
 
-  distribution MODE  pins TUIST_CLUSTER_DISTRIBUTION_TLS to MODE (off accept on
-                     only). MODE must be one step from what the pods run and no
-                     later than the values file's server.cluster.tls.mode.
   redis serve        points the server back at the plaintext Valkey while the
                      values file's redis.embedded.tls.mode is use.
   redis off          while the values file is at serve, stops the TLS Valkey
@@ -23,7 +19,7 @@ beats the chart's server-defaults on every later deploy, and rolls the server.
   clear              removes the override, so pods return to the values file.
 
 Moves one step at a time and only after the previous rollout finished, so a
-roll mixes two neighbouring modes, which still cluster. While an override is
+roll mixes two neighbouring modes. While an override is
 set the chart refuses a deploy that moves that mode. Needs write access to the
 namespace. Set RELEASE_PREFIX if resources are not named tuist-tuist-*.
 EOF
@@ -71,7 +67,6 @@ annotation() { jq -r --arg key "$1" '.metadata.annotations[$key] // empty' <<< "
 applied() { jq -r --arg key "$1" '.spec.template.metadata.annotations[$key] // empty' <<< "$deployment"; }
 
 if [[ $link == status ]]; then
-  echo "distribution: values file $(annotation tuist.dev/distribution-tls-mode), override '$(override TUIST_CLUSTER_DISTRIBUTION_TLS)', rolled out '$(applied tuist.dev/distribution-tls-override)'"
   redis_override=$(override TUIST_REDIS_URL)
   echo "redis: values file $(annotation tuist.dev/redis-tls-mode), override ${redis_override:+serve (plaintext Valkey)}, rolled out '$(applied tuist.dev/redis-tls-override)', cap '$(override TUIST_REDIS_TLS_CAP)'"
   exit 0
@@ -108,14 +103,6 @@ if [[ $link == redis ]]; then
 fi
 
 case "$link" in
-  distribution)
-    modes=(off accept on only) key=TUIST_CLUSTER_DISTRIBUTION_TLS
-    overlay=$(annotation tuist.dev/distribution-tls-mode)
-    pinned=$(override $key)
-    current=${pinned:-$overlay}
-    [[ $target == clear ]] && target=$overlay
-    value=$target
-    ;;
   redis)
     modes=(off serve use only) key=TUIST_REDIS_URL
     overlay=$(annotation tuist.dev/redis-tls-mode)

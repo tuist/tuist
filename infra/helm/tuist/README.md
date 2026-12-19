@@ -455,19 +455,17 @@ The revert needs no deploy. An operator sets a key in the `<release>-server-over
 
 `off` → `accept` → `on` → `only`, as in [Encrypt distribution traffic](#encrypt-distribution-traffic). Each step rolls the server pods, and every pair of neighbouring modes connects in both directions, so a roll in either direction keeps one cluster. Revert by stepping back one mode per deploy; the chart refuses a bigger step and a step taken before the previous roll finished.
 
-### Reverting distribution and Valkey without a deploy
+### Reverting Valkey without a deploy
 
-With `server.runtimeOverrides.enabled` (on in the managed overlays), the server reads the distribution mode and the embedded Valkey's URL from the `<release>-server-defaults` ConfigMap and Secret through `envFrom`, and the optional `<release>-server-overrides` ConfigMap beats them. `mise run k8s:server-runtime-switch` writes a revert there and rolls the server, so it takes effect in about one rolling restart, and later deploys keep it:
+With `server.runtimeOverrides.enabled` (on in the managed overlays), the server reads the embedded Valkey's URL from the `<release>-server-defaults` Secret through `envFrom`, and the optional `<release>-server-overrides` ConfigMap beats it. `mise run k8s:server-runtime-switch` writes a revert there and rolls the server, so it takes effect in about one rolling restart, and later deploys keep it:
 
 ```bash
-# Distribution: step back one mode at a time (on -> accept -> off).
-mise run k8s:server-runtime-switch -- tuist-k8s-staging tuist-staging distribution accept
 # Valkey: from use, point the servers back at the plaintext Valkey.
 mise run k8s:server-runtime-switch -- tuist-k8s-staging tuist-staging redis serve
 # Show what the values file, the override and the pods hold.
 mise run k8s:server-runtime-switch -- tuist-k8s-staging tuist-staging status
-# Hand the link back to the values file, again one step at a time.
-mise run k8s:server-runtime-switch -- tuist-k8s-staging tuist-staging distribution clear
+# Hand the link back to the values file.
+mise run k8s:server-runtime-switch -- tuist-k8s-staging tuist-staging redis clear
 ```
 
 The task moves one step per run and only after the previous rollout finished, so a roll mixes two neighbouring modes. It refuses a mode later than the values file's. While an override is set, the chart refuses a deploy that changes that link's mode: lower the values file to the reverted mode, or clear the override, first. `redis off` reverts `serve` without a deploy: it stops the TLS Valkey, which no server uses yet, and sets `TUIST_REDIS_TLS_CAP=off` in the overrides ConfigMap, which the chart reads with `lookup` so later deploys render `off` (no TLS Valkey) until `redis clear`. While the cap is set, the chart refuses a deploy that moves the mode to `use`. No server pod restarts. `use`↔`only` only adds or removes the plaintext Valkey, which no server uses at `only`; revert it with a deploy.
