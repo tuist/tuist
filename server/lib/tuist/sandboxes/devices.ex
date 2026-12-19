@@ -91,6 +91,15 @@ defmodule Tuist.Sandboxes.Devices do
   # of the image's warm iPhone 18 Pro) a first clone booted in about 5 s
   # instead of 10 and held about 6.8 GB instead of 10.6 GB. Four held up
   # while each rendered nonstop; a fifth swapped (2026-12-17).
+  #
+  # `navd` stays on: the home screen's Maps widget retries its
+  # `com.apple.navigationService` without pause when it is off, about 45,000
+  # log lines a second that kept the simulator's diagnosticd on two cores and
+  # delayed simstream's frames by up to 650 ms in the hardware encoder
+  # (iOS 27.3, 2026-12-18). `@enabled_services` takes it out of the overrides
+  # of devices booted before.
+  @enabled_services ~w(com.apple.navd)
+
   @disabled_services ~w(
     com.apple.ClipServices.clipserviced com.apple.FamilyControlsAgent
     com.apple.GameController.gamecontrollerd com.apple.Maps.geocorrectiond
@@ -127,7 +136,7 @@ defmodule Tuist.Sandboxes.Devices do
     com.apple.managedassetsd com.apple.managedconfiguration.passcodenagd
     com.apple.maps.destinationd com.apple.mediaanalysisd com.apple.mediaanalysisd.service
     com.apple.medialibraryd com.apple.mediastream.mstreamd com.apple.mlhostd
-    com.apple.musicd com.apple.naturallanguaged com.apple.navd com.apple.newsd
+    com.apple.musicd com.apple.naturallanguaged com.apple.newsd
     com.apple.parsec-fbf com.apple.parsecd com.apple.peopled com.apple.photoanalysisd
     com.apple.photosface com.apple.proactiveeventtrackerd
     com.apple.protectedcloudstorage.protectedcloudkeysyncing com.apple.purplebuddy.budd
@@ -151,6 +160,9 @@ defmodule Tuist.Sandboxes.Devices do
   # overflows its stack and aborts after saving, leaving a crash report each
   # time (macOS 27.2, 2026-12-17).
   @disable_services_script "mkdir -p \"$overrides\"\n" <>
+                             "/usr/libexec/PlistBuddy " <>
+                             Enum.map_join(@enabled_services, " ", &"-c 'Delete :#{&1}'") <>
+                             " \"$overrides/disabled.plist\" >/dev/null 2>&1\n" <>
                              Enum.map_join(
                                Enum.chunk_every(@disabled_services, 6),
                                "\n",
