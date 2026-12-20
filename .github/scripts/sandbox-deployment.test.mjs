@@ -337,7 +337,7 @@ function assertPublisher(name) {
 }
 
 test('publishers attest every image they push, and deploys verify the images they roll out', () => {
-  for (const [name, published] of [['sandbox-image.yml', 6], ['sandboxd-image.yml', 1]]) {
+  for (const [name, published] of [['sandbox-image.yml', 7], ['sandboxd-image.yml', 1]]) {
     const publisher = workflow(name);
     const pushes = publisher.jobs.build.steps.filter((s) => s.with?.push === true);
     assert.equal(pushes.length, published, name);
