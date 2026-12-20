@@ -321,7 +321,8 @@ export default {
     const touch = (event, phase) => {
       const point = this.screenPoint(event);
       if (!point) return;
-      const message = { t: "touch", x: point.x, y: point.y, p: phase };
+      // simstream applies touches spaced as `ts` says, however unevenly the network delivers them.
+      const message = { t: "touch", x: point.x, y: point.y, p: phase, ts: event.timeStamp };
       if (event.altKey) Object.assign(message, { x2: 1 - point.x, y2: 1 - point.y });
       this.send(message);
     };
