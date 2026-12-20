@@ -103,6 +103,18 @@ func guest(sock string) error {
 		return err
 	}
 	hash := sha256.New()
+	if line == "redrop" {
+		// Registered again after the server's release, the drop below sends
+		// a remove event the server only reads after that release: what a
+		// madvise that saw the memory registered just before it sends.
+		for _, mem := range mems {
+			reg := [4]uint64{uint64(uintptr(unsafe.Pointer(&mem[0]))), uint64(len(mem)), modeMissed, 0}
+			if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlReg, uintptr(unsafe.Pointer(&reg))); errno != 0 {
+				return fmt.Errorf("UFFDIO_REGISTER: %w", errno)
+			}
+		}
+		line = "drop"
+	}
 	if line == "drop" {
 		// What Firecracker's balloon does to pages the guest freed.
 		for _, mem := range mems {
@@ -181,9 +193,11 @@ type run struct {
 	cmd   *exec.Cmd
 	stdin *os.File
 	out   *bytes.Buffer
-	// done closes when Serve returns, with its answer in err.
+	// done closes when Serve returns, with its answer in err; stop ends
+	// Serve's context.
 	done chan struct{}
 	err  error
+	stop context.CancelFunc
 }
 
 func start(t *testing.T, src Source, opts Options) *run {
@@ -194,7 +208,7 @@ func start(t *testing.T, src Source, opts Options) *run {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &run{srv: srv, done: make(chan struct{})}
+	run := &run{srv: srv, done: make(chan struct{}), stop: cancel}
 	go func() {
 		run.err = srv.Serve(ctx, src, opts)
 		close(run.done)
@@ -415,13 +429,14 @@ func TestReleasedMemoryNoLongerNeedsTheServer(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("fill never finished")
 	}
+	r.stop()
 	select {
 	case <-r.done:
 		if r.err != nil {
 			t.Fatalf("serve answered %v after the release", r.err)
 		}
 	case <-time.After(20 * time.Second):
-		t.Fatal("serve kept running after the release")
+		t.Fatal("serve kept running after its context ended")
 	}
 	// The guest still holds its own copy of the descriptor, as Firecracker
 	// does. Pages it drops now come back as zeros with no server running;
@@ -430,6 +445,26 @@ func TestReleasedMemoryNoLongerNeedsTheServer(t *testing.T) {
 	clear(want[:pageSize])
 	clear(want[testSplit : testSplit+pageSize])
 	if got := r.touchWith(t, "drop", nil); got != digest(want) {
+		t.Fatalf("guest memory differs from the image with its dropped pages zeroed")
+	}
+}
+
+func TestReleasedServerStillAnswersRemoveEvents(t *testing.T) {
+	src := newSource()
+	loaded := make(chan Stats, 1)
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, Release: true, OnLoaded: func(s Stats) { loaded <- s }})
+	select {
+	case <-loaded:
+	case <-time.After(20 * time.Second):
+		t.Fatal("fill never finished")
+	}
+	// A remove event that arrives after the release must still be read:
+	// the madvise that sent it waits until it is, and so would every
+	// request Firecracker's main thread serves.
+	want := bytes.Clone(src.data)
+	clear(want[:pageSize])
+	clear(want[testSplit : testSplit+pageSize])
+	if got := r.touch(t, "redrop"); got != digest(want) {
 		t.Fatalf("guest memory differs from the image with its dropped pages zeroed")
 	}
 }

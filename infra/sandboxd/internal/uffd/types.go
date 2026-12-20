@@ -69,10 +69,16 @@ type Options struct {
 	// source's reads go to the guest first.
 	YieldToFaults bool
 	// Release unregisters the guest's memory from the userfaultfd once every
-	// chunk is installed, and Serve then returns: the process no longer
-	// depends on this server. A page the guest later frees (Firecracker's
-	// balloon drops it) reads back as zeros from the kernel, which is what
-	// the server would have answered.
+	// chunk is installed and stops fetching: the process no longer depends
+	// on this server. A page the guest later frees (Firecracker's balloon
+	// drops it) reads back as zeros from the kernel, which is what the
+	// server would have answered. Serve still reads the userfaultfd's events
+	// until ctx ends: a madvise that saw the memory registered queues its
+	// remove event after letting go of the address space, so the unregister
+	// can come between the two, and its thread then waits until the event is
+	// read. Firecracker's main thread, which also serves its API and vsock,
+	// waited that way for hours on two production VMs on 2026-12-19 (and one
+	// on 12-15), until their processes were killed.
 	Release bool
 	// OnLoaded runs once every chunk is installed, after the release.
 	OnLoaded func(Stats)

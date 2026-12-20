@@ -71,7 +71,8 @@ type Server struct {
 	faultQ  chan int
 	next    atomic.Int64
 	loaded  sync.Once
-	// release ends Serve once Options.Release unregistered the memory.
+	// release stops Serve's workers once Options.Release unregistered the
+	// memory.
 	release  context.CancelCauseFunc
 	released atomic.Bool
 
@@ -130,9 +131,12 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	}
 	defer syscall.Close(s.fd)
 
+	// The workers stop at the release; the event reader does not (see
+	// Options.Release), so they get their own context.
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	s.release = cancel
+	events := ctx
+	ctx, s.release = context.WithCancelCause(ctx)
 	var wg sync.WaitGroup
 	for range opts.FaultWorkers {
 		wg.Go(func() {
@@ -231,13 +235,13 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			}
 		})
 	}
-	err := s.events(ctx)
+	err := s.events(events)
 	cancel(err)
 	wg.Wait()
 	if s.released.Load() {
 		return nil
 	}
-	if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) && cause != nil {
+	if cause := context.Cause(events); !errors.Is(cause, context.Canceled) && cause != nil {
 		return cause
 	}
 	return err
