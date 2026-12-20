@@ -78,21 +78,11 @@ Send these with the key when you connect through the API:
 
 `GET /api/accounts/my-org/sandboxes/grok-build-integration` shows the connection. It shows `last_error` when Tuist can't reach Grok Build or Grok Build refuses the key, for example after the service account was deleted. `DELETE /api/accounts/my-org/sandboxes/grok-build-integration` disconnects Grok Build and deletes its agents' sandboxes.
 
-## How it works {#how-it-works}
-
-Grok Build runs orchestration: the agent loop, planning, context management and inference. Tuist runs execution: terminal commands, file edits, repository access, builds and test runs happen in the sandbox. Tuist acts as the pools' [controller](https://docs.grok.com/build/agents-window/cloud-agent/self-hosted/pool#build-your-own-controller):
-
-1. Tuist watches the pools' queues and claims every new agent within a few seconds.
-2. For each claim, Tuist creates a sandbox on the pool's platform and starts `cursor-agent worker` in it under the claim's worker ID. Tuist installs the latest `cursor-agent` and checks it against the checksum Grok Build publishes. The worker clones the agent's repositories into `~/grok` with a short-lived token Grok Build mints, and opens an outbound connection to Grok Build, so the sandbox needs no public address. The sandbox only gets a session token that serves its own claim, never the service account's key.
-3. While the agent works, Tuist keeps the sandbox alive. If the worker stops in the middle of a turn, Tuist starts it again in the same sandbox. Ten minutes after the agent's last turn, the worker exits and Tuist pauses the sandbox, keeping the claim.
-4. When a follow-up arrives, Grok Build waits up to ten minutes for the claimed worker. Tuist resumes the paused sandbox with a fresh session token, and the agent continues with its files where it left off. When the agent is archived, Tuist deletes the sandbox within the hour.
-5. If Tuist can't start a sandbox, for example because no Mac is free, the agent's turn ends with the reason, and **Try Again** sends it back to the queue. A paused sandbox keeps the agent's files through this, so the retry picks up where the agent left off.
-
-Only administrators of the Tuist account can reach inside these sandboxes, because the sandboxes hold the claim's session token.
-
 ## Limits {#limits}
 
 - Up to `max_sessions` agents run at once. Later ones wait in Grok Build's queue until one goes idle.
+- When Tuist can't start a sandbox, for example because no Mac is free, the agent's turn ends with the reason. **Try Again** sends it back to the queue, and a paused sandbox keeps the agent's files for the retry.
+- Only administrators of the Tuist account can reach inside these sandboxes, because each one holds a token for its agent.
 - Grok Build's computer-use tools aren't set up in the sandbox. The agent works through its terminal and editor, and can drive the iOS Simulator with `xcrun simctl`.
 - A paused sandbox that no follow-up wakes is deleted after 14 days. The agent's next follow-up then starts from a fresh sandbox.
 - Each agent's sandbox counts toward your Tuist account like any other sandbox. See <.localized_link href="/guides/features/sandboxes#pricing">Pricing</.localized_link>.
