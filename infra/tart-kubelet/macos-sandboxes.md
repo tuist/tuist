@@ -340,6 +340,13 @@ advertises a size only while its sandbox service is ready and its disk has room
 for one more VM of that size (checked every node heartbeat; a VM reserves its
 root disk and two memory images), so warm Pods are not scheduled onto a host
 that would refuse each one, and a warm boot checks the room before it clones.
+A warm Pod also requires a host advertising its image,
+`tuist.dev/macos-sandbox-image-<first 16 hex of sha256(image ref)>=v1`, which
+a host advertises for each prepared template's image, or a host without
+`tuist.dev/macos-sandbox-image-labels` (a kubelet that predates them). A pool
+on an image no host prepared, such as a release's image of a held line that
+hosts below the template disk floor cannot pull, then keeps one Pending Pod
+instead of failing one on every host (WarmVMUnsupported, 2026-12-19).
 The VM is named `sbw-<pod UID>`, holds no credential and is not journalled; it
 fails instead of waiting when the host lacks room, the template or disk. A
 create of the same template, image and shape claims a ready VM under the same

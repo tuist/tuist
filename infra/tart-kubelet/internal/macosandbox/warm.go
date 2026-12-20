@@ -2,6 +2,8 @@ package macosandbox
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,6 +111,46 @@ func (s *Service) SnapshotHostLabels(context.Context) (map[string]string, error)
 	}
 	for _, snapshot := range snapshots {
 		labels[SnapshotHostLabelPrefix+snapshot.ID] = "v1"
+	}
+	return labels, nil
+}
+
+const (
+	// ImageHostLabelPrefix + the first 16 hex of sha256(image ref) is
+	// advertised for each image a prepared template boots (Templates), so a
+	// warm Pod lands only on a host that can boot its image. The
+	// runners-controller renders the same (podtemplate).
+	ImageHostLabelPrefix = "tuist.dev/macos-sandbox-image-"
+	// ImageHostLabelsLabel marks a host that advertises ImageHostLabelPrefix
+	// labels, so the controller still places warm Pods on hosts whose
+	// kubelet predates them.
+	ImageHostLabelsLabel = "tuist.dev/macos-sandbox-image-labels"
+)
+
+// ImageHostLabel is the label a host holding image's prepared template
+// advertises.
+func ImageHostLabel(image string) string {
+	sum := sha256.Sum256([]byte(image))
+	return ImageHostLabelPrefix + hex.EncodeToString(sum[:])[:16]
+}
+
+// ImageHostLabels advertises ImageHostLabelsLabel and ImageHostLabel for the
+// image of each prepared template. A template joins Templates only once its
+// image is in the sandbox store, so a host that cannot pull a release's image
+// (below the template disk floor) does not advertise it. Otherwise the
+// scheduler keeps placing that image's warm Pods on hosts that refuse each
+// one: from 2026-12-19 18:27 UTC every rack host failed held bundle-26's warm
+// Pod with WarmVMUnsupported every 3 s for 16 hours.
+func (s *Service) ImageHostLabels(context.Context) (map[string]string, error) {
+	s.mu.Lock()
+	m, ready := s.manager, s.ready
+	s.mu.Unlock()
+	labels := map[string]string{ImageHostLabelsLabel: "v1"}
+	if m == nil || !ready {
+		return labels, nil
+	}
+	for _, image := range m.Templates.Images() {
+		labels[ImageHostLabel(image)] = "v1"
 	}
 	return labels, nil
 }

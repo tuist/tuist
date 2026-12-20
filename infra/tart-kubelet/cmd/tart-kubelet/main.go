@@ -612,6 +612,8 @@ func main() {
 			{Name: "staging-pull", Labels: prewarmer.StagingNodeLabels},
 			// Warm sandbox Pods select hosts that can boot one now.
 			{Name: "macos-sandbox-warm-host", Labels: sandboxService.WarmHostLabels},
+			// ...and only hosts that prepared their image.
+			{Name: "macos-sandbox-images", Labels: sandboxService.ImageHostLabels},
 			// A repository's warm Pods select hosts holding its disk snapshot.
 			{Name: "macos-sandbox-snapshots", Labels: sandboxService.SnapshotHostLabels},
 			// CI prefers hosts holding no session that can resume only here.

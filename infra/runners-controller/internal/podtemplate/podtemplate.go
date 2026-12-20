@@ -1026,6 +1026,19 @@ const (
 	MacosSandboxSnapshotHostLabelPrefix = "tuist.dev/macos-sandbox-snapshot-"
 )
 
+// MacosSandboxImageHostLabelsLabel marks a host whose tart-kubelet
+// advertises MacosSandboxImageHostLabel (macosandbox.ImageHostLabelsLabel).
+const MacosSandboxImageHostLabelsLabel = "tuist.dev/macos-sandbox-image-labels"
+
+// MacosSandboxImageHostLabel is the label a host advertises while it has
+// prepared a sandbox template that boots image: the first 16 hex of
+// sha256(image ref), as macosandbox.ImageHostLabel derives it in tart-kubelet,
+// a separate Go module.
+func MacosSandboxImageHostLabel(image string) string {
+	sum := sha256.Sum256([]byte(image))
+	return "tuist.dev/macos-sandbox-image-" + hex.EncodeToString(sum[:8])
+}
+
 // MacosSandboxWarmHostLabelFor is the host label a warm Pod of memoryMB
 // selects. tart-kubelet advertises each shape's label only while its disk has
 // room for a VM of that shape (macosandbox.WarmHostLabelFor): 8 GiB keeps the
@@ -1217,18 +1230,33 @@ func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 			}},
 		},
 	}}
-	// Warm sandbox VMs become sessions themselves, so only CI avoids them.
-	if !IsMacosSandboxWarm(pool) {
-		terms = append(terms, corev1.PreferredSchedulingTerm{
-			Weight: sessionFreePreferenceWeight,
-			Preference: corev1.NodeSelectorTerm{
-				MatchExpressions: []corev1.NodeSelectorRequirement{{
-					Key:      MacosSandboxSessionsLabel,
-					Operator: corev1.NodeSelectorOpDoesNotExist,
-				}},
-			},
-		})
+	if IsMacosSandboxWarm(pool) {
+		// A warm VM boots only an image the host prepared as a sandbox
+		// template, so it requires a host advertising that image. Terms
+		// are ORed: a host whose tart-kubelet advertises no image labels
+		// yet still takes it, as before they existed.
+		return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+			PreferredDuringSchedulingIgnoredDuringExecution: terms,
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{
+				{MatchExpressions: []corev1.NodeSelectorRequirement{{
+					Key: MacosSandboxImageHostLabel(pool.Spec.Image), Operator: corev1.NodeSelectorOpExists,
+				}}},
+				{MatchExpressions: []corev1.NodeSelectorRequirement{{
+					Key: MacosSandboxImageHostLabelsLabel, Operator: corev1.NodeSelectorOpDoesNotExist,
+				}}},
+			}},
+		}}
 	}
+	// Warm sandbox VMs become sessions themselves, so only CI avoids them.
+	terms = append(terms, corev1.PreferredSchedulingTerm{
+		Weight: sessionFreePreferenceWeight,
+		Preference: corev1.NodeSelectorTerm{
+			MatchExpressions: []corev1.NodeSelectorRequirement{{
+				Key:      MacosSandboxSessionsLabel,
+				Operator: corev1.NodeSelectorOpDoesNotExist,
+			}},
+		},
+	})
 	return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{PreferredDuringSchedulingIgnoredDuringExecution: terms}}
 }
 

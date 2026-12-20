@@ -1940,6 +1940,33 @@ func TestBuild_MacOSSandboxWarmPoolHoldsNoCredentialAndNeedsAWarmHost(t *testing
 	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
 		t.Fatal("warm Pod mounts a ServiceAccount token")
 	}
+	// A warm VM boots only an image its host prepared as a sandbox template.
+	// On 2026-12-19 no host had prepared held bundle-26's new image, and its
+	// warm pool failed a Pod every 3 s for 16 hours. The label key is the one
+	// tart-kubelet derives for the image (macosandbox.ImageHostLabel).
+	pool.Annotations = nil
+	pool.Spec.Image = "ghcr.io/tuist/tuist-runner@sha256:56c56d0fec7123d13ac01be4cbc0e9a8ccaa3e6b8a59bfe59ba7cf97c241d7ce"
+	gated := build(t, pool)
+	for _, host := range []struct {
+		name   string
+		labels map[string]string
+		want   bool
+	}{
+		{"prepared the image", map[string]string{"tuist.dev/macos-sandbox-image-labels": "v1", "tuist.dev/macos-sandbox-image-969cf02ce3db6f75": "v1"}, true},
+		{"prepared only another image", map[string]string{"tuist.dev/macos-sandbox-image-labels": "v1", "tuist.dev/macos-sandbox-image-0123456789abcdef": "v1"}, false},
+		{"prepared nothing yet", map[string]string{"tuist.dev/macos-sandbox-image-labels": "v1"}, false},
+		{"runs a kubelet without image labels", map[string]string{}, true},
+	} {
+		if got := requiredNodeAffinityMatches(gated, host.labels); got != host.want {
+			t.Errorf("warm Pod schedules on a host that %s: %v, want %v", host.name, got, host.want)
+		}
+	}
+	// CI Pods never wait on a sandbox template.
+	ciPool := basePool("darwin")
+	ciPool.Spec.Image = pool.Spec.Image
+	if !requiredNodeAffinityMatches(build(t, ciPool), map[string]string{"tuist.dev/macos-sandbox-image-labels": "v1"}) {
+		t.Fatal("a CI Pod requires a prepared sandbox template")
+	}
 	if len(pod.Spec.Containers[0].Env) != 0 || len(pod.Spec.Volumes) != 0 {
 		t.Fatalf("warm Pod carries dispatch env or volumes: %v %v", pod.Spec.Containers[0].Env, pod.Spec.Volumes)
 	}
@@ -2079,4 +2106,36 @@ func TestLargeShapeHostsKeepSmallPoolsOff(t *testing.T) {
 	if len(prefs) != 1 || prefs[0].Preference.MatchExpressions[0].Key != LargeShapeHostLabel || prefs[0].Preference.MatchExpressions[0].Operator != corev1.NodeSelectorOpIn {
 		t.Fatalf("large pool preferences %+v, want %s In", prefs, LargeShapeHostLabel)
 	}
+}
+
+// requiredNodeAffinityMatches reports whether a Node with labels satisfies
+// pod's required node affinity: its terms are ORed, each term's expressions
+// ANDed, as kube-scheduler evaluates them.
+func requiredNodeAffinityMatches(pod *corev1.Pod, labels map[string]string) bool {
+	if pod.Spec.Affinity == nil || pod.Spec.Affinity.NodeAffinity == nil ||
+		pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		return true
+	}
+	for _, term := range pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+		matches := true
+		for _, expr := range term.MatchExpressions {
+			value, has := labels[expr.Key]
+			switch expr.Operator {
+			case corev1.NodeSelectorOpExists:
+				matches = matches && has
+			case corev1.NodeSelectorOpDoesNotExist:
+				matches = matches && !has
+			case corev1.NodeSelectorOpIn:
+				matches = matches && has && slices.Contains(expr.Values, value)
+			case corev1.NodeSelectorOpNotIn:
+				matches = matches && !(has && slices.Contains(expr.Values, value))
+			default:
+				matches = false
+			}
+		}
+		if matches {
+			return true
+		}
+	}
+	return false
 }

@@ -380,6 +380,33 @@ func TestSessionHostLabelFollowsSessionsThatResumeOnlyHere(t *testing.T) {
 	}
 }
 
+// A host advertises a template's image only once the template is prepared,
+// under the key the runners-controller's warm Pods require
+// (podtemplate.MacosSandboxImageHostLabel), so a warm Pod for an image no
+// host prepared stays Pending instead of failing on every host (2026-12-19).
+func TestImageHostLabelsFollowPreparedTemplates(t *testing.T) {
+	const image = "ghcr.io/tuist/tuist-runner@sha256:56c56d0fec7123d13ac01be4cbc0e9a8ccaa3e6b8a59bfe59ba7cf97c241d7ce"
+	const key = "tuist.dev/macos-sandbox-image-969cf02ce3db6f75"
+	s := &Service{}
+	labels, err := s.ImageHostLabels(t.Context())
+	if err != nil || len(labels) != 1 || labels[ImageHostLabelsLabel] != "v1" {
+		t.Fatalf("a host without a sandbox store: %v %v, want only the marker", labels, err)
+	}
+	m := &Manager{Templates: NewTemplates(nil)}
+	s.manager, s.ready = m, true
+	if labels, _ := s.ImageHostLabels(t.Context()); labels[key] != "" {
+		t.Fatalf("a host advertised a template it has not prepared: %v", labels)
+	}
+	m.Templates.set("macos-bundle-26-xcode-26-6", image)
+	if labels, _ := s.ImageHostLabels(t.Context()); labels[key] != "v1" || labels[ImageHostLabelsLabel] != "v1" {
+		t.Fatalf("a host with the template prepared: %v, want %s", labels, key)
+	}
+	s.ready = false
+	if labels, _ := s.ImageHostLabels(t.Context()); labels[key] != "" {
+		t.Fatalf("a host whose sandbox service is not ready advertised an image: %v", labels)
+	}
+}
+
 // Each Xcode is its own template. A warm VM boots the template whose image
 // its Pod names, and only a create for that template claims it.
 func TestWarmVMServesOnlyItsOwnTemplate(t *testing.T) {
