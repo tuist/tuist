@@ -305,7 +305,8 @@ for mode in use only; do
     (policy("rustfs-gateway") | .spec.egress[0].ports | map(.port)) == (if $mode == "only" then [19443] else [9000, 19443] end) and
     any(.[]; .kind == "ConfigMap" and .metadata.name == "rustfs-gateway" and
       (.data["default.conf"] | contains("server rustfs-s3:19443;") and contains("proxy_pass https://storage;") and
-        contains("proxy_ssl_name s3-gra-cluster.tuist.dev;") and contains("proxy_ssl_verify on;"))) and
+        contains("proxy_ssl_name s3-gra-cluster.tuist.dev;") and contains("proxy_ssl_verify on;") and
+        contains("proxy_ssl_verify_depth 4;"))) and
     any(.[]; .kind == "CronJob" and
       (.spec.jobTemplate.spec.template.spec.containers[0].args[0] |
         contains("MC_HOST_admin=\"https://$ROOT_USER:$ROOT_PASSWORD@s3-gra-cluster.tuist.dev:19443\""))) and

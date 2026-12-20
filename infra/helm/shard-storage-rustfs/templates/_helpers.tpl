@@ -93,6 +93,10 @@ default.conf: |
       proxy_ssl_server_name on;
       proxy_ssl_name {{ .Values.tls.host }};
       proxy_ssl_verify on;
+      # nginx's default depth of 1 rejects Let's Encrypt's current chains:
+      # leaf, YE2, Root YE cross-signed by ISRG Root X2 is four levels, and
+      # depth 1 sent every request 502 on 20 Dec.
+      proxy_ssl_verify_depth 4;
       proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
       proxy_ssl_session_reuse on;
       {{- else }}
