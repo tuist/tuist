@@ -3,6 +3,8 @@ defmodule Tuist.Shards.PrivateTLSTest do
   use ExUnit.Case, async: false
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.Environment
   alias Tuist.Shards.PrivateTLS
   alias Tuist.Storage
@@ -35,7 +37,7 @@ defmodule Tuist.Shards.PrivateTLSTest do
   end
 
   defp probe(state, answers) do
-    stub(Storage, :available?, fn %S3Target{config: %{host: host, port: port, scheme: scheme}} ->
+    stub(Storage, :probe, fn %S3Target{config: %{host: host, port: port, scheme: scheme}} ->
       assert {scheme, host, port} == {"https://", "s3-gra-cluster.example.com", 19_443}
       Agent.get_and_update(answers, fn [answer | rest] -> {answer, rest} end)
     end)
@@ -45,7 +47,7 @@ defmodule Tuist.Shards.PrivateTLSTest do
   end
 
   test "turns healthy after two passing probes and back after one failure", %{id: id} do
-    {:ok, answers} = Agent.start_link(fn -> [true, true, false, true] end)
+    {:ok, answers} = Agent.start_link(fn -> [:ok, :ok, {:error, %{reason: :econnrefused}}, :ok] end)
 
     state = probe(%{}, answers)
     refute PrivateTLS.healthy?(id)
@@ -61,11 +63,50 @@ defmodule Tuist.Shards.PrivateTLSTest do
   end
 
   test "the off switch keeps callers on plaintext while the endpoint answers", %{id: id} do
-    {:ok, answers} = Agent.start_link(fn -> [true, true] end)
+    {:ok, answers} = Agent.start_link(fn -> [:ok, :ok] end)
     then(answers, &probe(probe(%{}, &1), &1))
     assert PrivateTLS.healthy?(id)
 
     System.put_env("TUIST_SHARD_STORAGE_PRIVATE_TLS", "off")
+    refute PrivateTLS.healthy?(id)
+  end
+
+  test "a certificate the client refused keeps callers on TLS and says so", %{id: id} do
+    # The shape Req returns through ExAws for a handshake OTP's ssl refused.
+    refused = {:error, %{reason: %Req.TransportError{reason: {:tls_alert, {:bad_certificate, ~c"hostname mismatch"}}}}}
+    {:ok, answers} = Agent.start_link(fn -> [:ok, :ok, refused, refused, :ok] end)
+
+    state = probe(probe(%{}, answers), answers)
+    assert PrivateTLS.healthy?(id)
+
+    log = capture_log(fn -> send(self(), {:state, probe(state, answers)}) end)
+    assert_received {:state, state}
+    assert log =~ "failed verification, keeping callers off plaintext"
+    assert PrivateTLS.healthy?(id)
+
+    state = probe(state, answers)
+    assert PrivateTLS.healthy?(id)
+    probe(state, answers)
+    assert PrivateTLS.healthy?(id)
+  end
+
+  test "a refused certificate never moves a target onto TLS", %{id: id} do
+    refused = {:error, %{reason: %Req.TransportError{reason: {:tls_alert, {:unknown_ca, ~c"unknown ca"}}}}}
+    {:ok, answers} = Agent.start_link(fn -> [refused, refused] end)
+
+    probe(probe(%{}, answers), answers)
+    refute PrivateTLS.healthy?(id)
+  end
+
+  test "logs when callers move to plaintext", %{id: id} do
+    {:ok, answers} = Agent.start_link(fn -> [:ok, :ok, {:error, %{reason: :timeout}}] end)
+
+    log =
+      capture_log(fn ->
+        then(answers, &probe(probe(probe(%{}, &1), &1), &1))
+      end)
+
+    assert log =~ "shard storage #{id}: TLS endpoint https://s3-gra-cluster.example.com:19443 stopped answering"
     refute PrivateTLS.healthy?(id)
   end
 end

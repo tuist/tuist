@@ -12,6 +12,7 @@ defmodule Tuist do
     deps: [Once],
     exports: [
       ThreatIndicators,
+      RuntimeOverrides,
       # Marketing
       # -----
       # These modules contain utilities that are used for the marketing-related

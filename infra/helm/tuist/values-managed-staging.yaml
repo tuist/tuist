@@ -67,14 +67,13 @@ pdcAgent:
   replicas: 1
   # Pin the tunnel to CNPG, ClickHouse and the private Pulse query endpoint.
   # Without this the agent permits any destination reachable from its pod.
-  # ClickHouse is allowed on HTTP and HTTPS (8443, clickhouse.managed.tls)
-  # so Grafana's data source can move to TLS; drop 8123 with tls.mode only.
+  # ClickHouse only on HTTPS (8443): clickhouse.managed.tls.mode is only, so
+  # its NetworkPolicies no longer admit plaintext 8123.
   # Pulse serves TLS on the same ports.
   # Postgres through pg-active-ro, the stable replica endpoint of the
   # PostgreSQL 18 migration (infra/cnpg/README.md).
   permitRemoteOpen:
     - tuist-tuist-pg-active-ro.tuist-staging.svc.cluster.local:5432
-    - tuist-tuist-clickhouse.tuist-staging.svc.cluster.local:8123
     - tuist-tuist-clickhouse.tuist-staging.svc.cluster.local:8443
     - pulse.observability.svc.cluster.local:4000
     - pulse.observability.svc.cluster.local:4003

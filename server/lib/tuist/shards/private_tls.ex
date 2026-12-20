@@ -6,9 +6,16 @@ defmodule Tuist.Shards.PrivateTLS do
 
   Every web pod probes each target with a signed HEAD on its bucket every 30
   seconds. A target turns healthy after two passing probes in a row and
-  unhealthy after one failure. `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` keeps
-  every caller on plaintext without a deploy (set it in the server overrides
-  and restart the server).
+  unhealthy after one failure, except a failure of TLS itself (a certificate
+  or host name the client refused): that is what an interceptor causes, so it
+  never moves callers to plaintext; a healthy target stays on TLS and its
+  callers fail until the endpoint verifies again. Every change of state is
+  logged and published as `tuist_shards_private_tls_healthy`, which the
+  **TLS runtime override** alerts read.
+
+  `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` keeps every caller on plaintext without
+  a deploy (set it in the server overrides and restart the server); it is
+  reported as a runtime override (`Tuist.RuntimeOverrides`).
   """
   use GenServer
 
@@ -16,13 +23,25 @@ defmodule Tuist.Shards.PrivateTLS do
   alias Tuist.Shards.Storage, as: ShardStorage
   alias Tuist.Storage
 
+  require Logger
+
   @interval to_timeout(second: 30)
   @passes_needed 2
+  @state_event [:tuist, :shards, :private_tls, :state]
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   def healthy?(id) do
     System.get_env("TUIST_SHARD_STORAGE_PRIVATE_TLS") != "off" and :persistent_term.get({__MODULE__, id}, false)
+  end
+
+  def state_event, do: @state_event
+
+  @doc "Publishes every probed target's state, for the polling gauge."
+  def publish_states do
+    for {id, %{"private_tls_endpoint" => endpoint}} <- Environment.shard_storage_targets(), is_binary(endpoint) do
+      :telemetry.execute(@state_event, %{healthy: if(healthy?(id), do: 1, else: 0)}, %{store: id})
+    end
   end
 
   @impl true
@@ -37,8 +56,27 @@ defmodule Tuist.Shards.PrivateTLS do
       for {id, %{"private_tls_endpoint" => endpoint} = config} <- Environment.shard_storage_targets(),
           is_binary(endpoint),
           into: %{} do
-        count = if probe(id, config), do: Map.get(passes, id, 0) + 1, else: 0
-        publish(id, count >= @passes_needed)
+        was_healthy? = :persistent_term.get({__MODULE__, id}, false)
+
+        {count, healthy?} =
+          case probe(id, config) do
+            :ok ->
+              count = Map.get(passes, id, 0) + 1
+              {count, was_healthy? or count >= @passes_needed}
+
+            {:error, :tls_refused, reason} ->
+              Logger.error(
+                "shard storage #{id}: TLS endpoint #{endpoint} failed verification, keeping callers off plaintext: #{inspect(reason)}"
+              )
+
+              {0, was_healthy?}
+
+            {:error, reason} ->
+              if was_healthy?, do: log_lost(id, endpoint, reason)
+              {0, false}
+          end
+
+        publish(id, endpoint, was_healthy?, healthy?)
         {id, count}
       end
 
@@ -47,15 +85,35 @@ defmodule Tuist.Shards.PrivateTLS do
   end
 
   defp probe(id, config) do
-    case ShardStorage.tls_target(id, config) do
-      {:ok, target} -> Storage.available?(target)
-      _ -> false
+    with {:ok, target} <- ShardStorage.tls_target(id, config),
+         {:error, reason} <- Storage.probe(target) do
+      if tls_refused?(reason), do: {:error, :tls_refused, reason}, else: {:error, reason}
+    else
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 
+  # OTP's ssl client reports every handshake it refused, a certificate chain or
+  # host name that did not verify included, as {:tls_alert, _}, however deep
+  # the HTTP client and ExAws wrap it.
+  defp tls_refused?({:tls_alert, _}), do: true
+  defp tls_refused?(%{__exception__: true, reason: reason}), do: tls_refused?(reason)
+  defp tls_refused?(%{} = map), do: map |> Map.values() |> Enum.any?(&tls_refused?/1)
+  defp tls_refused?(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> Enum.any?(&tls_refused?/1)
+  defp tls_refused?(list) when is_list(list), do: Enum.any?(list, &tls_refused?/1)
+  defp tls_refused?(_), do: false
+
+  defp log_lost(id, endpoint, reason) do
+    Logger.warning(
+      "shard storage #{id}: TLS endpoint #{endpoint} stopped answering, in-cluster callers and presigned URLs move to plaintext: #{inspect(reason)}"
+    )
+  end
+
   # Writing a :persistent_term triggers a global GC, so only on change.
-  defp publish(id, healthy?) do
-    if :persistent_term.get({__MODULE__, id}, false) != healthy? do
+  defp publish(id, endpoint, was_healthy?, healthy?) do
+    if was_healthy? != healthy? do
+      if healthy?, do: Logger.info("shard storage #{id}: TLS endpoint #{endpoint} healthy, callers move to TLS")
       :persistent_term.put({__MODULE__, id}, healthy?)
     end
   end
