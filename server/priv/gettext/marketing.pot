@@ -226,7 +226,7 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29
 #: lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18
 #: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:404
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:405
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386
 #: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:118
 #: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:52
@@ -1404,7 +1404,7 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088
 #: lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:129
 #: lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:397
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:398
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383
 #: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:113
 #: lib/tuist_web/marketing/live/marketing_previews_live/previews.html.heex:635
@@ -3010,7 +3010,7 @@ msgstr ""
 
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1100
 #: lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:36
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:411
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:412
 #: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:407
 #, elixir-autogen, elixir-format
 msgid "Book a call"
@@ -3159,7 +3159,7 @@ msgstr ""
 msgid "Give your agent a dedicated machine to edit, build, and test your project."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:399
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:400
 #, elixir-autogen, elixir-format
 msgid "Give your agents a machine that knows your build"
 msgstr ""
@@ -3299,7 +3299,7 @@ msgstr ""
 msgid "Running hours per month"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:366
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:367
 #, elixir-autogen, elixir-format
 msgid "Sandbox usage"
 msgstr ""
@@ -3378,7 +3378,7 @@ msgstr ""
 msgid "Works with your agent"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:368
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "You pay while a sandbox runs. Paused and archived sandboxes are free."
 msgstr ""
@@ -3394,7 +3394,7 @@ msgstr ""
 msgid "know your build."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:356
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:357
 #, elixir-autogen, elixir-format
 msgid "8 vCPU on Apple silicon, same price at any memory size"
 msgstr ""

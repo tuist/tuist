@@ -353,7 +353,8 @@ artwork lands. --%>
             %{
               id: "#{gb}",
               label: dgettext("marketing", "%{memory} GB", memory: gb),
-              spec: dgettext("marketing", "8 vCPU on Apple silicon, same price at any memory size"),
+              spec:
+                dgettext("marketing", "8 vCPU on Apple silicon, same price at any memory size"),
               hourly: 3.0
             }
           end
