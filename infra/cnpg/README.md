@@ -382,7 +382,7 @@ cluster current for a fast revert. One environment at a time, staging first.
      pod deployed while PG18 is active would then fail TLS after a revert.
    - Migrations use the active cluster's `-app` Secret, so they follow the
      key on the next deploy; with the schema freeze none run in between.
-   - Grafana's `tuist_ops_ro` datasource lives in Grafana Cloud. The PDC
+   - Grafana's `tuist_grafana_ro` datasource lives in Grafana Cloud. The PDC
      agent permits `pg-active-ro` alongside `pg-ro`; repoint the datasource
      host in Grafana, then drop `pg-ro` from `pdcAgent.permitRemoteOpen`.
      tuist-ops has its own cluster and isn't a client.
