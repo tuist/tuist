@@ -464,7 +464,7 @@ defmodule Condukt.SessionMCPTest do
           assert {:error, :refresh_timeout} = Task.await(refresh)
 
         :abort ->
-          assert :ok = Condukt.abort(pid)
+          assert {:ok, _} = Condukt.abort(pid)
           assert {:error, :aborted} = Task.await(refresh)
 
         :caller_death ->

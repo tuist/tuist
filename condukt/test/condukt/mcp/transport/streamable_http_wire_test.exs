@@ -249,7 +249,7 @@ defmodule Condukt.MCP.Transport.StreamableHttpWireTest do
           assert {:error, :refresh_timeout} = Task.await(caller)
 
         :abort ->
-          assert :ok = Condukt.abort(session)
+          assert {:ok, _} = Condukt.abort(session)
           assert {:error, :aborted} = Task.await(caller)
 
         :clear ->
@@ -418,7 +418,7 @@ defmodule Condukt.MCP.Transport.StreamableHttpWireTest do
       assert_receive {:committed_effect, ^action}, 2_000
 
       if action == :abort do
-        assert :ok = Condukt.abort(session)
+        assert {:ok, _} = Condukt.abort(session)
         assert {:error, :aborted} = Task.await(run)
       else
         Process.exit(session, :kill)

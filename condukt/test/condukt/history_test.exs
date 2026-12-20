@@ -304,7 +304,7 @@ defmodule Condukt.HistoryTest do
     run = Task.async(fn -> Condukt.run(session, "Look up earlier evidence") end)
     assert_receive {:source_waiting, source}, 1000
     monitor = Process.monitor(source)
-    assert :ok = Condukt.abort(session)
+    assert {:ok, _} = Condukt.abort(session)
     assert Task.await(run) == {:error, :aborted}
     assert_receive {:DOWN, ^monitor, :process, ^source, :shutdown}, 1000
     assert_receive {LLMProvider, :request, ^model_id, _context, _opts}

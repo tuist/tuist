@@ -562,6 +562,16 @@ defmodule Condukt.Session do
   `:finish` (see `Condukt.Tool`) run to the end instead. Side effects already
   made are not rolled back, and late events and results from the turn cannot
   affect the session or a replacement turn.
+
+  Returns `{:ok, withdrawn}`: the queued `Condukt.steer/2` and
+  `Condukt.follow_up/2` messages the abort withdrew, in the order the session
+  would have taken them (steering first), as
+  `%{kind: :steer | :follow_up, message: message}` entries like the view's
+  queue, so a host can hand them back to whoever wrote them. The list is taken
+  when the abort happens, so it holds every message queued before it, even one
+  queued after the host last read the view. Waiting callers get
+  `{:error, :aborted}` and submitted inputs settle as `:aborted` instead, and
+  background sub-agent reports stay queued, so none of those are listed.
   """
   def abort(agent) do
     GenServer.call(agent, :abort)
@@ -665,7 +675,8 @@ defmodule Condukt.Session do
 
   It starts a turn once the running turn finishes, or at once when the session
   is idle. Turns started this way stream their events to the notifier and
-  `handle_event/2`. Aborting withdraws queued messages.
+  `handle_event/2`. Aborting withdraws queued messages and returns them (see
+  `abort/1`).
   """
   def follow_up(agent, message) do
     GenServer.call(agent, {:follow_up, message})
@@ -968,7 +979,8 @@ defmodule Condukt.Session do
   end
 
   def handle_call(:abort, from, state) do
-    state |> abort_turn() |> maybe_start_queued_turn() |> reply_after_view(from, :ok)
+    withdrawn = Enum.filter(View.queue(state.turn), &(&1.kind in [:steer, :follow_up]))
+    state |> abort_turn() |> maybe_start_queued_turn() |> reply_after_view(from, {:ok, withdrawn})
   end
 
   def handle_call({:take_steering, ref}, _from, state) do
