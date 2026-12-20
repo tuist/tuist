@@ -334,6 +334,13 @@ That takes two steps per environment, staging first:
    `<release>-server-overrides` ConfigMap, which later deploys render, and
    patches the Cluster. It rolls back the same way (80–100 seconds on
    staging, with about 30 seconds of connection errors at the switchover).
+   Production's `primaryUpdateStrategy` is `supervised`: CNPG rolls the
+   replicas, then waits in "User must issue a supervised switchover" until
+   someone runs `kubectl cnpg promote tuist-tuist-pg <caught-up replica>`
+   (plugin version matching the operator), and the script keeps waiting
+   until then. Production moved to trixie this way on 20 Dec 2026 in about
+   6 minutes, with database errors on the servers only during the
+   switchover minute.
    See the chart README's "Post-quantum key exchange". Check an environment's collations
    before its step:
    `select datname, datlocprovider, datcollate from pg_database;` and
