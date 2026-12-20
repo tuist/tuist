@@ -226,6 +226,15 @@ controller.listener.names=CONTROLLER_SSL,CONTROLLER
 controller.quorum.voters=0@pulse-kafka-0.pulse-kafka.observability.svc.cluster.local:9095,1@pulse-kafka-1.pulse-kafka.observability.svc.cluster.local:9095,2@pulse-kafka-2.pulse-kafka.observability.svc.cluster.local:9095
 {{- end }}
 
+{{/* cluster.kafka.tls only, appended after ssl-quorum.properties: the nodes
+serve only the SSL listeners, 9094 for clients and replication and 9095 for
+the controller quorum, and close plaintext 9092 and 9093. */}}
+{{- define "pulse.kafkaSslOnlyProperties" -}}
+listeners=SSL://:9094,CONTROLLER_SSL://:9095
+listener.security.protocol.map=SSL:SSL,CONTROLLER_SSL:SSL
+controller.listener.names=CONTROLLER_SSL
+{{- end }}
+
 {{- define "pulse.kafkaLog4j" -}}
 {{- $etcd := include "pulse.peers" (list "pulse-etcd" 2379) }}
 {{- $kafka := include "pulse.peers" (list "pulse-kafka" 9092) }}

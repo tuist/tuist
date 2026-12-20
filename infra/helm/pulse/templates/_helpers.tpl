@@ -45,8 +45,8 @@
 {{- end }}
 {{- end }}
 {{- $kafkaMode := include "pulse.kafkaTlsMode" . }}
-{{- if not (has $kafkaMode (list "off" "serve" "use" "internal" "quorum-serve" "quorum")) }}
-{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve, use, internal, quorum-serve or quorum, got %q" .Values.environment $kafkaMode) }}
+{{- if not (has $kafkaMode (list "off" "serve" "use" "internal" "quorum-serve" "quorum" "only")) }}
+{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve, use, internal, quorum-serve, quorum or only, got %q" .Values.environment $kafkaMode) }}
 {{- end }}
 {{- if and (ne $kafkaMode "off") (ne .Values.topology "cluster") }}
 {{- fail "cluster.kafka.tls.mode applies to the cluster topology only" }}
@@ -61,7 +61,7 @@ clients onto a listener the brokers may not have yet. */}}
 {{- if and (eq $liveKafka "off") (eq $nextKafka "use") }}
 {{- fail "cluster.kafka.tls.mode moves from off to use, which would move the WAL clients to a listener the brokers do not run yet. Deploy serve first." }}
 {{- end }}
-{{- if and (has $liveKafka (list "use" "internal" "quorum-serve" "quorum")) (eq $nextKafka "off") }}
+{{- if and (has $liveKafka (list "use" "internal" "quorum-serve" "quorum" "only")) (eq $nextKafka "off") }}
 {{- fail (printf "cluster.kafka.tls.mode moves from %s to off, which would stop the brokers' SSL listener while the WAL clients or the other brokers may still use it. Deploy serve first." $liveKafka) }}
 {{- end }}
 {{- if and (eq $nextKafka "internal") (not (has $liveKafka (list "use" "internal" "quorum-serve"))) }}
@@ -76,8 +76,16 @@ Each roll keeps a majority of voters able to reach each other. */}}
 {{- if and (eq $nextKafka "quorum") (not (has $liveKafka (list "quorum-serve" "quorum"))) }}
 {{- fail (printf "cluster.kafka.tls.mode moves from %s to quorum, which would move the controller voters to a listener their peers do not run yet. Deploy quorum-serve first." $liveKafka) }}
 {{- end }}
-{{- if and (eq $liveKafka "quorum") (not (has $nextKafka (list "quorum-serve" "quorum"))) }}
+{{- if and (eq $liveKafka "quorum") (not (has $nextKafka (list "quorum-serve" "quorum" "only"))) }}
 {{- fail (printf "cluster.kafka.tls.mode moves from quorum to %s, which would drop the SSL controller listener the other voters still use. Deploy quorum-serve first." $nextKafka) }}
+{{- end }}
+{{- /* only closes the plaintext listeners (9092, 9093), which nothing uses
+once every node runs quorum: clients, replication and the voters are on SSL. */}}
+{{- if and (eq $nextKafka "only") (not (has $liveKafka (list "quorum" "only"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to only, which would close the plaintext listeners while a node may still use them. Deploy quorum first." $liveKafka) }}
+{{- end }}
+{{- if and (eq $liveKafka "only") (not (has $nextKafka (list "quorum" "only"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from only to %s, which would move a node to the plaintext listeners the others no longer serve. Deploy quorum first." $nextKafka) }}
 {{- end }}
 {{- end }}
 {{- end }}

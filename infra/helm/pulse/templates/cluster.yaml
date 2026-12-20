@@ -2,10 +2,13 @@
 {{- if eq .Values.topology "cluster" }}
 {{- $kafkaTls := include "pulse.kafkaTlsMode" . }}
 {{- /* use and internal both move the WAL clients to 9094. */}}
-{{- $kafkaClientTls := has $kafkaTls (list "use" "internal" "quorum-serve" "quorum") }}
+{{- $kafkaClientTls := has $kafkaTls (list "use" "internal" "quorum-serve" "quorum" "only") }}
 {{- /* internal and both quorum modes replicate between brokers over SSL. */}}
-{{- $kafkaInternal := has $kafkaTls (list "internal" "quorum-serve" "quorum") }}
-{{- $kafkaQuorum := has $kafkaTls (list "quorum-serve" "quorum") }}
+{{- $kafkaInternal := has $kafkaTls (list "internal" "quorum-serve" "quorum" "only") }}
+{{- $kafkaQuorum := has $kafkaTls (list "quorum-serve" "quorum" "only") }}
+{{- /* quorum and only run the voters on 9095; only also closes 9092 and 9093. */}}
+{{- $kafkaVotersTls := has $kafkaTls (list "quorum" "only") }}
+{{- $kafkaOnly := eq $kafkaTls "only" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -68,9 +71,13 @@ data:
   ssl-quorum-serve.properties: |
     {{- include "pulse.kafkaSslQuorumServeProperties" . | nindent 4 }}
   {{- end }}
-  {{- if eq $kafkaTls "quorum" }}
+  {{- if $kafkaVotersTls }}
   ssl-quorum.properties: |
     {{- include "pulse.kafkaSslQuorumProperties" . | nindent 4 }}
+  {{- end }}
+  {{- if $kafkaOnly }}
+  ssl-only.properties: |
+    {{- include "pulse.kafkaSslOnlyProperties" . | nindent 4 }}
   {{- end }}
 ---
 apiVersion: external-secrets.io/v1
@@ -172,8 +179,10 @@ spec:
     - {name: client, port: 2379}
     - {name: peer, port: 2380}
     {{- else if eq $component "kafka" }}
+    {{- if not $kafkaOnly }}
     - {name: broker, port: 9092}
     - {name: controller, port: 9093}
+    {{- end }}
     {{- if ne $kafkaTls "off" }}
     - {name: broker-tls, port: 9094}
     {{- end }}
@@ -280,8 +289,9 @@ spec:
   serviceName: pulse-kafka
   replicas: 3
   podManagementPolicy: Parallel
-  # The readiness probe passes once 9092 accepts connections, before the
-  # broker is back in the ISR. Without a wait, a roll restarted the next
+  # The readiness probe passes once the broker port (9092, or 9094 in only)
+  # accepts connections, before the broker is back in the ISR. Without a
+  # wait, a roll restarted the next
   # broker while the previous one was still catching up, the WAL partitions
   # fell below min.insync.replicas=2, and Pulse rejected writes for about
   # 30 s (production, 2026-12-16). Catching up after a restart takes seconds.
@@ -304,7 +314,7 @@ spec:
         {{- else if eq $kafkaTls "internal" }}
         checksum/config: {{ printf "%s\n%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) (include "pulse.kafkaSslInternalProperties" .) | sha256sum | trunc 16 }}
         {{- else if $kafkaQuorum }}
-        checksum/config: {{ printf "%s\n%s\n%s\n%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) (include "pulse.kafkaSslInternalProperties" .) (include "pulse.kafkaSslQuorumServeProperties" .) (ternary (include "pulse.kafkaSslQuorumProperties" .) "" (eq $kafkaTls "quorum")) | sha256sum | trunc 16 }}
+        checksum/config: {{ printf "%s\n%s\n%s\n%s\n%s\n%s%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) (include "pulse.kafkaSslInternalProperties" .) (include "pulse.kafkaSslQuorumServeProperties" .) (ternary (include "pulse.kafkaSslQuorumProperties" .) "" $kafkaVotersTls) (ternary (include "pulse.kafkaSslOnlyProperties" .) "" $kafkaOnly) | sha256sum | trunc 16 }}
         {{- else }}
         checksum/config: {{ printf "%s\n%s\n%s" (include "pulse.kafkaServerProperties" .) (include "pulse.kafkaLog4j" .) (include "pulse.kafkaSslProperties" .) | sha256sum | trunc 16 }}
         {{- end }}
@@ -354,14 +364,14 @@ spec:
               mkdir -p /tmp/kafka-tls
               (umask 077; cat /etc/kafka-tls/tls.key /etc/kafka-tls/tls.crt > /tmp/kafka-tls/keystore.pem)
               cat /etc/kafka-config/ssl.properties >> "$config"
-              advertised="PLAINTEXT://$host:9092,SSL://$host:9094"
+              advertised="{{ if not $kafkaOnly }}PLAINTEXT://$host:9092,{{ end }}SSL://$host:9094"
               {{- if $kafkaInternal }}
               # Replicate between brokers over SSL too.
               cat /etc/kafka-config/ssl-internal.properties >> "$config"
               {{- end }}
               {{- if $kafkaQuorum }}
-              # Serve the controller API on SSL 9095{{ if eq $kafkaTls "quorum" }}, with the voters there{{ end }}.
-              cat /etc/kafka-config/ssl-quorum-serve.properties{{ if eq $kafkaTls "quorum" }} /etc/kafka-config/ssl-quorum.properties{{ end }} >> "$config"
+              # Serve the controller API on SSL 9095{{ if $kafkaVotersTls }}, with the voters there{{ end }}{{ if $kafkaOnly }}, and close plaintext 9092 and 9093{{ end }}.
+              cat /etc/kafka-config/ssl-quorum-serve.properties{{ if $kafkaVotersTls }} /etc/kafka-config/ssl-quorum.properties{{ end }}{{ if $kafkaOnly }} /etc/kafka-config/ssl-only.properties{{ end }} >> "$config"
               {{- end }}
               printf 'node.id=%s\nadvertised.listeners=%s\n' "$POD_INDEX" "$advertised" >> "$config"
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
@@ -381,8 +391,10 @@ spec:
             - {name: EXTRA_ARGS, value: -name kafkaServer}
             - {name: LOG_DIR, value: /tmp/logs}
           ports:
+            {{- if not $kafkaOnly }}
             - {name: broker, containerPort: 9092}
             - {name: controller, containerPort: 9093}
+            {{- end }}
             {{- if ne $kafkaTls "off" }}
             - {name: broker-tls, containerPort: 9094}
             {{- end }}
@@ -394,7 +406,7 @@ spec:
           resources:
             {{- toYaml .Values.cluster.kafka.resources | nindent 12 }}
           readinessProbe:
-            tcpSocket: {port: broker}
+            tcpSocket: {port: {{ ternary "broker-tls" "broker" $kafkaOnly }}}
             periodSeconds: 5
           volumeMounts:
             - {name: data, mountPath: /var/lib/kafka/data}

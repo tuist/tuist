@@ -374,6 +374,7 @@ which renders byte-identical to the chart before this setting existed.
 | `internal` | replicate to each other over SSL 9094, verifying the same `ca.crt` | unchanged from `use` | brokers, one at a time |
 | `quorum-serve` | also serve the KRaft controller API on SSL 9095 beside plaintext 9093; voters stay on 9093 | unchanged | brokers, one at a time |
 | `quorum` | controller voters and the brokers' controller connections move to SSL 9095, verifying the same `ca.crt`; 9093 stays open | unchanged | brokers, one at a time |
+| `only` | close plaintext 9092 and 9093: listeners, Service and container ports, and advertised listeners are SSL 9094 and 9095 only; the readiness probe checks 9094 | unchanged | brokers, one at a time |
 
 Back the same way: `internal` -> `use` moves replication back to 9092,
 `use` -> `serve` moves the clients back to 9092, `serve` -> `off` removes the
@@ -400,7 +401,20 @@ A local three-node Kafka 4.3.2 rehearsal under continuous `acks=all` writes
 went `internal` -> `quorum-serve` -> `quorum` and back with no failed write,
 only retriable `NOT_LEADER_OR_FOLLOWER` while partition leaders moved. The
 chart refuses `quorum` from anything but `quorum-serve`, and anything but
-`quorum-serve` from `quorum`.
+`quorum-serve` or `only` from `quorum`.
+
+`only` closes the plaintext listeners, which nothing uses once every node runs
+`quorum`: the WAL clients and replication are on 9094 and the voters on 9095.
+A node on `only` and a node on `quorum` reach each other only over SSL, so the
+roll needs no intermediate step, and `only` -> `quorum` reopens them. The
+chart refuses `only` from anything but `quorum`, and anything but `quorum`
+from `only`. A local three-node Kafka 4.3.2 rehearsal of the chart's rendered
+properties, under continuous `acks=all` writes over SSL, rolled `quorum` ->
+`only` with every write acknowledged and read back (only retriable
+`NOT_LEADER_OR_FOLLOWER` while leaders moved), 0 under-replicated partitions
+after each restart, the voters on `CONTROLLER_SSL` with no follower lag, and
+9092 and 9093 closed on every node; one node then went back to `quorum` and
+rejoined cleanly.
 
 cert-manager issues the broker certificate (Certificate `pulse-kafka-tls`,
 Secret `pulse-kafka-cert`) from the same CA as the frontends (`pulse-ca`),

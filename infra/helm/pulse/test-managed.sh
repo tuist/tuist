@@ -346,7 +346,7 @@ done
 for environment in staging canary production; do
   values="$chart/values.yaml"
   [[ "$environment" == production ]] && values="$chart/values-production.yaml"
-  for mode in off serve use internal quorum-serve quorum; do
+  for mode in off serve use internal quorum-serve quorum only; do
     helm template pulse "$chart" -n observability -f "$values" \
       --set "environment=$environment,storage.bucket=tuist-pulso-$environment,cluster.kafka.tls.mode.$environment=$mode" |
       yq ea -o=json -I=0 '.' | jq -s 'map(select(. != null))' > "$tmp/kafka-$environment-$mode.json"
@@ -431,8 +431,34 @@ for environment in staging canary production; do
     ($internal | tostring | contains("9095") | not) and
     all($qs[], $q[]; .kind != "Secret")
   ' > /dev/null || { echo "FAIL: Kafka controller quorum TLS rendering in $environment" >&2; exit 1; }
+  # only closes plaintext 9092 and 9093 on the nodes and changes nothing else.
+  jq -e -n --slurpfile q "$tmp/kafka-$environment-quorum.json" --slurpfile only "$tmp/kafka-$environment-only.json" '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
+    def kafka: one("StatefulSet"; "pulse-kafka");
+    def clients: [one("Deployment"; "pulse-metasrv"), one("StatefulSet"; "pulse-datanode")];
+    def config: one("ConfigMap"; "pulse-kafka-config").data;
+    $q[0] as $q | $only[0] as $only |
+    ([$only | clients[] | .spec.template] == [$q | clients[] | .spec.template]) and
+    all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+      ($only | one("ConfigMap"; $name).data) == ($q | one("ConfigMap"; $name).data)) and
+    ($only | config | del(.["ssl-only.properties"])) == ($q | config) and
+    ($only | config["ssl-only.properties"] |
+      contains("listeners=SSL://:9094,CONTROLLER_SSL://:9095") and
+      contains("listener.security.protocol.map=SSL:SSL,CONTROLLER_SSL:SSL") and
+      contains("controller.listener.names=CONTROLLER_SSL") and (contains("PLAINTEXT") | not)) and
+    ($only | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "only" and
+      (.spec.template.spec.containers[0] |
+        ([.ports[].containerPort] | sort) == [9094, 9095] and
+        .readinessProbe.tcpSocket.port == "broker-tls" and
+        (.args[0] | contains("ssl-only.properties") and contains("advertised=\"SSL://$host:9094\"")))) and
+    ($q | kafka.spec.template.spec.containers[0] | .readinessProbe.tcpSocket.port == "broker" and
+      (.args[0] | contains("ssl-only.properties") | not)) and
+    ([$only[] | select(.kind == "Service" and .metadata.name == "pulse-kafka") | .spec.ports[].port] | sort) == [9094, 9095] and
+    ($only | kafka.spec.template.metadata.annotations["checksum/config"]) != ($q | kafka.spec.template.metadata.annotations["checksum/config"]) and
+    all($only[]; .kind != "Secret")
+  ' > /dev/null || { echo "FAIL: Kafka plaintext closing (only) rendering in $environment" >&2; exit 1; }
 done
-if helm template pulse "$chart" -n observability --set cluster.kafka.tls.mode.staging=only > /dev/null 2>&1 ||
+if helm template pulse "$chart" -n observability --set cluster.kafka.tls.mode.staging=strict > /dev/null 2>&1 ||
   helm template pulse "$chart" -n observability -f "$chart/values-management.yaml" --set cluster.kafka.tls.mode.management=serve > /dev/null 2>&1; then
   echo "FAIL: an invalid Kafka TLS mode rendered" >&2
   exit 1

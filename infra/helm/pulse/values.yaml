@@ -161,7 +161,8 @@ cluster:
     # KRaft cluster ID, fixed at first format. Never change it on a live cluster.
     clusterId: BU3lmXwlRG6RgWY0S-ihGg
     # TLS on the WAL's traffic, per environment and one step per deploy:
-    # off -> serve -> use -> internal -> quorum-serve -> quorum. Back the same way.
+    # off -> serve -> use -> internal -> quorum-serve -> quorum -> only. Back
+    # the same way.
     #   serve: brokers add an SSL listener on 9094 beside PLAINTEXT 9092; the
     #          clients stay on 9092. Rolls the brokers.
     #   use:   metasrv, the datanodes and metasrv's wait-for-wal connect to 9094
@@ -173,14 +174,16 @@ cluster:
     #          voters stay on plaintext 9093. Rolls the brokers.
     #   quorum: the voters and the controller quorum move to 9095. Rolls the
     #          brokers.
+    #   only:  the nodes close plaintext 9092 and 9093, which nothing uses once
+    #          every node runs quorum. Rolls the brokers.
     # Brokers replicate over plaintext 9092 until internal, and 9092 stays open
-    # in every mode (the topic-init Job and a revert use it). Revert by
-    # deploying one mode back. See README.md, "Kafka WAL TLS".
+    # until only. Revert by deploying one mode back. See README.md, "Kafka WAL
+    # TLS".
     tls:
       mode:
-        staging: "quorum"
-        canary: "quorum"
-        production: "quorum"
+        staging: "only"
+        canary: "only"
+        production: "only"
     heap: 512m
     # Hetzner's smallest volume.
     storageSize: 10Gi
