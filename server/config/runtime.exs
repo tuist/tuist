@@ -905,12 +905,13 @@ otel_endpoint = Tuist.Environment.get([:otel, :exporter, :otlp, :endpoint])
 # burst for one project would otherwise hold :default's slots while it waits.
 # Disk snapshot archive uploads each hold a slot for up to half an hour, so
 # they take turns on their own queue instead of filling :default.
-# Devin session starts wait for a machine and boot it, so a burst of them
-# stays off :default.
+# Devin session and Grok Build agent starts wait for a machine and boot it,
+# so a burst of them stays off :default.
 base_queues = [
   remote_execution_maintenance: 1,
   runner_gitlab: 10,
   devin: 10,
+  grok_build: 10,
   default: 10,
   dependency_scans: 1,
   release_index: 3,

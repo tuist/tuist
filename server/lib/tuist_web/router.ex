@@ -1156,7 +1156,7 @@ defmodule TuistWeb.Router do
             :show_delivery_attempt
       end
 
-      # The literal analytics, simulators, snapshots, settings, agent-environments, devin-integration and agent-sessions routes
+      # The literal analytics, simulators, snapshots, settings, agent-environments, devin-integration, grok-build-integration and agent-sessions routes
       # must precede `/:sandbox_id`.
       scope "/sandboxes" do
         post "/amp-orbs/:orb_id", SandboxesController, :dispatch_amp_orb
@@ -1167,6 +1167,9 @@ defmodule TuistWeb.Router do
         put "/devin-integration", SandboxesController, :connect_devin
         get "/devin-integration", SandboxesController, :show_devin
         delete "/devin-integration", SandboxesController, :disconnect_devin
+        put "/grok-build-integration", SandboxesController, :connect_grok_build
+        get "/grok-build-integration", SandboxesController, :show_grok_build
+        delete "/grok-build-integration", SandboxesController, :disconnect_grok_build
         post "/agent-sessions", AgentSessionsController, :create
         get "/agent-sessions", AgentSessionsController, :index
         get "/agent-sessions/:agent_session_id", AgentSessionsController, :show

@@ -38,6 +38,7 @@
       "gitlab-ci": { "text": "GitLab CI" },
       "gradle": { "text": "Gradle" },
       "grafana": { "text": "Grafana" },
+      "grok-build": { "text": "Grok Build" },
       "images": { "text": "Images" },
       "implicit-dependencies": { "text": "Implicit dependencies" },
       "iphone-app": { "text": "iPhone app" },

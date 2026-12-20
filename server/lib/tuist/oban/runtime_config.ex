@@ -21,6 +21,7 @@ defmodule Tuist.Oban.RuntimeConfig do
   alias Tuist.Registry.Swift.SyncWorker
   alias Tuist.Runners.Workers.CacheVolumeCleanupWorker
   alias Tuist.Runners.Workers.ConcurrencySizingWorker
+  alias Tuist.Sandboxes.Workers.GrokBuildPollWorker
   alias Tuist.Storage.Workers.DeleteExpiredCasCacheArtifactsWorker
   alias Tuist.Storage.Workers.DeleteExpiredGitLabCacheArtifactsWorker
   alias Tuist.Storage.Workers.DeleteExpiredGradleCacheArtifactsWorker
@@ -50,6 +51,8 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Sandboxes.AmpReconciler},
     {"* * * * *", Tuist.Sandboxes.ClaudeCodeReconciler},
     {"* * * * *", Tuist.Sandboxes.Workers.DevinPollWorker},
+    {"* * * * *", GrokBuildPollWorker},
+    {"@hourly", GrokBuildPollWorker, args: %{"sweep" => true}},
     {"0 5 * * *", Tuist.Sandboxes.Workers.RetentionWorker},
     {"@hourly", Tuist.Sandboxes.Workers.DiskSnapshotRetentionWorker},
     {"*/10 * * * *", Tuist.Sandboxes.Workers.RefreshMacSnapshotsWorker},

@@ -429,6 +429,29 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   backfilled by the poll worker) lets `session_account/2` admit a Devin
   session identity token for a session the integration runs; see
   `../oidc/AGENTS.md`.
+- Grok Build (`GrokBuildIntegrations`, `grok_build_integrations`) mirrors
+  Devin, with no pod, on the `:grok_build` queue: Tuist is the controller of
+  the team's `tuist-linux` and `tuist-macos` any-repo pools
+  (`GrokBuild.Client`, Grok Build's Cloud Agents API). `GrokBuildPollWorker`
+  reads each pool's pending requests; an unclaimed one is claimed for a new
+  worker ID (`tuist-<integration id>-<hex>`) with `sessionToken: true`, a
+  claimed-but-offline one whose `claimedWorkerId` is ours wakes that worker's
+  paused sandbox with a token from `POST /v0/private-workers/tokens` (or is
+  released when the sandbox is gone). Room is `max_sessions` minus agents
+  with a session job in flight. `GrokBuildSessionWorker` starts
+  `cursor-agent worker --pool <pool> --clone-git-repos --auth-token-file`
+  with `CURSOR_AGENT_WORKER_ID`; when it exits (idle release after 10
+  minutes) the sandbox pauses and the claim stays, so the pool's
+  `workerReadyTimeoutSeconds` (600, set at connect) lets a follow-up wake it.
+  An archived agent's sandbox is deleted. A failed start, or a worker that
+  exits non-zero within 5 minutes, deletes the sandbox and fails the claim
+  with the reason (`/fail`, falling back to release when no turn waits), so a
+  broken setup does not loop through wakes. The session token is the
+  claim's credential: Vault-encrypted in job args, then only in the
+  command's env and a mode-600 file in the guest, never in rows or logs.
+  `grok_build_integration_id` keeps the sandbox out of `member_sandbox?/1`.
+  `grok_team_id` (the pools' `ownerId`) is unique: one team, one account.
+  `FeatureFlags.grok_build_integration_enabled?/1` gates it like Devin's.
 - Claude Code cloud environments (`kind: :claude_code`, `ccpool_...`) are
   agent environments the Managed Agents `Manager` skips. Users pick the OS
   by picking the environment in Claude Code, so each runs its own platform.

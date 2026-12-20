@@ -514,6 +514,7 @@ defmodule Tuist.Docs.Sidebar do
                   %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude", icon: "brand_claude"},
                   %Item{label: "Devin", slug: "/en/guides/features/sandboxes/devin", icon: "brand_devin"},
                   %Item{label: "Gemini", slug: "/en/guides/features/sandboxes/gemini", icon: "brand_gemini"},
+                  %Item{label: "Grok Build", slug: "/en/guides/features/sandboxes/grok-build", icon: "brand_grok"},
                   %Item{label: "Orca", slug: "/en/guides/features/sandboxes/orca", icon: "brand_orca"},
                   %Item{label: "Rex", slug: "/en/guides/features/sandboxes/rex", icon: "brand_rex"}
                 ]

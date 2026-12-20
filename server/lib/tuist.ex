@@ -399,6 +399,7 @@ defmodule Tuist do
       Sandboxes.ProviderEnvironments,
       Sandboxes.AmpIntegrations,
       Sandboxes.DevinIntegrations,
+      Sandboxes.GrokBuildIntegrations,
       Sandboxes.AmpIntegration,
       Sandboxes.AmpRuntime,
       Sandboxes.AgentEnvironment,

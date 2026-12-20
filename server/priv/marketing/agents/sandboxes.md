@@ -15,6 +15,7 @@ Tuist Sandboxes are persistent Linux and macOS virtual machines for coding agent
 - [Claude](/en/docs-markdown/guides/features/sandboxes/claude): Claude Managed Agents sessions and Claude Code cloud sessions.
 - [Devin](/en/docs-markdown/guides/features/sandboxes/devin): Devin sessions through Devin Outposts.
 - [Gemini](/en/docs-markdown/guides/features/sandboxes/gemini): Gemini Managed Agents self-hosted environments.
+- [Grok Build](/en/docs-markdown/guides/features/sandboxes/grok-build): Grok Build Cloud Agents through Self-Hosted Machines pools.
 - [OpenCode](/en/docs-markdown/guides/features/sandboxes/opencode), [Pi](/en/docs-markdown/guides/features/sandboxes/pi), and SDK adapters such as the [OpenAI Agents SDK](/en/docs-markdown/guides/features/sandboxes/openai-agents).
 - Any other harness through the [Tuist CLI](/en/docs-markdown/guides/features/sandboxes#cli), the API, MCP, or `ssh tuist.run`.
 

@@ -58,6 +58,19 @@ defmodule Tuist.FeatureFlagsTest do
       end
     end
 
+    test "canary and production show Grok Build only with :grok_build_integration on top of a sandbox flag" do
+      account = %Account{id: 42}
+
+      for env <- [:can, :prod],
+          on <- [[:sandboxes], [:grok_build_integration], [:macos_sandboxes, :grok_build_integration]] do
+        stub(Environment, :env, fn -> env end)
+        stub(FunWithFlags, :enabled?, fn flag, [for: ^account] -> flag in on end)
+
+        assert FeatureFlags.grok_build_integration_enabled?(account) ==
+                 (on == [:macos_sandboxes, :grok_build_integration])
+      end
+    end
+
     test "development, test and staging enable every platform without a flag" do
       reject(FunWithFlags, :enabled?, 2)
 
@@ -66,6 +79,7 @@ defmodule Tuist.FeatureFlagsTest do
         assert FeatureFlags.sandbox_platform_enabled?(%Account{id: 42}, platform)
         assert FeatureFlags.sandboxes_enabled?(%Account{id: 42})
         assert FeatureFlags.devin_integration_enabled?(%Account{id: 42})
+        assert FeatureFlags.grok_build_integration_enabled?(%Account{id: 42})
       end
     end
   end

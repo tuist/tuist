@@ -10,6 +10,7 @@ defmodule TuistWeb.API.SandboxesController do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.DevinIntegrations
   alias Tuist.Sandboxes.Files
+  alias Tuist.Sandboxes.GrokBuildIntegrations
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Schemas, as: SandboxSchemas
@@ -765,6 +766,147 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   defp serialize_devin(integration), do: integration |> DevinIntegrations.public_status() |> Map.delete(:updated_at)
+
+  @grok_build_integration_schema %Schema{
+    title: "SandboxGrokBuildIntegration",
+    type: :object,
+    properties: %{
+      id: %Schema{type: :string},
+      enabled: %Schema{type: :boolean},
+      pools: %Schema{
+        type: :array,
+        items: %Schema{type: :string},
+        description: "The Grok Build pools Tuist serves: tuist-linux and tuist-macos."
+      },
+      xcode_version: %Schema{type: :string, nullable: true},
+      max_sessions: %Schema{type: :integer},
+      last_error: %Schema{type: :string, nullable: true},
+      last_polled_at: %Schema{type: :string, format: :"date-time", nullable: true}
+    },
+    required: [:id, :enabled, :pools, :max_sessions]
+  }
+
+  operation(:connect_grok_build,
+    tags: ["Sandbox Grok Build integration"],
+    summary: "Connect Grok Build.",
+    description:
+      "Checks the Grok Build service account API key, registers the tuist-linux and tuist-macos pools in its team, stores the key encrypted, and starts running the pools' Cloud Agents in the account's sandboxes. Connecting again replaces the key.",
+    operation_id: "connectSandboxGrokBuildIntegration",
+    parameters: @account_parameters,
+    request_body:
+      {"Grok Build integration params", "application/json",
+       %Schema{
+         title: "ConnectSandboxGrokBuildIntegration",
+         type: :object,
+         properties: %{
+           api_key: %Schema{
+             type: :string,
+             description: "A Grok Build team service account API key with the agent scope. Never returned."
+           },
+           xcode_version: %Schema{type: :string, nullable: true, description: "The Xcode Mac agents get."},
+           max_sessions: %Schema{type: :integer, minimum: 1, maximum: 100, default: 10}
+         },
+         required: [:api_key]
+       }},
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Grok Build integration", "application/json", @grok_build_integration_schema},
+        bad_request: {"Invalid params", "application/json", Error}
+      })
+  )
+
+  def connect_grok_build(%{assigns: %{selected_account: account}, body_params: body_params} = conn, _params) do
+    params =
+      for {key, value} <- body_params,
+          key in [:api_key, :xcode_version, :max_sessions],
+          into: %{},
+          do: {Atom.to_string(key), value}
+
+    case GrokBuildIntegrations.connect(account.id, TuistWeb.Authentication.authenticated_subject(conn), params) do
+      {:ok, integration} -> json(conn, serialize_grok_build(integration))
+      {:error, reason} -> grok_build_connect_error(conn, reason)
+    end
+  end
+
+  defp grok_build_connect_error(conn, :unauthorized) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{
+      code: "grok_build_unauthorized",
+      message: "Grok Build refused the key. Use a team service account API key with the agent scope."
+    })
+  end
+
+  defp grok_build_connect_error(conn, :invalid_key) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{code: "invalid_params", message: "api_key must be a Grok Build service account API key."})
+  end
+
+  defp grok_build_connect_error(conn, %Ecto.Changeset{} = changeset), do: sandbox_error(conn, changeset)
+
+  defp grok_build_connect_error(conn, reason) when reason in [:forbidden, :disabled], do: sandbox_error(conn, :forbidden)
+
+  defp grok_build_connect_error(conn, {:unserved_xcode_version, _} = reason), do: sandbox_error(conn, reason)
+
+  defp grok_build_connect_error(conn, :different_grok_team) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      code: "grok_build_team_changed",
+      message: "The key belongs to another Grok Build team. Disconnect Grok Build first, then connect the new team."
+    })
+  end
+
+  defp grok_build_connect_error(conn, _reason) do
+    conn
+    |> put_status(:bad_gateway)
+    |> json(%{code: "grok_build_unavailable", message: "Could not reach Grok Build. Try again."})
+  end
+
+  operation(:show_grok_build,
+    tags: ["Sandbox Grok Build integration"],
+    summary: "Show the Grok Build integration.",
+    description: "The account's Grok Build connection, without its key.",
+    operation_id: "showSandboxGrokBuildIntegration",
+    parameters: @account_parameters,
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Grok Build integration", "application/json", @grok_build_integration_schema},
+        not_found: {"Grok Build is not connected", "application/json", Error}
+      })
+  )
+
+  def show_grok_build(%{assigns: %{selected_account: account}} = conn, _params) do
+    case GrokBuildIntegrations.get(account.id) do
+      nil -> not_found(conn, "Grok Build is not connected.")
+      integration -> json(conn, serialize_grok_build(integration))
+    end
+  end
+
+  operation(:disconnect_grok_build,
+    tags: ["Sandbox Grok Build integration"],
+    summary: "Disconnect Grok Build.",
+    description:
+      "Forgets the key and stops serving the pools. Running and paused agents lose their sandboxes, which are deleted.",
+    operation_id: "disconnectSandboxGrokBuildIntegration",
+    parameters: @account_parameters,
+    responses: Map.put(@error_responses, :no_content, "Grok Build was disconnected")
+  )
+
+  def disconnect_grok_build(%{assigns: %{selected_account: account}} = conn, _params) do
+    case GrokBuildIntegrations.disconnect(account.id, TuistWeb.Authentication.authenticated_subject(conn)) do
+      {:ok, _} -> send_resp(conn, :no_content, "")
+      {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  defp serialize_grok_build(integration),
+    do:
+      integration
+      |> GrokBuildIntegrations.public_status()
+      |> Map.delete(:updated_at)
+      |> Map.put(:pools, GrokBuildIntegrations.pool_names())
 
   operation(:list_prebuilds,
     tags: ["Sandbox prebuilds"],

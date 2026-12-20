@@ -169,8 +169,8 @@ defmodule Tuist.Sandboxes.Sandbox do
     # A sandbox created through the account API runs at most this long after
     # each create or resume, until `expires_at`; then it is paused and
     # archived (`Tuist.Sandboxes.pause_expired/0`). Most integration-owned
-    # sandboxes have neither and never expire; a Devin session's keeps an
-    # hour's lifetime its session worker extends.
+    # sandboxes have neither and never expire; a Devin session's or a Grok
+    # Build agent's keeps an hour's lifetime its session worker extends.
     field :lifetime_seconds, :integer
     field :expires_at, :utc_datetime
     # Chosen by the creator or generated (`Names`), unique among the account's sandboxes that are
@@ -187,6 +187,12 @@ defmodule Tuist.Sandboxes.Sandbox do
     # (`Tuist.Sandboxes.Workers.DevinSessionWorker`).
     belongs_to :devin_integration, Tuist.Sandboxes.DevinIntegration, type: :binary_id
     field :devin_session_id, :string
+    # The Grok Build integration, agent and claimed worker ID the sandbox
+    # runs Grok Build's pool worker for
+    # (`Tuist.Sandboxes.Workers.GrokBuildSessionWorker`).
+    belongs_to :grok_build_integration, Tuist.Sandboxes.GrokBuildIntegration, type: :binary_id
+    field :grok_build_agent_id, :string
+    field :grok_build_worker_id, :string
     belongs_to :agent_environment, AgentEnvironment
     # The Tuist user whose per-member limit the sandbox counts against
     # (`Tuist.Sandboxes.Concurrency`); nil when no person can be named.
@@ -299,6 +305,9 @@ defmodule Tuist.Sandboxes.Sandbox do
       :amp_integration_id,
       :devin_integration_id,
       :devin_session_id,
+      :grok_build_integration_id,
+      :grok_build_agent_id,
+      :grok_build_worker_id,
       :provider_environment_id,
       :template,
       :xcode_version,
@@ -330,6 +339,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     |> unique_constraint([:account_id, :amp_orb_id])
     |> unique_constraint(:provider_environment_id)
     |> unique_constraint([:devin_integration_id, :devin_session_id])
+    |> unique_constraint([:grok_build_integration_id, :grok_build_agent_id])
     |> unique_constraint(:name, name: :sandboxes_account_id_name_index, message: "is taken")
     |> foreign_key_constraint(:created_by_account_token_id)
   end

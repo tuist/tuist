@@ -195,6 +195,16 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account may connect Grok Build and have its agents served
+  (`Tuist.Sandboxes.GrokBuildIntegrations`). Needs `sandboxes_enabled?/1`, and
+  in canary and production the account's `:grok_build_integration` flag too.
+  """
+  def grok_build_integration_enabled?(account) do
+    sandboxes_enabled?(account) and
+      (not sandboxes_flag_required?() or FunWithFlags.enabled?(:grok_build_integration, for: account))
+  end
+
+  @doc """
   Whether the account may create sandboxes on `platform` (`:linux` or
   `:darwin`). Canary and production require `:sandboxes` or the platform's
   own flag, `:linux_sandboxes` or `:macos_sandboxes`, so one platform can

@@ -671,14 +671,22 @@
   }
 }
 
-:is(#connect-amp-modal, #disconnect-amp-modal, #connect-devin-modal, #disconnect-devin-modal)
+:is(
+    #connect-amp-modal,
+    #disconnect-amp-modal,
+    #connect-devin-modal,
+    #disconnect-devin-modal,
+    #connect-grok-build-modal,
+    #disconnect-grok-build-modal
+  )
   > [data-part="positioner"]
   > [data-part="content"] {
   width: min(560px, 90vw);
 }
 
 :is(#connect-amp-modal, #disconnect-amp-modal) [data-part="amp-form"],
-:is(#connect-devin-modal, #disconnect-devin-modal) [data-part="devin-form"] {
+:is(#connect-devin-modal, #disconnect-devin-modal) [data-part="devin-form"],
+:is(#connect-grok-build-modal, #disconnect-grok-build-modal) [data-part="grok-build-form"] {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-5);
@@ -795,7 +803,7 @@
 }
 
 #integrations
-  > :is([data-part="claude-card-section"], [data-part="devin-card-section"], [data-part="gemini-card-section"]) {
+  > :is([data-part="claude-card-section"], [data-part="devin-card-section"], [data-part="gemini-card-section"], [data-part="grok-build-card-section"]) {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-6);
@@ -835,7 +843,7 @@
     }
   }
 
-  & > :is([data-part="claude-environments"], [data-part="gemini-environments"], [data-part="devin-outposts"]) {
+  & > :is([data-part="claude-environments"], [data-part="gemini-environments"], [data-part="devin-outposts"], [data-part="grok-build-pools"]) {
     display: flex;
     flex-direction: column;
     margin: 0;

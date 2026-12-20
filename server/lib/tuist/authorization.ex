@@ -193,13 +193,13 @@ defmodule Tuist.Authorization do
 
     action :agent_integrations_update do
       desc(
-        "Allows members of an account to manage Amp, Claude, Devin and Gemini connections, which give agents account-wide CI access."
+        "Allows members of an account to manage Amp, Claude, Devin, Gemini and Grok Build connections, which give agents account-wide CI access."
       )
 
       allow([:authenticated_as_user, permits: "account:agent_integrations:write"])
 
       desc(
-        "Allows users with ops write access to manage Amp, Claude, Devin and Gemini connections, which give agents account-wide CI access on any account."
+        "Allows users with ops write access to manage Amp, Claude, Devin, Gemini and Grok Build connections, which give agents account-wide CI access on any account."
       )
 
       allow([:authenticated_as_user, :ops_write_access])
