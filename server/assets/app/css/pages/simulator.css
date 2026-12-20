@@ -114,8 +114,8 @@
       left: 50%;
       translate: -50% -50%;
       --screen-h: min(
-        calc(var(--stage-h) / (1 + 2 * var(--bezel-x))),
-        calc((100cqw - 16px) / (1 + 2 * var(--bezel-y)))
+        calc(var(--stage-h) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw))),
+        calc((100cqw - 32px) / (1 + 2 * var(--bezel-y)))
       );
     }
   }
@@ -158,10 +158,10 @@
     --screen-radius: 0.071;
     --body-radius: 0.088;
     /* Leaves room for the header, the card's toolbar and the shortcuts. */
-    --stage-h: clamp(420px, calc(100vh - 430px), 820px);
+    --stage-h: clamp(540px, calc(100vh - 300px), 880px);
     --screen-h: min(
       calc(var(--stage-h) / (1 + 2 * var(--bezel-y))),
-      calc((100cqw - 48px) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw)))
+      calc((100cqw - 32px) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw)))
     );
     position: relative;
     rotate: var(--simulator-rotation);
@@ -319,26 +319,49 @@
     }
   }
 
-  /* Full screen shows only the device on the stage, as large as it fits. */
-  & #simulator-card:fullscreen,
-  & #simulator-card:-webkit-full-screen {
+  /* Full screen shows the device as large as the viewport allows. Keep
+     `:fullscreen` unprefixed on its own: grouping `:-webkit-full-screen` into
+     the same selector list makes Firefox drop the entire rule. */
+  & #simulator-card:fullscreen {
     display: flex;
     flex-direction: column;
+    gap: var(--noora-spacing-3);
+    box-sizing: border-box;
+    box-shadow: none;
     border-radius: 0;
     background: var(--noora-surface-background-primary);
+    padding: var(--noora-spacing-3);
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+
+    & > [data-part="header"] {
+      flex-shrink: 0;
+      padding: var(--noora-spacing-2) var(--noora-spacing-3) 0;
+    }
 
     & > [data-part="stage-section"] {
       flex: 1;
+      gap: var(--noora-spacing-3);
+      box-shadow: none;
+      border-radius: 0;
+      padding: var(--noora-spacing-3);
       min-height: 0;
     }
 
     & [data-part="stage"] {
       flex: 1;
+      container-type: size;
+      padding: var(--noora-spacing-6);
       min-height: 0;
     }
 
     & [data-part="device"] {
-      --stage-h: calc(100vh - 230px);
+      --stage-h: 100cqh;
+    }
+
+    & [data-part="shortcuts"] {
+      display: none;
     }
   }
 
