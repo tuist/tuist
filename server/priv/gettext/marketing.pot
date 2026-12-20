@@ -3099,11 +3099,6 @@ msgstr ""
 msgid "2,500 Linux minutes"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:356
-#, elixir-autogen, elixir-format
-msgid "8 vCPU on Apple silicon"
-msgstr ""
-
 #: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:68
 #, elixir-autogen, elixir-format
 msgid "A machine for every agent session"
@@ -3397,4 +3392,9 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:22
 #, elixir-autogen, elixir-format
 msgid "know your build."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:356
+#, elixir-autogen, elixir-format
+msgid "8 vCPU on Apple silicon, same price at any memory size"
 msgstr ""

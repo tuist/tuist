@@ -55,15 +55,6 @@
       height: auto;
     }
 
-    /* Tab mode: the hero runs edge to edge — the 1200px cap only kicks in
-       on wide desktop viewports (narrower ones already stretch via the
-       base margin rule). */
-    @media (min-width: 1024px) and (max-width: 1439px) {
-      align-self: stretch;
-      margin: 0;
-      max-width: none;
-    }
-
     /* The hero copy sits above the background chart. */
     & > :not([data-part="illustration"]) {
       position: relative;
