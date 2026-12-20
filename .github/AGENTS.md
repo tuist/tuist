@@ -526,10 +526,11 @@ whatever their result (not on drafts or forks). On a push to main the
 `cache` job warms the binary cache first, uploading the compilation-cache plugin's `cas.log`
 and the CLI session logs when it fails, then the unit, app and acceptance tests run
 selectively, like a pull request, and `coverage-complete`
-follows when unit and app passed and the acceptance run has finished. A nightly
-scheduled run tests main's head in full (`--no-selective-testing`) off the macOS
-peak, so coverage-based test selection always has a checkpoint at most a day old;
-keep at least one full run a day, because selection reads checkpoints only from full runs.
+follows when unit and app passed and the acceptance run has finished. No run
+passes `--no-selective-testing`: tuist/tuist's run policy (Project Settings →
+Test selection) decides when a run on main tests everything and records per-test
+evidence, so coverage-based test selection, which reads checkpoints only from
+full runs, always has a recent one.
 The CLI's unit test targets and the app's `TuistMenuBarTests`
 link TestCoverageAttribution (as a dynamic framework), so their XCTest tests
 record per-test evidence: the server carries the tests of

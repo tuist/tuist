@@ -16,24 +16,21 @@ name: tuist/tuist Tests
 #   full runs or the pull request's earlier ones (all record per-target
 #   coverage evidence). A new push cancels the run in progress, so a superseded
 #   commit is never signalled.
-# - Pushes to main: unit, app and acceptance tests run selectively, like a
-#   pull request, against the nightly full run's checkpoint. `tuist cache`
-#   warms the coverage variant first, then the unit and app tests run against
-#   that warm, and `tuist coverage complete` follows when both passed and
-#   acceptance, which runs alongside the warm, has reported. A run in progress
-#   finishes, and only the newest push waits behind it: the pushes in between
-#   are never run, and their changes are in the next run's diff.
-# - Nightly, off the macOS peak: every test of main's head runs in full
-#   (`--no-selective-testing`), so coverage-based selection has a checkpoint
-#   at most a day old. The full runs hold two macOS runners for up to two hours.
+# - Pushes to main: tuist/tuist's run policy (Project Settings → Test
+#   selection) decides whether a run selects or runs every test and records
+#   per-test evidence, so coverage-based selection always has a recent
+#   checkpoint. `tuist cache` warms the coverage variant first, then the unit
+#   and app tests run against that warm, and `tuist coverage complete` follows
+#   when both passed and acceptance, which runs alongside the warm, has
+#   reported. A run in progress finishes, and only the newest push waits
+#   behind it: the pushes in between are never run, and their changes are in
+#   the next run's diff.
 #
 # Nothing in a deploy or release waits on this workflow. The checkout is the
 # default one, so every job resolves the same commit: on main the pushed commit,
 # on a pull request the run's merge commit (GITHUB_SHA), since the depth-1
 # checkout hides its parents and the CLI can't read the head from HEAD^2.
 on:
-  schedule:
-    - cron: "0 3 * * *"
   push:
     branches:
       - main
@@ -229,7 +226,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # In full nightly, selective otherwise; on main after the warm. A failed warm
+  # As the run policy decides; on main after the warm. A failed warm
   # doesn't stop the run: it builds what the cache lacks from source.
   unit-tests:
     name: Unit Tests
@@ -244,7 +241,6 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     env:
       TUIST_EE: ${{ github.event.pull_request.head.repo.fork != true && '1' || '' }}
-      SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
     steps:
       # TuistCacheEE is private: a read-only Tuist CI App token checks out
       # this repository and clones the submodule. Forks get no secrets and skip both.
@@ -311,7 +307,7 @@ jobs:
       # mapping in coverage builds, so the compilation cache replays across
       # runners; the CLI maps the covered paths back.
       - name: Run tests
-        run: tuist test TuistUnitTests ${SELECTIVE_TESTING:+"$SELECTIVE_TESTING"} -- -retry-tests-on-failure -test-iterations 4
+        run: tuist test TuistUnitTests -- -retry-tests-on-failure -test-iterations 4
 
   # Like unit-tests. The app's dependencies are the same targets with or without
   # TuistCacheEE, so this job runs without it and still hits the warm.
@@ -328,7 +324,6 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     env:
       MISE_GITHUB_TOKEN: ${{ github.token }}
-      SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: tuist/xcode-cache@v1
@@ -358,7 +353,7 @@ jobs:
       # Parallel: the Swift Testing suites' `.coverageAttribution` trait runs them one at a time
       # only while a run records per-test coverage evidence, so XCTest stays parallel.
       - name: Run tests
-        run: tuist test TuistApp ${SELECTIVE_TESTING:+"$SELECTIVE_TESTING"} -- -retry-tests-on-failure -test-iterations 4 -parallel-testing-enabled YES CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+        run: tuist test TuistApp -- -retry-tests-on-failure -test-iterations 4 -parallel-testing-enabled YES CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
       # Renders the iOS app's SwiftUI previews (tuist/snapshots) and uploads them to Tuist
       # Snapshots, which `tuist test` does by itself in CI. Main's runs are the baseline; on a
       # pull request, changed previews fail this step until they are approved on the
@@ -371,7 +366,7 @@ jobs:
         run: |
           device=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) | .value[].name | select(startswith("iPhone "))] | unique | first')
           echo "Rendering snapshots on: $device"
-          tuist test TuistAppSnapshots --platform iOS --device "$device" ${SELECTIVE_TESTING:+"$SELECTIVE_TESTING"} -- CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+          tuist test TuistAppSnapshots --platform iOS --device "$device" -- CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
 
   acceptance-tests-build:
     name: Build Acceptance Tests
@@ -389,7 +384,6 @@ jobs:
       github.event.pull_request.head.repo.fork != true
     env:
       TUIST_EE: "1"
-      SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
     outputs:
       matrix: ${{ steps.shard.outputs.matrix }}
     steps:
@@ -431,7 +425,7 @@ jobs:
       # Selection happens here: the shards run the plan this build uploads.
       - name: Build tests
         id: shard
-        run: tuist test --build-only --shard-total 2 --shard-granularity suite --shard-reference "$TUIST_ACCEPTANCE_SHARD_REFERENCE" TuistAcceptanceTests ${SELECTIVE_TESTING:+"$SELECTIVE_TESTING"}
+        run: tuist test --build-only --shard-total 2 --shard-granularity suite --shard-reference "$TUIST_ACCEPTANCE_SHARD_REFERENCE" TuistAcceptanceTests
         env:
           TUIST_ACCEPTANCE_SHARD_REFERENCE: github-${{ github.run_id }}-${{ github.sha }}
 
