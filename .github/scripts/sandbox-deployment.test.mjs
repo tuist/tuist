@@ -218,11 +218,14 @@ test('template- and daemon-only changes enter the same deployable-path gate as s
     'infra/sandboxd/cmd/sandboxd/main.go', 'infra/sandboxd/Dockerfile', '.github/workflows/sandboxd-image.yml',
     '.github/scripts/sandboxd-image-version.sh',
     'infra/certificate-trust/policy.json', 'infra/certificate-trust/pem-store.sh',
-    'infra/helm/shard-storage-rustfs/values-production-gra.yaml']) {
+    'infra/helm/shard-storage-rustfs/values-production-gra.yaml', 'infra/helm/shard-storage/values.yaml',
+    'infra/helm/cnpg-cluster/values.yaml', 'infra/helm/xcresult-processor/values.yaml',
+    'infra/helm/runner-nodes/values.yaml', 'infra/helm/rack-nodes/values.yaml']) {
     const result = spawnSync('grep', ['-E', filter], { input: `${path}\n`, encoding: 'utf8' });
     assert.equal(result.status, 0, `${path} must trigger deployment`);
   }
   assert.equal(spawnSync('grep', ['-E', filter], { input: 'cli/README.md\n' }).status, 1);
+  assert.equal(spawnSync('grep', ['-E', filter], { input: 'infra/helm/mdm/values.yaml\n' }).status, 1);
 });
 
 test('publisher reuses existing images and builds only on a manifest-not-found response', (t) => {
