@@ -1276,5 +1276,5 @@ func (m *Manager) memoryFailed(sb *Sandbox, inst vm.Instance, err error) {
 	killCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = inst.Kill(killCtx)
-	m.markDied(sb, err.Error())
+	m.markDied(sb, err.Error(), "unusable")
 }

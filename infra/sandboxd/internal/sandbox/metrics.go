@@ -36,7 +36,8 @@ type Metrics struct {
 	VMCurrentBytes  prometheus.Gauge
 	VMResidentShare prometheus.Histogram
 	// Deaths counts VMs lost under a sandbox, by cause: "oom" (an OOM
-	// killer killed it in its cgroup), "exited" (any other unexpected exit)
+	// killer killed it in its cgroup), "exited" (any other unexpected exit),
+	// "wedged" (the daemon killed a VM whose Firecracker stopped answering)
 	// or "unusable" (the daemon gave up on a VM it could not stop or serve).
 	Deaths *prometheus.CounterVec
 }
@@ -117,6 +118,11 @@ func NewMetrics(registry prometheus.Registerer) *Metrics {
 			m.MemoryBudgetBytes, m.MemoryUsedBytes, m.DiskBudgetBytes, m.DiskSandboxesBytes, m.DiskAvailableBytes,
 			m.VMReservedBytes, m.VMAnonBytes, m.VMFileBytes, m.VMCurrentBytes, m.VMResidentShare,
 		)
+	}
+	// From startup, so the first VM lost this way shows as an increase to
+	// the alert on them; a series created by its first increment does not.
+	for _, cause := range []string{"wedged", "unusable"} {
+		m.Deaths.WithLabelValues(cause)
 	}
 	return m
 }

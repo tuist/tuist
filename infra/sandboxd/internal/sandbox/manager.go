@@ -1663,7 +1663,7 @@ func (m *Manager) Resume(ctx context.Context, id string) (res protocol.ResumeRes
 			// The guest ran and its process may still write the disks, so
 			// neither they nor the image can be trusted, as in PauseWith.
 			// A second VM on them would corrupt them.
-			m.markDied(sb, fmt.Sprintf("resume: %v", err))
+			m.markDied(sb, fmt.Sprintf("resume: %v", err), "unusable")
 			return res, err
 		}
 		if err != nil && loaded {
@@ -1786,7 +1786,13 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 		}
 	}
 	api := inst.API()
-	if err := api.PatchVMState(ctx, firecracker.VMPaused); err != nil {
+	stopCtx, stop := context.WithTimeout(ctx, wedgedAPITimeout)
+	err = api.PatchVMState(stopCtx, firecracker.VMPaused)
+	stop()
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			m.killWedged(sb, inst, fmt.Sprintf("PATCH /vm did not answer in %s", wedgedAPITimeout))
+		}
 		return res, err
 	}
 	// The guest's CPU time up to its pause, read before the snapshot's own
@@ -1845,7 +1851,7 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 	if err := inst.Kill(killCtx); err != nil {
 		// The process may still be writing to the disks, so neither image
 		// can be trusted any more.
-		m.markDied(sb, fmt.Sprintf("pause: firecracker did not die: %v", err))
+		m.markDied(sb, fmt.Sprintf("pause: firecracker did not die: %v", err), "unusable")
 		return res, err
 	}
 	m.releaseCgroup(id)
@@ -1863,7 +1869,7 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 	// A restore whose disks still arrive from its archive holds them
 	// whole only once the fill ends.
 	if err := m.settleLazyDisks(context.Background(), sb); err != nil {
-		m.markDied(sb, fmt.Sprintf("pause: the restored disks could not be completed: %v", err))
+		m.markDied(sb, fmt.Sprintf("pause: the restored disks could not be completed: %v", err), "unusable")
 		return res, err
 	}
 	sb.mu.Lock()
@@ -2053,7 +2059,7 @@ func (m *Manager) installSnapshot(sb *Sandbox, memNew, snapNew string) error {
 
 // markDied moves a sandbox whose VM can no longer be trusted to the error
 // state, as watch does for an unexpected exit, and tells the server.
-func (m *Manager) markDied(sb *Sandbox, reason string) {
+func (m *Manager) markDied(sb *Sandbox, reason, cause string) {
 	sb.mu.Lock()
 	sb.inst = nil
 	sb.dropAgent()
@@ -2062,11 +2068,40 @@ func (m *Manager) markDied(sb *Sandbox, reason string) {
 	meta := sb.meta
 	_ = sb.meta.Save(sb.root)
 	sb.mu.Unlock()
-	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "cause", "unusable")
-	m.metrics.died("unusable")
+	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "cause", cause)
+	m.metrics.died(cause)
 	_ = m.net.Teardown(context.Background(), m.namespace(meta.ID), meta.Slot)
 	m.refreshGauges()
 	m.events(protocol.Event{Type: protocol.FrameEvent, Event: protocol.EventSandboxDied, SandboxID: meta.ID, Reason: reason})
+}
+
+// wedgedAPITimeout is how long a pause waits for Firecracker to stop its
+// vCPUs, which takes milliseconds. Firecracker's main thread serves its API
+// and vsock, so one that does not answer is stuck: on 2026-12-19 two
+// production VMs waited in the kernel on a userfaultfd event for hours, and
+// the server retried their pauses every 2.5 minutes until a rollout killed
+// them. A variable so tests do not wait it out.
+var wedgedAPITimeout = time.Minute
+
+// killWedged kills a VM whose Firecracker stopped answering and moves its
+// sandbox to the error the server recovers on its next use (vmExitedReason):
+// the guest loses its processes and unflushed writes, as in a crash, and
+// cold boots on its own disks. Left running, it could neither pause nor
+// serve anything until a daemon restart killed it the same way.
+func (m *Manager) killWedged(sb *Sandbox, inst vm.Instance, what string) {
+	sb.mu.Lock()
+	id := sb.meta.ID
+	sb.mu.Unlock()
+	m.logStall("firecracker stopped answering", id, inst.PID())
+	sb.detach()
+	killCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := inst.Kill(killCtx); err != nil {
+		m.markDied(sb, fmt.Sprintf("%s, and firecracker did not die: %v", what, err), "unusable")
+		return
+	}
+	m.releaseCgroup(id)
+	m.markDied(sb, fmt.Sprintf("%s: killed by sandboxd after %s", vmExitedReason, what), "wedged")
 }
 
 // dropAgent forgets the guest connection and closes a prewarmed one. The

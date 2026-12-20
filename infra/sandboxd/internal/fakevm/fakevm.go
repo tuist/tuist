@@ -185,6 +185,9 @@ type Instance struct {
 	once     sync.Once
 	// FailSnapshotCreate makes PUT /snapshot/create answer 400.
 	FailSnapshotCreate bool
+	// HangPauseVM makes PATCH /vm never answer, as a Firecracker whose
+	// main thread is stuck in the kernel does.
+	HangPauseVM bool
 	// AfterSnapshot runs after the files are written and the dirty log is
 	// cleared, before the HTTP response. Set before making snapshot calls.
 	AfterSnapshot func(context.Context)
@@ -290,6 +293,10 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 		i.Agent.boot()
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+		if i.HangPauseVM {
+			<-r.Context().Done()
+			return
+		}
 		if call.Body["state"] == "Paused" {
 			i.setState("Paused")
 		} else {

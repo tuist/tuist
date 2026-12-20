@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/tuist/tuist/infra/sandboxd/internal/fakevm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/network"
@@ -710,6 +712,53 @@ func TestPauseSnapshotFailureKeepsRunning(t *testing.T) {
 	}
 	if _, err := h.m.Exec(context.Background(), protocol.ExecArgs{SandboxID: testID, Cmd: []string{"true"}}, nil); err != nil {
 		t.Fatalf("exec after failed pause: %v", err)
+	}
+}
+
+// A Firecracker that stops answering is killed and left for the server to
+// recover, instead of failing every pause until the daemon restarts; a pause
+// whose caller gave up first leaves it alone.
+func TestPauseKillsAVMWhoseFirecrackerStoppedAnswering(t *testing.T) {
+	timeout := wedgedAPITimeout
+	wedgedAPITimeout = 200 * time.Millisecond
+	t.Cleanup(func() { wedgedAPITimeout = timeout })
+	h := newHarness(t)
+	h.create(t, testID, 0)
+	inst := h.launcher.Last()
+	inst.HangPauseVM = true
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := h.m.Pause(ctx, testID); err == nil {
+		t.Fatal("expected the pause to fail")
+	}
+	if info, _ := h.m.Status(context.Background(), testID); info.State != protocol.StateRunning || inst.Killed() {
+		t.Fatalf("a pause its caller gave up on killed the vm: %+v killed=%v", info, inst.Killed())
+	}
+
+	if _, err := h.m.Pause(context.Background(), testID); err == nil {
+		t.Fatal("expected the pause to fail")
+	}
+	if !inst.Killed() {
+		t.Fatal("a vm that stopped answering must be killed")
+	}
+	died := h.events.wait(t, protocol.EventSandboxDied, 5*time.Second)
+	if died.SandboxID != testID || !strings.HasPrefix(died.Reason, vmExitedReason) {
+		t.Fatalf("sandbox_died %+v: the server recovers only %q", died, vmExitedReason)
+	}
+	if n := testutil.ToFloat64(h.m.metrics.Deaths.WithLabelValues("wedged")); n != 1 {
+		t.Fatalf("wedged deaths %v", n)
+	}
+	if err := h.m.RecoverSandbox(context.Background(), testID); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if _, err := h.m.Resume(context.Background(), testID); err != nil {
+		t.Fatalf("resume after recover: %v", err)
+	}
+	for _, call := range h.launcher.Last().Calls() {
+		if call.Path == "/snapshot/load" {
+			t.Fatal("a recovered sandbox must cold boot, never load its stale memory image")
+		}
 	}
 }
 

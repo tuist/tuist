@@ -127,7 +127,13 @@ memory image until they cold boot.
   kill Firecracker, tear down the netns, rename over `mem` and `snapshot`.
   Reports `snapshot_ms` and `mem_bytes`. If Firecracker does not die the
   sandbox moves to `error` (`sandbox_died`); if the renames fail it becomes
-  `paused` with `cold_boot` set.
+  `paused` with `cold_boot` set. A `PATCH /vm` unanswered for a minute
+  (`wedgedAPITimeout`) means Firecracker's main thread, which also serves
+  vsock, is stuck: the daemon logs `guest stall diagnostics`, kills the VM
+  and reports it dead as `firecracker exited: killed by sandboxd…` (cause
+  `wedged`), which the server recovers into a cold boot at its next use.
+  Two production VMs stuck that way failed every pause for hours on
+  2026-12-19, until a rollout killed them.
 - `resume {sandbox_id}`: recreate the netns with the same tap name and
   addresses, spawn jailer + Firecracker, `PUT /snapshot/load` with the
   sandbox's own `mem` (`File` backend, `resume_vm: true`; with
@@ -1346,7 +1352,9 @@ the end of its connection stopped, such as an archive a server rollout
 cut off) and
 `sandboxd_sandbox_deaths_total{cause}` (counters; `cause` is `oom` when the
 VM's cgroup counted an OOM kill, `exited` for any other unexpected exit,
-`unusable` when the daemon gave up on a VM it could not stop or serve).
+`wedged` when the daemon killed a VM whose Firecracker stopped answering,
+`unusable` when the daemon gave up on a VM it could not stop or serve; the
+last two are exported at 0 from startup for their alert).
 Each report also sets `sandboxd_vm_reserved_bytes`, `sandboxd_vm_anon_bytes`
 and `sandboxd_vm_file_bytes` (the running VMs' guest memory and what their
 processes hold, summed over the node) and observes every running VM's
