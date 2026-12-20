@@ -597,10 +597,9 @@ pdcAgent:
   # ClickHouse is allowed on HTTP and HTTPS (8443, clickhouse.managed.tls)
   # so Grafana's data source can move to TLS; drop 8123 with tls.mode only.
   # Pulse serves TLS on the same ports.
-  # pg-active-ro is the PostgreSQL 18 migration's stable replica endpoint
-  # (infra/cnpg/README.md); drop pg-ro once the datasource dials it.
+  # Postgres through pg-active-ro, the stable replica endpoint of the
+  # PostgreSQL 18 migration (infra/cnpg/README.md).
   permitRemoteOpen:
-    - tuist-tuist-pg-ro.tuist.svc.cluster.local:5432
     - tuist-tuist-pg-active-ro.tuist.svc.cluster.local:5432
     - tuist-tuist-clickhouse.tuist.svc.cluster.local:8123
     - tuist-tuist-clickhouse.tuist.svc.cluster.local:8443
