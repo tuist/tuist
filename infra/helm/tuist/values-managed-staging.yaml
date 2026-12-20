@@ -70,8 +70,11 @@ pdcAgent:
   # ClickHouse is allowed on HTTP and HTTPS (8443, clickhouse.managed.tls)
   # so Grafana's data source can move to TLS; drop 8123 with tls.mode only.
   # Pulse serves TLS on the same ports.
+  # pg-active-ro is the PostgreSQL 18 migration's stable replica endpoint
+  # (infra/cnpg/README.md); drop pg-ro once the datasource dials it.
   permitRemoteOpen:
     - tuist-tuist-pg-ro.tuist-staging.svc.cluster.local:5432
+    - tuist-tuist-pg-active-ro.tuist-staging.svc.cluster.local:5432
     - tuist-tuist-clickhouse.tuist-staging.svc.cluster.local:8123
     - tuist-tuist-clickhouse.tuist-staging.svc.cluster.local:8443
     - pulse.observability.svc.cluster.local:4000
@@ -732,6 +735,10 @@ postgresql:
     # first, in its own deploy; false reverts it. See "Encrypting internal
     # links" in README.md.
     clientTLS: true
+    # Clients dial the chart-owned pg-active Services, step 1 of the
+    # PostgreSQL 18 migration (infra/cnpg/README.md). Revert: false.
+    activeEndpoint:
+      enabled: true
     instances: 2
     # PostgreSQL config sized against the 4 GiB memory limit below. CNPG
     # otherwise leaves Postgres on its 128 MiB shared_buffers default;

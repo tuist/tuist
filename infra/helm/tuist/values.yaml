@@ -4574,6 +4574,16 @@ postgresql:
     # and new pods both keep their connections. Off by default; managed
     # environments turn it on one at a time in their overlays.
     clientTLS: false
+    # Chart-owned Services every client reaches Postgres through
+    # (`<release>-pg-active-rw`, `-pg-active-ro` and `-pg-active-pooler-rw`),
+    # for the PostgreSQL 18 blue/green migration in infra/cnpg/README.md.
+    # Their selectors pick the cluster named by `TUIST_PG_ACTIVE_CLUSTER` in
+    # the `<release>-server-overrides` ConfigMap (default: this chart's
+    # cluster), so a cutover or revert is a selector change that later
+    # deploys keep. Clients keep checking the certificate against the
+    # cluster's `-rw` name. Off by default; enabled per managed environment.
+    activeEndpoint:
+      enabled: false
     # Server-level Postgres parameters merged into the Cluster CR's
     # spec.postgresql.parameters. max_connections must cover the aggregate
     # direct-connection budget: web replicas x TUIST_DATABASE_POOL_SIZE +

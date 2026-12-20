@@ -351,7 +351,7 @@ That takes two steps per environment, staging first:
    once it succeeds the only way back is a restore that loses the writes made
    on 18.
 
-### PostgreSQL 18 blue/green migration (planned, not implemented)
+### PostgreSQL 18 blue/green migration (in progress: step 1 on staging)
 
 A second CNPG cluster on `18.x-standard-trixie` (18.7 or later; see below) is
 filled by logical replication from the PG16 cluster. Clients then move to it in
@@ -360,19 +360,39 @@ cluster current for a fast revert. One environment at a time, staging first.
 
 **Preparation (each a normal deploy that changes no behaviour):**
 
-1. **A stable client endpoint.** Clients reach Postgres through
-   `<cluster>-rw` and `<cluster>-pooler-rw`, verify TLS against the
-   `<cluster>-ca` Secret, and check the certificate against the `-rw` name
-   (`tuist.cnpgTLSEnv`). Add chart-owned Services (`<release>-pg-active-rw`
-   and `<release>-pg-active-pooler-rw`) whose selectors pick the active
-   cluster's primary and pooler, and move every client to them. The active
-   cluster comes from the `TUIST_PG_ACTIVE_CLUSTER` key of the
+1. **A stable client endpoint (implemented; on in staging).**
+   `postgresql.cnpg.activeEndpoint.enabled` renders chart-owned Services
+   `<release>-pg-active-rw`, `-pg-active-ro` and `-pg-active-pooler-rw`
+   (`templates/postgresql-cnpg-active-services.yaml`) whose selectors pick
+   the active cluster's primary, replicas and pooler. The active cluster
+   comes from the `TUIST_PG_ACTIVE_CLUSTER` key of the
    `<release>-server-overrides` ConfigMap, read with `lookup` like the
    operand switch, with the PG16 cluster as the default, so a cutover or
-   revert set at runtime holds through later deploys. The clients are: web,
-   processor, migrations, swift-registry-sync, the xcresult VMs' tailnet
-   proxy, tuist-ops, and Grafana's read-only role over PDC. Cutting over is
-   then a selector change, not a rolling restart of every client.
+   revert set at runtime holds through later deploys. Each Service carries
+   the cluster it selects in its `tuist.dev/pg-active-cluster` annotation.
+   Cutting over is then a selector change, not a rolling restart.
+   - Web dials `pg-active-rw`; processor and swift-registry-sync dial
+     `pg-active-pooler-rw`. The xcresult VMs' tailnet pooler Service selects
+     the active cluster's pooler.
+   - Every client keeps verifying against the `<cluster>-ca` Secret and
+     checks the certificate against the PG16 cluster's `-rw` name
+     (`TUIST_DATABASE_SSL_SERVER_NAME`, now set on all clients). Step 2
+     makes the PG18 certificate list that name, so pods need no restart at
+     cutover or revert. Don't derive the name from the active cluster: a
+     pod deployed while PG18 is active would then fail TLS after a revert.
+   - Migrations use the active cluster's `-app` Secret, so they follow the
+     key on the next deploy; with the schema freeze none run in between.
+   - Grafana's `tuist_ops_ro` datasource lives in Grafana Cloud. The PDC
+     agent permits `pg-active-ro` alongside `pg-ro`; repoint the datasource
+     host in Grafana, then drop `pg-ro` from `pdcAgent.permitRemoteOpen`.
+     tuist-ops has its own cluster and isn't a client.
+   - The pooler NetworkPolicy (`data-networkpolicy.yaml`) selects only the
+     PG16 pooler; step 4 must admit the PG18 pooler too.
+   - To enable an environment, set `activeEndpoint.enabled: true` in its
+     overlay and deploy; it changes no connection's destination. Check
+     that `kubectl get endpointslices -l
+     kubernetes.io/service-name=<release>-pg-active-rw` lists the same pod
+     IP as `<cluster>-rw`.
 2. **One CA and certificate name for both clusters.** Create the PG18
    cluster with `certificates.serverCASecret` set to the PG16 cluster's CA
    and `serverAltDNSNames` listing the old `-rw` name, so clients keep their

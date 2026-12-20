@@ -566,8 +566,47 @@ names declared in `managed.roles[].passwordSecret.name`.
 {{- include "tuist.componentName" (dict "root" . "component" "pg") -}}
 {{- end -}}
 
+{{/*
+The cluster clients use: `TUIST_PG_ACTIVE_CLUSTER` in the server overrides
+ConfigMap when `postgresql.cnpg.activeEndpoint.enabled`, read with `lookup` so
+a cutover set at runtime holds through deploys, else this chart's cluster.
+See "PostgreSQL 18 blue/green migration" in infra/cnpg/README.md.
+*/}}
+{{- define "tuist.cnpgActiveCluster" -}}
+{{- $active := "" -}}
+{{- if .Values.postgresql.cnpg.activeEndpoint.enabled -}}
+{{- $switches := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) -}}
+{{- if $switches -}}
+{{- $active = index ($switches.data | default dict) "TUIST_PG_ACTIVE_CLUSTER" | default "" -}}
+{{- end -}}
+{{- end -}}
+{{- $active | default (include "tuist.cnpgClusterName" .) -}}
+{{- end -}}
+
+{{/* The owner Secret CNPG generates for the active cluster (migrations). */}}
 {{- define "tuist.cnpgAppSecretName" -}}
-{{- printf "%s-app" (include "tuist.cnpgClusterName" .) -}}
+{{- printf "%s-app" (include "tuist.cnpgActiveCluster" .) -}}
+{{- end -}}
+
+{{/*
+Hosts clients dial: the chart-owned `pg-active` Services when
+`activeEndpoint.enabled`, else the cluster's own Services. The `pg-active`
+Services are rendered by postgresql-cnpg-active-services.yaml.
+*/}}
+{{- define "tuist.cnpgClientServiceRW" -}}
+{{- if .Values.postgresql.cnpg.activeEndpoint.enabled -}}
+{{- include "tuist.componentName" (dict "root" . "component" "pg-active-rw") -}}
+{{- else -}}
+{{- include "tuist.cnpgServiceRW" . -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "tuist.cnpgClientServicePooler" -}}
+{{- if .Values.postgresql.cnpg.activeEndpoint.enabled -}}
+{{- include "tuist.componentName" (dict "root" . "component" "pg-active-pooler-rw") -}}
+{{- else -}}
+{{- include "tuist.cnpgServicePooler" . -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "tuist.cnpgWebRoleSecretName" -}}
@@ -587,8 +626,9 @@ CNPG clients connect over TLS and verify the server against the cluster's
 self-signed CA (`<cluster>-ca`, which CNPG generates and renews). Only its
 `ca.crt` key is mounted, never `ca.key`. The PgBouncer pooler presents the
 cluster's `-rw` certificate, which does not list the pooler Service, so
-pooled clients check the certificate against the `-rw` name instead.
-Call with (dict "root" $ "pooled" <bool>).
+pooled clients check the certificate against the `-rw` name instead. So do
+all clients when they dial the `pg-active` Services, whose names no
+certificate lists. Call with (dict "root" $ "pooled" <bool>).
 */}}
 {{- define "tuist.cnpgTLSEnv" -}}
 {{- $root := .root -}}
@@ -599,7 +639,7 @@ Call with (dict "root" $ "pooled" <bool>).
   value: "1"
 - name: TUIST_DATABASE_SSL_CA_CERT_FILE
   value: /var/run/secrets/postgresql-ca/ca.crt
-{{- if .pooled }}
+{{- if or .pooled $root.Values.postgresql.cnpg.activeEndpoint.enabled }}
 - name: TUIST_DATABASE_SSL_SERVER_NAME
   value: {{ include "tuist.cnpgServiceRW" $root | quote }}
 {{- end }}
@@ -687,7 +727,7 @@ ecto://{{ .Values.postgresql.external.username }}:{{ .Values.postgresql.external
 {{- if eq .Values.postgresql.mode "embedded" -}}
 {{ include "tuist.componentName" (dict "root" . "component" "postgresql") }}
 {{- else if eq .Values.postgresql.mode "cnpg" -}}
-{{ include "tuist.cnpgServiceRW" . }}
+{{ include "tuist.cnpgClientServiceRW" . }}
 {{- else if eq .Values.postgresql.mode "external" -}}
 {{- if .Values.postgresql.external.existingSecret -}}
 $({{ include "tuist.externalPostgresqlHostEnv" . }})

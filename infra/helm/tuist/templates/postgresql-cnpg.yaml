@@ -342,7 +342,7 @@ spec:
       data:
         username: {{ .Values.postgresql.cnpg.roles.web.name | quote }}
         password: "{{ `{{ .password }}` }}"
-        uri: "postgres://{{ .Values.postgresql.cnpg.roles.web.name }}:{{ `{{ .password | urlquery }}` }}@{{ include "tuist.cnpgServiceRW" . }}:5432/{{ .Values.postgresql.cnpg.database }}"
+        uri: "postgres://{{ .Values.postgresql.cnpg.roles.web.name }}:{{ `{{ .password | urlquery }}` }}@{{ include "tuist.cnpgClientServiceRW" . }}:5432/{{ .Values.postgresql.cnpg.database }}"
   data:
     - secretKey: password
       remoteRef:
