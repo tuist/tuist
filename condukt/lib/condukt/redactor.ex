@@ -77,6 +77,12 @@ defmodule Condukt.Redactor do
     %{msg | content: __MODULE__.apply(spec, content)}
   end
 
+  # An image result stays an image; only its note is text.
+  defp redact_message(spec, %Message{role: :tool_result, content: %{type: :image, data: data} = image} = msg)
+       when is_binary(data) do
+    %{msg | content: Map.replace_lazy(image, :note, &__MODULE__.apply(spec, &1))}
+  end
+
   # Error results are tuples, which JSON cannot encode.
   defp redact_message(spec, %Message{role: :tool_result, content: content} = msg) do
     %{msg | content: __MODULE__.apply(spec, Translate.encode_tool_result(content))}

@@ -103,9 +103,14 @@ killing a task cannot guarantee cancellation of native work already running.
 `Read` still reads the file before preparation, so enforce filesystem or
 transport limits at ingress to avoid that initial allocation.
 
-Tool images continue to use JSON text, not provider vision blocks. Condukt
-prepares known structured image results after tool hooks, and MCP blocks
-before rendering them as text. It does not search arbitrary strings or
+A structured image result, such as `Read`'s, reaches the model as an image:
+its tool result says the image follows, and the images of one round of tool
+calls arrive in a user message after the results, which chat-completions APIs
+require. An image over 5 MB of base64, the most Anthropic accepts inline, is
+replaced with a note, so set a policy when tools may read large images. MCP
+image blocks still reach the model as JSON text. Condukt prepares known
+structured image results after tool hooks, and MCP blocks before rendering
+them as text. It does not search arbitrary strings or
 nested application payloads for base64 images. Custom runtimes receive the
 prepared prompt and attachments but remain responsible for validating any
 history they return.

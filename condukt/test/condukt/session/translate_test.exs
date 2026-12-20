@@ -1,6 +1,7 @@
 defmodule Condukt.Session.TranslateTest do
   use ExUnit.Case, async: true
 
+  alias Condukt.Message
   alias Condukt.Session.Translate
   alias Condukt.SessionStore.Snapshot
   alias ReqLLM.Message.ReasoningDetails
@@ -34,6 +35,82 @@ defmodule Condukt.Session.TranslateTest do
       assert Condukt.Message.text(translated) == "Looking it up"
       assert Condukt.Message.thinking(translated) == nil
     end
+  end
+
+  defmodule SecretRedactor do
+    @behaviour Condukt.Redactor
+
+    @impl true
+    def redact(text, _opts), do: String.replace(text, "s3cret", "[REDACTED]")
+  end
+
+  describe "tool image results" do
+    setup do
+      calls = [
+        %{id: "call_1", name: "read", arguments: %{"path" => "a.png"}},
+        %{id: "call_2", name: "read", arguments: %{"path" => "notes.md"}},
+        %{id: "call_3", name: "read", arguments: %{"path" => "b.jpg"}}
+      ]
+
+      assistant =
+        Translate.response_to_message(%ReqLLM.Response{
+          message: ReqLLM.Context.assistant("", tool_calls: calls),
+          model: "test-model",
+          context: ReqLLM.Context.new(),
+          id: "response_1"
+        })
+
+      %{assistant: assistant}
+    end
+
+    test "reach the model as images after the round's results", %{assistant: assistant} do
+      messages = [
+        Message.user("look"),
+        assistant,
+        Message.tool_result("call_1", %{type: :image, media_type: "image/png", data: "UE5H", note: "s3cret note"}),
+        Message.tool_result("call_2", "# notes"),
+        Message.tool_result("call_3", %{type: :image, media_type: "image/jpeg", data: "SlBH"}),
+        Message.user("next")
+      ]
+
+      [_user, _assistant, first, second, third, images, next] =
+        Translate.context(messages, [SecretRedactor], nil).messages
+
+      assert {first.role, first.tool_call_id, text(first)} ==
+               {:tool, "call_1", "Image (image/png) attached in the next user message.\n[REDACTED] note"}
+
+      assert {second.role, text(second)} == {:tool, "# notes"}
+      assert {third.tool_call_id, text(third)} == {"call_3", "Image (image/jpeg) attached in the next user message."}
+
+      assert images.role == :user
+
+      assert Enum.map(images.content, &{&1.type, &1.text || {&1.media_type, &1.data}}) == [
+               {:text, "Image returned by tool call call_1:"},
+               {:image, {"image/png", "PNG"}},
+               {:text, "Image returned by tool call call_3:"},
+               {:image, {"image/jpeg", "JPG"}}
+             ]
+
+      assert text(next) == "next"
+    end
+
+    test "too large to send inline are replaced with a note", %{assistant: assistant} do
+      data = String.duplicate("A", 5 * 1024 * 1024 + 4)
+
+      messages = [
+        assistant,
+        Message.tool_result("call_1", %{type: :image, media_type: "image/png", data: data}),
+        Message.tool_result("call_2", "# notes"),
+        Message.tool_result("call_3", "ok")
+      ]
+
+      [_assistant, first | rest] = Translate.context(messages, nil, nil).messages
+
+      assert text(first) =~ "[Image omitted: its 5242884 bytes of base64 exceed"
+      assert Enum.map(rest, & &1.role) == [:tool, :tool]
+    end
+
+    defp text(message), do: Enum.map_join(message.content, &(&1.text || ""))
   end
 
   describe "llm_opts/2" do

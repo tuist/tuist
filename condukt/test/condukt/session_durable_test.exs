@@ -748,10 +748,11 @@ defmodule Condukt.SessionDurableTest do
       assert length(tool_messages) == 2
 
       for message <- tool_messages do
-        assert [%{type: :text, text: text}] = message.content
-        assert text =~ Base.encode64(Images.png(2, 1))
-        refute text =~ Base.encode64(Images.png(9001, 1))
+        assert [%{type: :text, text: "Image (image/png) attached in the next user message." <> _}] = message.content
       end
+
+      images = for %{role: :user, content: parts} <- context.messages, %{type: :image} = part <- parts, do: part
+      assert Enum.map(images, & &1.data) == [Images.png(2, 1), Images.png(2, 1)]
     end
 
     test "enabling a policy rejects legacy history without rewriting it", %{key: key} do
