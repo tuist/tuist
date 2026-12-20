@@ -1044,12 +1044,10 @@ config :tuist, Oban,
     # produces millions/week).
     {Oban.Pruner, max_age: 60 * 60 * 2, limit: 50_000},
     {Oban.Lifeline, rescue_after: to_timeout(minute: 30)},
-    # VACUUM frees index entries but never shrinks an index, so heavy churn
-    # leaves oban_jobs indexes bloated until they're rebuilt. Rebuild the two
-    # that churn the most every night at midnight UTC, concurrently, on the
-    # leader. List them explicitly: the plugin's default also includes
-    # oban_jobs_meta_index, which migration 20260617150000 dropped.
-    {Oban.Reindexer, indexes: ~w(oban_jobs_args_index oban_jobs_state_queue_priority_scheduled_at_id_index)},
+    # No Oban.Reindexer: on PostgreSQL 16 only the table owner may REINDEX,
+    # and managed deployments run as a role that doesn't own oban_jobs. The
+    # oban-jobs-args-index-large alert in infra/helm/k8s-monitoring/alerts.md
+    # says when to rebuild by hand.
     {Oban.Cron, crontab: crontab}
   ]
 

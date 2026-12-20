@@ -5611,10 +5611,29 @@ Rule `oban-jobs-args-index-large`, A > 1e9 for **30m**.
 max by (cluster) (cnpg_tuist_oban_jobs_args_index_bytes{cluster="tuist-production", instance_role="primary"})
 ```
 
-The index was about 70 MB after the rebuild and 20 GB before the incident.
-Growth means some worker puts large values in `args`. Find it, move the payload
-to `meta`, and rebuild off-peak with `REINDEX INDEX CONCURRENTLY
-oban_jobs_args_index` under a production elevation.
+The index was about 70 MB after the rebuild on 2026-12-17 and 20 GB before the
+incident. Nothing rebuilds it automatically: VACUUM never shrinks an index, so
+it grows with every job whose `args` hold a value no other job has, such as
+`delivery_guid` (about 33 MB a day in December 2026). Oban's Reindexer can't
+help because the server's role doesn't own `oban_jobs`, and on PostgreSQL 16
+only the owner may REINDEX.
+
+This is a warning, not an outage: with `fastupdate=off` the index has no
+pending list to tip the planner into full scans. Rebuild it during working
+hours, under a production elevation, outside a deploy (a migration that needs
+a lock on `oban_jobs` would queue behind the rebuild):
+
+```sh
+kubectl --context tuist-k8s-production -n tuist cnpg psql tuist-tuist-pg -- -d tuist \
+  -c 'REINDEX INDEX CONCURRENTLY public.oban_jobs_args_index' \
+  -c 'REINDEX INDEX CONCURRENTLY public.oban_jobs_pkey'
+```
+
+If a rebuild fails midway, drop the invalid `oban_jobs_args_index_ccnew` it
+leaves behind with `DROP INDEX CONCURRENTLY`. If the index regrows within days,
+some worker puts large values in `args`: find it with
+`SELECT worker, sum(pg_column_size(args)) FROM oban_jobs GROUP BY 1 ORDER BY 2 DESC`
+and move the payload to `meta`.
 
 #### oban_jobs read by full table scans
 
