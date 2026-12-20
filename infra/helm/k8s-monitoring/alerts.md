@@ -3696,6 +3696,53 @@ those Orbs came back when the daemon did. When it fires:
 3. Bring the daemon back. Replace the box only after the sandbox drain step
    in `infra/runners-controller/AGENTS.md`.
 
+### sandboxd killed or gave up on a Linux sandbox VM
+
+A sandboxd lost a Linux sandbox's VM on its own account in the last 15
+minutes. Rule `sandboxes-linux-vm-killed`, folder `Alerts`, group
+`Sandboxes`, recorded in
+[`sandbox-wedged-alert-rules.json`](sandbox-wedged-alert-rules.json) and
+created like the refusal rule above. Merging the file does not provision
+Grafana: change the live rule and the file together.
+
+```promql
+sum by (cluster, env, pod, cause) (
+  increase(sandboxd_sandbox_deaths_total{env="production", container="sandboxd", cause=~"wedged|unusable"}[15m])
+) > 0
+```
+
+- No pending period; severity warning. `noDataState` OK. Each increase is
+  one guest that lost its processes, and the alert clears 15 minutes later.
+- `wedged`: a pause's `PATCH /vm` went unanswered for a minute, so sandboxd
+  killed the VM (`killWedged` in `infra/sandboxd/internal/sandbox/manager.go`).
+  The sandbox errors as `firecracker exited: killed by sandboxd after …`, and
+  the server recovers it at its next use: a cold boot on its own disks.
+  `unusable`: sandboxd could not stop or serve a VM and left the sandbox
+  errored, not recoverable.
+- sandboxd exports both series at 0 from startup, since a series created by
+  its first increment shows no increase. OOM kills and crashes (`oom`,
+  `exited`) are left out. `test-sandbox-wedged-alert.sh` checks the
+  expression with promtool.
+
+On 2026-12-19 Firecracker's main thread on two internal Amp Orbs (`a25de191`
+on `…-2j9rr`, `0bd79302`) waited in the kernel from about 16:53 UTC on a
+userfaultfd remove event that sandboxd's memory server had stopped reading
+when it released the restored memory. The thread also serves Firecracker's
+API and vsock, so every pause failed after 10 minutes and the server retried
+it every 2.5 minutes, 49 errors, until the 19:21 rollout killed both VMs.
+Nothing paged. One Orb hit the same stall on 2026-12-15. sandboxd now keeps
+reading those events, and kills a VM that stops answering. When it fires:
+
+1. The pod's `guest stall diagnostics` line with `event="firecracker stopped
+   answering"`: each Firecracker thread's state and kernel stack. A `D`
+   thread in `userfaultfd_event_wait_completion` is the 12-19 bug back; one
+   in `balance_dirty_pages` or other I/O waits points at the node's disks.
+2. The `sandbox died` line's reason, and whether the sandbox resumed
+   afterwards (`sandboxes: recovered a sandbox whose VM died` in the server
+   logs).
+3. Several on one pod in a short time: check that node's I/O pressure and
+   dmesg before more VMs are lost.
+
 ### Runner fleet out of macOS capacity
 
 Says the cause rather than the symptom: the Scaleway macOS fleet has
