@@ -83,6 +83,12 @@
         private var statsSince: CFTimeInterval = 0
         private var pacer = SimulatorFramePacer<CVImageBuffer>()
         private var displayLink: CADisplayLink?
+        /// Refreshes in a row that had no frame waiting.
+        private var idleRefreshes = 0
+        /// The display link pauses after this many idle refreshes, about half a second at 60 Hz. Pausing as soon as the
+        /// pacer is empty, which at 60 fps is after nearly every frame, makes the next frame wait for the link to start
+        /// again, which can cost a refresh, more so on a ProMotion display that has dropped its refresh rate.
+        private static let pauseAfterIdleRefreshes = 30
 
         /// Like Simulator.app: the device's frame is the window, under a title bar with the device and its runtime on
         /// the left and Home, Screenshot and Rotate on the right; dragging the frame moves the window (`DeviceView`).
@@ -144,7 +150,9 @@
             window.center()
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(screen)
-            screen.onTouch = { [weak self] point, phase, twoFingers in self?.touch(point, phase: phase, twoFingers: twoFingers) }
+            screen.onTouch = { [weak self] point, phase, twoFingers, sentAt in
+                self?.touch(point, phase: phase, twoFingers: twoFingers, sentAt: sentAt)
+            }
             screen.onKey = { [weak self] event, down in self?.key(event, down: down) }
             screen.onModifiers = { [weak self] event in self?.modifiers(event) }
             screen.onKeyEquivalent = { event in NSApp.mainMenu?.performKeyEquivalent(with: event) == true }
@@ -311,6 +319,7 @@
         }
 
         private func startDisplayLink() {
+            idleRefreshes = 0
             if let displayLink {
                 displayLink.isPaused = false
                 return
@@ -322,8 +331,13 @@
 
         /// Each refresh of the display the screen is on shows the newest frame due by the time it reaches the glass.
         @objc private func refresh(_ link: CADisplayLink) {
-            if let image = pacer.frame(dueBy: link.targetTimestamp) { display(image) }
-            if pacer.isEmpty { link.isPaused = true }
+            if let image = pacer.frame(dueBy: link.targetTimestamp) {
+                display(image)
+                idleRefreshes = 0
+            } else if pacer.isEmpty {
+                idleRefreshes += 1
+                if idleRefreshes >= Self.pauseAfterIdleRefreshes { link.isPaused = true }
+            }
         }
 
         /// Without a device frame, the window takes the stream's aspect ratio.
@@ -496,8 +510,9 @@
             socket.send(.string(text)) { _ in }
         }
 
-        private func touch(_ point: CGPoint, phase: Int, twoFingers: Bool) {
-            var message: [String: Any] = ["t": "touch", "x": point.x, "y": point.y, "p": phase]
+        /// `sentAt` is the mouse event's time, in seconds; simstream applies touches spaced as these say.
+        private func touch(_ point: CGPoint, phase: Int, twoFingers: Bool, sentAt: TimeInterval) {
+            var message: [String: Any] = ["t": "touch", "x": point.x, "y": point.y, "p": phase, "ts": sentAt * 1000]
             if twoFingers {
                 message["x2"] = 1 - point.x
                 message["y2"] = 1 - point.y
@@ -871,7 +886,7 @@
         private let display = CALayer()
         /// The frame on screen, kept until the next replaces it so the decoder doesn't reuse its surface.
         private(set) var currentFrame: CVImageBuffer?
-        var onTouch: ((CGPoint, Int, Bool) -> Void)?
+        var onTouch: ((CGPoint, Int, Bool, TimeInterval) -> Void)?
         var onKey: ((NSEvent, Bool) -> Void)?
         var onModifiers: ((NSEvent) -> Void)?
         /// Menu shortcuts first; what no menu item takes goes to iOS.
@@ -987,7 +1002,7 @@
                 x: min(max(point.x / bounds.width, 0), 1),
                 y: min(max(point.y / bounds.height, 0), 1)
             )
-            onTouch?(normalized, phase, event.modifierFlags.contains(.option))
+            onTouch?(normalized, phase, event.modifierFlags.contains(.option), event.timestamp)
         }
     }
 
