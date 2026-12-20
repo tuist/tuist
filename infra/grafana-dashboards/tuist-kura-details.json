@@ -6055,7 +6055,7 @@
               "transformations": []
             }
           },
-          "description": "Authorization cache lookups by cache and result\n\nPrometheus name: `kura_auth_cache_total_total` · labels: cache, result",
+          "description": "Authorization cache lookups by cache and result. `revalidate` is a request that reached its level's 10-minute serving deadline and waited for the control plane; `refresh` is a background recheck of a level still in use in its last two minutes, so a busy credential should show `refresh` and almost no `revalidate`.\n\nPrometheus name: `kura_auth_cache_total_total` · labels: cache, result",
           "id": 159,
           "links": [],
           "title": "auth_cache_total (rate)",

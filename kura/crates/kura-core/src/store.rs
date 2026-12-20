@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use arc_swap::ArcSwapOption;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use bytes::Bytes;
 use rocksdb::{
     BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, DB, IteratorMode, Options,
@@ -318,14 +318,14 @@ pub struct Store {
     // Wrapped in `Arc` so readers clone the snapshot under a brief lock and then
     // use it without holding the mutex (unlike the sibling caches below, which
     // are read and mutated in place under their lock).
-    segment_state_cache: StdMutex<Arc<SegmentStateSnapshot>>,
+    segment_state_cache: ArcSwap<SegmentStateSnapshot>,
     // Running max effective `version_ms` of manifests committed into the
     // active segment, keyed by segment id; drained into the outgoing
     // `SegmentReference::max_version_ms` when the segment seals (rotation).
     // In-memory only — `rederive_active_segment_max_version` restores it at
     // boot so a restart mid-segment does not under-report the eventual seal.
     active_segment_max_versions: StdMutex<HashMap<String, u64>>,
-    segment_handles: Mutex<SegmentHandleCache>,
+    segment_handles: StdMutex<SegmentHandleCache>,
     segment_handle_hot: ArcSwapOption<SegmentHandleFastPath>,
     manifest_cache: StdMutex<ManifestCache>,
     existence_cache: ShardedExistenceCache,
@@ -454,6 +454,12 @@ impl PromotionQueue {
 /// is most aggressive, whereas serve-path promotion carries no promise: its
 /// read already succeeded and the refresh only speeds up future ones.
 /// Both stop at `Critical`, where a read-path write would compound the squeeze.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestPresenceBatch {
+    pub present: Vec<bool>,
+    pub old_artifact_ids: Vec<[u8; 64]>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefreshTrigger {
     /// Background promotion of an artifact just served from an Old segment.
@@ -1703,9 +1709,11 @@ impl Store {
             point_read_options: ReadOptions::default(),
             segment_refresh_lock: Mutex::new(()),
             segment_state_lock: Mutex::new(()),
-            segment_state_cache: StdMutex::new(Arc::new(SegmentStateSnapshot::default())),
+            segment_state_cache: ArcSwap::from_pointee(SegmentStateSnapshot::default()),
             active_segment_max_versions: StdMutex::new(HashMap::new()),
-            segment_handles: Mutex::new(SegmentHandleCache::new(config.segment_handle_cache_size)),
+            segment_handles: StdMutex::new(SegmentHandleCache::new(
+                config.segment_handle_cache_size,
+            )),
             segment_handle_hot: ArcSwapOption::const_empty(),
             manifest_cache: StdMutex::new(ManifestCache::new(config.manifest_cache_max_bytes)),
             existence_cache: ShardedExistenceCache::new(
@@ -1922,6 +1930,25 @@ impl Store {
             namespace_id,
             key,
         ))
+    }
+
+    /// The stored manifest for a logical artifact key, shared from the cache
+    /// without cloning its strings.
+    pub fn manifest_retained_for_key(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        key: &str,
+    ) -> Result<Option<Arc<ArtifactManifest>>, String> {
+        let mut artifact_id = [0_u8; 64];
+        let artifact_id = artifact_storage_id_in(
+            &mut artifact_id,
+            producer,
+            &self.tenant_id,
+            namespace_id,
+            key,
+        );
+        self.manifest_retained(artifact_id)
     }
 
     pub fn manifest(&self, artifact_id: &str) -> Result<Option<ArtifactManifest>, String> {
@@ -3011,7 +3038,7 @@ impl Store {
     /// state-snapshot read for a whole request instead of a manifest lookup per
     /// blob.
     pub fn segment_ring_is_aging(&self) -> bool {
-        !self.segment_state_snapshot().state.old.is_empty()
+        !self.segment_state_cache.load().state.old.is_empty()
     }
 
     /// Presence check that extends the blob's lifetime from the *same* manifest
@@ -3078,15 +3105,44 @@ impl Store {
         let mut present = vec![false; keys.len()];
         // The existence cache carries no segment, so it cannot tell whether a
         // present blob needs promoting; it only answers while nothing has aged.
-        let pending: Vec<usize> = if self.segment_ring_is_aging() {
-            (0..keys.len()).collect()
-        } else {
-            self.existence_cache.contains_many(id, &mut present);
-            (0..keys.len()).filter(|&index| !present[index]).collect()
-        };
+        // While aging, skip both probing and re-seeding the existence cache
+        // (avoiding one shard lock and `Instant::now()` per digest in a
+        // 50–1024 digest `FindMissingBlobs` batch).
+        if self.segment_ring_is_aging() {
+            let manifests = self.manifests_retained_batch(ids.iter().map(artifact_id_str))?;
+            let segment_state = self.segment_state_cache.load();
+            for (index, manifest) in manifests.into_iter().enumerate() {
+                let Some(manifest) = manifest else {
+                    continue;
+                };
+                let generation = manifest
+                    .segment_id
+                    .as_deref()
+                    .and_then(|segment_id| segment_state.generations.get(segment_id).copied());
+                let exists = if manifest.is_segment_backed() && !manifest.inline {
+                    generation.is_some()
+                } else {
+                    self.storage_present(&manifest).await?
+                };
+                if !exists {
+                    continue;
+                }
+                present[index] = true;
+                if generation == Some(SegmentGeneration::Old) {
+                    self.enqueue_promotion(id(index), trigger);
+                }
+            }
+            return Ok(present);
+        }
+
+        self.existence_cache.contains_many(id, &mut present);
+        let pending: Vec<usize> = (0..keys.len()).filter(|&index| !present[index]).collect();
+        if pending.is_empty() {
+            return Ok(present);
+        }
 
         let manifests = self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
-        let segment_state = self.segment_state_snapshot();
+        let segment_state = self.segment_state_cache.load();
         for (index, manifest) in pending.into_iter().zip(manifests) {
             let Some(manifest) = manifest else {
                 continue;
@@ -3291,6 +3347,91 @@ impl Store {
             self.record_manifest_cache_state(&cache);
         }
         Ok(manifests)
+    }
+
+    /// Batched metadata-only presence check for `GetActionResult`'s output gate.
+    ///
+    /// Resolves every key in one pass — one existence-cache pass when
+    /// `collect_old_ids` is false, one manifest-cache lock, one RocksDB
+    /// multi-get for cache misses (without admitting them to the manifest
+    /// cache), and one segment-state snapshot when `collect_old_ids` is true.
+    /// Returning the `Old`-segment artifact ids lets `GetActionResult` enqueue
+    /// promotions after the gate succeeds without repeating every lookup in
+    /// [`Store::extend_artifact_lifetimes`].
+    pub fn manifests_exist_checking_aging(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        keys: &[&str],
+        collect_old_ids: bool,
+    ) -> Result<ManifestPresenceBatch, String> {
+        if keys.is_empty() {
+            return Ok(ManifestPresenceBatch {
+                present: Vec::new(),
+                old_artifact_ids: Vec::new(),
+            });
+        }
+        let ids: Vec<[u8; 64]> = keys
+            .iter()
+            .map(|key| {
+                let mut id = [0_u8; 64];
+                artifact_storage_id_in(&mut id, producer, &self.tenant_id, namespace_id, key);
+                id
+            })
+            .collect();
+        let id = |index: usize| artifact_id_str(&ids[index]);
+
+        let mut present = vec![false; keys.len()];
+        let mut old_artifact_ids = Vec::new();
+        if !collect_old_ids {
+            self.existence_cache.contains_many(id, &mut present);
+            let pending: Vec<usize> = (0..keys.len()).filter(|&index| !present[index]).collect();
+            if pending.is_empty() {
+                return Ok(ManifestPresenceBatch {
+                    present,
+                    old_artifact_ids,
+                });
+            }
+            let manifests =
+                self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
+            for (index, manifest) in pending.into_iter().zip(manifests) {
+                if manifest.is_some() {
+                    present[index] = true;
+                    self.note_artifact_exists(id(index));
+                }
+            }
+            return Ok(ManifestPresenceBatch {
+                present,
+                old_artifact_ids,
+            });
+        }
+
+        let manifests = self.manifests_retained_batch(ids.iter().map(artifact_id_str))?;
+        let segment_state = self.segment_state_cache.load();
+        for (index, manifest) in manifests.into_iter().enumerate() {
+            let Some(manifest) = manifest else {
+                continue;
+            };
+            present[index] = true;
+            if let Some(segment_id) = manifest.segment_id.as_deref()
+                && segment_state.generations.get(segment_id).copied()
+                    == Some(SegmentGeneration::Old)
+            {
+                old_artifact_ids.push(ids[index]);
+            }
+        }
+        Ok(ManifestPresenceBatch {
+            present,
+            old_artifact_ids,
+        })
+    }
+
+    /// Enqueues read-path promotion for already-resolved storage artifact ids
+    /// sitting in `Old` segments.
+    pub fn enqueue_artifact_promotions(&self, artifact_ids: &[[u8; 64]], trigger: RefreshTrigger) {
+        for artifact_id in artifact_ids {
+            self.enqueue_promotion(artifact_id_str(artifact_id), trigger);
+        }
     }
 
     /// Extends the lifetimes of blobs a REAPI read path has just vouched for.
@@ -5236,10 +5377,7 @@ impl Store {
     }
 
     fn segment_state_snapshot(&self) -> Arc<SegmentStateSnapshot> {
-        self.segment_state_cache
-            .lock()
-            .expect("segment state cache lock poisoned")
-            .clone()
+        self.segment_state_cache.load_full()
     }
 
     fn replace_segment_state_snapshot(&self, state: SegmentState) {
@@ -5251,10 +5389,7 @@ impl Store {
             .lock()
             .expect("segment pins lock")
             .retain(|segment_id, _| snapshot.generations.contains_key(segment_id));
-        *self
-            .segment_state_cache
-            .lock()
-            .expect("segment state cache lock poisoned") = snapshot;
+        self.segment_state_cache.store(snapshot);
     }
 
     /// Applies a mutation to the segment ring state and persists the result.
@@ -5323,7 +5458,8 @@ impl Store {
 
     fn segment_generation(&self, segment_id: &str) -> Result<Option<SegmentGeneration>, String> {
         Ok(self
-            .segment_state_snapshot()
+            .segment_state_cache
+            .load()
             .generations
             .get(segment_id)
             .copied())
@@ -6446,12 +6582,24 @@ impl Store {
     }
 
     async fn segment_handle(&self, segment_id: &str) -> Result<Arc<PersistentFile>, String> {
+        if let Some(handle) = with_prefixed_key("segment:", segment_id, |key| {
+            self.segment_handle_cache_get(key)
+        }) {
+            self.io.metrics().record_segment_handle_cache_lookup("hit");
+            return Ok(handle);
+        }
         let path = self.segment_path(segment_id);
         self.persistent_file_handle(segment_handle_cache_key(segment_id), &path, "segment")
             .await
     }
 
     async fn blob_handle(&self, blob_path: &str) -> Result<Arc<PersistentFile>, String> {
+        if let Some(handle) =
+            with_prefixed_key("blob:", blob_path, |key| self.segment_handle_cache_get(key))
+        {
+            self.io.metrics().record_segment_handle_cache_lookup("hit");
+            return Ok(handle);
+        }
         self.persistent_file_handle(
             blob_handle_cache_key(blob_path),
             Path::new(blob_path),
@@ -6466,7 +6614,7 @@ impl Store {
         path: &Path,
         storage_kind: &'static str,
     ) -> Result<Arc<PersistentFile>, String> {
-        if let Some(handle) = self.segment_handle_cache_get(&cache_key).await {
+        if let Some(handle) = self.segment_handle_cache_get(&cache_key) {
             self.io.metrics().record_segment_handle_cache_lookup("hit");
             return Ok(handle);
         }
@@ -6483,7 +6631,10 @@ impl Store {
                     )
                 })?,
         );
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         if let Some((retained_key, existing)) = cache.touch(&cache_key) {
             if cache.record_fast_path_miss(retained_key.clone()) {
                 self.set_segment_handle_fast_path(retained_key, existing.clone());
@@ -6518,7 +6669,10 @@ impl Store {
     }
 
     async fn remove_cached_file_handle(&self, cache_key: &str, reason: &str) {
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         cache.reset_fast_path_candidate();
         self.segment_handle_hot.store(None);
         let removed = cache.remove(cache_key);
@@ -6530,7 +6684,7 @@ impl Store {
         }
     }
 
-    async fn segment_handle_cache_get(&self, cache_key: &str) -> Option<Arc<PersistentFile>> {
+    fn segment_handle_cache_get(&self, cache_key: &str) -> Option<Arc<PersistentFile>> {
         let hot = self.segment_handle_hot.load();
         if let Some(hot) = hot.as_ref()
             && hot.cache_key.as_ref() == cache_key
@@ -6539,7 +6693,10 @@ impl Store {
         }
         drop(hot);
 
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         let (retained_key, handle) = cache.touch(cache_key)?;
         if cache.record_fast_path_miss(retained_key.clone()) {
             self.set_segment_handle_fast_path(retained_key, handle.clone());
@@ -6548,7 +6705,10 @@ impl Store {
     }
 
     pub async fn trim_segment_handle_cache_to(&self, target_entries: usize, reason: &str) -> usize {
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         cache.reset_fast_path_candidate();
         self.segment_handle_hot.store(None);
         let evicted = cache.trim_to(target_entries);
@@ -13013,6 +13173,23 @@ impl SegmentHandleCache {
     }
 }
 
+fn with_prefixed_key<R>(prefix: &str, value: &str, f: impl FnOnce(&str) -> R) -> R {
+    let total = prefix.len() + value.len();
+    if total <= 128 {
+        let mut buf = [0_u8; 128];
+        buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+        buf[prefix.len()..total].copy_from_slice(value.as_bytes());
+        let key = std::str::from_utf8(&buf[..total])
+            .expect("concatenation of two UTF-8 slices is valid UTF-8");
+        f(key)
+    } else {
+        let mut key = String::with_capacity(total);
+        key.push_str(prefix);
+        key.push_str(value);
+        f(&key)
+    }
+}
+
 fn segment_handle_cache_key(segment_id: &str) -> String {
     format!("segment:{segment_id}")
 }
@@ -15660,7 +15837,14 @@ mod tests {
         assert_eq!(fetched, manifest);
         assert!(manifest.is_segment_backed());
         assert_eq!(read_manifest_bytes(&store, &manifest).await, b"hello");
-        assert_eq!(store.segment_handles.lock().await.len(), 1);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            1
+        );
         let raw = store
             .db
             .get_cf(
@@ -18165,13 +18349,12 @@ mod tests {
                         let handle = if fast_path {
                             store
                                 .segment_handle_cache_get(&cache_key)
-                                .await
                                 .expect("benchmark handle should stay cached")
                         } else {
                             store
                                 .segment_handles
                                 .lock()
-                                .await
+                                .expect("segment handles lock")
                                 .touch(&cache_key)
                                 .expect("benchmark handle should stay cached")
                                 .1
@@ -18257,13 +18440,12 @@ mod tests {
                         let handle = if fast_path {
                             store
                                 .segment_handle_cache_get(cache_key)
-                                .await
                                 .expect("benchmark handle should stay cached")
                         } else {
                             store
                                 .segment_handles
                                 .lock()
-                                .await
+                                .expect("segment handles lock")
                                 .touch(cache_key)
                                 .expect("benchmark handle should stay cached")
                                 .1
@@ -18367,7 +18549,7 @@ mod tests {
             .expect("open third handle");
 
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 2);
             assert!(cache.entries.contains_key("a"));
             assert!(!cache.entries.contains_key("b"));
@@ -18377,15 +18559,15 @@ mod tests {
         assert_eq!(store.trim_segment_handle_cache_to(1, "test").await, 1);
         assert!(store.segment_handle_hot.load().is_none());
         for _ in 1..SEGMENT_HANDLE_FAST_PATH_PROMOTION_HITS {
-            assert!(store.segment_handle_cache_get("c").await.is_some());
+            assert!(store.segment_handle_cache_get("c").is_some());
         }
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("c").await.is_some());
+        assert!(store.segment_handle_cache_get("c").is_some());
         assert!(store.segment_handle_hot.load().is_some());
 
         store.remove_cached_file_handle("c", "test").await;
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("c").await.is_none());
+        assert!(store.segment_handle_cache_get("c").is_none());
     }
 
     #[tokio::test]
@@ -18401,9 +18583,16 @@ mod tests {
             .await
             .expect("open uncached handle");
 
-        assert!(store.segment_handles.lock().await.entries.is_empty());
+        assert!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .entries
+                .is_empty()
+        );
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("uncached").await.is_none());
+        assert!(store.segment_handle_cache_get("uncached").is_none());
     }
 
     #[tokio::test]
@@ -18435,7 +18624,7 @@ mod tests {
 
         let _ = read_manifest_bytes(&store, &xcode).await;
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache.entries.contains_key(
@@ -18452,7 +18641,7 @@ mod tests {
 
         let _ = read_manifest_bytes(&store, &gradle).await;
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache.entries.contains_key(
@@ -18535,7 +18724,7 @@ mod tests {
             b"legacy-blob-payload"
         );
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache
@@ -18550,7 +18739,7 @@ mod tests {
             .expect("failed to delete namespace");
 
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert!(
                 !cache
                     .entries
@@ -18601,7 +18790,14 @@ mod tests {
                 .expect("refreshed manifest should still exist"),
             fetched
         );
-        assert_eq!(store.segment_handles.lock().await.len(), 2);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            2
+        );
     }
 
     #[tokio::test]
@@ -19927,6 +20123,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn manifests_exist_checking_aging_collects_only_old_segments_from_cache_and_disk() {
+        let (_temp_dir, _config, store) = temp_store();
+        let aged_id = store_with_one_aged_blob(&store).await;
+        assert!(store.segment_ring_is_aging());
+
+        let live = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-live",
+                "application/octet-stream",
+                b"live",
+            )
+            .await
+            .expect("failed to persist live artifact");
+        store
+            .apply_replicated_inline_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-inline",
+                "application/octet-stream",
+                b"inline",
+                10,
+                None,
+                None,
+            )
+            .await
+            .expect("failed to persist inline artifact");
+        let inline_id = artifact_storage_id(
+            ArtifactProducer::Reapi,
+            &store.tenant_id,
+            "ios",
+            "blob-inline",
+        );
+
+        // Evict all three from the manifest cache so the first call exercises
+        // RocksDB `batched_multi_get_cf`, then warm two of them so the next
+        // call mixes cached and disk-backed lookups.
+        store.remove_manifest_cache_keys(&[aged_id.clone(), live.artifact_id.clone(), inline_id]);
+        let keys = ["blob-aged", "blob-absent", "blob-live", "blob-inline"];
+
+        let no_aging = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, false)
+            .expect("presence lookup should succeed");
+        assert_eq!(no_aging.present, vec![true, false, true, true]);
+        assert!(
+            no_aging.old_artifact_ids.is_empty(),
+            "check_aging=false must not collect promotions"
+        );
+
+        let from_disk = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, true)
+            .expect("disk-backed aging lookup should succeed");
+        assert_eq!(from_disk.present, vec![true, false, true, true]);
+        assert_eq!(from_disk.old_artifact_ids.len(), 1);
+        assert_eq!(
+            std::str::from_utf8(&from_disk.old_artifact_ids[0]).unwrap(),
+            aged_id
+        );
+
+        // Warm the manifest cache for `blob-aged` and `blob-live` only.
+        assert!(
+            store
+                .manifest_retained_for_key(ArtifactProducer::Reapi, "ios", "blob-aged")
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            store
+                .manifest_retained_for_key(ArtifactProducer::Reapi, "ios", "blob-live")
+                .unwrap()
+                .map(|m| m.artifact_id.clone()),
+            Some(live.artifact_id)
+        );
+        let mixed = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, true)
+            .expect("mixed cache+disk aging lookup should succeed");
+        assert_eq!(mixed.present, vec![true, false, true, true]);
+        assert_eq!(mixed.old_artifact_ids, from_disk.old_artifact_ids);
+
+        store.enqueue_artifact_promotions(&mixed.old_artifact_ids, RefreshTrigger::ActionCache);
+        let queue = store.promotion_queue.lock().expect("queue lock");
+        assert_eq!(queue.depth(), 1);
+        assert_eq!(
+            queue.pending.get(&aged_id),
+            Some(&RefreshTrigger::ActionCache)
+        );
+    }
+
+    #[tokio::test]
     async fn batched_presence_drops_a_blob_whose_segment_left_the_ring() {
         let (_temp_dir, _config, store) = temp_store();
         let manifest = store
@@ -20346,7 +20632,14 @@ mod tests {
                 .is_none()
         );
         assert!(!segment_path.exists());
-        assert_eq!(store.segment_handles.lock().await.len(), 0);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            0
+        );
     }
 
     #[tokio::test]

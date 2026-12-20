@@ -62,7 +62,7 @@ fn normalized(value: Option<&str>) -> Option<Cow<'_, str>> {
     }
 }
 
-fn lowercase_is_identity(value: &str) -> bool {
+pub(super) fn lowercase_is_identity(value: &str) -> bool {
     let mut has_non_ascii = false;
     for byte in value.bytes() {
         if byte.is_ascii_uppercase() {
@@ -90,6 +90,18 @@ fn request_tenant(ctx: &RequestContext) -> Option<Cow<'_, str>> {
 
 fn request_namespace(ctx: &RequestContext) -> Option<Cow<'_, str>> {
     normalized(ctx.namespace_id.as_deref())
+}
+
+/// Read or write from an operation name alone (used by the gRPC fast path,
+/// whose method is always `"RPC"` and therefore falls back to `Write` only when
+/// `operation` does not end with a known suffix).
+pub(super) fn action_for_grpc_operation(operation: &str) -> Action {
+    if ends_with_ignore_ascii_case(operation, b".read")
+        || ends_with_ignore_ascii_case(operation, b".inspect")
+    {
+        return Action::Read;
+    }
+    Action::Write
 }
 
 /// Read or write, from the operation when it says, and from the method when it

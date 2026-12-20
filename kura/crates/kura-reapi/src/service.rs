@@ -40,8 +40,8 @@ use super::{
     admission::*,
     chunking::{
         ChunkedBlobRecipe, FAST_CDC_AVERAGE_CHUNK_BYTES, PresenceBudget, fetch_chunk_manifests,
-        fetch_recipe, is_presence_budget_error, manifest_presence_keys, presence_keys,
-        push_recipe_key, recipe_key, recipe_presence_keys,
+        fetch_recipe, is_presence_budget_error, presence_keys, push_recipe_key, recipe_key,
+        recipe_presence_keys,
     },
     snapshot::*,
 };
@@ -435,6 +435,33 @@ impl ReapiService {
         let Some(auth) = self.state.auth.as_ref() else {
             return Ok(());
         };
+        if let Some(auth_value) = metadata.get("authorization")
+            && metadata.get_all("authorization").iter().count() == 1
+            && let Ok(auth_str) = auth_value.to_str()
+        {
+            let identity = self.state.account_identity.load();
+            let tenant_matches = match tenant_id_from_metadata_ref(metadata) {
+                None => true,
+                Some(tenant) => {
+                    tenant.eq_ignore_ascii_case(&identity.handle)
+                        || tenant.eq_ignore_ascii_case(&self.state.config.tenant_id)
+                        || identity
+                            .aliases
+                            .iter()
+                            .any(|alias| tenant.eq_ignore_ascii_case(alias))
+                }
+            };
+            if tenant_matches
+                && auth.try_fast_allow_grpc(
+                    auth_str,
+                    &identity.handle,
+                    spec.namespace_id,
+                    spec.operation,
+                )
+            {
+                return Ok(());
+            }
+        }
         let mut context = grpc_request_context(&self.state.config.tenant_id, &spec, metadata);
         self.state.canonicalize_auth_context(&mut context);
         match auth.evaluate_access(&context).await {
@@ -587,7 +614,7 @@ impl ReapiService {
             return;
         };
         usage.record_public_grpc_download(
-            &usage_tenant_id(metadata, &self.state.config.tenant_id),
+            usage_tenant_id_ref(metadata, &self.state.config.tenant_id),
             namespace_id,
             self.usage_origin(metadata).as_ref(),
             reapi_usage_artifact_kind(metadata),
@@ -2180,7 +2207,7 @@ impl ActionCache for ReapiService {
             &self.state,
             namespace_id,
             &action_result,
-            self.state.store.segment_ring_is_aging(),
+            !presence_lookup && self.state.store.segment_ring_is_aging(),
             !presence_lookup,
             materialization_budget
                 .get_mut()
@@ -2267,10 +2294,8 @@ impl ActionCache for ReapiService {
         // as a hard build failure rather than a recompile. A presence lookup
         // reads no outputs, so it vouches for nothing.
         if !presence_lookup {
-            self.state.store.extend_artifact_lifetimes(
-                ArtifactProducer::Reapi,
-                namespace_id,
-                &presence.present,
+            self.state.store.enqueue_artifact_promotions(
+                &presence.old_artifact_ids,
                 RefreshTrigger::ActionCache,
             );
         }
@@ -2745,41 +2770,18 @@ impl ContentAddressableStorage for ReapiService {
         // waiting for the pool while already holding part of it.
         let (reads, mut budget) =
             batch_read_many_atomic(&self.state, namespace_id, &digests).await?;
-        let read_results: Vec<(reapi::batch_read_blobs_response::Response, Duration)> = digests
-            .into_iter()
-            .zip(reads)
-            .map(|(digest, (read, duration))| {
-                let response = match read {
-                    Ok(Some(data)) => {
-                        let (data, compressor) = if compress_with_zstd {
-                            maybe_compress_zstd_batch_response(data)
-                        } else {
-                            (data, 0)
-                        };
-                        reapi::batch_read_blobs_response::Response {
-                            digest: Some(digest),
-                            data,
-                            compressor,
-                            status: Some(rpc_status(0, "")),
-                        }
-                    }
-                    Ok(None) => reapi::batch_read_blobs_response::Response {
-                        digest: Some(digest),
-                        data: Vec::new(),
-                        compressor: 0,
-                        status: Some(rpc_status(5, "blob not found")),
-                    },
-                    Err(status) => reapi::batch_read_blobs_response::Response {
-                        digest: Some(digest),
-                        data: Vec::new(),
-                        compressor: 0,
-                        status: Some(rpc_status_from_grpc_status(&status)),
-                    },
-                };
-
-                (response, duration)
-            })
-            .collect();
+        let read_results: Vec<(reapi::batch_read_blobs_response::Response, Duration)> =
+            if compress_with_zstd {
+                compress_batch_read_results_zstd(digests, reads).await
+            } else {
+                digests
+                    .into_iter()
+                    .zip(reads)
+                    .map(|(digest, (read, duration))| {
+                        (batch_read_response_item(digest, read, 0), duration)
+                    })
+                    .collect()
+            };
         let mut responses = Vec::with_capacity(read_results.len());
 
         for (response, duration) in read_results {
@@ -3406,6 +3408,7 @@ impl ReapiService {
                     Box::pin(read_chunks_of(zstd_bytestream_read_response_stream(
                         stream,
                         stream_chunk_bytes,
+                        Some(bytes_to_read),
                     )))
                 } else {
                     Box::pin(read_chunks_of(stream))
@@ -3559,6 +3562,7 @@ impl ReapiService {
             Box::pin(read_chunks_of(compressed_bytestream_read_response_stream(
                 reader,
                 stream_chunk_bytes,
+                bytes_to_read,
             )))
         } else {
             Box::pin(bytestream_read_chunk_stream(reader, stream_chunk_bytes))
@@ -3776,22 +3780,70 @@ const BYTESTREAM_ZSTD_LEVEL: i32 = 3;
 /// that gates identity reads, rather than accumulating outside its view.
 const BYTESTREAM_ZSTD_ENCODER_FOOTPRINT_BYTES: usize = 900 * 1024;
 
-/// Wraps an ArtifactReader chunk stream with a streaming zstd encoder. Each
-/// input chunk of decoded bytes is pushed into the encoder; the encoder's
-/// scratch Vec is drained per input chunk and split into `chunk_bytes`-sized
-/// ReadResponses. The encoder's internal state plus one input chunk cap the
-/// per-stream memory footprint.
+/// Wraps an ArtifactReader chunk stream with zstd compression.
 ///
-/// The encoder is flushed at EOF (`Encoder::finish`) so the trailing frame
-/// bytes reach the client; the client's decoder rejects a truncated stream.
+/// A range that fits in one read chunk is compressed in one shot with
+/// `zstd::bulk::compress`, so small blobs skip allocating a full streaming
+/// encoder and libzstd sizes its tables to the blob's actual length. Larger
+/// ranges stream through a single encoder with `pledged_src_size` set.
 fn compressed_bytestream_read_response_stream(
     reader: ArtifactReader,
     chunk_bytes: usize,
-) -> impl tokio_stream::Stream<Item = Result<bytestream::ReadResponse, Status>> + Send {
-    zstd_bytestream_read_response_stream(
+    bytes_to_read: u64,
+) -> Pin<Box<dyn tokio_stream::Stream<Item = Result<bytestream::ReadResponse, Status>> + Send>> {
+    if bytes_to_read <= chunk_bytes as u64 {
+        return Box::pin(futures_util::stream::try_unfold(
+            Some(reader),
+            move |reader| async move {
+                let Some(mut reader) = reader else {
+                    return Ok(None);
+                };
+                let mut input = Vec::new();
+                while (input.len() as u64) < bytes_to_read {
+                    let chunk = reader
+                        .read_chunk_owned(chunk_bytes)
+                        .await
+                        .map_err(|error| {
+                            Status::internal(format!("failed to stream blob chunk: {error}"))
+                        })?;
+                    if chunk.is_empty() {
+                        break;
+                    }
+                    if input.is_empty() && chunk.len() as u64 >= bytes_to_read {
+                        input = chunk;
+                        break;
+                    }
+                    if input.is_empty() {
+                        input.reserve(bytes_to_read as usize);
+                    }
+                    input.extend_from_slice(&chunk);
+                }
+                let data = if input.len() >= ZSTD_BLOCKING_OFFLOAD_BYTES {
+                    tokio::task::spawn_blocking(move || {
+                        zstd::bulk::compress(&input, BYTESTREAM_ZSTD_LEVEL)
+                    })
+                    .await
+                    .map_err(|error| {
+                        Status::internal(format!("failed to join zstd compression task: {error}"))
+                    })?
+                } else {
+                    zstd::bulk::compress(&input, BYTESTREAM_ZSTD_LEVEL)
+                }
+                .map_err(|error| {
+                    Status::internal(format!(
+                        "failed to compress ByteStream blob with zstd: {error}"
+                    ))
+                })?;
+                Ok(Some((bytestream::ReadResponse { data }, None)))
+            },
+        ));
+    }
+
+    Box::pin(zstd_bytestream_read_response_stream(
         bytestream_read_response_stream(reader, chunk_bytes),
         chunk_bytes,
-    )
+        Some(bytes_to_read),
+    ))
 }
 
 /// Compresses a stream of uncompressed ByteStream responses, such as a
@@ -3799,6 +3851,7 @@ fn compressed_bytestream_read_response_stream(
 fn zstd_bytestream_read_response_stream<S>(
     input: S,
     chunk_bytes: usize,
+    pledged_src_size: Option<u64>,
 ) -> impl tokio_stream::Stream<Item = Result<bytestream::ReadResponse, Status>> + Send
 where
     S: tokio_stream::Stream<Item = Result<bytestream::ReadResponse, Status>> + Send + 'static,
@@ -3811,8 +3864,11 @@ where
         chunk_bytes: usize,
     }
 
-    let encoder = zstd::stream::write::Encoder::new(Vec::new(), BYTESTREAM_ZSTD_LEVEL)
+    let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), BYTESTREAM_ZSTD_LEVEL)
         .expect("zstd encoder construction should succeed for a fixed level");
+    if let Some(size) = pledged_src_size {
+        let _ = encoder.set_pledged_src_size(Some(size));
+    }
     let state = ReadState {
         input: Some(Box::pin(input)),
         encoder: Some(encoder),
@@ -4005,12 +4061,12 @@ where
     let lookup = if refresh {
         state
             .store
-            .fetch_artifact_for_serving(ArtifactProducer::Reapi, namespace_id, key)
+            .fetch_artifact_for_serving_retained(ArtifactProducer::Reapi, namespace_id, key)
             .await
     } else {
         state
             .store
-            .manifest_for_key(ArtifactProducer::Reapi, namespace_id, key)
+            .manifest_retained_for_key(ArtifactProducer::Reapi, namespace_id, key)
     };
     let manifest = match lookup {
         Ok(Some(manifest)) => manifest,
@@ -4171,7 +4227,7 @@ async fn batch_read_many_atomic<'a>(
         }
         let started_at = Instant::now();
         let first = plans.len();
-        let mut keys = Vec::with_capacity(digests.len());
+        let mut keys = String::with_capacity(digests.len() * BLOB_KEY_CAPACITY);
         let mut lookups = Vec::with_capacity(digests.len());
         for digest in digests {
             if is_empty_blob(digest) {
@@ -4180,27 +4236,33 @@ async fn batch_read_many_atomic<'a>(
                 plans.push(Plan::Done(Ok(Some(Vec::new()))));
                 continue;
             }
-            match digest_key(digest) {
+            match validate_digest(digest) {
                 Err(status) => plans.push(Plan::Done(Err(status))),
-                Ok(key) => {
-                    lookups.push(plans.len());
-                    keys.push(blob_key(&key));
+                Ok(()) => {
+                    use std::fmt::Write as _;
+                    let start = keys.len();
+                    write!(keys, "blob/{}/{}", digest.hash, digest.size_bytes)
+                        .expect("writing to a String cannot fail");
+                    lookups.push((plans.len(), start..keys.len()));
                     plans.push(Plan::Missing);
                 }
             }
         }
-        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let key_refs: Vec<&str> = lookups
+            .iter()
+            .map(|(_, range)| &keys[range.clone()])
+            .collect();
         // One lock and one multi-get resolve the batch. A store failure is
         // retried per key, so only the digests it concerns are refused.
         let manifests = match state.store.fetch_artifacts_for_serving(
             ArtifactProducer::Reapi,
             namespace_id,
-            &keys,
+            &key_refs,
         ) {
             Ok(manifests) => manifests.into_iter().map(Ok).collect(),
             Err(_) => {
-                let mut manifests = Vec::with_capacity(keys.len());
-                for key in &keys {
+                let mut manifests = Vec::with_capacity(key_refs.len());
+                for key in &key_refs {
                     manifests.push(
                         state
                             .store
@@ -4215,7 +4277,7 @@ async fn batch_read_many_atomic<'a>(
                 manifests
             }
         };
-        for (&index, manifest) in lookups.iter().zip(manifests) {
+        for (&(index, _), manifest) in lookups.iter().zip(manifests) {
             match manifest {
                 Ok(Some(manifest)) => plans[index] = Plan::Read(manifest),
                 Ok(None) => unresolved.push(index),
@@ -4231,7 +4293,7 @@ async fn batch_read_many_atomic<'a>(
         // empty blob or a malformed digest never reached the store.
         durations.resize(first + digests.len(), Duration::ZERO);
         let share = started_at.elapsed() / lookups.len().max(1) as u32;
-        for index in lookups {
+        for (index, _) in lookups {
             durations[index] = share;
         }
     }
@@ -4546,46 +4608,40 @@ async fn first_evicted_output(
     refresh: bool,
     materialization_budget: &mut MaterializationBudget<'_>,
 ) -> Result<OutputPresence, String> {
-    let mut present = Vec::new();
+    let mut old_artifact_ids = Vec::new();
     let mut presence_budget = PresenceBudget::for_request();
 
-    for digest in action_result
+    let direct_digests: Vec<&reapi::Digest> = action_result
         .output_files
         .iter()
         .filter_map(|file| file.digest.as_ref())
         .chain(action_result.stdout_digest.as_ref())
         .chain(action_result.stderr_digest.as_ref())
-    {
-        if blob_evicted(
-            state,
-            namespace_id,
-            digest,
-            collecting,
-            &mut present,
-            &mut presence_budget,
+        .chain(
+            action_result
+                .output_directories
+                .iter()
+                .filter_map(|directory| directory.tree_digest.as_ref()),
         )
-        .await?
-        {
-            return Ok(OutputPresence::evicted(digest));
-        }
+        .collect();
+
+    if let Some(evicted) = check_digests_present_batched(
+        state,
+        namespace_id,
+        &direct_digests,
+        collecting,
+        &mut old_artifact_ids,
+        &mut presence_budget,
+    )
+    .await?
+    {
+        return Ok(OutputPresence::evicted(evicted));
     }
 
     for directory in &action_result.output_directories {
         let Some(tree_digest) = directory.tree_digest.as_ref() else {
             continue;
         };
-        if blob_evicted(
-            state,
-            namespace_id,
-            tree_digest,
-            collecting,
-            &mut present,
-            &mut presence_budget,
-        )
-        .await?
-        {
-            return Ok(OutputPresence::evicted(tree_digest));
-        }
         // The tree blob survives; a client next fetches every file it lists, so
         // an evicted leaf poisons the replay just as a missing tree would. This
         // read is the one non-manifest cost, paid only by directory-output
@@ -4605,32 +4661,31 @@ async fn first_evicted_output(
         let Ok(tree) = reapi::Tree::decode(bytes.as_slice()) else {
             continue;
         };
-        for digest in tree
+        let tree_digests: Vec<&reapi::Digest> = tree
             .root
             .iter()
             .chain(&tree.children)
             .flat_map(|directory| &directory.files)
             .filter_map(|file| file.digest.as_ref())
+            .collect();
+        if let Some(evicted) = check_digests_present_batched(
+            state,
+            namespace_id,
+            &tree_digests,
+            collecting,
+            &mut old_artifact_ids,
+            &mut presence_budget,
+        )
+        .await?
         {
-            if blob_evicted(
-                state,
-                namespace_id,
-                digest,
-                collecting,
-                &mut present,
-                &mut presence_budget,
-            )
-            .await?
-            {
-                return Ok(OutputPresence::evicted(digest));
-            }
+            return Ok(OutputPresence::evicted(evicted));
         }
     }
 
     Ok(OutputPresence {
         evicted: None,
         evicted_digest: None,
-        present,
+        old_artifact_ids,
     })
 }
 
@@ -4640,11 +4695,13 @@ struct OutputPresence {
     evicted: Option<String>,
     /// That blob's digest, so an on-demand backfill can fetch it.
     evicted_digest: Option<reapi::Digest>,
-    /// Blob keys confirmed present while checking, collected so a served entry
-    /// can extend their lifetimes. Left empty when `evicted` is set: that entry
-    /// is not served and is usually deleted, so refreshing its surviving blobs
-    /// on its behalf would be pure write amplification.
-    present: Vec<String>,
+    /// Storage artifact ids of referenced blobs sitting in `Old` segments,
+    /// collected during the same presence pass so a served entry can enqueue
+    /// promotions without looking every blob up again. Left empty when
+    /// `evicted` is set: that entry is not served and is usually deleted, so
+    /// refreshing its surviving blobs on its behalf would be pure write
+    /// amplification.
+    old_artifact_ids: Vec<[u8; 64]>,
 }
 
 impl OutputPresence {
@@ -4652,38 +4709,105 @@ impl OutputPresence {
         Self {
             evicted: Some(digest.hash.clone()),
             evicted_digest: Some(digest.clone()),
-            present: Vec::new(),
+            old_artifact_ids: Vec::new(),
         }
     }
 }
 
-/// Whether one referenced blob has been evicted, recording its key when it is
-/// still present and `collecting` says a promotable segment exists. A digest
-/// with no stored artifact of its own (the canonical empty blob, or one whose
-/// key cannot be derived) is neither evicted nor worth refreshing, so it is
-/// skipped on both counts.
-async fn blob_evicted(
+/// Checks a slice of digests in one batched store pass, returning the first
+/// evicted digest in slice order (or `None` when every digest is present).
+/// Digests missing as direct blobs fall back to their chunked recipe.
+async fn check_digests_present_batched<'a>(
     state: &SharedState,
     namespace_id: &str,
-    digest: &reapi::Digest,
+    digests: &[&'a reapi::Digest],
     collecting: bool,
-    present: &mut Vec<String>,
+    old_artifact_ids: &mut Vec<[u8; 64]>,
     presence_budget: &mut PresenceBudget,
-) -> Result<bool, String> {
-    if is_empty_blob(digest) {
-        return Ok(false);
+) -> Result<Option<&'a reapi::Digest>, String> {
+    use std::fmt::Write as _;
+
+    if digests.is_empty() {
+        return Ok(None);
     }
-    if digest_key(digest).is_err() {
-        return Ok(false);
-    }
-    let keys = manifest_presence_keys(state, namespace_id, digest, presence_budget).await?;
-    if let Some(keys) = keys {
-        if collecting {
-            present.extend(keys);
+    let mut keys = String::with_capacity(digests.len() * BLOB_KEY_CAPACITY);
+    let mut lookups = Vec::with_capacity(digests.len());
+    for (index, digest) in digests.iter().enumerate() {
+        if is_empty_blob(digest) || validate_digest(digest).is_err() {
+            continue;
         }
-        return Ok(false);
+        let start = keys.len();
+        write!(keys, "blob/{}/{}", digest.hash, digest.size_bytes)
+            .expect("writing to a String cannot fail");
+        lookups.push((index, start..keys.len()));
     }
-    Ok(true)
+    if lookups.is_empty() {
+        return Ok(None);
+    }
+    let key_refs: Vec<&str> = lookups
+        .iter()
+        .map(|(_, range)| &keys[range.clone()])
+        .collect();
+    let batch = state.store.manifests_exist_checking_aging(
+        ArtifactProducer::Reapi,
+        namespace_id,
+        &key_refs,
+        collecting,
+    )?;
+
+    let mut missing = Vec::new();
+    for (&(index, _), &present) in lookups.iter().zip(&batch.present) {
+        if !present {
+            missing.push(index);
+        }
+    }
+    if missing.is_empty() {
+        if collecting {
+            old_artifact_ids.extend(batch.old_artifact_ids);
+        }
+        return Ok(None);
+    }
+
+    // Only digests missing as direct blobs may be chunked recipes; inspect in
+    // slice order so the first evicted digest matches the per-digest gate.
+    let mut recipe_old_ids = Vec::new();
+    for index in missing {
+        let digest = digests[index];
+        let Some((_manifest, recipe)) = fetch_recipe(state, namespace_id, digest).await? else {
+            return Ok(Some(digest));
+        };
+        presence_budget.consume(recipe.chunks().len())?;
+        let mut chunk_keys = String::with_capacity(recipe.chunks().len() * BLOB_KEY_CAPACITY);
+        let mut chunk_ranges = Vec::with_capacity(recipe.chunks().len());
+        for chunk in recipe.chunks() {
+            let start = chunk_keys.len();
+            write!(chunk_keys, "blob/{}/{}", chunk.hash, chunk.size_bytes)
+                .expect("writing to a String cannot fail");
+            chunk_ranges.push(start..chunk_keys.len());
+        }
+        let chunk_refs: Vec<&str> = chunk_ranges
+            .iter()
+            .map(|range| &chunk_keys[range.clone()])
+            .collect();
+        let chunk_batch = state.store.manifests_exist_checking_aging(
+            ArtifactProducer::Reapi,
+            namespace_id,
+            &chunk_refs,
+            collecting,
+        )?;
+        if chunk_batch.present.iter().any(|&present| !present) {
+            return Ok(Some(digest));
+        }
+        if collecting {
+            recipe_old_ids.extend(chunk_batch.old_artifact_ids);
+        }
+    }
+
+    if collecting {
+        old_artifact_ids.extend(batch.old_artifact_ids);
+        old_artifact_ids.extend(recipe_old_ids);
+    }
+    Ok(None)
 }
 
 /// Digests per `FindMissingBlobs` store pass. Large enough to amortize the
@@ -4872,32 +4996,137 @@ fn decompress_zstd_batch_item(
     }
 }
 
-/// Best-effort zstd compression of a BatchRead response's data. Returns
+/// Minimum uncompressed byte volume at which zstd response compression moves
+/// to the blocking pool so a multi-blob batch or larger blob does not hold a
+/// Tokio async worker thread and inflate tail latency for concurrent RPCs.
+/// Matches `RESIDENT_READ_MAX_BYTES` so smaller payloads avoid paying a
+/// blocking-pool handoff when compression itself takes tens of microseconds.
+const ZSTD_BLOCKING_OFFLOAD_BYTES: usize = 64 * 1024;
+
+/// Small blobs (below the fixed zstd frame overhead) never shrink; fall back
+/// to identity without touching the encoder.
+const ZSTD_MIN_PROFITABLE_BYTES: usize = 64;
+
+const BATCH_RESPONSE_ZSTD_LEVEL: i32 = 3;
+
+fn batch_read_response_item(
+    digest: reapi::Digest,
+    read: BlobRead,
+    compressor: i32,
+) -> reapi::batch_read_blobs_response::Response {
+    match read {
+        Ok(Some(data)) => reapi::batch_read_blobs_response::Response {
+            digest: Some(digest),
+            data,
+            compressor,
+            status: Some(rpc_status(0, "")),
+        },
+        Ok(None) => reapi::batch_read_blobs_response::Response {
+            digest: Some(digest),
+            data: Vec::new(),
+            compressor: 0,
+            status: Some(rpc_status(5, "blob not found")),
+        },
+        Err(status) => reapi::batch_read_blobs_response::Response {
+            digest: Some(digest),
+            data: Vec::new(),
+            compressor: 0,
+            status: Some(rpc_status_from_grpc_status(&status)),
+        },
+    }
+}
+
+/// Best-effort zstd compression of every present blob in a `BatchReadBlobs`
+/// response, reusing one `zstd_safe::CCtx` and one scratch buffer across the
+/// batch (so libzstd sizes its tables to each blob's exact length instead of
+/// allocating a fresh streaming encoder per blob). Batches above
+/// [`ZSTD_BLOCKING_OFFLOAD_BYTES`] compress on the blocking pool so they do not
+/// stall concurrent RPCs on the runtime worker.
+async fn compress_batch_read_results_zstd(
+    digests: Vec<reapi::Digest>,
+    reads: Vec<(BlobRead, Duration)>,
+) -> Vec<(reapi::batch_read_blobs_response::Response, Duration)> {
+    let compressible_bytes: usize = reads
+        .iter()
+        .filter_map(|(read, _)| match read {
+            Ok(Some(data)) if data.len() >= ZSTD_MIN_PROFITABLE_BYTES => Some(data.len()),
+            _ => None,
+        })
+        .sum();
+
+    let compress = move || {
+        let mut cctx = zstd::zstd_safe::CCtx::try_create();
+        let mut scratch = Vec::new();
+        digests
+            .into_iter()
+            .zip(reads)
+            .map(|(digest, (read, duration))| {
+                let response = match read {
+                    Ok(Some(data)) => {
+                        let (data, codec) = match cctx.as_mut() {
+                            Some(cctx) => maybe_compress_zstd_with_cctx(cctx, &mut scratch, data),
+                            None => (data, 0),
+                        };
+                        reapi::batch_read_blobs_response::Response {
+                            digest: Some(digest),
+                            data,
+                            compressor: codec,
+                            status: Some(rpc_status(0, "")),
+                        }
+                    }
+                    other => batch_read_response_item(digest, other, 0),
+                };
+                (response, duration)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    if compressible_bytes >= ZSTD_BLOCKING_OFFLOAD_BYTES {
+        tokio::task::spawn_blocking(compress)
+            .await
+            .expect("batch zstd compression task should not panic")
+    } else {
+        compress()
+    }
+}
+
+fn maybe_compress_zstd_with_cctx(
+    cctx: &mut zstd::zstd_safe::CCtx<'_>,
+    scratch: &mut Vec<u8>,
+    uncompressed: Vec<u8>,
+) -> (Vec<u8>, i32) {
+    if uncompressed.len() < ZSTD_MIN_PROFITABLE_BYTES {
+        return (uncompressed, 0);
+    }
+    let bound = zstd::zstd_safe::compress_bound(uncompressed.len());
+    scratch.clear();
+    if scratch.capacity() < bound {
+        scratch.reserve(bound);
+    }
+    match cctx.compress(scratch, uncompressed.as_slice(), BATCH_RESPONSE_ZSTD_LEVEL) {
+        Ok(written) if written < uncompressed.len() => (
+            scratch[..written].to_vec(),
+            reapi::compressor::Value::Zstd as i32,
+        ),
+        Ok(_) | Err(_) => (uncompressed, 0),
+    }
+}
+
+/// Best-effort zstd compression of a single BatchRead response's data. Returns
 /// `(payload, compressor)` where compressor is 1 (ZSTD) when compression
 /// actually shrunk the payload, or 0 (IDENTITY) when it would grow it or the
 /// encoder failed. The response's materialization budget already covers the
 /// uncompressed bytes; compressed output is always shorter than or equal to
 /// the fallback identity size (we discard the encoder's output otherwise), so
 /// no additional pool reservation is required.
+#[cfg(test)]
 fn maybe_compress_zstd_batch_response(uncompressed: Vec<u8>) -> (Vec<u8>, i32) {
-    // Small blobs (below the fixed zstd frame overhead) never shrink; fall
-    // back to identity without touching the encoder.
-    const ZSTD_MIN_PROFITABLE_BYTES: usize = 64;
-    if uncompressed.len() < ZSTD_MIN_PROFITABLE_BYTES {
+    let Some(mut cctx) = zstd::zstd_safe::CCtx::try_create() else {
         return (uncompressed, 0);
-    }
-    // Level 3 is the same level the actioncache snapshot serves with —
-    // hundreds of MB/s per core, within a few percent of higher levels on the
-    // opaque byte content Bazel typically caches.
-    match zstd::stream::encode_all(uncompressed.as_slice(), BATCH_RESPONSE_ZSTD_LEVEL) {
-        Ok(compressed) if compressed.len() < uncompressed.len() => {
-            (compressed, reapi::compressor::Value::Zstd as i32)
-        }
-        Ok(_) | Err(_) => (uncompressed, 0),
-    }
+    };
+    let mut scratch = Vec::new();
+    maybe_compress_zstd_with_cctx(&mut cctx, &mut scratch, uncompressed)
 }
-
-const BATCH_RESPONSE_ZSTD_LEVEL: i32 = 3;
 
 fn i64_to_usize_bounded(value: i64) -> Result<usize, Status> {
     if value < 0 {
@@ -5626,15 +5855,18 @@ fn reapi_cache_event_context(
 // key. Authorization (`grpc_request_context`) and billing (`usage_tenant_id`)
 // both resolve the tenant through this one function so a client that duplicates
 // the header can never be authorized as one account and billed to another.
-fn tenant_id_from_metadata(metadata: &tonic::metadata::MetadataMap) -> Option<String> {
+fn tenant_id_from_metadata_ref(metadata: &tonic::metadata::MetadataMap) -> Option<&str> {
     TENANT_HEADER_KEYS.iter().find_map(|key| {
         metadata
             .get(*key)
             .and_then(|value| value.to_str().ok())
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
     })
+}
+
+fn tenant_id_from_metadata(metadata: &tonic::metadata::MetadataMap) -> Option<String> {
+    tenant_id_from_metadata_ref(metadata).map(ToOwned::to_owned)
 }
 
 // The account a gRPC request is billed to. Mirrors the HTTP path, which keys
@@ -5643,8 +5875,15 @@ fn tenant_id_from_metadata(metadata: &tonic::metadata::MetadataMap) -> Option<St
 // authorizes against, via the shared [`tenant_id_from_metadata`]). Falls back to
 // the node's configured tenant when the client omits it, so REAPI bandwidth is
 // always attributed rather than silently dropped.
+fn usage_tenant_id_ref<'a>(
+    metadata: &'a tonic::metadata::MetadataMap,
+    fallback_tenant_id: &'a str,
+) -> &'a str {
+    tenant_id_from_metadata_ref(metadata).unwrap_or(fallback_tenant_id)
+}
+
 fn usage_tenant_id(metadata: &tonic::metadata::MetadataMap, fallback_tenant_id: &str) -> String {
-    tenant_id_from_metadata(metadata).unwrap_or_else(|| fallback_tenant_id.to_owned())
+    usage_tenant_id_ref(metadata, fallback_tenant_id).to_owned()
 }
 
 pub(super) struct BuildEventPublication {
@@ -8489,6 +8728,9 @@ mod tests {
             ..Default::default()
         };
 
+        store.age_every_segment_for_test();
+        assert!(store.segment_ring_is_aging());
+
         let mut budget = MaterializationBudget::new(&context.state);
         let presence =
             first_evicted_output(&context.state, "ios", &serveable, true, true, &mut budget)
@@ -8499,14 +8741,29 @@ mod tests {
             presence.evicted.is_none(),
             "every referenced blob is present"
         );
-        let mut extended = presence.present.clone();
+        let mut extended: Vec<String> = presence
+            .old_artifact_ids
+            .iter()
+            .map(|id| std::str::from_utf8(id).unwrap().to_string())
+            .collect();
         extended.sort();
+        let storage_id = |key: &str| {
+            store
+                .manifest_for_key(ArtifactProducer::Reapi, "ios", key)
+                .expect("manifest lookup should succeed")
+                .expect("manifest should exist")
+                .artifact_id
+        };
         let mut expected = vec![
-            blob_key(&format!("{}/7", hex::encode(out_file))),
-            blob_key(&format!("{}/7", hex::encode(stdout))),
-            blob_key(&format!("{}/7", hex::encode(stderr))),
-            blob_key(&format!("{}/{}", hex::encode(tree_hash), tree.len())),
-            blob_key(&format!("{}/7", hex::encode(leaf))),
+            storage_id(&blob_key(&format!("{}/7", hex::encode(out_file)))),
+            storage_id(&blob_key(&format!("{}/7", hex::encode(stdout)))),
+            storage_id(&blob_key(&format!("{}/7", hex::encode(stderr)))),
+            storage_id(&blob_key(&format!(
+                "{}/{}",
+                hex::encode(tree_hash),
+                tree.len()
+            ))),
+            storage_id(&blob_key(&format!("{}/7", hex::encode(leaf)))),
         ];
         expected.sort();
         assert_eq!(
@@ -8536,7 +8793,7 @@ mod tests {
             Some(hex::encode([0x99u8; 32]).as_str())
         );
         assert!(
-            presence.present.is_empty(),
+            presence.old_artifact_ids.is_empty(),
             "nothing is refreshed for an entry that will not be served"
         );
     }
