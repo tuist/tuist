@@ -365,6 +365,24 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                Runs.create(project, params())
     end
 
+    test "a later run that didn't record leaves the scope's recording as old as it is", %{project: project} do
+      project = enable_policy(project)
+      main = params(%{git_branch: project.default_branch, changed_files: [readme_change()]})
+      account = Repo.get!(Account, project.account_id)
+
+      c1_run(project, account, %{
+        evidence_status: "collected",
+        ran_at: NaiveDateTime.add(NaiveDateTime.utc_now(), -25, :hour)
+      })
+
+      # A rerun of the same commit at run level, such as a retry: its baseline
+      # holds both runs, but the recording is still 25 hours old.
+      c1_run(project, account)
+
+      assert {:ok, %{run: %{outcome: "fallback", policy: %{"coverage" => "test", "reason" => "not_recorded_recently"}}}} =
+               Runs.create(project, main)
+    end
+
     test "auto selects while evidence is fresh, and runs every test to record when it isn't", %{project: project} do
       project = enable_policy(project)
 

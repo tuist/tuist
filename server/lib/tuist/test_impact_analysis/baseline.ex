@@ -21,9 +21,11 @@ defmodule Tuist.TestImpactAnalysis.Baseline do
     field :dirty_impact_run_id, Ecto.UUID
     # What the run policy reads (`Tuist.TestImpactAnalysis.RunPolicy`): the
     # repository files the runs measured (nil before it was written), and
-    # whether one of them recorded test-level evidence.
+    # whether one of them recorded test-level evidence, and when the newest
+    # of those ran (nil on baselines written before it).
     field :measured_files, :integer
     field :evidence_collected, :boolean, default: false
+    field :recorded_at, :utc_datetime_usec
     field :ran_at, :utc_datetime_usec
     field :expires_at, :utc_datetime_usec
 

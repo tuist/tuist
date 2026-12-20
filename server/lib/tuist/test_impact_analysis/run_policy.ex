@@ -448,8 +448,10 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
 
   @doc """
   When the baseline's scope (repository, scheme, platform) last recorded
-  test-level evidence: the `ran_at` of its newest live baseline one of whose
-  runs reported it (`Baseline.evidence_collected`), or nil. Only evidence
+  test-level evidence: when the newest run that reported it ran, among its
+  live baselines (`Baseline.recorded_at`, or `ran_at` on a baseline written
+  before it), or nil. A later run of a commit that didn't record makes a
+  newer baseline holding the recording run, which stays as old as it is. Only evidence
   that made a baseline counts, so a recording that came back incomplete
   doesn't quiet the check; runs published without signatures never make one.
   """
@@ -459,7 +461,7 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
         where:
           b.project_id == ^project_id and b.repository_id == ^repository_id and b.scheme == ^record.scheme and
             b.platform == ^record.platform and b.evidence_collected,
-        select: max(b.ran_at)
+        select: max(coalesce(b.recorded_at, b.ran_at))
       )
     )
   end

@@ -94,6 +94,9 @@ defmodule Tuist.TestImpactAnalysis.Fold do
 
   defp insert_baseline(project, {repository_id, commit_sha, scheme, platform}, runs, run_ids, id) do
     ran_at = runs |> Enum.map(&utc(&1.ran_at)) |> Enum.max(DateTime)
+    # A later run of the commit that didn't record doesn't make the recording newer.
+    recorded = Enum.filter(runs, &(Map.get(&1, :coverage_evidence_status) == "collected"))
+    recorded_at = if recorded != [], do: recorded |> Enum.map(&utc(&1.ran_at)) |> Enum.max(DateTime)
 
     Repo.insert_all(
       Baseline,
@@ -109,7 +112,8 @@ defmodule Tuist.TestImpactAnalysis.Fold do
           test_run_ids: run_ids,
           dirty_impact_run_id: Map.get(List.first(runs), :dirty_impact_run_id),
           measured_files: RunPolicy.measured_files(project.id, run_ids),
-          evidence_collected: Enum.any?(runs, &(Map.get(&1, :coverage_evidence_status) == "collected")),
+          evidence_collected: recorded != [],
+          recorded_at: recorded_at,
           ran_at: ran_at,
           expires_at: expires_at(ran_at),
           inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
