@@ -760,7 +760,17 @@ jobs:
               echo "::warning::Could not check which runner images the hosts have staged; deploying."
               exit 0
             fi
-            if [ "$(jq -c '{digests, stacked}' <<< "$gated")" = "$want" ]; then
+            # A line an operator holds stays on its image for good, so the
+            # release's digest is wanted only for the others.
+            got="$(jq -c '{digests, stacked}' <<< "$gated")"
+            if [ "$(jq -c '.held // []' <<< "$gated")" != '[]' ]; then
+              want="$(jq -c --argjson gated "$gated" '
+                reduce ($gated.held // [])[] as $line (.;
+                  ($line | sub("\\.(stacked|standalone)$"; "")) as $xcode
+                  | if ($line | endswith(".stacked")) then .stacked[$xcode] = $gated.stacked[$xcode]
+                    else .digests[$xcode] = $gated.digests[$xcode] end)' <<< "$want")"
+            fi
+            if [ "$got" = "$want" ]; then
               echo "The hosts serving every pool hold its new image."
               exit 0
             fi

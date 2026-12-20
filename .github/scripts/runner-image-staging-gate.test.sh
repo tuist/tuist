@@ -175,18 +175,24 @@ expect_no_writes "keys every announcement already names"
 announce wait "$announced_at" "" "$old_stacked"
 expect "$new" "$old_stacked" "an announcement naming another stacked digest" 7200
 expect_write patch tuist-runners "26.6.stacked" "$repo@$new_stacked" "$((announced_epoch + 7200))"
-# A held line keeps what is announced for it and passes the release's digest
-# through, while the line's other variant is still gated.
+# A held line keeps what is announced for it, and its digest stays on the one
+# its pools run, while the line's other variant is still gated: its sandbox
+# templates and warm pools read the digest, and boot only images the hosts
+# hold (2026-12-19: release 0.92.1 moved held bundle-26's to one no host had).
 echo '{"26.6.stacked": "held"}' > "$scratch/held.json"
-HELD_LINES_FILE="$scratch/held.json" expect "$new" "$new_stacked" "a held stacked line" 7200
+HELD_LINES_FILE="$scratch/held.json" expect "$new" "$old_stacked" "a held stacked line" 7200
 expect_no_writes "a held stacked line"
+if [ "$(jq -c .held "$scratch/gated.json")" != '["26.6.stacked"]' ]; then
+  echo "Expected the held stacked line in held, got $(jq -c .held "$scratch/gated.json")." >&2
+  exit 1
+fi
 # The server holds a line an operator rolled back through the announcement's
 # held-lines annotation, the same way.
 jq '.items[0].metadata.annotations["tuist.dev/runner-image-held-lines"] =
   ({"26.6.stacked": {image: "rolled back image", reason: "clone failures"}} | tojson)' \
   "$scratch/announcements.json" > "$scratch/server-held.json"
 mv "$scratch/server-held.json" "$scratch/announcements.json"
-expect "$new" "$new_stacked" "a stacked line the server holds" 7200
+expect "$new" "$old_stacked" "a stacked line the server holds" 7200
 expect_no_writes "a stacked line the server holds"
 
 # A newer release announced another image for the line (2026-12-03: canary

@@ -52,10 +52,11 @@
 #   Both map an Xcode version to a manifest digest, as the deploy passes them
 #   to `runnersFleet.runnerImageDigests` and
 #   `runnersFleet.runnerImageStackedDigests`. Prints
-#   {"digests": {...}, "stacked": {...}, "staging": {...}} with each held Xcode
-#   set back to the digest its pools run now; `staging` maps each
-#   `<xcode>.<variant>` held while its hosts stage it to the epoch its image
-#   was announced. Says on stderr what it held and why.
+#   {"digests": {...}, "stacked": {...}, "staging": {...}, "held": [...]} with
+#   each held Xcode set back to the digest its pools run now; `staging` maps
+#   each `<xcode>.<variant>` held while its hosts stage it to the epoch its
+#   image was announced, and `held` lists the `<xcode>.<variant>` lines an
+#   operator holds that it set back. Says on stderr what it held and why.
 #   Reads the cluster through kubectl's current context, and patches the
 #   announcement ConfigMap when it announces an image.
 set -euo pipefail
@@ -66,11 +67,15 @@ timeout="${RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS:-3600}"
 # A held line (`.github/runner-image-held-lines.json`, or the
 # `tuist.dev/runner-image-held-lines` annotation the server keeps on the
 # announcement for a line an operator rolled back, Tuist.Runners.LineHolds;
-# see runner-image-rollout-lines.sh) is neither moved, held nor announced here:
-# its catalog pools render the image `tuist-runner-line-images` records, and
-# the release's digest passes through for what does not read that ConfigMap
-# (the line's sandbox warm pools), so a deploy never re-announces the release
-# over an image an operator is staging for the line.
+# see runner-image-rollout-lines.sh) is neither staged nor announced here, so
+# a deploy never re-announces the release over an image an operator is staging
+# for the line. Its catalog pools render the image `tuist-runner-line-images`
+# records, and the gate sets the line's digest back to the image they run, for
+# what does not read that ConfigMap: the line's sandbox templates and warm
+# pools, whose VMs boot only images the hosts hold. On 2026-12-19 release
+# 0.92.1 passed held bundle-26's new digest through to them: no host held it,
+# every bundle-26 sandbox template went unserved, and its warm pool failed a
+# Pod every 3 seconds. `held` lists the lines it set back.
 held_file="${HELD_LINES_FILE:-$(dirname "$0")/../runner-image-held-lines.json}"
 held='{}'
 [ ! -f "$held_file" ] || held="$(jq -c . "$held_file")"
@@ -275,8 +280,30 @@ while IFS=$'\t' read -r namespace xcode variant current next; do
     '. + [{xcode: $xcode, variant: $variant, digest: $digest, announced_at: $at}]' <<< "$holds")"
 done <<< "$transitions"
 
-jq -cn --argjson standalone "$digests" --argjson stacked "$stacked" --argjson holds "$holds" '
-  reduce $holds[] as $hold ({digests: $standalone, stacked: $stacked, staging: {}};
+# Each held line the release names another digest for, set back to the one
+# its catalog pools run.
+held_pins="$(jq -c --argjson standalone "$digests" --argjson stacked "$stacked" --argjson held "$held" '
+  [.items[] | select(.metadata.labels["tuist.dev/runner-image-candidate"] != "true") | {
+    xcode: (.metadata.labels["tuist.dev/xcode-version"] // .metadata.labels["tuist.dev/xcode-bundle"]),
+    variant: .metadata.labels["tuist.dev/runner-image-variant"],
+    current: .spec.image
+  }]
+  | map(select($held[.xcode + "." + .variant] != null and (.current | test("@sha256:[a-f0-9]{64}$")))
+    | .digest = (.current | sub("^.*@"; ""))
+    | select(((if .variant == "stacked" then $stacked else $standalone end)[.xcode] // "") as $release
+      | $release != "" and $release != .digest))
+  | group_by([.xcode, .variant]) | map(first | {xcode, variant, digest})' <<< "$pools")"
+while IFS=$'\t' read -r xcode variant digest; do
+  [ -n "$xcode" ] || continue
+  echo "Xcode $xcode ($variant): held; its sandbox templates and warm pools stay on $digest, which its pools run." >&2
+done < <(jq -r '.[] | [.xcode, .variant, .digest] | @tsv' <<< "$held_pins")
+
+jq -cn --argjson standalone "$digests" --argjson stacked "$stacked" --argjson holds "$holds" --argjson pins "$held_pins" '
+  reduce $pins[] as $pin ({digests: $standalone, stacked: $stacked, staging: {}, held: []};
+    (if $pin.variant == "stacked" then .stacked[$pin.xcode] = $pin.digest
+     else .digests[$pin.xcode] = $pin.digest end)
+    | .held += [$pin.xcode + "." + $pin.variant])
+  | reduce $holds[] as $hold (.;
     (if $hold.variant == "stacked" then .stacked[$hold.xcode] = $hold.digest
      else .digests[$hold.xcode] = $hold.digest end)
     | if $hold.announced_at != null then .staging[$hold.xcode + "." + $hold.variant] = $hold.announced_at else . end)'

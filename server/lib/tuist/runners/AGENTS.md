@@ -171,7 +171,9 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   attention alert instead of writing it back each minute, since a key that
   flips makes hosts drop and pull the image again. `LineImages.promote/2` never moves a
   sandbox warm pool (`tuist.dev/macos-sandbox-warm`): its VMs boot only the
-  hosts' prepared templates, which follow the chart's values.
+  hosts' prepared templates, which follow the chart's values. The deploy's
+  staging gate keeps a held line's values on the image its pools run, so its
+  templates and warm pools stay on an image the hosts hold.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.
