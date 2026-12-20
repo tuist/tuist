@@ -217,7 +217,8 @@ test('template- and daemon-only changes enter the same deployable-path gate as s
     '.github/scripts/sandbox-live-image-tag.sh', '.github/scripts/sandbox-image-exists.sh', 'server/app.ex',
     'infra/sandboxd/cmd/sandboxd/main.go', 'infra/sandboxd/Dockerfile', '.github/workflows/sandboxd-image.yml',
     '.github/scripts/sandboxd-image-version.sh',
-    'infra/certificate-trust/policy.json', 'infra/certificate-trust/pem-store.sh']) {
+    'infra/certificate-trust/policy.json', 'infra/certificate-trust/pem-store.sh',
+    'infra/helm/shard-storage-rustfs/values-production-gra.yaml']) {
     const result = spawnSync('grep', ['-E', filter], { input: `${path}\n`, encoding: 'utf8' });
     assert.equal(result.status, 0, `${path} must trigger deployment`);
   }
