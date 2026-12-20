@@ -59,7 +59,8 @@ def render_symptoms(tls, server=False, namespace=NAMESPACE):
     documents = [document for document in documents if document]
     [deployment] = [d for d in documents if d["kind"] == "Deployment"]
     env = [e["name"] for e in deployment["spec"]["template"]["spec"]["containers"][0]["env"]]
-    return pulse_ca(documents), sorted(name for name in env if "_TLS_" in name or "_CA_" in name)
+    pulse_tls = (name for name in env if name.startswith("SYMPTOMS_PULSE_") and ("_TLS_" in name or "_CA_" in name))
+    return pulse_ca(documents), sorted(pulse_tls)
 
 
 def pulse_ca(documents):
