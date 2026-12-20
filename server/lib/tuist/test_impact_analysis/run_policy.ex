@@ -30,9 +30,9 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
   branches). The last rule is always the catch-all, `["*"]`, which matches
   every branch.
 
-  The policy applies only to Mix projects with the
-  `:test_selection_run_policy` flag (`enabled?/1`); every other project's
-  runs decide as before.
+  The policy applies only to Xcode, Gradle, Mix, Cargo and struo (`:once`)
+  projects with the `:test_selection_run_policy` flag (`enabled?/1`); Bazel
+  projects' runs decide as before.
 
   A project without a row of its own (`test_selection_policies`) uses the
   defaults: the default branch runs every test and records when evidence is
@@ -86,12 +86,13 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
 
   @doc """
   Whether the project's runs follow its run policy: behind the
-  `:test_selection_run_policy` flag, and for Mix projects only for now.
-  Other projects' runs decide as before and their responses carry no
+  `:test_selection_run_policy` flag, and for every build system but Bazel.
+  Bazel projects' runs decide as before and their responses carry no
   `coverage_scope`.
   """
+  @build_systems [:xcode, :gradle, :mix, :cargo, :once]
   def enabled?(%Project{} = project),
-    do: Project.mix_project?(project) and FeatureFlags.test_selection_run_policy_enabled?(project)
+    do: project.build_system in @build_systems and FeatureFlags.test_selection_run_policy_enabled?(project)
 
   def modes, do: @modes
 

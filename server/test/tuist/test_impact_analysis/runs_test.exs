@@ -454,22 +454,42 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert skipped == %{}
     end
 
-    test "ignores the run policy without its flag, or for a project other than Mix", %{project: project, account: account} do
+    test "follows the run policy only with its flag, and not for Bazel projects", %{
+      project: project,
+      account: account
+    } do
       main = params(%{git_branch: project.default_branch})
 
-      # An Xcode project with the flag, on its own or its account, selects on
-      # the default branch as before, with no policy kept.
+      # A Bazel project with the flag selects on the default branch as
+      # before, with no policy kept.
       FunWithFlags.enable(:test_selection_run_policy, for_actor: project)
-      assert {:ok, %{run: %{outcome: "selected", policy: nil}}} = Runs.create(project, main)
+      bazel = project |> Ecto.Changeset.change(build_system: :bazel) |> Repo.update!()
+      assert {:ok, %{run: %{outcome: "selected", policy: nil}}} = Runs.create(bazel, main)
 
       # A Mix project without the flag, too.
       mix = project |> Ecto.Changeset.change(build_system: :mix) |> Repo.update!()
       FunWithFlags.disable(:test_selection_run_policy, for_actor: project)
       assert {:ok, %{run: %{outcome: "selected", policy: nil}}} = Runs.create(mix, main)
 
-      # Enabled for its account, it follows the policy.
+      # Enabled for its account, it follows the policy, and so do Gradle,
+      # Cargo and struo projects.
       FunWithFlags.enable(:test_selection_run_policy, for_actor: account)
-      assert {:ok, %{run: %{reason: "run_policy_all_tests", policy: %{"mode" => "all_record"}}}} = Runs.create(mix, main)
+
+      for build_system <- [:mix, :gradle, :cargo, :once] do
+        project = project |> Ecto.Changeset.change(build_system: build_system) |> Repo.update!()
+
+        assert {:ok, %{run: %{reason: "run_policy_all_tests", policy: %{"mode" => "all_record"}}}} =
+                 Runs.create(project, main)
+      end
+
+      # So does an Xcode project, which runs the targets its module hashes
+      # would have skipped too.
+      xcode = project |> Ecto.Changeset.change(build_system: :xcode) |> Repo.update!()
+      modules = [%{name: "AppTests", skipped: false}, %{name: "CoreTests", skipped: true}]
+
+      assert {:ok, %{run: run}} = Runs.create(xcode, %{main | modules: modules})
+      assert {run.reason, run.policy["mode"]} == {"run_policy_all_tests", "all_record"}
+      assert run.skipped_modules == %{}
     end
 
     test "selects on the default branch when a rule says so", %{project: project} do
