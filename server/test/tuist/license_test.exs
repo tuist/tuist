@@ -2,6 +2,8 @@ defmodule Tuist.LicenseTest do
   use ExUnit.Case, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.License
 
   setup :set_mimic_from_context
@@ -431,8 +433,10 @@ defmodule Tuist.LicenseTest do
 
       assert {:ok, _} = License.resolve_certificate(trust, encode_envelope(legacy))
 
-      assert {:error, "Unsupported license algorithm" <> _} =
+      assert {:error, "Unsupported license algorithm" <> message} =
                License.resolve_certificate(%{trust | algorithms: [License.hybrid_algorithm()]}, encode_envelope(legacy))
+
+      assert message =~ "Ask contact@tuist.dev for a new license file"
 
       for alg <- ["base64+mldsa65", "none", "BASE64+ED25519"] do
         certificate = legacy |> Map.put("alg", alg) |> encode_envelope()
@@ -469,7 +473,9 @@ defmodule Tuist.LicenseTest do
 
       assert {:ok, from_hybrid} = License.resolve_certificate(trust, hybrid)
       assert {:ok, from_legacy} = License.resolve_certificate(trust, encode_envelope(legacy))
-      assert from_hybrid == from_legacy
+      assert from_hybrid.algorithm == "base64+ed25519+mldsa65"
+      assert from_legacy.algorithm == "base64+ed25519"
+      assert %{from_hybrid | algorithm: nil} == %{from_legacy | algorithm: nil}
 
       # An operator who required the hybrid format refuses a reissued Ed25519-only file.
       assert {:error, "Unsupported license algorithm" <> _} =
@@ -606,9 +612,14 @@ defmodule Tuist.LicenseTest do
 
       stub(Tuist.Environment, :license_key, fn -> certificate end)
 
-      assert {:ok, license} = License.get_license()
+      {result, log} = with_log(fn -> License.get_license() end)
+
+      assert {:ok, license} = result
       assert license.id == "air-gapped-id"
       assert license.valid == true
+      # A later release refuses Ed25519-only files, so the operator must hear
+      # about it while this one still runs.
+      assert log =~ "license air-gapped-id has only an Ed25519 signature"
     end
 
     test "treats a PEM-wrapped certificate value as an air-gapped license" do

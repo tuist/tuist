@@ -80,7 +80,67 @@ file). Licenses outside the scope keep checking out as Ed25519-only.
    enough. Operators can require the hybrid format earlier with
    `TUIST_LICENSE_ALGORITHMS=base64+ed25519+mldsa65`. The variable only
    narrows the release's default, so it cannot bring `base64+ed25519` back
-   once a release drops it.
+   once a release drops it. The next section is the plan for that release.
+
+Steps 1 to 5 are done: since 10 December 2026 at 13:21 UTC every checkout is
+hybrid.
+
+## Dropping Ed25519-only files
+
+Dropping `base64+ed25519` refuses two kinds of file: Atlas files checked out
+before 10 December 2026, and every Keygen-signed certificate (the
+`data`-shaped files, verified with Keygen's key, `ed25519_verify_key/0`). Keygen cannot
+sign ML-DSA, so a customer on a Keygen certificate needs an Atlas file. A
+refused file fails the boot-time license check, so the upgraded server does
+not start. Self-hosted operators upgrade on their own schedule, and nothing
+can turn the old format back on for them, so this must not reach a customer
+who still runs an old file.
+
+**Warn first.** Every release since this section was written logs, at boot
+and at each daily revalidation, that the license runs on an Ed25519-only file
+(`The license file for license <id> has only an Ed25519 signature`), and that
+a future release will refuse it. A refused file reports `Unsupported license
+algorithm: this server does not accept license files with only an Ed25519
+signature`, and both messages say to ask contact@tuist.dev for a new file.
+Online keys (`TUIST_LICENSE` holding a `tuist_…` or Keygen key) are not files
+and are unaffected.
+
+**Measure.** Atlas audits each checkout as `license.air_gapped_checked_out`
+with the `algorithm` in its metadata. With the Atlas MCP tools, compare
+`list_licenses` (status `active`) against
+`list_audit_activities(action: "license.air_gapped_checked_out")`. A license
+is done once its latest checkout is `base64+ed25519+mldsa65` and the customer
+has loaded that file (their server no longer logs the warning). A license
+with no checkout at all either uses an online key or still runs a Keygen
+certificate, so ask the customer which. On 20 December 2026, 2 of 13 active
+licenses had a hybrid checkout (Tuist, and SumUp's checked out by Tuist), 8
+last checked out an Ed25519-only file (Audi, Autodesk, Ebay, inDrive,
+Kakaobank, Kaspi, Midas, Toss), and 3 had never checked one out (Hyperconnect,
+Netflix, Trendyol). Renewals are the natural moment to reissue,
+because a renewed expiry needs a new file anyway; several licenses expire
+between 31 December 2026 and 31 January 2027.
+
+**Then, in this order:**
+
+1. **Atlas always signs hybrid.** Remove `ATLAS_LICENSE_MLDSA65_SCOPE`
+   (`Atlas.Licenses.Config.mldsa65_scope/0` and `mldsa65_in_scope?/1` in the
+   issuer) so every checkout is hybrid, and a checkout fails, rather than
+   falling back to Ed25519-only, when the seed is unset or the NIF is not
+   loaded. Then remove its `externalSecrets.items` mapping in
+   `infra/helm/atlas/values-managed-production.yaml` and the 1Password item
+   `atlas-license-mldsa65-scope`. This must ship before step 2: once servers
+   refuse Ed25519-only files, the `none` kill switch would issue files they
+   reject, so it stops being a safe revert. The revert after this step is
+   redeploying the previous Atlas release.
+2. **A server release drops the format.** Set `@default_algorithms` in
+   `Tuist.License` to `[@hybrid_algorithm]`, remove the Keygen key from
+   `ed25519_verify_keys/0` (it signs no hybrid file), remove the warning, and
+   update the table at the top of this page. Call it out in the release notes
+   as a breaking change for air-gapped installations. Turning this on is
+   Pedro's decision, made only once every active air-gapped license is done.
+
+Until step 2, an operator who wants it early sets
+`TUIST_LICENSE_ALGORITHMS=base64+ed25519+mldsa65` and gets the same refusal.
 
 ## Applying a change, and the revert
 

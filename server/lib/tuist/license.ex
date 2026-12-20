@@ -33,8 +33,11 @@ defmodule Tuist.License do
   @atlas_validation_url "https://atlas.tuist.dev/api/licenses/actions/validate-key"
   @keygen_validation_url "https://api.keygen.sh/v1/accounts/cce51171-9339-4430-8441-73bb5abd9a5c/licenses/actions/validate-key"
 
+  @legacy_algorithm "base64+ed25519"
+  @hybrid_algorithm "base64+ed25519+mldsa65"
+
   @enforce_keys [:id, :features, :expiration_date, :valid]
-  defstruct [:id, :features, :expiration_date, :valid, :signing_key]
+  defstruct [:id, :features, :expiration_date, :valid, :signing_key, :algorithm]
 
   def get_validation_url do
     @atlas_validation_url
@@ -81,16 +84,32 @@ defmodule Tuist.License do
   defp fetch_license do
     cond do
       encoded = Tuist.Environment.license_certificate_base64() ->
-        resolve_certificate(trust(), certificate(encoded))
+        resolve_air_gapped(certificate(encoded))
 
       value = Tuist.Environment.license_key() ->
         case air_gapped_certificate(value) do
-          {:ok, certificate} -> resolve_certificate(trust(), certificate)
+          {:ok, certificate} -> resolve_air_gapped(certificate)
           :error -> resolve_license(value)
         end
 
       true ->
         {:error, :license_not_found}
+    end
+  end
+
+  # Warns, at boot and on each daily revalidation, while the server runs on a
+  # file a later release will refuse (Atlas's Ed25519-only files and every
+  # Keygen certificate), so the operator replaces it before upgrading rather
+  # than finding out when the upgraded server refuses to start.
+  defp resolve_air_gapped(certificate) do
+    with {:ok, %__MODULE__{algorithm: @legacy_algorithm} = license} <- resolve_certificate(trust(), certificate) do
+      Logger.warning(
+        "The license file for license #{license.id} has only an Ed25519 signature (#{@legacy_algorithm}). " <>
+          "A future Tuist release will refuse it and fail to start. Ask contact@tuist.dev for a new license " <>
+          "file (#{@hybrid_algorithm}) and replace this one before upgrading; every release accepts the new file."
+      )
+
+      {:ok, license}
     end
   end
 
@@ -194,9 +213,6 @@ defmodule Tuist.License do
     Enum.reject([atlas_mldsa65_verify_key()], &(&1 == ""))
   end
 
-  @legacy_algorithm "base64+ed25519"
-  @hybrid_algorithm "base64+ed25519+mldsa65"
-
   def legacy_algorithm, do: @legacy_algorithm
   def hybrid_algorithm, do: @hybrid_algorithm
 
@@ -291,14 +307,22 @@ defmodule Tuist.License do
   defp verify_and_build_license(trust, enc_data, payload) do
     with :ok <- verify_license_signatures(trust, "license/" <> enc_data, payload),
          {:ok, decoded} <- decode_license_data(enc_data),
-         {:ok, license_data} <- decode_license_json(decoded) do
-      build_license_struct(license_data)
+         {:ok, license_data} <- decode_license_json(decoded),
+         {:ok, license} <- build_license_struct(license_data) do
+      {:ok, %{license | algorithm: payload["alg"]}}
     else
       :error ->
         {:error, "Failed to decode verify key or signature"}
 
       {:error, :unsupported_algorithm} ->
-        {:error, "Unsupported license algorithm: #{inspect(payload["alg"])}"}
+        if payload["alg"] == @legacy_algorithm do
+          {:error,
+           "Unsupported license algorithm: this server does not accept license files with only an Ed25519 " <>
+             "signature (#{@legacy_algorithm}). Ask contact@tuist.dev for a new license file " <>
+             "(#{@hybrid_algorithm}); it works on this and every earlier release."}
+        else
+          {:error, "Unsupported license algorithm: #{inspect(payload["alg"])}"}
+        end
 
       {:error, :invalid_signature} ->
         {:error, "Invalid signature"}
