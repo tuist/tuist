@@ -392,7 +392,13 @@ cluster current for a fast revert. One environment at a time, staging first.
      overlay and deploy; it changes no connection's destination. Check
      that `kubectl get endpointslices -l
      kubernetes.io/service-name=<release>-pg-active-rw` lists the same pod
-     IP as `<cluster>-rw`.
+     IP as `<cluster>-rw`. The deploy restarts the clients before External
+     Secrets rewrites their database URLs, so they keep the old hosts until
+     the next restart: once the `pg-tuist-web`, processor and
+     swift-registry-sync ExternalSecrets show a fresh `LAST SYNC`, run
+     `kubectl rollout restart` on `tuist-tuist-server`, `-processor` and
+     `-swift-registry-sync`, then check each `DATABASE_URL` host. Staging
+     (enabled 20 Dec 2026) needed this.
 2. **One CA and certificate name for both clusters.** Create the PG18
    cluster with `certificates.serverCASecret` set to the PG16 cluster's CA
    and `serverAltDNSNames` listing the old `-rw` name, so clients keep their
