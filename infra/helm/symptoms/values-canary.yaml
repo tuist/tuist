@@ -21,5 +21,9 @@ service:
     hostname: symptoms-canary
 
 postgresql:
+  # 40Gi filled on 2026-12-16 and kept the primary from starting ("Not enough
+  # disk space"); canary now gets production's size. CNPG grows volumes in
+  # place but never shrinks them.
+  storageSize: 100Gi
   backup:
     destinationPath: s3://tuist-can-pg-backups/symptoms
