@@ -160,8 +160,10 @@ internal data class TestSelectionSkips(
         val agent = if (loadsFilter) CoverageListenerJar.file(task.project.gradle.gradleUserHomeDir) else null
         task.jvmArgumentProviders.add(SelectionFilterArguments(skipped, File(task.temporaryDir, "tuist-selection-skipped.txt"), agent))
         // A run its caller narrowed (`--tests`) to tests the selection skipped has none left to
-        // run, which isn't a failure.
+        // run, which isn't a failure. Nor is a selection that left out every test of the task, which
+        // Gradle 9 otherwise fails as discovering none; Gradle 8 has no such check or property.
         task.filter.isFailOnNoMatchingTests = false
+        runCatching { task.failOnNoDiscoveredTests.set(false) }
     }
 
     companion object {

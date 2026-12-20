@@ -238,6 +238,17 @@ class TuistTestSelectionFunctionalTest {
     }
 
     @Test
+    fun `a selection that skips every test of a project one by one passes with nothing to run there`() {
+        outcome = selected("""[{"module":":core","suite":"dev.tuist.fixture.CalcTest","name":"adds()"},{"module":":core","suite":"dev.tuist.fixture.CalcTest","name":"multiplies()"}]""")
+
+        val result = runner("test").build()
+
+        assertEquals(TaskOutcome.SUCCESS, result.task(":core:test")?.outcome, result.output)
+        assertEquals(emptyList(), ranTests("core"))
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:test")?.outcome, result.output)
+    }
+
+    @Test
     fun `a run its caller narrowed to tests the selection skipped passes with nothing to run`() {
         val result = runner(":core:test", "--tests", "dev.tuist.fixture.CalcTest.multiplies").build()
 
