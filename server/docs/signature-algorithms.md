@@ -74,22 +74,30 @@ server adds two members to the protected header:
   base64url.
 
 The Ed25519 signature covers the header, and so the ML-DSA members; the
-ML-DSA signature covers the claims. Released CLIs read the header only for
-`alg`. That held for `kid` in the 2026-12-04 simulation, and has to be
-rechecked against TuistCacheEE for these members. The proposed CLI verifier
+ML-DSA signature covers the claims. Released CLIs ignore the new members:
+both verifiers TuistCacheEE has shipped (50d448a, and 370c5a9 from
+2026-12-04) read only `alg`, `kid` and `crit` from the header, and the server
+never sets `crit`. The proposed CLI verifier
 change, for Marek Fort and Eduardo Nunes to review before any TuistCacheEE
 branch changes:
 
-1. Pin one ML-DSA-65 public key next to the Ed25519 one. swift-crypto's
-   `MLDSA65` (`_CryptoExtras`, BoringSSL) verifies with a context on macOS
-   and Linux; CryptoKit's `MLDSA65` needs macOS 26.
+1. Pin one ML-DSA-65 public key next to the Ed25519 one, verified with
+   CryptoKit's `MLDSA65.PublicKey.isValidSignature(_:for:context:)`. That
+   needs macOS 26, so it sits behind `#available(macOS 26, *)` while the CLI
+   deploys to macOS 15. swift-crypto does not help: on Apple platforms it
+   re-exports CryptoKit, and the repository pins 3.15.1, which predates its
+   ML-DSA (4.0). Runner VMs run macOS 26 (Tahoe) or later, which is where
+   grants are used.
 2. After the Ed25519 check passes, if `mldsa65_sig` is present, require
    `mldsa65_kid` to name the pinned ML-DSA key and the signature to verify;
    otherwise reject the grant (fall back to the MAC). If it is absent, accept
-   on Ed25519 alone. That release is safe to ship before the server signs.
-3. A later release requires `mldsa65_sig`. Only then does forging Ed25519
-   stop being enough, as with licenses. It ships once the server has signed
-   every grant for longer than the oldest CLI runner jobs use.
+   on Ed25519 alone, as it does on macOS before 26, which cannot check
+   ML-DSA. That release is safe to ship before the server signs.
+3. A later release requires `mldsa65_sig`, and on macOS before 26 rejects
+   every grant (the MAC default, as on a developer machine). Only then does
+   forging Ed25519 stop being enough, as with licenses. It ships once the
+   server has signed every grant for longer than the oldest CLI runner jobs
+   use.
 
 Size: the members add about 4.5 KB. A grant is about 6.4 KB, under the 8 KiB
 that `tuist-cache-volume`, the CLI (`ServerClientRunnerHeadersMiddleware`,
