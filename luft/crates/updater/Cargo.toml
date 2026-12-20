@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1"
+# ML-DSA-65 verification. Already in the graph through rustls, with these features.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 base64.workspace = true
 # Without its default `rustls-tls`, which turns on reqwest's ring provider: this
 # crate fetches the manifest and payload itself and never uses upstream's client.

@@ -1,10 +1,17 @@
 //! Authenticated, opt-in updates for the AppImage and per-user NSIS distributions.
 //!
+//! Every manifest and payload carries two signatures over the same bytes, and
+//! both must verify: minisign (Ed25519) and ML-DSA-65 (FIPS 204, empty
+//! context). The manifest's ML-DSA signature is the feed asset
+//! `latest.json.mldsa65`; a payload's is `mldsa65_signature` in its signed
+//! platform entry. Each is base64 of the raw signature.
+//!
 //! Calls block: run checks and downloads off the UI thread. Neither operation
 //! installs anything. Only call [`PreparedUpdate::install_and_restart`] after
 //! explicit user approval, event-loop shutdown, and releasing the instance lock.
 
 use anyhow::{Context, Result, bail, ensure};
+use aws_lc_rs::signature::{ML_DSA_65, UnparsedPublicKey};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cargo_packager_updater::{Config, RemoteRelease, RemoteReleaseData, UpdateFormat};
 use minisign_verify::{PublicKey, Signature};
@@ -13,6 +20,9 @@ use url::Url;
 
 const FEED: &str = "https://github.com/tuist/tuist/releases/download/desktop-updates/latest.json";
 const PUBLIC_KEY: &str = include_str!("public-key.txt");
+const MLDSA65_PUBLIC_KEY: &str = include_str!("mldsa65-public-key.txt");
+const MLDSA65_PUBLIC_KEY_LENGTH: usize = 1952;
+const MLDSA65_SIGNATURE_LENGTH: usize = 3309;
 const PACKAGE_KIND: &str = include_str!("package-kind.txt");
 const MANIFEST_LIMIT: u64 = 256 * 1024;
 const SIGNATURE_LIMIT: u64 = 16 * 1024;
@@ -23,6 +33,7 @@ const PAYLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 #[derive(Clone)]
 struct Runtime {
     key: String,
+    mldsa65_key: String,
     target: &'static str,
     path: PathBuf,
     feed: String,
@@ -47,6 +58,12 @@ fn runtime() -> Result<Runtime> {
         "Automatic updates are disabled: this build has no release verification key"
     );
     decode_key(PUBLIC_KEY).context("Automatic updates are disabled: invalid release key")?;
+    ensure!(
+        !MLDSA65_PUBLIC_KEY.trim().is_empty(),
+        "Automatic updates are disabled: this build has no ML-DSA-65 release verification key"
+    );
+    decode_mldsa65_key(MLDSA65_PUBLIC_KEY)
+        .context("Automatic updates are disabled: invalid ML-DSA-65 release key")?;
     ensure!(
         cfg!(target_arch = "x86_64"),
         "Automatic updates are only available for x86_64 distributions"
@@ -106,6 +123,7 @@ fn runtime() -> Result<Runtime> {
     };
     Ok(Runtime {
         key: PUBLIC_KEY.trim().to_owned(),
+        mldsa65_key: MLDSA65_PUBLIC_KEY.trim().to_owned(),
         target,
         path,
         feed: FEED.to_owned(),
@@ -122,10 +140,22 @@ pub fn check() -> Result<Option<Update>> {
     let manifest = fetch(&client, &runtime.feed, MANIFEST_LIMIT)?;
     let signature = fetch(&client, &format!("{}.sig", runtime.feed), SIGNATURE_LIMIT)?;
     let signature = std::str::from_utf8(&signature).context("Manifest signature is not UTF-8")?;
+    let mldsa65_signature = fetch(
+        &client,
+        &format!("{}.mldsa65", runtime.feed),
+        SIGNATURE_LIMIT,
+    )?;
     let key = decode_key(&runtime.key)?;
     let signature = decode_signature(signature)?;
     key.verify(&manifest, &signature, false)
         .context("Release manifest signature verification failed")?;
+    verify_mldsa65(
+        &runtime.mldsa65_key,
+        &manifest,
+        std::str::from_utf8(&mldsa65_signature)
+            .context("Manifest ML-DSA-65 signature is not UTF-8")?,
+    )
+    .context("Release manifest ML-DSA-65 signature verification failed")?;
 
     // Do not call upstream's check(): it fetches and deserializes unsigned JSON.
     let release: RemoteRelease =
@@ -156,6 +186,13 @@ pub fn check() -> Result<Option<Update>> {
     validate_asset_url(&url, &release.version.to_string(), format)?;
     // Reject unsigned/invalid payload entries even before a download is offered.
     decode_signature(release.signature(runtime.target)?)?;
+    // Upstream's schema has no field for it; the manifest is authentic, so read it raw.
+    let mldsa65_signature = serde_json::from_slice::<serde_json::Value>(&manifest)?["platforms"]
+        [runtime.target]["mldsa65_signature"]
+        .as_str()
+        .context("The release manifest has no ML-DSA-65 payload signature")?
+        .to_owned();
+    decode_mldsa65_signature(&mldsa65_signature)?;
     if release.version <= current {
         return Ok(None);
     }
@@ -184,7 +221,11 @@ pub fn check() -> Result<Option<Update>> {
             .unwrap_or(inner.download_url),
         ..inner
     };
-    Ok(Some(Update { inner, runtime }))
+    Ok(Some(Update {
+        inner,
+        mldsa65_signature,
+        runtime,
+    }))
 }
 
 fn client(timeout: Duration) -> Result<reqwest::blocking::Client> {
@@ -232,6 +273,34 @@ fn decode_key(encoded: &str) -> Result<PublicKey> {
         .decode(encoded.trim())
         .context("Release key must be base64 minisign text")?;
     PublicKey::decode(std::str::from_utf8(&bytes)?).context("Invalid minisign public key")
+}
+
+fn decode_mldsa65_key(encoded: &str) -> Result<Vec<u8>> {
+    let key = STANDARD
+        .decode(encoded.trim())
+        .context("ML-DSA-65 release key must be base64")?;
+    ensure!(
+        key.len() == MLDSA65_PUBLIC_KEY_LENGTH,
+        "ML-DSA-65 release key must be {MLDSA65_PUBLIC_KEY_LENGTH} raw bytes"
+    );
+    Ok(key)
+}
+
+fn decode_mldsa65_signature(encoded: &str) -> Result<Vec<u8>> {
+    let signature = STANDARD
+        .decode(encoded.trim())
+        .context("Missing or invalid base64 ML-DSA-65 signature")?;
+    ensure!(
+        signature.len() == MLDSA65_SIGNATURE_LENGTH,
+        "ML-DSA-65 signatures are {MLDSA65_SIGNATURE_LENGTH} bytes"
+    );
+    Ok(signature)
+}
+
+fn verify_mldsa65(key: &str, message: &[u8], signature: &str) -> Result<()> {
+    UnparsedPublicKey::new(&ML_DSA_65, decode_mldsa65_key(key)?)
+        .verify(message, &decode_mldsa65_signature(signature)?)
+        .map_err(|_| anyhow::anyhow!("Invalid ML-DSA-65 signature"))
 }
 
 fn decode_signature(encoded: &str) -> Result<Signature> {
@@ -282,6 +351,7 @@ fn validate_asset_url(url: &Url, version: &str, format: UpdateFormat) -> Result<
 /// Authenticated metadata. Its private fields prevent callers from replacing trust data.
 pub struct Update {
     inner: cargo_packager_updater::Update,
+    mldsa65_signature: String,
     runtime: Runtime,
 }
 
@@ -309,6 +379,8 @@ impl Update {
         decode_key(&self.runtime.key)?
             .verify(&bytes, &decode_signature(&self.inner.signature)?, false)
             .context("Update package signature verification failed")?;
+        verify_mldsa65(&self.runtime.mldsa65_key, &bytes, &self.mldsa65_signature)
+            .context("Update package ML-DSA-65 signature verification failed")?;
         Ok(PreparedUpdate {
             update: self,
             bytes,
@@ -331,7 +403,8 @@ impl PreparedUpdate {
         ensure!(
             runtime.path == self.update.runtime.path
                 && runtime.target == self.update.runtime.target
-                && runtime.key == self.update.runtime.key,
+                && runtime.key == self.update.runtime.key
+                && runtime.mldsa65_key == self.update.runtime.mldsa65_key,
             "Installation changed since the update was checked"
         );
         if runtime.target == "linux-x86_64" {
