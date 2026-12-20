@@ -466,6 +466,7 @@ chart value or 1Password field.
 | Variable | Use |
 | --- | --- |
 | `DATABASE_URL`, `PHX_HOST`, `PORT`, `POOL_SIZE`, `SKIP_MIGRATIONS` | Phoenix and Ecto (no sessions or signing key) |
+| `DATABASE_SSL_CA_CERT_FILE` | CA to verify the database's certificate against; when set, Ecto connects over TLS and checks the URL's host. Unset: plaintext |
 | `SYMPTOMS_ENVIRONMENT` | Entity `environment` (default `production`) |
 | `SYMPTOMS_SERVER_NAMESPACE`, `SYMPTOMS_SERVER_SERVICE_ACCOUNT` | Exact server ServiceAccount allowed to read the evaluator API |
 | `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | In-cluster API server for TokenReview, using the mounted ServiceAccount token and CA |

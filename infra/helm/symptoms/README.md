@@ -39,6 +39,7 @@ each workload cluster's `symptoms-<env>` namespace. Modelled on
 | Variable | Source |
 | --- | --- |
 | `DATABASE_URL` | CNPG `symptoms-pg-app` Secret, `uri` |
+| `DATABASE_SSL_CA_CERT_FILE` | `ca.crt` of CNPG's `symptoms-pg-ca` Secret, mounted when `postgresql.clientTLS` |
 | `PHX_HOST`, `PORT`, `POOL_SIZE`, `SKIP_MIGRATIONS` | values |
 | `SYMPTOMS_ENVIRONMENT` | `environment` |
 | `SYMPTOMS_SERVER_NAMESPACE`, `SYMPTOMS_SERVER_SERVICE_ACCOUNT` | Required `tuist.namespace`, `tuist.serviceAccount`: the exact server principal allowed to call the evaluator API |

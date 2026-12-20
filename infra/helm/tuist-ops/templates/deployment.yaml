@@ -59,6 +59,11 @@ spec:
                 secretKeyRef:
                   name: {{ $pgSecret }}
                   key: uri
+            {{- if .Values.postgresql.clientTLS }}
+            # TLS to the database, verified against CNPG's CA (runtime.exs).
+            - name: DATABASE_SSL_CA_CERT_FILE
+              value: /var/run/secrets/postgresql-ca/ca.crt
+            {{- end }}
             {{- if .Values.pomerium.audience }}
             - name: POMERIUM_AUDIENCE
               value: {{ .Values.pomerium.audience | quote }}
@@ -125,3 +130,19 @@ spec:
             failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          {{- if .Values.postgresql.clientTLS }}
+          volumeMounts:
+            - name: postgresql-ca
+              mountPath: /var/run/secrets/postgresql-ca
+              readOnly: true
+          {{- end }}
+      {{- if .Values.postgresql.clientTLS }}
+      volumes:
+        # Only ca.crt from CNPG's `<cluster>-ca` Secret, never ca.key.
+        - name: postgresql-ca
+          secret:
+            secretName: {{ include "tuist-ops.pgClusterName" . }}-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+      {{- end }}
