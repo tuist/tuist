@@ -145,12 +145,11 @@ server answers a request without an ML-KEM key with 400
 The classical X25519-only v2 transport and the `v3-fallback` client mode were
 removed on 19 Dec 2026, after every client in staging, canary and production
 ran strict v3 and the server refused v2. The clients no longer read
-`KEY_TRANSPORT` or `KEY_TRANSPORT_PERCENT`. The charts still pass the
-`kura-volumes-csi-key-transport` (`kura-volumes`) and `sandboxd-key-transport`
-(`tuist-sandboxes`) ConfigMaps through an optional `envFrom`, because a client
-image from before the removal reads an empty `KEY_TRANSPORT` as v2. Remove
-both `envFrom` entries, then the ConfigMaps, once the CSI image and sandboxd
-built from this change run in every environment.
+`KEY_TRANSPORT` or `KEY_TRANSPORT_PERCENT`, and the charts no longer pass the
+`kura-volumes-csi-key-transport` and `sandboxd-key-transport` ConfigMaps that
+used to select the transport. A client image from before the removal reads
+the missing setting as v2, which the server refuses, so never roll the CSI
+driver or sandboxd back past that change.
 
 Enabling the transport per environment requires an operator, in order:
 generate an X25519 keypair offline; store the base64 private key in the
