@@ -30,8 +30,10 @@ spec:
     app: {{ .Release.Name }}
     component: store
   ports:
+    {{- if ne (include "rustfs.tlsOnly" .) "true" }}
     - name: s3
       port: 9000
+    {{- end }}
     {{- if .Values.tls.host }}
     - name: s3-tls
       port: 19443

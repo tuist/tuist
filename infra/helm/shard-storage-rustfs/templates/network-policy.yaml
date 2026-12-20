@@ -8,10 +8,22 @@ spec:
     matchLabels: {app: {{ .Release.Name }}, component: store}
   policyTypes: [Ingress, Egress]
   ingress:
+    {{- if eq (include "rustfs.tlsOnly" .) "true" }}
+    # tls.mode only: plaintext 9000 is for the store's peers alone.
+    - from:
+        - podSelector:
+            matchLabels: {app: {{ .Release.Name }}, component: store}
+      ports: [{protocol: TCP, port: 9000}]
+    - from:
+        - podSelector:
+            matchLabels: {app: {{ .Release.Name }}}
+      ports: [{protocol: TCP, port: 19443}]
+    {{- else }}
     - from:
         - podSelector:
             matchLabels: {app: {{ .Release.Name }}}
       ports: [{protocol: TCP, port: 9000}{{ if .Values.tls.host }}, {protocol: TCP, port: 19443}{{ end }}]
+    {{- end }}
     {{- if and .Values.privateNetwork.enabled .Values.privateNetwork.clients }}
     # In-cluster callers on the private network.
     - from:
@@ -23,7 +35,7 @@ spec:
             matchLabels: {{- toYaml . | nindent 14 }}
           {{- end }}
         {{- end }}
-      ports: [{protocol: TCP, port: 9000}{{ if .Values.tls.host }}, {protocol: TCP, port: 19443}{{ end }}]
+      ports: [{{ if ne (include "rustfs.tlsOnly" .) "true" }}{protocol: TCP, port: 9000}{{ if .Values.tls.host }}, {{ end }}{{ end }}{{ if .Values.tls.host }}{protocol: TCP, port: 19443}{{ end }}]
     {{- end }}
   egress:
     - to:
@@ -60,7 +72,14 @@ spec:
     - to:
         - podSelector:
             matchLabels: {app: {{ .Release.Name }}, component: store}
+      {{- if eq (include "rustfs.tlsOnly" .) "true" }}
+      ports: [{protocol: TCP, port: 19443}]
+      {{- else if eq (include "rustfs.tlsClients" .) "true" }}
+      # Old gateway pods keep 9000 until the rollout replaces them.
+      ports: [{protocol: TCP, port: 9000}, {protocol: TCP, port: 19443}]
+      {{- else }}
       ports: [{protocol: TCP, port: 9000}]
+      {{- end }}
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: kube-system}

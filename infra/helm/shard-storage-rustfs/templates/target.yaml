@@ -16,7 +16,7 @@
 {{- fail "snapshots.bucket needs a maxGB quota" }}
 {{- end }}
 {{- $reader := printf "%s-target-reader" .Release.Name }}
-{{- $inCluster := printf "http://%s-s3.%s.svc.cluster.local:9000" .Release.Name .Release.Namespace }}
+{{- $inCluster := include "rustfs.inClusterEndpoint" . }}
 {{- /* Without a public ingress the store is private: the server and the runners
   its entrances admit are its only callers. */}}
 {{- $config := dict

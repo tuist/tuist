@@ -1110,7 +1110,8 @@ registryCache:
   s3:
     bucket: docker-mirror
     rootDirectory: ""
-    endpoint: http://rustfs-s3.rustfs-production.svc.cluster.local:9000
+    # The store's TLS listener (shard-storage-rustfs `tls`); plaintext 9000 closes.
+    endpoint: https://s3-gra-cluster.tuist.dev:19443
     region: us-east-1
     existingSecret: rustfs-docker-mirror
 
@@ -3221,7 +3222,8 @@ runnersFleetLinux:
     # New entries go to the RustFS store, so hosts gate on its private endpoint.
     actionsCache:
       enabled: true
-      store: http://rustfs-s3.rustfs-production.svc.cluster.local:9000
+      # The store's TLS listener; plaintext 9000 closes (shard-storage-rustfs `tls`).
+      store: https://s3-gra-cluster.tuist.dev:19443
   name: runners-linux
   # Exclusive-CPU pools get /dev/kvm from the kvm-nri-plugin DaemonSet. It
   # injects the device only into Pods the controller annotates, which it does

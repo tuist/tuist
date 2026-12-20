@@ -6,7 +6,7 @@ first uploads RustFS answers with 503 SlowDown, so this writes only when the
 limit differs from the configured one, or when FORCE=1 (the one-time switch
 of an existing bucket from the classic protocol; see the README).
 
-Usage: set_quota.py <endpoint host:port> <bucket> <bytes>
+Usage: set_quota.py <endpoint URL, http:// or https://> <bucket> <bytes>
 Reads ROOT_USER and ROOT_PASSWORD from the environment.
 """
 
@@ -18,15 +18,17 @@ import json
 import os
 import sys
 import time
+import urllib.parse
 
 
 def request(endpoint, method, path, payload=None):
+    url = urllib.parse.urlsplit(endpoint)
     body = json.dumps(payload).encode() if payload is not None else b''
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     scope = f'{stamp[:8]}/us-east-1/s3/aws4_request'
     digest = hashlib.sha256(body).hexdigest()
     names = 'host;x-amz-content-sha256;x-amz-date'
-    headers = {'host': endpoint, 'x-amz-content-sha256': digest, 'x-amz-date': stamp}
+    headers = {'host': url.netloc, 'x-amz-content-sha256': digest, 'x-amz-date': stamp}
     canonical = '\n'.join([method, path, '', ''.join(f'{k}:{headers[k]}\n' for k in names.split(';')), names, digest])
     to_sign = '\n'.join(['AWS4-HMAC-SHA256', stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
     key = ('AWS4' + os.environ['ROOT_PASSWORD']).encode()
@@ -36,7 +38,9 @@ def request(endpoint, method, path, payload=None):
     headers['Authorization'] = (f'AWS4-HMAC-SHA256 Credential={os.environ["ROOT_USER"]}/{scope}, '
                                 f'SignedHeaders={names}, Signature={signature}')
     headers['Content-Type'] = 'application/json'
-    conn = http.client.HTTPConnection(endpoint, timeout=30)
+    # HTTPS verifies the certificate against the OS store and the URL's host.
+    connection = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
+    conn = connection(url.netloc, timeout=30)
     try:
         conn.request(method, path, body, headers)
         response = conn.getresponse()

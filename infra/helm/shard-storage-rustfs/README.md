@@ -254,6 +254,19 @@ store, including customer runner jobs that follow presigned URLs.
    one failure. `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` in the server overrides
    pins everyone to 9000. To undo the listener, unset `tls.host` and restart
    the pod again.
+5. `tls.mode: use` moves this chart's own callers to 19443: the gateway's
+   upstream (verifying the certificate against `tls.host`), the setup Job and
+   the published targets' in-cluster `endpoint` and `private_endpoint`, so the
+   server dials TLS from its first request instead of after two probes. Callers
+   configured elsewhere move by value: the main chart's `registryCache.s3.endpoint`
+   and `runnersFleetLinux.cacheVolumes.actionsCache.store` take
+   `https://<host>:19443`. 9000 stays open, and the server's
+   `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` no longer reaches the targets; revert
+   by deploying `serve`.
+6. `tls.mode: only` closes 9000 to everything but the store's own peers: the
+   `-s3` Service drops the port and the policies admit only 19443. The store
+   keeps listening on 9000 for its peers and probes, so no restart. Until the
+   certificate is Ready, both modes render as `serve`. Revert by deploying `use`.
 
 ## Approval boundary and bootstrap
 

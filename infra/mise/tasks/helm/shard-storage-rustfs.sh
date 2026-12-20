@@ -288,7 +288,46 @@ helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-
 if helm template rustfs "$chart" -n rustfs-staging --set enabled=true --set tls.host=s3.example.invalid >/dev/null 2>&1; then
   echo 'FAIL: TLS listener accepted without a certificate issuer' >&2; exit 1
 fi
+# tls.mode: use moves the chart's callers to 19443 and keeps 9000; only closes
+# 9000 to all but the store's peers. Unissued, both render as serve.
+for mode in use only; do
+  helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" \
+    --set tls.assumeIssued=true --set tls.mode=$mode |
+    yq -o json -I0 'select(.kind != null)' | jq -s . >"$work/tls-$mode.json"
+  jq -e --arg mode "$mode" '
+    def policy($name): .[] | select(.kind == "NetworkPolicy" and .metadata.name == $name);
+    (if $mode == "only" then [19443] else [9000, 19443] end) as $open |
+    any(.[]; .kind == "Service" and .metadata.name == "rustfs-s3" and ([.spec.ports[].port] == $open)) and
+    any(.[]; .kind == "Service" and .metadata.name == "rustfs-peers" and ([.spec.ports[].port] == [9000])) and
+    (policy("rustfs-store") | .spec.ingress | map(select(.from[0].podSelector.matchLabels.component != "store") | .ports | map(.port))
+      | length == 2 and all(. == $open)) and
+    (policy("rustfs-store") | .spec.egress[0].ports == [{protocol: "TCP", port: 9000}]) and
+    (policy("rustfs-gateway") | .spec.egress[0].ports | map(.port)) == (if $mode == "only" then [19443] else [9000, 19443] end) and
+    any(.[]; .kind == "ConfigMap" and .metadata.name == "rustfs-gateway" and
+      (.data["default.conf"] | contains("server rustfs-s3:19443;") and contains("proxy_pass https://storage;") and
+        contains("proxy_ssl_name s3-gra-cluster.tuist.dev;") and contains("proxy_ssl_verify on;"))) and
+    any(.[]; .kind == "CronJob" and
+      (.spec.jobTemplate.spec.template.spec.containers[0].args[0] |
+        contains("MC_HOST_admin=\"https://$ROOT_USER:$ROOT_PASSWORD@s3-gra-cluster.tuist.dev:19443\""))) and
+    ([.[] | select(.kind == "ExternalSecret" and .metadata.name == "rustfs-targets") | .spec.target.template.data["targets.json"] | fromjson[]]
+      | length == 2 and all(.[]; (.endpoint, .private_endpoint) | . == null or . == "https://s3.tuist.dev" or . == "https://s3-gra-cluster.tuist.dev:19443"))
+  ' "$work/tls-$mode.json" >/dev/null || { echo "FAIL: tls.mode $mode" >&2; exit 1; }
+done
+# Unissued, only must keep 9000 open, since the listener may not serve yet.
+helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" --set tls.mode=only |
+  yq -o json -I0 'select(.kind == "Service" and .metadata.name == "rustfs-s3")' |
+  jq -e '[.spec.ports[].port] == [9000, 19443]' >/dev/null
+helm template rustfs-larch "$chart" -n rustfs-larch -f "$chart/values-production-larch.yaml" \
+  --set tls.assumeIssued=true --set tls.mode=only |
+  yq -o json -I0 'select(.kind == "CronJob")' |
+  jq -e '.spec.jobTemplate.spec.template.spec.containers[0].command | index("https://s3-larch-cluster.tuist.dev:19443") != null' >/dev/null
+for bad in 'tls.mode=use' 'tls.mode=bogus'; do
+  if helm template rustfs "$chart" -n rustfs-staging --set enabled=true --set "$bad" >/dev/null 2>&1; then
+    echo "FAIL: $bad accepted without a TLS listener" >&2; exit 1
+  fi
+done
 echo 'PASS: TLS listener: off by default; certificate, port and policies first; the store listens on 19443 only once issued'
+echo 'PASS: tls.mode: use moves the gateway, setup and targets to 19443; only closes 9000 to all but peers, and only once issued'
 echo 'PASS: rack Macs store: private target on larch-store-a, an entrance per rack site, published only once ready'
 echo 'PASS: production GRA store: one 1000G drive, generated credentials, in-cluster setup, public target, OTLP drive metrics, query-free gateway access log, scrubbed audit sidecar, private endpoint with archive and Actions cache buckets'
 echo 'PASS: single-member OVH performance variant: one member, eight drives, EC:4, kura-eu-west ingress'

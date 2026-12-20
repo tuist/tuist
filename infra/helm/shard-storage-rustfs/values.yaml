@@ -66,6 +66,14 @@ runnerEntranceTLS:
 tls:
   host: ""
   clusterIssuer: ""
+  # serve: 19443 beside 9000; the server moves to 19443 while its probes pass.
+  # use: the chart's own callers (the gateway, the setup Job and the published
+  #   targets) dial 19443 too, verifying the certificate against host.
+  # only: 9000 closes to everything but the store's peers: the s3 Service
+  #   drops it and the policies admit only 19443. Callers outside this chart
+  #   (registryCache, the actions-cache store URL) must be on 19443 first.
+  # Moving between modes needs no store restart. Revert one mode at a time.
+  mode: serve
   # Render tests only: treat the certificate as Ready, since `helm template`
   # cannot look it up.
   assumeIssued: false

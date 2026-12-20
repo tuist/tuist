@@ -25,7 +25,7 @@ nginx.ingress.kubernetes.io/ssl-redirect: "true"
 {{- define "rustfs.gatewayConfig" -}}
 default.conf: |
   upstream storage {
-    server {{ .Release.Name }}-s3:9000;
+    server {{ .Release.Name }}-s3:{{ ternary 19443 9000 (eq (include "rustfs.tlsClients" .) "true") }};
     keepalive 32;
   }
   # The ingress appends the client it accepted the connection from as the
@@ -88,10 +88,52 @@ default.conf: |
       proxy_send_timeout 120s;
       proxy_next_upstream off;
       # No URI rewrite: preserve the signed path, query and Host.
+      {{- if eq (include "rustfs.tlsClients" .) "true" }}
+      proxy_pass https://storage;
+      proxy_ssl_server_name on;
+      proxy_ssl_name {{ .Values.tls.host }};
+      proxy_ssl_verify on;
+      proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+      proxy_ssl_session_reuse on;
+      {{- else }}
       proxy_pass http://storage;
+      {{- end }}
     }
     location / { return 404; }
   }
+{{- end }}
+
+{{/*
+"true" when tls.mode moves the chart's own callers to 19443. Until the
+listener's certificate is Ready, every mode renders as serve: nothing dials or
+depends on a listener that may not exist yet.
+*/}}
+{{- define "rustfs.tlsClients" -}}
+{{- if not (has .Values.tls.mode (list "serve" "use" "only")) -}}
+{{- fail (printf "tls.mode must be serve, use or only, not %q" .Values.tls.mode) -}}
+{{- end -}}
+{{- if and (ne .Values.tls.mode "serve") (not .Values.tls.host) -}}
+{{- fail (printf "tls.mode %s needs tls.host" .Values.tls.mode) -}}
+{{- end -}}
+{{- if and (ne .Values.tls.mode "serve") (eq (include "rustfs.tlsListenerReady" .) "true") -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/* "true" when tls.mode only closes plaintext 9000 to everything but peers. */}}
+{{- define "rustfs.tlsOnly" -}}
+{{- if and (eq .Values.tls.mode "only") (eq (include "rustfs.tlsClients" .) "true") -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/* The in-cluster S3 endpoint the chart's own callers dial. */}}
+{{- define "rustfs.inClusterEndpoint" -}}
+{{- if eq (include "rustfs.tlsClients" .) "true" -}}
+https://{{ .Values.tls.host }}:19443
+{{- else -}}
+http://{{ .Release.Name }}-s3.{{ .Release.Namespace }}.svc.cluster.local:9000
+{{- end -}}
 {{- end }}
 
 {{/*
