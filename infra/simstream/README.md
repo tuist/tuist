@@ -89,11 +89,16 @@ scroll stutter (2026-12-18).
 The stream is H.264 High without frame reordering, which the VM's encoder accepts. Measured with the
 lat.mjs flip page, it carried the same taps in about 40% fewer bytes than Constrained Baseline,
 with no added latency. A changed frame is sent again 20 ms later, unless another frame came first,
-because VideoToolbox holds the last frame of an animation until the next one arrives.
+because VideoToolbox holds the last frame of an animation until the next one arrives. That flush and the touches
+`ts` holds back wait on strict timers without leeway (`wait(untilMs:)`): on the rack's VMs, `usleep` overslept
+21 ms at the median and 81 ms at p90, and ordinary timers as much, while strict ones stayed under 8 ms.
 
 Client to server, JSON text:
 
-- `{"t":"touch","x":0.5,"y":0.6,"p":0}`: `p` is 0 start, 1 move, 2 end; `x2`/`y2` add a second finger.
+- `{"t":"touch","x":0.5,"y":0.6,"p":0}`: `p` is 0 start, 1 move, 2 end; `x2`/`y2` add a second finger. `ts`, when
+  the viewer sent the touch in milliseconds on its own clock, applies its touches spaced as they were sent rather than
+  as the network delivered them (`InputPacer`, up to 50 ms behind the fastest delivery of the last two seconds): a
+  drag follows the finger, so moves handed over together would make the list stand still and then jump.
 - `{"t":"key","u":4,"d":true}`: HID keyboard usage (page 0x07), down or up.
 - `{"t":"button","b":"home"|"lock","d":true}`
 - `{"t":"text","s":"Hi!"}`: typed as US keyboard strokes. A character no key types (such

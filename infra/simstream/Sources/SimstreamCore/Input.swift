@@ -67,10 +67,52 @@ public struct InputMessage: Equatable {
     public let input: Input
     /// When set, the viewer wants `{"ack":id,"ok":...}` once the input was taken.
     public let id: Int?
+    /// When the viewer sent a touch, in milliseconds on its own clock (`ts`), so `InputPacer` can apply touches
+    /// spaced as they were sent.
+    public let sentAt: Double?
 
-    public init(input: Input, id: Int?) {
+    public init(input: Input, id: Int?, sentAt: Double? = nil) {
         self.input = input
         self.id = id
+        self.sentAt = sentAt
+    }
+}
+
+/// Applies a viewer's touches spaced as the viewer sent them, however unevenly the network delivers them; the input
+/// side of the viewers' frame pacers. A drag's list follows the finger, so moves that a stalled connection hands
+/// over together would make it stand still and then jump.
+///
+/// A touch's transit is when it arrived here minus when it was sent, which also holds the offset between the two
+/// clocks. A touch is due at its send time plus the shortest transit of the last two seconds plus the spread of the
+/// transits above it (their 95th percentile), capped at `maxDelay`, past which a late touch is applied late instead of
+/// every touch waiting. The delay shrinks by half a millisecond a touch when the network calms down and grows at once
+/// when it gets worse. Touches are never applied before they arrive or out of order.
+public struct InputPacer {
+    public static var window: Double { 2000 }
+    public static var maxDelay: Double { 50 }
+
+    private var transits: [(arrived: Double, transit: Double)] = []
+    private var offset: Double?
+    private var lastDue = -Double.infinity
+
+    public init() {}
+
+    /// When to apply a touch sent at `sentAt` on the viewer's clock that arrived at `receivedAt` on this Mac's, both
+    /// in milliseconds; the result is on this Mac's clock.
+    public mutating func due(sentAt: Double, receivedAt: Double) -> Double {
+        transits.append((receivedAt, receivedAt - sentAt))
+        if let stale = transits.firstIndex(where: { $0.arrived >= receivedAt - Self.window }), stale > 0 {
+            transits.removeFirst(stale)
+        }
+        let base = transits.map(\.transit).min() ?? 0
+        let spreads = transits.map { $0.transit - base }.sorted()
+        let target = base + min(spreads[Int(Double(spreads.count - 1) * 0.95)], Self.maxDelay)
+        let shrunk = offset.map { target < $0 ? max(target, $0 - 0.5) : target } ?? target
+        let current = min(shrunk, base + Self.maxDelay)
+        offset = current
+        let due = max(sentAt + current, receivedAt, lastDue)
+        lastDue = due
+        return due
     }
 }
 
@@ -137,7 +179,8 @@ extension InputMessage {
         default:
             throw InputError.unknownType(t)
         }
-        return InputMessage(input: input, id: id)
+        let sentAt = number("ts").flatMap { $0.isFinite ? $0 : nil }
+        return InputMessage(input: input, id: id, sentAt: sentAt)
     }
 }
 

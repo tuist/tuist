@@ -218,13 +218,23 @@ case "serve":
     // Inputs run one at a time in arrival order, so a paste that waits for simctl can't be
     // overtaken by the keys typed after it.
     let inputQueue = DispatchQueue(label: "input", qos: .userInteractive)
+    // Each viewer's touches are applied spaced as it sent them (`InputPacer`). Only the server's queue, where input
+    // arrives and viewers leave, touches this.
+    var inputPacers: [Server.ViewerID: InputPacer] = [:]
     let server = try Server(port: port, token: token) { data, viewer, reply in
+        let received = nowMs()
+        let message: InputMessage
+        do { message = try InputMessage.parse(data) } catch {
+            log("[input] rejected: \(error)")
+            return
+        }
+        var due: Double?
+        if case .touch = message.input, let sentAt = message.sentAt {
+            due = inputPacers[viewer, default: InputPacer()].due(sentAt: sentAt, receivedAt: received)
+        }
         inputQueue.async {
-            let message: InputMessage
-            do { message = try InputMessage.parse(data) } catch {
-                log("[input] rejected: \(error)")
-                return
-            }
+            // Waiting here holds back the inputs behind it too, which keeps them in order.
+            if let due { wait(untilMs: due) }
             do {
                 try send(message.input, from: viewer)
                 guard let id = message.id else { return }
@@ -295,7 +305,10 @@ case "serve":
             sendText(viewer, json(["orientation": orientation]))
         }
     }
-    server.onViewerLeft = { stopLogs($0) }
+    server.onViewerLeft = { viewer in
+        inputPacers[viewer] = nil
+        stopLogs(viewer)
+    }
     broadcastText = { server.broadcastText($0) }
     sendText = { server.send(to: $0, $1) }
     try capture.start()

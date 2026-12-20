@@ -7,7 +7,7 @@ import Network
 /// {"t":"hello","timestamps":true} gets 4 key frame and 5 delta frame instead, whose payload starts
 /// with the frame's capture time, in microseconds as a big-endian UInt64, so it can show frames as
 /// evenly as they were captured however unevenly the network delivers them. Client → server text
-/// messages are JSON input: {"t":"touch","x":0.5,"y":0.6,"p":0|1|2,"x2":..,"y2":..,"id":7},
+/// messages are JSON input: {"t":"touch","x":0.5,"y":0.6,"p":0|1|2,"x2":..,"y2":..,"ts":..,"id":7},
 /// {"t":"key","u":4,"d":true}, {"t":"button","b":"home","d":true}. Messages with an "id" get
 /// {"ack":7,"ok":true} once dtuhidd has taken the event. Other server → client text
 /// messages are JSON too, such as {"orientation":"landscapeLeft"} and {"log":"..."}.

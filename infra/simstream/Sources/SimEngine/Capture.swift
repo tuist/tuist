@@ -23,6 +23,10 @@ public final class Capture {
     private var lastSeed: UInt32 = 0
     private var lastEmit = 0.0
     private var timer: DispatchSourceTimer?
+    /// Sends the screen again 20 ms after a change (see `grab`). Strict: an ordinary timer on the rack's VMs fired up
+    /// to 130 ms late, which showed the end of a scroll that much late.
+    private var flush: DispatchSourceTimer?
+    private var flushAfter = 0.0
     public var onFrame: ((CVPixelBuffer, _ changed: Bool) -> Void)?
 
     public init(device: NSObject) { self.device = device }
@@ -67,6 +71,13 @@ public final class Capture {
         }
         t.resume()
         timer = t
+        let f = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        f.setEventHandler { [weak self] in
+            guard let self, self.lastEmit == self.flushAfter else { return }
+            self.grab(force: true)
+        }
+        f.resume()
+        flush = f
         queue.async { self.grab(force: true) }
     }
 
@@ -107,10 +118,8 @@ public final class Capture {
         // animation would wait for the 100 ms refresh below. Sending the screen again 20 ms after a
         // change, unless another frame came first, pushes it out without encoding an idle screen.
         if changed {
-            queue.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
-                guard let self, self.lastEmit == emitted else { return }
-                self.grab(force: true)
-            }
+            flushAfter = emitted
+            flush?.schedule(deadline: .now() + .milliseconds(20), repeating: .never, leeway: .nanoseconds(0))
         }
     }
 

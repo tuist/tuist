@@ -6,6 +6,20 @@ public func err(_ s: String) -> NSError { NSError(domain: "simstream", code: 1, 
 public func log(_ s: String) { fputs(s + "\n", stderr) }
 public func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
+/// Blocks until `deadline` on `nowMs()`'s clock. On the rack's macOS VMs, sleeps and ordinary timers fire late:
+/// `usleep` overslept 21 ms at the median and 81 ms at p90 (2026-12-20), a strict timer without leeway under 8 ms.
+public func wait(untilMs deadline: Double) {
+    let wait = deadline - nowMs()
+    guard wait > 0 else { return }
+    let done = DispatchSemaphore(value: 0)
+    let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .global(qos: .userInteractive))
+    timer.schedule(deadline: .now() + .microseconds(Int(wait * 1000)), leeway: .nanoseconds(0))
+    timer.setEventHandler { done.signal() }
+    timer.resume()
+    done.wait()
+    timer.cancel()
+}
+
 /// CoreSimulator and SimulatorKit, reached through the Objective-C runtime and never linked,
 /// because their location changes between Xcode versions.
 public enum Sim {

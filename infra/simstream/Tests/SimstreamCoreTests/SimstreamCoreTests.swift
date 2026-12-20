@@ -136,3 +136,41 @@ final class BatchTests: XCTestCase {
         XCTAssertEqual(o["ms"] as? Double, 12.3)
     }
 }
+
+final class InputPacerTests: XCTestCase {
+    func test_touch_keepsTheTimeTheViewerSentIt() throws {
+        let m = try InputMessage.parse(Data(#"{"t":"touch","x":0.5,"y":0.5,"p":1,"ts":1234.5}"#.utf8))
+        XCTAssertEqual(m.sentAt, 1234.5)
+        XCTAssertNil(try InputMessage.parse(Data(#"{"t":"touch","x":0.5,"y":0.5,"p":1}"#.utf8)).sentAt)
+    }
+
+    /// A drag sends a move every 16 ms. The network holds one back 40 ms and hands it over together with the next,
+    /// as TCP does after a stall; applied on arrival, the list would stand still for a frame and then jump two.
+    func test_bunchedMoves_areAppliedAsEvenlyAsTheyWereSent() {
+        var pacer = InputPacer()
+        let sent = (0 ..< 40).map { Double($0) * 16 }
+        // The viewer's clock is 5 s behind this Mac's and the path takes 20 ms; every 10th move is held up.
+        var arrived: [Double] = []
+        for (i, t) in sent.enumerated() {
+            let onTime = t + 5000 + 20
+            arrived.append(i % 10 == 5 ? onTime + 40 : max(onTime, arrived.last ?? 0))
+        }
+        // TCP keeps order: a move sent after a held one arrives no earlier than it.
+        for i in 1 ..< arrived.count { arrived[i] = max(arrived[i], arrived[i - 1]) }
+        let due = zip(sent, arrived).map { pacer.due(sentAt: $0, receivedAt: $1) }
+        // Once the pacer has seen a stall, moves are spaced as sent, never applied before they arrive.
+        for i in 16 ..< due.count {
+            XCTAssertEqual(due[i] - due[i - 1], 16, accuracy: 3, "move \(i)")
+            XCTAssertGreaterThanOrEqual(due[i], arrived[i])
+        }
+    }
+
+    func test_aStallLongerThanTheCap_isAppliedLateInsteadOfDelayingEveryMove() {
+        var pacer = InputPacer()
+        for i in 0 ..< 20 { _ = pacer.due(sentAt: Double(i) * 16, receivedAt: Double(i) * 16 + 20) }
+        let late = pacer.due(sentAt: 320, receivedAt: 320 + 20 + 500)
+        XCTAssertEqual(late, 840, accuracy: 0.001)
+        // Later moves are not held back by the stall's full 500 ms.
+        XCTAssertLessThanOrEqual(pacer.due(sentAt: 1000, receivedAt: 1020), 1020 + InputPacer.maxDelay)
+    }
+}
