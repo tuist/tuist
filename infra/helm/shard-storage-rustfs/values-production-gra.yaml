@@ -22,10 +22,10 @@ target:
   aliases: [gra-production-v1]
 # Linux runners, sandboxd and the server reach the store in-cluster, never
 # through s3.tuist.dev.
-# In-cluster callers on TLS 19443 (values.yaml `tls`). `use` moves the gateway
-# and setup Job; `only` then closes plaintext 9000.
+# In-cluster callers on TLS 19443 (values.yaml `tls`): the gateway, setup Job,
+# targets, Docker mirror and actions-cache probe; `only` closes plaintext 9000.
 tls:
-  mode: use
+  mode: only
   host: s3-gra-cluster.tuist.dev
   clusterIssuer: letsencrypt-cloudflare
 privateNetwork:
