@@ -351,7 +351,7 @@ That takes two steps per environment, staging first:
    once it succeeds the only way back is a restore that loses the writes made
    on 18.
 
-### PostgreSQL 18 blue/green migration (in progress: step 1 on staging)
+### PostgreSQL 18 blue/green migration (in progress: step 1 on staging and canary)
 
 A second CNPG cluster on `18.x-standard-trixie` (18.7 or later; see below) is
 filled by logical replication from the PG16 cluster. Clients then move to it in
@@ -360,7 +360,7 @@ cluster current for a fast revert. One environment at a time, staging first.
 
 **Preparation (each a normal deploy that changes no behaviour):**
 
-1. **A stable client endpoint (implemented; on in staging).**
+1. **A stable client endpoint (implemented; on in staging and canary).**
    `postgresql.cnpg.activeEndpoint.enabled` renders chart-owned Services
    `<release>-pg-active-rw`, `-pg-active-ro` and `-pg-active-pooler-rw`
    (`templates/postgresql-cnpg-active-services.yaml`) whose selectors pick
