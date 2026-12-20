@@ -51,6 +51,8 @@ curl -X PUT "https://tuist.dev/api/accounts/my-org/sandboxes/grok-build-integrat
   -d '{ "api_key": "<service account API key>" }'
 ```
 
+The same request also sets the Xcode of `tuist-macos` agents and how many agents run at once. See the [API reference](https://tuist.dev/api/docs).
+
 ## 4. Run an agent {#run}
 
 In the [Grok Build web app](https://cursor.com/agents) or the desktop app, start a new agent, open the machine menu and pick **tuist-macos** or **tuist-linux** under **Any repo**. Select the repositories to work on and give the agent a task, such as:
@@ -67,20 +69,9 @@ From Slack, GitHub or Linear, name the pool with `pool=`:
 
 To run agents on Tuist by default, a Grok Build team admin sets **Default pool** in the Self-hosted machines section of the Cloud Agents dashboard, or sets a Slack default with `@Build pool set tuist-macos`.
 
-## Options {#options}
-
-Send these with the key when you connect through the API:
-
-| Field | Description |
-| --- | --- |
-| `xcode_version` | The <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link> of `tuist-macos` agents. |
-| `max_sessions` | Agents that run at once, 1 to 100; 10 by default. |
-
-`GET /api/accounts/my-org/sandboxes/grok-build-integration` shows the connection. It shows `last_error` when Tuist can't reach Grok Build or Grok Build refuses the key, for example after the service account was deleted. `DELETE /api/accounts/my-org/sandboxes/grok-build-integration` disconnects Grok Build and deletes its agents' sandboxes.
-
 ## Limits {#limits}
 
-- Up to `max_sessions` agents run at once. Later ones wait in Grok Build's queue until one goes idle.
+- Up to 10 agents run at once unless you set another limit through the API. Later ones wait in Grok Build's queue until one goes idle.
 - When Tuist can't start a sandbox, for example because no Mac is free, the agent's turn ends with the reason. **Try Again** sends it back to the queue, and a paused sandbox keeps the agent's files for the retry.
 - Only administrators of the Tuist account can reach inside these sandboxes, because each one holds a token for its agent.
 - Grok Build's computer-use tools aren't set up in the sandbox. The agent works through its terminal and editor, and can drive the iOS Simulator with `xcrun simctl`.
