@@ -1237,6 +1237,16 @@ defmodule Tuist.Sandboxes.Devices do
                          else echo 0; cat "$out"; fi
                          """
 
+  @android_apps_script @android_prelude <>
+                         """
+                         require_emulator
+                         a shell 'pm list packages -3 | tr -d "\\r" | sed -n "s/^package://p" | while IFS= read -r p; do
+                           [ -n "$p" ] || continue
+                           v="$(dumpsys package "$p" 2>/dev/null | sed -n "s/^[[:space:]]*versionName=//p" | head -n 1 | tr -d "\\r\\t")"
+                           printf "%s\\t\\t%s\\t[]\\n" "$p" "$v"
+                         done'
+                         """
+
   # An emulator's live view is emuview (infra/sandbox-image/emuview), which
   # speaks simstream's protocol from the emulator's gRPC screen stream, so it
   # runs, waits and idles out as simstream does on a Mac. A host of a
@@ -1327,6 +1337,7 @@ defmodule Tuist.Sandboxes.Devices do
     describe_ui: @android_describe_ui_script,
     screenshot: @android_screenshot_script,
     logs: @android_logs_script,
+    apps: @android_apps_script,
     record_start: @android_record_start_script,
     record_stop: @android_record_stop_script,
     view_status: @android_view_status_script,

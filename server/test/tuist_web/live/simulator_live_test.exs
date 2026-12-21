@@ -106,6 +106,93 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert_raise NotFoundError, fn -> live(conn, ~p"/#{account.name}/simulators/#{foreign.id}") end
   end
 
+  test "populates the App log picker from installed apps, auto-follows the first, and supports switching or custom entry",
+       %{
+         conn: conn,
+         account: account,
+         simulator: simulator
+       } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+
+    stub(Sandboxes, :exec, fn _sandbox, cmd, _opts ->
+      script = inspect(cmd)
+
+      if script =~ "Info.plist" do
+        {:ok, %{exit_code: 0, stdout: "dev.tuist.App\tTuist\t1.0\t[]\n", stderr: ""}}
+      else
+        {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}}
+      end
+    end)
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    render_async(view, 1_000)
+    render_async(view, 1_000)
+
+    assert_push_event(view, "simulator-view", %{})
+    assert_push_event(view, "simulator-logs-select", %{app: "dev.tuist.App", follow: true})
+    assert has_element?(view, "#simulator-logs-app-select [data-value='dev.tuist.App']", "Tuist (dev.tuist.App)")
+    assert has_element?(view, "#simulator-logs-app-select [data-value='com.apple.mobilesafari']")
+    refute has_element?(view, "#simulator-logs-app-id")
+
+    # Switching to a built-in app pushes a follow event for it.
+    render_hook(view, "select_log_app", %{"value" => ["com.apple.mobilesafari"]})
+    assert_push_event(view, "simulator-logs-select", %{app: "com.apple.mobilesafari", follow: true})
+
+    # Choosing the custom option reveals the manual bundle ID input without auto-following.
+    render_hook(view, "select_log_app", %{"value" => ["__custom__"]})
+    assert has_element?(view, "#simulator-logs-app-id")
+    refute_push_event(view, "simulator-logs-select", %{app: "__custom__"})
+
+    # Refreshing loads newly installed apps without overriding the current selection.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 0, stdout: "dev.tuist.App\tTuist\t1.0\t[]\ndev.tuist.Beta\tBeta\t2.0\t[]\n", stderr: ""}}
+    end)
+
+    view |> element("#simulator-apps-refresh") |> render_click()
+    render_async(view, 1_000)
+
+    assert has_element?(view, "#simulator-logs-app-select [data-value='dev.tuist.Beta']", "Beta (dev.tuist.Beta)")
+    assert has_element?(view, "#simulator-logs-app-id")
+  end
+
+  test "an Android emulator without user apps offers built-in apps and does not auto-follow", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+
+    host =
+      SandboxesFixtures.sandbox_fixture(
+        account: account,
+        platform: :linux,
+        template: "android",
+        simulator_host: true
+      )
+
+    simulator
+    |> Ecto.Changeset.change(platform: :android, device_type: "pixel_7", sandbox_id: host.id)
+    |> Repo.update!()
+
+    stub(Sandboxes, :exec, fn _sandbox, cmd, _opts ->
+      if inspect(cmd) =~ "pm list packages -3" do
+        {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+      else
+        {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}}
+      end
+    end)
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    render_async(view, 1_000)
+    render_async(view, 1_000)
+
+    assert_push_event(view, "simulator-view", %{})
+    refute_push_event(view, "simulator-logs-select", %{})
+    assert has_element?(view, "#simulator-logs-app-select [data-value='com.android.settings']")
+    assert has_element?(view, "#simulator-logs-app-select [data-value='com.android.chrome']")
+    assert has_element?(view, "#simulator-logs-app-select [data-value='__custom__']", "Other package name…")
+  end
+
   test "is not found without the account's cloud simulators flag", %{
     conn: conn,
     account: account,

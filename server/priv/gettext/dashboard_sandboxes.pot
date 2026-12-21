@@ -737,7 +737,7 @@ msgid "Home"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.ex:179
-#: lib/tuist_web/live/simulator_live.ex:95
+#: lib/tuist_web/live/simulator_live.ex:178
 #, elixir-autogen, elixir-format
 msgid "Live view is not available on this server."
 msgstr ""
@@ -753,7 +753,7 @@ msgstr ""
 msgid "Reconnecting…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:36
+#: lib/tuist_web/live/simulator_live.ex:38
 #, elixir-autogen, elixir-format
 msgid "Simulators"
 msgstr ""
@@ -766,12 +766,12 @@ msgstr ""
 msgid "Starting the stream…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:98
+#: lib/tuist_web/live/simulator_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "The live view could not start. Reload the page to retry."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:86
+#: lib/tuist_web/live/simulator_live.ex:169
 #, elixir-autogen, elixir-format
 msgid "The simulator is still booting. Reload the page in a moment."
 msgstr ""
@@ -782,7 +782,7 @@ msgstr ""
 msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:89
+#: lib/tuist_web/live/simulator_live.ex:172
 #, elixir-autogen, elixir-format
 msgid "You don't have access to this simulator's Mac."
 msgstr ""
@@ -813,7 +813,7 @@ msgstr ""
 msgid "Device"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:305
+#: lib/tuist_web/live/simulator_live.html.heex:359
 #, elixir-autogen, elixir-format
 msgid "Enter the app's bundle ID."
 msgstr ""
@@ -916,25 +916,15 @@ msgstr ""
 msgid "App switcher (⌃⇧⌘H)"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:318
+#: lib/tuist_web/live/simulator_live.html.heex:319
 #, elixir-autogen, elixir-format
 msgid "Bundle ID"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:83
-#, elixir-autogen, elixir-format
-msgid "Enter a bundle ID to follow the app's log live."
-msgstr ""
-
-#: lib/tuist_web/live/simulator_live.html.heex:287
-#: lib/tuist_web/live/simulator_live.html.heex:325
+#: lib/tuist_web/live/simulator_live.html.heex:326
+#: lib/tuist_web/live/simulator_live.html.heex:338
 #, elixir-autogen, elixir-format
 msgid "Follow"
-msgstr ""
-
-#: lib/tuist_web/live/simulator_live.html.heex:291
-#, elixir-autogen, elixir-format
-msgid "Following the log of %{app}."
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:206
@@ -972,17 +962,18 @@ msgstr ""
 msgid "Shake (⌃⌘Z)"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:288
+#: lib/tuist_web/live/simulator_live.html.heex:339
+#: lib/tuist_web/live/simulator_live.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Stop"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:300
+#: lib/tuist_web/live/simulator_live.html.heex:354
 #, elixir-autogen, elixir-format
 msgid "The log stopped. Follow it again to resume."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:294
+#: lib/tuist_web/live/simulator_live.html.heex:348
 #, elixir-autogen, elixir-format
 msgid "Waiting for the live view before following the log."
 msgstr ""
@@ -998,12 +989,7 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:81
-#, elixir-autogen, elixir-format
-msgid "Enter a package name to follow the app's log live."
-msgstr ""
-
-#: lib/tuist_web/live/simulator_live.html.heex:304
+#: lib/tuist_web/live/simulator_live.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "Enter the app's package name."
 msgstr ""
@@ -1013,12 +999,12 @@ msgstr ""
 msgid "Host"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:317
+#: lib/tuist_web/live/simulator_live.html.heex:318
 #, elixir-autogen, elixir-format
 msgid "Package name"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:92
+#: lib/tuist_web/live/simulator_live.ex:175
 #, elixir-autogen, elixir-format
 msgid "This simulator's host predates live view. Create a new simulator to watch it."
 msgstr ""
@@ -1056,4 +1042,45 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_live.ex:169
 #, elixir-autogen, elixir-format
 msgid "You don't have access to this sandbox's screen."
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:298
+#, elixir-autogen, elixir-format
+msgid "Choose an app"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:376
+#, elixir-autogen, elixir-format
+msgid "Clear"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:342
+#, elixir-autogen, elixir-format
+msgid "Following %{app}."
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:146
+#, elixir-autogen, elixir-format
+msgid "Other bundle ID…"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:144
+#, elixir-autogen, elixir-format
+msgid "Other package name…"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:166
+#, elixir-autogen, elixir-format
+msgid "Pick an app to follow its log live."
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:287
+#: lib/tuist_web/live/simulator_live.html.heex:288
+#, elixir-autogen, elixir-format
+msgid "Refresh installed apps"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:345
+#, elixir-autogen, elixir-format
+msgid "Stopped following %{app}."
 msgstr ""

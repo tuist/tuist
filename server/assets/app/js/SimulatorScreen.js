@@ -83,6 +83,9 @@ export default {
 
     this.handleEvent("simulator-view", ({ url, token }) => this.connect(url, token));
     this.handleEvent("simulator-failed", ({ message }) => this.setState("failed", message));
+    this.handleEvent("simulator-logs-select", ({ app, follow }) => {
+      if (app && follow) this.followLogs(app);
+    });
     this.installInput();
     this.installLogs();
     this.resizeObserver = new ResizeObserver(() => this.layoutFrame());
@@ -412,31 +415,64 @@ export default {
   // The App log card: follows one app's log, which simstream streams on this
   // page's socket until it is stopped or the page closes.
   installLogs() {
+    this.logsCard = document.querySelector('[data-part="logs-card"]');
     this.logsEl = document.querySelector("[data-simulator-logs]");
     if (!this.logsEl) return;
-    this.logInput = this.logsEl.querySelector("input");
     this.logOutput = this.logsEl.querySelector('[data-part="logs"]');
     this.logStatus = this.logsEl.querySelector('[data-part="logs-status"]');
-    const toggle = this.logsEl.querySelector('[data-part="logs-toggle"]');
-    this.logToggleLabel = toggle?.querySelector('[data-part="label"]') || toggle;
-    this.listen(this.logsEl.querySelector("form"), "submit", (event) => {
-      event.preventDefault();
-      if (this.logApp) {
-        this.send({ t: "logs", app: null });
-        this.logApp = null;
-        this.setLogState("idle", "");
-        return;
-      }
-      const app = this.logInput.value.trim();
-      if (!app) {
-        this.setLogState("idle", this.logsEl.dataset.statusMissing);
-        return;
-      }
-      this.logApp = app;
+    this.logControls = this.logsEl.querySelector('[data-part="logs-controls"]');
+    this.logToggle = this.logsEl.querySelector('[data-part="logs-toggle"]');
+    this.logToggleLabel = this.logToggle?.querySelector('[data-part="label"]') || this.logToggle;
+    this.logClear = this.logsEl.querySelector('[data-part="logs-clear"]');
+
+    // The custom app form is rendered by LiveView outside `phx-update="ignore"`,
+    // so listen on the card rather than binding to the form element directly.
+    if (this.logsCard) {
+      this.listen(this.logsCard, "submit", (event) => {
+        const form = event.target.closest('[data-part="logs-form"]');
+        if (!form) return;
+        event.preventDefault();
+        const app = form.querySelector("input")?.value.trim();
+        if (!app) {
+          if (!this.logApp) this.setLogState("idle", this.logsEl.dataset.statusMissing);
+          return;
+        }
+        this.followLogs(app);
+      });
+    }
+
+    if (this.logToggle) {
+      this.listen(this.logToggle, "click", () => {
+        if (this.logApp) {
+          this.send({ t: "logs", app: null });
+          this.lastLogApp = this.logApp;
+          this.logApp = null;
+          this.setLogState("stopped", this.logsEl.dataset.statusStopped.replace("{app}", this.lastLogApp));
+        } else if (this.lastLogApp) {
+          this.followLogs(this.lastLogApp, { clear: false });
+        }
+      });
+    }
+
+    if (this.logClear) {
+      this.listen(this.logClear, "click", () => {
+        this.logOutput.textContent = "";
+        this.logOutput.hidden = true;
+        this.logClear.hidden = true;
+      });
+    }
+  },
+
+  followLogs(app, { clear = true } = {}) {
+    if (!this.logsEl) return;
+    this.logApp = app;
+    this.lastLogApp = app;
+    if (clear) {
       this.logOutput.textContent = "";
       this.logOutput.hidden = true;
-      this.requestLogs();
-    });
+      if (this.logClear) this.logClear.hidden = true;
+    }
+    this.requestLogs();
   },
 
   requestLogs() {
@@ -456,7 +492,7 @@ export default {
   setLogState(state, status) {
     if (!this.logsEl) return;
     this.logsEl.dataset.state = state;
-    this.logInput.readOnly = state === "following";
+    if (this.logControls) this.logControls.hidden = !this.lastLogApp;
     if (this.logToggleLabel) {
       this.logToggleLabel.textContent =
         state === "following" ? this.logsEl.dataset.labelStop : this.logsEl.dataset.labelFollow;
@@ -470,6 +506,7 @@ export default {
     const output = this.logOutput;
     const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 24;
     output.hidden = false;
+    if (this.logClear) this.logClear.hidden = false;
     output.append(text);
     if (output.textContent.length > maxLogLength) {
       const kept = output.textContent.slice(-maxLogLength);

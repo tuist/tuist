@@ -551,6 +551,17 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     assert {:ok, %{size_bytes: 4096, mime_type: "video/mp4"}} = Query.run({:simulator, :record_stop}, account, args)
     assert_received {:exec, %{"TUIST_UPLOAD_URL" => _, "TUIST_SESSION" => ^session}}
+
+    expect(Sandboxes, :exec, fn _sandbox, cmd, _opts ->
+      assert inspect(cmd) =~ "pm list packages -3"
+      {:ok, %{exit_code: 0, stdout: "dev.tuist.android\t\t2.4.0\t[]\n", stderr: ""}}
+    end)
+
+    assert {:ok,
+            %{
+              device: "emulator-5554",
+              apps: [%{app_id: "dev.tuist.android", name: nil, version: "2.4.0", url_schemes: []}]
+            }} = Query.run({:simulator, :apps}, account, args)
   end
 
   test "Android creates claim the warm pool's unowned emulators with their hosts, within their own limits" do

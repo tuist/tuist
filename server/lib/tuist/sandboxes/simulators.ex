@@ -503,6 +503,18 @@ defmodule Tuist.Sandboxes.Simulators do
     end
   end
 
+  @doc """
+  Lists the apps installed on `simulator` for a dashboard viewer, enforcing the
+  same host access and session policy checks as `page_view/2`.
+  """
+  def page_apps(%Simulator{} = simulator, %UserToken{} = session) do
+    host = Repo.preload(Repo.get!(Sandbox, simulator.sandbox_id), :account)
+
+    with :ok <- Ports.authorize(session.user, host),
+         :ok <- Ports.session_policy(session, host.account),
+         do: apps(simulator)
+  end
+
   defp open_view(%Simulator{} = simulator) do
     with :ok <- ready(simulator),
          {:ok, simulator} <- assign_view_port(simulator) do

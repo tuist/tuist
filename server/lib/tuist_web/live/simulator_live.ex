@@ -19,6 +19,8 @@ defmodule TuistWeb.SimulatorLive do
   alias TuistWeb.SandboxesLive
   alias TuistWeb.SimulatorLive.DeviceFrame
 
+  @custom_log_app "__custom__"
+
   @impl true
   def mount(%{"simulator_id" => id}, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
     SandboxesLive.ensure_available!(user, account)
@@ -37,6 +39,10 @@ defmodule TuistWeb.SimulatorLive do
         simulator: simulator,
         creator: Simulators.creator(simulator),
         logs_idle: logs_idle(simulator),
+        installed_apps: [],
+        apps_loading: false,
+        selected_log_app: nil,
+        log_app_options: log_app_options(simulator, []),
         frame: DeviceFrame.for_simulator(simulator),
         state: :starting
       )
@@ -50,6 +56,20 @@ defmodule TuistWeb.SimulatorLive do
     {:noreply, open(socket)}
   end
 
+  def handle_event("refresh_apps", _params, %{assigns: %{state: :streaming, apps_loading: false}} = socket) do
+    {:noreply, load_apps(socket)}
+  end
+
+  def handle_event("select_log_app", %{"value" => [value]}, socket) when is_binary(value) and value != "" do
+    socket = assign(socket, selected_log_app: value)
+
+    if value == @custom_log_app do
+      {:noreply, socket}
+    else
+      {:noreply, push_event(socket, "simulator-logs-select", %{app: value, follow: true})}
+    end
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
@@ -57,11 +77,35 @@ defmodule TuistWeb.SimulatorLive do
     {:noreply,
      socket
      |> assign(state: :streaming)
-     |> push_event("simulator-view", %{url: view.websocket_url, token: view.stream_token})}
+     |> push_event("simulator-view", %{url: view.websocket_url, token: view.stream_token})
+     |> load_apps()}
   end
 
   def handle_async(:view, {:ok, {:error, reason}}, socket), do: {:noreply, fail(socket, error_message(reason))}
   def handle_async(:view, {:exit, _reason}, socket), do: {:noreply, fail(socket, error_message(:unknown))}
+
+  def handle_async(:apps, {:ok, {:ok, %{apps: apps}}}, %{assigns: %{simulator: simulator}} = socket) do
+    socket =
+      assign(socket,
+        installed_apps: apps,
+        apps_loading: false,
+        log_app_options: log_app_options(simulator, apps)
+      )
+
+    case {socket.assigns.selected_log_app, apps} do
+      {nil, [first | _]} ->
+        {:noreply,
+         socket
+         |> assign(selected_log_app: first.app_id)
+         |> push_event("simulator-logs-select", %{app: first.app_id, follow: true})}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_async(:apps, {:ok, {:error, _reason}}, socket), do: {:noreply, assign(socket, apps_loading: false)}
+  def handle_async(:apps, {:exit, _reason}, socket), do: {:noreply, assign(socket, apps_loading: false)}
 
   defp fail(socket, message) do
     socket |> assign(state: :failed) |> push_event("simulator-failed", %{message: message})
@@ -75,12 +119,51 @@ defmodule TuistWeb.SimulatorLive do
     |> start_async(:view, fn -> Simulators.page_view(simulator, session) end)
   end
 
+  defp load_apps(%{assigns: %{simulator: simulator, current_user_session: session}} = socket) do
+    socket
+    |> assign(apps_loading: true)
+    |> start_async(:apps, fn -> Simulators.page_apps(simulator, session) end)
+  end
+
   def short_id(id), do: String.slice(id, 0, 8)
 
-  defp logs_idle(%{platform: :android}),
-    do: dgettext("dashboard_sandboxes", "Enter a package name to follow the app's log live.")
+  def custom_log_app_value, do: @custom_log_app
 
-  defp logs_idle(_simulator), do: dgettext("dashboard_sandboxes", "Enter a bundle ID to follow the app's log live.")
+  def log_app_options(simulator, installed_apps) do
+    installed =
+      Enum.map(installed_apps, fn app ->
+        label = if app.name, do: "#{app.name} (#{app.app_id})", else: app.app_id
+        %{value: app.app_id, label: label, icon: "apps"}
+      end)
+
+    installed_ids = MapSet.new(installed_apps, & &1.app_id)
+    builtins = Enum.reject(builtin_log_apps(simulator), &MapSet.member?(installed_ids, &1.value))
+
+    custom =
+      if simulator.platform == :android do
+        %{value: @custom_log_app, label: dgettext("dashboard_sandboxes", "Other package name…"), icon: "pencil"}
+      else
+        %{value: @custom_log_app, label: dgettext("dashboard_sandboxes", "Other bundle ID…"), icon: "pencil"}
+      end
+
+    installed ++ builtins ++ [custom]
+  end
+
+  defp builtin_log_apps(%{platform: :android}) do
+    [
+      %{value: "com.android.settings", label: "Settings (com.android.settings)", icon: "settings"},
+      %{value: "com.android.chrome", label: "Chrome (com.android.chrome)", icon: "world"}
+    ]
+  end
+
+  defp builtin_log_apps(_simulator) do
+    [
+      %{value: "com.apple.mobilesafari", label: "Safari (com.apple.mobilesafari)", icon: "world"},
+      %{value: "com.apple.Preferences", label: "Settings (com.apple.Preferences)", icon: "settings"}
+    ]
+  end
+
+  defp logs_idle(_simulator), do: dgettext("dashboard_sandboxes", "Pick an app to follow its log live.")
 
   defp error_message({:invalid_state, _}),
     do: dgettext("dashboard_sandboxes", "The simulator is still booting. Reload the page in a moment.")
