@@ -80,9 +80,9 @@ certificate can serve the bench and the fleet instance both.
    `/mdm`. TLS is public Let's Encrypt; no anchor certs needed.
 4. nanomdm fires its webhook at the enroller, which enqueues, in order:
    - `AccountConfiguration` — creates the admin service account
-     (default short name `tuist`) from the stored password hash, or a
-     throwaway one (see "Service account password: keep it out of the
-     MDM"), and skips Setup Assistant account creation.
+     (default short name `tuist`) with a throwaway password (see
+     "Service account password"), and skips Setup Assistant account
+     creation.
    - `InstallProfile` — the USB-accessory payload
      (`com.apple.applicationaccess` with `allowUSBRestrictedMode=false`).
    - `InstallEnterpriseApplication` — the signed bootstrap pkg with an
@@ -114,9 +114,8 @@ kubectl -n mdm annotate externalsecret mdm-runtime force-sync="$(date +%s)" --ov
 kubectl -n mdm rollout restart deploy/mdm-enroller
 ```
 
-`push-topic`, `enroll-token` and `svc-account-password-hash-b64` are
-read by the enroller; `scep-challenge` by both the enroller and
-scepserver; the API keys by nanomdm and nanodep. The failure mode is
+`push-topic` and `enroll-token` are read by the enroller;
+`scep-challenge` by both the enroller and scepserver; the API keys by nanomdm and nanodep. The failure mode is
 silent: the enrollment profile is served happily with an empty `Topic`
 and a Mac simply refuses to enroll.
 
@@ -140,10 +139,10 @@ openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
 ```
 
 Store as `scep-ca-cert-pem` / `scep-ca-key-pem`, then delete the local
-files. Leave `push-topic`, `svc-account-password-hash-b64`, and
-`bootstrap-pkg-b64` empty for now; they are produced by the ceremonies
-below. After any 1Password change, re-run the deploy workflow (ESO
-refreshes hourly but pods only pick up new values on restart).
+files. Leave `push-topic` and `bootstrap-pkg-b64` empty for now; they
+are produced by the ceremonies below. After any 1Password change,
+re-run the deploy workflow (ESO refreshes hourly but pods only pick up
+new values on restart).
 
 ### Backup key
 
@@ -283,106 +282,37 @@ the MDM server link. The nanodep "DEP name" used below is `tuist`.
    themselves. depsyncer then assigns the stored profile UUID to each
    newly synced device with no further action.
 
-### 4. Service account password hash
+### Service account password
 
-`AccountConfiguration` takes a `SALTED-SHA512-PBKDF2` ShadowHashData
-blob, not a password. Generate (same construction as
-macadmins/pycreateuserpkg):
+`AccountConfiguration` carries the hash of a random password the
+enroller generates for that one command and drops, so the MDM holds
+nothing that unlocks a Mac. Whoever holds a device identity our SCEP CA
+signed can enroll a made-up device (today with the SCEP challenge from
+`/enroll`, and with a forged identity if RSA ever falls), and all it
+receives is that throwaway hash.
 
-```bash
-python3 - <<'EOF'
-import getpass, hashlib, os, plistlib, base64
-password = getpass.getpass("service account password: ")
-salt = os.urandom(32)
-iterations = 39999
-entropy = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, iterations, dklen=128)
-blob = plistlib.dumps(
-    {"SALTED-SHA512-PBKDF2": {"entropy": entropy, "salt": salt, "iterations": iterations}},
-    fmt=plistlib.FMT_BINARY,
-)
-print(base64.b64encode(blob).decode())
-EOF
-```
+The account then has a password nobody knows until the operator SSH
+bootstrap logs in with the fleet key and sets the fleet password: each
+rack fleet's `sudo-password`, which is also sudo, `/etc/kcpassword`
+auto-login and the volume owner for OS updates. The rack CAPI provider
+runs that reset on every bootstrap (`ensureUserPassword` in
+`infra/macos-host-bootstrap`). It reaches root without the password
+through the sudoers entry the bootstrap pkg's postinstall writes, so the
+pkg in `bootstrap-pkg-b64` must come from the current template: check
+that it writes `/etc/sudoers.d/<account>-nopasswd` (`pkgutil --expand`)
+whenever you rebuild it. The reset changes the password only while the
+account has no secure token, which a new Mac's service account gets at
+its first auto-login, after the bootstrap. A host whose password already
+matches is left alone, which covers every Mac enrolled while the MDM
+still sent the fleet password (until 2026-12-21).
 
-Store the password itself and the printed base64 in the 1Password item
-(`svc-account-password-hash-b64`).
-
-### Service account password: keep it out of the MDM
-
-By default (`fleet`) `AccountConfiguration` carries the hash above. It
-is the same on every Mac we own, and the password is also each rack
-fleet's `sudo-password`: sudo, `/etc/kcpassword` auto-login and the
-volume owner for OS updates. Whoever holds a device identity our SCEP CA
-signed can enroll a made-up device and receive that hash: today with the
-SCEP challenge from `/enroll`, and with a forged identity if RSA ever
-falls. From there it is an offline guess per candidate password.
-
-`per-enrollment` sends each enrollment the hash of a random password the
-enroller generates and drops, so the MDM carries nothing reusable. The
-account then has a password nobody knows until the operator SSH bootstrap
-logs in with the fleet key and sets the fleet password
-(`ensureUserPassword` in `infra/macos-host-bootstrap`). It does that only
-when its env's CAPI provider has the reset switched on, and only while the
-account has no secure token, which a newly enrolled Mac's service account
-gets at its first auto-login, after the bootstrap. It reaches root without
-the password through the sudoers entry the bootstrap pkg's postinstall
-writes. With the reset off, the bootstrap leaves the password alone and a
-mismatch fails at the kcpassword check, as before.
-
-Two switches, both in ConfigMaps no chart renders, so deploys keep them,
-and both set with one task that keeps them in order:
-
-| Switch | Where | Takes effect |
-|---|---|---|
-| Provider reset | `macos-bootstrap-overrides`, key `resetUserPassword`, in each env's provider namespace (`tuist-staging`, `tuist-canary`, `tuist`) | The next bootstrap; no restart |
-| Enroller mode | `mdm/mdm-enroller-overrides` in production, keys `ENROLLER_ACCOUNT_PASSWORD` and `ENROLLER_ACCOUNT_PASSWORD_PROVIDERS` | After the enroller restart the task runs |
-
-One MDM serves the Macs of every env, and a Mac enrolled with a
-throwaway password fails its bootstrap wherever the reset is off (it has
-to be DFU-restored and enrolled again). So `enroller-on` refuses until
-every env's provider is on, `provider-off` refuses while the enroller is
-on, and the enroller will not start in `per-enrollment` without the
-`ENROLLER_ACCOUNT_PASSWORD_PROVIDERS` record only `enroller-on` writes.
-Editing the ConfigMaps by hand skips the first two checks.
-
-Order, each step on its own:
-
-1. Ship the code (enroller, chart, postinstall template, the provider's
-   switch) and roll the CAPI provider. Nothing changes: both switches are
-   off.
-2. Rebuild and sign the pkg (step 5) from the current template and put it
-   in `bootstrap-pkg-b64`. Check its postinstall writes
-   `/etc/sudoers.d/<account>-nopasswd` (`pkgutil --expand`) before going
-   on: without that entry the bootstrap cannot reach root on a Mac
-   enrolled with a throwaway password.
-3. Provider reset on, in every env (no effect on any host whose password
-   already matches):
-
-   ```sh
-   mise -C infra run k8s:mdm-account-password provider-on staging
-   mise -C infra run k8s:mdm-account-password provider-on canary
-   mise -C infra run k8s:mdm-account-password provider-on production
-   ```
-
-4. Enroller on: `mise -C infra run k8s:mdm-account-password enroller-on`.
-   The enroller logs `enqueued AccountConfiguration(per-enrollment
-   password)` for the next enrollment. Enrolled Macs are not touched.
-
-`mise -C infra run k8s:mdm-account-password status` shows both.
-
-Revert, no deploy, in reverse order:
-
-- Enroller: `mise -C infra run k8s:mdm-account-password enroller-off`.
-  New enrollments get the fleet hash again. A Mac enrolled while it was on
-  keeps working: its bootstrap already set the fleet password.
-- Provider, per env, only once the enroller is off:
-  `mise -C infra run k8s:mdm-account-password provider-off <env>`. The
-  next bootstrap leaves passwords alone again.
-
-Cleanup later: once `per-enrollment` has enrolled every host, it can
-become the default, and `svc-account-password-hash-b64`, the `fleet`
-mode, `ENROLLER_ACCOUNT_PASSWORD_PROVIDERS` and the provider switch can
-go (the reset always on).
+A Mac whose bootstrap fails at the reset (the Machine's Bootstrapped
+condition names `user password`) keeps a password nobody knows: fix the
+cause, then DFU-restore it and let it enroll again. There is no switch
+back to a shared hash. Restoring one means reverting the change that
+removed it (`git log -S ENROLLER_ACCOUNT_PASSWORD -- infra/mdm`),
+generating the hash again and storing it as
+`svc-account-password-hash-b64`.
 
 ### Device identity lifetime
 
@@ -414,7 +344,7 @@ The restart takes a few seconds without SCEP (the Deployment uses
 Mac gets the value in force when it re-enrolls. A value that isn't an
 integer stops scepserver at start, so check the pod after the restart.
 
-### 5. Bootstrap package (build + sign)
+### 4. Bootstrap package (build + sign)
 
 Requires a **Developer ID Installer** identity (paid Apple Developer
 Program). MDM-installed packages must be signed — `installd` rejects
@@ -436,7 +366,7 @@ The postinstall deliberately uses `launchctl enable system/com.openssh.sshd`
 which an MDM-delivered postinstall does not reliably have; the launchd
 route flips the same override with no TCC involvement.
 
-### 6. Prototype M1 via Apple Configurator (provisional enrollment)
+### 5. Prototype M1 via Apple Configurator (provisional enrollment)
 
 A refurb mini was not bought through our channel, so it enters ABM via
 **Apple Configurator for iPhone** (not the Mac app): erase the Mac, and

@@ -190,7 +190,6 @@ runtimeSecrets:
     webhookHMACKey: ""
     pushTopic: ""
     enrollToken: ""
-    svcAccountPasswordHashB64: ""
     scepCACertPEM: ""
     scepCAKeyPEM: ""
     bootstrapPkgB64: ""

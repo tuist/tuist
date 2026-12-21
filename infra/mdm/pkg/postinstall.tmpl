@@ -51,9 +51,9 @@ KEYS
 
 # Passwordless sudo for the service account: the same file and line the
 # operator SSH bootstrap's EnablePasswordlessSudo writes, which then skips
-# its own. With the enroller's per-enrollment password the account's
-# password is a throwaway nobody knows, and the bootstrap needs root to
-# set the fleet password (ensureUserPassword). sudo skips files whose
+# its own. The enroller creates the account with a throwaway password
+# nobody knows, and the bootstrap needs root to set the fleet password
+# (ensureUserPassword). sudo skips files whose
 # names contain a dot, so the staged copy is never read half-written.
 SUDOERS="/etc/sudoers.d/${SVC_ACCOUNT}-nopasswd"
 if [ ! -f "$SUDOERS" ]; then
