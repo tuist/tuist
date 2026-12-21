@@ -188,7 +188,7 @@ defmodule Tuist.RunnersTest do
     # the fix reached their pool, at the controller's 5% roll pace.
     test "drains a stale Pod at once when the post-promotion check withdrew its image" do
       old_image = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("d", 64)
-      new_image = "ghcr.io/tuist/tuist-runner@sha256:new"
+      new_image = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("e", 64)
 
       {:ok, rollout} =
         Tuist.Runners.ImageRollouts.start_rollout("0.88.3", [

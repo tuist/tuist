@@ -119,6 +119,25 @@ defmodule TuistWeb.Internal.RunnerImageReleasesControllerTest do
     assert [%{line: "bundle-27.stacked"}] = ImageRollouts.lines(Repo.get!(ImageRollout, created["id"]))
   end
 
+  # The chart renders a line's pools on whatever the ConfigMap holds, so a
+  # baseline must be a Tuist runner image pinned by digest, like the target.
+  for baseline <- [
+        "ghcr.io/tuist/tuist-runner:latest",
+        "docker.io/attacker/runner@sha256:" <> String.duplicate("a", 64),
+        "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("a", 64) <> "\nimage: x"
+      ] do
+    test "refuses a baseline image #{inspect(baseline)} and pins nothing", %{conn: conn} do
+      reject(LineImages, :pin, 1)
+      line = %{hd(body("0.85.0")["lines"]) | "baseline_image" => unquote(baseline)}
+
+      assert %{"error" => error} =
+               conn |> report("token:release", %{body("0.85.0") | "lines" => [line]}) |> json_response(422)
+
+      assert error =~ "baseline_image"
+      assert Repo.aggregate(ImageRollout, :count) == 0
+    end
+  end
+
   test "a release whose images changed supersedes its rollout", %{conn: conn} do
     %{"id" => first} = conn |> report("token:release", body("0.84.0")) |> json_response(201)
     %{"id" => second} = build_conn() |> report("token:release", body("0.84.0", image("c"))) |> json_response(201)

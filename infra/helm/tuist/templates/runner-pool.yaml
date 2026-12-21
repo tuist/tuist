@@ -302,6 +302,11 @@ resolve, so a deploy leaves a line on the image its rollout reached instead of
 moving every line at once; the server moves the line when its rollout ends.
 */}}
 {{- $lineImages := dig "data" (dict) (lookup "v1" "ConfigMap" $namespace "tuist-runner-line-images" | default dict) }}
+{{- range $line, $lineImage := $lineImages }}
+{{- if not (regexMatch "^ghcr\\.io/tuist/[a-z0-9][a-z0-9._-]*@sha256:[a-f0-9]{64}$" ($lineImage | toString)) }}
+{{- fail (printf "tuist-runner-line-images records %q for %s, which is not a ghcr.io/tuist image pinned by digest; fix the ConfigMap before deploying" ($lineImage | toString) $line) }}
+{{- end }}
+{{- end }}
 {{- $poolImages := include "tuist.macosCatalogImages" . | fromJsonArray }}
 {{- range $bundle := (include "tuist.macosBundles" . | fromJsonArray) }}
 {{- $pullGiB := 0 }}
@@ -833,6 +838,11 @@ leaves the shape on the image its rollout reached; the server moves it when the
 rollout completes. Other releases and the account-image pools follow the values.
 */}}
 {{- $linuxLineImages := dig "data" (dict) (lookup "v1" "ConfigMap" $namespace "tuist-runner-line-images" | default dict) }}
+{{- range $line, $lineImage := $linuxLineImages }}
+{{- if not (regexMatch "^ghcr\\.io/tuist/[a-z0-9][a-z0-9._-]*@sha256:[a-f0-9]{64}$" ($lineImage | toString)) }}
+{{- fail (printf "tuist-runner-line-images records %q for %s, which is not a ghcr.io/tuist image pinned by digest; fix the ConfigMap before deploying" ($lineImage | toString) $line) }}
+{{- end }}
+{{- end }}
 {{- $shapeRuntimeClass := .Values.runnersFleetLinux.shapeRuntimeClass | default "" }}
 {{- $shapeAutoscalingDefaults := .Values.runnersFleetLinux.shapeAutoscaling | default dict }}
 {{- $osVersions := include "tuist.runnersLinuxOSVersions" $ | fromJsonArray }}

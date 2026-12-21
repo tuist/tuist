@@ -225,4 +225,20 @@ defmodule Tuist.Runners.LineImagesTest do
     assert {:error, {:invalid_line, "bundle-27"}} = LineImages.pin(%{"bundle-27" => @new})
     assert {:error, {:invalid_line, "linux.large"}} = LineImages.pin(%{"linux.large" => @new})
   end
+
+  test "an image that is not a ghcr.io/tuist image pinned by digest is refused before anything is written" do
+    reject(&Client.apply/1)
+    reject(&Client.patch/3)
+    reject(&Client.list_runner_pools/1)
+    stub(Client, :get, fn _path, _opts -> {:error, :not_found} end)
+
+    for image <- [
+          "ghcr.io/tuist/runner:latest",
+          "ghcr.io/other/runner@sha256:" <> String.duplicate("b", 64),
+          @new <> "\nx"
+        ] do
+      assert {:error, {:invalid_image, "bundle-27.stacked"}} = LineImages.pin(%{"bundle-27.stacked" => image})
+      assert {:error, {:invalid_image, "bundle-27.stacked"}} = LineImages.promote("bundle-27.stacked", image)
+    end
+  end
 end

@@ -26,6 +26,7 @@ defmodule Tuist.Runners.ImageReleases do
   alias Tuist.OIDC
   alias Tuist.Repo
   alias Tuist.Runners.ImageRollout
+  alias Tuist.Runners.ImageRolloutLine
   alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.LineHolds
   alias Tuist.Runners.LineImages
@@ -56,9 +57,24 @@ defmodule Tuist.Runners.ImageReleases do
          platform = if(claims["job_workflow_ref"] == @linux_workflow_ref, do: :linux, else: :macos),
          {:ok, release, lines, mode} <- parse(platform, params),
          {:ok, lines} <- unheld(lines) do
-      Logger.info("[Runners.ImageReleases] #{platform} #{release} reported by run #{claims["run_id"]}")
+      audit(platform, release, lines, claims)
       ensure_rollout(platform, release, lines, mode)
     end
+  end
+
+  # Who reported the release, from the verified token, and what it asked to
+  # pin and roll out: the record of every image the server will write.
+  defp audit(platform, release, lines, claims) do
+    lines =
+      Enum.map_join(lines, "; ", fn line ->
+        "#{line.line} (#{line.candidate_pool}): #{inspect(line.baseline_image)} -> #{line.target_image}"
+      end)
+
+    Logger.info(
+      "[Runners.ImageReleases] #{platform} #{release} reported by run #{claims["run_id"]} " <>
+        "attempt #{claims["run_attempt"]}, actor #{claims["actor"]}, sha #{claims["sha"]}, " <>
+        "#{claims["job_workflow_ref"]} (#{claims["environment"]}): #{lines}"
+    )
   end
 
   # A held line (`LineHolds`) is neither pinned nor rolled out: the workflow
@@ -184,11 +200,22 @@ defmodule Tuist.Runners.ImageReleases do
     |> Enum.reduce_while({:ok, []}, fn
       %{"line" => line, "candidate_pool" => pool, "target_image" => target} = entry, {:ok, acc}
       when is_binary(line) and line != "" and is_binary(pool) and is_binary(target) ->
-        if String.ends_with?(pool, "-candidate") do
-          baseline = if is_binary(entry["baseline_image"]), do: entry["baseline_image"]
-          {:cont, {:ok, [%{line: line, candidate_pool: pool, baseline_image: baseline, target_image: target} | acc]}}
-        else
-          {:halt, {:error, :invalid, "#{line}: #{pool} is not a candidate pool"}}
+        baseline = entry["baseline_image"]
+
+        cond do
+          not String.ends_with?(pool, "-candidate") ->
+            {:halt, {:error, :invalid, "#{line}: #{pool} is not a candidate pool"}}
+
+          not ImageRolloutLine.pinned_image?(target) ->
+            {:halt, {:error, :invalid, "#{line}: target_image must be a ghcr.io/tuist image pinned by digest"}}
+
+          # Pinned into `tuist-runner-line-images`, which every deploy renders
+          # the line's pools on, so it is held to the target's standard.
+          not is_nil(baseline) and not ImageRolloutLine.pinned_image?(baseline) ->
+            {:halt, {:error, :invalid, "#{line}: baseline_image must be a ghcr.io/tuist image pinned by digest"}}
+
+          true ->
+            {:cont, {:ok, [%{line: line, candidate_pool: pool, baseline_image: baseline, target_image: target} | acc]}}
         end
 
       _entry, _acc ->

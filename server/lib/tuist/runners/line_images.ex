@@ -36,6 +36,7 @@ defmodule Tuist.Runners.LineImages do
   """
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client
+  alias Tuist.Runners.ImageRolloutLine
 
   require Logger
 
@@ -173,7 +174,9 @@ defmodule Tuist.Runners.LineImages do
 
   defp move(_namespace, %{"spec" => %{"image" => image}}, image), do: :ok
 
-  defp move(namespace, %{"metadata" => %{"name" => name}}, image) do
+  defp move(namespace, %{"metadata" => %{"name" => name}} = pool, image) do
+    Logger.info("[Runners.LineImages] moving #{name} from #{inspect(get_in(pool, ["spec", "image"]))} to #{image}")
+
     path = "/apis/tuist.dev/v1alpha1/namespaces/#{namespace}/runnerpools/#{name}"
 
     case Client.patch(path, [%{"op" => "replace", "path" => "/spec/image", "value" => image}], timeout: @timeout) do
@@ -324,11 +327,28 @@ defmodule Tuist.Runners.LineImages do
     end
   end
 
+  # The images `tuist-runner-line-images` held and now holds, for every
+  # line a write changes: what the chart renders those lines' pools on.
+  defp audit_record(data, images) do
+    for {line, image} <- images, data[line] != image do
+      Logger.info("[Runners.LineImages] #{@config_map} #{line}: #{inspect(data[line])} -> #{image}")
+    end
+
+    :ok
+  end
+
   # Applies the whole data map: a server-side apply drops keys its field
   # manager applied before and leaves out now.
   defp record(_namespace, images) when map_size(images) == 0, do: :ok
 
   defp record(namespace, images) do
+    case Enum.find(images, fn {_line, image} -> not ImageRolloutLine.pinned_image?(image) end) do
+      nil -> write(namespace, images)
+      {line, _image} -> {:error, {:invalid_image, line}}
+    end
+  end
+
+  defp write(namespace, images) do
     data =
       case Client.get("/api/v1/namespaces/#{namespace}/configmaps/#{@config_map}", timeout: @timeout) do
         {:ok, %{"data" => %{} = data}} -> {:ok, data}
@@ -338,6 +358,7 @@ defmodule Tuist.Runners.LineImages do
       end
 
     with {:ok, data} <- data,
+         :ok <- audit_record(data, images),
          {:ok, _} <-
            Client.apply(%{
              "apiVersion" => "v1",

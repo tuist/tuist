@@ -60,7 +60,11 @@ rules:
     # server reads them at dispatch time to discover the fleet name. A
     # runner image rollout (`Tuist.Runners.LineImages`) creates and
     # deletes a line's candidate pool, which carries no Helm ownership,
-    # and patches `spec.image` of the line's pools when it promotes it.
+    # and patches `spec.image` of the line's pools when it promotes it;
+    # `Tuist.Runners.MacosSandboxWarmPools` creates and deletes the
+    # repositories' warm macOS sandbox pools. RBAC cannot name pools the
+    # server picks at runtime, so `runner-pool-admission.yaml` limits
+    # these writes to those pools and fields.
     verbs: [get, list, watch, create, patch, delete]
   - apiGroups: [""]
     resources: [configmaps]
@@ -68,6 +72,10 @@ rules:
     # the chart renders the lines' pools on (`templates/runner-pool.yaml`).
     # `tuist-upcoming-runner-images`: a rolled-back line's image for the
     # hosts to stage, and the held lines (`Tuist.Runners.LineHolds`).
+    # `tuist-runner-warm-simulators`: `Tuist.Runners.WarmSimulators`.
+    # The server creates them with a server-side apply, which RBAC
+    # authorizes by name, so no other ConfigMap is writable.
+    resourceNames: [tuist-runner-line-images, tuist-upcoming-runner-images, tuist-runner-warm-simulators]
     verbs: [get, create, patch]
   - apiGroups: [""]
     resources: [serviceaccounts]

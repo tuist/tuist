@@ -18,6 +18,15 @@ defmodule Tuist.Runners.ImageRolloutLine do
 
   alias Tuist.Runners.ImageRollout
 
+  # A Tuist runner image pinned by digest. The chart renders a line's pools on
+  # the images a rollout records (`LineImages`), and the cluster's admission
+  # policy for the server refuses any other image (`runner-pool-admission.yaml`).
+  @pinned_image ~r/\Aghcr\.io\/tuist\/[a-z0-9][a-z0-9._-]*@sha256:[a-f0-9]{64}\z/
+
+  @doc "Whether `image` is a Tuist runner image pinned by digest."
+  def pinned_image?(image) when is_binary(image), do: Regex.match?(@pinned_image, image)
+  def pinned_image?(_image), do: false
+
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "runner_image_rollout_lines" do
     field :line, :string
@@ -49,7 +58,8 @@ defmodule Tuist.Runners.ImageRolloutLine do
     line
     |> cast(attrs, [:runner_image_rollout_id, :line, :candidate_pool, :baseline_image, :target_image])
     |> validate_required([:runner_image_rollout_id, :line, :candidate_pool, :target_image])
-    |> validate_format(:target_image, ~r/@sha256:[a-f0-9]{64}\z/, message: "must be pinned by digest")
+    |> validate_format(:target_image, @pinned_image, message: "must be a ghcr.io/tuist image pinned by digest")
+    |> validate_format(:baseline_image, @pinned_image, message: "must be a ghcr.io/tuist image pinned by digest")
     |> foreign_key_constraint(:runner_image_rollout_id)
     |> unique_constraint([:runner_image_rollout_id, :line])
   end
