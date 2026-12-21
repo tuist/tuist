@@ -1096,7 +1096,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   processes and memory lost). Off with the tier. Archived non-Orb rows keep
   the 14-day retention of their pause.
   macOS sessions move the same way once evicted (`resident` false; a
-  resident pause still holds its VM and is never archived), from hosts
+  resident pause still holds its VM and is never archived, nor is a
+  `simulator_host`, whose simulators a cold boot would lose while their
+  rows stay `ready`; its refused resume keeps answering until its host has
+  room), from hosts
   whose hello sets `archives`: a darwin report whose fresh grant is denied
   (`MacosCapacity.ci_reserved?/1`, CI's host reservation) calls
   `move_off_node/1`, and a refused resume (`:no_capacity` or

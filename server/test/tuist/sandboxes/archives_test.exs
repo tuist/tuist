@@ -2121,6 +2121,24 @@ defmodule Tuist.Sandboxes.ArchivesTest do
                Sandboxes.resume(archived)
     end
 
+    # On 2026-12-21 a resume CI refused archived a simulator's Mac a minute
+    # after its create; the restore cold booted it without the simulator,
+    # which still showed `ready` and answered `device_not_booted`.
+    test "a host CI reserves keeps an evicted simulator host, whose simulators an archive would lose",
+         %{account: account} do
+      reserved = mac("mac-a", allow: false)
+      connect([reserved])
+      host = evicted(account, reserved, simulator_host: true)
+
+      report = %{"platform" => "darwin", "generation" => reserved.generation, "sandboxes" => []}
+      assert :ok = Sandboxes.reconcile_node_report("mac-a", report)
+      assert :ok = Archives.move_off(host)
+      assert {:error, {:invalid_state, :paused}} = Archives.request(host)
+
+      assert [] = all_enqueued(worker: ArchiveSandboxesWorker)
+      assert %Sandbox{state: :paused, node_name: "mac-a"} = Repo.reload!(host)
+    end
+
     test "an archived session restores on a Mac running a newer image, which pulls the archived one",
          %{account: account} do
       connect([mac("mac-b", archives: false), mac("mac-c", tag: "image:26.2")])

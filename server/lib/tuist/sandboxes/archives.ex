@@ -743,11 +743,19 @@ defmodule Tuist.Sandboxes.Archives do
   # Remote-execution rows belong to their scheduler and lease, never archived.
   # A macOS VM is archived once evicted: its host saved it to disk and
   # released its slot; a resident pause still holds the VM in memory.
+  # A simulator host is never archived: its simulators are processes of the
+  # VM, which an archive (disks only) cannot carry, so a restore cold boots a
+  # Mac whose `ready` simulators are gone. On 2026-12-21 a resume CI refused
+  # moved one off its host a minute after its create, and every device action
+  # then answered `device_not_booted`. Its eviction checkpoint keeps them; a
+  # refused resume waits for room on its host instead, and an idle simulator
+  # is reaped with its host after 15 minutes anyway (`Simulators.reap/0`).
   defp idle_paused do
     from(s in Sandbox,
       where:
         s.state == :paused and (s.platform == :linux or (s.platform == :darwin and not s.resident)) and
-          s.purpose == :agent and not is_nil(s.node_name) and is_nil(s.residency_work_id) and not is_nil(s.paused_at)
+          s.purpose == :agent and not s.simulator_host and not is_nil(s.node_name) and is_nil(s.residency_work_id) and
+          not is_nil(s.paused_at)
     )
   end
 
@@ -946,6 +954,7 @@ defmodule Tuist.Sandboxes.Archives do
 
   def archivable?(%Sandbox{
         platform: :darwin,
+        simulator_host: false,
         resident: false,
         state: :paused,
         node_name: node_name,
