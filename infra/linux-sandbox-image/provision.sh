@@ -49,3 +49,7 @@ root=$(findmnt -no SOURCE /)
 disk=/dev/$(lsblk -no PKNAME "$root")
 growpart "$disk" "${root##*[!0-9]}" || true
 resize2fs "$root"
+
+# build.sh stops the VM next, and tart stop can power it off before the page
+# cache reaches the disk, which would drop the group and fstab edits above.
+sync

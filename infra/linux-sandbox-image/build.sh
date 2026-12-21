@@ -61,6 +61,9 @@ case "$kernel" in
 	exit 1
 	;;
 esac
-tart exec "$name" sh -c 'id -nG runner | grep -qw kvm && grep -q com.apple.virtio-fs.automount /etc/fstab'
+tart exec "$name" sh -c '
+	id -nG runner | grep -qw kvm || { echo "runner is not in the kvm group: $(id runner)" >&2; exit 1; }
+	grep -q com.apple.virtio-fs.automount /etc/fstab || { echo "/etc/fstab has no virtiofs entry" >&2; cat /etc/fstab >&2; exit 1; }
+'
 tart exec -i "$name" sudo bash -s <"$here/finish.sh"
 stop
