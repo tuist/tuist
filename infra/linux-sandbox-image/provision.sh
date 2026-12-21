@@ -38,6 +38,30 @@ echo 'runner ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/runner
 chmod 0440 /etc/sudoers.d/runner
 install -d -o runner -g runner /home/runner/work
 
+# Google's arm64 Android emulator, Cuttlefish, which the sandbox device
+# actions drive (server Tuist.Sandboxes.Devices, `cuttlefish?/1`): its host
+# packages, and one pinned Android 17 phone build in /opt/cuttlefish, the
+# HOME launch_cvd runs in. Google ships no linux_aarch64 SDK emulator.
+curl -fsSL https://us-apt.pkg.dev/doc/repo-signing-key.gpg -o /etc/apt/trusted.gpg.d/artifact-registry.asc
+echo 'deb https://us-apt.pkg.dev/projects/android-cuttlefish-artifacts android-cuttlefish main' >/etc/apt/sources.list.d/cuttlefish.list
+apt-get update
+apt-get install -y --no-install-recommends cuttlefish-base cuttlefish-user jq imagemagick python3
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+usermod -aG cvdnetwork,render runner
+install -d -o runner -g runner /opt/cuttlefish
+build=17174557
+target=aosp_cf_arm64_only_phone-userdebug
+for file in cvd-host_package.tar.gz "aosp_cf_arm64_only_phone-img-$build.zip"; do
+	# ci.android.com answers the raw artifact with a redirect to signed storage.
+	url=$(curl -fsS -o /dev/null -r 0-0 -w '%{redirect_url}' "https://ci.android.com/builds/submitted/$build/$target/latest/raw/$file")
+	curl -fsSL --retry 3 -o "/opt/cuttlefish/$file" "$url"
+done
+tar -xzf /opt/cuttlefish/cvd-host_package.tar.gz -C /opt/cuttlefish
+unzip -oq "/opt/cuttlefish/aosp_cf_arm64_only_phone-img-$build.zip" -d /opt/cuttlefish
+rm -f /opt/cuttlefish/*.tar.gz /opt/cuttlefish/*.zip
+chown -R runner:runner /opt/cuttlefish
+
 # Let nested guests' RAM use huge pages. crosvm (Cuttlefish) backs it with a
 # memfd it madvises, and Ubuntu leaves shmem huge pages off; on 4 KB pages each
 # nested stage-2 fault is so costly that Android 17 did not boot in 20 minutes
