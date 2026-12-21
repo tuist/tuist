@@ -13,9 +13,8 @@ name: CNPG Restore Drill
 # never touches the live cluster (read-only baseline query) or its backup
 # path (the recovery cluster has no backup stanza, so it doesn't archive).
 #
-# Required secrets: OP_SERVICE_ACCOUNT_TOKEN per GitHub Environment
-# server-k8s-<env> (read-only on the tuist-k8s-<env> vault, where the
-# cluster kubeconfig is stored as `kubeconfig: tuist-<env>`).
+# Required secrets: none. The job authenticates to the cluster with GitHub
+# OIDC in the server-k8s-<env> environment (infra/k8s/ci-deployers.md).
 
 on:
   schedule:
@@ -40,6 +39,9 @@ jobs:
     name: Restore drill (${{ inputs.environment || 'staging' }})
     if: github.repository == 'tuist/tuist'
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment || 'staging' }}
     concurrency:
@@ -58,9 +60,6 @@ jobs:
         with:
           install_args: "--locked kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-        with:
-          version: 2.43.0
       - name: Resolve namespace
         run: |
           case "$ENVIRONMENT" in
@@ -69,16 +68,13 @@ jobs:
             *) echo "::error::Unsupported environment: $ENVIRONMENT"; exit 1 ;;
           esac
           echo "NS=$NS" >> "$GITHUB_ENV"
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-$ENVIRONMENT" \
-            --vault "tuist-k8s-$ENVIRONMENT" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
-          kubectl --request-timeout=10s get --raw /version >/dev/null
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ env.ENVIRONMENT }}
+      - name: Check cluster reachability
+        run: kubectl --request-timeout=10s get --raw /version >/dev/null
 
       - name: Read live cluster spec + baseline
         run: |

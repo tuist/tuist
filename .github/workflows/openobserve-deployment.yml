@@ -55,6 +55,9 @@ jobs:
   staging:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'tuist/tuist'
     needs: validate
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/openobserve-instance-deployment.yml
     with:
       environment: staging
@@ -63,6 +66,9 @@ jobs:
   canary:
     if: inputs.target == 'canary'
     needs: staging
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/openobserve-instance-deployment.yml
     with:
       environment: canary

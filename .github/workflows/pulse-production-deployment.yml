@@ -78,6 +78,9 @@ jobs:
   staging:
     needs: [check, release]
     if: ${{ !cancelled() && needs.check.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/pulse-deployment.yml
     with:
       environment: staging
@@ -88,6 +91,9 @@ jobs:
   canary:
     needs: staging
     if: ${{ !cancelled() && needs.staging.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/pulse-deployment.yml
     with:
       environment: canary
@@ -98,6 +104,9 @@ jobs:
   production:
     needs: canary
     if: ${{ !cancelled() && needs.canary.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/pulse-deployment.yml
     with:
       environment: production
