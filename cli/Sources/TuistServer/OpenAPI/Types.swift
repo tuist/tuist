@@ -33319,6 +33319,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSimulator/platform`.
             public var platform: Components.Schemas.CreateSimulator.platformPayload?
+            /// iOS only: the runtime to run the simulator on, as Xcode names it, such as `iOS 27.2`. Omitted, it runs the newest runtime the Mac has. A runtime the Mac lacks, or that does not run the device, is refused with those it has.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSimulator/runtime`.
+            public var runtime: Swift.String?
             /// How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSimulator/wait_seconds`.
@@ -33328,19 +33332,23 @@ public enum Components {
             /// - Parameters:
             ///   - device: The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
             ///   - platform: `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+            ///   - runtime: iOS only: the runtime to run the simulator on, as Xcode names it, such as `iOS 27.2`. Omitted, it runs the newest runtime the Mac has. A runtime the Mac lacks, or that does not run the device, is refused with those it has.
             ///   - wait_seconds: How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
             public init(
                 device: Swift.String? = nil,
                 platform: Components.Schemas.CreateSimulator.platformPayload? = nil,
+                runtime: Swift.String? = nil,
                 wait_seconds: Swift.Int? = nil
             ) {
                 self.device = device
                 self.platform = platform
+                self.runtime = runtime
                 self.wait_seconds = wait_seconds
             }
             public enum CodingKeys: String, CodingKey {
                 case device
                 case platform
+                case runtime
                 case wait_seconds
             }
             public init(from decoder: any Decoder) throws {
@@ -33353,6 +33361,10 @@ public enum Components {
                     Components.Schemas.CreateSimulator.platformPayload.self,
                     forKey: .platform
                 )
+                self.runtime = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .runtime
+                )
                 self.wait_seconds = try container.decodeIfPresent(
                     Swift.Int.self,
                     forKey: .wait_seconds
@@ -33360,6 +33372,7 @@ public enum Components {
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "device",
                     "platform",
+                    "runtime",
                     "wait_seconds"
                 ])
             }
@@ -55643,6 +55656,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/platform`.
                     public var platform: Operations.createSimulator.Input.Body.jsonPayload.platformPayload?
+                    /// iOS only: the runtime to run the simulator on, as Xcode names it, such as `iOS 27.2`. Omitted, it runs the newest runtime the Mac has. A runtime the Mac lacks, or that does not run the device, is refused with those it has.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/runtime`.
+                    public var runtime: Swift.String?
                     /// How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/wait_seconds`.
@@ -55652,19 +55669,23 @@ public enum Operations {
                     /// - Parameters:
                     ///   - device: The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
                     ///   - platform: `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+                    ///   - runtime: iOS only: the runtime to run the simulator on, as Xcode names it, such as `iOS 27.2`. Omitted, it runs the newest runtime the Mac has. A runtime the Mac lacks, or that does not run the device, is refused with those it has.
                     ///   - wait_seconds: How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
                     public init(
                         device: Swift.String? = nil,
                         platform: Operations.createSimulator.Input.Body.jsonPayload.platformPayload? = nil,
+                        runtime: Swift.String? = nil,
                         wait_seconds: Swift.Int? = nil
                     ) {
                         self.device = device
                         self.platform = platform
+                        self.runtime = runtime
                         self.wait_seconds = wait_seconds
                     }
                     public enum CodingKeys: String, CodingKey {
                         case device
                         case platform
+                        case runtime
                         case wait_seconds
                     }
                     public init(from decoder: any Decoder) throws {
@@ -55677,6 +55698,10 @@ public enum Operations {
                             Operations.createSimulator.Input.Body.jsonPayload.platformPayload.self,
                             forKey: .platform
                         )
+                        self.runtime = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .runtime
+                        )
                         self.wait_seconds = try container.decodeIfPresent(
                             Swift.Int.self,
                             forKey: .wait_seconds
@@ -55684,6 +55709,7 @@ public enum Operations {
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
                             "device",
                             "platform",
+                            "runtime",
                             "wait_seconds"
                         ])
                     }

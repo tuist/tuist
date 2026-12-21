@@ -150,6 +150,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             serverURL: .value(Self.serverURL),
             platform: .value("ios"),
             device: .value(nil),
+            runtime: .value("iOS 27.2"),
             waitSeconds: .value(SandboxCommandService.createWaitSeconds)
         ).willReturn(try Self.decode(Self.simulator(state: "creating", sandbox: false)))
         given(simulatorsService).listSimulators(accountHandle: .any, serverURL: .any)
@@ -157,7 +158,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             .listSimulators(accountHandle: .any, serverURL: .any)
             .willReturn([try Self.decode(Self.simulator(state: "ready"))])
 
-        try await subject(clock: clock).createSimulator(options: Self.values(json: true), platform: "ios", device: nil)
+        try await subject(clock: clock).createSimulator(
+            options: Self.values(json: true), platform: "ios", device: nil, runtime: "iOS 27.2"
+        )
 
         #expect(clock.elapsed == 10)
         #expect(ui().contains("ready"))
@@ -166,7 +169,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     @Test(.withMockedEnvironment(), .withMockedNoora)
     func aSimulatorWhoseCreateFailedAfterAnsweringFailsWithTheServersError() async throws {
         given(simulatorsService).createSimulator(
-            accountHandle: .any, serverURL: .any, platform: .any, device: .any, waitSeconds: .any
+            accountHandle: .any, serverURL: .any, platform: .any, device: .any, runtime: .any, waitSeconds: .any
         ).willReturn(try Self.decode(Self.simulator(state: "creating", sandbox: false)))
         given(simulatorsService).listSimulators(accountHandle: .any, serverURL: .any)
             .willReturn([try Self.decode(Self.simulator(state: "failed", sandbox: false, error: true))])
