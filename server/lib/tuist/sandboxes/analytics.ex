@@ -30,6 +30,7 @@ defmodule Tuist.Sandboxes.Analytics do
   alias Tuist.Repo
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
@@ -222,7 +223,9 @@ defmodule Tuist.Sandboxes.Analytics do
   millisecond, as `Tuist.Sandboxes.Pricing` prices it: the milliseconds
   Macs ran (`macos_ms`, whatever their shape), and Linux sandboxes'
   vCPU-milliseconds (`linux_vcpu_ms`) and GiB-milliseconds of memory
-  (`linux_gib_ms`), measured like `compute/2`. Days with no usage are left out.
+  (`linux_gib_ms`), measured like `compute/2`, and the GiB-milliseconds of
+  archives sleeping persistent sandboxes kept beyond the account's free
+  storage (`linux_storage_gib_ms`). Days with no usage are left out.
 
   `:simulators_from` counts simulator hosts' usage (events with source
   `simulator`) only from that time, and none of it when nil; without it,
@@ -259,6 +262,7 @@ defmodule Tuist.Sandboxes.Analytics do
       |> add_metered(metered.memory_by_bucket.(buckets))
 
     macos_ms = bucket_milliseconds(macos, buckets, fn _session -> 1 end)
+    storage_gib_ms = metered.storage_by_bucket.(buckets)
 
     buckets
     |> Enum.with_index()
@@ -267,10 +271,14 @@ defmodule Tuist.Sandboxes.Analytics do
         date: bucket.date,
         macos_ms: round(Map.get(macos_ms, index, 0)),
         linux_vcpu_ms: round(Map.get(vcpu_ms, index, 0)),
-        linux_gib_ms: round(Map.get(gib_ms, index, 0))
+        linux_gib_ms: round(Map.get(gib_ms, index, 0)),
+        # `sum_by_bucket/3` sums seconds, as the sessions' do.
+        linux_storage_gib_ms: round(Map.get(storage_gib_ms, index, 0) * 1000)
       }
     end)
-    |> Enum.reject(&(&1.macos_ms == 0 and &1.linux_vcpu_ms == 0 and &1.linux_gib_ms == 0))
+    |> Enum.reject(
+      &(&1.macos_ms == 0 and &1.linux_vcpu_ms == 0 and &1.linux_gib_ms == 0 and &1.linux_storage_gib_ms == 0)
+    )
   end
 
   # Billed CPU of bursting sandboxes, by the bucket of the report that
@@ -285,9 +293,12 @@ defmodule Tuist.Sandboxes.Analytics do
           select: %{
             sandbox_id: u.sandbox_id,
             hour: fragment("toStartOfHour(?)", u.inserted_at),
-            first_at: min(u.inserted_at),
+            # A storage row is no report of the VM, so it never marks when
+            # metering of its CPU began.
+            first_at: fragment("minIfOrNull(?, ? != 'storage')", u.inserted_at, u.source),
             billed_cpu_ms: sum(u.billed_cpu_ms),
-            excess_memory_mib_ms: sum(u.excess_memory_mib_ms)
+            excess_memory_mib_ms: sum(u.excess_memory_mib_ms),
+            stored_mib_ms: sum(u.stored_mib_ms)
           }
         )
       )
@@ -295,12 +306,37 @@ defmodule Tuist.Sandboxes.Analytics do
     %{
       first_at:
         rows
+        |> Enum.reject(&is_nil(&1.first_at))
         |> Enum.group_by(& &1.sandbox_id, &to_utc(&1.first_at))
         |> Map.new(fn {id, ats} -> {id, Enum.min(ats, DateTime)} end),
       # CPU-seconds and GiB-seconds per bucket, as `bucket_seconds/3` sums.
       by_bucket: &sum_by_bucket(rows, &1, fn row -> row.billed_cpu_ms / 1000 end),
-      memory_by_bucket: &sum_by_bucket(rows, &1, fn row -> row.excess_memory_mib_ms / (1024 * 1000) end)
+      memory_by_bucket: &sum_by_bucket(rows, &1, fn row -> row.excess_memory_mib_ms / (1024 * 1000) end),
+      storage_by_bucket: &storage_by_bucket(rows, &1, start_dt, end_dt)
     }
+  end
+
+  # Stored GiB-seconds beyond the account's free storage, per bucket. The
+  # allowance (`Pricing.free_storage_gib/0`) is a size held free at every
+  # moment, so it is taken off each hour's total across the account's
+  # sandboxes, prorated to the part of the hour inside `[from, to)`, which
+  # keeps adjacent windows adding up. Storage rows never span an hour
+  # (`Tuist.Sandboxes.meter_storage/0`).
+  defp storage_by_bucket(rows, buckets, from, to) do
+    free_gib = Pricing.free_storage_gib()
+
+    rows
+    |> Enum.filter(&(&1.stored_mib_ms > 0))
+    |> Enum.group_by(&to_utc(&1.hour), & &1.stored_mib_ms)
+    |> Enum.map(fn {hour, stored} ->
+      hour_end = DateTime.add(hour, 1, :hour)
+
+      covered_ms =
+        max(0, DateTime.diff(Enum.min([hour_end, to], DateTime), Enum.max([hour, from], DateTime), :millisecond))
+
+      %{hour: hour, gib_seconds: max(0, Enum.sum(stored) / 1024 - free_gib * covered_ms) / 1000}
+    end)
+    |> sum_by_bucket(buckets, & &1.gib_seconds)
   end
 
   defp billable_simulators(nil), do: dynamic([u], u.source != "simulator")

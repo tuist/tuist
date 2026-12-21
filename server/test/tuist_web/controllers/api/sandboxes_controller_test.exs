@@ -1191,6 +1191,48 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       end
     end
 
+    test "creates a persistent Linux sandbox without a lifetime, only where sandboxes can sleep in storage", %{
+      conn: conn,
+      account: account
+    } do
+      stub(Capacity, :place, fn %{platform: :linux} -> {:ok, "node-a"} end)
+      expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+
+      stub(Environment, :sandbox_archive_after_hours, fn -> nil end)
+
+      assert %{"code" => "persistent_unavailable"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{persistent: true})
+               |> json_response(:unprocessable_entity)
+
+      stub(Environment, :sandbox_archive_after_hours, fn -> 4 end)
+
+      assert %{
+               "id" => id,
+               "persistent" => true,
+               "retention_days" => 30,
+               "lifetime_seconds" => nil,
+               "expires_at" => nil
+             } =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{persistent: true, retention_days: 30})
+               |> json_response(:created)
+
+      # Nothing to extend: it has no lifetime.
+      conn |> post(~p"/api/accounts/#{account.name}/sandboxes/#{id}/extend", %{}) |> json_response(:conflict)
+
+      for {body, field} <- [
+            {%{persistent: true, platform: "darwin", vcpus: 8, memory_mb: 8192}, "persistent"},
+            {%{persistent: true, lifetime_seconds: 3600}, "lifetime_seconds"},
+            {%{retention_days: 30}, "retention_days"}
+          ] do
+        assert %{"message" => message} =
+                 conn |> post(~p"/api/accounts/#{account.name}/sandboxes", body) |> json_response(:bad_request)
+
+        assert message =~ field
+      end
+    end
+
     test "creates, inspects, runs commands in, pauses, resumes and deletes a sandbox", %{conn: conn, account: account} do
       stub(Capacity, :place, fn %{template: "default"} -> {:ok, "node-a"} end)
       # Resume admission budgets only a node it can see; this one reports nothing to budget.

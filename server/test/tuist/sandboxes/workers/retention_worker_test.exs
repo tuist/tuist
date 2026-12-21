@@ -24,6 +24,35 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorkerTest do
     end
   end
 
+  test "keeps persistent sandboxes asleep however long, and deletes an errored one past the window" do
+    old = days_ago(RetentionWorker.retention_days() + 30)
+    paused = sandbox_fixture(state: :paused, persistent: true, node_name: "node-a", paused_at: old)
+    archived = sandbox_fixture(state: :archived, persistent: true, node_name: nil, paused_at: old, archive_key: "k")
+    errored = sandbox_fixture(state: :error, persistent: true, node_name: "node-b")
+    Repo.update_all(from(s in Sandbox, where: s.id == ^errored.id), set: [updated_at: old])
+    errored_id = errored.id
+
+    expect(Nodes, :call, fn "node-b", "delete", %{sandbox_id: ^errored_id}, _opts -> {:ok, %{}} end)
+
+    assert :ok = perform_job(RetentionWorker, %{})
+    assert %Sandbox{state: :paused} = Repo.reload!(paused)
+    assert %Sandbox{state: :archived} = Repo.reload!(archived)
+    refute Repo.get(Sandbox, errored.id)
+  end
+
+  test "deletes a persistent sandbox asleep longer than the retention its creator set" do
+    slept = days_ago(8)
+    expired = sandbox_fixture(state: :paused, persistent: true, retention_days: 7, node_name: "node-a", paused_at: slept)
+    kept = sandbox_fixture(state: :paused, persistent: true, retention_days: 10, node_name: "node-b", paused_at: slept)
+    expired_id = expired.id
+
+    expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^expired_id}, _opts -> {:ok, %{}} end)
+
+    assert :ok = perform_job(RetentionWorker, %{})
+    refute Repo.get(Sandbox, expired.id)
+    assert %Sandbox{state: :paused} = Repo.reload!(kept)
+  end
+
   test "deletes macOS Orbs a week after their pause, which have no archive tier" do
     expired =
       sandbox_fixture(

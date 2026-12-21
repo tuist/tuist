@@ -16,7 +16,15 @@ defmodule Tuist.Sandboxes.Pricing do
   for the larger of what it used and its guarantee
   (`Tuist.Sandboxes.Sandbox.guaranteed_cpu_milli/1`), at least a quarter
   vCPU per GiB of memory, which is the hosts' own ratio (32 vCPUs to 128
-  GB). Paused or archived sandboxes use nothing.
+  GB). Paused or archived sandboxes use no CPU or memory.
+
+  A persistent sandbox's archive is billed as storage while it sleeps in
+  object storage (`Tuist.Sandboxes.meter_storage/0`), at $0.03 per
+  GiB-month (730 hours) beyond the first 10 GiB the account holds at any
+  moment, which are free. The rate passes on what keeping archives costs
+  us, so persistent sandboxes earn on their compute, not their storage. A
+  paused one still on its node's disk is not billed: the node holds it for
+  a few hours before the archive tier moves it.
 
   Sandbox usage is billed on the runner meters, as remote execution is
   (`metered_units/3`): a Mac's milliseconds are macOS compute units, and a
@@ -42,10 +50,15 @@ defmodule Tuist.Sandboxes.Pricing do
   @cents_per_vcpu_hour 4.8
   @cents_per_gib_hour 0.6
   @cents_per_macos_minute 5
+  @cents_per_gib_month 3
+  @free_storage_gib 10
+  @hours_per_month 730
 
   def cents_per_vcpu_hour, do: @cents_per_vcpu_hour
   def cents_per_gib_hour, do: @cents_per_gib_hour
   def cents_per_macos_minute, do: @cents_per_macos_minute
+  def cents_per_gib_month, do: @cents_per_gib_month
+  def free_storage_gib, do: @free_storage_gib
 
   @doc "Whether sandbox usage is billed now."
   def billing_started?, do: started?(Tuist.Environment.sandboxes_billing_starts_at())
@@ -68,7 +81,9 @@ defmodule Tuist.Sandboxes.Pricing do
   sandbox's vCPU- and GiB-milliseconds are worth what that many Linux
   baseline milliseconds are: the baseline's 2 vCPUs and 8 GiB cost
   2 × $0.048 + 8 × $0.006 = $0.144 an hour, so a vCPU-millisecond is a third
-  of a baseline millisecond and a GiB-millisecond a twenty-fourth.
+  of a baseline millisecond and a GiB-millisecond a twenty-fourth. A stored
+  GiB-millisecond beyond the free storage is worth $0.03 / 730 hours, a
+  3,504th of a baseline millisecond.
   """
   def metered_units(account_id, %DateTime{} = from, %DateTime{} = to) when is_integer(account_id) do
     case billable_from(from) do
@@ -115,7 +130,14 @@ defmodule Tuist.Sandboxes.Pricing do
         memory_gib_hours: totals.linux_gib_ms / 3_600_000,
         cpu: linux_cpu(totals),
         # The rest of the value, so the receipt's lines add up to it.
-        memory: positive(Money.subtract(value(:linux, totals), linux_cpu(totals))),
+        storage_gib_months: totals.linux_storage_gib_ms / (@hours_per_month * 3_600_000),
+        storage: linux_storage(totals),
+        memory:
+          :linux
+          |> value(totals)
+          |> Money.subtract(linux_cpu(totals))
+          |> Money.subtract(linux_storage(totals))
+          |> positive(),
         previous_vcpu_hours: previous_totals.linux_vcpu_ms / 3_600_000,
         projected_vcpu_hours:
           UsagePricing.project(div(totals.linux_vcpu_ms, 3_600_000), period_start, period_end, usage_end)
@@ -171,11 +193,22 @@ defmodule Tuist.Sandboxes.Pricing do
 
   defp linux_cpu(totals), do: Money.new(round(totals.linux_vcpu_ms * @cents_per_vcpu_hour / 3_600_000), :USD)
 
-  defp linux_units(totals), do: round(totals.linux_vcpu_ms / 3 + totals.linux_gib_ms / 24)
+  defp linux_storage(totals),
+    do: Money.new(round(totals.linux_storage_gib_ms * @cents_per_gib_month / (@hours_per_month * 3_600_000)), :USD)
+
+  # A baseline millisecond is worth $0.144 an hour, so a stored GiB-millisecond,
+  # $0.03 a 730-hour month, is 3 / (730 × 14.4) of one.
+  defp linux_units(totals),
+    do:
+      round(
+        totals.linux_vcpu_ms / 3 + totals.linux_gib_ms / 24 +
+          totals.linux_storage_gib_ms * @cents_per_gib_month / (@hours_per_month * 14.4)
+      )
 
   defp day_dollars(day) do
     (day.macos_ms * @cents_per_macos_minute / 60_000 +
-       (day.linux_vcpu_ms * @cents_per_vcpu_hour + day.linux_gib_ms * @cents_per_gib_hour) / 3_600_000) / 100
+       (day.linux_vcpu_ms * @cents_per_vcpu_hour + day.linux_gib_ms * @cents_per_gib_hour) / 3_600_000 +
+       Map.get(day, :linux_storage_gib_ms, 0) * @cents_per_gib_month / (@hours_per_month * 3_600_000)) / 100
   end
 
   defp units(days) do
@@ -185,11 +218,12 @@ defmodule Tuist.Sandboxes.Pricing do
   end
 
   defp totals(days) do
-    Enum.reduce(days, %{macos_ms: 0, linux_vcpu_ms: 0, linux_gib_ms: 0}, fn day, acc ->
+    Enum.reduce(days, %{macos_ms: 0, linux_vcpu_ms: 0, linux_gib_ms: 0, linux_storage_gib_ms: 0}, fn day, acc ->
       %{
         macos_ms: acc.macos_ms + day.macos_ms,
         linux_vcpu_ms: acc.linux_vcpu_ms + day.linux_vcpu_ms,
-        linux_gib_ms: acc.linux_gib_ms + day.linux_gib_ms
+        linux_gib_ms: acc.linux_gib_ms + day.linux_gib_ms,
+        linux_storage_gib_ms: acc.linux_storage_gib_ms + Map.get(day, :linux_storage_gib_ms, 0)
       }
     end)
   end

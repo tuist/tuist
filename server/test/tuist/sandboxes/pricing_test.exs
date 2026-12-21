@@ -3,6 +3,7 @@ defmodule Tuist.Sandboxes.PricingTest do
   use Mimic
 
   import TuistTestSupport.Fixtures.AccountsFixtures
+  import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Billing
   alias Tuist.Environment
@@ -106,6 +107,73 @@ defmodule Tuist.Sandboxes.PricingTest do
 
       stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-10-05 10:45:00Z] end)
       assert Pricing.metered_units(account.id, from, to) == %{macos: 75 * 60_000}
+    end
+
+    test "bills sleeping persistent sandboxes' archives beyond 10 GiB at $0.03 per GiB-month, once per interval", %{
+      account: account
+    } do
+      # 34 + 16 GiB held 73 hours, less the account's 10 free GiB, is 2,920
+      # GiB-hours, 4 GiB-months: $0.12, 50 minutes of the $0.144-an-hour
+      # Linux baseline. Applying the allowance to each sandbox would bill 30.
+      stub(DateTime, :utc_now, fn -> ~U[2026-10-10 01:00:00.000000Z] end)
+
+      asleep =
+        sandbox_fixture(
+          account: account,
+          state: :archived,
+          persistent: true,
+          node_name: nil,
+          archived_at: ~U[2026-10-07 00:00:00Z],
+          archive_bytes: 34 * 1024 * 1024 * 1024
+        )
+
+      sandbox_fixture(
+        account: account,
+        state: :archived,
+        persistent: true,
+        node_name: nil,
+        archived_at: ~U[2026-10-07 00:00:00Z],
+        archive_bytes: 16 * 1024 * 1024 * 1024
+      )
+
+      # Neither a sandbox with a lifetime nor a paused persistent one is billed.
+      sandbox_fixture(
+        account: account,
+        state: :archived,
+        node_name: nil,
+        archived_at: ~U[2026-10-07 00:00:00Z],
+        archive_bytes: 144 * 1024 * 1024 * 1024
+      )
+
+      sandbox_fixture(account: account, state: :paused, persistent: true, archive_bytes: 144 * 1024 * 1024 * 1024)
+
+      Sandboxes.meter_storage()
+      # A second run in the same second bills nothing more.
+      Sandboxes.meter_storage()
+      {from, to} = @period
+
+      assert Pricing.metered_units(account.id, from, to) == %{linux: 50 * 60_000}
+      assert Tuist.Repo.reload!(asleep).storage_metered_at == ~U[2026-10-10 01:00:00Z]
+    end
+
+    test "bills nothing while an account's sleeping archives fit in its free 10 GiB", %{account: account} do
+      stub(DateTime, :utc_now, fn -> ~U[2026-10-10 01:00:00.000000Z] end)
+
+      for gib <- [6, 4] do
+        sandbox_fixture(
+          account: account,
+          state: :archived,
+          persistent: true,
+          node_name: nil,
+          archived_at: ~U[2026-10-07 00:00:00Z],
+          archive_bytes: gib * 1024 * 1024 * 1024
+        )
+      end
+
+      Sandboxes.meter_storage()
+      {from, to} = @period
+
+      assert Pricing.metered_units(account.id, from, to) == %{}
     end
 
     test "rides on the runner meters' values", %{account: account} do

@@ -94,6 +94,12 @@ defmodule Tuist.Sandboxes.Archives do
   back safely until both budget and measured free space allow vRack again;
   unknown capacity alone never triggers offloading. This moves data, not its
   retention deadline: no Orb archive expiry or account-storage cap is added.
+
+  The same pass moves a persistent sandbox's archive to account storage once
+  it has slept untouched for seven days, whatever the store's pressure:
+  persistent archives are never deleted, so the rack keeps only the ones in
+  use, and the ones nobody wakes go where copies are redundant. A wake and
+  the next sleep write a new archive to the rack again.
   """
   import Ecto.Query
 
@@ -151,6 +157,9 @@ defmodule Tuist.Sandboxes.Archives do
   @min_part_size 32 * @mib
   @max_parts 2000
   @per_run 10
+  # How long a persistent sandbox's archive sleeps untouched in an in-rack
+  # store before it moves to account storage (`offload_oldest/2`).
+  @persistent_cold_after_days 7
   # Fixed and bounded: retry real failures within minutes without a tight loop.
   @retry_after_minutes 5
   @interrupted_reasons [:not_connected, :node_disconnected, :timeout]
@@ -719,7 +728,10 @@ defmodule Tuist.Sandboxes.Archives do
     )
   end
 
-  # Orbs, Claude Code sessions' and legacy Tuist threads' sandboxes.
+  # Orbs, persistent sandboxes, Claude Code sessions' and legacy Tuist
+  # threads' sandboxes. A persistent sandbox sleeps here: it has no lifetime
+  # whose expiry would archive it, and it is never deleted, so without the
+  # tier it would hold its node's disk for good.
   # Active consumers restore an archive through `AmpOrbs` or
   # `Router.find_or_create_sandbox/3`. On macOS,
   # every source's: a paused VM holds its disk on a Mac it shares with CI,
@@ -735,8 +747,9 @@ defmodule Tuist.Sandboxes.Archives do
     where(
       idle_paused(),
       [s],
-      (s.platform == :darwin or not is_nil(s.amp_orb_id) or s.agent_environment_id in subquery(claude_code) or
-         s.provider_environment_id in subquery(threads)) and s.id not in subquery(builders)
+      (s.platform == :darwin or not is_nil(s.amp_orb_id) or s.persistent or
+         s.agent_environment_id in subquery(claude_code) or s.provider_environment_id in subquery(threads)) and
+        s.id not in subquery(builders)
     )
   end
 
@@ -2203,6 +2216,44 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   defp offload_needed(store, config, max_bytes) do
+    with :ok <- offload_cold(store), do: offload_pressured(store, config, max_bytes)
+  end
+
+  # A persistent sandbox's archive stays in the rack while it is in use,
+  # since every sleep after a wake writes a new archive there. Once one has
+  # slept untouched for `@persistent_cold_after_days`, it moves to account
+  # storage, whatever the store's pressure: kept forever, it would otherwise
+  # hold the rack's budget, and account storage keeps redundant copies.
+  defp offload_cold(store) do
+    candidates = cold_persistent_archives(store)
+
+    candidates
+    |> Enum.reduce_while(:ok, fn subject, :ok ->
+      case offload(subject) do
+        {:error, _reason} = error -> {:halt, error}
+        _offloaded_or_skipped -> {:cont, :ok}
+      end
+    end)
+    |> case do
+      :ok when length(candidates) == @per_run -> {:snooze, 60}
+      result -> result
+    end
+  end
+
+  defp cold_persistent_archives(store) do
+    cold_before = DateTime.add(DateTime.utc_now(), -@persistent_cold_after_days, :day)
+
+    Repo.all(
+      from s in Sandbox,
+        where: s.persistent and s.state == :archived and s.archive_store == ^store,
+        where: s.archived_at < ^cold_before and is_nil(s.archive_upload_id),
+        where: not is_nil(s.archive_key) and s.archive_bytes > 0 and not is_nil(s.archive_sha256),
+        order_by: [asc: s.archived_at, asc: s.id],
+        limit: @per_run
+    )
+  end
+
+  defp offload_pressured(store, config, max_bytes) do
     budget = Map.get(config, "archive_budget_bytes", @default_archive_budget_bytes)
     budget_deficit = max(0, routed_bytes(store) - budget + 1)
 

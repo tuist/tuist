@@ -11,6 +11,11 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorker do
   archive tier and share the Mac hosts' disks with CI, so they are deleted
   after seven days paused or errored. Amp's contract allows it: the thread's
   next message spawns a fresh Orb and Amp sets the repository up again.
+  Persistent sandboxes are kept while paused or archived, however long,
+  unless their creator set a retention (`retention_days`), after which many
+  days asleep they are deleted: the archive tier moves them off their
+  nodes, and their archive is billed as storage
+  (`Tuist.Sandboxes.meter_storage/0`).
   """
   use Oban.Worker, queue: :default, max_attempts: 1
 
@@ -29,7 +34,8 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorker do
 
     Enum.each(
       Sandboxes.list_sandboxes_idle_before(DateTime.add(now, -@retention_days, :day)) ++
-        Sandboxes.list_sandboxes_idle_before(DateTime.add(now, -@macos_orb_retention_days, :day), :macos),
+        Sandboxes.list_sandboxes_idle_before(DateTime.add(now, -@macos_orb_retention_days, :day), :macos) ++
+        Sandboxes.list_persistent_past_retention(now),
       fn sandbox ->
         case Sandboxes.delete(sandbox) do
           {:ok, _deleted} ->

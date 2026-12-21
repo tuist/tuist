@@ -1261,10 +1261,39 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   Guest CPU never records activity on a non-Orb Mac: there `last_active_at`
   is the session lease, and a guest busy on its own (indexing, a simulator)
   kept a forgotten Mac and its CI slot running for as long as nobody used it.
+- Persistent sandboxes (`sandboxes.persistent`, `Query.run(:create)`'s
+  `persistent: true`, MCP `create_sandbox`, `tuist sandbox create
+  --persistent`): Linux only, since a Mac's memory restores only on the host
+  that saved it and Macs share their disks with CI; the changeset refuses
+  `darwin`, remote execution and a `lifetime_seconds` beside it, and `Query`
+  answers `persistent_unavailable` (422) while the archive tier is off. No
+  lifetime, so `expire_sandboxes/0` and `extend/2` skip it; the ordinary idle
+  pause sleeps it, and the archive tier takes it like an Orb
+  (`Archives.idle_paused_sessions/0`): after `archiveAfterHours`, as a cached
+  jail, and under disk pressure or `make_node_room/1`. That is the disk
+  answer: a sleeping one holds no node's budget beyond its pause window, and
+  the pressure sweep moves it sooner on a tight node. Its archive goes to the
+  in-rack store like any other, and `Archives.offload_oldest/2` moves one
+  that slept seven days without waking to account storage (Tigris) whatever
+  the pressure, so the rack holds only persistent archives in use.
+  Retention skips it while paused or archived, never while errored, unless
+  its creator set `retention_days` (`list_persistent_past_retention/1`).
+  `pause_long_running/0` caps it at 24 hours of continuous running like an
+  Orb, since it has no lifetime. Its archive is billed while
+  `archived`: `meter_storage/0` (`MeterStorageWorker`, every 15 minutes)
+  writes `sandbox_usage_events` rows with source `storage` and
+  `stored_mib_ms`, one per clock hour, moving `storage_metered_at` with a
+  conditional update so an interval bills once; `Analytics.billable_usage/3`
+  takes the account's free 10 GiB off each hour's total and returns the rest
+  as `linux_storage_gib_ms`, and `Pricing` prices it at $0.03 per GiB-month
+  into Linux compute units. The rate passes on our storage cost; persistent
+  sandboxes earn on compute. Every `UsageEvent` writer sets
+  `stored_mib_ms`: the buffer needs every field.
 - `Tuist.Sandboxes.Workers.RetentionWorker`: daily cron (shared crons in
   `Tuist.Oban.RuntimeConfig`) that deletes sandboxes paused, or errored,
   for longer than 14 days (both may still hold their disk; a failed macOS
-  create no longer does, see Invariants), falling back to
+  create no longer does, see Invariants), persistent ones only once errored,
+  falling back to
   the row's last update when the node paused the sandbox without the
   server recording `paused_at`.
 - Idle pauses: a create, a resume or an exec that leaves a sandbox

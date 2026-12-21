@@ -191,6 +191,7 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
         billed_cpu_ms: billed_ms,
         used_memory_bytes: 0,
         excess_memory_mib_ms: 0,
+        stored_mib_ms: 0,
         inserted_at: NaiveDateTime.from_iso8601!(at <> ".000000")
       }
     end

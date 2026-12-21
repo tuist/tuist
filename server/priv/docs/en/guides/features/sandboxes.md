@@ -446,6 +446,24 @@ A Linux sandbox reaches the internet by default. To limit what it can reach, giv
 - **IPv4 only.** Sandboxes have no IPv6 address. An allowlist takes up to 500 entries.
 - **macOS sandboxes don't take an allowlist yet.**
 
+## Persistent sandboxes {#persistent}
+
+A persistent sandbox is a Linux machine you keep: it has no lifetime, sleeps when nothing uses it, and wakes when you use it again. Use one for a long-lived dev box or an agent that comes back to the same machine over days.
+
+| Task | CLI | API | MCP |
+| --- | --- | --- | --- |
+| Create one | `tuist sandbox create --persistent` | `POST /api/accounts/{account_handle}/sandboxes` with `{"persistent": true}` | `create_sandbox` with `persistent: true` |
+| Delete it after a month asleep | `tuist sandbox create --persistent --retention-days 30` | `{"persistent": true, "retention_days": 30}` | `create_sandbox` with `persistent: true, retention_days: 30` |
+
+- **It sleeps when idle.** With no command, exec or SSH session running, it pauses like any sandbox. After a few hours paused, its files, and its memory when it can, move to object storage, so it holds no host's disk while it sleeps.
+- **Any command wakes it.** A paused one resumes in under a second. One asleep in storage is restored on any host with room, in about 15 seconds at the median and 45 seconds at the 90th percentile; it keeps its running processes when its memory was stored, and otherwise boots with its files.
+- **It's never deleted for inactivity**, only when you delete it or your account, unless you set `retention_days` when you create it: then it's deleted once it has slept that many days without waking. One that errored is still deleted after 14 days.
+- **It runs at most 24 hours at a time.** A persistent sandbox that has run for 24 hours without pausing has its commands cancelled and is paused with its files, like an Amp Orb; the next command wakes it.
+- **One you haven't used for a week sleeps further away.** After seven days asleep, its archive moves to object storage with redundant copies, and waking it may take a little longer.
+- **It has no lifetime**, so it takes no `lifetime_seconds` and there's nothing to extend. Commands keep their own timeouts.
+- **Linux only.** A Mac's memory can only be restored on the host that saved it, so macOS sandboxes keep their lifetime.
+- **You pay for its storage while it sleeps.** See [Pricing](#pricing).
+
 ## Snapshots {#snapshots}
 
 A snapshot saves a sandbox's files, so you can create new sandboxes that start with them: set up a project once, then give each agent task a fresh copy of it. It holds the sandbox's disks, not its memory, so processes in a new sandbox start afresh.
@@ -466,10 +484,11 @@ A snapshot saves a sandbox's files, so you can create new sandboxes that start w
 
 ## Pricing {#pricing}
 
-You pay for sandboxes while they run. Paused and archived sandboxes are free, and so is their disk. So are snapshots, for now.
+You pay for sandboxes while they run. Paused and archived sandboxes are free, and so is their disk, except a [persistent sandbox](#persistent) asleep in storage. Snapshots are free, for now.
 
 - **macOS**: $0.05 per minute, like a macOS runner minute, whatever the sandbox's shape. A Mac hosts two sandboxes at most, so the smaller shapes cost the same.
 - **Linux**: priced on the Linux runner rate card, $0.048 per vCPU-hour plus $0.006 per GiB-hour of memory. A Linux sandbox is billed for the CPU it uses, but never for less than its [guarantee](#guaranteed-cpu), and for its shape's memory, or more if its VM holds more. A 2 vCPU / 8 GiB hour costs the same as an hour on the 2 vCPU / 8 GB Linux runner, $0.144.
+- **Persistent sandbox storage**: the archives of your [persistent sandboxes](#persistent) asleep in storage are free up to 10 GiB in total, then $0.03 per GiB-month for the rest, by their stored size. Two sleeping sandboxes of 20 GiB each kept for a whole month cost (40 − 10) × $0.03 = $0.90.
 
 Sandboxes share your account's free monthly <.localized_link href="/guides/features/runners">runner</.localized_link> minutes, 100 macOS minutes and 2,500 Linux minutes, with runners. A Mac minute spends one free macOS minute. Linux usage spends the free Linux minutes by its value, at $0.0024 a minute. Sandbox usage appears on your invoice as runner compute, and the Usage page in your account shows it month by month. An account on the free plan can't create sandboxes once the free minutes are spent, until the next month; sandboxes already running keep running.
 
@@ -533,7 +552,7 @@ If your account stores its artifacts in its own S3 bucket, sandbox archives go t
 
 - **A command's record** (the command, its working directory, status and exit code) is kept for 7 days after it finishes. Tuist doesn't store the environment variables you pass to a command.
 - **A command's stdin, stdout and stderr** stay on the sandbox's own disk and are deleted with the sandbox.
-- **A sandbox paused or errored for 14 days is deleted**, with its disks and archive. Amp orbs follow Amp: Linux orbs are kept until Amp deletes them, and macOS orbs are deleted after 7 days.
+- **A sandbox paused or errored for 14 days is deleted**, with its disks and archive. [Persistent sandboxes](#persistent) are kept while they sleep, however long, until you delete them; an errored one is deleted after 14 days. Amp orbs follow Amp: Linux orbs are kept until Amp deletes them, and macOS orbs are deleted after 7 days.
 - **A snapshot is kept for a week by default.** See [Snapshots](#snapshots).
 - **Deleting a sandbox deletes its disks, memory and archive.** Delete sandboxes when you're done with them to remove what they hold sooner.
 

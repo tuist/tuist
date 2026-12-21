@@ -129,6 +129,9 @@ defmodule Tuist.Sandboxes do
   @active_cpu_ms_per_second 20
   # Nodes report every 30 seconds.
   @max_metered_interval_ms 60_000
+  # The longest interval one storage reading bills, so it fits the usage
+  # row's `duration_ms` (UInt32, about 49 days) after any outage of the meter.
+  @max_storage_interval_ms 30 * 86_400_000
 
   def default_template, do: @default_template
   def default_shape, do: @default_shape
@@ -755,7 +758,9 @@ defmodule Tuist.Sandboxes do
   Sandboxes paused, or errored, since before `cutoff`: both still hold
   their disk on the node until deleted. A sandbox the node reported as
   paused without the server pausing it has no `paused_at`; its last
-  update stands in.
+  update stands in. A persistent sandbox asleep (paused or archived) is
+  never listed: its creator asked to keep it. An errored one is, as it
+  needs a person (`:sandbox_recovery_required`) and holds its node's disk.
   """
   def list_sandboxes_idle_before(%DateTime{} = cutoff, orbs \\ :exclude) do
     orb_filter =
@@ -771,8 +776,24 @@ defmodule Tuist.Sandboxes do
         # An archived sandbox was paused too (its disks moved off the node),
         # and keeps that pause's retention.
         where:
-          (s.state in [:paused, :archived] and coalesce(s.paused_at, s.updated_at) < ^cutoff) or
+          (s.state in [:paused, :archived] and not s.persistent and coalesce(s.paused_at, s.updated_at) < ^cutoff) or
             (s.state == :error and s.updated_at < ^cutoff),
+        order_by: [asc: s.updated_at]
+    )
+  end
+
+  @doc """
+  Persistent sandboxes asleep (paused or archived) longer than the retention
+  their creator set (`retention_days`) at `now`. A wake ends the sleep, and
+  the next one counts from its own pause.
+  """
+  def list_persistent_past_retention(%DateTime{} = now) do
+    Repo.all(
+      from s in Sandbox,
+        where: s.persistent and not is_nil(s.retention_days) and s.state in [:paused, :archived],
+        where:
+          coalesce(s.paused_at, s.updated_at) <
+            fragment("?::timestamptz - make_interval(days => ?)", ^now, s.retention_days),
         order_by: [asc: s.updated_at]
     )
   end
@@ -2742,12 +2763,14 @@ defmodule Tuist.Sandboxes do
   end
 
   @doc """
-  Pauses Amp Orbs and agent-environment sandboxes that have run too long,
-  which have no lifetime (`expire_sandboxes/0` ends only API sandboxes):
+  Pauses Amp Orbs, agent-environment sandboxes and persistent sandboxes
+  that have run too long, which have no lifetime (`expire_sandboxes/0` ends
+  only API sandboxes that have one):
   one running #{@max_idle_running_hours} hours with no agent turn or command
   in flight (`pause_idle/2`), and any running #{@max_running_hours} hours,
   cancelling what runs in it. Their integrations resume them on the next
-  turn, and a paused one holds none of the account's limits. Run every five
+  turn, and a persistent one on its next command, and a paused one holds
+  none of the account's limits. Run every five
   minutes by `Workers.PauseLongRunningSandboxesWorker`.
   """
   @ran_too_long_note "tuist: the sandbox ran for #{@max_running_hours} hours, so this command was cancelled and the sandbox paused with its files. The next turn or command resumes it."
@@ -2760,7 +2783,7 @@ defmodule Tuist.Sandboxes do
     from(s in Sandbox,
       where:
         s.state == :running and s.running_since <= ^idle_before and
-          (not is_nil(s.amp_orb_id) or not is_nil(s.agent_environment_id)),
+          (not is_nil(s.amp_orb_id) or not is_nil(s.agent_environment_id) or s.persistent),
       order_by: [asc: s.running_since],
       limit: 100
     )
@@ -2792,6 +2815,84 @@ defmodule Tuist.Sandboxes do
       end,
       wait: false
     )
+  end
+
+  @doc """
+  Bills the archives of sleeping persistent sandboxes as storage: each one
+  archived (`state: :archived`) gets usage rows with source `storage`, one
+  per clock hour, for the time since its last reading, or since it was archived when that is
+  later, times its archive's size (`stored_mib_ms`), and its reading moves to
+  now. A paused sandbox still on its node's disk, a restore and a running
+  one are not billed for storage. The reading is a conditional update, so two
+  runs never bill one interval twice. Run every 15 minutes by
+  `Workers.MeterStorageWorker`; the interval between the last run and a
+  restore goes unbilled.
+  """
+  def meter_storage do
+    now = now()
+
+    from(s in Sandbox,
+      where: s.persistent and s.state == :archived and not is_nil(s.archived_at) and s.archive_bytes > 0,
+      order_by: [asc: s.storage_metered_at, asc: s.id]
+    )
+    |> Repo.all()
+    |> Enum.each(&meter_sandbox_storage(&1, now))
+  end
+
+  defp meter_sandbox_storage(%Sandbox{} = sandbox, now) do
+    from = Enum.max([sandbox.storage_metered_at || sandbox.archived_at, sandbox.archived_at], DateTime)
+    duration_ms = now |> DateTime.diff(from, :millisecond) |> max(0) |> min(@max_storage_interval_ms)
+
+    reading =
+      if sandbox.storage_metered_at,
+        do: dynamic([s], s.storage_metered_at == ^sandbox.storage_metered_at),
+        else: dynamic([s], is_nil(s.storage_metered_at))
+
+    query =
+      from(s in Sandbox,
+        where: s.id == ^sandbox.id and s.state == :archived and s.archived_at == ^sandbox.archived_at,
+        where: ^reading
+      )
+
+    with true <- duration_ms > 0,
+         {1, _} <- Repo.update_all(query, set: [storage_metered_at: now]) do
+      now
+      |> DateTime.add(-duration_ms, :millisecond)
+      |> storage_pieces(now)
+      |> Enum.each(fn {start, piece_ms} ->
+        UsageEvent.Buffer.insert(%{
+          id: UUIDv7.generate(),
+          account_id: sandbox.account_id,
+          sandbox_id: sandbox.id,
+          source: "storage",
+          vcpus: 0,
+          memory_mb: 0,
+          guaranteed_cpu_milli: 0,
+          duration_ms: piece_ms,
+          used_cpu_ms: 0,
+          billed_cpu_ms: 0,
+          used_memory_bytes: 0,
+          excess_memory_mib_ms: 0,
+          stored_mib_ms: div(sandbox.archive_bytes, 1024 * 1024) * piece_ms,
+          inserted_at: %{DateTime.to_naive(start) | microsecond: {0, 6}}
+        })
+      end)
+    end
+  end
+
+  # `[from, to)` cut at hour boundaries, each piece stamped with its start:
+  # the free storage is taken off per hour (`Tuist.Sandboxes.Analytics`), so
+  # a reading that covers hours the meter missed bills each hour on its own.
+  defp storage_pieces(from, to) do
+    from
+    |> Stream.unfold(fn start ->
+      if DateTime.before?(start, to) do
+        next_hour = DateTime.add(%{start | minute: 0, second: 0, microsecond: {0, 6}}, 1, :hour)
+        piece_end = Enum.min([next_hour, to], DateTime)
+        {{start, DateTime.diff(piece_end, start, :millisecond)}, piece_end}
+      end
+    end)
+    |> Enum.reject(fn {_start, ms} -> ms == 0 end)
   end
 
   defp commands_running?(%Sandbox{id: id}) do
@@ -4407,6 +4508,7 @@ defmodule Tuist.Sandboxes do
       billed_cpu_ms: max(div(guaranteed * duration_ms, 1000), used_ms),
       used_memory_bytes: memory_bytes || 0,
       excess_memory_mib_ms: div(excess_bytes, 1024 * 1024) * duration_ms,
+      stored_mib_ms: 0,
       inserted_at: DateTime.to_naive(at)
     }
   end

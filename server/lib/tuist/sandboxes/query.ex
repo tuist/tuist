@@ -37,7 +37,7 @@ defmodule Tuist.Sandboxes.Query do
 
   @max_range_seconds 90 * 86_400
   @no_filters %{"search" => nil, "status" => nil, "vcpus" => nil, "name" => nil, "labels" => nil}
-  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds name labels egress)
+  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds persistent retention_days name labels egress)
   @capacity_wait_ms 25_000
   # A read answers well inside an MCP client's 60-second tool timeout, and
   # returns as soon as new output arrives.
@@ -626,8 +626,13 @@ defmodule Tuist.Sandboxes.Query do
     attrs = for {key, value} <- params, key in @create_fields, into: %{}, do: {String.to_existing_atom(key), value}
     attrs = put_guarantee(attrs, params["guaranteed_vcpus"])
     # Sandboxes created here are the caller's to end; a lifetime ends the
-    # ones they forget (`Sandboxes.expire_sandboxes/0`).
-    attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
+    # ones they forget (`Sandboxes.expire_sandboxes/0`). A persistent one has
+    # none: it sleeps in the archive tier when idle instead.
+    attrs =
+      if attrs[:persistent] == true,
+        do: attrs,
+        else: Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
+
     # The most any command in it may hold: whoever reaches inside must cover it.
     attrs = Map.put(attrs, :guest_grant, CommandCredentials.creator_grant(boot_subject(params, created_by), account))
     # Whose per-member limit it counts against; never taken from `params`.
@@ -635,7 +640,8 @@ defmodule Tuist.Sandboxes.Query do
     # Who alone reaches inside under creator-only access when no user created it.
     attrs = Map.put(attrs, :created_by_account_token_id, creator_token_id(created_by))
 
-    with :ok <- limit_refused_creates(account) do
+    with :ok <- persistent_available(attrs),
+         :ok <- limit_refused_creates(account) do
       account |> create(attrs, params, created_by) |> count_refused_create(account)
     end
   end
@@ -741,6 +747,13 @@ defmodule Tuist.Sandboxes.Query do
   defp creator_token_id({:mcp_user, subject}), do: creator_token_id(subject)
   defp creator_token_id(%AuthenticatedAccount{issued_by: nil, token_id: id}), do: id
   defp creator_token_id(_subject), do: nil
+
+  # A persistent sandbox leaves its node's disk only through the archive
+  # tier; without it, every sleeping one would hold its disk for good.
+  defp persistent_available(%{persistent: true}),
+    do: if(Environment.sandbox_archive_after_hours(), do: :ok, else: {:error, :persistent_unavailable})
+
+  defp persistent_available(_attrs), do: :ok
 
   defp snapshots_available,
     do: if(Environment.sandbox_archive_after_hours(), do: :ok, else: {:error, :snapshots_unavailable})
@@ -953,6 +966,11 @@ defmodule Tuist.Sandboxes.Query do
       {:conflict, "snapshot_memory_unavailable",
        "The paused sandbox's memory cannot be kept: its host was updated since it paused, or it boots fresh on its next resume. Run a command in it, which resumes it, then snapshot it again."}
 
+  defp describe(:persistent_unavailable),
+    do:
+      {:unprocessable_entity, "persistent_unavailable",
+       "This server keeps no sandbox archives (`TUIST_SANDBOX_ARCHIVE_AFTER_HOURS` is unset), where persistent sandboxes sleep."}
+
   defp describe(:snapshots_unavailable),
     do:
       {:unprocessable_entity, "snapshots_unavailable",
@@ -1131,7 +1149,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:no_lifetime),
     do:
       {:conflict, "no_lifetime",
-       "The sandbox has no lifetime to extend: it belongs to an integration, such as an Amp Orb or a Claude session, which ends it, or it was created before sandboxes had lifetimes."}
+       "The sandbox has no lifetime to extend: it is persistent, it belongs to an integration, such as an Amp Orb or a Claude session, which ends it, or it was created before sandboxes had lifetimes."}
 
   defp describe(:stdin_offset_mismatch),
     do:
@@ -1365,7 +1383,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable desktop_view_unavailable desktop_view_unsupported element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable desktop_view_unavailable desktop_view_unsupported element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable persistent_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another
@@ -1435,6 +1453,8 @@ defmodule Tuist.Sandboxes.Query do
       :archive_bytes,
       :lifetime_seconds,
       :expires_at,
+      :persistent,
+      :retention_days,
       :name,
       :error_message,
       :inserted_at,

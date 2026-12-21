@@ -46,6 +46,8 @@ defmodule Tuist.Sandboxes.Sandbox do
   # chart's `sandboxes.maxCpu`, so the largest stays well below it.
   @guaranteed_cpu_choices [1000, 2000, 4000, 8000]
   @max_workspace_gb 100
+  # The longest retention a persistent sandbox takes: ten years.
+  @max_retention_days 3650
   # How long a sandbox created through the account API may run after each
   # create or resume (`lifetime_seconds`): two hours unless its creator asks
   # for between five minutes and a day, and extendable within the same range.
@@ -173,6 +175,15 @@ defmodule Tuist.Sandboxes.Sandbox do
     # hour's lifetime its session worker extends.
     field :lifetime_seconds, :integer
     field :expires_at, :utc_datetime
+    # A persistent Linux sandbox, which its creator asked for instead of a
+    # lifetime: it runs until it idles, sleeps paused and then archived, and
+    # retention never deletes it. Its archive is billed as storage while it
+    # sleeps, up to `storage_metered_at` (`Tuist.Sandboxes.meter_storage/0`).
+    field :persistent, :boolean, default: false
+    field :storage_metered_at, :utc_datetime
+    # Days a persistent sandbox may sleep before retention deletes it, when
+    # its creator set one; nil keeps it until it is deleted.
+    field :retention_days, :integer
     # Chosen by the creator or generated (`Names`), unique among the account's sandboxes that are
     # not deleted (`sandboxes_account_id_name_index`).
     field :name, :string
@@ -308,6 +319,8 @@ defmodule Tuist.Sandboxes.Sandbox do
       :workspace_gb,
       :guaranteed_cpu_milli,
       :lifetime_seconds,
+      :persistent,
+      :retention_days,
       :name,
       :labels,
       :guest_grant,
@@ -317,6 +330,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     ])
     |> validate_required(required_on_create(sandbox))
     |> validate_egress()
+    |> validate_persistent()
     |> validate_lifetime()
     |> validate_name()
     |> validate_labels()
@@ -363,6 +377,34 @@ defmodule Tuist.Sandboxes.Sandbox do
         changeset
     end
   end
+
+  # Persistent sandboxes are Linux only: a paused Mac's memory restores only
+  # on the host that saved it, and Macs share their disks with CI, so a Mac
+  # cannot sleep in the archive tier without losing its processes. A
+  # persistent sandbox replaces the lifetime rather than outliving it.
+  defp validate_persistent(changeset) do
+    cond do
+      get_field(changeset, :persistent) != true and not is_nil(get_field(changeset, :retention_days)) ->
+        add_error(changeset, :retention_days, "only a persistent sandbox takes a retention")
+
+      get_field(changeset, :persistent) != true ->
+        changeset
+
+      get_field(changeset, :platform) == :darwin or get_field(changeset, :purpose) == :remote_execution ->
+        add_error(changeset, :persistent, "only Linux sandboxes can be persistent")
+
+      not is_nil(get_field(changeset, :lifetime_seconds)) ->
+        add_error(changeset, :lifetime_seconds, "a persistent sandbox has no lifetime")
+
+      true ->
+        validate_number(changeset, :retention_days,
+          greater_than_or_equal_to: 1,
+          less_than_or_equal_to: @max_retention_days
+        )
+    end
+  end
+
+  def max_retention_days, do: @max_retention_days
 
   def name_valid?(name), do: is_binary(name) and String.length(name) in 1..@max_name_length and name =~ @name_format
 

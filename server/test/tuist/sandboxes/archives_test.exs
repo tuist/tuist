@@ -2858,6 +2858,32 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert length(all_enqueued(worker: DeleteArchiveCopyWorker)) == 4
     end
 
+    test "moves a persistent sandbox's archive untouched for a week to account storage without pressure", %{
+      account: account
+    } do
+      cold =
+        archived_orb(
+          account,
+          copy_metadata(account, "cold") ++ [amp_orb_id: nil, persistent: true, archived_at: hours_ago(8 * 24)]
+        )
+
+      # A persistent archive asleep under a week and a task sandbox's of any
+      # age stay in the rack while the store has room.
+      warm =
+        archived_orb(
+          account,
+          copy_metadata(account, "warm") ++ [amp_orb_id: nil, persistent: true, archived_at: hours_ago(6 * 24)]
+        )
+
+      task = archived_orb(account, copy_metadata(account, "task") ++ [archived_at: hours_ago(13 * 24)])
+      copy_storage(["cold"])
+
+      assert :ok = perform_job(OffloadArchivesWorker, %{store: "gra-v1", max_bytes: 0})
+      assert Repo.reload!(cold).archive_store == nil
+      assert Repo.reload!(warm).archive_store == "gra-v1"
+      assert Repo.reload!(task).archive_store == "gra-v1"
+    end
+
     test "physical pressure offloads only enough old data, counting pending reclamation", %{account: account} do
       oldest = archived_orb(account, copy_metadata(account, "old-data") ++ [archived_at: hours_ago(9)])
       newer = archived_orb(account, copy_metadata(account, "new-data") ++ [amp_orb_id: "newer"])

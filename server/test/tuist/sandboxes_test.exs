@@ -2588,7 +2588,7 @@ defmodule Tuist.SandboxesTest do
       for sandbox <- [restore, resume], do: assert(%Sandbox{state: :running} = Repo.reload!(sandbox))
     end
 
-    test "pause_long_running/0 pauses Orbs and agent sandboxes idle 12 h, and any after 24 h" do
+    test "pause_long_running/0 pauses Orbs, agent and persistent sandboxes idle 12 h, and any after 24 h" do
       account = account_fixture()
       environment = agent_environment_fixture(account: account)
 
@@ -2604,19 +2604,21 @@ defmodule Tuist.SandboxesTest do
       in_turn = long_running.(13, amp_orb_id: "orb-turn", residency_work_id: "amp:turn")
       hard = long_running.(25, amp_orb_id: "orb-hard", residency_work_id: "amp:long-turn")
       young = long_running.(11, amp_orb_id: "orb-young")
+      # A persistent sandbox has no lifetime to end it, so the cap does.
+      persistent = long_running.(25, persistent: true)
       # API sandboxes end by their lifetime instead.
       api = long_running.(25, [])
 
-      paused_ids = MapSet.new([idle_orb.id, idle_agent.id, hard.id])
+      paused_ids = MapSet.new([idle_orb.id, idle_agent.id, hard.id, persistent.id])
 
-      expect(Nodes, :call, 3, fn "node-a", "pause", %{sandbox_id: id}, _opts ->
+      expect(Nodes, :call, 4, fn "node-a", "pause", %{sandbox_id: id}, _opts ->
         assert id in paused_ids
         {:ok, %{}}
       end)
 
       Sandboxes.pause_long_running()
 
-      for sandbox <- [idle_orb, idle_agent, hard] do
+      for sandbox <- [idle_orb, idle_agent, hard, persistent] do
         assert %Sandbox{state: :paused, running_since: nil, residency_work_id: nil} = Repo.reload!(sandbox)
       end
 

@@ -147,7 +147,18 @@ defmodule Tuist.Sandboxes.Schemas do
           type: :integer,
           nullable: true,
           description:
-            "How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire."
+            "How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire."
+        },
+        persistent: %Schema{
+          type: :boolean,
+          description:
+            "Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps."
+        },
+        retention_days: %Schema{
+          type: :integer,
+          nullable: true,
+          description:
+            "For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted."
         },
         expires_at: %Schema{
           type: :string,
@@ -212,6 +223,19 @@ defmodule Tuist.Sandboxes.Schemas do
 
     shape()
     |> Map.put(:lifetime_seconds, lifetime())
+    |> Map.put(:persistent, %Schema{
+      type: :boolean,
+      default: false,
+      description:
+        "Linux only: create a persistent sandbox instead of one with a lifetime, so leave out `lifetime_seconds`. It runs until it is idle (no command, exec or SSH session), then sleeps: it pauses, and after a few hours paused its files, and its memory when it can, move to object storage. Any command or resume wakes it, in about 15 to 45 seconds from storage. It is never deleted for inactivity, only by a delete. It is billed for its CPU and memory while it runs, like any sandbox, and for its stored archive, per GiB-month, while it sleeps."
+    })
+    |> Map.put(:retention_days, %Schema{
+      type: :integer,
+      minimum: 1,
+      maximum: Sandbox.max_retention_days(),
+      description:
+        "With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted."
+    })
     |> Map.put(:name, %{
       name()
       | description:

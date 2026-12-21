@@ -838,6 +838,20 @@
                 </dt>
                 <dd>{TuistWeb.UsageLive.money_label(row.memory)}</dd>
               </div>
+              <div
+                :if={row.platform == :linux and row.storage_gib_months > 0}
+                data-part="line"
+                data-kind="storage"
+              >
+                <dt>
+                  {dgettext(
+                    "dashboard_usage",
+                    "%{count} GiB-months of persistent sandbox storage beyond the free 10 GiB",
+                    count: TuistWeb.UsageLive.vcpu_hours(row.storage_gib_months)
+                  )}
+                </dt>
+                <dd>{TuistWeb.UsageLive.money_label(row.storage)}</dd>
+              </div>
               <div :if={row.early_access_credit.amount > 0} data-part="line" data-kind="credit">
                 <dt>{dgettext("dashboard_usage", "Covered during early access")}</dt>
                 <dd>{TuistWeb.UsageLive.credit_label(row.early_access_credit)}</dd>
