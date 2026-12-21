@@ -625,6 +625,20 @@ defmodule Tuist.SandboxesTest do
       assert {:ok, %Sandbox{platform: :linux, state: :running}} = Sandboxes.create_sandbox(account, %{})
     end
 
+    test "opens a simulator's Mac under the cloud simulators flag instead of the sandbox platform flags" do
+      account = account_fixture()
+      stub(Tuist.FeatureFlags, :sandbox_platform_enabled?, fn _account, _platform -> false end)
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> false end)
+
+      assert {:error, {:platform_not_enabled, :darwin}} =
+               Sandboxes.create_sandbox(account, %{platform: :darwin}, simulator_host: true)
+
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> true end)
+      result = Sandboxes.create_sandbox(account, %{platform: :darwin}, simulator_host: true)
+      refute match?({:error, {:platform_not_enabled, _}}, result)
+      assert {:error, {:platform_not_enabled, :darwin}} = Sandboxes.create_sandbox(account, %{platform: :darwin})
+    end
+
     test "refuses a Linux VM on a Mac without its flag, or with an Xcode, before touching a node" do
       account = account_fixture()
       account_id = account.id

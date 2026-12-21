@@ -1009,7 +1009,7 @@ defmodule Tuist.Sandboxes do
            ),
          {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
          true <-
-           Tuist.FeatureFlags.sandbox_platform_enabled?(account, requested.platform) ||
+           platform_enabled?(account, requested) ||
              {:error, {:platform_not_enabled, requested.platform}},
          true <- not allowance_exhausted?(account, requested) || {:error, :allowance_exhausted},
          {:ok, sandbox} <-
@@ -1036,6 +1036,14 @@ defmodule Tuist.Sandboxes do
       result
     end
   end
+
+  # A simulator's host opens under the cloud simulators flag, which
+  # `Simulators.create/3` checks, and needs no sandbox platform flag.
+  defp platform_enabled?(account, %Sandbox{simulator_host: true}),
+    do: Tuist.FeatureFlags.cloud_simulators_enabled?(account)
+
+  defp platform_enabled?(account, %Sandbox{platform: platform}),
+    do: Tuist.FeatureFlags.sandbox_platform_enabled?(account, platform)
 
   @doc """
   Boots a simulator host no account owns, for the warm Android pool
@@ -1077,7 +1085,7 @@ defmodule Tuist.Sandboxes do
     requested = struct!(%{sandbox | account_id: account_id}, creator)
 
     with true <-
-           Tuist.FeatureFlags.sandbox_platform_enabled?(account, sandbox.platform) ||
+           platform_enabled?(account, sandbox) ||
              {:error, {:platform_not_enabled, sandbox.platform}},
          true <- not allowance_exhausted?(account, sandbox) || {:error, :allowance_exhausted},
          {:ok, value} <-
