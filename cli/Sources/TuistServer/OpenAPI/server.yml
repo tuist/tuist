@@ -1341,13 +1341,13 @@ components:
           x-struct:
           x-validate:
       required:
+        - end_at
         - page
-        - total_pages
         - page_size
         - total_count
+        - total_pages
         - has_next_page
         - has_previous_page
-        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -1541,8 +1541,8 @@ components:
                   x-struct:
                   x-validate:
               required:
-                - build_id
                 - git_branch
+                - build_id
                 - is_ci
                 - project_id
                 - build_system
@@ -8357,8 +8357,8 @@ components:
                   x-struct:
                   x-validate:
               required:
-                - build_id
                 - git_branch
+                - build_id
                 - is_ci
                 - project_id
                 - build_system
@@ -8450,10 +8450,10 @@ components:
               required:
                 - product
                 - currency
-                - measure
-                - period_start
-                - period_end
                 - account_name
+                - period_start
+                - measure
+                - period_end
                 - amount_cents
                 - threshold_cents
               type: object
@@ -8550,8 +8550,8 @@ components:
         - id
         - unit
         - value
-        - points
         - previous_value
+        - points
       title: PulseWidget
       type: object
       x-struct:
@@ -8896,13 +8896,13 @@ components:
               x-struct:
               x-validate:
           required:
+            - end_at
             - page
-            - total_pages
             - page_size
             - total_count
+            - total_pages
             - has_next_page
             - has_previous_page
-            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -9734,14 +9734,14 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - execution_ms
-              - queued_at
-              - status_code
               - mnemonic
+              - status_code
               - execution_path
               - cached_result
+              - queued_at
               - queue_ms
               - input_fetch_ms
+              - execution_ms
               - output_upload_ms
             title: BazelRemoteAction
             type: object
@@ -12241,13 +12241,19 @@ components:
           type: string
           x-struct:
           x-validate:
+        simulators_value_cents:
+          description: What that day's simulators and emulators are worth, before credits.
+          type: integer
+          x-struct:
+          x-validate:
         value_cents:
-          description: What that day's usage is worth, before credits.
+          description: What that day's usage is worth, before credits, simulators and emulators included.
           type: integer
           x-struct:
           x-validate:
       required:
         - date
+        - simulators_value_cents
         - value_cents
       title: SandboxUsageDay
       type: object
@@ -12361,14 +12367,14 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - execution_ms
-        - queued_at
-        - status_code
         - mnemonic
+        - status_code
         - execution_path
         - cached_result
+        - queued_at
         - queue_ms
         - input_fetch_ms
+        - execution_ms
         - output_upload_ms
       title: BazelRemoteAction
       type: object
@@ -13598,8 +13604,8 @@ components:
               x-struct:
               x-validate:
           required:
-            - build_id
             - git_branch
+            - build_id
             - is_ci
             - project_id
             - build_system
@@ -15365,6 +15371,57 @@ components:
       minimum: 1
       title: TestCaseEventsPageSize
       type: integer
+      x-struct:
+      x-validate:
+    SandboxUsageIOS:
+      additionalProperties: false
+      properties:
+        billed_cents:
+          description: 'What is billed: the value less the two credits.'
+          type: integer
+          x-struct:
+          x-validate:
+        free_minutes_credit_cents:
+          description: What the free monthly runner minutes covered.
+          type: integer
+          x-struct:
+          x-validate:
+        minutes:
+          description: Minutes iOS simulators ran this period, each counted on its own.
+          type: integer
+          x-struct:
+          x-validate:
+        previous_period_minutes:
+          description: Minutes iOS simulators ran in the period before.
+          type: integer
+          x-struct:
+          x-validate:
+        projected_minutes:
+          description: Where the period lands at its rate so far; null before a tenth of it has passed.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        trial_credit_cents:
+          description: What a runner trial covered.
+          type: integer
+          x-struct:
+          x-validate:
+        value_cents:
+          description: What their minutes are worth, before credits.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - billed_cents
+        - free_minutes_credit_cents
+        - minutes
+        - previous_period_minutes
+        - projected_minutes
+        - trial_credit_cents
+        - value_cents
+      title: SandboxUsageIOS
+      type: object
       x-struct:
       x-validate:
     RunnerVolumeJob:
@@ -18014,13 +18071,13 @@ components:
               x-struct:
               x-validate:
           required:
+            - end_at
             - page
-            - total_pages
             - page_size
             - total_count
+            - total_pages
             - has_next_page
             - has_previous_page
-            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -18059,8 +18116,8 @@ components:
         - events
         - warnings
         - issue
-        - latest_event
         - occurrence_series
+        - latest_event
       title: PulseErrorIssue
       type: object
       x-struct:
@@ -18169,7 +18226,7 @@ components:
       additionalProperties: false
       properties:
         billed_cents:
-          description: What both platforms bill this period.
+          description: What sandboxes, simulators and emulators bill this period together.
           type: integer
           x-struct:
           x-validate:
@@ -18187,13 +18244,19 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              simulators_value_cents:
+                description: What that day's simulators and emulators are worth, before credits.
+                type: integer
+                x-struct:
+                x-validate:
               value_cents:
-                description: What that day's usage is worth, before credits.
+                description: What that day's usage is worth, before credits, simulators and emulators included.
                 type: integer
                 x-struct:
                 x-validate:
             required:
               - date
+              - simulators_value_cents
               - value_cents
             title: SandboxUsageDay
             type: object
@@ -18360,8 +18423,138 @@ components:
           type: object
           x-struct:
           x-validate:
+        simulators:
+          additionalProperties: false
+          properties:
+            android:
+              additionalProperties: false
+              properties:
+                billed_cents:
+                  description: 'What is billed: the value less the two credits.'
+                  type: integer
+                  x-struct:
+                  x-validate:
+                free_minutes_credit_cents:
+                  description: What the free monthly runner minutes covered.
+                  type: integer
+                  x-struct:
+                  x-validate:
+                minutes:
+                  description: Minutes Android emulators ran this period, each counted on its own.
+                  type: integer
+                  x-struct:
+                  x-validate:
+                previous_period_minutes:
+                  description: Minutes Android emulators ran in the period before.
+                  type: integer
+                  x-struct:
+                  x-validate:
+                projected_minutes:
+                  description: Where the period lands at its rate so far; null before a tenth of it has passed.
+                  nullable: true
+                  type: integer
+                  x-struct:
+                  x-validate:
+                trial_credit_cents:
+                  description: What a runner trial covered.
+                  type: integer
+                  x-struct:
+                  x-validate:
+                value_cents:
+                  description: What their minutes are worth, before credits.
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - billed_cents
+                - free_minutes_credit_cents
+                - minutes
+                - previous_period_minutes
+                - projected_minutes
+                - trial_credit_cents
+                - value_cents
+              title: SandboxUsageAndroid
+              type: object
+              x-struct:
+              x-validate:
+            billed_cents:
+              description: What simulators and emulators bill this period.
+              type: integer
+              x-struct:
+              x-validate:
+            cents_per_minute:
+              description: What each simulator or emulator costs for every minute it runs.
+              type: number
+              x-struct:
+              x-validate:
+            ios:
+              additionalProperties: false
+              properties:
+                billed_cents:
+                  description: 'What is billed: the value less the two credits.'
+                  type: integer
+                  x-struct:
+                  x-validate:
+                free_minutes_credit_cents:
+                  description: What the free monthly runner minutes covered.
+                  type: integer
+                  x-struct:
+                  x-validate:
+                minutes:
+                  description: Minutes iOS simulators ran this period, each counted on its own.
+                  type: integer
+                  x-struct:
+                  x-validate:
+                previous_period_minutes:
+                  description: Minutes iOS simulators ran in the period before.
+                  type: integer
+                  x-struct:
+                  x-validate:
+                projected_minutes:
+                  description: Where the period lands at its rate so far; null before a tenth of it has passed.
+                  nullable: true
+                  type: integer
+                  x-struct:
+                  x-validate:
+                trial_credit_cents:
+                  description: What a runner trial covered.
+                  type: integer
+                  x-struct:
+                  x-validate:
+                value_cents:
+                  description: What their minutes are worth, before credits.
+                  type: integer
+                  x-struct:
+                  x-validate:
+              required:
+                - billed_cents
+                - free_minutes_credit_cents
+                - minutes
+                - previous_period_minutes
+                - projected_minutes
+                - trial_credit_cents
+                - value_cents
+              title: SandboxUsageIOS
+              type: object
+              x-struct:
+              x-validate:
+            value_cents:
+              description: What simulators and emulators are worth since their billing started, before credits.
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - android
+            - billed_cents
+            - cents_per_minute
+            - ios
+            - value_cents
+          title: SandboxUsageSimulators
+          type: object
+          x-struct:
+          x-validate:
         value_cents:
-          description: What both platforms' usage is worth, before credits.
+          description: What sandboxes, simulators and emulators are worth together, before credits.
           type: integer
           x-struct:
           x-validate:
@@ -18372,6 +18565,7 @@ components:
         - linux
         - macos
         - period
+        - simulators
         - value_cents
       title: SandboxUsage
       type: object
@@ -20962,8 +21156,8 @@ components:
               - id
               - unit
               - value
-              - points
               - previous_value
+              - points
             title: PulseWidget
             type: object
             x-struct:
@@ -22827,43 +23021,43 @@ components:
           x-validate:
       required:
         - platform
-        - arguments_truncated
-        - tool_version
-        - stdout_size_bytes
-        - sandbox_id
-        - do_not_cache
-        - worker
-        - arguments
-        - queue_ms
-        - working_directory
-        - status_message
         - timestamps
-        - action_digest
+        - status_code
+        - cached_result
+        - execution_path
+        - do_not_cache
+        - arguments
+        - stdout_truncated
+        - stdout_size_bytes
+        - output_count
+        - sandbox_id
+        - timeout_ms
+        - input_fetch_ms
+        - status_message
+        - worker
         - tool_name
         - stderr
-        - cached_result
-        - invocation_id
-        - output_paths
-        - configuration_id
-        - stdout
         - mnemonic
-        - execution_path
-        - stdout_truncated
-        - output_count
-        - environment
-        - exit_code
-        - queued_at
-        - id
-        - timeout_ms
-        - errors
-        - output_upload_ms
-        - target
-        - status_code
-        - execution_ms
-        - input_fetch_ms
+        - arguments_truncated
+        - stdout
         - stderr_size_bytes
+        - exit_code
+        - execution_ms
+        - id
+        - queue_ms
+        - errors
+        - tool_version
+        - queued_at
+        - configuration_id
+        - environment
+        - target
+        - output_upload_ms
         - stderr_truncated
+        - invocation_id
+        - action_digest
+        - working_directory
         - duration_ms
+        - output_paths
         - memory_gb
       title: BazelRemoteActionDetail
       type: object
@@ -25403,6 +25597,57 @@ components:
       type: integer
       x-struct:
       x-validate:
+    SandboxUsageAndroid:
+      additionalProperties: false
+      properties:
+        billed_cents:
+          description: 'What is billed: the value less the two credits.'
+          type: integer
+          x-struct:
+          x-validate:
+        free_minutes_credit_cents:
+          description: What the free monthly runner minutes covered.
+          type: integer
+          x-struct:
+          x-validate:
+        minutes:
+          description: Minutes Android emulators ran this period, each counted on its own.
+          type: integer
+          x-struct:
+          x-validate:
+        previous_period_minutes:
+          description: Minutes Android emulators ran in the period before.
+          type: integer
+          x-struct:
+          x-validate:
+        projected_minutes:
+          description: Where the period lands at its rate so far; null before a tenth of it has passed.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        trial_credit_cents:
+          description: What a runner trial covered.
+          type: integer
+          x-struct:
+          x-validate:
+        value_cents:
+          description: What their minutes are worth, before credits.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - billed_cents
+        - free_minutes_credit_cents
+        - minutes
+        - previous_period_minutes
+        - projected_minutes
+        - trial_credit_cents
+        - value_cents
+      title: SandboxUsageAndroid
+      type: object
+      x-struct:
+      x-validate:
     SandboxError:
       properties:
         code:
@@ -26869,6 +27114,136 @@ components:
         - size_bytes
         - url
       title: SimulatorRecorded
+      type: object
+      x-struct:
+      x-validate:
+    SandboxUsageSimulators:
+      additionalProperties: false
+      properties:
+        android:
+          additionalProperties: false
+          properties:
+            billed_cents:
+              description: 'What is billed: the value less the two credits.'
+              type: integer
+              x-struct:
+              x-validate:
+            free_minutes_credit_cents:
+              description: What the free monthly runner minutes covered.
+              type: integer
+              x-struct:
+              x-validate:
+            minutes:
+              description: Minutes Android emulators ran this period, each counted on its own.
+              type: integer
+              x-struct:
+              x-validate:
+            previous_period_minutes:
+              description: Minutes Android emulators ran in the period before.
+              type: integer
+              x-struct:
+              x-validate:
+            projected_minutes:
+              description: Where the period lands at its rate so far; null before a tenth of it has passed.
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            trial_credit_cents:
+              description: What a runner trial covered.
+              type: integer
+              x-struct:
+              x-validate:
+            value_cents:
+              description: What their minutes are worth, before credits.
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - billed_cents
+            - free_minutes_credit_cents
+            - minutes
+            - previous_period_minutes
+            - projected_minutes
+            - trial_credit_cents
+            - value_cents
+          title: SandboxUsageAndroid
+          type: object
+          x-struct:
+          x-validate:
+        billed_cents:
+          description: What simulators and emulators bill this period.
+          type: integer
+          x-struct:
+          x-validate:
+        cents_per_minute:
+          description: What each simulator or emulator costs for every minute it runs.
+          type: number
+          x-struct:
+          x-validate:
+        ios:
+          additionalProperties: false
+          properties:
+            billed_cents:
+              description: 'What is billed: the value less the two credits.'
+              type: integer
+              x-struct:
+              x-validate:
+            free_minutes_credit_cents:
+              description: What the free monthly runner minutes covered.
+              type: integer
+              x-struct:
+              x-validate:
+            minutes:
+              description: Minutes iOS simulators ran this period, each counted on its own.
+              type: integer
+              x-struct:
+              x-validate:
+            previous_period_minutes:
+              description: Minutes iOS simulators ran in the period before.
+              type: integer
+              x-struct:
+              x-validate:
+            projected_minutes:
+              description: Where the period lands at its rate so far; null before a tenth of it has passed.
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            trial_credit_cents:
+              description: What a runner trial covered.
+              type: integer
+              x-struct:
+              x-validate:
+            value_cents:
+              description: What their minutes are worth, before credits.
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - billed_cents
+            - free_minutes_credit_cents
+            - minutes
+            - previous_period_minutes
+            - projected_minutes
+            - trial_credit_cents
+            - value_cents
+          title: SandboxUsageIOS
+          type: object
+          x-struct:
+          x-validate:
+        value_cents:
+          description: What simulators and emulators are worth since their billing started, before credits.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - android
+        - billed_cents
+        - cents_per_minute
+        - ios
+        - value_cents
+      title: SandboxUsageSimulators
       type: object
       x-struct:
       x-validate:
@@ -39897,8 +40272,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - points
                         - previous_value
+                        - points
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -49359,13 +49734,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
+                      - end_at
                       - page
-                      - total_pages
                       - page_size
                       - total_count
+                      - total_pages
                       - has_next_page
                       - has_previous_page
-                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -49404,8 +49779,8 @@ paths:
                   - events
                   - warnings
                   - issue
-                  - latest_event
                   - occurrence_series
+                  - latest_event
                 title: PulseErrorIssue
                 type: object
                 x-struct:
@@ -52149,43 +52524,43 @@ paths:
                     x-validate:
                 required:
                   - platform
-                  - arguments_truncated
-                  - tool_version
-                  - stdout_size_bytes
-                  - sandbox_id
-                  - do_not_cache
-                  - worker
-                  - arguments
-                  - queue_ms
-                  - working_directory
-                  - status_message
                   - timestamps
-                  - action_digest
+                  - status_code
+                  - cached_result
+                  - execution_path
+                  - do_not_cache
+                  - arguments
+                  - stdout_truncated
+                  - stdout_size_bytes
+                  - output_count
+                  - sandbox_id
+                  - timeout_ms
+                  - input_fetch_ms
+                  - status_message
+                  - worker
                   - tool_name
                   - stderr
-                  - cached_result
-                  - invocation_id
-                  - output_paths
-                  - configuration_id
-                  - stdout
                   - mnemonic
-                  - execution_path
-                  - stdout_truncated
-                  - output_count
-                  - environment
-                  - exit_code
-                  - queued_at
-                  - id
-                  - timeout_ms
-                  - errors
-                  - output_upload_ms
-                  - target
-                  - status_code
-                  - execution_ms
-                  - input_fetch_ms
+                  - arguments_truncated
+                  - stdout
                   - stderr_size_bytes
+                  - exit_code
+                  - execution_ms
+                  - id
+                  - queue_ms
+                  - errors
+                  - tool_version
+                  - queued_at
+                  - configuration_id
+                  - environment
+                  - target
+                  - output_upload_ms
                   - stderr_truncated
+                  - invocation_id
+                  - action_digest
+                  - working_directory
                   - duration_ms
+                  - output_paths
                   - memory_gb
                 title: BazelRemoteActionDetail
                 type: object
@@ -54255,14 +54630,14 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - execution_ms
-                        - queued_at
-                        - status_code
                         - mnemonic
+                        - status_code
                         - execution_path
                         - cached_result
+                        - queued_at
                         - queue_ms
                         - input_fetch_ms
+                        - execution_ms
                         - output_upload_ms
                       title: BazelRemoteAction
                       type: object
@@ -61165,13 +61540,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
+                      - end_at
                       - page
-                      - total_pages
                       - page_size
                       - total_count
+                      - total_pages
                       - has_next_page
                       - has_previous_page
-                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -74983,7 +75358,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/usage:
     get:
       callbacks: {}
-      description: "What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`."
+      description: "What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card in `macos` and `linux`, and its Simulator usage card in `simulators`. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour; each iOS simulator and Android emulator per minute it runs, from simulator billing's start. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`."
       operationId: getSandboxUsage
       parameters:
         - description: ''
@@ -75003,7 +75378,7 @@ paths:
                 additionalProperties: false
                 properties:
                   billed_cents:
-                    description: What both platforms bill this period.
+                    description: What sandboxes, simulators and emulators bill this period together.
                     type: integer
                     x-struct:
                     x-validate:
@@ -75021,13 +75396,19 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        simulators_value_cents:
+                          description: What that day's simulators and emulators are worth, before credits.
+                          type: integer
+                          x-struct:
+                          x-validate:
                         value_cents:
-                          description: What that day's usage is worth, before credits.
+                          description: What that day's usage is worth, before credits, simulators and emulators included.
                           type: integer
                           x-struct:
                           x-validate:
                       required:
                         - date
+                        - simulators_value_cents
                         - value_cents
                       title: SandboxUsageDay
                       type: object
@@ -75194,8 +75575,138 @@ paths:
                     type: object
                     x-struct:
                     x-validate:
+                  simulators:
+                    additionalProperties: false
+                    properties:
+                      android:
+                        additionalProperties: false
+                        properties:
+                          billed_cents:
+                            description: 'What is billed: the value less the two credits.'
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          free_minutes_credit_cents:
+                            description: What the free monthly runner minutes covered.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          minutes:
+                            description: Minutes Android emulators ran this period, each counted on its own.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          previous_period_minutes:
+                            description: Minutes Android emulators ran in the period before.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          projected_minutes:
+                            description: Where the period lands at its rate so far; null before a tenth of it has passed.
+                            nullable: true
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          trial_credit_cents:
+                            description: What a runner trial covered.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          value_cents:
+                            description: What their minutes are worth, before credits.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                        required:
+                          - billed_cents
+                          - free_minutes_credit_cents
+                          - minutes
+                          - previous_period_minutes
+                          - projected_minutes
+                          - trial_credit_cents
+                          - value_cents
+                        title: SandboxUsageAndroid
+                        type: object
+                        x-struct:
+                        x-validate:
+                      billed_cents:
+                        description: What simulators and emulators bill this period.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      cents_per_minute:
+                        description: What each simulator or emulator costs for every minute it runs.
+                        type: number
+                        x-struct:
+                        x-validate:
+                      ios:
+                        additionalProperties: false
+                        properties:
+                          billed_cents:
+                            description: 'What is billed: the value less the two credits.'
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          free_minutes_credit_cents:
+                            description: What the free monthly runner minutes covered.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          minutes:
+                            description: Minutes iOS simulators ran this period, each counted on its own.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          previous_period_minutes:
+                            description: Minutes iOS simulators ran in the period before.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          projected_minutes:
+                            description: Where the period lands at its rate so far; null before a tenth of it has passed.
+                            nullable: true
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          trial_credit_cents:
+                            description: What a runner trial covered.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                          value_cents:
+                            description: What their minutes are worth, before credits.
+                            type: integer
+                            x-struct:
+                            x-validate:
+                        required:
+                          - billed_cents
+                          - free_minutes_credit_cents
+                          - minutes
+                          - previous_period_minutes
+                          - projected_minutes
+                          - trial_credit_cents
+                          - value_cents
+                        title: SandboxUsageIOS
+                        type: object
+                        x-struct:
+                        x-validate:
+                      value_cents:
+                        description: What simulators and emulators are worth since their billing started, before credits.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                    required:
+                      - android
+                      - billed_cents
+                      - cents_per_minute
+                      - ios
+                      - value_cents
+                    title: SandboxUsageSimulators
+                    type: object
+                    x-struct:
+                    x-validate:
                   value_cents:
-                    description: What both platforms' usage is worth, before credits.
+                    description: What sandboxes, simulators and emulators are worth together, before credits.
                     type: integer
                     x-struct:
                     x-validate:
@@ -75206,6 +75717,7 @@ paths:
                   - linux
                   - macos
                   - period
+                  - simulators
                   - value_cents
                 title: SandboxUsage
                 type: object
@@ -75239,7 +75751,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Get sandbox usage and charges for the current billing period.
+      summary: Get sandbox and simulator usage and charges for the current billing period.
       tags:
         - Sandboxes
   /api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete:

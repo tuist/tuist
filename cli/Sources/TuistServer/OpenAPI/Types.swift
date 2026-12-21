@@ -1603,9 +1603,9 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/tokens/{token_name}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/tokens/{token_name}/delete(revokeAccountToken)`.
     func revokeAccountToken(_ input: Operations.revokeAccountToken.Input) async throws -> Operations.revokeAccountToken.Output
-    /// Get sandbox usage and charges for the current billing period.
+    /// Get sandbox and simulator usage and charges for the current billing period.
     ///
-    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
+    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card in `macos` and `linux`, and its Simulator usage card in `simulators`. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour; each iOS simulator and Android emulator per minute it runs, from simulator billing's start. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/usage`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)`.
@@ -6139,9 +6139,9 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Get sandbox usage and charges for the current billing period.
+    /// Get sandbox and simulator usage and charges for the current billing period.
     ///
-    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
+    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card in `macos` and `linux`, and its Simulator usage card in `simulators`. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour; each iOS simulator and Android emulator per minute it runs, from simulator billing's start. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/usage`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)`.
@@ -26680,7 +26680,11 @@ public enum Components {
         public struct SandboxUsageDay: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxUsageDay/date`.
             public var date: Swift.String
-            /// What that day's usage is worth, before credits.
+            /// What that day's simulators and emulators are worth, before credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageDay/simulators_value_cents`.
+            public var simulators_value_cents: Swift.Int
+            /// What that day's usage is worth, before credits, simulators and emulators included.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxUsageDay/value_cents`.
             public var value_cents: Swift.Int
@@ -26688,16 +26692,20 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - date:
-            ///   - value_cents: What that day's usage is worth, before credits.
+            ///   - simulators_value_cents: What that day's simulators and emulators are worth, before credits.
+            ///   - value_cents: What that day's usage is worth, before credits, simulators and emulators included.
             public init(
                 date: Swift.String,
+                simulators_value_cents: Swift.Int,
                 value_cents: Swift.Int
             ) {
                 self.date = date
+                self.simulators_value_cents = simulators_value_cents
                 self.value_cents = value_cents
             }
             public enum CodingKeys: String, CodingKey {
                 case date
+                case simulators_value_cents
                 case value_cents
             }
             public init(from decoder: any Decoder) throws {
@@ -26706,12 +26714,17 @@ public enum Components {
                     Swift.String.self,
                     forKey: .date
                 )
+                self.simulators_value_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .simulators_value_cents
+                )
                 self.value_cents = try container.decode(
                     Swift.Int.self,
                     forKey: .value_cents
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "date",
+                    "simulators_value_cents",
                     "value_cents"
                 ])
             }
@@ -31248,6 +31261,113 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/TestCaseEventsPageSize`.
         public typealias TestCaseEventsPageSize = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/SandboxUsageIOS`.
+        public struct SandboxUsageIOS: Codable, Hashable, Sendable {
+            /// What is billed: the value less the two credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageIOS/billed_cents`.
+            public var billed_cents: Swift.Int
+            /// What the free monthly runner minutes covered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageIOS/free_minutes_credit_cents`.
+            public var free_minutes_credit_cents: Swift.Int
+            /// Minutes iOS simulators ran this period, each counted on its own.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageIOS/minutes`.
+            public var minutes: Swift.Int
+            /// Minutes iOS simulators ran in the period before.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageIOS/previous_period_minutes`.
+            public var previous_period_minutes: Swift.Int
+            /// Where the period lands at its rate so far; null before a tenth of it has passed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageIOS/projected_minutes`.
+            public var projected_minutes: Swift.Int?
+            /// What a runner trial covered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageIOS/trial_credit_cents`.
+            public var trial_credit_cents: Swift.Int
+            /// What their minutes are worth, before credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageIOS/value_cents`.
+            public var value_cents: Swift.Int
+            /// Creates a new `SandboxUsageIOS`.
+            ///
+            /// - Parameters:
+            ///   - billed_cents: What is billed: the value less the two credits.
+            ///   - free_minutes_credit_cents: What the free monthly runner minutes covered.
+            ///   - minutes: Minutes iOS simulators ran this period, each counted on its own.
+            ///   - previous_period_minutes: Minutes iOS simulators ran in the period before.
+            ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+            ///   - trial_credit_cents: What a runner trial covered.
+            ///   - value_cents: What their minutes are worth, before credits.
+            public init(
+                billed_cents: Swift.Int,
+                free_minutes_credit_cents: Swift.Int,
+                minutes: Swift.Int,
+                previous_period_minutes: Swift.Int,
+                projected_minutes: Swift.Int? = nil,
+                trial_credit_cents: Swift.Int,
+                value_cents: Swift.Int
+            ) {
+                self.billed_cents = billed_cents
+                self.free_minutes_credit_cents = free_minutes_credit_cents
+                self.minutes = minutes
+                self.previous_period_minutes = previous_period_minutes
+                self.projected_minutes = projected_minutes
+                self.trial_credit_cents = trial_credit_cents
+                self.value_cents = value_cents
+            }
+            public enum CodingKeys: String, CodingKey {
+                case billed_cents
+                case free_minutes_credit_cents
+                case minutes
+                case previous_period_minutes
+                case projected_minutes
+                case trial_credit_cents
+                case value_cents
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.billed_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .billed_cents
+                )
+                self.free_minutes_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .free_minutes_credit_cents
+                )
+                self.minutes = try container.decode(
+                    Swift.Int.self,
+                    forKey: .minutes
+                )
+                self.previous_period_minutes = try container.decode(
+                    Swift.Int.self,
+                    forKey: .previous_period_minutes
+                )
+                self.projected_minutes = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .projected_minutes
+                )
+                self.trial_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .trial_credit_cents
+                )
+                self.value_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .value_cents
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "billed_cents",
+                    "free_minutes_credit_cents",
+                    "minutes",
+                    "previous_period_minutes",
+                    "projected_minutes",
+                    "trial_credit_cents",
+                    "value_cents"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RunnerVolumeJob`.
         public struct RunnerVolumeJob: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RunnerVolumeJob/cache_hit`.
@@ -36074,7 +36194,7 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/SandboxUsage`.
         public struct SandboxUsage: Codable, Hashable, Sendable {
-            /// What both platforms bill this period.
+            /// What sandboxes, simulators and emulators bill this period together.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxUsage/billed_cents`.
             public var billed_cents: Swift.Int
@@ -36086,7 +36206,11 @@ public enum Components {
             public struct daysPayloadPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/SandboxUsage/daysPayload/date`.
                 public var date: Swift.String
-                /// What that day's usage is worth, before credits.
+                /// What that day's simulators and emulators are worth, before credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/daysPayload/simulators_value_cents`.
+                public var simulators_value_cents: Swift.Int
+                /// What that day's usage is worth, before credits, simulators and emulators included.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxUsage/daysPayload/value_cents`.
                 public var value_cents: Swift.Int
@@ -36094,16 +36218,20 @@ public enum Components {
                 ///
                 /// - Parameters:
                 ///   - date:
-                ///   - value_cents: What that day's usage is worth, before credits.
+                ///   - simulators_value_cents: What that day's simulators and emulators are worth, before credits.
+                ///   - value_cents: What that day's usage is worth, before credits, simulators and emulators included.
                 public init(
                     date: Swift.String,
+                    simulators_value_cents: Swift.Int,
                     value_cents: Swift.Int
                 ) {
                     self.date = date
+                    self.simulators_value_cents = simulators_value_cents
                     self.value_cents = value_cents
                 }
                 public enum CodingKeys: String, CodingKey {
                     case date
+                    case simulators_value_cents
                     case value_cents
                 }
                 public init(from decoder: any Decoder) throws {
@@ -36112,12 +36240,17 @@ public enum Components {
                         Swift.String.self,
                         forKey: .date
                     )
+                    self.simulators_value_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .simulators_value_cents
+                    )
                     self.value_cents = try container.decode(
                         Swift.Int.self,
                         forKey: .value_cents
                     )
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                         "date",
+                        "simulators_value_cents",
                         "value_cents"
                     ])
                 }
@@ -36462,20 +36595,314 @@ public enum Components {
             }
             /// - Remark: Generated from `#/components/schemas/SandboxUsage/period`.
             public var period: Components.Schemas.SandboxUsage.periodPayload
-            /// What both platforms' usage is worth, before credits.
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators`.
+            public struct simulatorsPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android`.
+                public struct androidPayload: Codable, Hashable, Sendable {
+                    /// What is billed: the value less the two credits.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android/billed_cents`.
+                    public var billed_cents: Swift.Int
+                    /// What the free monthly runner minutes covered.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android/free_minutes_credit_cents`.
+                    public var free_minutes_credit_cents: Swift.Int
+                    /// Minutes Android emulators ran this period, each counted on its own.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android/minutes`.
+                    public var minutes: Swift.Int
+                    /// Minutes Android emulators ran in the period before.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android/previous_period_minutes`.
+                    public var previous_period_minutes: Swift.Int
+                    /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android/projected_minutes`.
+                    public var projected_minutes: Swift.Int?
+                    /// What a runner trial covered.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android/trial_credit_cents`.
+                    public var trial_credit_cents: Swift.Int
+                    /// What their minutes are worth, before credits.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android/value_cents`.
+                    public var value_cents: Swift.Int
+                    /// Creates a new `androidPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - billed_cents: What is billed: the value less the two credits.
+                    ///   - free_minutes_credit_cents: What the free monthly runner minutes covered.
+                    ///   - minutes: Minutes Android emulators ran this period, each counted on its own.
+                    ///   - previous_period_minutes: Minutes Android emulators ran in the period before.
+                    ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+                    ///   - trial_credit_cents: What a runner trial covered.
+                    ///   - value_cents: What their minutes are worth, before credits.
+                    public init(
+                        billed_cents: Swift.Int,
+                        free_minutes_credit_cents: Swift.Int,
+                        minutes: Swift.Int,
+                        previous_period_minutes: Swift.Int,
+                        projected_minutes: Swift.Int? = nil,
+                        trial_credit_cents: Swift.Int,
+                        value_cents: Swift.Int
+                    ) {
+                        self.billed_cents = billed_cents
+                        self.free_minutes_credit_cents = free_minutes_credit_cents
+                        self.minutes = minutes
+                        self.previous_period_minutes = previous_period_minutes
+                        self.projected_minutes = projected_minutes
+                        self.trial_credit_cents = trial_credit_cents
+                        self.value_cents = value_cents
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case billed_cents
+                        case free_minutes_credit_cents
+                        case minutes
+                        case previous_period_minutes
+                        case projected_minutes
+                        case trial_credit_cents
+                        case value_cents
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.billed_cents = try container.decode(
+                            Swift.Int.self,
+                            forKey: .billed_cents
+                        )
+                        self.free_minutes_credit_cents = try container.decode(
+                            Swift.Int.self,
+                            forKey: .free_minutes_credit_cents
+                        )
+                        self.minutes = try container.decode(
+                            Swift.Int.self,
+                            forKey: .minutes
+                        )
+                        self.previous_period_minutes = try container.decode(
+                            Swift.Int.self,
+                            forKey: .previous_period_minutes
+                        )
+                        self.projected_minutes = try container.decodeIfPresent(
+                            Swift.Int.self,
+                            forKey: .projected_minutes
+                        )
+                        self.trial_credit_cents = try container.decode(
+                            Swift.Int.self,
+                            forKey: .trial_credit_cents
+                        )
+                        self.value_cents = try container.decode(
+                            Swift.Int.self,
+                            forKey: .value_cents
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "billed_cents",
+                            "free_minutes_credit_cents",
+                            "minutes",
+                            "previous_period_minutes",
+                            "projected_minutes",
+                            "trial_credit_cents",
+                            "value_cents"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/android`.
+                public var android: Components.Schemas.SandboxUsage.simulatorsPayload.androidPayload
+                /// What simulators and emulators bill this period.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/billed_cents`.
+                public var billed_cents: Swift.Int
+                /// What each simulator or emulator costs for every minute it runs.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/cents_per_minute`.
+                public var cents_per_minute: Swift.Double
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios`.
+                public struct iosPayload: Codable, Hashable, Sendable {
+                    /// What is billed: the value less the two credits.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios/billed_cents`.
+                    public var billed_cents: Swift.Int
+                    /// What the free monthly runner minutes covered.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios/free_minutes_credit_cents`.
+                    public var free_minutes_credit_cents: Swift.Int
+                    /// Minutes iOS simulators ran this period, each counted on its own.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios/minutes`.
+                    public var minutes: Swift.Int
+                    /// Minutes iOS simulators ran in the period before.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios/previous_period_minutes`.
+                    public var previous_period_minutes: Swift.Int
+                    /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios/projected_minutes`.
+                    public var projected_minutes: Swift.Int?
+                    /// What a runner trial covered.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios/trial_credit_cents`.
+                    public var trial_credit_cents: Swift.Int
+                    /// What their minutes are worth, before credits.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios/value_cents`.
+                    public var value_cents: Swift.Int
+                    /// Creates a new `iosPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - billed_cents: What is billed: the value less the two credits.
+                    ///   - free_minutes_credit_cents: What the free monthly runner minutes covered.
+                    ///   - minutes: Minutes iOS simulators ran this period, each counted on its own.
+                    ///   - previous_period_minutes: Minutes iOS simulators ran in the period before.
+                    ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+                    ///   - trial_credit_cents: What a runner trial covered.
+                    ///   - value_cents: What their minutes are worth, before credits.
+                    public init(
+                        billed_cents: Swift.Int,
+                        free_minutes_credit_cents: Swift.Int,
+                        minutes: Swift.Int,
+                        previous_period_minutes: Swift.Int,
+                        projected_minutes: Swift.Int? = nil,
+                        trial_credit_cents: Swift.Int,
+                        value_cents: Swift.Int
+                    ) {
+                        self.billed_cents = billed_cents
+                        self.free_minutes_credit_cents = free_minutes_credit_cents
+                        self.minutes = minutes
+                        self.previous_period_minutes = previous_period_minutes
+                        self.projected_minutes = projected_minutes
+                        self.trial_credit_cents = trial_credit_cents
+                        self.value_cents = value_cents
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case billed_cents
+                        case free_minutes_credit_cents
+                        case minutes
+                        case previous_period_minutes
+                        case projected_minutes
+                        case trial_credit_cents
+                        case value_cents
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.billed_cents = try container.decode(
+                            Swift.Int.self,
+                            forKey: .billed_cents
+                        )
+                        self.free_minutes_credit_cents = try container.decode(
+                            Swift.Int.self,
+                            forKey: .free_minutes_credit_cents
+                        )
+                        self.minutes = try container.decode(
+                            Swift.Int.self,
+                            forKey: .minutes
+                        )
+                        self.previous_period_minutes = try container.decode(
+                            Swift.Int.self,
+                            forKey: .previous_period_minutes
+                        )
+                        self.projected_minutes = try container.decodeIfPresent(
+                            Swift.Int.self,
+                            forKey: .projected_minutes
+                        )
+                        self.trial_credit_cents = try container.decode(
+                            Swift.Int.self,
+                            forKey: .trial_credit_cents
+                        )
+                        self.value_cents = try container.decode(
+                            Swift.Int.self,
+                            forKey: .value_cents
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "billed_cents",
+                            "free_minutes_credit_cents",
+                            "minutes",
+                            "previous_period_minutes",
+                            "projected_minutes",
+                            "trial_credit_cents",
+                            "value_cents"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/ios`.
+                public var ios: Components.Schemas.SandboxUsage.simulatorsPayload.iosPayload
+                /// What simulators and emulators are worth since their billing started, before credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators/value_cents`.
+                public var value_cents: Swift.Int
+                /// Creates a new `simulatorsPayload`.
+                ///
+                /// - Parameters:
+                ///   - android:
+                ///   - billed_cents: What simulators and emulators bill this period.
+                ///   - cents_per_minute: What each simulator or emulator costs for every minute it runs.
+                ///   - ios:
+                ///   - value_cents: What simulators and emulators are worth since their billing started, before credits.
+                public init(
+                    android: Components.Schemas.SandboxUsage.simulatorsPayload.androidPayload,
+                    billed_cents: Swift.Int,
+                    cents_per_minute: Swift.Double,
+                    ios: Components.Schemas.SandboxUsage.simulatorsPayload.iosPayload,
+                    value_cents: Swift.Int
+                ) {
+                    self.android = android
+                    self.billed_cents = billed_cents
+                    self.cents_per_minute = cents_per_minute
+                    self.ios = ios
+                    self.value_cents = value_cents
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case android
+                    case billed_cents
+                    case cents_per_minute
+                    case ios
+                    case value_cents
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.android = try container.decode(
+                        Components.Schemas.SandboxUsage.simulatorsPayload.androidPayload.self,
+                        forKey: .android
+                    )
+                    self.billed_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .billed_cents
+                    )
+                    self.cents_per_minute = try container.decode(
+                        Swift.Double.self,
+                        forKey: .cents_per_minute
+                    )
+                    self.ios = try container.decode(
+                        Components.Schemas.SandboxUsage.simulatorsPayload.iosPayload.self,
+                        forKey: .ios
+                    )
+                    self.value_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .value_cents
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "android",
+                        "billed_cents",
+                        "cents_per_minute",
+                        "ios",
+                        "value_cents"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/simulators`.
+            public var simulators: Components.Schemas.SandboxUsage.simulatorsPayload
+            /// What sandboxes, simulators and emulators are worth together, before credits.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxUsage/value_cents`.
             public var value_cents: Swift.Int
             /// Creates a new `SandboxUsage`.
             ///
             /// - Parameters:
-            ///   - billed_cents: What both platforms bill this period.
+            ///   - billed_cents: What sandboxes, simulators and emulators bill this period together.
             ///   - currency: The currency of every `_cents` amount, such as `USD`.
             ///   - days:
             ///   - linux:
             ///   - macos:
             ///   - period:
-            ///   - value_cents: What both platforms' usage is worth, before credits.
+            ///   - simulators:
+            ///   - value_cents: What sandboxes, simulators and emulators are worth together, before credits.
             public init(
                 billed_cents: Swift.Int,
                 currency: Swift.String,
@@ -36483,6 +36910,7 @@ public enum Components {
                 linux: Components.Schemas.SandboxUsage.linuxPayload,
                 macos: Components.Schemas.SandboxUsage.macosPayload,
                 period: Components.Schemas.SandboxUsage.periodPayload,
+                simulators: Components.Schemas.SandboxUsage.simulatorsPayload,
                 value_cents: Swift.Int
             ) {
                 self.billed_cents = billed_cents
@@ -36491,6 +36919,7 @@ public enum Components {
                 self.linux = linux
                 self.macos = macos
                 self.period = period
+                self.simulators = simulators
                 self.value_cents = value_cents
             }
             public enum CodingKeys: String, CodingKey {
@@ -36500,6 +36929,7 @@ public enum Components {
                 case linux
                 case macos
                 case period
+                case simulators
                 case value_cents
             }
             public init(from decoder: any Decoder) throws {
@@ -36528,6 +36958,10 @@ public enum Components {
                     Components.Schemas.SandboxUsage.periodPayload.self,
                     forKey: .period
                 )
+                self.simulators = try container.decode(
+                    Components.Schemas.SandboxUsage.simulatorsPayload.self,
+                    forKey: .simulators
+                )
                 self.value_cents = try container.decode(
                     Swift.Int.self,
                     forKey: .value_cents
@@ -36539,6 +36973,7 @@ public enum Components {
                     "linux",
                     "macos",
                     "period",
+                    "simulators",
                     "value_cents"
                 ])
             }
@@ -46859,6 +47294,113 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ModuleCacheTargetsPageSize`.
         public typealias ModuleCacheTargetsPageSize = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/SandboxUsageAndroid`.
+        public struct SandboxUsageAndroid: Codable, Hashable, Sendable {
+            /// What is billed: the value less the two credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageAndroid/billed_cents`.
+            public var billed_cents: Swift.Int
+            /// What the free monthly runner minutes covered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageAndroid/free_minutes_credit_cents`.
+            public var free_minutes_credit_cents: Swift.Int
+            /// Minutes Android emulators ran this period, each counted on its own.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageAndroid/minutes`.
+            public var minutes: Swift.Int
+            /// Minutes Android emulators ran in the period before.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageAndroid/previous_period_minutes`.
+            public var previous_period_minutes: Swift.Int
+            /// Where the period lands at its rate so far; null before a tenth of it has passed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageAndroid/projected_minutes`.
+            public var projected_minutes: Swift.Int?
+            /// What a runner trial covered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageAndroid/trial_credit_cents`.
+            public var trial_credit_cents: Swift.Int
+            /// What their minutes are worth, before credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageAndroid/value_cents`.
+            public var value_cents: Swift.Int
+            /// Creates a new `SandboxUsageAndroid`.
+            ///
+            /// - Parameters:
+            ///   - billed_cents: What is billed: the value less the two credits.
+            ///   - free_minutes_credit_cents: What the free monthly runner minutes covered.
+            ///   - minutes: Minutes Android emulators ran this period, each counted on its own.
+            ///   - previous_period_minutes: Minutes Android emulators ran in the period before.
+            ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+            ///   - trial_credit_cents: What a runner trial covered.
+            ///   - value_cents: What their minutes are worth, before credits.
+            public init(
+                billed_cents: Swift.Int,
+                free_minutes_credit_cents: Swift.Int,
+                minutes: Swift.Int,
+                previous_period_minutes: Swift.Int,
+                projected_minutes: Swift.Int? = nil,
+                trial_credit_cents: Swift.Int,
+                value_cents: Swift.Int
+            ) {
+                self.billed_cents = billed_cents
+                self.free_minutes_credit_cents = free_minutes_credit_cents
+                self.minutes = minutes
+                self.previous_period_minutes = previous_period_minutes
+                self.projected_minutes = projected_minutes
+                self.trial_credit_cents = trial_credit_cents
+                self.value_cents = value_cents
+            }
+            public enum CodingKeys: String, CodingKey {
+                case billed_cents
+                case free_minutes_credit_cents
+                case minutes
+                case previous_period_minutes
+                case projected_minutes
+                case trial_credit_cents
+                case value_cents
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.billed_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .billed_cents
+                )
+                self.free_minutes_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .free_minutes_credit_cents
+                )
+                self.minutes = try container.decode(
+                    Swift.Int.self,
+                    forKey: .minutes
+                )
+                self.previous_period_minutes = try container.decode(
+                    Swift.Int.self,
+                    forKey: .previous_period_minutes
+                )
+                self.projected_minutes = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .projected_minutes
+                )
+                self.trial_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .trial_credit_cents
+                )
+                self.value_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .value_cents
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "billed_cents",
+                    "free_minutes_credit_cents",
+                    "minutes",
+                    "previous_period_minutes",
+                    "projected_minutes",
+                    "trial_credit_cents",
+                    "value_cents"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SandboxError`.
         public struct SandboxError: Codable, Hashable, Sendable {
             /// A stable, machine-readable error code, such as `fleet_busy` or `account_limit`. Branch on it rather than on the message, which may change. Errors from before the sandbox code ran, such as authorization, have none.
@@ -49338,6 +49880,297 @@ public enum Components {
                     "mime_type",
                     "size_bytes",
                     "url"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators`.
+        public struct SandboxUsageSimulators: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android`.
+            public struct androidPayload: Codable, Hashable, Sendable {
+                /// What is billed: the value less the two credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android/billed_cents`.
+                public var billed_cents: Swift.Int
+                /// What the free monthly runner minutes covered.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android/free_minutes_credit_cents`.
+                public var free_minutes_credit_cents: Swift.Int
+                /// Minutes Android emulators ran this period, each counted on its own.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android/minutes`.
+                public var minutes: Swift.Int
+                /// Minutes Android emulators ran in the period before.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android/previous_period_minutes`.
+                public var previous_period_minutes: Swift.Int
+                /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android/projected_minutes`.
+                public var projected_minutes: Swift.Int?
+                /// What a runner trial covered.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android/trial_credit_cents`.
+                public var trial_credit_cents: Swift.Int
+                /// What their minutes are worth, before credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android/value_cents`.
+                public var value_cents: Swift.Int
+                /// Creates a new `androidPayload`.
+                ///
+                /// - Parameters:
+                ///   - billed_cents: What is billed: the value less the two credits.
+                ///   - free_minutes_credit_cents: What the free monthly runner minutes covered.
+                ///   - minutes: Minutes Android emulators ran this period, each counted on its own.
+                ///   - previous_period_minutes: Minutes Android emulators ran in the period before.
+                ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+                ///   - trial_credit_cents: What a runner trial covered.
+                ///   - value_cents: What their minutes are worth, before credits.
+                public init(
+                    billed_cents: Swift.Int,
+                    free_minutes_credit_cents: Swift.Int,
+                    minutes: Swift.Int,
+                    previous_period_minutes: Swift.Int,
+                    projected_minutes: Swift.Int? = nil,
+                    trial_credit_cents: Swift.Int,
+                    value_cents: Swift.Int
+                ) {
+                    self.billed_cents = billed_cents
+                    self.free_minutes_credit_cents = free_minutes_credit_cents
+                    self.minutes = minutes
+                    self.previous_period_minutes = previous_period_minutes
+                    self.projected_minutes = projected_minutes
+                    self.trial_credit_cents = trial_credit_cents
+                    self.value_cents = value_cents
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case billed_cents
+                    case free_minutes_credit_cents
+                    case minutes
+                    case previous_period_minutes
+                    case projected_minutes
+                    case trial_credit_cents
+                    case value_cents
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.billed_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .billed_cents
+                    )
+                    self.free_minutes_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .free_minutes_credit_cents
+                    )
+                    self.minutes = try container.decode(
+                        Swift.Int.self,
+                        forKey: .minutes
+                    )
+                    self.previous_period_minutes = try container.decode(
+                        Swift.Int.self,
+                        forKey: .previous_period_minutes
+                    )
+                    self.projected_minutes = try container.decodeIfPresent(
+                        Swift.Int.self,
+                        forKey: .projected_minutes
+                    )
+                    self.trial_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .trial_credit_cents
+                    )
+                    self.value_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .value_cents
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "billed_cents",
+                        "free_minutes_credit_cents",
+                        "minutes",
+                        "previous_period_minutes",
+                        "projected_minutes",
+                        "trial_credit_cents",
+                        "value_cents"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/android`.
+            public var android: Components.Schemas.SandboxUsageSimulators.androidPayload
+            /// What simulators and emulators bill this period.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/billed_cents`.
+            public var billed_cents: Swift.Int
+            /// What each simulator or emulator costs for every minute it runs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/cents_per_minute`.
+            public var cents_per_minute: Swift.Double
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios`.
+            public struct iosPayload: Codable, Hashable, Sendable {
+                /// What is billed: the value less the two credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios/billed_cents`.
+                public var billed_cents: Swift.Int
+                /// What the free monthly runner minutes covered.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios/free_minutes_credit_cents`.
+                public var free_minutes_credit_cents: Swift.Int
+                /// Minutes iOS simulators ran this period, each counted on its own.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios/minutes`.
+                public var minutes: Swift.Int
+                /// Minutes iOS simulators ran in the period before.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios/previous_period_minutes`.
+                public var previous_period_minutes: Swift.Int
+                /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios/projected_minutes`.
+                public var projected_minutes: Swift.Int?
+                /// What a runner trial covered.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios/trial_credit_cents`.
+                public var trial_credit_cents: Swift.Int
+                /// What their minutes are worth, before credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios/value_cents`.
+                public var value_cents: Swift.Int
+                /// Creates a new `iosPayload`.
+                ///
+                /// - Parameters:
+                ///   - billed_cents: What is billed: the value less the two credits.
+                ///   - free_minutes_credit_cents: What the free monthly runner minutes covered.
+                ///   - minutes: Minutes iOS simulators ran this period, each counted on its own.
+                ///   - previous_period_minutes: Minutes iOS simulators ran in the period before.
+                ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+                ///   - trial_credit_cents: What a runner trial covered.
+                ///   - value_cents: What their minutes are worth, before credits.
+                public init(
+                    billed_cents: Swift.Int,
+                    free_minutes_credit_cents: Swift.Int,
+                    minutes: Swift.Int,
+                    previous_period_minutes: Swift.Int,
+                    projected_minutes: Swift.Int? = nil,
+                    trial_credit_cents: Swift.Int,
+                    value_cents: Swift.Int
+                ) {
+                    self.billed_cents = billed_cents
+                    self.free_minutes_credit_cents = free_minutes_credit_cents
+                    self.minutes = minutes
+                    self.previous_period_minutes = previous_period_minutes
+                    self.projected_minutes = projected_minutes
+                    self.trial_credit_cents = trial_credit_cents
+                    self.value_cents = value_cents
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case billed_cents
+                    case free_minutes_credit_cents
+                    case minutes
+                    case previous_period_minutes
+                    case projected_minutes
+                    case trial_credit_cents
+                    case value_cents
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.billed_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .billed_cents
+                    )
+                    self.free_minutes_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .free_minutes_credit_cents
+                    )
+                    self.minutes = try container.decode(
+                        Swift.Int.self,
+                        forKey: .minutes
+                    )
+                    self.previous_period_minutes = try container.decode(
+                        Swift.Int.self,
+                        forKey: .previous_period_minutes
+                    )
+                    self.projected_minutes = try container.decodeIfPresent(
+                        Swift.Int.self,
+                        forKey: .projected_minutes
+                    )
+                    self.trial_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .trial_credit_cents
+                    )
+                    self.value_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .value_cents
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "billed_cents",
+                        "free_minutes_credit_cents",
+                        "minutes",
+                        "previous_period_minutes",
+                        "projected_minutes",
+                        "trial_credit_cents",
+                        "value_cents"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/ios`.
+            public var ios: Components.Schemas.SandboxUsageSimulators.iosPayload
+            /// What simulators and emulators are worth since their billing started, before credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageSimulators/value_cents`.
+            public var value_cents: Swift.Int
+            /// Creates a new `SandboxUsageSimulators`.
+            ///
+            /// - Parameters:
+            ///   - android:
+            ///   - billed_cents: What simulators and emulators bill this period.
+            ///   - cents_per_minute: What each simulator or emulator costs for every minute it runs.
+            ///   - ios:
+            ///   - value_cents: What simulators and emulators are worth since their billing started, before credits.
+            public init(
+                android: Components.Schemas.SandboxUsageSimulators.androidPayload,
+                billed_cents: Swift.Int,
+                cents_per_minute: Swift.Double,
+                ios: Components.Schemas.SandboxUsageSimulators.iosPayload,
+                value_cents: Swift.Int
+            ) {
+                self.android = android
+                self.billed_cents = billed_cents
+                self.cents_per_minute = cents_per_minute
+                self.ios = ios
+                self.value_cents = value_cents
+            }
+            public enum CodingKeys: String, CodingKey {
+                case android
+                case billed_cents
+                case cents_per_minute
+                case ios
+                case value_cents
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.android = try container.decode(
+                    Components.Schemas.SandboxUsageSimulators.androidPayload.self,
+                    forKey: .android
+                )
+                self.billed_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .billed_cents
+                )
+                self.cents_per_minute = try container.decode(
+                    Swift.Double.self,
+                    forKey: .cents_per_minute
+                )
+                self.ios = try container.decode(
+                    Components.Schemas.SandboxUsageSimulators.iosPayload.self,
+                    forKey: .ios
+                )
+                self.value_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .value_cents
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "android",
+                    "billed_cents",
+                    "cents_per_minute",
+                    "ios",
+                    "value_cents"
                 ])
             }
         }
@@ -189239,9 +190072,9 @@ public enum Operations {
             }
         }
     }
-    /// Get sandbox usage and charges for the current billing period.
+    /// Get sandbox and simulator usage and charges for the current billing period.
     ///
-    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
+    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card in `macos` and `linux`, and its Simulator usage card in `simulators`. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour; each iOS simulator and Android emulator per minute it runs, from simulator billing's start. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/usage`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)`.
@@ -189294,7 +190127,7 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// What both platforms bill this period.
+                        /// What sandboxes, simulators and emulators bill this period together.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/billed_cents`.
                         public var billed_cents: Swift.Int
@@ -189306,7 +190139,11 @@ public enum Operations {
                         public struct daysPayloadPayload: Codable, Hashable, Sendable {
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/daysPayload/date`.
                             public var date: Swift.String
-                            /// What that day's usage is worth, before credits.
+                            /// What that day's simulators and emulators are worth, before credits.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/daysPayload/simulators_value_cents`.
+                            public var simulators_value_cents: Swift.Int
+                            /// What that day's usage is worth, before credits, simulators and emulators included.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/daysPayload/value_cents`.
                             public var value_cents: Swift.Int
@@ -189314,16 +190151,20 @@ public enum Operations {
                             ///
                             /// - Parameters:
                             ///   - date:
-                            ///   - value_cents: What that day's usage is worth, before credits.
+                            ///   - simulators_value_cents: What that day's simulators and emulators are worth, before credits.
+                            ///   - value_cents: What that day's usage is worth, before credits, simulators and emulators included.
                             public init(
                                 date: Swift.String,
+                                simulators_value_cents: Swift.Int,
                                 value_cents: Swift.Int
                             ) {
                                 self.date = date
+                                self.simulators_value_cents = simulators_value_cents
                                 self.value_cents = value_cents
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case date
+                                case simulators_value_cents
                                 case value_cents
                             }
                             public init(from decoder: any Decoder) throws {
@@ -189332,12 +190173,17 @@ public enum Operations {
                                     Swift.String.self,
                                     forKey: .date
                                 )
+                                self.simulators_value_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .simulators_value_cents
+                                )
                                 self.value_cents = try container.decode(
                                     Swift.Int.self,
                                     forKey: .value_cents
                                 )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "date",
+                                    "simulators_value_cents",
                                     "value_cents"
                                 ])
                             }
@@ -189682,20 +190528,314 @@ public enum Operations {
                         }
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/period`.
                         public var period: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.periodPayload
-                        /// What both platforms' usage is worth, before credits.
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators`.
+                        public struct simulatorsPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android`.
+                            public struct androidPayload: Codable, Hashable, Sendable {
+                                /// What is billed: the value less the two credits.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android/billed_cents`.
+                                public var billed_cents: Swift.Int
+                                /// What the free monthly runner minutes covered.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android/free_minutes_credit_cents`.
+                                public var free_minutes_credit_cents: Swift.Int
+                                /// Minutes Android emulators ran this period, each counted on its own.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android/minutes`.
+                                public var minutes: Swift.Int
+                                /// Minutes Android emulators ran in the period before.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android/previous_period_minutes`.
+                                public var previous_period_minutes: Swift.Int
+                                /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android/projected_minutes`.
+                                public var projected_minutes: Swift.Int?
+                                /// What a runner trial covered.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android/trial_credit_cents`.
+                                public var trial_credit_cents: Swift.Int
+                                /// What their minutes are worth, before credits.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android/value_cents`.
+                                public var value_cents: Swift.Int
+                                /// Creates a new `androidPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - billed_cents: What is billed: the value less the two credits.
+                                ///   - free_minutes_credit_cents: What the free monthly runner minutes covered.
+                                ///   - minutes: Minutes Android emulators ran this period, each counted on its own.
+                                ///   - previous_period_minutes: Minutes Android emulators ran in the period before.
+                                ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+                                ///   - trial_credit_cents: What a runner trial covered.
+                                ///   - value_cents: What their minutes are worth, before credits.
+                                public init(
+                                    billed_cents: Swift.Int,
+                                    free_minutes_credit_cents: Swift.Int,
+                                    minutes: Swift.Int,
+                                    previous_period_minutes: Swift.Int,
+                                    projected_minutes: Swift.Int? = nil,
+                                    trial_credit_cents: Swift.Int,
+                                    value_cents: Swift.Int
+                                ) {
+                                    self.billed_cents = billed_cents
+                                    self.free_minutes_credit_cents = free_minutes_credit_cents
+                                    self.minutes = minutes
+                                    self.previous_period_minutes = previous_period_minutes
+                                    self.projected_minutes = projected_minutes
+                                    self.trial_credit_cents = trial_credit_cents
+                                    self.value_cents = value_cents
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case billed_cents
+                                    case free_minutes_credit_cents
+                                    case minutes
+                                    case previous_period_minutes
+                                    case projected_minutes
+                                    case trial_credit_cents
+                                    case value_cents
+                                }
+                                public init(from decoder: any Decoder) throws {
+                                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                                    self.billed_cents = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .billed_cents
+                                    )
+                                    self.free_minutes_credit_cents = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .free_minutes_credit_cents
+                                    )
+                                    self.minutes = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .minutes
+                                    )
+                                    self.previous_period_minutes = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .previous_period_minutes
+                                    )
+                                    self.projected_minutes = try container.decodeIfPresent(
+                                        Swift.Int.self,
+                                        forKey: .projected_minutes
+                                    )
+                                    self.trial_credit_cents = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .trial_credit_cents
+                                    )
+                                    self.value_cents = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .value_cents
+                                    )
+                                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                        "billed_cents",
+                                        "free_minutes_credit_cents",
+                                        "minutes",
+                                        "previous_period_minutes",
+                                        "projected_minutes",
+                                        "trial_credit_cents",
+                                        "value_cents"
+                                    ])
+                                }
+                            }
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/android`.
+                            public var android: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload.androidPayload
+                            /// What simulators and emulators bill this period.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/billed_cents`.
+                            public var billed_cents: Swift.Int
+                            /// What each simulator or emulator costs for every minute it runs.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/cents_per_minute`.
+                            public var cents_per_minute: Swift.Double
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios`.
+                            public struct iosPayload: Codable, Hashable, Sendable {
+                                /// What is billed: the value less the two credits.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios/billed_cents`.
+                                public var billed_cents: Swift.Int
+                                /// What the free monthly runner minutes covered.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios/free_minutes_credit_cents`.
+                                public var free_minutes_credit_cents: Swift.Int
+                                /// Minutes iOS simulators ran this period, each counted on its own.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios/minutes`.
+                                public var minutes: Swift.Int
+                                /// Minutes iOS simulators ran in the period before.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios/previous_period_minutes`.
+                                public var previous_period_minutes: Swift.Int
+                                /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios/projected_minutes`.
+                                public var projected_minutes: Swift.Int?
+                                /// What a runner trial covered.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios/trial_credit_cents`.
+                                public var trial_credit_cents: Swift.Int
+                                /// What their minutes are worth, before credits.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios/value_cents`.
+                                public var value_cents: Swift.Int
+                                /// Creates a new `iosPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - billed_cents: What is billed: the value less the two credits.
+                                ///   - free_minutes_credit_cents: What the free monthly runner minutes covered.
+                                ///   - minutes: Minutes iOS simulators ran this period, each counted on its own.
+                                ///   - previous_period_minutes: Minutes iOS simulators ran in the period before.
+                                ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+                                ///   - trial_credit_cents: What a runner trial covered.
+                                ///   - value_cents: What their minutes are worth, before credits.
+                                public init(
+                                    billed_cents: Swift.Int,
+                                    free_minutes_credit_cents: Swift.Int,
+                                    minutes: Swift.Int,
+                                    previous_period_minutes: Swift.Int,
+                                    projected_minutes: Swift.Int? = nil,
+                                    trial_credit_cents: Swift.Int,
+                                    value_cents: Swift.Int
+                                ) {
+                                    self.billed_cents = billed_cents
+                                    self.free_minutes_credit_cents = free_minutes_credit_cents
+                                    self.minutes = minutes
+                                    self.previous_period_minutes = previous_period_minutes
+                                    self.projected_minutes = projected_minutes
+                                    self.trial_credit_cents = trial_credit_cents
+                                    self.value_cents = value_cents
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case billed_cents
+                                    case free_minutes_credit_cents
+                                    case minutes
+                                    case previous_period_minutes
+                                    case projected_minutes
+                                    case trial_credit_cents
+                                    case value_cents
+                                }
+                                public init(from decoder: any Decoder) throws {
+                                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                                    self.billed_cents = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .billed_cents
+                                    )
+                                    self.free_minutes_credit_cents = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .free_minutes_credit_cents
+                                    )
+                                    self.minutes = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .minutes
+                                    )
+                                    self.previous_period_minutes = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .previous_period_minutes
+                                    )
+                                    self.projected_minutes = try container.decodeIfPresent(
+                                        Swift.Int.self,
+                                        forKey: .projected_minutes
+                                    )
+                                    self.trial_credit_cents = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .trial_credit_cents
+                                    )
+                                    self.value_cents = try container.decode(
+                                        Swift.Int.self,
+                                        forKey: .value_cents
+                                    )
+                                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                        "billed_cents",
+                                        "free_minutes_credit_cents",
+                                        "minutes",
+                                        "previous_period_minutes",
+                                        "projected_minutes",
+                                        "trial_credit_cents",
+                                        "value_cents"
+                                    ])
+                                }
+                            }
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/ios`.
+                            public var ios: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload.iosPayload
+                            /// What simulators and emulators are worth since their billing started, before credits.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators/value_cents`.
+                            public var value_cents: Swift.Int
+                            /// Creates a new `simulatorsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - android:
+                            ///   - billed_cents: What simulators and emulators bill this period.
+                            ///   - cents_per_minute: What each simulator or emulator costs for every minute it runs.
+                            ///   - ios:
+                            ///   - value_cents: What simulators and emulators are worth since their billing started, before credits.
+                            public init(
+                                android: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload.androidPayload,
+                                billed_cents: Swift.Int,
+                                cents_per_minute: Swift.Double,
+                                ios: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload.iosPayload,
+                                value_cents: Swift.Int
+                            ) {
+                                self.android = android
+                                self.billed_cents = billed_cents
+                                self.cents_per_minute = cents_per_minute
+                                self.ios = ios
+                                self.value_cents = value_cents
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case android
+                                case billed_cents
+                                case cents_per_minute
+                                case ios
+                                case value_cents
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.android = try container.decode(
+                                    Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload.androidPayload.self,
+                                    forKey: .android
+                                )
+                                self.billed_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .billed_cents
+                                )
+                                self.cents_per_minute = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .cents_per_minute
+                                )
+                                self.ios = try container.decode(
+                                    Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload.iosPayload.self,
+                                    forKey: .ios
+                                )
+                                self.value_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .value_cents
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "android",
+                                    "billed_cents",
+                                    "cents_per_minute",
+                                    "ios",
+                                    "value_cents"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/simulators`.
+                        public var simulators: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload
+                        /// What sandboxes, simulators and emulators are worth together, before credits.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/value_cents`.
                         public var value_cents: Swift.Int
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
-                        ///   - billed_cents: What both platforms bill this period.
+                        ///   - billed_cents: What sandboxes, simulators and emulators bill this period together.
                         ///   - currency: The currency of every `_cents` amount, such as `USD`.
                         ///   - days:
                         ///   - linux:
                         ///   - macos:
                         ///   - period:
-                        ///   - value_cents: What both platforms' usage is worth, before credits.
+                        ///   - simulators:
+                        ///   - value_cents: What sandboxes, simulators and emulators are worth together, before credits.
                         public init(
                             billed_cents: Swift.Int,
                             currency: Swift.String,
@@ -189703,6 +190843,7 @@ public enum Operations {
                             linux: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.linuxPayload,
                             macos: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.macosPayload,
                             period: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.periodPayload,
+                            simulators: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload,
                             value_cents: Swift.Int
                         ) {
                             self.billed_cents = billed_cents
@@ -189711,6 +190852,7 @@ public enum Operations {
                             self.linux = linux
                             self.macos = macos
                             self.period = period
+                            self.simulators = simulators
                             self.value_cents = value_cents
                         }
                         public enum CodingKeys: String, CodingKey {
@@ -189720,6 +190862,7 @@ public enum Operations {
                             case linux
                             case macos
                             case period
+                            case simulators
                             case value_cents
                         }
                         public init(from decoder: any Decoder) throws {
@@ -189748,6 +190891,10 @@ public enum Operations {
                                 Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.periodPayload.self,
                                 forKey: .period
                             )
+                            self.simulators = try container.decode(
+                                Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.simulatorsPayload.self,
+                                forKey: .simulators
+                            )
                             self.value_cents = try container.decode(
                                 Swift.Int.self,
                                 forKey: .value_cents
@@ -189759,6 +190906,7 @@ public enum Operations {
                                 "linux",
                                 "macos",
                                 "period",
+                                "simulators",
                                 "value_cents"
                             ])
                         }

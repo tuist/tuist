@@ -72,15 +72,16 @@ enum SandboxOutput {
         ].joined(separator: "\n")
     }
 
-    /// A receipt in the dashboard's words: each platform that ran with its quantity and rate, the credits taken off
-    /// its value, what is billed, and the pace sentence.
+    /// A receipt in the dashboard's words: each platform, and each kind of simulator, that ran with its quantity and
+    /// rate, the credits taken off its value, what is billed, and the pace sentence.
     static func usage(_ usage: SandboxUsage, account: String) -> String {
         let money = { (cents: Int) -> String in
             let amount = String(format: "%.2f", Double(abs(cents)) / 100)
             let value = usage.currency == "USD" ? "$\(amount)" : "\(amount) \(usage.currency)"
             return cents < 0 ? "−\(value)" : value
         }
-        let (macos, linux) = (usage.macos, usage.linux)
+        let (macos, linux, simulators) = (usage.macos, usage.linux, usage.simulators)
+        let perMinute = { (minutes: Int) in "\(minutes.formatted()) min × \(money(Int(simulators.cents_per_minute)))/min" }
         let platforms = [
             macos.value_cents > 0
                 ? ("macOS", "\(macos.minutes.formatted()) min × \(money(Int(macos.cents_per_minute)))/min", macos.value_cents) :
@@ -91,23 +92,34 @@ enum SandboxOutput {
                     "\(String(format: "%.1f", linux.vcpu_hours)) vCPU-h, \(String(format: "%.1f", linux.memory_gib_hours)) GiB-h",
                     linux.value_cents
                 ) : nil,
+            simulators.ios.value_cents > 0 ? ("iOS", perMinute(simulators.ios.minutes), simulators.ios.value_cents) : nil,
+            simulators.android.value_cents > 0
+                ? ("Android", perMinute(simulators.android.minutes), simulators.android.value_cents) : nil,
         ].compactMap { $0 }
         let credits = [
             ("Early access", macos.early_access_credit_cents + linux.early_access_credit_cents),
-            ("Covered by your trial", macos.trial_credit_cents + linux.trial_credit_cents),
-            ("Free runner minutes", macos.free_minutes_credit_cents + linux.free_minutes_credit_cents),
+            (
+                "Covered by your trial",
+                macos.trial_credit_cents + linux.trial_credit_cents + simulators.ios.trial_credit_cents
+                    + simulators.android.trial_credit_cents
+            ),
+            (
+                "Free runner minutes",
+                macos.free_minutes_credit_cents + linux.free_minutes_credit_cents + simulators.ios.free_minutes_credit_cents
+                    + simulators.android.free_minutes_credit_cents
+            ),
         ].filter { $0.1 > 0 }.map { ($0.0, -$0.1) }
         let summary = [("Usage value", usage.value_cents)] + credits
 
         let width = 48
         let row = { (label: String, detail: String, amount: String) -> String in
-            let left = detail.isEmpty ? label : label.padding(toLength: 7, withPad: " ", startingAt: 0) + detail
+            let left = detail.isEmpty ? label : label.padding(toLength: 9, withPad: " ", startingAt: 0) + detail
             return "  " + left + String(repeating: " ", count: max(1, width - 2 - left.count - amount.count)) + amount
         }
 
         var lines = ["\("Sandbox usage".bold()) · \(account)", "  \(period(usage.period.start, usage.period.end))", ""]
         guard !platforms.isEmpty else {
-            return (lines + ["  No sandbox usage this period."]).joined(separator: "\n")
+            return (lines + ["  No sandbox or simulator usage this period."]).joined(separator: "\n")
         }
         lines += platforms.map { row($0.0, $0.1, money($0.2)) }
         lines.append("  " + String(repeating: "─", count: width - 2))
