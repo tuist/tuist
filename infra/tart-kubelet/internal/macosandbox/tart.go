@@ -1013,7 +1013,7 @@ v=; c=
 read -r v 2>/dev/null <"$s/version" || :
 read -r c 2>/dev/null <"$l/version" || :
 if { [ -n "$v" ] && [ "$v" != "$c" ]; } || [ ! -x "$l/sbx-macos" ]; then
-	/usr/bin/sudo -n /bin/sh -c 'set -eu; /bin/mkdir -p "$2"; for f in sbx-macos sbx-worker version; do /bin/cp -X "$1/$f" "$2/.$f.$$"; /bin/chmod 0755 "$2/.$f.$$"; /bin/mv -f "$2/.$f.$$" "$2/$f"; done' sh "$s" "$l" || [ -x "$l/sbx-macos" ]
+	/usr/bin/sudo -n /bin/sh -c 'set -eu; /bin/mkdir -p "$2"; for f in sbx-macos sbx-worker sbx-executor version; do /bin/cp -X "$1/$f" "$2/.$f.$$"; /bin/chmod 0755 "$2/.$f.$$"; /bin/mv -f "$2/.$f.$$" "$2/$f"; done' sh "$s" "$l" || [ -x "$l/sbx-macos" ]
 fi
 exec /usr/bin/sudo -n -H -u runner /usr/bin/env PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin "$l/sbx-macos"`
 
