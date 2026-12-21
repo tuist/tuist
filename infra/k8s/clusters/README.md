@@ -433,126 +433,78 @@ which holds the key, or against the management cluster, which holds it next to
 the cluster's CA keys; Cluster API also passes the key to the server as user
 data, like those CA keys.
 
-The variable has three values, and every Cluster CR declares it (a test in
-`clusterclass-check` fails otherwise):
-
-| Value | API server reads | API server writes |
-| --- | --- | --- |
-| `off` | plaintext | plaintext (no `--encryption-provider-config`) |
-| `identity-first` | plaintext and secretbox | plaintext |
-| `secretbox-first` | secretbox and plaintext | secretbox |
-
-Each change rolls the control plane one member at a time, so for a while
-members of two neighbouring values serve together. Neighbours read what each
-other write. `off` and `secretbox-first` do not, and the variable's validation
-rule refuses a change between them. A member configured `off` in a cluster
-holding encrypted Secrets never becomes Ready (its Secrets cache fails with
-`identity transformer tried to read encrypted data`), so the roll would stall.
-The rule only sees changes from a value the Cluster already declares, which is
-why no Cluster CR may drop the entry.
+Every cluster (staging, canary, production and Atlas) runs
+`etcdEncryptionAtRest: secretbox-first`, its only value: the API server writes
+secretbox and reads secretbox and plaintext. Every Cluster CR declares it, and
+a test in `clusterclass-check` fails otherwise: a member rendered without it
+lists no secretbox, never becomes Ready in a cluster holding encrypted Secrets
+(its Secrets cache fails with `identity transformer tried to read encrypted
+data`), and stalls the roll.
 
 The key lives in `<cluster>-etcd-encryption` (key `key`, base64 of 32 random
 bytes) in `org-tuist` on the management cluster: `tuist-staging`,
-`tuist-canary`, `tuist` for production, `atlas-production`. Cluster API copies it to each new
-control-plane member, and `/usr/local/sbin/tuist-etcd-encryption-config`
-joins it with the step's provider order before kubeadm runs. A missing Secret
-leaves the new Machine waiting for its bootstrap data while the old members
-keep serving; create the Secret or set the value back. A key that is not 32
-bytes stops the member before kubeadm.
+`tuist-canary`, `tuist` for production, `atlas-production`. Cluster API copies
+it to each new control-plane member, and `/usr/local/sbin/tuist-etcd-encryption-config`
+joins it with the provider order before kubeadm runs. A missing Secret leaves
+the new Machine waiting for its bootstrap data while the old members keep
+serving. A key that is not 32 bytes stops the member before kubeadm.
 
-**Losing the key loses every Secret written since `secretbox-first`.** Most are
-ESO-synced from 1Password and come back on the next sync; the rest (Helm
-release state, ServiceAccount token Secrets, cert-manager keys, CNPG's
-generated Secrets) do not.
+**Losing the key loses every Secret in etcd.** Most are ESO-synced from
+1Password and come back on the next sync; the rest (Helm release state,
+ServiceAccount token Secrets, cert-manager keys, CNPG's generated Secrets) do
+not. The key's copy is the `ETCD_ENCRYPTION` item in `tuist-k8s-mgmt-admin`,
+one concealed field per cluster.
 
-### Turning it on, per cluster (staging, then canary, then production)
+### A new cluster
 
-Everything here is a person's job: the key Secret needs the management
-kubeconfig, and the rewrite reads and writes every Secret with the workload
-cluster's admin kubeconfig, which no elevation grants. Use the pre-roll checks
-in "Resizing the control plane" for each roll (three healthy etcd voters,
-off-peak, no deploy running, the load-balancer alert silenced).
+Declare `secretbox-first` in its Cluster CR from the start, and create its key
+before the Cluster, because the first control-plane member needs it. This is a
+person's job, since it needs the management kubeconfig.
 
-1. Create the key in 1Password (`tuist-k8s-mgmt-admin`, item
-   `ETCD_ENCRYPTION`, one concealed field per cluster), then copy it to the
-   management cluster. The key goes through pipes only, never a terminal,
-   an argument or a file:
+Create the key in 1Password (`tuist-k8s-mgmt-admin`, item
+`ETCD_ENCRYPTION`, one concealed field per cluster), then copy it to the
+management cluster. The key goes through pipes only, never a terminal,
+an argument or a file:
 
-   ```bash
-   # First cluster: create the item. Later clusters: add a field instead,
-   # e.g. openssl rand -base64 32 | jq -Rc '{fields: [{label: "tuist-canary", type: "CONCEALED", value: .}]}' \
-   #   | op item edit ETCD_ENCRYPTION --vault tuist-k8s-mgmt-admin
-   openssl rand -base64 32 \
-     | jq -Rc '{title: "ETCD_ENCRYPTION", category: "SECURE_NOTE",
-                fields: [{label: "<cluster>", type: "CONCEALED", value: .}]}' \
-     | op item create --vault tuist-k8s-mgmt-admin - > /dev/null
-   op read -n "op://tuist-k8s-mgmt-admin/ETCD_ENCRYPTION/<cluster>" | base64 -d | wc -c   # 32
+```bash
+# First cluster: create the item. Later clusters: add a field instead,
+# e.g. openssl rand -base64 32 | jq -Rc '{fields: [{label: "tuist-canary", type: "CONCEALED", value: .}]}' \
+#   | op item edit ETCD_ENCRYPTION --vault tuist-k8s-mgmt-admin
+openssl rand -base64 32 \
+  | jq -Rc '{title: "ETCD_ENCRYPTION", category: "SECURE_NOTE",
+             fields: [{label: "<cluster>", type: "CONCEALED", value: .}]}' \
+  | op item create --vault tuist-k8s-mgmt-admin - > /dev/null
+op read -n "op://tuist-k8s-mgmt-admin/ETCD_ENCRYPTION/<cluster>" | base64 -d | wc -c   # 32
 
-   op read -n "op://tuist-k8s-mgmt-admin/ETCD_ENCRYPTION/<cluster>" \
-     | kubectl -n org-tuist create secret generic <cluster>-etcd-encryption \
-         --from-file=key=/dev/stdin --dry-run=client -o json \
-     | jq '.metadata.labels = {"cluster.x-k8s.io/cluster-name": "<cluster>"}' \
-     | kubectl create -f -
-   kubectl -n org-tuist get secret <cluster>-etcd-encryption \
-     -o jsonpath='{.data.key}' | base64 -d | base64 -d | wc -c                    # 32
-   ```
+op read -n "op://tuist-k8s-mgmt-admin/ETCD_ENCRYPTION/<cluster>" \
+  | kubectl -n org-tuist create secret generic <cluster>-etcd-encryption \
+      --from-file=key=/dev/stdin --dry-run=client -o json \
+  | jq '.metadata.labels = {"cluster.x-k8s.io/cluster-name": "<cluster>"}' \
+  | kubectl create -f -
+kubectl -n org-tuist get secret <cluster>-etcd-encryption \
+  -o jsonpath='{.data.key}' | base64 -d | base64 -d | wc -c                    # 32
+```
 
-   `kubectl create` refuses to overwrite an existing Secret, so a rerun never
-   replaces a key that data may already be encrypted with. While the variable
-   is `off` nothing reads the Secret.
+`kubectl create` refuses to overwrite an existing Secret, so a rerun never
+replaces a key that data may already be encrypted with.
 
-2. Set `etcdEncryptionAtRest: identity-first` on that Cluster CR and merge.
-   Wait until the KubeadmControlPlane reports every replica up to date and
-   Ready. Nothing is encrypted yet; every member can now read secretbox.
-3. Take a snapshot ("Backing up etcd" below), in the same slot. Then set
-   `secretbox-first` and merge. Wait for the same.
-4. Rewrite every Secret, so the ones written before step 3 are encrypted, and
-   check etcd holds no plaintext Secret:
+### History and the way back
 
-   ```bash
-   mise run k8s:etcd-encryption rewrite
-   mise run k8s:etcd-encryption verify secretbox
-   ```
+Clusters moved `off` → `identity-first` → `secretbox-first` one completed
+control-plane roll at a time (Atlas last, on 21 December 2026), then had every
+Secret rewritten and `mise run k8s:etcd-encryption verify secretbox` pass.
+The `off` and `identity-first` values, their branch of the patch and the
+transition rule that kept `off` and `secretbox-first` apart were then removed
+without rolling any control plane. identity stays listed second in the
+provider order only as the way back.
 
-   `verify` prints counts and key names, never values. Run the rewrite after
-   the roll finishes: a write served by a member still on `identity-first`
-   stays plaintext.
-
-### Reverting
-
-Every step goes back one step, without a deploy, and nothing becomes
-unreadable on the way:
-
-| Step | Revert | Takes effect |
-| --- | --- | --- |
-| Key Secret created | `kubectl -n org-tuist delete secret <cluster>-etcd-encryption`, only while the variable is `off` | at once |
-| `identity-first` | `mise run k8s:cluster-variable <env> etcdEncryptionAtRest off "<why>"` | one control-plane roll, about 10 minutes |
-| `secretbox-first` | `mise run k8s:cluster-variable <env> etcdEncryptionAtRest identity-first "<why>"`, then after the roll `mise run k8s:etcd-encryption rewrite` and `verify identity` | writes go plaintext member by member over the roll, about 10 minutes; the rewrite takes as long as the Secrets take to read and write |
-| Rewrite | nothing to undo: every member reads both forms | n/a |
-
-A revert in the middle of a roll is safe: neighbouring values read each
-other's data, so the Cluster rolls to the reverted value with members of both
-values serving. Never go from `secretbox-first` to `off` in one step (the
-variable's rule refuses it), and keep the key Secret until `verify identity`
-passes. Then make main match and `--resume` (see "Changing a variable without
-a deploy").
-
-**Cleanup later:** once every cluster is on `secretbox-first`, the
-`identity-first` and `off` values, their branch of the patch and the
-transition rule can go. identity then stays listed second only as the way
-back.
-
-### Validation
-
-`clusterclass-check` renders each value and checks the provider order, the
-flag, the volume and the key file, and that the transition rule allows exactly
-the neighbouring pairs. Cluster API v1.13.8's variable validation, run on the
-same definition, refused `off` to `secretbox-first` and back and allowed the
-rest. A local simulation (Kubernetes 1.36.6 API servers sharing one etcd 3.6.6,
-with the files this ClusterClass renders) moved three members one at a time
-through every step and back, wrote from members of both values at each mixed
-step, and read every Secret from every member; the rewrite and `verify` passed
-in both directions.
+To turn encryption off in a cluster, restore those first (`git log -S
+identity-first -- infra/k8s/clusters/clusterclass-tuist.yaml`), then step back
+one completed roll at a time: `identity-first`, `mise run k8s:etcd-encryption
+rewrite` and `verify identity`, then `off`. Never put `off` and
+`secretbox-first` members in one control plane, and keep the key Secret until
+`verify identity` passes. `mise run k8s:cluster-variable` changes the variable
+without a deploy (see "Changing a variable without a deploy").
 
 ## Backing up etcd
 

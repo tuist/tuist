@@ -115,8 +115,8 @@ fi
 value="${3:?missing value (or --unset)}"
 reason="${4:?missing reason: say why the Cluster is pinned}"
 if [ "$name" = etcdEncryptionAtRest ] && [ "$value" = --unset ]; then
-  # Its transition rule only sees changes between two declared values.
-  echo "etcdEncryptionAtRest must stay declared; set it to a neighbouring value instead" >&2
+  # A member rendered without it cannot read the cluster's encrypted Secrets.
+  echo "etcdEncryptionAtRest must stay declared; see \"Encryption at rest\" in infra/k8s/clusters/README.md" >&2
   exit 1
 fi
 

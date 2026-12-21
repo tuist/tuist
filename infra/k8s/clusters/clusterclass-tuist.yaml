@@ -518,28 +518,19 @@ spec:
     # that cluster's control plane. Runbook: "Encryption at rest" in
     # infra/k8s/clusters/README.md.
     #
-    #   off              no EncryptionConfiguration (what every cluster ran
-    #                    before this variable existed)
-    #   identity-first   reads secretbox and plaintext, writes plaintext
-    #   secretbox-first  reads both, writes secretbox
+    #   secretbox-first  writes secretbox, reads secretbox and plaintext
     #
-    # identity stays listed in both steps, so going back to identity-first is
-    # always one roll and reads everything already encrypted. A member that
-    # lists no secretbox cannot read what a secretbox-first member wrote, so
-    # off and secretbox-first must never meet in one control plane: the rule
-    # below refuses a change between them. It only sees a change from a value
-    # the Cluster already had, which is why every Cluster CR declares this
-    # variable, starting at off, and none removes it. No default, so a Cluster
-    # that does not declare it renders exactly what it did before.
+    # Every cluster runs secretbox-first, so the rollout's off and
+    # identity-first steps and their transition rule are gone; identity stays
+    # listed second only as the way back (re-adding identity-first). A member
+    # without this variable lists no secretbox and cannot read the cluster's
+    # Secrets, so every Cluster CR declares it and none removes it.
     - name: etcdEncryptionAtRest
       required: false
       schema:
         openAPIV3Schema:
           type: string
-          enum: ["off", identity-first, secretbox-first]
-          x-kubernetes-validations:
-            - rule: "self == oldSelf || self == 'identity-first' || oldSelf == 'identity-first'"
-              message: "etcdEncryptionAtRest moves through identity-first: off -> identity-first -> secretbox-first and back, one completed control-plane roll per step"
+          enum: [secretbox-first]
     # Key and certificate algorithm for everything kubeadm and Cluster API
     # issue from now on: API server, etcd and front-proxy leaf certificates,
     # kubeconfig client certificates, and the CAs and ServiceAccount key of a
@@ -810,12 +801,12 @@ spec:
             - op: replace
               path: "/spec/template/spec/kubeadmConfigSpec/clusterConfiguration/apiServer/extraArgs"
               valueFrom:
-                template: '[{"name": "kubelet-preferred-address-types", "value": {{ .kubeletPreferredAddressTypes | quote }} }{{ if .aggregateApiServerMetrics }}, {"name": "allow-metric-labels-manifest", "value": "/etc/kubernetes/metric-labels.yaml"}{{ end }}{{ if .apiServerAuditLog }}, {"name": "audit-policy-file", "value": "/etc/kubernetes/audit-policy.yaml"}, {"name": "audit-log-path", "value": "/var/log/kubernetes/audit/audit.log"}, {"name": "audit-log-format", "value": "json"}, {"name": "audit-log-maxage", "value": "30"}, {"name": "audit-log-maxbackup", "value": "10"}, {"name": "audit-log-maxsize", "value": "100"}{{ end }}{{ if .githubActionsOIDCAudience }}, {"name": "authentication-config", "value": "/etc/kubernetes/authentication-config.yaml"}{{ end }}{{ if and .etcdEncryptionAtRest (ne .etcdEncryptionAtRest "off") }}, {"name": "encryption-provider-config", "value": "/etc/kubernetes/encryption/config.yaml"}{{ end }}]'
+                template: '[{"name": "kubelet-preferred-address-types", "value": {{ .kubeletPreferredAddressTypes | quote }} }{{ if .aggregateApiServerMetrics }}, {"name": "allow-metric-labels-manifest", "value": "/etc/kubernetes/metric-labels.yaml"}{{ end }}{{ if .apiServerAuditLog }}, {"name": "audit-policy-file", "value": "/etc/kubernetes/audit-policy.yaml"}, {"name": "audit-log-path", "value": "/var/log/kubernetes/audit/audit.log"}, {"name": "audit-log-format", "value": "json"}, {"name": "audit-log-maxage", "value": "30"}, {"name": "audit-log-maxbackup", "value": "10"}, {"name": "audit-log-maxsize", "value": "100"}{{ end }}{{ if .githubActionsOIDCAudience }}, {"name": "authentication-config", "value": "/etc/kubernetes/authentication-config.yaml"}{{ end }}{{ if .etcdEncryptionAtRest }}, {"name": "encryption-provider-config", "value": "/etc/kubernetes/encryption/config.yaml"}{{ end }}]'
     # Builds the apiserver extraVolumes array for every opt-in feature that
     # needs one. A single patch, because each feature adding the whole array
     # at the same path would replace the other's.
     - name: ApiServerExtraVolumes
-      enabledIf: '{{ if or .aggregateApiServerMetrics .apiServerAuditLog .githubActionsOIDCAudience (and .etcdEncryptionAtRest (ne .etcdEncryptionAtRest "off")) }}true{{end}}'
+      enabledIf: '{{ if or .aggregateApiServerMetrics .apiServerAuditLog .githubActionsOIDCAudience .etcdEncryptionAtRest }}true{{end}}'
       definitions:
         - selector:
             apiVersion: controlplane.cluster.x-k8s.io/v1beta2
@@ -853,7 +844,7 @@ spec:
                     readOnly: true
                     pathType: File
                   {{- end }}
-                  {{- if and .etcdEncryptionAtRest (ne .etcdEncryptionAtRest "off") }}
+                  {{- if .etcdEncryptionAtRest }}
                   - name: etcd-encryption
                     hostPath: /etc/kubernetes/encryption
                     mountPath: /etc/kubernetes/encryption
@@ -1040,7 +1031,7 @@ spec:
     # before kubeadm joins the two. The API server refuses to start without
     # the rendered file, so a member never runs unencrypted by accident.
     - name: EtcdEncryptionAtRest
-      enabledIf: '{{ if and .etcdEncryptionAtRest (ne .etcdEncryptionAtRest "off") }}true{{end}}'
+      enabledIf: '{{ if .etcdEncryptionAtRest }}true{{end}}'
       definitions:
         - selector:
             apiVersion: controlplane.cluster.x-k8s.io/v1beta2
@@ -1063,7 +1054,8 @@ spec:
               path: "/spec/template/spec/kubeadmConfigSpec/files/-"
               valueFrom:
                 # The first provider writes; every listed one reads. identity
-                # stays listed in both steps so a step back reads everything.
+                # stays listed so a step back to identity-first reads
+                # everything.
                 template: |
                   owner: root:root
                   path: /etc/kubernetes/encryption/config.template.yaml
@@ -1075,19 +1067,11 @@ spec:
                       - resources:
                           - secrets
                         providers:
-                    {{- if eq .etcdEncryptionAtRest "secretbox-first" }}
                           - secretbox:
                               keys:
                                 - name: key1
                                   secret: "@SECRETBOX_KEY@"
                           - identity: {}
-                    {{- else }}
-                          - identity: {}
-                          - secretbox:
-                              keys:
-                                - name: key1
-                                  secret: "@SECRETBOX_KEY@"
-                    {{- end }}
             - op: add
               path: "/spec/template/spec/kubeadmConfigSpec/files/-"
               value:
