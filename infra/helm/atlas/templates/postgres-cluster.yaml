@@ -48,6 +48,15 @@ spec:
       owner: {{ .Values.postgres.owner }}
   resources:
     {{- toYaml .Values.postgres.resources | nindent 4 }}
+  # Switch over to a standby for spec changes instead of restarting the
+  # primary in place, as Tuist's main chart does.
+  primaryUpdateMethod: switchover
+  # Hard anti-affinity across hostnames, matching Tuist's charts, so
+  # instances never share a node and a drain has a candidate.
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
   {{- if .Values.postgres.backup.enabled }}
   backup:
     retentionPolicy: {{ .Values.postgres.backup.retention | quote }}

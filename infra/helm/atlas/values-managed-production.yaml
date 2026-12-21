@@ -394,10 +394,13 @@ agentSandboxes:
 # cluster-wide (one-time bootstrap; see onboarding.md §4).
 postgres:
   enabled: true
-  # Single instance: continuous WAL archiving + daily base backups to
-  # Hetzner Object Storage (below) are the recovery path, so a hot standby
-  # isn't worth a second node's resources for a non-critical service.
-  instances: 1
+  # Two instances so a worker roll can evict the primary: with one, CNPG's
+  # `<cluster>-primary` PDB allows no disruption and the drain waits
+  # forever, as it did on 2026-12-21. CNPG switches over to the standby
+  # instead. See "Single-instance clusters deadlock node drains" in
+  # infra/cnpg/README.md. The application still writes to one primary
+  # through `-rw`; backups below stay the recovery path.
+  instances: 2
   storageSize: 100Gi
   storageClass: hcloud-volumes
   imageName: ghcr.io/cloudnative-pg/postgresql:18.0
