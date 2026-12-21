@@ -516,6 +516,20 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       |> json_response(:not_found)
     end
 
+    test "opens only the simulator endpoints in production to an account with just the cloud simulators flag",
+         %{conn: conn, account: account} do
+      stub(Environment, :env, fn -> :prod end)
+      stub(FunWithFlags, :enabled?, fn flag, [for: _account] -> flag == :cloud_simulators end)
+
+      assert %{"simulators" => []} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators") |> json_response(:ok)
+
+      conn |> get(~p"/api/accounts/#{account.name}/sandboxes") |> json_response(:not_found)
+
+      stub(FunWithFlags, :enabled?, fn _flag, [for: _account] -> false end)
+      conn |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators") |> json_response(:not_found)
+    end
+
     test "refuses macOS with its own code in production while only Linux is open", %{conn: conn, account: account} do
       stub(Environment, :env, fn -> :prod end)
       stub(FunWithFlags, :enabled?, fn flag, [for: _account] -> flag == :linux_sandboxes end)

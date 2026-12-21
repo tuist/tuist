@@ -18,6 +18,7 @@ defmodule TuistWeb.API.SandboxesController do
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.SandboxError, as: Error
+  alias TuistWeb.Plugs.RequireSandboxesPlug
 
   require Logger
 
@@ -54,6 +55,9 @@ defmodule TuistWeb.API.SandboxesController do
     :set_simulator_privacy,
     :list_simulator_apps
   ]
+
+  # Open to accounts with `:cloud_simulators` and no sandboxes flag.
+  @simulator_endpoints [:index_simulators, :create_simulator, :delete_simulator | @simulator_actions]
 
   # Members, and account tokens with `account:sandboxes:write`, use and
   # manage every sandbox in the account (`:sandboxes_write`). Agent
@@ -117,7 +121,8 @@ defmodule TuistWeb.API.SandboxesController do
 
   plug AuthorizationPlug, {:account, :sandboxes, :write} when action in @member_actions
   plug AuthorizationPlug, {:account, :account, :sandbox_settings_update} when action not in @member_actions
-  plug(TuistWeb.Plugs.RequireSandboxesPlug)
+  plug RequireSandboxesPlug when action not in @simulator_endpoints
+  plug RequireSandboxesPlug, :simulators when action in @simulator_endpoints
   plug :require_guest_access when action in @guest_actions
   plug :require_simulator_guest_access when action in @simulator_actions
 

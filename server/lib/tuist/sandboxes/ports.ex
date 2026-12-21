@@ -42,6 +42,7 @@ defmodule Tuist.Sandboxes.Ports do
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.ExposedPort
   alias Tuist.Sandboxes.PortSession
+  alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulators
 
   @visibilities ~w(members public)
@@ -212,7 +213,7 @@ defmodule Tuist.Sandboxes.Ports do
   def validate_access(id, token) do
     with domain when is_binary(domain) <- Environment.sandbox_ports_domain(),
          {:ok, port} <- get(id),
-         true <- FeatureFlags.sandboxes_enabled?(port.sandbox.account),
+         true <- enabled?(port.sandbox),
          :ok <- admit(port, token) do
       Simulators.touch_view(port)
       {:ok, port}
@@ -394,6 +395,12 @@ defmodule Tuist.Sandboxes.Ports do
   defp token_actor({:unrecorded, account}), do: %AuthenticatedAccount{account: account, scopes: []}
   defp token_actor(subject), do: subject
 
+  # A simulator's Mac serves its live view under the simulators flag
+  # (`FeatureFlags.simulators_available?/1`); any other sandbox's ports need
+  # the sandboxes flags.
+  defp enabled?(%Sandbox{simulator_host: true, account: account}), do: FeatureFlags.simulators_available?(account)
+  defp enabled?(%Sandbox{account: account}), do: FeatureFlags.sandboxes_enabled?(account)
+
   @doc """
   Whether `subject` may reach the sandbox's ports. `{:mcp_user, user}` is a
   user through MCP, judged as `SandboxTools` judges the call that gave them
@@ -403,7 +410,7 @@ defmodule Tuist.Sandboxes.Ports do
     account = Repo.preload(sandbox, :account).account
 
     cond do
-      not FeatureFlags.sandboxes_enabled?(account) ->
+      not enabled?(%{sandbox | account: account}) ->
         {:error, :forbidden}
 
       Authorization.authorize(:sandboxes_write, plain(subject), account) != :ok ->

@@ -34,6 +34,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.OpenSandboxURL
   alias Tuist.MCP.Components.Tools.ReadSandboxCommand
   alias Tuist.MCP.Components.Tools.RunSandboxCommand
+  alias Tuist.MCP.Components.Tools.SandboxTools
   alias Tuist.MCP.Components.Tools.SendSandboxDeviceInput
   alias Tuist.MCP.Components.Tools.StartSandboxCommand
   alias Tuist.MCP.Components.Tools.UpdateSandboxSettings
@@ -382,6 +383,24 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
              ListSandboxes.call(conn, %{"account_handle" => account.name})
 
     assert text =~ "not enabled"
+  end
+
+  test "opens only the simulator tools, and the device tools on a simulator's Mac, to the cloud simulators flag",
+       %{account: account} do
+    conn = %Plug.Conn{assigns: %{current_user: AccountsFixtures.user_fixture()}}
+    stub(Tuist.Authorization, :authorize, fn _action, %User{}, _account -> :ok end)
+    stub(FeatureFlags, :sandboxes_enabled?, fn _account -> false end)
+    stub(FeatureFlags, :simulators_available?, fn _account -> true end)
+    host = sandbox_fixture(account: account, platform: :darwin, simulator_host: true)
+    sandbox = sandbox_fixture(account: account, platform: :darwin)
+    stub(Sandboxes, :exec, fn _sandbox, _command, _opts -> {:error, :not_connected} end)
+    args = &%{"account_handle" => account.name, "sandbox_id" => &1.id}
+
+    assert {:ok, _simulators} = SandboxTools.execute(:simulators, conn, %{"account_handle" => account.name})
+    assert {:error, "code: " <> _ = on_host} = SandboxTools.execute(:device_ui, conn, args.(host))
+    refute on_host =~ "not enabled"
+    assert {:error, "Agent sandboxes are not enabled" <> _} = SandboxTools.execute(:device_ui, conn, args.(sandbox))
+    assert {:error, "Agent sandboxes are not enabled" <> _} = SandboxTools.execute(:exec, conn, args.(host))
   end
 
   describe "simulator tools" do

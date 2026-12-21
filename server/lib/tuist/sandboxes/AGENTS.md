@@ -1585,7 +1585,11 @@ socket, the poller and the caller share a replica:
   copy that an archive or another node also holds is dropped one per call.
 - `TuistWeb.Plugs.RequireSandboxesPlug` gates both account APIs on
   `FeatureFlags.sandboxes_enabled?/1` (on canary and production, any of
-  `:sandboxes`, `:linux_sandboxes` or `:macos_sandboxes`), and the poller
+  `:sandboxes`, `:linux_sandboxes` or `:macos_sandboxes`), except the cloud
+  simulator endpoints, which `FeatureFlags.simulators_available?/1` opens
+  (`:cloud_simulators` or a sandboxes flag) as it opens their MCP tools, the
+  device tools on a simulator's Mac and its live view through the gateway
+  (`Ports`); creating one still needs `:cloud_simulators`. The poller
   manager only runs pollers for flagged accounts. Platforms open separately:
   `Sandboxes.create_sandbox/3` refuses a platform the account lacks
   (`FeatureFlags.sandbox_platform_enabled?/2`: `:sandboxes` covers both, the

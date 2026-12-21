@@ -219,6 +219,14 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account may use the simulators it has: list, drive, view and
+  delete them through the API, MCP and their live view. `:cloud_simulators`
+  admits them without the sandboxes flags; an account with only those keeps
+  the simulators it made before `:cloud_simulators` existed.
+  """
+  def simulators_available?(account), do: cloud_simulators_enabled?(account) or sandboxes_enabled?(account)
+
+  @doc """
   Whether the account may watch and use a macOS sandbox's whole screen live
   (`Tuist.Sandboxes.DesktopView`): the sandbox page's Live view card and
   the `open_sandbox_view` MCP tool. Canary and production require the

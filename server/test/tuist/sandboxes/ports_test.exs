@@ -157,6 +157,21 @@ defmodule Tuist.Sandboxes.PortsTest do
     assert {:error, :invalid_state} = Sandboxes.open_port(stale, 3200, resume: false)
   end
 
+  test "a simulator's Mac admits its live view under the cloud simulators flag alone", %{user: user} do
+    host = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :darwin, simulator_host: true)
+    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :linux)
+    assert {:ok, view} = Ports.expose(host, 3300, by: user)
+    assert {:ok, other} = Ports.expose(sandbox, 3000, by: user)
+
+    stub(Environment, :env, fn -> :prod end)
+    stub(FunWithFlags, :enabled?, fn flag, [for: _account] -> flag == :cloud_simulators end)
+
+    assert {:ok, _} = Ports.validate_access(view.id, Ports.access_token(view, user))
+    assert :ok = Ports.authorize(user, host)
+    assert {:error, :unauthorized} = Ports.validate_access(other.id, Ports.access_token(other, user))
+    assert {:error, :forbidden} = Ports.authorize(user, sandbox)
+  end
+
   test "access tokens admit programs until rotated or unexposed; public URLs admit anyone", %{user: user} do
     sandbox = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :linux)
     assert {:ok, port} = Ports.expose(sandbox, 3000, by: user)
