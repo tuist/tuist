@@ -158,6 +158,27 @@
       </:actions>
       <.card_section data-part="stage-section">
         <div data-part="stage">
+          <div
+            :if={@installing}
+            id="simulator-launching"
+            data-part="launching"
+            role="status"
+            aria-live="polite"
+          >
+            <span data-part="spinner"></span>
+            <span data-part="launching-text">
+              <span data-part="launching-title">
+                {if @installing_name,
+                  do:
+                    dgettext("dashboard_sandboxes", "Launching %{name}", name: @installing_name),
+                  else: dgettext("dashboard_sandboxes", "Launching the preview")}
+              </span>
+              <span data-part="launching-detail">
+                {dgettext("dashboard_sandboxes", "Installing it on the simulator…")}
+              </span>
+            </span>
+            <span data-part="launching-progress"></span>
+          </div>
           <div data-part="device-row">
             <div
               id="simulator-device-toolbar"
@@ -531,11 +552,7 @@
           </div>
           <.button
             id={"simulator-install-#{preview.id}"}
-            label={
-              if @installing == preview.id,
-                do: dgettext("dashboard_sandboxes", "Launching…"),
-                else: dgettext("dashboard_sandboxes", "Launch")
-            }
+            label={dgettext("dashboard_sandboxes", "Launch")}
             variant="secondary"
             size="small"
             phx-click="install_preview"

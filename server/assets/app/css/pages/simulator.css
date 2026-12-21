@@ -162,6 +162,7 @@
   /* The device, with its gesture hints as a caption underneath. */
   & [data-part="stage"] {
     display: flex;
+    position: relative;
     flex-direction: column;
     justify-content: center;
     align-items: center;
@@ -178,6 +179,63 @@
     background-color: var(--noora-surface-background-secondary);
     padding: var(--noora-spacing-8) var(--noora-spacing-6) var(--noora-spacing-6);
     overflow: hidden;
+  }
+
+  /* A preview launching floats over the stage, leaving the device usable. */
+  & [data-part="launching"] {
+    display: flex;
+    position: absolute;
+    top: var(--noora-spacing-6);
+    left: 50%;
+    align-items: center;
+    gap: var(--noora-spacing-5);
+    translate: -50% 0;
+    z-index: 2;
+    animation: simulator-launching-in 0.25s ease-out;
+    box-shadow:
+      var(--noora-border-small-default),
+      0 8px 24px rgb(0 0 0 / 18%);
+    border-radius: var(--noora-radius-4);
+    background: var(--noora-surface-background-primary);
+    padding: var(--noora-spacing-5) var(--noora-spacing-7) var(--noora-spacing-5) var(--noora-spacing-6);
+    overflow: hidden;
+    white-space: nowrap;
+
+    & > [data-part="spinner"] {
+      flex: none;
+      animation: simulator-spin 0.9s linear infinite;
+      border: 2px solid color-mix(in srgb, var(--noora-surface-label-primary) 20%, transparent);
+      border-top-color: var(--noora-surface-label-primary);
+      border-radius: 50%;
+      width: 18px;
+      height: 18px;
+    }
+
+    & > [data-part="launching-text"] {
+      display: flex;
+      flex-direction: column;
+    }
+
+    & [data-part="launching-title"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+    }
+
+    & [data-part="launching-detail"] {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+    }
+
+    /* An indeterminate bar along the bottom edge. */
+    & > [data-part="launching-progress"] {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      animation: simulator-launching-progress 1.4s ease-in-out infinite;
+      background: var(--noora-surface-label-brand);
+      width: 40%;
+      height: 2px;
+    }
   }
 
   /* Holds the room the turned device takes; the hook sizes it when the device
@@ -811,6 +869,22 @@
   }
 }
 
+@keyframes simulator-launching-in {
+  from {
+    translate: -50% -12px;
+    opacity: 0;
+  }
+}
+
+@keyframes simulator-launching-progress {
+  from {
+    left: -40%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
 @keyframes simulator-pulse {
   50% {
     opacity: 0.4;
@@ -819,6 +893,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   #simulator [data-part="spinner"],
+  #simulator [data-part="launching"],
+  #simulator [data-part="launching-progress"],
   #simulator [data-part="dot"],
   #simulator [data-part="logs-status"]::before {
     animation: none !important;

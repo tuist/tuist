@@ -76,6 +76,7 @@ defmodule TuistWeb.SimulatorLive do
         can_manage: can_manage?(user, account),
         previews: nil,
         installing: nil,
+        installing_name: nil,
         deleting: false,
         state: :starting,
         viewed?: false
@@ -123,10 +124,13 @@ defmodule TuistWeb.SimulatorLive do
     if allowed?(socket) do
       %{selected_account: account, current_user: user, simulator: simulator} = socket.assigns
       params = %{"simulator_id" => simulator.id, "preview_id" => id, "launch" => true}
+      preview = Enum.find(socket.assigns.previews || [], &(&1.id == id))
 
+      # The modal closes at once; the stage shows the launch until it ends.
       {:noreply,
        socket
-       |> assign(installing: id)
+       |> assign(installing: id, installing_name: preview && (preview.display_name || preview.bundle_identifier))
+       |> push_event("close-modal", %{id: "simulator-install-modal"})
        |> start_async(:install, fn ->
          simulator
          |> Simulators.install({:preview, id}, launch: true, subject: user)
@@ -193,8 +197,7 @@ defmodule TuistWeb.SimulatorLive do
   def handle_async(:install, {:ok, {:ok, _result}}, socket) do
     {:noreply,
      socket
-     |> assign(installing: nil)
-     |> push_event("close-modal", %{id: "simulator-install-modal"})
+     |> assign(installing: nil, installing_name: nil)
      |> put_flash(:info, dgettext("dashboard_sandboxes", "The preview was installed and launched."))
      |> load_apps()}
   end
@@ -208,8 +211,7 @@ defmodule TuistWeb.SimulatorLive do
 
     {:noreply,
      socket
-     |> assign(installing: nil)
-     |> push_event("close-modal", %{id: "simulator-install-modal"})
+     |> assign(installing: nil, installing_name: nil)
      |> put_flash(:error, action_error_message(reason))}
   end
 

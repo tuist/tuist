@@ -134,11 +134,17 @@ defmodule TuistWeb.SimulatorLiveTest do
     runnable_id = runnable.id
     simulator_id = simulator.id
     user_id = user.id
+    test_pid = self()
 
     expect(Simulators, :install, fn %Simulator{id: ^simulator_id}, {:preview, ^runnable_id}, opts ->
       assert opts[:launch] == true
       assert %{id: ^user_id} = opts[:subject]
-      {:ok, %{app_id: "dev.tuist.Runnable", launched: true}}
+      # Holds the launch until the test has seen the page while it runs.
+      send(test_pid, {:installing, self()})
+
+      receive do
+        :finish -> {:ok, %{app_id: "dev.tuist.Runnable", launched: true}}
+      end
     end)
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
@@ -153,7 +159,13 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert html =~ ~s(id="simulator-install-#{runnable.id}")
 
     render_click(view, "install_preview", %{"id" => runnable.id})
+    assert_push_event(view, "close-modal", %{id: "simulator-install-modal"})
+    assert_receive {:installing, install_pid}
+    assert view |> element("#simulator-launching") |> render() =~ "Launching Runnable"
+
+    send(install_pid, :finish)
     render_async(view)
+    refute has_element?(view, "#simulator-launching")
     assert render(view) =~ "The preview was installed and launched."
     assert has_element?(view, "#simulator-activity li", "Installed dev.tuist.Runnable")
     assert has_element?(view, "#simulator-activity li [data-part='activity-source']", "Dashboard")
