@@ -380,6 +380,16 @@ environment.
             - name: TUIST_SIMULATORS_ANDROID_WARM
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.sandboxes.simulatorsIosWarm }}
+            # Warm Macs, each with a booted iPhone, kept for creates to claim (Tuist.Sandboxes.Simulators).
+            - name: TUIST_SIMULATORS_IOS_WARM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.sandboxes.simulatorsMacCap }}
+            # Most Macs cloud iOS simulators hold at once, warm ones included (Tuist.Sandboxes.Simulators).
+            - name: TUIST_SIMULATORS_MAC_CAP
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.sandboxes.archiveAfterHours }}
             # Hours an Amp Orb stays paused on its node before its disks move
             # to object storage (Tuist.Sandboxes.Archives).

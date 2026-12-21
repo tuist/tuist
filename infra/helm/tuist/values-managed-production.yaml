@@ -2961,10 +2961,12 @@ sandboxes:
   # minute, Linux on its rate card, sharing the runners' free minutes and
   # meters. Usage before this stays covered as early access.
   billingStartsAt: "2026-12-01T00:00:00Z"
-  # One warm Android emulator while the only creates are early access
-  # (December 2026), so a create answers in about a second instead of 25 s.
-  # From GA, learned floors size it.
-  simulatorsAndroidWarm: 1
+  # Two warm Android emulators and two warm Macs with an iPhone, so a create
+  # answers in seconds, and at most 8 of the rack's 76 macOS slots for
+  # simulator Macs, warm ones included (Marek's decision, 2026-12-21).
+  simulatorsAndroidWarm: 2
+  simulatorsIosWarm: 2
+  simulatorsMacCap: 8
   # Keep 10 remote execution slots ready, the workers' own floor of one each
   # (5 GiB per worker), through the compute allocator. Queued CI jobs still
   # outrank it. 20 saved builds about 1 s (their first 20 actions start

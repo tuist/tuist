@@ -2008,6 +2008,14 @@ defmodule Tuist.SandboxesTest do
       assert {:ok, :skipped} = Sandboxes.pause_idle(newer.id, residency_epoch: 4)
     end
 
+    test "never pauses a simulator's Mac, which runs until its last simulator is reaped" do
+      host = sandbox_fixture(state: :running, node_name: "node-a", platform: :darwin, simulator_host: true)
+      reject(&Nodes.call/4)
+
+      assert {:ok, :skipped} = Sandboxes.pause_idle(host.id, residency_epoch: host.residency_epoch)
+      assert Repo.reload!(host).state == :running
+    end
+
     test "does not wait for a sandbox another process holds the lock of when asked not to" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       test_pid = self()

@@ -2808,10 +2808,25 @@ defmodule Tuist.Environment do
   How many Android emulators the warm pool keeps booted for creates to claim
   (`Tuist.Sandboxes.Simulators.refill_warm/0`), default 0.
   """
-  def simulators_android_warm do
-    case Integer.parse(System.get_env("TUIST_SIMULATORS_ANDROID_WARM", "")) do
-      {size, ""} when size > 0 -> size
-      _ -> 0
+  def simulators_android_warm, do: positive_integer_env("TUIST_SIMULATORS_ANDROID_WARM") || 0
+
+  @doc """
+  How many Macs the warm pool keeps booted, each with an iPhone, for iOS
+  creates to claim (`Tuist.Sandboxes.Simulators.refill_warm/0`), default 0.
+  """
+  def simulators_ios_warm, do: positive_integer_env("TUIST_SIMULATORS_IOS_WARM") || 0
+
+  @doc """
+  How many Macs cloud iOS simulators may hold at once, warm ones included,
+  so they never take more of the rack's macOS slots from CI; a create past
+  it answers `fleet_busy`. Nil, the default, sets no cap.
+  """
+  def simulators_mac_cap, do: positive_integer_env("TUIST_SIMULATORS_MAC_CAP")
+
+  defp positive_integer_env(name) do
+    case Integer.parse(System.get_env(name, "")) do
+      {value, ""} when value > 0 -> value
+      _ -> nil
     end
   end
 

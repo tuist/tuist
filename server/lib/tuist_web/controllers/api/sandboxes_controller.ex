@@ -963,7 +963,7 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandbox simulators"],
     summary: "Create a simulator.",
     description:
-      "Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.",
+      "Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 10 minutes is deleted, and the Mac goes with its last simulator.",
     operation_id: "createSimulator",
     parameters: @account_parameters,
     request_body:

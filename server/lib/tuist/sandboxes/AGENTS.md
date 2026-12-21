@@ -1827,8 +1827,11 @@ socket, the poller and the caller share a replica:
   slot is taken under an advisory lock per account (namespace 7304), never
   across the Mac's boot; the Mac goes with its last simulator, marked with
   `delete_requested_at` under the same lock so no create takes a slot on it
-  meanwhile. Device actions naming a simulator's `session` record activity;
-  `ReapSimulatorsWorker` (every minute) deletes simulators idle 15 minutes,
+  meanwhile. Until then the Mac keeps running: `Sandboxes.pause_idle/2`
+  skips it, so neither the idle pause nor CI's reclaim pauses it (paused,
+  its slot went to CI and the next device action waited for room).
+  Device actions naming a simulator's `session` record activity;
+  `ReapSimulatorsWorker` (every minute) deletes simulators idle 10 minutes,
   creates stuck 5 and failed creates after 5.
   A create inserts the row first and places and boots it in a
   `Tuist.Sandboxes.Tasks` task; `wait_seconds` (API, MCP) bounds the request's
@@ -1837,17 +1840,30 @@ socket, the poller and the caller share a replica:
   `error_code`/`error_message`. Waiting for room and a host boot outlasted
   Cloudflare's 100 s (524) in production, so the caller saw a failure for a
   create that succeeded. Without `wait_seconds` the request waits as before.
-  Android creates first claim a warm emulator (`refill_warm/0`, sized by
-  Helm `sandboxes.simulatorsAndroidWarm`). It boots on a host no account
-  owns (`Sandboxes.create_unowned_sandbox/1`): its simulator, sandbox and
-  command rows have a null `account_id`, so no account can reach the VM,
-  the only boundary between accounts, before the one that claims it, and
-  it records no events or usage. The claim (`Sandboxes.adopt/4`) moves all
-  three rows to the caller under its flag, allowance and limits and records
-  `created` and `started` (boot source `warm`), which start its billed
-  session; any refusal boots cold. Never give a warm row an account before
-  a claim. A warm emulator is replaced after an hour, since its command
-  ends six hours after boot.
+  The warm pool (`refill_warm/0`) keeps default Android emulators (Helm
+  `sandboxes.simulatorsAndroidWarm`) and Macs with a booted default iPhone
+  (`sandboxes.simulatorsIosWarm`). An Android create claims a warm emulator
+  first; an iOS create first takes room on the account's running Mac
+  (`host_with_slot/2`), then a warm Mac, then boots one, so an account's
+  simulators still pack four to a Mac. A warm device boots on a host no
+  account owns (`Sandboxes.create_unowned_sandbox/1`): its simulator,
+  sandbox and command rows have a null `account_id`, so no account can
+  reach the VM, the only boundary between accounts, before the one that
+  claims it, and it records no events or usage. The claim
+  (`Sandboxes.adopt/4`) moves all three rows to the caller under its flag
+  (a simulator host's is `:cloud_simulators`, not a sandbox platform flag),
+  allowance and limits and records `created` and `started` (boot source
+  `warm`), which start its billed session; any refusal boots cold. A
+  claimed Mac is the account's from then on, takes its later simulators
+  and never returns to the pool. Never give a warm row an account before a
+  claim. A warm simulator is replaced after an hour, since an emulator's
+  command ends six hours after boot.
+  Simulator Macs, warm ones included, hold at most Helm
+  `sandboxes.simulatorsMacCap` of the rack's macOS slots (8 of 76 in
+  production, Marek's decision, 2026-12-21); a create that needs another
+  Mac past it answers `fleet_busy`, and the pool stops refilling. The count
+  is not taken under a lock, so creates racing for the last Mac can
+  overshoot it by one each.
   A `creating` simulator cannot be deleted: its task would boot a host for a
   gone row.
   An Android emulator (`platform: :android`, default device `pixel_7`) is an

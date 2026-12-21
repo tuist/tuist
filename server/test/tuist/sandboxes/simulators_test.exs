@@ -679,6 +679,65 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert Repo.get!(Simulator, claimed.id).account_id == account.id
   end
 
+  test "iOS creates fill the account's Mac first, then claim a warm Mac, which stays the account's" do
+    account = AccountsFixtures.account_fixture()
+    test_pid = self()
+    stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
+
+    stub(Sandboxes, :create_unowned_sandbox, fn attrs ->
+      assert %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2"} = attrs
+      host = sandbox_fixture(platform: :darwin, template: "macos", simulator_host: true)
+      Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [account_id: nil])
+      {:ok, %{host | account_id: nil}}
+    end)
+
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
+      send(test_pid, :mac_booted)
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+    end)
+
+    # The pool's Mac boots for no account, with an iPhone booted on it.
+    assert :ok = Simulators.refill_warm()
+    warm = await_warm()
+    assert %{platform: :ios, device_type: "iPhone 18 Pro", state: :ready} = warm
+    assert Repo.get!(Sandbox, warm.sandbox_id).account_id == nil
+
+    # Without a Mac of its own, the account claims the warm one.
+    assert {:ok, %{id: id, sandbox_id: mac_id}} = Simulators.create(account, "iPhone 18 Pro")
+    assert {id, mac_id} == {warm.id, warm.sandbox_id}
+    assert Repo.get!(Sandbox, mac_id).account_id == account.id
+    refute_received :mac_booted
+
+    # The claimed Mac takes its next three even with a warm Mac waiting, and
+    # the fifth claims that one.
+    assert :ok = Simulators.refill_warm()
+    next = await_warm()
+    packed = for _ <- 1..3, do: elem(Simulators.create(account, "iPhone 18 Pro"), 1)
+    assert Enum.all?(packed, &(&1.sandbox_id == mac_id))
+    assert Repo.get!(Simulator, next.id).account_id == nil
+    assert {:ok, %{id: fifth}} = Simulators.create(account, "iPhone 18 Pro")
+    assert fifth == next.id
+    refute_received :mac_booted
+  end
+
+  test "simulator Macs, warm ones included, stop at the Mac cap and answer fleet_busy past it" do
+    account = AccountsFixtures.account_fixture()
+    other = AccountsFixtures.account_fixture()
+    stub(Tuist.Environment, :simulators_mac_cap, fn -> 1 end)
+    stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
+    reject(&Sandboxes.create_unowned_sandbox/1)
+
+    assert {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
+    # Its Mac still has room for the account's next.
+    assert {:ok, %{sandbox_id: same}} = Simulators.create(account, "iPhone 18 Pro")
+    assert same == first.sandbox_id
+
+    assert {:error, :no_capacity} = Simulators.create(other, "iPhone 18 Pro")
+    assert %{code: "fleet_busy"} = Query.error(:no_capacity)
+    assert :ok = Simulators.refill_warm()
+    refute Repo.one(from(s in Simulator, where: is_nil(s.account_id)))
+  end
+
   defp await_warm(attempts \\ 100) do
     case Repo.one(from(s in Simulator, where: is_nil(s.account_id) and s.state == :ready)) do
       nil when attempts > 0 ->

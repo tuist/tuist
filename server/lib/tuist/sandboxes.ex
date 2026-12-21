@@ -2590,6 +2590,13 @@ defmodule Tuist.Sandboxes do
       sandbox_id,
       fn ->
         with_fresh(sandbox_id, fn
+          # A simulator's Mac runs until `Simulators.reap/0` deletes it with
+          # its last simulator: paused, its slot went to CI and the next
+          # device action waited for room, or lost its simulators to an
+          # archive (2026-12-21). Marek's decision, 2026-12-21.
+          %Sandbox{simulator_host: true} ->
+            {:ok, :skipped}
+
           %Sandbox{state: :running, residency_work_id: nil} = sandbox
           when is_nil(epoch) or sandbox.residency_epoch == epoch ->
             # An agent turn can take over the residency of running commands;

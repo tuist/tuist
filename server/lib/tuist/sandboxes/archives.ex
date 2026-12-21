@@ -749,7 +749,7 @@ defmodule Tuist.Sandboxes.Archives do
   # moved one off its host a minute after its create, and every device action
   # then answered `device_not_booted`. Its eviction checkpoint keeps them; a
   # refused resume waits for room on its host instead, and an idle simulator
-  # is reaped with its host after 15 minutes anyway (`Simulators.reap/0`).
+  # is reaped with its host after 10 minutes anyway (`Simulators.reap/0`).
   defp idle_paused do
     from(s in Sandbox,
       where:
