@@ -3570,9 +3570,9 @@ sandboxes:
   # ISO 8601 (such as "2026-12-07T00:00:00Z"). Empty covers all of it as
   # early access. Tuist.Sandboxes.Pricing.
   billingStartsAt: ""
-  # The instant the hosts of cloud simulators and emulators start being
-  # billed, in ISO 8601. Set it when they are generally available. Empty
-  # covers their usage as early access. Tuist.Sandboxes.Pricing.
+  # The instant cloud simulators and emulators start being billed, $0.02
+  # a minute each, in ISO 8601. Empty covers their usage as early access.
+  # Tuist.Sandboxes.Pricing.
   simulatorsBillingStartsAt: ""
   # Android emulators kept booted for creates to claim, in about a second
   # instead of 25 s (Tuist.Sandboxes.Simulators.refill_warm/0). Each holds
