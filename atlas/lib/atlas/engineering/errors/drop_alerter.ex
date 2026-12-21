@@ -1,6 +1,7 @@
 defmodule Atlas.Engineering.Errors.DropAlerter do
   @moduledoc """
-  Out-of-band visibility for events dropped by the ingest pipeline.
+  Out-of-band visibility for ingest outages and events dropped by the
+  ingest pipeline.
 
   The ingest path is fire-and-forget past the HTTP response, so a buffer
   flush failure or a per-event error would otherwise disappear silently
@@ -11,7 +12,9 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
 
     1. Emits a `[:atlas, :engineering, :errors, :ingest, :dropped]`
        telemetry event so Prometheus / Grafana consumers can alert
-       independently.
+       independently. Its `:flush_failure` reason counts failed flush
+       attempts whose events the buffer still holds; `:buffer_drop`
+       counts events the buffer lost.
     2. Posts a Slack message to
        `Application.get_env(:atlas, :default_alert_slack_channel)`, if
        one is configured and the company Slack app is installed.
@@ -21,6 +24,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   Report call sites are one-liners:
 
       DropAlerter.report_flush_failure(name, byte_size, exception)
+      DropAlerter.report_buffer_drop(name, count, byte_size, cause)
       DropAlerter.report_ingest_failure(reason)
       DropAlerter.report_counter_failure(:issue_failure, count)
 
@@ -43,15 +47,27 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   end
 
   @doc """
-  Reports a batch of events dropped because the ClickHouse buffer
-  couldn't flush. `name` is the buffer module, `byte_size` is the
-  RowBinary payload size that was dropped, `exception` is the raised
-  error.
+  Reports a failed ClickHouse flush whose batch the buffer keeps and
+  retries. `name` is the buffer module, `byte_size` is the RowBinary
+  payload size held for retry, `exception` is the raised error.
   """
   def report_flush_failure(name, byte_size, exception) do
     GenServer.cast(
       __MODULE__,
       {:report, :flush_failure, %{name: inspect(name), byte_size: byte_size, sample: failure_type(exception)}}
+    )
+  end
+
+  @doc """
+  Reports `count` buffered writes (`byte_size` bytes) the ClickHouse
+  buffer dropped. `cause` is `:buffer_full` when the buffer reached its
+  retention cap, `:shutdown` when it stopped with an unflushed batch, or
+  the error ClickHouse rejected the batch with.
+  """
+  def report_buffer_drop(name, count, byte_size, cause) do
+    GenServer.cast(
+      __MODULE__,
+      {:report, :buffer_drop, %{name: inspect(name), count: count, byte_size: byte_size, sample: drop_cause(cause)}}
     )
   end
 
@@ -139,7 +155,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   defp slack_payload(:flush_failure, bucket) do
     fallback =
       "🚨 ATLAS INGEST BROKEN — #{bucket.count} failed flush attempt(s), " <>
-        "buffer #{Map.get(bucket, :name, "?")} dropping events on the floor"
+        "buffer #{Map.get(bucket, :name, "?")} holding events for retry"
 
     blocks = [
       %{
@@ -155,9 +171,9 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
         "text" => %{
           "type" => "mrkdwn",
           "text" =>
-            "<!channel> — errors from production services are being *dropped on the floor*. " <>
-              "The ClickHouse buffer can't flush. *Investigate now* — every minute this " <>
-              "runs, real customer errors are lost."
+            "<!channel> — the ClickHouse buffer can't flush, so new errors are not visible in Atlas. " <>
+              "The buffer keeps them in memory and retries with backoff; once it reaches its cap " <>
+              "it drops new events and a separate *dropping events* alert fires. *Investigate now.*"
         }
       },
       %{
@@ -168,7 +184,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
           %{"type" => "mrkdwn", "text" => "*Buffer*\n`#{Map.get(bucket, :name, "?")}`"},
           %{
             "type" => "mrkdwn",
-            "text" => "*Bytes dropped (last)*\n#{Map.get(bucket, :byte_size, 0)}"
+            "text" => "*Bytes held for retry (last)*\n#{Map.get(bucket, :byte_size, 0)}"
           },
           %{
             "type" => "mrkdwn",
@@ -186,6 +202,55 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
           "type" => "mrkdwn",
           "text" => "*Sample exception*\n```#{bucket.sample}```"
         }
+      }
+      | dashboard_button_blocks()
+    ]
+
+    {blocks, fallback}
+  end
+
+  defp slack_payload(:buffer_drop, bucket) do
+    fallback =
+      "🚨 ATLAS INGEST BROKEN — #{bucket.count} event(s) dropped by buffer #{Map.get(bucket, :name, "?")}"
+
+    blocks = [
+      %{
+        "type" => "header",
+        "text" => %{
+          "type" => "plain_text",
+          "text" => "🚨🚨 ATLAS ERROR INGEST DROPPING EVENTS 🚨🚨",
+          "emoji" => true
+        }
+      },
+      %{
+        "type" => "section",
+        "text" => %{
+          "type" => "mrkdwn",
+          "text" =>
+            "<!channel> — errors from production services are being *dropped on the floor*. " <>
+              "The ClickHouse buffer discarded events it could not write. *Investigate now* — " <>
+              "these customer errors are lost."
+        }
+      },
+      %{
+        "type" => "section",
+        "fields" => [
+          %{"type" => "mrkdwn", "text" => "*Dropped events*\n#{bucket.count}"},
+          %{"type" => "mrkdwn", "text" => "*Buffer*\n`#{Map.get(bucket, :name, "?")}`"},
+          %{
+            "type" => "mrkdwn",
+            "text" => "*Bytes dropped (last)*\n#{Map.get(bucket, :byte_size, 0)}"
+          },
+          %{"type" => "mrkdwn", "text" => "*Cause (first)*\n`#{bucket.sample}`"},
+          %{
+            "type" => "mrkdwn",
+            "text" => "*First drop*\n#{DateTime.to_iso8601(bucket.first_at)}"
+          },
+          %{
+            "type" => "mrkdwn",
+            "text" => "*Last drop*\n#{DateTime.to_iso8601(bucket.last_at)}"
+          }
+        ]
       }
       | dashboard_button_blocks()
     ]
@@ -309,4 +374,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   # Exception messages may contain the original event or database parameters.
   defp failure_type(%module{}), do: inspect(module)
   defp failure_type(_), do: "unknown"
+
+  defp drop_cause(cause) when cause in [:buffer_full, :shutdown], do: Atom.to_string(cause)
+  defp drop_cause(cause), do: failure_type(cause)
 end

@@ -1151,6 +1151,10 @@ if clickhouse_enabled? do
       :max_buffer_size,
       System.get_env("ATLAS_INGEST_MAX_BUFFER_SIZE", "1048576") |> String.to_integer()
     )
+    |> Keyword.put(
+      :max_retained_buffer_size,
+      System.get_env("ATLAS_INGEST_MAX_RETAINED_BUFFER_SIZE", "67108864") |> String.to_integer()
+    )
 
   config :atlas, Atlas.ClickHouseRepo, Keyword.put(clickhouse_config, :read_only, true)
   config :atlas, Atlas.IngestRepo, ingest_repo_config

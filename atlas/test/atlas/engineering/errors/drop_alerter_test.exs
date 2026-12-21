@@ -71,6 +71,27 @@ defmodule Atlas.Engineering.Errors.DropAlerterTest do
       assert Enum.any?(messages, &String.contains?(&1, "3 account attribution counter updates"))
     end
 
+    test "Slack reports dropped buffer events apart from held flush failures" do
+      Application.put_env(:atlas, :default_alert_slack_channel, "C_TEST_CHANNEL")
+      parent = self()
+
+      expect(API, :post_message, 2, fn _, _, text, _ ->
+        send(parent, {:posted, text})
+        {:ok, %{}}
+      end)
+
+      DropAlerter.report_flush_failure(Event.Buffer, 100, %DBConnection.ConnectionError{})
+      DropAlerter.report_buffer_drop(Event.Buffer, 1, 10, :buffer_full)
+      DropAlerter.report_buffer_drop(Event.Buffer, 3, 30, :shutdown)
+      :ok = DropAlerter.flush()
+
+      assert_receive {:posted, first}
+      assert_receive {:posted, second}
+      [held, dropped] = Enum.sort_by([first, second], &String.contains?(&1, "dropped"))
+      assert held =~ "holding events for retry"
+      assert dropped =~ "4 event(s) dropped"
+    end
+
     test "coalesces repeated flush failures into a single Slack post",
          %{pid: pid} = ctx do
       test_pid = self()
