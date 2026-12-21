@@ -39,22 +39,22 @@ use crate::{
     commit_threads::CommitThreads,
     config::Config,
     constants::{
-        ACTION_CACHE_TRUNK_SCAN_FACTOR, BACKFILL_APPLY_GROUP_RECORDS,
-        BACKFILL_INDEX_BUILD_CHUNK_ROWS, BACKFILL_SEQ_STAMP_SLACK_SEQS,
-        CAS_CAPACITY_DEFAULT_DISK_PERCENT, CAS_CAPACITY_MAX_DISK_PERCENT, DESIRED_CURRENT_SEGMENTS,
-        DESIRED_NEW_SEGMENTS, DESIRED_OLD_SEGMENTS, MAX_DESIRED_SEGMENTS, MAX_MODULE_TOTAL_BYTES,
-        MAX_PEER_PAGE_ITEMS, MAX_REPLICATED_VERSION_AHEAD_MS, MAX_SEGMENT_BYTES,
-        REAPI_ACTION_CACHE_REFRESH_DAMPING_MS, ROCKSDB_BYTES_PER_SYNC,
-        ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX, ROCKSDB_CF_KEY_VALUE,
-        ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS, ROCKSDB_CF_NAMESPACE_ARTIFACTS,
-        ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX, ROCKSDB_CF_SEGMENT_ARTIFACTS,
-        ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX, ROCKSDB_HARD_PENDING_COMPACTION_BYTES,
-        ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER, ROCKSDB_LEVEL0_STOP_TRIGGER,
-        ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS, ROCKSDB_RECYCLE_LOG_FILE_NUM,
-        ROCKSDB_SOFT_PENDING_COMPACTION_BYTES, ROCKSDB_WAL_BYTES_PER_SYNC,
-        SEGMENT_EVICTION_CANDIDATE_RUN, SEGMENT_EVICTION_MAX_BATCH_BYTES,
-        SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN, SEGMENT_RETIREMENT_HANDOFF_BACKLOG,
-        SYNC_FEED_TRIM_BATCH_ROWS,
+        ACTION_CACHE_KEPT_MIN_FREE_BYTES, ACTION_CACHE_TRUNK_SCAN_FACTOR,
+        BACKFILL_APPLY_GROUP_RECORDS, BACKFILL_INDEX_BUILD_CHUNK_ROWS,
+        BACKFILL_SEQ_STAMP_SLACK_SEQS, CAS_CAPACITY_DEFAULT_DISK_PERCENT,
+        CAS_CAPACITY_MAX_DISK_PERCENT, DESIRED_CURRENT_SEGMENTS, DESIRED_NEW_SEGMENTS,
+        DESIRED_OLD_SEGMENTS, MAX_DESIRED_SEGMENTS, MAX_MODULE_TOTAL_BYTES, MAX_PEER_PAGE_ITEMS,
+        MAX_REPLICATED_VERSION_AHEAD_MS, MAX_SEGMENT_BYTES, REAPI_ACTION_CACHE_REFRESH_DAMPING_MS,
+        ROCKSDB_BYTES_PER_SYNC, ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX,
+        ROCKSDB_CF_KEY_VALUE, ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS,
+        ROCKSDB_CF_NAMESPACE_ARTIFACTS, ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX,
+        ROCKSDB_CF_SEGMENT_ARTIFACTS, ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX,
+        ROCKSDB_HARD_PENDING_COMPACTION_BYTES, ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER,
+        ROCKSDB_LEVEL0_STOP_TRIGGER, ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS,
+        ROCKSDB_RECYCLE_LOG_FILE_NUM, ROCKSDB_SOFT_PENDING_COMPACTION_BYTES,
+        ROCKSDB_WAL_BYTES_PER_SYNC, SEGMENT_EVICTION_CANDIDATE_RUN,
+        SEGMENT_EVICTION_MAX_BATCH_BYTES, SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN,
+        SEGMENT_RETIREMENT_HANDOFF_BACKLOG, SYNC_FEED_TRIM_BATCH_ROWS,
     },
     failpoints::{FailpointName, FailpointSet},
     file_cache::{
@@ -1432,6 +1432,9 @@ pub struct KeptActionCacheSweep {
     pub missing: usize,
     /// Kept entries left after the sweep.
     pub remaining: usize,
+    /// The pass stopped early because free disk space fell below
+    /// [`ACTION_CACHE_KEPT_MIN_FREE_BYTES`]; the next pass carries on.
+    pub deferred_low_space: bool,
 }
 
 /// What staging one evicted blob needs. The reference flags only decide
@@ -9594,6 +9597,17 @@ impl Store {
     /// - otherwise no module lookup pulled it back in time and it is deleted
     ///   like the read-time gate deletes a dead entry (`expired`).
     ///
+    /// Each batch reads on from the last mark the previous one resolved, never
+    /// from the start of the keyspace: the marks a batch deletes stay behind
+    /// as tombstones until compaction, and re-seeking over them made a pass
+    /// quadratic in the number of marks it resolved.
+    ///
+    /// With `paced`, every batch first checks free disk space and stops the
+    /// pass below [`ACTION_CACHE_KEPT_MIN_FREE_BYTES`] (the next pass carries
+    /// on), then sleeps as long as the batch took, so RocksDB's flushes and
+    /// compactions get at least as much time as the deletes that feed them.
+    /// A pass also stops when shutdown quiesces background work.
+    ///
     /// Like `expire_stale_action_cache_entries`, the delete does not hold the
     /// entry's write lock: a republish that commits between the re-read and
     /// the delete loses its entry, and the client recomputes and republishes.
@@ -9601,38 +9615,53 @@ impl Store {
         &self,
         now_ms: u64,
         ttl_ms: u64,
+        paced: bool,
     ) -> Result<KeptActionCacheSweep, String> {
         let cutoff_ms = now_ms.saturating_sub(ttl_ms);
         let upper = format!("{ACTION_CACHE_KEPT_AT_PREFIX}{cutoff_ms:020}/");
         let mut sweep = KeptActionCacheSweep::default();
+        let mut start = ACTION_CACHE_KEPT_AT_PREFIX.as_bytes().to_vec();
         loop {
+            if paced {
+                if self.segment_reclamation_quiesced.load(Ordering::Acquire) {
+                    break;
+                }
+                if !self.kept_action_cache_work_has_headroom() {
+                    sweep.deferred_low_space = true;
+                    break;
+                }
+            }
+            let batch_started = std::time::Instant::now();
             let mut options = ReadOptions::default();
             options.set_iterate_upper_bound(upper.as_bytes().to_vec());
             options.fill_cache(false);
+            let mut last_key = None;
             let rows: Vec<(u64, String)> = self
                 .db
                 .iterator_cf_opt(
                     self.cf(ROCKSDB_CF_KEY_VALUE),
                     options,
-                    IteratorMode::From(
-                        ACTION_CACHE_KEPT_AT_PREFIX.as_bytes(),
-                        rocksdb::Direction::Forward,
-                    ),
+                    IteratorMode::From(&start, rocksdb::Direction::Forward),
                 )
                 .take(crate::constants::ACTION_CACHE_KEPT_SWEEP_BATCH)
                 .map(|item| {
                     let (key, _) =
                         item.map_err(|error| format!("failed to read kept marks: {error}"))?;
-                    decode_action_cache_kept_at_key(&key)
+                    let row = decode_action_cache_kept_at_key(&key)
                         .map(|(kept_at, entry)| (kept_at, entry.to_owned()))
-                        .ok_or_else(|| "invalid kept action-cache mark".to_owned())
+                        .ok_or_else(|| "invalid kept action-cache mark".to_owned())?;
+                    last_key = Some(key);
+                    Ok(row)
                 })
                 .collect::<Result<_, String>>()?;
-            if rows.is_empty() {
+            let Some(last_key) = last_key else {
                 break;
-            }
+            };
+            start = last_key.into_vec();
+            start.push(0);
             let mut marks = WriteBatch::default();
             let mut expired = Vec::new();
+            let mut resolved = KeptActionCacheSweep::default();
             for (kept_at_ms, entry_id) in rows {
                 marks.delete_cf(
                     self.cf(ROCKSDB_CF_KEY_VALUE),
@@ -9643,33 +9672,54 @@ impl Store {
                     action_cache_kept_entry_key(&entry_id).as_bytes(),
                 );
                 let Some(manifest) = self.manifest_from_db(&entry_id)? else {
-                    sweep.missing += 1;
+                    resolved.missing += 1;
                     continue;
                 };
                 if manifest_version_ms(&manifest) > kept_at_ms {
-                    sweep.republished += 1;
+                    resolved.republished += 1;
                     continue;
                 }
                 if let Some(bytes) = self.inline_bytes(&entry_id)?
                     && self.action_result_outputs_present(&manifest.namespace_id, &bytes)?
                 {
-                    sweep.restored += 1;
+                    resolved.restored += 1;
                     continue;
                 }
                 expired.push(manifest);
             }
-            sweep.expired += expired.len();
+            resolved.expired = expired.len();
             self.delete_artifact_metadata(&expired)?;
             self.write_batch_sync(marks, "kept action-cache marks")?;
+            let metrics = self.io.metrics();
+            for (outcome, entries) in [
+                ("expired", resolved.expired),
+                ("republished", resolved.republished),
+                ("restored", resolved.restored),
+                ("missing", resolved.missing),
+            ] {
+                metrics.record_action_cache_kept_resolved(outcome, entries as u64);
+            }
+            sweep.expired += resolved.expired;
+            sweep.republished += resolved.republished;
+            sweep.restored += resolved.restored;
+            sweep.missing += resolved.missing;
+            if paced {
+                std::thread::sleep(batch_started.elapsed());
+            }
         }
-        let metrics = self.io.metrics();
-        metrics.record_action_cache_kept_resolved("expired", sweep.expired as u64);
-        metrics.record_action_cache_kept_resolved("republished", sweep.republished as u64);
-        metrics.record_action_cache_kept_resolved("restored", sweep.restored as u64);
-        metrics.record_action_cache_kept_resolved("missing", sweep.missing as u64);
         sweep.remaining = self.count_key_value_prefix(ACTION_CACHE_KEPT_ENTRY_PREFIX)?;
-        metrics.set_action_cache_kept_entries(sweep.remaining as u64);
+        self.io
+            .metrics()
+            .set_action_cache_kept_entries(sweep.remaining as u64);
         Ok(sweep)
+    }
+
+    /// Whether the volume has room for kept-entry marks and sweeps: their
+    /// writes and the tombstones they leave grow RocksDB until compaction
+    /// catches up, and RocksDB stops accepting writes when the volume fills.
+    pub fn kept_action_cache_work_has_headroom(&self) -> bool {
+        self.available_segment_disk_bytes()
+            .is_none_or(|available| available >= ACTION_CACHE_KEPT_MIN_FREE_BYTES)
     }
 
     fn count_key_value_prefix(&self, prefix: &str) -> Result<usize, String> {
@@ -22440,7 +22490,7 @@ mod tests {
         let kept_at = *marks.iter().max().expect("three marks");
 
         let early = store
-            .sweep_kept_action_cache_entries(first_mark + TTL, TTL)
+            .sweep_kept_action_cache_entries(first_mark + TTL, TTL, false)
             .expect("sweep failed");
         assert_eq!(
             early,
@@ -22456,7 +22506,7 @@ mod tests {
         persist_reapi_blob(&store, "acme", &digests[2], b"hello").await;
 
         let swept = store
-            .sweep_kept_action_cache_entries(kept_at + TTL + 1, TTL)
+            .sweep_kept_action_cache_entries(kept_at + TTL + 1, TTL, false)
             .expect("sweep failed");
         assert_eq!(
             swept,
@@ -22466,6 +22516,7 @@ mod tests {
                 restored: 1,
                 missing: 0,
                 remaining: 0,
+                deferred_low_space: false,
             }
         );
         let exists = |key: &str| {
@@ -22513,7 +22564,7 @@ mod tests {
 
         assert_eq!(
             store
-                .sweep_kept_action_cache_entries(first_kept + TTL + 1, TTL)
+                .sweep_kept_action_cache_entries(first_kept + TTL + 1, TTL, false)
                 .expect("sweep failed"),
             KeptActionCacheSweep {
                 remaining: 1,
@@ -22523,13 +22574,46 @@ mod tests {
         );
         assert_eq!(
             store
-                .sweep_kept_action_cache_entries(second_kept + TTL + 1, TTL)
+                .sweep_kept_action_cache_entries(second_kept + TTL + 1, TTL, false)
                 .expect("sweep failed"),
             KeptActionCacheSweep {
                 expired: 1,
                 ..Default::default()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn a_paced_kept_sweep_stops_while_free_disk_is_short() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, mut store) = temp_store();
+        let free = Arc::new(std::sync::atomic::AtomicU64::new(
+            ACTION_CACHE_KEPT_MIN_FREE_BYTES - 1,
+        ));
+        let observed = free.clone();
+        store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
+        let key = apply_remote_entry(&store, 0xa7, &reapi_digest(0xa8, 5), 1).await;
+        assert!(
+            store
+                .mark_unmarked_kept_action_cache_entries_step(5)
+                .expect("migration failed")
+        );
+        let late = 5 + TTL + 1;
+
+        let short = store
+            .sweep_kept_action_cache_entries(late, TTL, true)
+            .expect("sweep failed");
+        assert!(short.deferred_low_space);
+        assert_eq!(short.expired, 0);
+        assert_eq!(short.remaining, 1);
+        assert_eq!(kept_entry_id(&store, &key), Some(5));
+
+        free.store(ACTION_CACHE_KEPT_MIN_FREE_BYTES, Ordering::Release);
+        let swept = store
+            .sweep_kept_action_cache_entries(late, TTL, true)
+            .expect("sweep failed");
+        assert!(!swept.deferred_low_space);
+        assert_eq!(swept.expired, 1);
     }
 
     #[tokio::test]
@@ -22599,7 +22683,11 @@ mod tests {
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }
             });
-            Self { stop, peak, handle: Some(handle) }
+            Self {
+                stop,
+                peak,
+                handle: Some(handle),
+            }
         }
         fn finish(mut self) -> u64 {
             self.stop.store(true, Ordering::Relaxed);
@@ -22609,14 +22697,26 @@ mod tests {
     }
 
     fn sim_flush(store: &Store) {
-        for cf in [ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_KEY_VALUE, ROCKSDB_CF_NAMESPACE_ARTIFACTS, ROCKSDB_CF_ACTION_CACHE_INDEX] {
+        for cf in [
+            ROCKSDB_CF_MANIFESTS,
+            ROCKSDB_CF_KEY_VALUE,
+            ROCKSDB_CF_NAMESPACE_ARTIFACTS,
+            ROCKSDB_CF_ACTION_CACHE_INDEX,
+        ] {
             store.db.flush_cf(store.cf(cf)).expect("flush");
         }
     }
 
     fn sim_compact(store: &Store) {
-        for cf in [ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_KEY_VALUE, ROCKSDB_CF_NAMESPACE_ARTIFACTS, ROCKSDB_CF_ACTION_CACHE_INDEX] {
-            store.db.compact_range_cf(store.cf(cf), None::<&[u8]>, None::<&[u8]>);
+        for cf in [
+            ROCKSDB_CF_MANIFESTS,
+            ROCKSDB_CF_KEY_VALUE,
+            ROCKSDB_CF_NAMESPACE_ARTIFACTS,
+            ROCKSDB_CF_ACTION_CACHE_INDEX,
+        ] {
+            store
+                .db
+                .compact_range_cf(store.cf(cf), None::<&[u8]>, None::<&[u8]>);
         }
     }
 
@@ -22626,9 +22726,20 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     #[ignore]
     async fn sim_kept_rollout() {
-        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let env = |k: &str, d: usize| {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d)
+        };
         let (n, live) = (env("SIM_N", 200_000), env("SIM_LIVE", 0));
-        let (_t, config, store) = temp_store();
+        let (_t, config, store) = temp_store_with(|config| {
+            config.rocksdb_block_cache_bytes = 512 << 20;
+            config.rocksdb_write_buffer_manager_bytes = 256 << 20;
+            config.rocksdb_write_buffer_size_bytes = 64 << 20;
+            config.rocksdb_max_background_jobs = 4;
+        });
+        let paced = std::env::var("SIM_PACED").is_ok();
         let rocksdb = config.data_dir.join("rocksdb");
         let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
         let report = |phase: &str, extra: String| {
@@ -22643,55 +22754,108 @@ mod tests {
         let store_ref = &store;
         for start in (0..n + live).step_by(512) {
             let applies = (start..(n + live).min(start + 512)).map(|i| async move {
-                let missing = ReapiDigest { hash: format!("{:064x}", i + 1), size_bytes: 5 };
-                let key = crate::utils::action_cache_key(&format!("{:064x}/0", (1u128 << 100) + i as u128));
+                let missing = ReapiDigest {
+                    hash: format!("{:064x}", i + 1),
+                    size_bytes: 5,
+                };
+                let key = crate::utils::action_cache_key(&format!(
+                    "{:064x}/0",
+                    (1u128 << 100) + i as u128
+                ));
                 let origin = if i < n { Some("us-east") } else { None };
                 store_ref
                     .apply_replicated_inline_artifact_from_bytes_with(
-                        ApplyProvenance { origin_region: origin, content_sha256: None, sync_feed_row: false },
-                        ArtifactProducer::Reapi, "acme", &key, "application/octet-stream",
-                        &action_result_referencing(&[&missing]), old, None, None,
+                        ApplyProvenance {
+                            origin_region: origin,
+                            content_sha256: None,
+                            sync_feed_row: false,
+                        },
+                        ArtifactProducer::Reapi,
+                        "acme",
+                        &key,
+                        "application/octet-stream",
+                        &action_result_referencing(&[&missing]),
+                        old,
+                        None,
+                        None,
                     )
                     .await
                     .expect("entry");
             });
             futures_util::future::join_all(applies).await;
             if start % 1_000_000 < 512 && start > 0 {
-                println!("SIM populated={start} secs={:.0}", started.elapsed().as_secs_f64());
+                println!(
+                    "SIM populated={start} secs={:.0}",
+                    started.elapsed().as_secs_f64()
+                );
             }
         }
         sim_flush(&store);
         sim_compact(&store);
-        report("populated", format!("entries={} secs={:.0}", n + live, started.elapsed().as_secs_f64()));
+        report(
+            "populated",
+            format!(
+                "entries={} secs={:.0}",
+                n + live,
+                started.elapsed().as_secs_f64()
+            ),
+        );
 
         let sampler = SimSampler::start(rocksdb.clone());
         let started = std::time::Instant::now();
         let mut steps = 0;
-        while !store.mark_unmarked_kept_action_cache_entries_step(now_ms()).expect("migration") {
+        loop {
+            let step = std::time::Instant::now();
+            if store
+                .mark_unmarked_kept_action_cache_entries_step(now_ms())
+                .expect("migration")
+            {
+                break;
+            }
             steps += 1;
+            if paced {
+                std::thread::sleep(step.elapsed());
+            }
         }
         let _ = steps;
         let elapsed = started.elapsed().as_secs_f64();
         let peak = sampler.finish();
         sim_flush(&store);
-        report("migrated", format!("secs={elapsed:.1} peak_gib={:.3}", gib(peak)));
+        report(
+            "migrated",
+            format!("secs={elapsed:.1} peak_gib={:.3}", gib(peak)),
+        );
 
         let sampler = SimSampler::start(rocksdb.clone());
         let started = std::time::Instant::now();
         let sweep = store
-            .sweep_kept_action_cache_entries(now_ms() + 4 * 24 * 3600 * 1000, 3 * 24 * 3600 * 1000)
+            .sweep_kept_action_cache_entries(
+                now_ms() + 4 * 24 * 3600 * 1000,
+                3 * 24 * 3600 * 1000,
+                std::env::var("SIM_PACED").is_ok(),
+            )
             .expect("sweep");
         assert_eq!(sweep.expired, n);
         let elapsed = started.elapsed().as_secs_f64();
         let peak = sampler.finish();
-        report("swept", format!("secs={elapsed:.1} peak_gib={:.3}", gib(peak)));
+        report(
+            "swept",
+            format!("secs={elapsed:.1} peak_gib={:.3}", gib(peak)),
+        );
         sim_flush(&store);
         report("swept_flushed", String::new());
         let sampler = SimSampler::start(rocksdb.clone());
         let started = std::time::Instant::now();
         sim_compact(&store);
         let peak = sampler.finish();
-        report("compacted", format!("secs={:.1} peak_gib={:.3}", started.elapsed().as_secs_f64(), gib(peak)));
+        report(
+            "compacted",
+            format!(
+                "secs={:.1} peak_gib={:.3}",
+                started.elapsed().as_secs_f64(),
+                gib(peak)
+            ),
+        );
     }
 
     #[tokio::test]

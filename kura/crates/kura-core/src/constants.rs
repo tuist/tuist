@@ -69,6 +69,13 @@ pub const DEFAULT_ACTION_CACHE_KEPT_TTL_MS: u64 = 3 * 24 * 60 * 60 * 1000;
 pub const ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
 // Markers handled per batch; each batch commits before the next is read.
 pub const ACTION_CACHE_KEPT_SWEEP_BATCH: usize = 1024;
+// Kept-entry marks and sweeps stop below this much free disk, and the next
+// pass carries on. Their writes and tombstones grow RocksDB until compaction
+// catches up, and RocksDB stops accepting writes on a full volume. Half of the
+// headroom segment rotation keeps free (`segment_rotation_required_bytes` plus
+// two segments), so on a pod at its disk-pressure floor a pass still runs
+// while rotation evicts segments to refill the rest.
+pub const ACTION_CACHE_KEPT_MIN_FREE_BYTES: u64 = 2 * MAX_SEGMENT_BYTES;
 // Clients re-publish an entry's unchanged manifest when a per-key lookup
 // reveals it fell out of the snapshot's size-capped wire view (the view ranks
 // by version, which publish-dedup never refreshes). The damping window keeps

@@ -1277,7 +1277,9 @@ fn spawn_action_cache_expiry_task(state: Arc<AppState>) {
 /// Deletes action-cache entries the eviction cascade kept for on-demand
 /// backfill once they have waited `action_cache_kept_ttl_ms` without a module
 /// lookup pulling their blobs back. First marks the entries an earlier binary
-/// kept without a mark, one page per step, so they are reclaimed too.
+/// kept without a mark, one page per step, so they are reclaimed too. Both
+/// wait while free disk is short and rest as long as each step took, so the
+/// flushes and compactions they cause keep up (see the sweep's `paced`).
 fn spawn_action_cache_kept_sweep_task(state: Arc<AppState>) {
     use crate::constants::ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS;
     let ttl_ms = state.config.action_cache_kept_ttl_ms;
@@ -1286,6 +1288,12 @@ fn spawn_action_cache_kept_sweep_task(state: Arc<AppState>) {
     tokio::spawn(
         async move {
             loop {
+                if !state.store.kept_action_cache_work_has_headroom() {
+                    warn!("kept action-cache mark migration waiting for free disk space");
+                    tokio::time::sleep(interval).await;
+                    continue;
+                }
+                let started = tokio::time::Instant::now();
                 let step_state = state.clone();
                 let step = tokio::task::spawn_blocking(move || {
                     step_state
@@ -1295,7 +1303,7 @@ fn spawn_action_cache_kept_sweep_task(state: Arc<AppState>) {
                 .await;
                 match step {
                     Ok(Ok(true)) => break,
-                    Ok(Ok(false)) => tokio::task::yield_now().await,
+                    Ok(Ok(false)) => tokio::time::sleep(started.elapsed()).await,
                     Ok(Err(error)) => {
                         warn!("kept action-cache mark migration failed: {error}");
                         tokio::time::sleep(interval).await;
@@ -1310,13 +1318,21 @@ fn spawn_action_cache_kept_sweep_task(state: Arc<AppState>) {
                 tokio::time::sleep(interval).await;
                 let sweep_state = state.clone();
                 let swept = tokio::task::spawn_blocking(move || {
-                    sweep_state
-                        .store
-                        .sweep_kept_action_cache_entries(crate::utils::now_ms(), ttl_ms)
+                    sweep_state.store.sweep_kept_action_cache_entries(
+                        crate::utils::now_ms(),
+                        ttl_ms,
+                        true,
+                    )
                 })
                 .await;
                 match swept {
                     Ok(Ok(sweep)) => {
+                        if sweep.deferred_low_space {
+                            warn!(
+                                remaining = sweep.remaining,
+                                "kept action-cache sweep stopped early: free disk space is short"
+                            );
+                        }
                         if sweep.expired + sweep.republished + sweep.restored + sweep.missing > 0 {
                             info!(
                                 expired = sweep.expired,
