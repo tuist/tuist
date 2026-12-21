@@ -15988,6 +15988,11 @@ components:
           type: string
           x-struct:
           x-validate:
+        runtime:
+          description: 'iOS only: the runtime to run the simulator on, as Xcode names it, such as `iOS 27.2`. Omitted, it runs the newest runtime the Mac has. A runtime the Mac lacks, or that does not run the device, is refused with those it has.'
+          type: string
+          x-struct:
+          x-validate:
         wait_seconds:
           description: How long to wait for the simulator to be ready. One that is not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed`. Omitted, the create answers once it is ready, which can take minutes while the hosts are busy.
           maximum: 60
@@ -29023,6 +29028,11 @@ paths:
                   enum:
                     - ios
                     - android
+                  type: string
+                  x-struct:
+                  x-validate:
+                runtime:
+                  description: 'iOS only: the runtime to run the simulator on, as Xcode names it, such as `iOS 27.2`. Omitted, it runs the newest runtime the Mac has. A runtime the Mac lacks, or that does not run the device, is refused with those it has.'
                   type: string
                   x-struct:
                   x-validate:

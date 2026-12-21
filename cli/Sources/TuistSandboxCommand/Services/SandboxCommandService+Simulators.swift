@@ -21,11 +21,13 @@ extension SandboxCommandService {
         }
     }
 
-    /// Boots a simulator of `platform` (`ios` or `android`) and, with `previewID`, installs and launches that Preview on it.
+    /// Boots a simulator of `platform` (`ios` or `android`), on `runtime` (such as `iOS 27.2`) when given, and, with
+    /// `previewID`, installs and launches that Preview on it.
     func createSimulator(
         options: SandboxOptions.Values,
         platform: String,
         device: String?,
+        runtime: String? = nil,
         previewID: String? = nil,
         open: Bool = false
     ) async throws {
@@ -37,6 +39,7 @@ extension SandboxCommandService {
                 serverURL: serverURL,
                 platform: platform,
                 device: device,
+                runtime: runtime,
                 waitSeconds: Self.createWaitSeconds
             )
             return try await awaitSimulator(created, accountHandle: accountHandle, serverURL: serverURL)
