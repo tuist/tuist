@@ -39,7 +39,7 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     stub(Xcode, :template_for, fn _account, template, nil -> {:ok, template} end)
 
     stub(MacosCapacity, :place, fn sandbox ->
-      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [node_name: "mac-1"])
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [node_name: "mac-1", node_uid: "mac-1-uid"])
       {:ok, "mac-1"}
     end)
 
@@ -104,9 +104,12 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     assert first.response == Base.encode64(<<10, 0>>)
     assert {:ok, %{done: true, code: 0} = second} = submit(project, %{"size" => 11})
 
-    assert_received {:node, "create", %{template: "macos", vcpus: 8, memory_mb: 16_384, xcode_version: "27.2"}}
-    assert_received {:node, "hold_residency", %{work_id: "remote-execution"}}
-    assert_received {:node, "exec", %{cmd: @executor, env: env}}
+    # A Mac runs only commands that name its incarnation.
+    assert_received {:node, "create",
+                     %{template: "macos", vcpus: 8, memory_mb: 16_384, xcode_version: "27.2", node_uid: "mac-1-uid"}}
+
+    assert_received {:node, "hold_residency", %{work_id: "remote-execution", node_uid: "mac-1-uid"}}
+    assert_received {:node, "exec", %{cmd: @executor, env: env, node_uid: "mac-1-uid"}}
     assert env["SBX_EXECUTION_TOKEN"] == "scoped-credential"
     assert %{"instance" => instance, "memory_gb" => 4} = JSON.decode!(env["SBX_EXECUTION_REQUEST"])
     assert instance == project.name
@@ -145,9 +148,11 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
 
   test "a VM whose executor asks to drain is deleted, and the next action boots another", %{project: project} do
     stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true, "drain" => true})
+    # The delete names the host's current incarnation, which a re-registered Mac changes.
+    stub(Nodes, :lookup, fn "mac-1" -> {:ok, self(), %{generation: "mac-1-uid-2"}} end)
 
     assert {:ok, %{done: true, code: 0, sandbox_id: drained}} = submit(project, %{})
-    assert_receive {:node, "delete", %{sandbox_id: ^drained}}, 2_000
+    assert_receive {:node, "delete", %{sandbox_id: ^drained, node_uid: "mac-1-uid-2"}}, 2_000
 
     assert {:ok, %{done: true, code: 0, sandbox_id: next}} = submit(project, %{"size" => 11})
     assert next != drained
