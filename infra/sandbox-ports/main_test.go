@@ -284,6 +284,28 @@ func TestWebSocketAndStreamRevocation(t *testing.T) {
 	}
 }
 
+func TestGuestResponseHeaderLimit(t *testing.T) {
+	t.Parallel()
+	// A guest's Content-Type parameters are parsed by the gateway; past the
+	// cap the response is refused instead of parsed.
+	huge := "text/html" + strings.Repeat("; p=v", 2*maxGuestHeaderBytes/5)
+	_, server, _ := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/huge" {
+			w.Header().Set("Content-Type", huge)
+		} else {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	headers := http.Header{"Cookie": {sessionCookie + "=browser-grant"}}
+	if got := request(t, server, "GET", "/huge", headers).StatusCode; got != 502 {
+		t.Fatalf("oversized guest headers: %d", got)
+	}
+	if got := request(t, server, "GET", "/normal", headers).StatusCode; got != 200 {
+		t.Fatalf("ordinary guest headers: %d", got)
+	}
+}
+
 func TestRejectSharedSite(t *testing.T) {
 	t.Parallel()
 	for _, domain := range []string{"tuist.dev", "ports.tuist.dev", "com", "ports.example.net/path"} {

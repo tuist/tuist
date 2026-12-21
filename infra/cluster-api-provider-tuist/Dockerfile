@@ -244,9 +244,9 @@ RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
 
 
 # The same build at TAILSCALE_NEXT_VERSION, on the Go its go.mod
-# requires (1.106 needs Go 1.27.4; the golang images refuse to fetch
+# requires (1.106 needs at least Go 1.27.4; the golang images refuse to fetch
 # another toolchain).
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.23 AS tailscale-next-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS tailscale-next-builder
 ARG TAILSCALE_NEXT_VERSION
 RUN apk add --no-cache git
 WORKDIR /src

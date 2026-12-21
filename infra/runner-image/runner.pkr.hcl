@@ -194,13 +194,13 @@ variable "go_version" {
   # Pinned rather than taken from Homebrew, so the Go a job gets moves only
   # when a reviewed bump lands, not on every runner-image release.
   # renovate: datasource=golang-version depName=go
-  default = "1.27.4"
+  default = "1.27.5"
 }
 
 variable "go_sha256_darwin_arm64" {
   type        = string
   description = "SHA256 of go<version>.darwin-arm64.tar.gz, from https://go.dev/dl/?mode=json."
-  default     = "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4"
+  default     = "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"
 }
 
 variable "axe_version" {

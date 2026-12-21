@@ -30,6 +30,7 @@ import (
 const sessionCookie = "__Host-tuist-port"
 const nonceCookie = "__Host-tuist-port-nonce"
 const returnCookie = "__Host-tuist-port-return"
+const maxGuestHeaderBytes = 64 << 10
 
 // A program presents an exposure's access token as this header or query
 // parameter; a browser that opened an access URL keeps it in accessCookie.
@@ -380,7 +381,12 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id string, crede
 	defer cancel()
 	// One request, one ticket, one transport: never reuse a connection between
 	// viewers or exposures. Cancellation also closes upgraded WebSockets.
+	// The guest controls its response headers, which the gateway parses
+	// (ReverseProxy reads Content-Type to decide flushing). Bound them far
+	// below the 10 MB default; the ingress already rejects headers past its
+	// proxy buffer (a few KiB).
 	transport := &http.Transport{DisableKeepAlives: true, DisableCompression: true, ResponseHeaderTimeout: 30 * time.Second,
+		MaxResponseHeaderBytes: maxGuestHeaderBytes,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(relay.Host, strconv.Itoa(relay.Port)))
 			if err != nil {
