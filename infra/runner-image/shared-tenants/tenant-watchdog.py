@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Shared simulator VMs: per-tenant CPU and memory budgets, and admission.
+"""Simulator VMs: CPU and memory budgets per macOS user, and admission.
 
-macOS has no cgroups or per-user memory caps, so one tenant's simulators can
-starve every other tenant on the VM, or restart the guest (four rendering
-simulators did once on 8 vCPU). This root LaunchDaemon samples CPU and memory
-footprint per tenant UID and acts on the tenant over its budget:
+macOS has no cgroups or per-user memory caps, so one user's simulators can
+starve the others on the VM, or restart the guest (four rendering simulators
+did once on 8 vCPU). This root LaunchDaemon samples CPU and memory footprint
+per UID in the configured range and acts on the user over its budget:
 
   CPU over budget while the VM is contended  -> background priority
   memory over budget                          -> background priority
@@ -41,7 +41,6 @@ import sys
 import threading
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = "/var/db/tuist-tenants/watchdog.json"
 RUN_DIR = "/var/run/tuist-tenant-watchdog"
 STATE_PATH = os.path.join(RUN_DIR, "state.json")
@@ -252,8 +251,8 @@ def set_background(uid, on):
 
 def shutdown_devices(uid):
     name = pwd.getpwuid(uid).pw_name
-    # Through tenant-execd, as the tenant, so it reaches its own CoreSimulatorService.
-    cmd = [sys.executable, os.path.join(HERE, "tenant-execd.py"), "exec", name, "--",
+    # In the user's launchd domain and as the user, so it reaches its own CoreSimulatorService.
+    cmd = ["/bin/launchctl", "asuser", str(uid), "/usr/bin/sudo", "-u", name,
            "/usr/bin/xcrun", "simctl", "shutdown", "all"]
 
     def run():
