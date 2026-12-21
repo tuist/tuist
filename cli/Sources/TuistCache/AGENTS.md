@@ -5,6 +5,7 @@
 
 ## Invariants
 - `CacheClientAuthenticationMiddleware` sends the account credential as a cache bearer (no project handle, or no cache token) only where `CacheTokenStore.mayReceiveCredential` allows: an HTTPS `*.tuist.dev`/`*.tuist.io` cache, a cache named in `TUIST_CACHE_ENDPOINT`, or any cache of a self-hosted server. Elsewhere it throws `CacheCredentialError`, so a node an account operates never receives a credential that reaches its owner's other organizations (the Gradle plugin applies the same rule).
+- Project schemes never build kept source targets (`tuist:binary-sources`) for testing. They are generated before binary replacement tags those targets, so `KeptSourceTargetsSchemeGraphMapper` runs right after it in generation, test automation and build, and removes only the testing purpose: a test build would otherwise compile the source target and process its cached XCFramework into the same product path. Other purposes stay, so building the scheme still compiles the kept sources. Cache warming is excluded, since it builds kept sources on purpose.
 - Only cacheable products are hashed (frameworks, static frameworks, static libraries, dynamic libraries, bundles, macros).
 - Test bundles are excluded from binary cache hashing, but test-support frameworks and libraries that link XCTest or Swift Testing can be hashed.
 - Explicit cache warm target selection scopes transitive cache candidates from non-test roots only.
