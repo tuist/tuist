@@ -191,6 +191,20 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     if match?(%User{}, conn.assigns[:current_user]), do: {:mcp_user, subject}, else: subject
   end
 
+  # Cloud simulators' tools, and the device tools that drive one on its Mac,
+  # are open under `:cloud_simulators` too (`FeatureFlags.simulators_available?/1`).
+  defp enabled?(action, account, args) do
+    FeatureFlags.sandboxes_enabled?(account) or
+      (FeatureFlags.simulators_available?(account) and simulator_call?(action, account, args))
+  end
+
+  defp simulator_call?(action, _account, _args) when action in @simulator_only_tools, do: true
+
+  defp simulator_call?(action, account, %{"sandbox_id" => id}) when action in @simulator_device_tools,
+    do: match?({:ok, %Sandboxes.Sandbox{simulator_host: true}}, Sandboxes.get_sandbox(account, id))
+
+  defp simulator_call?(_action, _account, _args), do: false
+
   # A guest action is logged like the API's exec, in the same format, before it
   # runs: nothing else records who reached inside which sandbox.
   defp guest_access(action, conn, account, %{"sandbox_id" => id} = args) when action in @guest_actions do
@@ -223,20 +237,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       _ -> :ok
     end
   end
-
-  # Cloud simulators' tools, and the device tools that drive one on its Mac,
-  # are open under `:cloud_simulators` too (`FeatureFlags.simulators_available?/1`).
-  defp enabled?(action, account, args) do
-    FeatureFlags.sandboxes_enabled?(account) or
-      (FeatureFlags.simulators_available?(account) and simulator_call?(action, account, args))
-  end
-
-  defp simulator_call?(action, _account, _args) when action in @simulator_only_tools, do: true
-
-  defp simulator_call?(action, account, %{"sandbox_id" => id}) when action in @simulator_device_tools,
-    do: match?({:ok, %Sandboxes.Sandbox{simulator_host: true}}, Sandboxes.get_sandbox(account, id))
-
-  defp simulator_call?(_action, _account, _args), do: false
 
   # A simulator's tools run scripts on its Mac, judged like that Mac's own device actions.
   # Their schemas have no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
