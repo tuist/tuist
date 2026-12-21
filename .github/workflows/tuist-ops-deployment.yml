@@ -96,14 +96,16 @@ jobs:
     needs: [guard, build]
     if: always() && github.repository == 'tuist/tuist' && needs.guard.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     timeout-minutes: 20
     environment:
-      # Reuses the existing environment from slack-deployment.yml +
-      # server-deployment.yml — same OP_SERVICE_ACCOUNT_TOKEN scope
-      # (read on the tuist-k8s-production 1P vault, where
-      # `kubeconfig: tuist-production` lives) and same access gates.
-      # Any approval rules attached to server-k8s-production apply
-      # here too.
+      # Reuses the environment from slack-deployment.yml and
+      # server-deployment.yml, which the production cluster trusts for
+      # OIDC, with the same access gates. Any approval rules attached to
+      # server-k8s-production apply here too.
       name: server-k8s-production
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
@@ -116,19 +118,19 @@ jobs:
         with:
           install_args: "--locked helm kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      # The deployed ref can predate the action, so check it out from the
+      # workflow's own commit.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          version: 2.43.0
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          # Matches the pattern used by slack-deployment.yml + the
-          # main server deploy: a 1P-stored kubeconfig per env.
-          op document get "kubeconfig: tuist-production" \
-            --vault "tuist-k8s-production" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-production
       - name: Verify cluster reachability
         run: |
           set -euo pipefail
