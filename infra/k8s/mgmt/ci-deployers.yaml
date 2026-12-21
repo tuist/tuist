@@ -270,9 +270,12 @@ rules:
   - apiGroups: ["authentication.k8s.io"]
     resources: ["tokenreviews"]
     verbs: ["create"]
+  # Helm's --wait lists and watches every kind it rolls out, cluster-wide
+  # for these; neither verb can be limited by name. Reading RBAC is the
+  # view tier's departure from upstream too (infra/AGENTS.md).
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles", "clusterrolebindings"]
-    verbs: ["create"]
+    verbs: ["create", "list", "watch"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles", "clusterrolebindings"]
     resourceNames:
