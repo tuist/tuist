@@ -61,6 +61,11 @@ defmodule TuistWeb.RemoteExecutionController do
           message: "Remote execution is at capacity and is not starting new builds right now. Retry in a few minutes."
         })
 
+      {:error, :macos_unavailable} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "macOS remote execution is not enabled for this account."})
+
       {:error, :queue_full} ->
         conn |> put_status(:too_many_requests) |> json(%{message: "execution queue is full"})
 

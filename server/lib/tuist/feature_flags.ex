@@ -238,6 +238,19 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Default-off account opt-in to macOS Bazel remote execution
+  (`Tuist.RemoteExecution.MacosScheduler`), on top of
+  `bazel_remote_execution_enabled?/2`, in every environment.
+  """
+  def macos_remote_execution_enabled?(account) do
+    Observability.feature_flag_evaluated(
+      :macos_remote_execution,
+      account,
+      flag_enabled?(:macos_remote_execution, account, nil)
+    )
+  end
+
+  @doc """
   Whether the account may create arm64 Linux sandboxes on Apple Silicon hosts:
   `platform: "darwin"` with the `linux-arm64` template, a Linux VM with
   `/dev/kvm` through Apple's nested virtualization. Needs

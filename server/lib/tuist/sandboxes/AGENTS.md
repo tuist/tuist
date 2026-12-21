@@ -5,10 +5,13 @@ Server control plane for the Firecracker sandboxes run by `sandboxd`
 sandbox is one persistent microVM per coding-agent session; the first
 consumer is Claude Managed Agents `self_hosted` environments.
 
-Linux REAPI actions use a separate `Tuist.RemoteExecution` lifecycle and
+REAPI actions use a separate `Tuist.RemoteExecution` lifecycle and
 `sandboxes.purpose = remote_execution`. Keep them out of agent listing, quotas,
 idle retention and node-report reconciliation: their scheduler and lease own
-them. Reserved executor nodes must not admit agent sessions; execution rows and
+them. That includes macOS execution VMs (`platform: :darwin`), which
+`MacosCapacity` places like agent sandboxes but `MacosScheduler` boots, holds
+resident and deletes directly through the node, without `Sandboxes`' events
+or billing. Reserved executor nodes must not admit agent sessions; execution rows and
 resource reservations survive errors until acknowledged VM deletion. An executor
 on a shared runner host connects as `<node>.remote-execution` with its own
 carve-out: execution placement uses memory its Pod holds without a grant and may

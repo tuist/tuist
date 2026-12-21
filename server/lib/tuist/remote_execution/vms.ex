@@ -18,6 +18,7 @@ defmodule Tuist.RemoteExecution.VMs do
   alias Tuist.RemoteExecution.Usage
   alias Tuist.Repo
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
 
@@ -44,24 +45,7 @@ defmodule Tuist.RemoteExecution.VMs do
 
     step(:reserve, fn ->
       Repo.transaction(fn ->
-        step(:account_lock, fn -> lock_account(account_id) end)
-
-        %{cpu_milli: cpu_milli, memory_mb: memory_mb} =
-          Repo.one(
-            from(s in Sandbox,
-              where: s.account_id == ^account_id and s.purpose == :remote_execution,
-              select: %{
-                # A bursting VM charges the guarantee it was reserved with, not
-                # the vCPUs it boots with.
-                cpu_milli: coalesce(sum(coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000)), 0),
-                memory_mb: coalesce(sum(s.memory_mb), 0)
-              }
-            )
-          )
-
-        if cpu_milli + shape.vcpus * 1000 > settings.vcpus * 1000 or
-             memory_mb + shape.memory_mb > settings.memory_gb * 1024,
-           do: Repo.rollback(:busy)
+        charge(account_id, settings, shape.vcpus, shape.memory_mb)
 
         %Sandbox{}
         |> Sandbox.create_changeset(%{
@@ -80,6 +64,99 @@ defmodule Tuist.RemoteExecution.VMs do
         |> Repo.insert!()
       end)
     end)
+  end
+
+  # Under the account's lock, rolls back with `:busy` unless the account's
+  # limits hold another VM of `vcpus` and `memory_mb` beside its Linux and
+  # macOS execution VMs.
+  defp charge(account_id, settings, vcpus, memory_mb) do
+    step(:account_lock, fn -> lock_account(account_id) end)
+
+    %{cpu_milli: cpu_milli, memory_mb: used_mb} =
+      Repo.one(
+        from(s in Sandbox,
+          where: s.account_id == ^account_id and s.purpose == :remote_execution,
+          select: %{
+            # A bursting VM charges the guarantee it was reserved with, not
+            # the vCPUs it boots with.
+            cpu_milli: coalesce(sum(coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000)), 0),
+            memory_mb: coalesce(sum(s.memory_mb), 0)
+          }
+        )
+      )
+
+    if cpu_milli + vcpus * 1000 > settings.vcpus * 1000 or used_mb + memory_mb > settings.memory_gb * 1024,
+      do: Repo.rollback(:busy)
+  end
+
+  @macos_vcpus 8
+  @macos_memory_mb 16_384
+  @macos_workspace_gb 60
+  @macos_create_timeout_ms 300_000
+  @macos_executor "/usr/local/libexec/tuist-sandbox/sbx-executor"
+
+  @doc """
+  Reserves a macOS execution VM (`Tuist.RemoteExecution.MacosScheduler`) of
+  `template` against the account's limits, once for the whole VM however
+  many actions it runs. `xcode_version` is the Xcode its host selects.
+  """
+  def reserve_macos(account_id, %Settings{} = settings, template, xcode_version) do
+    Repo.transaction(fn ->
+      charge(account_id, settings, @macos_vcpus, @macos_memory_mb)
+
+      %Sandbox{}
+      |> Sandbox.create_changeset(%{
+        account_id: account_id,
+        platform: :darwin,
+        purpose: :remote_execution,
+        template: template,
+        vcpus: @macos_vcpus,
+        memory_mb: @macos_memory_mb,
+        workspace_gb: @macos_workspace_gb
+      })
+      |> Ecto.Changeset.change(
+        xcode_version: xcode_version,
+        execution_lease_expires_at: DateTime.add(now(), @reserved_lease_seconds, :second)
+      )
+      |> Repo.insert!()
+    end)
+  end
+
+  @doc """
+  Places and boots a reserved macOS VM on a Mac whose grant has room
+  (`Tuist.Sandboxes.MacosCapacity`), then holds it there: an execution VM
+  is never paused between its actions.
+  """
+  def prepare_macos(%Sandbox{} = sandbox) do
+    with {:ok, node} <- MacosCapacity.place(sandbox),
+         sandbox = %{sandbox | node_name: node},
+         {:ok, _} <- Nodes.call(node, "create", macos_create_args(sandbox), timeout: @macos_create_timeout_ms),
+         {:ok, _} <-
+           Nodes.call(
+             node,
+             "hold_residency",
+             %{sandbox_id: sandbox.id, work_id: "remote-execution", issued_at_ms: System.system_time(:millisecond)},
+             timeout: 30_000
+           ) do
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [state: :running])
+      {:ok, %{sandbox | state: :running}}
+    else
+      _ -> {:error, Repo.reload(sandbox) || sandbox}
+    end
+  end
+
+  defp macos_create_args(sandbox) do
+    args = %{
+      sandbox_id: sandbox.id,
+      template: sandbox.template,
+      vcpus: sandbox.vcpus,
+      memory_mb: sandbox.memory_mb,
+      workspace_gb: sandbox.workspace_gb,
+      hostname: "rbe-" <> String.slice(sandbox.id, 0, 8),
+      cpu_guarantee_milli: Sandbox.guaranteed_cpu_milli(sandbox)
+    }
+
+    if sandbox.xcode_version, do: Map.put(args, :xcode_version, sandbox.xcode_version), else: args
   end
 
   # A bursting VM boots with more vCPUs than its shape, which validation does
@@ -226,9 +303,9 @@ defmodule Tuist.RemoteExecution.VMs do
 
     args = %{
       sandbox_id: sandbox.id,
-      cmd: ["/usr/local/bin/sbx-executor"],
+      cmd: executor(sandbox),
       env: %{"SBX_EXECUTION_REQUEST" => JSON.encode!(request), "SBX_EXECUTION_TOKEN" => token},
-      cwd: "/workspace",
+      cwd: if(sandbox.platform == :darwin, do: "/", else: "/workspace"),
       timeout_ms: @exec_timeout_ms
     }
 
@@ -246,7 +323,7 @@ defmodule Tuist.RemoteExecution.VMs do
 
     # The VM ran the executor whatever it printed, so its time counts even
     # when the result cannot be decoded.
-    with {:ok, data} <- result, do: Usage.record(sandbox, project_id, "scheduled", data)
+    with {:ok, data} <- result, do: record_usage(sandbox, project_id, data)
 
     case result do
       {:ok, %{"exit_code" => 0}} when byte_size(stdout) <= @max_stdout_bytes -> decode(stdout)
@@ -254,10 +331,34 @@ defmodule Tuist.RemoteExecution.VMs do
     end
   end
 
+  # A macOS VM runs many actions, each as its own user, so the executor runs
+  # as root through the guest's `sudo` (`infra/sandbox-image/remote-execution-macos.md`).
+  defp executor(%Sandbox{platform: :darwin}),
+    do: ["/usr/bin/sudo", "-n", "--preserve-env=SBX_EXECUTION_REQUEST,SBX_EXECUTION_TOKEN", @macos_executor]
+
+  defp executor(_sandbox), do: ["/usr/local/bin/sbx-executor"]
+
+  # macOS remote execution is not billed yet: its price is still open, so
+  # its actions are logged for the pricing work instead of recorded on the
+  # Linux meter (`Usage`).
+  defp record_usage(%Sandbox{platform: :darwin} = sandbox, project_id, data) do
+    Logger.info("remote execution: macOS action usage",
+      account_id: sandbox.account_id,
+      project_id: project_id,
+      sandbox_id: sandbox.id,
+      duration_ms: data["duration_ms"]
+    )
+  end
+
+  defp record_usage(sandbox, project_id, data), do: Usage.record(sandbox, project_id, "scheduled", data)
+
+  # A macOS executor whose cleanup it could not verify asks for its VM to be
+  # retired (`drain`), after answering the action it ran.
   defp decode(stdout) do
-    with {:ok, %{"response" => response, "cacheable" => cacheable}} when is_boolean(cacheable) <- JSON.decode(stdout),
+    with {:ok, %{"response" => response, "cacheable" => cacheable} = result} when is_boolean(cacheable) <-
+           JSON.decode(stdout),
          {:ok, bytes} when byte_size(bytes) <= @max_response_bytes <- Base.decode64(response) do
-      {:ok, response, cacheable}
+      if result["drain"] == true, do: {:ok, response, cacheable, :drain}, else: {:ok, response, cacheable}
     else
       _ -> {:error, 13, "invalid execution result"}
     end
