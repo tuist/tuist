@@ -329,6 +329,47 @@ final class GraphMapperFactoryTests: TuistUnitTestCase {
             )
         }
 
+        func test_kept_source_targets_scheme_mapper_runs_after_binary_replacement_except_when_warming() {
+            let config = Tuist.test()
+            let pipelines = [
+                subject.generation(
+                    config: config,
+                    cacheProfile: .onlyExternal,
+                    cacheSources: [],
+                    configuration: "Debug",
+                    cacheStorage: cacheStorage
+                ),
+                subject.automation(
+                    config: config,
+                    ignoreBinaryCache: false,
+                    ignoreSelectiveTesting: false,
+                    testPlan: nil,
+                    includedTargets: [],
+                    excludedTargets: [],
+                    configuration: "Debug",
+                    cacheStorage: cacheStorage,
+                    destination: nil
+                ),
+                subject.build(config: config, ignoreBinaryCache: false, configuration: "Debug", cacheStorage: cacheStorage),
+            ]
+
+            for got in pipelines {
+                XCTAssertContainsElementOfType(
+                    got, KeptSourceTargetsSchemeGraphMapper.self, after: TargetsToCacheBinariesGraphMapper.self
+                )
+            }
+            XCTAssertDoesntContainElementOfType(
+                subject.binaryCacheWarming(
+                    config: config,
+                    targets: [:],
+                    cacheSources: [],
+                    configuration: "Debug",
+                    cacheStorage: cacheStorage
+                ),
+                KeptSourceTargetsSchemeGraphMapper.self
+            )
+        }
+
         func test_generation_preserves_cache_hashing_graph_before_focus_when_cache_is_enabled() {
             // Given
             let config = Tuist.test()
