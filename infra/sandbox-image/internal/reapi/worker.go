@@ -32,6 +32,12 @@ type Worker struct {
 	CAS   *CAS
 	Root  string
 	Image string
+	// Darwin selects the macOS platform contract (OSFamily=Darwin,
+	// Arch=arm64, XcodeProperty) instead of Linux's; see validate.
+	Darwin bool
+	// Xcode is the Xcode version the VM was chosen for, which an action's
+	// XcodeProperty must name; empty when the action names none.
+	Xcode string
 	// MemoryGB is the guest memory of the VM; zero means DefaultMemoryGB.
 	MemoryGB int
 	// OOMKills reads the kernel's OOM kill counter; nil reads /proc/vmstat.
@@ -102,7 +108,11 @@ func (w *Worker) Execute(ctx context.Context, digest *re.Digest) (*re.ExecuteRes
 }
 
 func (w *Worker) execute(ctx context.Context, digest *re.Digest) (*re.ActionResult, bool, error) {
-	metadata := &re.ExecutedActionMetadata{Worker: "firecracker-linux-amd64", WorkerStartTimestamp: timestamppb.Now()}
+	name := "firecracker-linux-amd64"
+	if w.Darwin {
+		name = "tart-darwin-arm64"
+	}
+	metadata := &re.ExecutedActionMetadata{Worker: name, WorkerStartTimestamp: timestamppb.Now()}
 	metadata.InputFetchStartTimestamp = timestamppb.Now()
 	var action re.Action
 	if err := w.CAS.Message(ctx, digest, &action); err != nil {
@@ -341,7 +351,17 @@ func (w *Worker) validate(a *re.Action, c *re.Command) error {
 		}
 		required++
 	}
-	if len(properties) != required || properties["OSFamily"] != "Linux" || properties["Arch"] != "amd64" || properties["tuist-image"] != w.Image || w.Image == "" {
+	if w.Darwin {
+		// A macOS VM serves the Xcode bundle it booted rather than an image
+		// tag: the action picks its Xcode, or the VM's default without one.
+		required--
+		if _, ok := properties[XcodeProperty]; ok {
+			required++
+		}
+		if len(properties) != required || properties["OSFamily"] != "Darwin" || properties["Arch"] != "arm64" || properties[XcodeProperty] != w.Xcode {
+			return status.Error(codes.FailedPrecondition, "unsupported execution platform")
+		}
+	} else if len(properties) != required || properties["OSFamily"] != "Linux" || properties["Arch"] != "amd64" || properties["tuist-image"] != w.Image || w.Image == "" {
 		return status.Error(codes.FailedPrecondition, "unsupported execution platform")
 	}
 	// Without the property the control plane picks the size, which can be
@@ -368,6 +388,24 @@ func (w *Worker) validate(a *re.Action, c *re.Command) error {
 const MemoryProperty = "tuist-memory-gb"
 
 const DefaultMemoryGB = 4
+
+// XcodeProperty selects the Xcode a macOS action runs with, such as "27.2".
+const XcodeProperty = "tuist-xcode-version"
+
+// DarwinPlatform reports whether a platform asks for macOS, and the Xcode it
+// names. The worker validates the rest.
+func DarwinPlatform(p *re.Platform) (bool, string) {
+	darwin, xcode := false, ""
+	for _, property := range p.GetProperties() {
+		switch property.Name {
+		case "OSFamily":
+			darwin = property.Value == "Darwin"
+		case XcodeProperty:
+			xcode = property.Value
+		}
+	}
+	return darwin, xcode
+}
 
 // MaxTimeout is the longest an action's command runs, within the server's
 // 13-minute execution lease.

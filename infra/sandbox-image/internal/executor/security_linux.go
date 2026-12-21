@@ -3,9 +3,13 @@
 package executor
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"syscall"
 
+	worker "github.com/tuist/tuist/infra/sandbox-image/internal/reapi"
 	"golang.org/x/sys/unix"
 )
 
@@ -27,4 +31,22 @@ func startWithoutNewPrivileges(cmd *exec.Cmd) error {
 		done <- cmd.Start()
 	}()
 	return <-done
+}
+
+// confine runs the action in the single-use VM's workspace as the `builder`
+// user, under no_new_privs, metered by its cgroup. The VM is destroyed after
+// the action, so nothing is left to clean up.
+func confine(w *worker.Worker, _ request) (func() error, error) {
+	w.Root = actionRoot
+	w.Credential = &syscall.Credential{Uid: actionUID, Gid: actionUID}
+	w.Start = startWithoutNewPrivileges
+	w.Meter = &worker.CgroupMeter{Root: "/sys/fs/cgroup", Name: "action", VCPUs: runtime.NumCPU(), Disk: worker.DiskStat(filepath.Dir(actionRoot))}
+	w.CAS.Host = hostBlobs{dial: dialHost}
+	if info, err := os.Stat(inputsDir); err == nil && info.IsDir() {
+		w.Inputs = inputsDir
+	}
+	if info, err := os.Stat(inputDirsDir); err == nil && info.IsDir() {
+		w.Dirs = inputDirsDir
+	}
+	return nil, nil
 }
