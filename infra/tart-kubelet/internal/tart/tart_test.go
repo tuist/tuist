@@ -404,7 +404,10 @@ func TestStartWithOptionsAddsVNCGraphicsFlags(t *testing.T) {
 	dir := t.TempDir()
 	argsPath := filepath.Join(dir, "args")
 	binPath := filepath.Join(dir, "fake-tart")
-	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+argsPath+"'\nprintf 'CI=%s\\n' \"$CI\" >> '"+argsPath+"'\nprintf 'VNC server is running at vnc://:alpha-bravo@127.0.0.1:5901\\n'\n"), 0o755); err != nil {
+	// The sleep keeps the fake running after it prints, as tart run does: the
+	// launcher's cmd.Wait closes the stdout pipe once the process exits, so a
+	// fake that exits at once can lose the VNC line before it is read.
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+argsPath+"'\nprintf 'CI=%s\\n' \"$CI\" >> '"+argsPath+"'\nprintf 'VNC server is running at vnc://:alpha-bravo@127.0.0.1:5901\\n'\nsleep 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
