@@ -31,7 +31,7 @@
           <.button
             id="create-simulator-button"
             label={dgettext("dashboard_sandboxes", "Create simulator")}
-            variant="primary"
+            variant="secondary"
             size="medium"
             {attrs}
           >
@@ -136,25 +136,12 @@
           <.badge_cell label={status.label} color={status.color} style="light-fill" />
         </:col>
         <:col :let={{_simulator, creator}} label={dgettext("dashboard_sandboxes", "Created by")}>
-          <.badge_cell
-            label={creator.name || dgettext("dashboard", "Unknown")}
-            color={if creator.kind == :user, do: "primary", else: "neutral"}
-            style="light-fill"
-          />
+          <SandboxesLive.creator_badge_cell creator={creator_actor(creator)} />
         </:col>
         <:col :let={{simulator, _creator}} label={dgettext("dashboard_sandboxes", "Last active")}>
           <.text_cell
             label={relative_time(simulator.last_active_at)}
             title={time(simulator.last_active_at)}
-          />
-        </:col>
-        <:col
-          :let={{simulator, _creator}}
-          label={dgettext("dashboard_sandboxes", "Deleted if unused")}
-        >
-          <.text_cell
-            label={idle_label(simulator)}
-            title={if simulator.state == :ready, do: time(Simulators.idle_deletion_at(simulator))}
           />
         </:col>
         <:col :let={{simulator, _creator}} label={dgettext("dashboard_sandboxes", "Created")}>

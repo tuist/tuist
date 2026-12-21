@@ -29,7 +29,7 @@ msgstr ""
 #: lib/tuist_web/live/sandboxes_live.ex:876
 #: lib/tuist_web/live/sandboxes_live.html.heex:286
 #: lib/tuist_web/live/simulator_live.html.heex:254
-#: lib/tuist_web/live/simulators_live.html.heex:160
+#: lib/tuist_web/live/simulators_live.html.heex:147
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr ""
@@ -82,7 +82,7 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_live.html.heex:152
 #: lib/tuist_web/live/sandboxes_live.ex:865
 #: lib/tuist_web/live/simulator_live.html.heex:260
-#: lib/tuist_web/live/simulators_live.html.heex:145
+#: lib/tuist_web/live/simulators_live.html.heex:141
 #, elixir-autogen, elixir-format
 msgid "Last active"
 msgstr ""
@@ -920,7 +920,6 @@ msgid "Unavailable"
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:266
-#: lib/tuist_web/live/simulators_live.html.heex:153
 #, elixir-autogen, elixir-format
 msgid "Deleted if unused"
 msgstr ""
@@ -1095,7 +1094,7 @@ msgstr ""
 msgid "Booting"
 msgstr ""
 
-#: lib/tuist_web/live/simulators_live.html.heex:169
+#: lib/tuist_web/live/simulators_live.html.heex:156
 #, elixir-autogen, elixir-format
 msgid "No simulators yet"
 msgstr ""
@@ -1140,7 +1139,7 @@ msgstr ""
 msgid "Create"
 msgstr ""
 
-#: lib/tuist_web/live/simulators_live.html.heex:171
+#: lib/tuist_web/live/simulators_live.html.heex:158
 #, elixir-autogen, elixir-format
 msgid "Create one here or with tuist simulator create --device \"iPhone 18 Pro\"."
 msgstr ""
@@ -1160,16 +1159,6 @@ msgstr ""
 #: lib/tuist_web/live/simulator_live.html.heex:518
 #, elixir-autogen, elixir-format
 msgid "Delete simulator"
-msgstr ""
-
-#: lib/tuist_web/live/simulators_live.ex:131
-#, elixir-autogen, elixir-format
-msgid "In %{minutes} min"
-msgstr ""
-
-#: lib/tuist_web/live/simulators_live.ex:130
-#, elixir-autogen, elixir-format
-msgid "In under a minute"
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:468
@@ -1222,7 +1211,7 @@ msgstr ""
 msgid "The preview was installed and launched."
 msgstr ""
 
-#: lib/tuist_web/live/simulators_live.ex:139
+#: lib/tuist_web/live/simulators_live.ex:133
 #, elixir-autogen, elixir-format
 msgid "The simulator could not be created. Please retry."
 msgstr ""

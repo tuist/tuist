@@ -121,18 +121,12 @@ defmodule TuistWeb.SimulatorsLive do
   def status(%{state: :failed}), do: %{label: dgettext("dashboard_sandboxes", "Failed"), color: "destructive"}
 
   @doc """
-  When a ready simulator goes if nothing uses it: `reap/0` deletes it once
-  nothing used it for `Simulators.idle_seconds/0`, so a teammate sees which
-  ones are about to go.
+  The creator in the shape `SandboxesLive.creator_badge_cell/1` takes, so
+  simulators show who created them as sandboxes do: a person with the user
+  icon, an account token or an unknown creator without one.
   """
-  def idle_label(%{state: :ready} = simulator) do
-    case simulator |> Simulators.idle_deletion_at() |> DateTime.diff(DateTime.utc_now(), :second) do
-      seconds when seconds <= 60 -> dgettext("dashboard_sandboxes", "In under a minute")
-      seconds -> dgettext("dashboard_sandboxes", "In %{minutes} min", minutes: div(seconds, 60))
-    end
-  end
-
-  def idle_label(_simulator), do: "—"
+  def creator_actor(%{name: name, kind: :user}), do: %{name: name, source: :matched}
+  def creator_actor(%{name: name}), do: %{name: name, source: nil}
 
   # The API's own message (`Query.error/1`), which says what to change.
   defp create_error_message(:unknown),

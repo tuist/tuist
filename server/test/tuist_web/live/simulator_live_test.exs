@@ -379,17 +379,4 @@ defmodule TuistWeb.SimulatorLiveTest do
     [created] = Repo.all(from(s in Simulator, where: s.device_type == "pixel_9"))
     assert path == "/#{account.name}/simulators/#{created.id}"
   end
-
-  test "the simulators page shows when an idle simulator goes", %{
-    conn: conn,
-    account: account,
-    simulator: simulator
-  } do
-    simulator
-    |> Ecto.Changeset.change(last_active_at: DateTime.add(DateTime.utc_now(:second), -270))
-    |> Repo.update!()
-
-    {:ok, list, _} = live(conn, ~p"/#{account.name}/simulators")
-    assert has_element?(list, "#simulators-table", "In 5 min")
-  end
 end
