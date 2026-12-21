@@ -22628,7 +22628,12 @@ mod tests {
     async fn sim_kept_rollout() {
         let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         let (n, live) = (env("SIM_N", 200_000), env("SIM_LIVE", 0));
-        let (_t, config, store) = temp_store();
+        let (_t, config, store) = temp_store_with(|config| {
+            config.rocksdb_block_cache_bytes = 512 << 20;
+            config.rocksdb_write_buffer_manager_bytes = 256 << 20;
+            config.rocksdb_write_buffer_size_bytes = 64 << 20;
+            config.rocksdb_max_background_jobs = 4;
+        });
         let rocksdb = config.data_dir.join("rocksdb");
         let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
         let report = |phase: &str, extra: String| {
