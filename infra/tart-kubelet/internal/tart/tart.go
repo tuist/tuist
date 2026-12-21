@@ -323,8 +323,7 @@ func (c *Client) RegenerateIdentity(ctx context.Context, name string) error {
 
 // RunHandle exposes the lifecycle of a backgrounded `tart run`
 // process. The reconciler stashes one in its Store entry alongside
-// the VM name so subsequent reconciles can detect a process that
-// exited *after* the launch sanity check window without depending
+// the VM name so it can detect the process exiting without depending
 // on the IP poll alone.
 type RunHandle struct {
 	// Name is the Tart VM name the process was started for.
@@ -460,22 +459,13 @@ type RunOptions struct {
 	VNC bool
 }
 
-// Run launches a VM in the background and returns a handle as soon
-// as the `tart run` process is alive. It does NOT wait for the
-// guest to obtain an IP — that's the reconciler's job (via Tart.IP,
-// polled from podStatus). Decoupling makes the VM lifecycle bound
-// by the Pod lifecycle rather than by an arbitrary in-process
-// timeout: a slow-but-still-booting guest stays alive across
-// reconcile passes and the Pod transitions to Running the moment
-// configd hands out a DHCP lease, however many minutes that takes.
-// Helm's own `--wait --timeout` is the right place for a top-level
-// deadline; an inner one that destroyed the VM on expiry just
-// forced re-clones and re-boots that hit the same wall.
-//
-// The returned RunHandle reports later exits (after the 5s sanity
-// window). Callers MUST poll handle.Exited() each reconcile so a
-// process that drops, say, 30s in surfaces as a Pod failure rather
-// than stranding helm on an IP poll that will never succeed.
+// StartWithOptions launches a VM in the background and returns a handle as
+// soon as the `tart run` process has started. It does not wait for the guest:
+// a returned handle is NOT admission or readiness evidence. The caller must
+// keep the capacity charged, watch Done, and wait for the guest (Tart.IP or
+// WaitReady) outside the kubelet's reconcile worker. Cancellation never kills
+// a VM started successfully. A VM's lifetime is bound by its Pod's, not by an
+// in-process timeout: a slow guest stays alive across reconciles.
 //
 // Tart quirks accommodated here:
 //   - `tart run` is foreground-only. We start it directly from Go with
@@ -489,32 +479,6 @@ type RunOptions struct {
 //   - We deliberately do NOT use `nohup` — it requires a controlling
 //     TTY to detach from, and launchd-spawned processes don't have
 //     one. With Setsid we don't need it.
-func (c *Client) Run(ctx context.Context, name string, sharedDirs []string) (*RunHandle, error) {
-	return c.RunWithOptions(ctx, name, RunOptions{SharedDirs: sharedDirs})
-}
-
-// RunWithOptions is Run with explicit boot options.
-func (c *Client) RunWithOptions(ctx context.Context, name string, opts RunOptions) (*RunHandle, error) {
-	handle, err := c.StartWithOptions(ctx, name, opts)
-	if err != nil {
-		return nil, err
-	}
-	// Preserve the runner launch contract. Sandboxes use StartWithOptions and
-	// WaitReady instead: a restored guest must not wait out this fixed window.
-	select {
-	case <-handle.done:
-		return nil, fmt.Errorf("tart run %s exited immediately: %w (see %s)\n--- tart log tail ---\n%s", name, handle.exitErr, handle.LogPath, tailFile(handle.LogPath, 20))
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(5 * time.Second):
-		return handle, nil
-	}
-}
-
-// StartWithOptions starts the process without waiting for guest readiness. A
-// returned handle is NOT admission or readiness evidence. The caller must keep
-// the capacity charged, monitor Done, and run WaitReady outside the kubelet's
-// reconcile worker. Cancellation never kills a VM started successfully.
 func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOptions) (*RunHandle, error) {
 	if opts.DetachedLogs && opts.VNC {
 		return nil, errors.New("detached logs cannot expose VNC credentials")
@@ -530,9 +494,8 @@ func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOpti
 	// `tart run` exits in <1s with `VZErrorDomain Code=-9 / Failed
 	// to create new HostKey` and the Pod stalls in
 	// TartCreateFailed. Verify (and reanimate) the session here
-	// rather than after the fact — the runner's 5s sanity window
-	// would otherwise just observe the immediate exit on every
-	// retry forever.
+	// rather than after the fact — the runner's immediate-exit check
+	// would otherwise just observe the exit on every retry forever.
 	if c.EnsureGUISession != nil {
 		if err := c.EnsureGUISession(ctx); err != nil {
 			return nil, fmt.Errorf("ensure gui session: %w", err)

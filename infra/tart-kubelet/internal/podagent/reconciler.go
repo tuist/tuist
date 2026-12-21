@@ -397,6 +397,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// Either way the host-side teardown is the same (delete the
 	// Store entry); only the published Phase differs.
 	if entry := r.Store.Get(pod.Namespace, pod.Name); entry != nil && entry.Run != nil {
+		if exitErr, exited := entry.Run.Exited(); exited && immediateExit(entry) {
+			// `tart run` died while starting (a missing Aqua session's
+			// HostKey failure exits in under a second): retry the start on
+			// the same Pod, keeping the clone, instead of failing the Pod.
+			r.Store.Delete(pod.Namespace, pod.Name)
+			err := fmt.Errorf("tart run %s exited immediately: %v (see %s)\n--- tart log tail ---\n%s",
+				entry.VMName, exitErr, entry.Run.LogPath, entry.Run.LogTail(20))
+			logger.Error(err, "create failed; will retry")
+			_ = r.publishStatus(ctx, pod, &corev1.PodStatus{
+				Phase:   corev1.PodPending,
+				Message: err.Error(),
+				Reason:  "TartCreateFailed",
+			})
+			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
 		if exitErr, exited := entry.Run.Exited(); exited {
 			// Resolve the runner's exit and the time it happened before
 			// deleteByKey, which removes <UserDataDir>/<vm> and takes the
@@ -704,20 +719,25 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 	}
 	r.Store.Put(pod.Namespace, pod.Name, entry)
 
-	handle, err := r.Tart.RunWithOptions(ctx, vmName, tart.RunOptions{
+	// Start without waiting on the guest: the Pod controller has one worker,
+	// and every Pod on the host waits behind a reconcile that blocks. watchVM
+	// resolves the IP and notices the exit in the background; an exit inside
+	// runStartupWindow is retried like a failed create (immediateExit).
+	handle, err := r.Tart.StartWithOptions(ctx, vmName, tart.RunOptions{
 		SharedDirs:      sharedDirs,
 		VNC:             vncCapableRunnerPod(pod),
 		USBDiskRequests: usbDiskRequests,
 	})
 	if err != nil {
-		// Roll back the Store entry — the VM either never started
-		// (cmd.Start error) or `tart run` exited immediately, so
-		// there is no live VM for podStatus to observe and no
-		// background process for deletePod to tear down.
+		// Roll back the Store entry: the VM never started, so there is no
+		// live VM for podStatus to observe and no background process for
+		// deletePod to tear down.
 		r.Store.Delete(pod.Namespace, pod.Name)
 		return fmt.Errorf("tart run: %w", err)
 	}
 	entry.Run = handle
+	entry.runStartedAt = time.Now()
+	r.watchVM(types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}, entry)
 	if vncCapableRunnerPod(pod) && r.VNCControlDir != "" {
 		go r.captureVNCInfo(ctx, pod.DeepCopy(), entry)
 	}
@@ -1573,17 +1593,15 @@ func (r *Reconciler) deleteByKey(ctx context.Context, namespace, name string) er
 //     pool never refills).
 //   - `tart list`'s State field is unreliable for backgrounded VMs
 //     under Tart 2.32 — it stays "stopped" while the VM is running.
-//   - `pgrep tart run <name>` flips the moment the VM exits and is
-//     the only signal that does, so it's the canonical liveness
-//     probe. We still call `tart ip` afterwards to pick up the IP
-//     for the podIP field while the VM is up.
+//   - For a VM this process started, the RunHandle reports the exit
+//     (Reconcile publishes it, watchVM re-enqueues the Pod) and watchVM
+//     finds the IP. For one it adopted after a restart, `pgrep tart run
+//     <name>` is the liveness probe and `tart ip` answers at once.
 //
 // PodSucceeded vs PodFailed: a clean shutdown (the runner image's
 // `shutdown -h now` after a successful job) is Succeeded; a `tart
-// run` exit caught in-flight (RunHandle.Exited at line 141 above)
-// is Failed because we caught the process error code. Both
-// transitions wake the watcher; the distinction is reflected in
-// `kubectl describe`.
+// run` exit with an error is Failed. Both transitions wake the
+// watcher; the distinction is reflected in `kubectl describe`.
 func (r *Reconciler) podStatus(ctx context.Context, pod *corev1.Pod) (*corev1.PodStatus, error) {
 	entry := r.Store.Get(pod.Namespace, pod.Name)
 	if entry == nil {
@@ -1599,13 +1617,25 @@ func (r *Reconciler) podStatus(ctx context.Context, pod *corev1.Pod) (*corev1.Po
 		HostIP:    hostIP,
 	}
 
-	running, err := r.Tart.IsRunning(ctx, entry.VMName)
-	if err != nil {
-		// pgrep failed unexpectedly — leave the Pod Running on
-		// the optimistic read so we don't flap on a transient
-		// host hiccup. The next reconcile retries.
-		status.Phase = corev1.PodRunning
-		return status, nil
+	// A VM this process started reports its own exit, which Reconcile turns
+	// into the Pod's end (or a retried start) and watchVM re-enqueues the Pod
+	// for. pgrep can see the process gone first, and would publish even a
+	// failed start as a clean exit.
+	running := true
+	if entry.Run != nil {
+		if _, exited := entry.Run.Exited(); exited {
+			return nil, nil
+		}
+	} else {
+		var err error
+		running, err = r.Tart.IsRunning(ctx, entry.VMName)
+		if err != nil {
+			// pgrep failed unexpectedly — leave the Pod Running on
+			// the optimistic read so we don't flap on a transient
+			// host hiccup. The next reconcile retries.
+			status.Phase = corev1.PodRunning
+			return status, nil
+		}
 	}
 
 	if !running {
@@ -1636,7 +1666,7 @@ func (r *Reconciler) podStatus(ctx context.Context, pod *corev1.Pod) (*corev1.Po
 		return status, nil
 	}
 
-	if ip, ipErr := r.Tart.IP(ctx, entry.VMName); ipErr == nil && ip != "" {
+	if ip := r.vmIP(ctx, entry); ip != "" {
 		status.Phase = corev1.PodRunning
 		// First time we see an IP for this VM is the
 		// Pending→Running transition — observe the boot duration
@@ -1651,9 +1681,13 @@ func (r *Reconciler) podStatus(ctx context.Context, pod *corev1.Pod) (*corev1.Po
 			if pool == "" {
 				pool = "unknown"
 			}
-			vmBootDurationSeconds.WithLabelValues(pool).Observe(time.Since(entry.StartTS.Time).Seconds())
+			_, ipAt := entry.watchedIP()
+			if ipAt.IsZero() {
+				ipAt = time.Now()
+			}
+			vmBootDurationSeconds.WithLabelValues(pool).Observe(ipAt.Sub(entry.StartTS.Time).Seconds())
 			entry.BootObserved = true
-			entry.IPAt = time.Now()
+			entry.IPAt = ipAt
 		}
 		// For Pods that opt into scraping we report the host IP as
 		// the Pod IP so existing pod-IP-based discovery (Alloy's
@@ -2151,6 +2185,27 @@ type Entry struct {
 
 	// LogdWedgedStopped is set once stopWedgedGuest has started stopping this VM.
 	LogdWedgedStopped bool
+
+	// runStartedAt is when `tart run` started; zero for a VM this process did
+	// not start.
+	runStartedAt time.Time
+	// ip and ipAt are what watchVM found, guarded by ipMu: it writes them off
+	// the reconcile worker.
+	ipMu sync.Mutex
+	ip   string
+	ipAt time.Time
+}
+
+func (e *Entry) watchedIP() (string, time.Time) {
+	e.ipMu.Lock()
+	defer e.ipMu.Unlock()
+	return e.ip, e.ipAt
+}
+
+func (e *Entry) setWatchedIP(ip string, at time.Time) {
+	e.ipMu.Lock()
+	defer e.ipMu.Unlock()
+	e.ip, e.ipAt = ip, at
 }
 
 // Store is a tiny thread-safe map. Backed by in-memory state — on
@@ -2215,6 +2270,86 @@ func (r *Reconciler) nodeAccessRetry(uid types.UID) time.Duration {
 		retry *= 2
 	}
 	return min(retry, 30*time.Second)
+}
+
+// runStartupWindow is how soon after `tart run` starts an exit counts as a
+// failed start, retried on the same Pod, rather than the end of the Pod's VM.
+const runStartupWindow = 5 * time.Second
+
+// immediateExit reports whether the VM's `tart run` exited inside
+// runStartupWindow, before the guest had an IP.
+func immediateExit(entry *Entry) bool {
+	if ip, _ := entry.watchedIP(); ip != "" || entry.runStartedAt.IsZero() {
+		return false
+	}
+	at, ok := entry.Run.ExitedAt()
+	return ok && at.Sub(entry.runStartedAt) < runStartupWindow
+}
+
+// watchVM follows a VM this process started, off the single reconcile worker,
+// and re-enqueues its Pod when the guest gets an IP and when `tart run` exits.
+// Without it the reconciler saw both only on the Pod's 30 s requeue, and an
+// exited VM held its scheduler slot for up to that long (on 2026-12-18 the
+// next Pod bound within 1.4 s of the old one turning Succeeded, but that took
+// 1 to 30 s after `tart run` exited). `tart ip --wait` used to run inside the
+// reconcile and held every other Pod on the host for up to 30 s per call.
+func (r *Reconciler) watchVM(key types.NamespacedName, entry *Entry) {
+	done := entry.Run.Done()
+	go func() {
+		for {
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() {
+				select {
+				case <-done:
+				case <-ctx.Done():
+				}
+				cancel()
+			}()
+			ip, err := r.Tart.IP(ctx, entry.VMName)
+			cancel()
+			if err == nil && ip != "" {
+				entry.setWatchedIP(ip, time.Now())
+				r.requeue(key)
+				break
+			}
+			select {
+			case <-done:
+				r.requeue(key)
+				return
+			case <-time.After(time.Second):
+			}
+		}
+		<-done
+		r.requeue(key)
+	}()
+}
+
+// vmIP returns the guest's IP, or "" while it has none. A VM this process
+// started has a watcher; one it adopted after a restart booted long before,
+// so `tart ip` answers at once.
+func (r *Reconciler) vmIP(ctx context.Context, entry *Entry) string {
+	if entry.Run != nil {
+		ip, _ := entry.watchedIP()
+		return ip
+	}
+	ip, err := r.Tart.IP(ctx, entry.VMName)
+	if err != nil {
+		return ""
+	}
+	return ip
+}
+
+// requeue enqueues the Pod now. A queue that stays full leaves it to the
+// periodic requeue.
+func (r *Reconciler) requeue(key types.NamespacedName) {
+	if r.requeueEvents == nil {
+		return
+	}
+	ref := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}
+	select {
+	case r.requeueEvents <- event.GenericEvent{Object: ref}:
+	case <-time.After(30 * time.Second):
+	}
 }
 
 // nodeAccessGranted resets the backoff once the Pod got past its references.

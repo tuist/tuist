@@ -334,56 +334,14 @@ func TestEscapeEnvValue(t *testing.T) {
 	}
 }
 
-// TestRunHandleExitedAfterSanityWindow simulates the case the
-// reviewer flagged: `tart run` returns from the 5s sanity window,
-// then the underlying process exits later. The handle must report
-// that exit so the reconciler can transition the Pod to Failed
-// instead of stranding helm on an indefinite IP poll.
-func TestRunHandleExitedAfterSanityWindow(t *testing.T) {
-	dir := t.TempDir()
-	// Substitute a tiny shell script for the `tart` binary that
-	// exits ~0.5s after launch — long enough to pass Run's 5s
-	// sanity check would be nicer, but we don't want to slow tests
-	// to multi-seconds. Use a 100ms exit, then assert handle
-	// eventually reports Exited.
-	binPath := filepath.Join(dir, "fake-tart")
-	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nsleep 0.1\nexit 7\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	c := &Client{
-		Binary:      binPath,
-		UserDataDir: filepath.Join(dir, "userdata"),
-		LogDir:      filepath.Join(dir, "logs"),
-	}
-
-	// Patch the sanity-check window so the test doesn't sleep 5s.
-	// We can't override the const without touching production code,
-	// so we rely on the script exiting WITHIN the 5s window — which
-	// means Run will surface it as an immediate-exit error rather
-	// than returning a handle. To exercise the post-window exit
-	// path we'd need DI on the timeout; for now lock in the
-	// immediate-exit contract, which is the lower bound of the
-	// behaviour the reviewer asked us to preserve.
-	handle, err := c.Run(context.Background(), "test-vm", nil)
-	if err == nil {
-		t.Fatalf("expected immediate-exit error, got handle=%v", handle)
-	}
-	if !strings.Contains(err.Error(), "exited immediately") {
-		t.Fatalf("expected immediate-exit error, got %q", err)
-	}
-}
-
-// TestRunHandleExitedTracksProcess covers the post-sanity-window
-// path: Run returns a handle, and a later cmd.Wait result is
-// observable through handle.Exited().
+// TestRunHandleExitedTracksProcess covers a started VM's exit: a later
+// cmd.Wait result is observable through handle.Exited().
 func TestRunHandleExitedTracksProcess(t *testing.T) {
 	dir := t.TempDir()
-	// `sleep 6` outlives the 5s sanity window — Run will return a
-	// handle. The script then exits with code 0, which the
-	// launcher goroutine must surface through handle.Exited().
+	// The script exits with code 0 after a moment, which the launcher
+	// goroutine must surface through handle.Exited().
 	binPath := filepath.Join(dir, "fake-tart")
-	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nsleep 6\n"), 0o755); err != nil {
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nsleep 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -393,19 +351,14 @@ func TestRunHandleExitedTracksProcess(t *testing.T) {
 		LogDir:      filepath.Join(dir, "logs"),
 	}
 
-	handle, err := c.Run(context.Background(), "test-vm", nil)
+	handle, err := c.StartWithOptions(context.Background(), "test-vm", RunOptions{})
 	if err != nil {
-		t.Fatalf("unexpected immediate-exit: %v", err)
-	}
-	if handle == nil {
-		t.Fatal("expected non-nil handle")
+		t.Fatalf("StartWithOptions: %v", err)
 	}
 	if _, exited := handle.Exited(); exited {
-		t.Fatal("handle reported exited inside sanity window")
+		t.Fatal("handle reported exited while the process runs")
 	}
 
-	// Wait for the script's `sleep 6` plus a small margin, then
-	// confirm the handle has flipped.
 	select {
 	case <-handle.Done():
 	case <-time.After(10 * time.Second):
@@ -423,10 +376,7 @@ func TestRunHandleExitedTracksProcess(t *testing.T) {
 func TestRunInvokesEnsureGUISessionBeforeStartingTart(t *testing.T) {
 	dir := t.TempDir()
 	binPath := filepath.Join(dir, "fake-tart")
-	// Long-lived stub so Run returns a handle (process outlives the
-	// 5s sanity window) — we want to assert the preflight ran, not
-	// the immediate-exit path which already has coverage above.
-	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -440,19 +390,21 @@ func TestRunInvokesEnsureGUISessionBeforeStartingTart(t *testing.T) {
 			return nil
 		},
 	}
-	if _, err := c.Run(context.Background(), "test-vm", nil); err != nil {
-		t.Fatalf("Run failed: %v", err)
+	handle, err := c.StartWithOptions(context.Background(), "test-vm", RunOptions{})
+	if err != nil {
+		t.Fatalf("StartWithOptions: %v", err)
 	}
+	<-handle.Done()
 	if called != 1 {
 		t.Fatalf("EnsureGUISession called %d times, want 1", called)
 	}
 }
 
-func TestRunWithOptionsAddsVNCGraphicsFlags(t *testing.T) {
+func TestStartWithOptionsAddsVNCGraphicsFlags(t *testing.T) {
 	dir := t.TempDir()
 	argsPath := filepath.Join(dir, "args")
 	binPath := filepath.Join(dir, "fake-tart")
-	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+argsPath+"'\nprintf 'CI=%s\\n' \"$CI\" >> '"+argsPath+"'\nprintf 'VNC server is running at vnc://:alpha-bravo@127.0.0.1:5901\\n'\nsleep 6\n"), 0o755); err != nil {
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+argsPath+"'\nprintf 'CI=%s\\n' \"$CI\" >> '"+argsPath+"'\nprintf 'VNC server is running at vnc://:alpha-bravo@127.0.0.1:5901\\n'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -461,12 +413,12 @@ func TestRunWithOptionsAddsVNCGraphicsFlags(t *testing.T) {
 		UserDataDir: filepath.Join(dir, "userdata"),
 		LogDir:      filepath.Join(dir, "logs"),
 	}
-	handle, err := c.RunWithOptions(context.Background(), "test-vm", RunOptions{
+	handle, err := c.StartWithOptions(context.Background(), "test-vm", RunOptions{
 		SharedDirs: []string{"env:/tmp/env:ro"},
 		VNC:        true,
 	})
 	if err != nil {
-		t.Fatalf("RunWithOptions failed: %v", err)
+		t.Fatalf("StartWithOptions failed: %v", err)
 	}
 	if handle == nil {
 		t.Fatal("expected non-nil handle")
@@ -518,7 +470,7 @@ func TestParseTartVNCURLRequiresGeneratedPassword(t *testing.T) {
 }
 
 // TestRunSurfacesEnsureGUISessionFailure locks in that a preflight
-// failure short-circuits Run before `tart run` is started. Without
+// failure short-circuits StartWithOptions before `tart run` is started. Without
 // this, the kubelet would launch the VM into a wall and surface a
 // less-actionable error from Tart.
 func TestRunSurfacesEnsureGUISessionFailure(t *testing.T) {
@@ -539,7 +491,7 @@ func TestRunSurfacesEnsureGUISessionFailure(t *testing.T) {
 			return sentinel
 		},
 	}
-	_, err := c.Run(context.Background(), "test-vm", nil)
+	_, err := c.StartWithOptions(context.Background(), "test-vm", RunOptions{})
 	if err == nil {
 		t.Fatal("expected preflight error, got nil")
 	}

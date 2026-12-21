@@ -38,6 +38,15 @@ workflow code runs in the guest. Never expose host credentials or masters.
   on b04 and b08 pulled from ghcr.io for 532 s and 562 s inside its reconcile,
   and the other VM on each host halted unobserved: its Pod read `Running`
   for up to nine minutes, so the scheduler saw both hosts as full.
+  For the same reason a VM's start does not wait on the guest:
+  `StartWithOptions` returns once `tart run` started, and `watchVM` resolves
+  the IP (`tart ip --wait`) and watches the process in a goroutine,
+  re-enqueueing the Pod when the guest gets an IP and when `tart run` exits.
+  An exit within 5 s of the start is retried on the same Pod
+  (`TartCreateFailed`), as when the start waited that window out. Evidence: on
+  2026-12-18 an exited VM's Pod read Running for 1 to 30 s, until its 30 s
+  requeue, holding its slot, and the next Pod bound within 1.4 s of it
+  turning Succeeded.
 - A golden is named after the Pod's image ref string (`goldenVMName`), not
   the content it resolves to, and so are the golden Node labels the
   runners-controller's affinity reads. Catalog RunnerPools name their image
