@@ -19,6 +19,16 @@ atlas/mix.lock boruta EEF-CVE-2026-147604
 luft-server/mix.lock boruta EEF-CVE-2026-147604
 server/mix.lock boruta EEF-CVE-2026-147604
 
+# boruta revokes a token issued to any client once the requesting client
+# authenticates, and no release or upstream commit fixes it yet. The server, the
+# only app that routes revocation to boruta, checks the token's client first in
+# TuistWeb.Oauth.TokenController.revoke/2. Atlas and luft-server expose no
+# revocation endpoint. Re-check if either adds one, or upgrade once upstream ships
+# the check.
+atlas/mix.lock boruta EEF-CVE-2026-49758
+luft-server/mix.lock boruta EEF-CVE-2026-49758
+server/mix.lock boruta EEF-CVE-2026-49758
+
 # Baseline: findings already open on main at 57b0ea37b4 when this audit was added.
 # They are not triaged: each needs an upgrade or a reason. The audit fails on any
 # finding not listed here, so a new advisory or a regressed lockfile still fails.
