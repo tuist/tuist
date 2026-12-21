@@ -27,6 +27,7 @@ msgstr ""
 #: lib/tuist_web/live/sandboxes_live.ex:876
 #: lib/tuist_web/live/sandboxes_live.html.heex:286
 #: lib/tuist_web/live/simulator_live.html.heex:227
+#: lib/tuist_web/live/simulators_live.html.heex:55
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr ""
@@ -62,6 +63,7 @@ msgstr ""
 #: lib/tuist_web/live/prebuilds_live.ex:382
 #: lib/tuist_web/live/sandbox_instances_live.ex:138
 #: lib/tuist_web/live/sandboxes_live.ex:910
+#: lib/tuist_web/live/simulators_live.ex:51
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr ""
@@ -76,6 +78,7 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_live.html.heex:135
 #: lib/tuist_web/live/sandboxes_live.ex:865
 #: lib/tuist_web/live/simulator_live.html.heex:233
+#: lib/tuist_web/live/simulators_live.html.heex:49
 #, elixir-autogen, elixir-format
 msgid "Last active"
 msgstr ""
@@ -157,6 +160,7 @@ msgstr ""
 #: lib/tuist_web/live/prebuilds_live.html.heex:247
 #: lib/tuist_web/live/sandbox_instances_live.ex:127
 #: lib/tuist_web/live/sandboxes_live.ex:847
+#: lib/tuist_web/live/simulators_live.html.heex:38
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr ""
@@ -416,7 +420,6 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:3
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:12
 #: lib/tuist_web/live/sandbox_live.html.heex:6
-#: lib/tuist_web/live/simulator_live.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Instances"
 msgstr ""
@@ -477,6 +480,7 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_live.html.heex:113
 #: lib/tuist_web/live/sandboxes_live.ex:851
 #: lib/tuist_web/live/simulator_live.html.heex:192
+#: lib/tuist_web/live/simulators_live.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Created by"
 msgstr ""
@@ -547,6 +551,7 @@ msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.ex:318
 #: lib/tuist_web/live/prebuilds_live.ex:381
+#: lib/tuist_web/live/simulators_live.ex:47
 #, elixir-autogen, elixir-format
 msgid "Ready"
 msgstr ""
@@ -755,7 +760,12 @@ msgstr ""
 msgid "Reconnecting…"
 msgstr ""
 
+#: lib/tuist_web/components/dashboard_navigation.ex:58
 #: lib/tuist_web/live/simulator_live.ex:38
+#: lib/tuist_web/live/simulator_live.html.heex:6
+#: lib/tuist_web/live/simulators_live.ex:29
+#: lib/tuist_web/live/simulators_live.html.heex:3
+#: lib/tuist_web/live/simulators_live.html.heex:15
 #, elixir-autogen, elixir-format
 msgid "Simulators"
 msgstr ""
@@ -790,6 +800,7 @@ msgid "You don't have access to this simulator's Mac."
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:19
+#: lib/tuist_web/live/simulators_live.ex:45
 #, elixir-autogen, elixir-format
 msgid "iOS simulator"
 msgstr ""
@@ -811,6 +822,7 @@ msgid "Details"
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:205
+#: lib/tuist_web/live/simulators_live.html.heex:30
 #, elixir-autogen, elixir-format
 msgid "Device"
 msgstr ""
@@ -951,6 +963,7 @@ msgid "Waiting for the live view before following the log."
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:18
+#: lib/tuist_web/live/simulators_live.ex:44
 #, elixir-autogen, elixir-format
 msgid "Android emulator"
 msgstr ""
@@ -1063,4 +1076,24 @@ msgstr ""
 #: lib/tuist_web/live/simulator_live.html.heex:86
 #, elixir-autogen, elixir-format
 msgid "Device controls"
+msgstr ""
+
+#: lib/tuist_web/live/simulators_live.ex:49
+#, elixir-autogen, elixir-format
+msgid "Booting"
+msgstr ""
+
+#: lib/tuist_web/live/simulators_live.html.heex:66
+#, elixir-autogen, elixir-format
+msgid "Create one with tuist simulator create --device \"iPhone 18 Pro\"."
+msgstr ""
+
+#: lib/tuist_web/live/simulators_live.html.heex:64
+#, elixir-autogen, elixir-format
+msgid "No simulators yet"
+msgstr ""
+
+#: lib/tuist_web/live/simulators_live.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "The account's cloud iOS simulators and Android emulators. Open one to use it in the browser."
 msgstr ""

@@ -2286,6 +2286,7 @@ defmodule TuistWeb.Router do
       live "/sandboxes/prebuilds", PrebuildsLive
       live "/sandboxes/prebuilds/:prebuild_id", PrebuildsLive
       live "/sandboxes/:sandbox_id", SandboxLive
+      live "/simulators", SimulatorsLive
       live "/simulators/:simulator_id", SimulatorLive
       live "/members", MembersLive
       live "/images", ImagesLive

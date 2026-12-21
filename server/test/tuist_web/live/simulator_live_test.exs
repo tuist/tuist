@@ -73,7 +73,9 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
     refute has_element?(view, "[data-simulator-button='back']")
     assert has_element?(view, "[data-simulator-action='rotate'][data-direction='left']")
-    assert has_element?(view, "#simulator-device[data-frame='iphone'] [data-part='cutout'][data-kind='island']")
+    # iOS draws the Dynamic Island into the stream, so the frame adds none.
+    assert has_element?(view, "#simulator-device[data-frame='iphone']")
+    refute has_element?(view, "#simulator-device [data-part='cutout']")
 
     simulator |> Ecto.Changeset.change(platform: :android, device_type: "pixel_7") |> Repo.update!()
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
@@ -221,5 +223,30 @@ defmodule TuistWeb.SimulatorLiveTest do
     stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn ^account -> false end)
 
     assert_raise NotFoundError, fn -> live(conn, ~p"/#{account.name}/simulators/#{simulator.id}") end
+    assert_raise NotFoundError, fn -> live(conn, ~p"/#{account.name}/simulators") end
+  end
+
+  test "the simulators page lists only the account's simulators and leads to each one's page, which leads back", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    other = AccountsFixtures.account_fixture()
+
+    foreign =
+      Repo.insert!(%Simulator{
+        account_id: other.id,
+        device_type: "iPhone 18",
+        state: :ready,
+        last_active_at: DateTime.utc_now(:second)
+      })
+
+    {:ok, list, _} = live(conn, ~p"/#{account.name}/simulators")
+    assert has_element?(list, "#simulators-table", "iPhone 18 Pro")
+    assert has_element?(list, "#simulators-table", "Ready")
+    refute render(list) =~ foreign.id
+
+    {:ok, page, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert has_element?(page, "[data-part='back-button'][href='/#{account.name}/simulators']")
   end
 end

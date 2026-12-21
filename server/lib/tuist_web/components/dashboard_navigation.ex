@@ -55,6 +55,13 @@ defmodule TuistWeb.DashboardNavigation do
           ]
         ),
         item(
+          dgettext("dashboard_sandboxes", "Simulators"),
+          root <> "/simulators",
+          "device_mobile",
+          FeatureFlags.cloud_simulators_enabled?(account) and
+            Authorization.authorize(:sandboxes_read, user, account) == :ok
+        ),
+        item(
           dgettext("dashboard", "Images"),
           root <> "/images",
           "package",
