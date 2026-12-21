@@ -3113,7 +3113,7 @@ sandboxes:
     # rack hosts on M3 or later (tart-kubelet drops the template on older
     # ones). The server offers them only to
     # accounts with :apple_silicon_linux_sandboxes.
-    linuxImage: ghcr.io/tuist/linux-sandbox:ubuntu-24.04-b109eb3a8cb0f7770f7e0f3730ad99b036bee363
+    linuxImage: ghcr.io/tuist/linux-sandbox@sha256:bb1ccb3efd8f0d1dcf06c6b483f355f77d5ea741d46e122d68b02d247fe0040c # ubuntu-24.04-b109eb3a8cb0f7770f7e0f3730ad99b036bee363
     # Booted 8 vCPU sandbox VMs on the BER1 rack, where macOS sandboxes run.
     # A create of the same image and shape claims one in about 1.3 s instead
     # of the 14 to 19 s clone and boot. Each holds one of a rack host's two

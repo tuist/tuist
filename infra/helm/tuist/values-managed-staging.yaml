@@ -1226,7 +1226,7 @@ sandboxes:
         enabled: true
     # arm64 Linux sandboxes with /dev/kvm on M3+ rack hosts, unflagged here
     # while Gil (MobileNext) tries them out.
-    linuxImage: ghcr.io/tuist/linux-sandbox:ubuntu-24.04-b109eb3a8cb0f7770f7e0f3730ad99b036bee363
+    linuxImage: ghcr.io/tuist/linux-sandbox@sha256:bb1ccb3efd8f0d1dcf06c6b483f355f77d5ea741d46e122d68b02d247fe0040c # ubuntu-24.04-b109eb3a8cb0f7770f7e0f3730ad99b036bee363
   # Qualifying sandbox encryption at rest on the one runners-linux node. The
   # volume is a sparse file on /data, which remote execution and CI share, so
   # /data counts only what sandboxes hold, up to diskGiB.

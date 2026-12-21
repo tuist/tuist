@@ -64,6 +64,9 @@ since its hosts do not run a later macOS.
 {{- /* Rack Macs on M3 or later also boot the arm64 Linux template with nested
 virtualization; tart-kubelet drops it on older hosts. */}}
 {{- with .Values.sandboxes.macos.linuxImage }}
+{{- if not (contains "@sha256:" .) }}
+{{- fail "sandboxes.macos.linuxImage must be pinned by digest: hosts collect a cached image whose digest name is not configured" }}
+{{- end }}
 {{- $rackTemplates = append $rackTemplates (dict "template" "linux-arm64" "image" .) }}
 {{- end }}
 {{- $fleets := list (dict "key" "rack" "fleet" (include "tuist.rackFleetName" .) "image" $rackImage "templates" $rackTemplates) }}
