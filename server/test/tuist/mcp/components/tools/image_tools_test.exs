@@ -8,10 +8,13 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
   alias Tuist.MCP.Components.Tools.BuildAccountImage
   alias Tuist.MCP.Components.Tools.DeleteAccountImage
   alias Tuist.MCP.Components.Tools.GetAccountImage
+  alias Tuist.MCP.Components.Tools.GetAccountImageBuild
   alias Tuist.MCP.Components.Tools.GetAccountImageUsage
+  alias Tuist.MCP.Components.Tools.ListAccountImageBuilds
   alias Tuist.MCP.Components.Tools.ListAccountImages
   alias Tuist.MCP.Components.Tools.ListAccountImageVersions
   alias Tuist.MCP.Components.Tools.RegisterAccountImage
+  alias Tuist.MCP.Components.Tools.SetAgentEnvironmentImage
   alias Tuist.MCP.Components.Tools.UpdateAccountImage
   alias Tuist.MCP.Components.Tools.UpdateRunnerProfile
   alias Tuist.Runners.Profiles
@@ -72,6 +75,12 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
     end)
 
     {:ok, image} = Images.register(account, %{name: "ubuntu", source: @source})
+    # Updates build beside a converted image; one that never converted is edited in place.
+    Tuist.Images.Image
+    |> Tuist.Repo.get!(image.id)
+    |> Ecto.Changeset.change(state: "converted", artifact: %{"sha256" => String.duplicate("c", 64)})
+    |> Tuist.Repo.update!()
+
     args = %{"account_handle" => handle, "image_id" => image.id}
     new_source = "ghcr.io/example/image@sha256:#{String.duplicate("12", 32)}"
 
@@ -112,6 +121,35 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
 
     assert length(daily) == 3
     assert error_text(GetAccountImageUsage.call(user_conn(admin), Map.put(args, "days", 0))) =~ "schema"
+  end
+
+  test "lists an image's builds and reads the latest one's output", %{admin: admin, account: account, handle: handle} do
+    {:ok, image} = Images.register(account, %{name: "tools", dockerfile: "FROM ubuntu:24.04\nRUN false\n"})
+    args = %{"account_handle" => handle, "image_id" => image.id}
+
+    assert error_text(GetAccountImageBuild.call(user_conn(admin), args)) =~ "not been built"
+
+    for {minutes_ago, log} <- [{30, "older output"}, {5, "#5 ERROR: exit code: 1\n"}] do
+      Tuist.Repo.insert!(%Tuist.Images.Build{
+        build_id: Ecto.UUID.generate(),
+        image_id: image.id,
+        account_id: account.id,
+        kind: "build",
+        dockerfile: image.dockerfile,
+        state: "failed",
+        log: log,
+        requested_at: DateTime.add(DateTime.utc_now(:second), -minutes_ago, :minute)
+      })
+    end
+
+    assert %{"builds" => [%{"build_id" => latest}, %{"build_id" => older}]} =
+             ListAccountImageBuilds.call(user_conn(admin), args)["structuredContent"]
+
+    assert %{"build_id" => ^latest, "state" => "failed", "log" => "#5 ERROR: exit code: 1\n"} =
+             GetAccountImageBuild.call(user_conn(admin), args)["structuredContent"]
+
+    assert %{"log" => "older output"} =
+             GetAccountImageBuild.call(user_conn(admin), Map.put(args, "build_id", older))["structuredContent"]
   end
 
   test "members and other accounts' images are refused", %{member: member, admin: admin, handle: handle} do
@@ -158,6 +196,32 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
     assert set["structuredContent"]["account_image_id"] == image.id
 
     cleared = UpdateRunnerProfile.call(user_conn(admin), Map.put(args, "account_image_id", nil))
+    assert cleared["structuredContent"]["account_image_id"] == nil
+  end
+
+  test "set_agent_environment_image sets and clears an environment's image", %{
+    admin: admin,
+    member: member,
+    account: account,
+    handle: handle
+  } do
+    {:ok, image} = Images.register(account, %{name: "ubuntu", source: @source})
+
+    image
+    |> Ecto.Changeset.change(state: "converted", artifact: %{"sha256" => String.duplicate("c", 64)})
+    |> Tuist.Repo.update!()
+
+    {:ok, environment} =
+      Tuist.Sandboxes.create_agent_environment(account, %{anthropic_environment_id: "env_mcp", environment_key: "key"})
+
+    args = %{"account_handle" => handle, "environment_id" => environment.id, "account_image_id" => image.id}
+
+    assert error_text(SetAgentEnvironmentImage.call(user_conn(member), args)) =~ "do not have access"
+    assert SetAgentEnvironmentImage.call(user_conn(admin), args)["structuredContent"]["account_image_id"] == image.id
+
+    assert Tuist.Repo.reload!(environment).template == "img-" <> String.duplicate("c", 64)
+
+    cleared = SetAgentEnvironmentImage.call(user_conn(admin), Map.put(args, "account_image_id", nil))
     assert cleared["structuredContent"]["account_image_id"] == nil
   end
 end

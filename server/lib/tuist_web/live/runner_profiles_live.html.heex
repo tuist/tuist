@@ -49,7 +49,19 @@
             />
 
             <div data-part="field">
-              <span data-part="field-label">{dgettext("dashboard_runners", "Name")}</span>
+              <.label
+                label={dgettext("dashboard_runners", "Name")}
+                tooltip={
+                  if @form_mode == :new,
+                    do:
+                      dgettext(
+                        "dashboard_runners",
+                        "Becomes part of your runs-on label, so it can't be renamed later."
+                      )
+                }
+                tooltip_id="runner-profile-name-label-tooltip"
+                for="runner-profile-name"
+              />
               <div data-part="prefixed-input" data-disabled={match?({:edit, _}, @form_mode)}>
                 <span data-part="prefix">{Profile.prefix()}</span>
                 <input
@@ -64,12 +76,6 @@
                   phx-debounce="200"
                 />
               </div>
-              <span :if={@form_mode == :new} data-part="hint">
-                {dgettext(
-                  "dashboard_runners",
-                  "Becomes part of your runs-on label, so it can't be renamed later."
-                )}
-              </span>
             </div>
 
             <div data-part="field">
@@ -89,7 +95,8 @@
               </.dropdown>
             </div>
 
-            <div data-part="field">
+            <%!-- An account image brings its own operating system. --%>
+            <div :if={is_nil(@form_account_image_id)} data-part="field">
               <span data-part="field-label">
                 {dgettext("dashboard_runners", "Operating system")}
               </span>
@@ -125,6 +132,54 @@
                   on_click="select_os_version"
                   phx-value-data={os.os_version}
                   selected={os.os_version == @form_os_version}
+                />
+              </.dropdown>
+            </div>
+
+            <div
+              :if={@form_platform == "linux" and @account_images_available?}
+              data-part="field"
+            >
+              <.label
+                label={dgettext("dashboard_runners", "Image")}
+                tooltip={
+                  if @account_images == [],
+                    do:
+                      dgettext(
+                        "dashboard_runners",
+                        "Build an image on the Images page to run jobs on it."
+                      ),
+                    else:
+                      dgettext(
+                        "dashboard_runners",
+                        "Jobs on an account image start on a fresh runner that pulls it, so they start cold."
+                      )
+                }
+                tooltip_id="runner-profile-image-label-tooltip"
+              />
+              <%!--
+                A profile with an account image runs it instead of its
+                Ubuntu release; the image must have been built.
+              --%>
+              <.dropdown
+                id="runner-profile-image-dropdown"
+                label={account_image_label(@form_account_image_id, @account_images)}
+              >
+                <.menu_item
+                  value="default"
+                  label={dgettext("dashboard_runners", "Ubuntu")}
+                  on_click="select_account_image"
+                  phx-value-data="default"
+                  selected={is_nil(@form_account_image_id)}
+                />
+                <.menu_item
+                  :for={image <- @account_images}
+                  value={image.id}
+                  label={image.name}
+                  description={TuistWeb.ImagesLive.short_source(image.source)}
+                  on_click="select_account_image"
+                  phx-value-data={image.id}
+                  selected={image.id == @form_account_image_id}
                 />
               </.dropdown>
             </div>
@@ -374,7 +429,15 @@
       />
     </:col>
     <:col :let={profile} label={dgettext("dashboard_runners", "Operating system")}>
-      <.text_cell label={os_label(profile)} />
+      <.text_cell
+        :if={is_nil(profile.account_image_id)}
+        label={os_label(profile)}
+      />
+      <.text_cell
+        :if={profile.account_image_id}
+        label={image_name(profile, @account_images)}
+        sublabel={dgettext("dashboard_runners", "Account image")}
+      />
     </:col>
     <:col :let={profile} label={dgettext("dashboard_runners", "vCPU")}>
       <.text_cell label={Integer.to_string(profile.vcpus)} />

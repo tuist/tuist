@@ -66,6 +66,9 @@ defmodule Tuist.MCP.Server do
     Tools.UpdateAccountImage,
     Tools.ListAccountImageVersions,
     Tools.GetAccountImageUsage,
+    Tools.ListAccountImageBuilds,
+    Tools.GetAccountImageBuild,
+    Tools.SetAgentEnvironmentImage,
     Tools.DeleteAccountImage,
     Tools.ListRunnerVolumes,
     Tools.GetRunnerVolume,
@@ -275,7 +278,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.135.0",
+      version: "1.136.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

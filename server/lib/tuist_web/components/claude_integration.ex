@@ -28,6 +28,7 @@ defmodule TuistWeb.Components.ClaudeIntegration do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Anthropic.Federation
   alias Tuist.Sandboxes.Sandbox
+  alias TuistWeb.Components.AgentEnvironmentImage
   alias TuistWeb.Errors.UnauthorizedError
 
   @console_wif_url "https://platform.claude.com/settings/workload-identity-federation"
@@ -42,6 +43,15 @@ defmodule TuistWeb.Components.ClaudeIntegration do
   @impl true
   def handle_event("open", _params, socket) do
     {:noreply, socket |> load() |> reset() |> push_event("open-modal", %{id: "connect-claude-modal"})}
+  end
+
+  def handle_event("select_environment_image", %{"id" => id, "image" => image_id}, socket) do
+    account = authorized_account!(socket)
+
+    case AgentEnvironmentImage.select(account, id, image_id) do
+      :ok -> {:noreply, socket |> assign(image_error: nil) |> load()}
+      {:error, message} -> {:noreply, socket |> assign(image_error: message) |> load()}
+    end
   end
 
   def handle_event("cancel", _params, socket) do
@@ -159,6 +169,7 @@ defmodule TuistWeb.Components.ClaudeIntegration do
     assign(socket,
       account: account,
       environments: environments,
+      images: AgentEnvironmentImage.images(account),
       available: FeatureFlags.sandboxes_enabled?(account),
       issuer: Federation.issuer(account.id),
       subject_prefix: "account:#{account.id}:*"
@@ -363,6 +374,11 @@ defmodule TuistWeb.Components.ClaudeIntegration do
           <span data-part="meta">
             {shape_label(environment.platform, environment.vcpus, environment.memory_mb)}
           </span>
+          <AgentEnvironmentImage.image_dropdown
+            environment={environment}
+            images={@images}
+            target={@myself}
+          />
           <.badge
             :for={{label, color} <- List.wrap(authentication_badge(environment))}
             label={label}
@@ -371,6 +387,9 @@ defmodule TuistWeb.Components.ClaudeIntegration do
           />
         </li>
       </ul>
+      <span :if={assigns[:image_error]} id={"#{@id}-image-error"} data-part="form-error">
+        {@image_error}
+      </span>
       <.modal
         :if={@available}
         id="connect-claude-modal"

@@ -48,6 +48,12 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         "build_id" => nullable_string,
         "build_error" => Map.put(nullable_string, "description", "Why the last build failed, as a code."),
         "build_message" => Map.put(nullable_string, "description", "The builder's explanation of a failed build."),
+        "build_phase" =>
+          Map.put(
+            nullable_string,
+            "description",
+            "While building: queued, building (the Dockerfile) or converting. Its builds and their output are in list_account_image_builds and get_account_image_build."
+          ),
         "pending_update" => %{
           "type" => ["object", "null"],
           "description" =>
@@ -59,15 +65,41 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
             "state" => %{"type" => "string"},
             "build_id" => nullable_string,
             "build_error" => nullable_string,
-            "build_message" => nullable_string
+            "build_message" => nullable_string,
+            "build_phase" => nullable_string
           },
-          "required" => ["source", "source_ref", "dockerfile", "state", "build_id", "build_error", "build_message"],
+          "required" => [
+            "source",
+            "source_ref",
+            "dockerfile",
+            "state",
+            "build_id",
+            "build_error",
+            "build_message",
+            "build_phase"
+          ],
           "additionalProperties" => false
+        },
+        "used_by" => %{
+          "type" => "array",
+          "description" =>
+            "The runner profiles and agent environments that run the image. It can't be deleted while any use it.",
+          "items" => %{
+            "type" => "object",
+            "properties" => %{
+              "kind" => %{"type" => "string", "enum" => ["runner_profile", "agent_environment"]},
+              "id" => %{"type" => "integer"},
+              "name" => %{"type" => "string"}
+            },
+            "required" => ["kind", "id", "name"],
+            "additionalProperties" => false
+          }
         },
         "inserted_at" => %{"type" => "string"},
         "updated_at" => %{"type" => "string"}
       },
       "required" => [
+        "used_by",
         "id",
         "name",
         "source",
@@ -79,12 +111,35 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         "build_id",
         "build_error",
         "build_message",
+        "build_phase",
         "pending_update",
         "inserted_at",
         "updated_at"
       ],
       "additionalProperties" => false
     }
+  end
+
+  def build_schema(with_log?) do
+    nullable_string = %{"type" => ["string", "null"]}
+
+    properties = %{
+      "build_id" => %{"type" => "string"},
+      "kind" => %{"type" => "string", "enum" => ["build", "update"]},
+      "source" => nullable_string,
+      "dockerfile" => nullable_string,
+      "state" => %{"type" => "string", "enum" => ["queued", "building", "converting", "converted", "failed"]},
+      "build_error" => nullable_string,
+      "build_message" => nullable_string,
+      "requested_at" => %{"type" => "string"},
+      "finished_at" => nullable_string
+    }
+
+    required = Map.keys(properties)
+    properties = if with_log?, do: Map.put(properties, "log", nullable_string), else: properties
+    required = if with_log?, do: ["log" | required], else: required
+
+    %{"type" => "object", "properties" => properties, "required" => required, "additionalProperties" => false}
   end
 
   def account_handle_property, do: %{"type" => "string", "description" => "The account or organization handle."}
@@ -338,12 +393,14 @@ defmodule Tuist.MCP.Components.Tools.DeleteAccountImage do
     end
   end
 
+  defp in_use_message({:ok, image}), do: image |> Images.references_of() |> Images.in_use_message()
+
   defp delete(account, id) do
     case Images.delete(account, id) do
       :ok -> :ok
       {:error, :not_found} -> {:error, "Image not found."}
       {:error, :build_in_progress} -> {:error, "Wait for the image build to finish before deleting it."}
-      {:error, :in_use} -> {:error, "A runner profile uses this image. Change the profile first."}
+      {:error, :in_use} -> {:error, account |> Images.get(id) |> in_use_message()}
     end
   end
 end
@@ -385,7 +442,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateAccountImage do
   @impl EMCP.Tool
   def description,
     do:
-      "Build a new source for an account image, keeping its name and ID; without a source, its tag (source_ref) is resolved again. The image keeps running its current source until the new one converts; then runner profiles run it on their next job and agent environments boot it on their next session. Poll get_account_image until pending_update is gone or failed. Confirm with the user first, since it changes what their jobs and sessions run. Requires account administrator permission; early access."
+      "Build a new source for an account image, keeping its name and ID; without a source, its tag (source_ref) is resolved again. The image keeps running its current source until the new one converts; then runner profiles run it on their next job and agent environments boot it on their next session. Poll get_account_image until pending_update is gone or failed. An image that never converted (registered, or failed on its first build) takes the new source or Dockerfile in place and builds it; poll its state instead. Confirm with the user first, since it changes what their jobs and sessions run. Requires account administrator permission; early access."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -539,5 +596,191 @@ defmodule Tuist.MCP.Components.Tools.GetAccountImageUsage do
     else
       {:error, message} -> EMCP.Tool.error(message)
     end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.ListAccountImageBuilds do
+  @moduledoc """
+  List an account image's builds.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "list_account_image_builds",
+    title: "List Account Image Builds",
+    read_only_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => Tuist.MCP.Components.Tools.ImageTools.account_handle_property(),
+        "image_id" => Tuist.MCP.Components.Tools.ImageTools.image_id_property()
+      },
+      "required" => ["account_handle", "image_id"],
+      "additionalProperties" => false
+    },
+    output_schema: %{
+      "type" => "object",
+      "properties" => %{
+        "builds" => %{"type" => "array", "items" => Tuist.MCP.Components.Tools.ImageTools.build_schema(false)}
+      },
+      "required" => ["builds"],
+      "additionalProperties" => false
+    }
+
+  alias Tuist.Images.Builds
+  alias Tuist.MCP.Components.Tools.ImageTools
+  alias Tuist.MCP.Tool, as: MCPTool
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "An account image's latest 20 builds, its first and its updates', newest first: state (queued, building the Dockerfile, converting, converted or failed), what each built, and why it failed. Read one's output with get_account_image_build. Requires account administrator permission; early access."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns),
+         {:ok, image} <- ImageTools.fetch(account, arguments["image_id"]) do
+      MCPTool.json_response(%{builds: Enum.map(Builds.list(image), &Builds.serialize/1)}, __MODULE__)
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.GetAccountImageBuild do
+  @moduledoc """
+  Show one of an account image's builds with its output.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "get_account_image_build",
+    title: "Get Account Image Build",
+    read_only_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => Tuist.MCP.Components.Tools.ImageTools.account_handle_property(),
+        "image_id" => Tuist.MCP.Components.Tools.ImageTools.image_id_property(),
+        "build_id" => %{
+          "type" => "string",
+          "description" => "A build from list_account_image_builds. Default: the image's latest build."
+        }
+      },
+      "required" => ["account_handle", "image_id"],
+      "additionalProperties" => false
+    },
+    output_schema: Tuist.MCP.Components.Tools.ImageTools.build_schema(true)
+
+  alias Tuist.Images.Builds
+  alias Tuist.MCP.Components.Tools.ImageTools
+  alias Tuist.MCP.Tool, as: MCPTool
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "One build of an account image, by default its latest, with the last 256 KiB of its Dockerfile build's output in log: live while the Dockerfile builds, kept once it ends; null for images from a public source. Read it to explain a failed build or to follow a running one. Requires account administrator permission; early access."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns),
+         {:ok, image} <- ImageTools.fetch(account, arguments["image_id"]),
+         {:ok, build} <- fetch_build(image, arguments["build_id"]) do
+      MCPTool.json_response(Builds.serialize(build, log: true), __MODULE__)
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+
+  defp fetch_build(image, nil) do
+    case Builds.list(image) do
+      [build | _] -> {:ok, build}
+      [] -> {:error, "The image has not been built yet."}
+    end
+  end
+
+  defp fetch_build(image, build_id) do
+    case Builds.get(image, build_id) do
+      {:ok, build} -> {:ok, build}
+      {:error, :not_found} -> {:error, "Build not found."}
+    end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.SetAgentEnvironmentImage do
+  @moduledoc """
+  Choose the account image a Linux agent environment's sessions boot.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "set_agent_environment_image",
+    title: "Set Agent Environment Image",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => Tuist.MCP.Components.Tools.ImageTools.account_handle_property(),
+        "environment_id" => %{
+          "type" => "integer",
+          "description" => "The agent environment's ID, such as one from list_claude_environments."
+        },
+        "account_image_id" => %{
+          "type" => ["string", "null"],
+          "description" => "A converted account image (list_account_images), or null for the default template."
+        }
+      },
+      "required" => ["account_handle", "environment_id", "account_image_id"],
+      "additionalProperties" => false
+    },
+    output_schema: %{
+      "type" => "object",
+      "properties" => %{
+        "id" => %{"type" => "integer"},
+        "name" => %{"type" => ["string", "null"]},
+        "kind" => %{"type" => "string"},
+        "account_image_id" => %{"type" => ["string", "null"]}
+      },
+      "required" => ["id", "name", "kind", "account_image_id"],
+      "additionalProperties" => false
+    }
+
+  alias Tuist.FeatureFlags
+  alias Tuist.MCP.Tool, as: MCPTool
+  alias Tuist.Sandboxes
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Choose the account image a Linux agent environment (Claude, Claude Code or Gemini) boots for its new sessions, or null to go back to the default template, like the image picker in Settings → Integrations. Running sessions keep their image. Confirm with the user first. Requires permission to manage the account's agent integrations; early access."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, account} <-
+           MCPTool.resolve_and_authorize_account(arguments, conn.assigns, :agent_integrations_update, :account),
+         true <- FeatureFlags.account_images_enabled?(account) || {:error, "Account images are not enabled."},
+         {:ok, environment} <- fetch(account, arguments["environment_id"]),
+         true <- environment.platform == :linux || {:error, "Only Linux environments boot account images."},
+         {:ok, environment} <-
+           Sandboxes.update_agent_environment(environment, %{account_image_id: arguments["account_image_id"]}) do
+      MCPTool.json_response(Map.take(environment, [:id, :name, :kind, :account_image_id]), __MODULE__)
+    else
+      {:error, %Ecto.Changeset{} = changeset} -> EMCP.Tool.error(error_message(changeset))
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+
+  defp fetch(account, id) do
+    case Sandboxes.get_agent_environment(account, id) do
+      {:ok, environment} -> {:ok, environment}
+      {:error, :not_found} -> {:error, "Agent environment not found."}
+    end
+  end
+
+  defp error_message(changeset) do
+    changeset
+    |> Tuist.Ecto.Utils.errors_on()
+    |> Enum.map_join("; ", fn {field, messages} -> "#{field} #{Enum.join(messages, ", ")}" end)
   end
 end

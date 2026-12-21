@@ -142,6 +142,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]
+  # The server streams a Dockerfile build's output to the dashboard and keeps
+  # its tail once the build ends.
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -20,7 +20,9 @@
     display: flex;
     align-self: center;
     position: relative;
-    color: var(--noora-surface-label-secondary);
+    /* Help, not part of the label: set apart from it and quieter. */
+    margin-inline-start: var(--noora-spacing-2);
+    color: var(--noora-surface-label-tertiary);
 
     & [data-part="trigger"] {
       display: flex;
@@ -29,7 +31,7 @@
 
       &:hover,
       &:focus-visible {
-        color: var(--noora-surface-label-primary);
+        color: var(--noora-surface-label-secondary);
       }
     }
 

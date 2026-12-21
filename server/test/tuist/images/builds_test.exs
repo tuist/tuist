@@ -4,6 +4,7 @@ defmodule Tuist.Images.BuildsTest do
 
   alias Tuist.Environment
   alias Tuist.Images
+  alias Tuist.Images.Build
   alias Tuist.Images.Builds
   alias Tuist.Images.CleanupBuildWorker
   alias Tuist.Images.Image
@@ -292,17 +293,84 @@ defmodule Tuist.Images.BuildsTest do
       stub(Client, :get, fn _, _ -> {:ok, job} end)
       stub(Client, :list_pods, fn _, _ -> {:ok, [pod]} end)
       stub(Client, :delete, fn _ -> :ok end)
+      # PostgreSQL rejects NUL bytes and invalid UTF-8, which a RUN step can print.
+      stub(Client, :pod_log, fn _, _, "builder", _, _ -> {:ok, "#6 RUN npm i\n\0#6 ERROR: \xFFnpm: not found\n"} end)
 
       Repo.update_all(from(i in Image, where: i.id == ^image.id), set: [state: "building"])
+      Repo.update_all(from(b in Build, where: b.build_id == ^image.build_id), set: [state: "building"])
+      assert "building" = Builds.phase(Repo.get!(Image, image.id))
+      [running] = Builds.list(image)
+      assert Builds.log(running) == "#6 RUN npm i\n#6 ERROR: npm: not found\n"
       assert :ok = Builds.perform(%Oban.Job{args: args})
 
-      assert %{
-               state: "failed",
-               build_error: "image_build_failed",
-               build_message: "The Dockerfile build failed.",
-               source: nil
-             } =
-               Repo.get!(Image, image.id)
+      assert %{state: "failed", build_error: "image_build_failed", source: nil} = failed = Repo.get!(Image, image.id)
+      assert Builds.phase(failed) == nil
+
+      # The Job is gone once the build ends, so the output comes from the build.
+      stub(Client, :pod_log, fn _, _, _, _, _ -> {:error, :not_found} end)
+
+      assert [
+               %Build{
+                 kind: "build",
+                 state: "failed",
+                 dockerfile: @dockerfile,
+                 build_error: "image_build_failed",
+                 build_message: "The Dockerfile build failed.",
+                 log: "#6 RUN npm i\n#6 ERROR: npm: not found\n",
+                 finished_at: %DateTime{}
+               } = ended
+             ] = Builds.list(failed)
+
+      assert Builds.log(ended) == ended.log
+    end
+
+    test "keeps each build's output and an image's 20 latest builds", %{account: account} do
+      {:ok, image} = Images.register(account, %{name: "tools", dockerfile: @dockerfile})
+      {:ok, first} = Builds.request(account, image.id)
+      Repo.update_all(from(b in Build, where: b.build_id == ^first.build_id), set: [log: "first output"])
+
+      # Each retry of a failed first build is a build of its own.
+      for n <- 1..20 do
+        Repo.update_all(from(i in Image, where: i.id == ^image.id),
+          set: [state: "failed", build_requested_at: DateTime.add(DateTime.utc_now(:second), n, :second)]
+        )
+
+        Repo.update_all(from(b in Build, where: b.image_id == ^image.id), set: [state: "failed"])
+        {:ok, _} = Images.update_source(account, image.id, %{dockerfile: @dockerfile <> "RUN echo #{n}\n"})
+        :ok
+      end
+
+      builds = Builds.list(image)
+      assert length(builds) == 20
+      refute Enum.any?(builds, &(&1.build_id == first.build_id))
+      assert hd(builds).dockerfile =~ "RUN echo 20"
+      assert {:error, :not_found} = Builds.get(image, first.build_id)
+      assert {:ok, %Build{}} = Builds.get(image, hd(builds).build_id)
+    end
+
+    test "a successful build keeps the end of a long log and converts next", %{account: account} do
+      {:ok, image} = Images.register(account, %{name: "tools", dockerfile: @dockerfile})
+      {:ok, image} = Builds.request(account, image.id)
+      args = %{"image_id" => image.id, "build_id" => image.build_id, "builder" => @builder}
+      {job, pod} = finished_pod("sha256:" <> String.duplicate("a", 64))
+      log = Enum.map_join(1..40_000, &"step #{&1}\n")
+
+      stub(Client, :get, fn _, _ -> {:ok, job} end)
+      stub(Client, :list_pods, fn _, _ -> {:ok, [pod]} end)
+      stub(Client, :delete, fn _ -> :ok end)
+      stub(Client, :pod_log, fn _, _, _, _, _ -> {:ok, log} end)
+
+      Repo.update_all(from(i in Image, where: i.id == ^image.id), set: [state: "building"])
+      Builds.perform(%Oban.Job{args: args})
+
+      converting = Repo.get!(Image, image.id)
+      assert %{state: "queued"} = converting
+      assert Builds.phase(converting) == "converting"
+      assert [%Build{state: "converting", source: "images.example.com/" <> _, log: kept}] = Builds.list(converting)
+      assert "[earlier output trimmed]\nstep " <> _ = kept
+      assert String.ends_with?(kept, "step 40000\n")
+      assert byte_size(kept) <= 256 * 1024 + byte_size("[earlier output trimmed]\n")
+      assert byte_size(kept) > 250 * 1024
     end
 
     test "an update without a source or Dockerfile builds the same Dockerfile again", %{account: account} do
@@ -318,6 +386,29 @@ defmodule Tuist.Images.BuildsTest do
 
       assert {:ok, _} = Images.update_source(account, image.id, %{})
       assert %{dockerfile: @dockerfile, source: nil, state: "queued"} = Images.pending_update(image)
+    end
+
+    test "an image that never converted takes a new Dockerfile in place, also after a failed first build", %{
+      account: account
+    } do
+      {:ok, image} = Images.register(account, %{name: "tools", dockerfile: @dockerfile})
+      edited = @dockerfile <> "RUN apt-get install -y curl\n"
+
+      assert {:ok, %{state: "queued", dockerfile: ^edited}} =
+               Images.update_source(account, image.id, %{dockerfile: edited})
+
+      assert Images.pending_update(Repo.get!(Image, image.id)) == nil
+
+      Repo.update_all(from(i in Image, where: i.id == ^image.id),
+        set: [state: "failed", build_error: "image_build_failed", build_message: "The Dockerfile build failed."]
+      )
+
+      fixed = @dockerfile <> "RUN apt-get install -y wget\n"
+
+      assert {:ok, %{state: "queued", dockerfile: ^fixed, build_error: nil, build_message: nil}} =
+               Images.update_source(account, image.id, %{dockerfile: fixed})
+
+      assert [_] = Enum.filter(Images.list(account), &(&1.name == "tools"))
     end
   end
 
@@ -487,6 +578,11 @@ defmodule Tuist.Images.BuildsTest do
 
     updated = Repo.get!(Image, image.id)
     assert %{state: "converted", source: ^new_source} = updated
+
+    # The update's build stays in the image's history after its candidate is gone.
+    assert [%Build{kind: "update", state: "converted", source: ^new_source}, %Build{kind: "build"}] =
+             Builds.list(updated)
+
     assert updated.build_id == candidate.build_id
     assert is_nil(Repo.get(Image, candidate.id))
     new_template = "img-" <> String.duplicate("2", 64)
@@ -514,5 +610,13 @@ defmodule Tuist.Images.BuildsTest do
     today = updated |> Images.usage() |> List.last()
     assert today == %{date: Date.utc_today(), jobs: 2, sandboxes: 2}
     assert length(Images.usage(updated)) == 14
+
+    # A range that ends before today leaves today's jobs and sandboxes out.
+    yesterday = Date.add(Date.utc_today(), -1)
+
+    assert updated
+           |> Images.usage_between(Date.add(yesterday, -6), yesterday)
+           |> Enum.map(&(&1.jobs + &1.sandboxes))
+           |> Enum.sum() == 0
   end
 end

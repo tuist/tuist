@@ -733,6 +733,27 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       refute Profiles.get_by_name(account, "linux-4vcpu")
     end
 
+    test "an empty account_image_id puts a profile back on the Tuist runner image", %{
+      conn: conn,
+      user: user,
+      account: account
+    } do
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      stub(Tuist.Environment, :runner_linux_image_pools?, fn -> true end)
+      source = "ghcr.io/acme/ci@sha256:#{String.duplicate("c3", 32)}"
+      {:ok, image} = Tuist.Images.register(account, %{name: "custom", source: source})
+      image |> Ecto.Changeset.change(state: "converted") |> Tuist.Repo.update!()
+
+      {:ok, _profile} =
+        Profiles.create(account, %{"name" => "custom", "vcpus" => 4, "memory_gb" => 16, "account_image_id" => image.id})
+
+      # The CLI's generated encoder can't send null, so it sends "" instead.
+      assert %{"account_image_id" => nil} =
+               conn
+               |> patch(~p"/api/accounts/#{account.name}/runners/profiles/custom", %{account_image_id: ""})
+               |> json_response(:ok)
+    end
+
     test "rejects unavailable shapes and protects default profiles", %{conn: conn, user: user, account: account} do
       conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
 

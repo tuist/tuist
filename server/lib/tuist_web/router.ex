@@ -1082,6 +1082,8 @@ defmodule TuistWeb.Router do
         post "/:image_id/build", ImagesController, :build, log: false
         get "/:image_id/versions", ImagesController, :versions
         get "/:image_id/usage", ImagesController, :usage
+        get "/:image_id/builds", ImagesController, :builds
+        get "/:image_id/builds/:build_id", ImagesController, :show_build
         patch "/:image_id", ImagesController, :update, log: false
         delete "/:image_id", ImagesController, :delete
       end
@@ -2292,6 +2294,7 @@ defmodule TuistWeb.Router do
       live "/members", MembersLive
       live "/images", ImagesLive
       live "/images/:id", ImagesLive
+      live "/images/:id/builds/:build_id", ImagesLive
       # Keep /:account/automations available to projects named automations.
       live "/automations/rules", ProjectAutomationsLive, :index
       live "/automations/rules/:automation_id", ProjectAutomationLive, :show

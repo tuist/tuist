@@ -375,6 +375,20 @@ defmodule Tuist.Kubernetes.Client do
   end
 
   @doc """
+  The last `tail_lines` lines of `container`'s log in Pod `name`, as text.
+  """
+  def pod_log(namespace, name, container, tail_lines, opts \\ []) do
+    case request(:get, "/api/v1/namespaces/#{namespace}/pods/#{name}/log",
+           query: %{"container" => container, "tailLines" => tail_lines},
+           timeout: opts[:timeout]
+         ) do
+      {:ok, log} when is_binary(log) -> {:ok, log}
+      {:ok, _other} -> {:ok, ""}
+      {:error, _} = err -> err
+    end
+  end
+
+  @doc """
   LISTs Pods on `node`, across every namespace.
 
   Kura egress capacity reads this rather than a namespace-and-label list because

@@ -71,7 +71,8 @@ defmodule Tuist.MCP.WebMCPTest do
     # even to read, so browser agents never get them.
     admin_only =
       ~w(list_amp_workspace_connections list_claude_environments get_devin_integration get_organization_ai_configuration list_account_images get_account_image
-         list_account_image_versions get_account_image_usage)
+         list_account_image_versions get_account_image_usage
+         list_account_image_builds get_account_image_build)
 
     # The device and command tools run commands in the guest or read what they
     # printed, and resume a paused sandbox,

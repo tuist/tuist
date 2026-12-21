@@ -10,6 +10,7 @@ defmodule TuistWeb.API.ImagesController do
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.AccountImage
+  alias TuistWeb.API.Schemas.AccountImageBuild
   alias TuistWeb.API.Schemas.AccountImageUsage
   alias TuistWeb.API.Schemas.AccountImageVersion
   alias TuistWeb.API.Schemas.Error
@@ -139,7 +140,7 @@ defmodule TuistWeb.API.ImagesController do
     summary: "Update an account image to a new source.",
     operation_id: "updateAccountImage",
     description:
-      "Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.",
+      "Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed. An image that has not converted yet (`registered`, or `failed` on its first build) runs nothing, so it takes the new source or `dockerfile` in place and builds it; poll its own `state` instead.",
     parameters: @image_parameters,
     request_body:
       {"New source", "application/json",
@@ -208,6 +209,54 @@ defmodule TuistWeb.API.ImagesController do
     end
   end
 
+  operation :builds,
+    summary: "List an account image's builds.",
+    operation_id: "listAccountImageBuilds",
+    description:
+      "Account administrators only. The image's latest 20 builds, its first and its updates', newest first, without their output. Read one with its `build_id` for its output; follow a running build by reading it until its state is converted or failed.",
+    parameters: @image_parameters,
+    responses: %{
+      ok:
+        {"Image builds", "application/json",
+         %Schema{
+           type: :object,
+           properties: %{builds: %Schema{type: :array, items: AccountImageBuild}},
+           required: [:builds]
+         }},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Image not found", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+
+  def builds(%{assigns: %{selected_account: account}, params: %{image_id: id}} = conn, _params) do
+    case Images.get(account, id) do
+      {:ok, image} -> json(conn, %{builds: Enum.map(Builds.list(image), &Builds.serialize/1)})
+      {:error, :not_found} -> not_found(conn)
+    end
+  end
+
+  operation :show_build,
+    summary: "Show one of an account image's builds, with its output.",
+    operation_id: "getAccountImageBuild",
+    description:
+      "Account administrators only. A build from `listAccountImageBuilds`, with the last 256 KiB of its Dockerfile build's output in `log`: read live while the Dockerfile builds, and kept once it ends. `log` is null for images from a public source, which Tuist only converts.",
+    parameters: @image_parameters ++ [build_id: [in: :path, type: :string, required: true]],
+    responses: %{
+      ok: {"Image build", "application/json", AccountImageBuild},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Image or build not found", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+
+  def show_build(%{assigns: %{selected_account: account}, params: %{image_id: id, build_id: build_id}} = conn, _params) do
+    with {:ok, image} <- Images.get(account, id),
+         {:ok, build} <- Builds.get(image, build_id) do
+      json(conn, Builds.serialize(build, log: true))
+    else
+      {:error, :not_found} -> not_found(conn)
+    end
+  end
+
   operation :usage,
     summary: "Show an account image's usage.",
     operation_id: "getAccountImageUsage",
@@ -261,11 +310,14 @@ defmodule TuistWeb.API.ImagesController do
         conn |> put_status(:conflict) |> json(%{message: "Wait for the image build to finish before deleting it."})
 
       {:error, :in_use} ->
-        conn |> put_status(:conflict) |> json(%{message: "A runner profile uses this image. Change the profile first."})
+        message = account |> Images.get(id) |> in_use_message()
+        conn |> put_status(:conflict) |> json(%{message: message})
     end
   end
 
   defp serialize(image), do: Images.serialize(image)
+
+  defp in_use_message({:ok, image}), do: image |> Images.references_of() |> Images.in_use_message()
 
   defp require_account_images(%{assigns: %{selected_account: account}} = conn, _opts) do
     if FeatureFlags.account_images_enabled?(account) do

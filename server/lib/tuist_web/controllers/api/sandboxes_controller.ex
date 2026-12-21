@@ -243,10 +243,9 @@ defmodule TuistWeb.API.SandboxesController do
   @agent_properties %{
     account_image_id: %Schema{
       type: :string,
-      format: :uuid,
       nullable: true,
       description:
-        "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+        "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
     },
     anthropic_api_key: %Schema{
       type: :string,
@@ -567,7 +566,8 @@ defmodule TuistWeb.API.SandboxesController do
         _params
       ) do
     attrs =
-      Map.take(body_params, [
+      body_params
+      |> Map.take([
         :anthropic_api_key,
         :agent_model,
         :agent_system_prompt,
@@ -576,6 +576,8 @@ defmodule TuistWeb.API.SandboxesController do
         :account_image_id,
         :xcode_version | AgentEnvironment.federation_fields()
       ])
+      # Clients whose encoders drop nil fields, such as the generated Swift one, send "" to clear the image.
+      |> Map.replace_lazy(:account_image_id, &if(&1 == "", do: nil, else: &1))
 
     with {:ok, agent_environment} <- Sandboxes.get_agent_environment(account, agent_environment_id),
          {:ok, agent_environment} <- Sandboxes.update_agent_environment(agent_environment, attrs) do

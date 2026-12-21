@@ -4,6 +4,7 @@ defmodule TuistWeb.API.ImagesControllerTest do
 
   alias Tuist.Accounts
   alias Tuist.Images
+  alias Tuist.Images.Image
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
   @attrs %{name: "ubuntu", source: "docker.io/library/ubuntu@sha256:#{String.duplicate("ab", 32)}"}
@@ -33,6 +34,36 @@ defmodule TuistWeb.API.ImagesControllerTest do
     assert response(delete(conn, "#{path}/#{body["id"]}"), 204) == ""
     assert json_response(get(conn, "#{path}/#{body["id"]}"), 404)["message"] == "Image not found."
     assert json_response(get(conn, "#{path}/invalid"), 404)["message"] == "Image not found."
+  end
+
+  test "lists what uses an image and names it when a delete is refused", %{conn: conn, path: path, account: account} do
+    {:ok, image} = Images.register(account, @attrs)
+    assert json_response(get(conn, "#{path}/#{image.id}"), 200)["used_by"] == []
+
+    profile =
+      Tuist.Repo.insert!(%Tuist.Runners.Profile{
+        account_id: account.id,
+        name: "linux-images",
+        platform: :linux,
+        vcpus: 4,
+        memory_gb: 16,
+        account_image_id: image.id
+      })
+
+    environment = TuistTestSupport.Fixtures.SandboxesFixtures.agent_environment_fixture(account: account)
+    environment |> Ecto.Changeset.change(account_image_id: image.id) |> Tuist.Repo.update!()
+
+    used_by = [
+      %{"kind" => "agent_environment", "id" => environment.id, "name" => environment.name},
+      %{"kind" => "runner_profile", "id" => profile.id, "name" => "linux-images"}
+    ]
+
+    assert json_response(get(conn, "#{path}/#{image.id}"), 200)["used_by"] == used_by
+    assert [%{"used_by" => ^used_by}] = json_response(get(conn, path), 200)["images"]
+
+    message = json_response(delete(conn, "#{path}/#{image.id}"), 409)["message"]
+    assert message =~ "runner profile linux-images"
+    assert message =~ "agent environment #{environment.name}"
   end
 
   test "requires the account_images flag on canary and production", %{conn: conn, path: path, account: account} do
@@ -81,6 +112,12 @@ defmodule TuistWeb.API.ImagesControllerTest do
     image = json_response(post(conn, path, @attrs), 201)
     image_path = "#{path}/#{image["id"]}"
     new_source = "ghcr.io/example/image@sha256:#{String.duplicate("12", 32)}"
+
+    # Updates build beside a converted image; one that never converted is edited in place.
+    Image
+    |> Tuist.Repo.get!(image["id"])
+    |> Ecto.Changeset.change(state: "converted", artifact: %{"sha256" => String.duplicate("c", 64)})
+    |> Tuist.Repo.update!()
 
     assert json_response(patch(conn, image_path, %{source: image["source"]}), 422)["errors"]["source"]
     assert json_response(patch(conn, image_path, %{source: "Ubuntu:Latest"}), 422)["errors"]["source"]
@@ -156,6 +193,37 @@ defmodule TuistWeb.API.ImagesControllerTest do
     assert %{"days" => 2, "jobs" => 1} = json_response(get(conn, "#{image_path}/usage?days=2"), 200)
     assert json_response(get(conn, "#{image_path}/usage?days=91"), 400)
     assert json_response(get(conn, "#{path}/invalid/versions"), 404)
+  end
+
+  test "lists an image's builds and reads one with its output", %{conn: conn, path: path, account: account} do
+    image = json_response(post(conn, path, @attrs), 201)
+    image_path = "#{path}/#{image["id"]}"
+    assert %{"build_phase" => nil} = json_response(get(conn, image_path), 200)
+    assert json_response(get(conn, "#{image_path}/builds"), 200) == %{"builds" => []}
+
+    build =
+      Tuist.Repo.insert!(%Tuist.Images.Build{
+        build_id: Ecto.UUID.generate(),
+        image_id: image["id"],
+        account_id: account.id,
+        kind: "update",
+        dockerfile: "FROM ubuntu:24.04\nRUN false\n",
+        state: "failed",
+        build_error: "image_build_failed",
+        log: "#5 [2/2] RUN false\n#5 ERROR: exit code: 1\n",
+        requested_at: DateTime.utc_now(:second)
+      })
+
+    assert %{"builds" => [listed]} = json_response(get(conn, "#{image_path}/builds"), 200)
+    assert %{"kind" => "update", "state" => "failed", "build_error" => "image_build_failed"} = listed
+    refute Map.has_key?(listed, "log")
+
+    assert %{"build_id" => build_id, "log" => "#5 [2/2] RUN false\n#5 ERROR: exit code: 1\n"} =
+             json_response(get(conn, "#{image_path}/builds/#{build.build_id}"), 200)
+
+    assert build_id == build.build_id
+    assert json_response(get(conn, "#{image_path}/builds/#{Ecto.UUID.generate()}"), 404)
+    assert json_response(get(conn, "#{image_path}/builds/not-a-uuid"), 404)
   end
 
   test "organization administrators can manage images but ordinary members cannot", %{conn: conn, user: user} do

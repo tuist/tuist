@@ -67,8 +67,9 @@ defmodule Tuist.Images do
   update (`update_source/3`). Pass the update when it is already loaded, as
   `pending_updates/1` returns them for a list.
   """
-  def serialize(%Image{} = image, pending \\ :fetch) do
+  def serialize(%Image{} = image, pending \\ :fetch, references \\ :fetch) do
     pending = if pending == :fetch, do: pending_update(image), else: pending
+    references = if references == :fetch, do: references_of(image), else: references
 
     image
     |> Map.take([
@@ -85,8 +86,13 @@ defmodule Tuist.Images do
     ])
     |> Map.merge(%{
       sandbox_template: sandbox_template(image),
+      build_phase: Builds.phase(image),
       pending_update:
-        pending && Map.take(pending, [:source, :source_ref, :dockerfile, :state, :build_id, :build_error, :build_message]),
+        pending &&
+          pending
+          |> Map.take([:source, :source_ref, :dockerfile, :state, :build_id, :build_error, :build_message])
+          |> Map.put(:build_phase, Builds.phase(pending)),
+      used_by: Enum.map(references, &Map.update!(&1, :kind, fn kind -> Atom.to_string(kind) end)),
       inserted_at: DateTime.to_iso8601(image.inserted_at),
       updated_at: DateTime.to_iso8601(image.updated_at)
     })
@@ -95,7 +101,8 @@ defmodule Tuist.Images do
   @doc "The account's images as `serialize/2` returns them."
   def serialize_all(%Account{} = account) do
     pending = pending_updates(account)
-    Enum.map(list(account), &serialize(&1, Map.get(pending, &1.id)))
+    references = references(account)
+    Enum.map(list(account), &serialize(&1, Map.get(pending, &1.id), Map.get(references, &1.id, [])))
   end
 
   @doc """
@@ -198,6 +205,9 @@ defmodule Tuist.Images do
     end
   end
 
+  @doc "The largest Dockerfile an image accepts, in bytes."
+  defdelegate dockerfile_max_bytes, to: Image
+
   @doc "Whether a runner can run `image` (`runner_image/2`)."
   def runner_image?(%Image{state: state}), do: state in @runner_states
 
@@ -209,19 +219,40 @@ defmodule Tuist.Images do
   The account's runner profiles and agent environments that select each image,
   keyed by image ID, as `%{kind: :runner_profile | :agent_environment, name: name}`.
   """
-  def references(%Account{id: account_id}) do
+  def references(%Account{id: account_id}), do: references_where(account_id, nil)
+
+  @doc "The runner profiles and agent environments that use `image`, as `references/1` lists them."
+  def references_of(%Image{account_id: account_id, id: id}), do: account_id |> references_where(id) |> Map.get(id, [])
+
+  @doc "Why `references` keep their image from being deleted, naming each of them."
+  def in_use_message(references) do
+    names =
+      Enum.map_join(references, ", ", fn
+        %{kind: :runner_profile, name: name} -> "runner profile #{name}"
+        %{kind: :agent_environment, name: name} -> "agent environment #{name}"
+      end)
+
+    "The image is in use by #{names}. Point them at another image first."
+  end
+
+  defp image_filter(nil), do: true
+  defp image_filter(image_id), do: dynamic([r], r.account_image_id == ^image_id)
+
+  defp references_where(account_id, image_id) do
     profiles =
       Repo.all(
         from p in Profile,
           where: p.account_id == ^account_id and not is_nil(p.account_image_id),
-          select: {p.account_image_id, %{kind: :runner_profile, name: p.name}}
+          where: ^image_filter(image_id),
+          select: {p.account_image_id, %{kind: :runner_profile, id: p.id, name: p.name}}
       )
 
     environments =
       Repo.all(
         from e in AgentEnvironment,
           where: e.account_id == ^account_id and not is_nil(e.account_image_id),
-          select: {e.account_image_id, %{kind: :agent_environment, name: e.name}}
+          where: ^image_filter(image_id),
+          select: {e.account_image_id, %{kind: :agent_environment, id: e.id, name: e.name}}
       )
 
     profiles
@@ -236,10 +267,42 @@ defmodule Tuist.Images do
   current source until the candidate converts (`record_conversion!/1`); a
   failed build leaves the image as it was. Starting another update replaces
   a pending one that is not building.
+
+  An image that never converted runs nothing yet, so it takes the new source
+  in place and builds it, which also retries a failed first build. The edit
+  stays when the build cannot start, leaving the image registered.
   """
   def update_source(%Account{id: account_id} = account, id, attrs) do
-    with {:ok, image} <- get(account, id),
-         {:ok, candidate} <- insert_candidate(image, account_id, attrs) do
+    with {:ok, image} <- get(account, id) do
+      if unbuilt?(image),
+        do: rebuild_in_place(account, image, attrs),
+        else: update_with_candidate(account, account_id, image, attrs)
+    end
+  end
+
+  @doc "Whether `image` has not converted yet: registered, or failed on its first build."
+  def unbuilt?(%Image{state: state, artifact: artifact}), do: state in ["registered", "failed"] and is_nil(artifact)
+
+  defp rebuild_in_place(account, image, attrs) do
+    # A first build has nothing to compare with, so a digest source builds as is.
+    {source, dockerfile} =
+      case new_source(image, attrs) do
+        {nil, nil} -> {image.source, nil}
+        new -> new
+      end
+
+    changeset =
+      image
+      |> pinned_changeset(%{source: source, dockerfile: dockerfile})
+      |> Changeset.change(state: "registered", build_error: nil, build_message: nil)
+
+    with {:ok, _edited} <- Repo.update(changeset) do
+      Builds.request(account, image.id)
+    end
+  end
+
+  defp update_with_candidate(account, account_id, image, attrs) do
+    with {:ok, candidate} <- insert_candidate(image, account_id, attrs) do
       case Builds.request(account, candidate.id) do
         {:ok, _candidate} ->
           {:ok, image}
@@ -276,16 +339,19 @@ defmodule Tuist.Images do
     end
   end
 
-  defp candidate_changeset(image, account_id, attrs) do
+  # Without either, an image registered by tag resolves its tag again, and
+  # one built from a Dockerfile builds it again, picking up newer bases.
+  defp new_source(image, attrs) do
     source = blank_to_nil(attrs["source"] || attrs[:source])
     dockerfile = blank_to_nil(attrs["dockerfile"] || attrs[:dockerfile])
 
-    # Without either, an image registered by tag resolves its tag again, and
-    # one built from a Dockerfile builds it again, picking up newer bases.
-    {source, dockerfile} =
-      if is_nil(source) and is_nil(dockerfile),
-        do: {if(is_nil(image.dockerfile), do: image.source_ref), image.dockerfile},
-        else: {source, dockerfile}
+    if is_nil(source) and is_nil(dockerfile),
+      do: {if(is_nil(image.dockerfile), do: image.source_ref), image.dockerfile},
+      else: {source, dockerfile}
+  end
+
+  defp candidate_changeset(image, account_id, attrs) do
+    {source, dockerfile} = new_source(image, attrs)
 
     changeset =
       pinned_changeset(%Image{account_id: account_id, replaces_id: image.id}, %{
@@ -410,25 +476,47 @@ defmodule Tuist.Images do
   count by the source they ran and sandboxes by the template they booted, so
   every version counts.
   """
-  def usage(%Image{id: id, account_id: account_id}, days \\ 14) do
-    first = Date.add(Date.utc_today(), 1 - days)
-    since = DateTime.new!(first, ~T[00:00:00], "Etc/UTC")
+  def usage(%Image{} = image, days \\ 14) do
+    today = Date.utc_today()
+    usage_between(image, Date.add(today, 1 - days), today)
+  end
 
-    jobs =
+  @doc """
+  The runner jobs and sandboxes started from any of the image's versions on
+  each UTC day from `first` to `last`, both included.
+  """
+  def usage_between(%Image{} = image, %Date{} = first, %Date{} = last) do
+    since = DateTime.new!(first, ~T[00:00:00], "Etc/UTC")
+    until = DateTime.new!(Date.add(last, 1), ~T[00:00:00], "Etc/UTC")
+    jobs = daily_jobs(image, since, until)
+    sandboxes = daily_sandboxes(image, since, until)
+
+    for date <- Date.range(first, last) do
+      %{date: date, jobs: Map.get(jobs, date, 0), sandboxes: Map.get(sandboxes, date, 0)}
+    end
+  end
+
+  defp daily_jobs(%Image{id: id, account_id: account_id}, since, until) do
+    Map.new(
       Repo.all(
         from j in WorkflowJob,
           where:
             j.account_id == ^account_id and not is_nil(j.runner_image) and j.inserted_at >= ^since and
+              j.inserted_at < ^until and
               j.runner_image in subquery(from v in Version, where: v.image_id == ^id, select: v.source),
           group_by: fragment("(? AT TIME ZONE 'UTC')::date", j.inserted_at),
           select: {fragment("(? AT TIME ZONE 'UTC')::date", j.inserted_at), count()}
       )
+    )
+  end
 
-    sandboxes =
+  defp daily_sandboxes(%Image{id: id, account_id: account_id}, since, until) do
+    Map.new(
       Repo.all(
         from s in Sandbox,
           where:
             s.account_id == ^account_id and like(s.template, "img-%") and s.inserted_at >= ^since and
+              s.inserted_at < ^until and
               s.template in subquery(
                 from v in Version,
                   where: v.image_id == ^id and not is_nil(v.sandbox_template),
@@ -437,14 +525,7 @@ defmodule Tuist.Images do
           group_by: fragment("(? AT TIME ZONE 'UTC')::date", s.inserted_at),
           select: {fragment("(? AT TIME ZONE 'UTC')::date", s.inserted_at), count()}
       )
-
-    jobs = Map.new(jobs)
-    sandboxes = Map.new(sandboxes)
-
-    for offset <- 0..(days - 1) do
-      date = Date.add(first, offset)
-      %{date: date, jobs: Map.get(jobs, date, 0), sandboxes: Map.get(sandboxes, date, 0)}
-    end
+    )
   end
 
   @usage_max_days 90

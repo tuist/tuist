@@ -14,6 +14,7 @@ defmodule Tuist.Images.Builds do
   alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.Images
+  alias Tuist.Images.Build
   alias Tuist.Images.CleanupBuildWorker
   alias Tuist.Images.Image
   alias Tuist.Images.Registry
@@ -22,6 +23,12 @@ defmodule Tuist.Images.Builds do
   alias Tuist.Storage
 
   @namespace "tuist-image-builds"
+  # A Dockerfile build's output, from the end: at most this many lines read
+  # from its Pod and this many bytes kept on the image.
+  @log_lines 5_000
+  @log_bytes 256 * 1024
+  # Builds kept per image, with their output.
+  @history_builds 20
   @source_namespace "tuist-image-sourcebuilds"
   @source_builder ~r/\Adocker\.io\/moby\/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}\z/
   # The builder Pod runs for at most @run_seconds once its node accepts it
@@ -124,8 +131,14 @@ defmodule Tuist.Images.Builds do
 
     image =
       image
-      |> Changeset.change(state: "queued", build_id: Ecto.UUID.generate(), build_requested_at: DateTime.utc_now(:second))
+      |> Changeset.change(
+        state: "queued",
+        build_id: Ecto.UUID.generate(),
+        build_requested_at: DateTime.utc_now(:second)
+      )
       |> Repo.update!()
+
+    record_build(image)
 
     %{image_id: image.id, build_id: image.build_id, builder: builder}
     |> new()
@@ -249,6 +262,8 @@ defmodule Tuist.Images.Builds do
         set: [source: source, state: "queued", build_requested_at: now, updated_at: now]
       )
 
+      update_build(image.build_id, state: "converting", source: source, log: live_log(image.build_id))
+
       delete_source_runtime(image.build_id)
       {:snooze, 1}
     else
@@ -280,11 +295,13 @@ defmodule Tuist.Images.Builds do
   defp registry_image_id(%Image{replaces_id: id}), do: id
 
   defp mark_building(image) do
-    Repo.update_all(
-      from(i in Image, where: i.id == ^image.id and i.build_id == ^image.build_id and i.state == "queued"),
-      set: [state: "building", updated_at: DateTime.utc_now(:second)]
-    )
+    {count, _} =
+      Repo.update_all(
+        from(i in Image, where: i.id == ^image.id and i.build_id == ^image.build_id and i.state == "queued"),
+        set: [state: "building", updated_at: DateTime.utc_now(:second)]
+      )
 
+    if count == 1, do: update_build(image.build_id, state: if(source_phase?(image), do: "building", else: "converting"))
     {:snooze, 15}
   end
 
@@ -385,6 +402,126 @@ defmodule Tuist.Images.Builds do
 
   defp builder_message(_), do: nil
 
+  @doc """
+  Where `image`'s build is: `"queued"`, `"building"` (its Dockerfile), or
+  `"converting"` (to a sandbox template); nil when it is not building.
+  """
+  def phase(%Image{state: state} = image) when state in ["queued", "building"] do
+    cond do
+      source_phase?(image) and state == "queued" -> "queued"
+      source_phase?(image) -> "building"
+      is_nil(image.dockerfile) and state == "queued" -> "queued"
+      true -> "converting"
+    end
+  end
+
+  def phase(%Image{}), do: nil
+
+  @doc "The builds of `image` and its updates, newest first."
+  def list(%Image{id: id}) do
+    Repo.all(from b in Build, where: b.image_id == ^id, order_by: [desc: b.requested_at, desc: b.id])
+  end
+
+  @doc "Build `build_id` of `image`, or of one of its updates."
+  def get(%Image{id: id}, build_id) do
+    with {:ok, build_id} <- Ecto.UUID.cast(build_id),
+         %Build{} = build <- Repo.get_by(Build, image_id: id, build_id: build_id) do
+      {:ok, build}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  The output of `build`'s Dockerfile build: read from its Pod while the
+  Dockerfile builds, and kept on the build once that ended. Nil for images
+  registered by source.
+  """
+  def log(%Build{state: "building", dockerfile: dockerfile, build_id: build_id} = build) when is_binary(dockerfile),
+    do: live_log(build_id) || build.log
+
+  def log(%Build{log: log}), do: log
+
+  @doc "A build as the REST API and the MCP tools return it, with its output when `log` is true."
+  def serialize(%Build{} = build, opts \\ []) do
+    build
+    |> Map.take([:build_id, :kind, :source, :dockerfile, :state, :build_error, :build_message])
+    |> Map.merge(%{
+      requested_at: DateTime.to_iso8601(build.requested_at),
+      finished_at: build.finished_at && DateTime.to_iso8601(build.finished_at)
+    })
+    |> then(&if(Keyword.get(opts, :log, false), do: Map.put(&1, :log, log(build)), else: &1))
+  end
+
+  defp source_phase?(%Image{dockerfile: dockerfile, source: source}), do: is_binary(dockerfile) and is_nil(source)
+
+  # Starts `image`'s new build's history entry, keeping the image's
+  # @history_builds latest.
+  defp record_build(image) do
+    image_id = registry_image_id(image)
+
+    Repo.insert!(%Build{
+      build_id: image.build_id,
+      image_id: image_id,
+      account_id: image.account_id,
+      kind: if(image.replaces_id, do: "update", else: "build"),
+      source: image.source,
+      dockerfile: image.dockerfile,
+      state: "queued",
+      requested_at: image.build_requested_at
+    })
+
+    keep =
+      from b in Build,
+        where: b.image_id == ^image_id,
+        order_by: [desc: b.requested_at, desc: b.id],
+        limit: @history_builds,
+        select: b.id
+
+    Repo.delete_all(from b in Build, where: b.image_id == ^image_id and b.id not in subquery(keep))
+  end
+
+  defp update_build(build_id, attrs) do
+    Repo.update_all(from(b in Build, where: b.build_id == ^build_id),
+      set: Keyword.put(attrs, :updated_at, DateTime.utc_now(:second))
+    )
+  end
+
+  defp live_log(build_id) do
+    with {:ok, [pod | _]} <-
+           Client.list_pods(@source_namespace, "job-name=#{source_job_name(build_id)}"),
+         {:ok, log} <-
+           Client.pod_log(@source_namespace, get_in(pod, ["metadata", "name"]), "builder", @log_lines, timeout: 5_000) do
+      tail(log)
+    else
+      _ -> nil
+    end
+  end
+
+  # PostgreSQL text takes neither invalid UTF-8 nor NUL bytes.
+  defp tail(log) do
+    log =
+      log
+      |> String.chunk(:valid)
+      |> Enum.filter(&String.valid?/1)
+      |> Enum.join()
+      |> String.replace(<<0>>, "")
+
+    if byte_size(log) > @log_bytes do
+      rest = binary_part(log, byte_size(log) - @log_bytes, @log_bytes)
+
+      rest =
+        case :binary.split(rest, "\n") do
+          [_partial, lines] -> lines
+          [_] -> rest
+        end
+
+      "[earlier output trimmed]\n" <> rest
+    else
+      log
+    end
+  end
+
   defp owned_by?(pod, job) do
     uid = get_in(job, ["metadata", "uid"])
     is_binary(uid) and Enum.any?(get_in(pod, ["metadata", "ownerReferences"]) || [], &(&1["uid"] == uid))
@@ -401,6 +538,10 @@ defmodule Tuist.Images.Builds do
   defp bounded?(value, max), do: is_integer(value) and value > 0 and value <= max
 
   defp finish(image, attrs) do
+    # A Dockerfile build's Job is deleted below, so its output is read first.
+    log = if source_phase?(image), do: live_log(image.build_id)
+    now = DateTime.utc_now(:second)
+
     {:ok, _} =
       Repo.transaction(fn ->
         {count, _} =
@@ -408,8 +549,13 @@ defmodule Tuist.Images.Builds do
             from(i in Image,
               where: i.id == ^image.id and i.build_id == ^image.build_id and i.state in ["queued", "building"]
             ),
-            set: Map.to_list(Map.put(attrs, :updated_at, DateTime.utc_now(:second)))
+            set: Map.to_list(Map.put(attrs, :updated_at, now))
           )
+
+        if count == 1 do
+          build = [state: attrs.state, finished_at: now] ++ Map.to_list(Map.take(attrs, [:build_error, :build_message]))
+          update_build(image.build_id, if(log, do: [{:log, log} | build], else: build))
+        end
 
         if count == 1 and attrs.state == "converted", do: Images.record_conversion!(image.id)
       end)
@@ -554,7 +700,7 @@ defmodule Tuist.Images.Builds do
     set -eu
     mkdir -p /tmp/context /var/lib/buildkit
     #{if cache?, do: @mount_cache_script, else: ""}
-    buildctl-daemonless.sh build --frontend dockerfile.v0 \
+    buildctl-daemonless.sh build --progress plain --frontend dockerfile.v0 \
       --local context=/tmp/context --local dockerfile=/src \
       --opt platform=linux/amd64 \
       --output type=image,name=#{target},push=true \

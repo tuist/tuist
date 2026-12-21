@@ -22,6 +22,7 @@ defmodule TuistWeb.Components.GeminiIntegration do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Sandbox
+  alias TuistWeb.Components.AgentEnvironmentImage
   alias TuistWeb.Errors.UnauthorizedError
 
   @api_keys_url "https://aistudio.google.com/apikey"
@@ -106,6 +107,15 @@ defmodule TuistWeb.Components.GeminiIntegration do
     end
   end
 
+  def handle_event("select_environment_image", %{"id" => id, "image" => image_id}, socket) do
+    account = authorized_account!(socket)
+
+    case AgentEnvironmentImage.select(account, id, image_id) do
+      :ok -> {:noreply, socket |> assign(image_error: nil) |> load()}
+      {:error, message} -> {:noreply, socket |> assign(image_error: message) |> load()}
+    end
+  end
+
   def handle_event("disconnect", %{"id" => id}, socket) do
     account = authorized_sandboxes_account!(socket)
 
@@ -164,6 +174,7 @@ defmodule TuistWeb.Components.GeminiIntegration do
     assign(socket,
       account: account,
       environments: environments,
+      images: AgentEnvironmentImage.images(account),
       available: FeatureFlags.sandboxes_enabled?(account)
     )
   end
@@ -265,6 +276,11 @@ defmodule TuistWeb.Components.GeminiIntegration do
           <span data-part="meta">
             {shape_label(environment.platform, environment.vcpus, environment.memory_mb)}
           </span>
+          <AgentEnvironmentImage.image_dropdown
+            environment={environment}
+            images={@images}
+            target={@myself}
+          />
           <.button
             id={"gemini-env-disconnect-#{environment.id}"}
             variant="secondary"
@@ -277,6 +293,9 @@ defmodule TuistWeb.Components.GeminiIntegration do
           />
         </li>
       </ul>
+      <span :if={assigns[:image_error]} id={"#{@id}-image-error"} data-part="form-error">
+        {@image_error}
+      </span>
       <.modal
         :if={@available}
         id="connect-gemini-modal"

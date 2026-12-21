@@ -485,6 +485,7 @@ defmodule Tuist.Docs.Sidebar do
               },
               %Item{label: "Profiles", slug: "/en/guides/features/runners/profiles"},
               %Item{label: "Images", slug: "/en/guides/features/runners/images"},
+              %Item{label: "Custom images", slug: "/en/guides/features/runners/custom-images"},
               %Item{label: "Cache volumes", slug: "/en/guides/features/runners/cache-volumes"},
               %Item{
                 label: "Docker",

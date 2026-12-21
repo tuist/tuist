@@ -77,6 +77,12 @@ defmodule Tuist.Images.ReferenceTest do
     assert image.source_ref == "docker.io/library/ubuntu:24.04"
     assert Images.serialize(image).source_ref == "docker.io/library/ubuntu:24.04"
 
+    # Updates replace a converted image's source; one that never converted is edited in place.
+    image =
+      image
+      |> Ecto.Changeset.change(state: "converted", artifact: %{"sha256" => String.duplicate("c", 64)})
+      |> Tuist.Repo.update!()
+
     # The tag still serves the same digest: nothing to update.
     assert {:error, changeset} = Images.update_source(account, image.id, %{source: ""})
     assert errors_on(changeset)[:source] == ["is already this image's source"]

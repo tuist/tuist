@@ -26,6 +26,7 @@
       "claude": { "text": "Claude" },
       "compatibility": { "text": "Compatibility" },
       "coverage": { "text": "Coverage" },
+      "custom-images": { "text": "Custom images" },
       "data-retention": { "text": "Data retention" },
       "devin": { "text": "Devin" },
       "docker": { "text": "Docker" },

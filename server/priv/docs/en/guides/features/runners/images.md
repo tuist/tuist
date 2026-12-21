@@ -16,6 +16,7 @@ The images follow GitHub-hosted runners where it matters to workflows: the same 
 - **Xcode, Apple SDKs or simulators:** a macOS profile pinned to the Xcode version your project builds with.
 - **Docker, Android builds and emulators, or other Linux tooling:** a Linux profile on Ubuntu 24.04.
 - **A dependency that doesn't support Ubuntu 24.04 yet:** a Linux profile on Ubuntu 22.04.
+- **Your own Linux toolchain preinstalled:** a Linux profile on a <.localized_link href="/guides/features/runners/custom-images">custom image</.localized_link> (early access).
 
 On macOS you pick the Xcode, not the image: each Xcode version is its own image, and a profile pinned to `26.4.1` always runs on the image built with Xcode 26.4.1. To run two Xcode versions, create a profile for each.
 

@@ -169,6 +169,40 @@ defmodule TuistWeb.RunnerProfilesLiveTest do
       assert %{name: "default", vcpus: 8, memory_gb: 32} = Profiles.get_by_name(account, "default")
     end
 
+    test "runs a Linux profile on an account image and back on Ubuntu", %{conn: conn, account: account} do
+      stub(Tuist.Environment, :runner_linux_image_pools?, fn -> true end)
+      source = "ghcr.io/acme/ci@sha256:#{String.duplicate("c3", 32)}"
+      {:ok, image} = Tuist.Images.register(account, %{name: "acme-ci", source: source})
+      image |> Ecto.Changeset.change(state: "converted") |> Tuist.Repo.update!()
+      {:ok, _unbuilt} = Tuist.Images.register(account, %{name: "unbuilt", source: source})
+      {:ok, profile} = Profiles.create(account, %{"name" => "default", "vcpus" => 4, "memory_gb" => 16})
+
+      {:ok, lv, _} = live(conn, ~p"/#{account.name}/runners/profiles")
+      html = render_hook(lv, "open_edit_modal", %{"id" => to_string(profile.id)})
+      assert html =~ "runner-profile-image-dropdown"
+      assert html =~ "acme-ci"
+      refute html =~ "unbuilt"
+
+      render_hook(lv, "select_account_image", %{"data" => image.id})
+      render_hook(lv, "save_profile", %{})
+      assert %{account_image_id: image_id} = Profiles.get_by_name(account, "default")
+      assert image_id == image.id
+      assert lv |> element("#runner-profiles-table") |> render() =~ "acme-ci"
+
+      render_hook(lv, "open_edit_modal", %{"id" => to_string(profile.id)})
+      render_hook(lv, "select_account_image", %{"data" => "default"})
+      render_hook(lv, "save_profile", %{})
+      assert %{account_image_id: nil} = Profiles.get_by_name(account, "default")
+    end
+
+    test "hides the image picker until runners can run account images", %{conn: conn, account: account} do
+      stub(Tuist.Environment, :runner_linux_image_pools?, fn -> false end)
+      {:ok, profile} = Profiles.create(account, %{"name" => "default", "vcpus" => 4, "memory_gb" => 16})
+
+      {:ok, lv, _} = live(conn, ~p"/#{account.name}/runners/profiles")
+      refute render_hook(lv, "open_edit_modal", %{"id" => to_string(profile.id)}) =~ "runner-profile-image-dropdown"
+    end
+
     test "titles the modal for the mode it was opened in", %{conn: conn, account: account} do
       {:ok, profile} = Profiles.create(account, %{"name" => "ci", "vcpus" => 4, "memory_gb" => 16})
       {:ok, lv, html} = live(conn, ~p"/#{account.name}/runners/profiles")

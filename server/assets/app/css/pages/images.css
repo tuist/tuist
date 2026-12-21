@@ -3,65 +3,30 @@
   flex-direction: column;
   gap: var(--noora-spacing-7);
 
-  & > [data-part="page-header"] {
-    display: flex;
-    flex-direction: column;
-    gap: var(--noora-spacing-2);
+  & > :is([data-part="images-card"], [data-part="builds-card"]) > :is([data-part="images-card-section"], [data-part="builds-card-section"]) {
+    gap: var(--noora-spacing-8);
 
-    & [data-part="title"] {
-      margin: 0;
-      color: var(--noora-surface-label-primary);
-      font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
-    }
-
-    & > [data-part="subtitle"] {
-      color: var(--noora-surface-label-secondary);
-      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
-    }
-  }
-
-  & > [data-part="table-card"] {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    border-radius: var(--noora-radius-8);
-    padding: 0;
-
-    & > [data-part="header"] {
+    & > [data-part="table-toolbar"] {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: var(--noora-spacing-5);
-      padding: var(--noora-spacing-7) var(--noora-spacing-8);
-
-      & > [data-part="title-group"] {
-        display: flex;
-        flex-grow: 1;
-        flex-direction: column;
-        gap: var(--noora-spacing-2);
-        min-width: 0;
-
-        & > [data-part="title"] {
-          color: var(--noora-surface-label-primary);
-          font: var(--noora-font-weight-medium) var(--noora-font-heading-medium);
-        }
-
-        & > [data-part="subtitle"] {
-          color: var(--noora-surface-label-secondary);
-          font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
-        }
-      }
-
-      & > [data-part="actions"] {
-        display: flex;
-        flex-shrink: 0;
-        align-items: center;
-      }
+      gap: var(--noora-spacing-6);
     }
 
-    & > #images-table {
-      box-sizing: border-box;
-      margin: 0 var(--noora-spacing-8) var(--noora-spacing-6);
-      width: calc(100% - 2 * var(--noora-spacing-8));
+    & > [data-part="active-filters"] {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--noora-spacing-4);
+    }
+
+    & [data-part="filters"] {
+      display: flex;
+      margin: 0;
+    }
+
+    & [data-part="search"] {
+      width: 280px;
+      max-width: 100%;
     }
   }
 
@@ -92,29 +57,72 @@
     }
   }
 
-  & > [data-part="usage-card"] > [data-part="usage-card-section"] {
-    display: flex;
-    flex-direction: column;
-    gap: var(--noora-spacing-7);
+  /* The Overview's analytics follow the runner volume page: selectable
+     widgets above the selected metric's chart. */
+  & > [data-part="analytics-card"] {
+    & [data-part="widgets"] {
+      display: grid;
+      grid-auto-columns: minmax(0, 1fr);
+      grid-auto-flow: column;
+      gap: var(--noora-spacing-4);
 
-    & > [data-part="legends"] {
-      display: flex;
-      flex-direction: row;
-      gap: var(--noora-spacing-5);
-
-      & > * {
-        flex-grow: 1;
+      @media (max-width: 768px) {
+        grid-auto-flow: row;
       }
     }
 
-    & .noora-chart {
+    & [data-part="usage-chart-section"] .noora-chart {
       width: 100%;
       height: 240px;
     }
+  }
 
-    & > [data-part="usage-note"] {
+  & > [data-part="dockerfile-card"] pre[data-part="dockerfile"] {
+    box-sizing: border-box;
+    margin: 0;
+    border: 1px solid var(--noora-surface-border-primary);
+    border-radius: var(--noora-radius-4);
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-4) var(--noora-spacing-5);
+    width: 100%;
+    max-height: 320px;
+    overflow: auto;
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+    font-family: "Geist Mono", monospace;
+    white-space: pre;
+  }
+
+  /* The build page's log. */
+  & > [data-part="build-log-card"] > [data-part="build-log-card-section"] {
+    display: flex;
+    flex-direction: column;
+
+    /* Reversed so the panel stays scrolled to the newest line as output arrives. */
+    & > [data-part="build-log"] {
+      display: flex;
+      flex-direction: column-reverse;
+      box-sizing: border-box;
+      border: 1px solid var(--noora-surface-border-primary);
+      border-radius: var(--noora-radius-4);
+      background: var(--noora-surface-background-secondary);
+      padding: var(--noora-spacing-4) var(--noora-spacing-5);
+      max-height: 720px;
+      overflow: auto;
+
+      & > pre {
+        margin: 0;
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+        font-family: "Geist Mono", monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+    }
+
+    & > [data-part="build-log-empty"] {
       color: var(--noora-surface-label-secondary);
-      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
     }
   }
 
@@ -160,8 +168,15 @@
   }
 }
 
+/* Field help lives in label tooltips, so give the modals a width of their
+   own instead of letting the shortest field decide it. */
+:is(#register-image-modal, #update-image-modal, #delete-image-modal) > [data-part="positioner"] > [data-part="content"] {
+  width: min(640px, 90vw);
+}
+
 #register-image-modal,
-#update-image-modal {
+#update-image-modal,
+#delete-image-modal {
   & [data-part="modal-body"] {
     display: flex;
     flex-direction: column;
@@ -172,6 +187,18 @@
   & [data-part="description"] {
     color: var(--noora-surface-label-secondary);
     font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  }
+
+  /* The source switch spans the form like the inputs around it, so its two
+     options split the bar evenly instead of hugging its left edge. */
+  & #image-form-kind > .noora-button-group-item {
+    flex: 1;
+    justify-content: center;
+  }
+
+  /* Dockerfiles are code: align their columns as the detail page does. */
+  & textarea[name="dockerfile"] {
+    font-family: "Geist Mono", monospace;
   }
 
   & [data-part="form-error"] {
@@ -185,4 +212,23 @@
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-2);
+}
+
+#delete-image-body [data-part="references"] {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  gap: var(--noora-spacing-5);
+
+  & > li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--noora-spacing-4);
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+  }
 }

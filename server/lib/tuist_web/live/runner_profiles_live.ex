@@ -5,6 +5,8 @@ defmodule TuistWeb.RunnerProfilesLive do
 
   alias Tuist.Authorization
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
+  alias Tuist.Images
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.Profile
@@ -39,6 +41,7 @@ defmodule TuistWeb.RunnerProfilesLive do
      |> assign(:modal_id, @modal_id)
      |> assign(:delete_modal_id, @delete_modal_id)
      |> assign(:deleting_profile, nil)
+     |> assign_account_images()
      |> assign_profiles()
      |> reset_form()}
   end
@@ -72,6 +75,7 @@ defmodule TuistWeb.RunnerProfilesLive do
          |> assign(:form_cache_writer_branches, profile.cache_writer_branches || [])
          |> assign(:form_cached_checkouts, profile.cached_checkouts)
          |> assign(:form_docker_cache, profile.docker_cache)
+         |> assign(:form_account_image_id, profile.account_image_id)
          |> assign(:form_cache_branch_value, "")
          |> assign(:form_cache_branch_error, nil)
          |> assign(:form_cache_saving_expanded, false)
@@ -221,6 +225,20 @@ defmodule TuistWeb.RunnerProfilesLive do
     end
   end
 
+  # `"default"` runs the profile's Ubuntu release; any other value is one of
+  # the account's runnable images (`Images.runner_image/2`).
+  def handle_event("select_account_image", params, socket) do
+    image_id =
+      case shape_key_from_params(params) do
+        "default" -> nil
+        id -> if Enum.any?(socket.assigns.account_images, &(&1.id == id)), do: id, else: :invalid
+      end
+
+    if image_id == :invalid,
+      do: {:noreply, socket},
+      else: {:noreply, socket |> assign(:form_account_image_id, image_id) |> assign(:form_error, nil)}
+  end
+
   def handle_event("save_profile", _params, %{assigns: assigns} = socket) do
     attrs = %{
       "name" => assigns.form_name,
@@ -238,7 +256,13 @@ defmodule TuistWeb.RunnerProfilesLive do
           Map.merge(attrs, %{"xcode_version" => assigns.form_xcode_version, "os_version" => assigns.form_os_version})
 
         _ ->
-          Map.put(attrs, "os_version", assigns.form_os_version)
+          attrs = Map.put(attrs, "os_version", assigns.form_os_version)
+
+          # Only send the image when the page offers images, so an edit by
+          # someone without them never clears a selection made elsewhere.
+          if assigns.account_images_available?,
+            do: Map.put(attrs, "account_image_id", assigns.form_account_image_id),
+            else: attrs
       end
 
     attrs =
@@ -343,6 +367,19 @@ defmodule TuistWeb.RunnerProfilesLive do
   defp save_success_flash({:edit, _}, profile),
     do: dgettext("dashboard_runners", "Profile %{name} updated.", name: profile.name)
 
+  # Linux profiles can run one of the account's images where Helm renders the
+  # image pools and the account has early access (`Profiles` checks again).
+  defp assign_account_images(%{assigns: %{selected_account: account}} = socket) do
+    available? = Environment.runner_linux_image_pools?() and FeatureFlags.account_images_enabled?(account)
+
+    images =
+      if available?,
+        do: account |> Images.list() |> Enum.filter(&Images.runner_image?/1),
+        else: []
+
+    assign(socket, account_images_available?: available?, account_images: images)
+  end
+
   defp assign_profiles(%{assigns: %{selected_account: account}} = socket) do
     profiles = Profiles.list_for_account(account)
 
@@ -366,6 +403,7 @@ defmodule TuistWeb.RunnerProfilesLive do
     |> assign(:form_cache_writer_branches, [])
     |> assign(:form_cached_checkouts, true)
     |> assign(:form_docker_cache, true)
+    |> assign(:form_account_image_id, nil)
     |> assign(:form_cache_branch_input, 0)
     |> assign(:form_cache_branch_value, "")
     |> assign(:form_cache_branch_error, nil)
@@ -520,7 +558,21 @@ defmodule TuistWeb.RunnerProfilesLive do
   profile's Ubuntu release, or the macOS profile's release.
   """
   def os_label(%Profile{platform: :linux, os_version: os_version}), do: os_version_label(os_version)
+
   def os_label(%Profile{platform: :macos, os_version: os_version}), do: macos_os_version_label(os_version)
+
+  @doc "The account image a profile runs, by name, for the profiles table."
+  def image_name(%Profile{account_image_id: nil}, _images), do: nil
+
+  def image_name(%Profile{account_image_id: id}, images) do
+    case Enum.find(images, &(&1.id == id)) do
+      nil -> dgettext("dashboard_runners", "Account image")
+      image -> image.name
+    end
+  end
+
+  def account_image_label(nil, _images), do: dgettext("dashboard_runners", "Ubuntu")
+  def account_image_label(id, images), do: image_name(%Profile{account_image_id: id}, images)
 
   @doc """
   Display label for a macOS `os_version` (`macos-27` → `Golden Gate`), from

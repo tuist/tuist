@@ -54,6 +54,12 @@ defmodule TuistWeb.API.Schemas.AccountImage do
         description:
           "The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one."
       },
+      build_phase: %Schema{
+        type: :string,
+        nullable: true,
+        description:
+          "While the image builds: queued, building (its Dockerfile) or converting (to a sandbox template); null otherwise. Its builds and their output are at `GET .../images/{image_id}/builds`."
+      },
       pending_update: %Schema{
         type: :object,
         nullable: true,
@@ -66,13 +72,28 @@ defmodule TuistWeb.API.Schemas.AccountImage do
           state: %Schema{type: :string, description: "registered, queued, building or failed."},
           build_id: %Schema{type: :string, format: :uuid, nullable: true},
           build_error: %Schema{type: :string, nullable: true},
-          build_message: %Schema{type: :string, nullable: true}
+          build_message: %Schema{type: :string, nullable: true},
+          build_phase: %Schema{type: :string, nullable: true}
         },
         required: [:state]
+      },
+      used_by: %Schema{
+        type: :array,
+        description:
+          "The runner profiles and agent environments that run this image. An image can't be deleted while any use it.",
+        items: %Schema{
+          type: :object,
+          properties: %{
+            kind: %Schema{type: :string, description: "runner_profile or agent_environment."},
+            id: %Schema{type: :integer},
+            name: %Schema{type: :string}
+          },
+          required: [:kind, :id, :name]
+        }
       },
       inserted_at: %Schema{type: :string, format: :"date-time"},
       updated_at: %Schema{type: :string, format: :"date-time"}
     },
-    required: [:id, :name, :target_platform, :state, :inserted_at, :updated_at]
+    required: [:id, :name, :target_platform, :state, :used_by, :inserted_at, :updated_at]
   })
 end

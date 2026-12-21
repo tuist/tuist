@@ -997,6 +997,16 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                conn
                |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{id}", %{account_image_id: nil})
                |> json_response(:ok)
+
+      # The CLI's generated encoder can't send null, so an empty string clears the image too.
+      conn
+      |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{id}", %{account_image_id: image.id})
+      |> json_response(:ok)
+
+      assert %{"account_image_id" => nil, "template" => "default"} =
+               conn
+               |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{id}", %{account_image_id: ""})
+               |> json_response(:ok)
     end
 
     test "rejects invalid params", %{conn: conn, account: account} do

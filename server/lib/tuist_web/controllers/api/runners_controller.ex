@@ -354,10 +354,9 @@ defmodule TuistWeb.API.RunnersController do
     },
     account_image_id: %Schema{
       type: :string,
-      format: :uuid,
       nullable: true,
       description:
-        "A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold."
+        "The ID of a converted account image to run this Linux profile's jobs on instead of its OS release, or null or an empty string to go back to the OS release. Runners pull the image for every job, so these jobs start cold."
     },
     cache_writer_all_branches: %Schema{
       type: :boolean,
@@ -1246,7 +1245,11 @@ defmodule TuistWeb.API.RunnersController do
 
   def create_profile(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
     with true <- Environment.runners_available?(),
-         {:ok, profile} <- Profiles.create(account, Map.take(body, [:name, :platform | @profile_change_fields])) do
+         {:ok, profile} <-
+           Profiles.create(
+             account,
+             body |> Map.take([:name, :platform | @profile_change_fields]) |> no_image_when_blank()
+           ) do
       conn |> put_status(:created) |> json(serialize_profile(profile))
     else
       false -> runners_unavailable(conn)
@@ -1276,12 +1279,16 @@ defmodule TuistWeb.API.RunnersController do
         _params
       ) do
     with_profile(conn, account, name, fn profile ->
-      case Profiles.update(profile, Map.take(body, @profile_change_fields)) do
+      case Profiles.update(profile, body |> Map.take(@profile_change_fields) |> no_image_when_blank()) do
         {:ok, profile} -> json(conn, serialize_profile(profile))
         {:error, reason} -> profile_error(conn, reason)
       end
     end)
   end
+
+  # Clients whose encoders drop nil fields, such as the generated Swift one, send "" to clear the image.
+  defp no_image_when_blank(%{account_image_id: ""} = attrs), do: %{attrs | account_image_id: nil}
+  defp no_image_when_blank(attrs), do: attrs
 
   operation(:delete_profile,
     summary: "Delete a runner profile.",
