@@ -134,7 +134,7 @@ jobs:
           guest 1800 'sudo -n /opt/tuist/shared-tenants/tenants.sh harden'
           guest 60 "ls -ldeO $ww 2>&1; true"
           # Loaded at every boot from here on.
-          guest 60 'for p in dev.tuist.tenant-netwall.plist dev.tuist.tenant-volumes.plist dev.tuist.tenant-execd.plist; do sudo -n install -m 0644 -o root -g wheel "/opt/tuist/shared-tenants/$p" "/Library/LaunchDaemons/$p"; done'
+          guest 60 'for p in dev.tuist.tenant-netwall.plist dev.tuist.tenant-volumes.plist dev.tuist.tenant-execd.plist dev.tuist.tenant-watchdog.plist; do sudo -n install -m 0644 -o root -g wheel "/opt/tuist/shared-tenants/$p" "/Library/LaunchDaemons/$p"; done'
           # Scrub runner/base TCC grants from the system TCC.db, grant only
           # Full Disk Access to /opt/tuist/tart-guest-agent (root cleanup under
           # SIP) and lock that binary to root:staff 0750. Tenant commands run

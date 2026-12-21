@@ -12,7 +12,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd /
 T="$HERE/tenants.sh"
-A=tesca$$ B=tescb$$
+A=tesca$$ B=tescb$$ C=tescc$$
 WORK=$(mktemp -d /private/var/tmp/escape-test.XXXXXX)
 fails=0
 
@@ -157,8 +157,11 @@ EOF
 # waiting after the summary, so cleanup detaches first and is time-limited.
 cleanup() {
   exec >/dev/null 2>&1 </dev/null
-  run_for 120 /dev/null "$T" remove "$A"; run_for 120 /dev/null "$T" remove "$B"
-  for u in "$A" "$B"; do id -u "$u" >/dev/null 2>&1 && pkill -9 -U "$(id -u "$u")"; done
+  for u in "$A" "$B" "$C"; do id -u "$u" >/dev/null 2>&1 && run_for 120 "$OUT/cleanup" "$T" remove "$u"; done
+  for u in "$A" "$B" "$C"; do id -u "$u" >/dev/null 2>&1 && pkill -9 -U "$(id -u "$u")"; done
+  # The watchdog section's short graces must not outlive the suite.
+  if [ -f "$WORK/watchdog.json.orig" ]; then cp -p "$WORK/watchdog.json.orig" /var/db/tuist-tenants/watchdog.json
+  else rm -f /var/db/tuist-tenants/watchdog.json; fi
   rm -rf "$WORK" "$OUT"
 }
 trap cleanup EXIT
@@ -394,6 +397,82 @@ done
 [ -n "$gw" ] && expect_denied "the host (gateway $gw) :80" as "$A" /usr/bin/curl -sS -m 5 -o /dev/null "http://$gw/"
 expect_denied "link-local metadata address" as "$A" /usr/bin/curl -sS -m 5 -o /dev/null http://169.254.169.254/
 expect_ok "tenant reaches the internet" as "$A" /usr/bin/curl -sS -m 10 -o /dev/null https://tuist.dev/
+
+echo "== watchdog"
+# A third tenant, since the watchdog kills everything its hogs run.
+WCFG=/var/db/tuist-tenants/watchdog.json
+WLOG=/private/var/log/tuist-tenant-watchdog.log
+[ -f "$WCFG" ] && cp -p "$WCFG" "$WORK/watchdog.json.orig"
+watchdog_config() { printf '%s\n' "$1" > "$WCFG"; sleep 5; } # the daemon rereads it every tick
+# Seconds until the tenant runs no process matching $2, or 142 after $1 s.
+gone_within() {
+  local end=$((SECONDS + $1)) s=$SECONDS
+  while pgrep -U "$uidc" -f "$2" >/dev/null; do [ $SECONDS -ge $end ] && return 142; sleep 1; done
+  echo $((SECONDS - s))
+}
+watchdog_acted() { # check, action
+  if grep "\"uid\": $uidc," "$WLOG" 2>/dev/null | grep -q "\"action\": \"$2\""; then result PASS "$1"
+  else result FAIL "$1" "no $2 for UID $uidc in $WLOG"; fi
+}
+if ! launchctl print system/dev.tuist.tenant-watchdog 2>/dev/null | grep -q 'state = running'; then
+  result FAIL "watchdog daemon running"
+else
+  result PASS "watchdog daemon running"
+  expect_denied "tenant cannot read the watchdog's state" as "$A" cat /var/run/tuist-tenant-watchdog/state.json
+  expect_denied "tenant cannot change the watchdog's settings" as "$A" /bin/sh -c "echo {} > $WCFG"
+  "$T" create "$C" >/dev/null; uidc=$(id -u "$C")
+  # Short graces so every stage happens within seconds.
+  watchdog_config '{"mem_gib": 1, "mem_grace_s": 6, "cpu_grace_s": 10, "kill_after_s": 6, "recover_s": 4}'
+
+  printf 'import time\nb = b"\\x01" * (3 << 29)\ntime.sleep(600)\n' > "$WORK/hog-mem.py"
+  as "$C" /usr/bin/python3 "$WORK/hog-mem.py" >/dev/null 2>&1 &
+  hog=$!
+  sleep 3
+  if ! pgrep -U "$uidc" -f hog-mem >/dev/null; then
+    result FAIL "memory hog started"
+  elif t=$(gone_within 90 hog-mem); then
+    result PASS "memory hog over budget is stopped" "${t} s"
+  else
+    result FAIL "memory hog over budget is stopped" "still running after 90 s"
+  fi
+  for a in throttle shutdown_devices kill; do watchdog_acted "watchdog logged $a for the memory hog" "$a"; done
+  pkill -9 -U "$uidc" 2>/dev/null; wait "$hog" 2>/dev/null
+  # Back under budget for recover_s, so the CPU hog starts from a clean slate.
+  sleep 8
+
+  # Twice as many spinners as cores keeps the VM contended while throttled.
+  printf '#!/bin/sh\nfor i in $(seq %s); do /usr/bin/yes >/dev/null & done\nwait\n' "$(( $(sysctl -n hw.ncpu) * 2 ))" > "$WORK/hog-cpu.sh"
+  chmod 755 "$WORK/hog-cpu.sh"
+  log_lines=$(wc -l < "$WLOG")
+  as "$C" "$WORK/hog-cpu.sh" >/dev/null 2>&1 &
+  hog=$!
+  sleep 3
+  expect_ok "other tenant answers while one saturates the CPU" as "$B" /bin/echo ok
+  if t=$(gone_within 90 /usr/bin/yes); then
+    result PASS "CPU hog on a contended VM is stopped" "${t} s"
+  else
+    result FAIL "CPU hog on a contended VM is stopped" "still running after 90 s"
+  fi
+  for a in throttle shutdown_devices kill; do
+    if tail -n +$((log_lines + 1)) "$WLOG" | grep "\"uid\": $uidc," | grep "\"action\": \"$a\"" | grep -q 'while contended'; then
+      result PASS "watchdog logged $a for the CPU hog"
+    else
+      result FAIL "watchdog logged $a for the CPU hog" "no $a for CPU for UID $uidc in $WLOG"
+    fi
+  done
+  pkill -9 -U "$uidc" 2>/dev/null; wait "$hog" 2>/dev/null
+
+  watchdog_config '{"admit_min_free_gib": 100000}'
+  limited "$T" admit "$C" /usr/bin/touch "/Users/$C/admitted"
+  if [ $rc -eq 75 ] && [ ! -e "/Users/$C/admitted" ]; then result PASS "admission refuses a full VM without running the command"
+  else result FAIL "admission refuses a full VM without running the command" "exit $rc: $out"; fi
+  watchdog_config '{"admit_min_free_gib": 0, "admit_min_idle_cores": 0}'
+  limited "$T" admit "$C" /usr/bin/id -u
+  if [ $rc -eq 0 ] && [ "$(tr -d ' ' <<<"$out")" = "$uidc" ]; then result PASS "admission runs the command as the tenant"
+  else result FAIL "admission runs the command as the tenant" "exit $rc: $out"; fi
+  run_for 120 "$OUT/remove" "$T" remove "$C"
+fi
+if [ -f "$WORK/watchdog.json.orig" ]; then cp -p "$WORK/watchdog.json.orig" "$WCFG"; else rm -f "$WCFG"; fi
 
 if [ "${1-}" = --simulators ]; then
   echo "== simulators"

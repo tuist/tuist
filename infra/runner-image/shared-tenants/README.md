@@ -19,6 +19,7 @@ test checks it from a simulator process as well as from a shell.
 | `tenants.sh lock-volumes` + `dev.tuist.tenant-volumes.plist` | root LaunchDaemon | macOS recreates `/Volumes` as `root:wheel 755` at every boot. The daemon makes it `root:staff 750` at load and whenever it changes, so tenants can't reach host shares. |
 | `harden`'s tenant group | root, at image build, SIP off | Creates `_tuisttenants`, which `create` adds every tenant to, and denies the group writes under `/System/Library/AssetsV2`, inherited by folders macOS creates there later. |
 | `tenants.sh grant-control-plane` | root, at image build, SIP off | Scrubs all base/runner privacy grants (Accessibility, Screen Recording, Microphone, PostEvent, AppleEvents) from the system `TCC.db`, keeps only Full Disk Access for `/opt/tuist/tart-guest-agent` (so root cleanup works under SIP), and locks `/opt/tuist/tart-guest-agent` to `root:staff 0750` so tenants can neither read nor execute it. |
+| `tenant-watchdog.py` + `dev.tuist.tenant-watchdog.plist` | root LaunchDaemon | Per-tenant CPU and memory budgets, described below. `tenants.sh admit <name> cmd...` runs `cmd` as the tenant only when the VM has room for another rendering simulator, one admitted command at a time, and exits 75 otherwise. The control plane runs simulator creates, boots and clones through it. |
 | `escape-test.sh [--simulators]` | root, on a hardened VM | Creates two tenants, tries to cross between them and into the VM's services, checks that tenants still work, and exits non-zero on any FAIL. |
 
 ## Network wall
@@ -39,6 +40,30 @@ even for its own tenant, for up to a second. If an anchor fails to load, tenants
 lose all TCP and UDP. Root and the `runner` user are not tenants, so they still
 reach tenants' listeners. ICMP is not covered, because pf matches `user` only on
 TCP and UDP.
+
+## Watchdog
+
+macOS has no cgroups or per-user memory limits. Two rendering simulators fill 8
+vCPUs, and four once restarted the guest. Every 2 s `dev.tuist.tenant-watchdog`
+sums CPU and memory footprint (`top`'s `MEM`, which includes compressed memory)
+per tenant UID. It then acts on a tenant over its budget, by default 2 cores and
+6 GiB:
+
+1. It moves all the tenant's processes, including ones started later, to
+   background priority (`PRIO_DARWIN_BG`). CPU over budget counts only while
+   fewer than 1 core is idle, since idle CPU harms nobody.
+2. It shuts down the tenant's simulators (`simctl shutdown all` as the tenant,
+   through `tenant-execd`) after 30 s over its memory budget, or at once under
+   memory pressure `warn`. For CPU it waits 300 s, because a boot or clone
+   saturates the VM for 60 to 90 s.
+3. 15 s later, if the tenant is still over budget, it kills all the tenant's
+   processes, and repeats every 15 s while the tenant stays over.
+
+At memory pressure `critical` it shuts down the simulators of the tenant using
+the most memory. A tenant back under budget for 10 s returns to normal
+priority. Every action goes to `/private/var/log/tuist-tenant-watchdog.log` as
+one JSON line. `/var/db/tuist-tenants/watchdog.json` overrides the settings at
+the top of `tenant-watchdog.py`, and the daemon rereads it when it changes.
 
 ## Escape test results
 

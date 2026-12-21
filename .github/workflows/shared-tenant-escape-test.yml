@@ -116,11 +116,11 @@ jobs:
           # Before harden: what the image's boot daemons left (/Volumes is
           # reset to root:wheel 755 at boot unless dev.tuist.tenant-volumes runs,
           # and dev.tuist.tenant-execd must already be listening on exec.sock).
-          guest 60 'ls -ldO /Volumes; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock 2>&1; for l in dev.tuist.tenant-volumes dev.tuist.tenant-execd; do echo "=== $l ==="; sudo -n launchctl print "system/$l" 2>&1 | grep -E "state|last exit|pid"; done; sudo -n cat /private/var/log/tuist-tenant-execd.log 2>&1; true'
+          guest 60 'ls -ldO /Volumes; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock 2>&1; for l in dev.tuist.tenant-volumes dev.tuist.tenant-execd dev.tuist.tenant-watchdog; do echo "=== $l ==="; sudo -n launchctl print "system/$l" 2>&1 | grep -E "state|last exit|pid"; done; sudo -n cat /private/var/log/tuist-tenant-execd.log 2>&1; true'
           guest 1800 'sudo -n /bin/bash -x /opt/tuist/shared-tenants/tenants.sh harden'
           # The derived image already loads the daemons at boot: reinstall and
           # kickstart them so they run this checkout's scripts.
-          guest 60 'for p in dev.tuist.tenant-netwall.plist dev.tuist.tenant-volumes.plist dev.tuist.tenant-execd.plist; do l="${p%.plist}"; sudo -n install -m 0644 -o root -g wheel "/opt/tuist/shared-tenants/$p" "/Library/LaunchDaemons/$p"; sudo -n launchctl bootstrap system "/Library/LaunchDaemons/$p" 2>/dev/null || sudo -n launchctl kickstart -k "system/$l"; done; for _ in $(seq 1 15); do sudo -n test -S /var/run/tuist-tenant-exec/exec.sock && break; sleep 1; done; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock && sudo -n /sbin/pfctl -a tuist-tenants -s rules'
+          guest 60 'for p in dev.tuist.tenant-netwall.plist dev.tuist.tenant-volumes.plist dev.tuist.tenant-execd.plist dev.tuist.tenant-watchdog.plist; do l="${p%.plist}"; sudo -n install -m 0644 -o root -g wheel "/opt/tuist/shared-tenants/$p" "/Library/LaunchDaemons/$p"; sudo -n launchctl bootstrap system "/Library/LaunchDaemons/$p" 2>/dev/null || sudo -n launchctl kickstart -k "system/$l"; done; for _ in $(seq 1 15); do sudo -n test -S /var/run/tuist-tenant-exec/exec.sock && break; sleep 1; done; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock && sudo -n /sbin/pfctl -a tuist-tenants -s rules'
 
       - name: Run the escape test
         timeout-minutes: 50

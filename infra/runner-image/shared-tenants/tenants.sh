@@ -5,6 +5,8 @@
 #   tenants.sh harden              system-wide lockdown (image build)
 #   tenants.sh create <name>       new tenant with a never-reused UID
 #   tenants.sh exec <name> cmd...  run a command as the tenant
+#   tenants.sh admit <name> cmd... the same, if the VM has room (simulator
+#                                  create, boot, clone); exits 75 if not
 #   tenants.sh remove <name>       kill, delete the user and every file it owns
 #   tenants.sh lock-volumes        only root and staff may enter /Volumes
 #   tenants.sh grant-control-plane Full Disk Access for tart exec (image
@@ -192,6 +194,17 @@ exec_as() {
   exec /usr/bin/python3 "$HERE/tenant-execd.py" exec "$name" -- "$@"
 }
 
+# Simulator creates, boots and clones saturate the VM for a minute or more, so
+# the control plane runs them through here: one at a time, and only while the
+# VM has room for another rendering simulator (exit 75 otherwise). What a
+# tenant starts by itself is policed by dev.tuist.tenant-watchdog instead.
+admit_as() {
+  local name=$1; shift
+  is_tenant "$name" || die "not a tenant: $name"
+  exec /usr/bin/python3 "$HERE/tenant-watchdog.py" admit -- \
+    /usr/bin/python3 "$HERE/tenant-execd.py" exec "$name" -- "$@"
+}
+
 remove() {
   local name=$1 uid
   valid_name "$name"
@@ -253,8 +266,9 @@ case "${1-}" in
   harden) harden ;;
   create) create "${2:?name}" ;;
   exec) shift; exec_as "${1:?name}" "${@:2}" ;;
+  admit) shift; admit_as "${1:?name}" "${@:2}" ;;
   remove) remove "${2:?name}" ;;
   grant-control-plane) grant_control_plane ;;
   lock-volumes) lock_volumes ;;
-  *) die "usage: tenants.sh harden | create <name> | exec <name> cmd... | remove <name>" ;;
+  *) die "usage: tenants.sh harden | create <name> | exec|admit <name> cmd... | remove <name>" ;;
 esac
