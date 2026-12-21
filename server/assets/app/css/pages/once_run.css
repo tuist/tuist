@@ -424,13 +424,18 @@
     }
   }
 
-  & [data-part="once-actions-section"] {
+  & [data-part="once-actions-section"],
+  & [data-part="once-dependencies-section"] {
     gap: var(--noora-spacing-8);
 
     & > [data-part="filters"] {
       display: flex;
       flex-wrap: wrap;
       gap: var(--noora-spacing-6);
+
+      & > form {
+        max-width: 100%;
+      }
 
       & .noora-text-input {
         width: 330px;
@@ -464,6 +469,22 @@
   & [data-part="command-note"] {
     color: var(--noora-surface-label-secondary);
     font: var(--noora-font-body-small);
+  }
+
+  & [data-part="dependency-details"] {
+    & [data-part="dependency-source"] > div {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--noora-spacing-2);
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-body-medium);
+    }
+
+    & dd {
+      margin-inline-start: 0;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
   }
 
   & > [data-part="header"] > [data-part="title-group"] {

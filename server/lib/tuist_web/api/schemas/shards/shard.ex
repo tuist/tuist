@@ -44,7 +44,17 @@ defmodule TuistWeb.API.Schemas.Shards.Shard do
         type: :string,
         format: :uuid,
         description:
-          "For a plan that distributes a selection by module (Mix): the impact run, which the shard reports with its tests. Absent for other plans."
+          "For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans."
+      },
+      test_impact_fallback_reason: %Schema{
+        type: :string,
+        description:
+          "When the plan's impact run is a fallback: its reason, as the runs request returned it (an open set that may grow, such as `run_policy_all_tests` when the project's branch rules run every test; a client treats a reason it doesn't know as any other fallback and runs every test). Absent for a selection and for plans without a run."
+      },
+      coverage_scope: %Schema{
+        type: :string,
+        description:
+          "The coverage scope the plan's impact run chose from the project's branch rules, as the runs request returned it: `test` or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly wins on the client. Absent when the run's project doesn't follow branch rules."
       },
       download_url: %Schema{
         type: :string,

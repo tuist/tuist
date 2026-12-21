@@ -133,6 +133,17 @@ dictate this shape — do not regress them:
   Without it, `DEFAULT_NODE_EGRESS_MBPS` (observe mode) applies; with
   neither, the agent builds no tree and pods stay unshaped — it never
   invents a cap.
+- **Output, load (`PUBLISH_EGRESS_LOAD`, off by default):** about every
+  `LOAD_PUBLISH_INTERVAL` (1m) the agent writes `tuist.dev/kura-egress-load` on
+  its own Node: the tenant classes' send rate over the last few minutes, as a
+  total and per account handle (accounts under 1 Mbit/s count only in the
+  total), with the applied budget and the time it was observed
+  (`internal/load`). kura-controller reads it to place a rollout's primary
+  (`infra/kura-controller/controllers/primary_placement.go`) and treats a
+  reading older than five minutes as absent, so a failed write is logged and
+  skipped, never retried in a loop. The chart's `publishLoad` grants `patch
+  nodes` and a ValidatingAdmissionPolicy holding that grant to the caller's own
+  node (the pod-bound token's node-name claim) and to this one annotation.
 - **Device resolution:** the local Cilium agent's endpoint API over
   `/var/run/cilium/cilium.sock` (authoritative pod → `lxc*` mapping).
 - **Reconcile model:** event-driven with a slow backstop (the same split

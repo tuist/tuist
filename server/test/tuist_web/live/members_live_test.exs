@@ -317,6 +317,25 @@ defmodule TuistWeb.MembersLiveTest do
              )
     end
 
+    test "explains why the organization's last admin can't remove themselves or step down", %{
+      conn: conn,
+      user: user,
+      organization: organization,
+      account: account
+    } do
+      {:ok, live_view, _html} = live(conn, ~p"/#{account.name}/members")
+
+      html = render_hook(live_view, "confirm-remove-member", %{"member-id" => to_string(user.id)})
+
+      assert html =~ "The organization needs at least one admin."
+      assert Accounts.get_user_role_in_organization(user, organization).name == "admin"
+
+      render_hook(live_view, "select-member-role", %{"member_id" => to_string(user.id), "role" => "user"})
+      render_hook(live_view, "save-member-role", %{"member-id" => to_string(user.id)})
+
+      assert Accounts.get_user_role_in_organization(user, organization).name == "admin"
+    end
+
     test "renders members table with admin and regular users", %{
       conn: conn,
       user: admin_user,

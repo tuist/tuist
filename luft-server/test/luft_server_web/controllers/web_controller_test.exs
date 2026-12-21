@@ -54,7 +54,8 @@ defmodule LuftServerWeb.WebControllerTest do
   end
 
   test "brand images are served without exposing other static files", %{conn: conn} do
-    for name <- ["wind-wave.png", "wind-wave.webp", "favicon.png"] do
+    for name <-
+          ~w(wind-wave.png wind-wave.webp favicon.png birth-of-venus.webp venus-landscape.webp venus-wind.webp venus-figure.webp venus-shore.webp) do
       conn = get(conn, "/brand/#{name}")
       assert response(conn, 200) != ""
       assert ["image/" <> _] = get_resp_header(conn, "content-type")

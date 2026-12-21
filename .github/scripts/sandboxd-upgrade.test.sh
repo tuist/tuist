@@ -44,13 +44,14 @@ scenario() {
   mkdir -p "$state/bin"
   local want have
   want=$(template sha-new sha-vmm "${WANT_INIT:-}")
+  [ -z "${WANT_TOLERATIONS:-}" ] || want=$(jq -c --argjson t "$WANT_TOLERATIONS" '.spec.tolerations = $t' <<< "$want")
   have=$(template "$1" "$2" "${HAVE_INIT:-}")
   jq -n --argjson t "$want" '{metadata: {uid: "ds-uid"}, spec: {selector: {matchLabels: {"app.kubernetes.io/name": "sandboxd"}}, template: $t}}' > "$state/ds.json"
   jq -n --argjson old "$have" --argjson new "$want" '{items: [
     {metadata: {labels: {"controller-revision-hash": "old"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 1, data: {spec: {template: ($old + {"$patch": "replace"})}}},
     {metadata: {labels: {"controller-revision-hash": "new"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 2, data: {spec: {template: ($new + {"$patch": "replace"})}}}]}' > "$state/revisions.json"
   local hash=old
-  [ "$1" = sha-new ] && [ "$2" = sha-vmm ] && [ "${WANT_INIT:-}" = "${HAVE_INIT:-}" ] && hash=new
+  [ "$1" = sha-new ] && [ "$2" = sha-vmm ] && [ "${WANT_INIT:-}" = "${HAVE_INIT:-}" ] && [ -z "${WANT_TOLERATIONS:-}" ] && hash=new
   [ -n "${POD_IMAGE:-}" ] && have=$(jq -c --arg i "$POD_IMAGE" '.spec.containers[0].image = $i' <<< "$have")
   jq -n --argjson t "$have" --arg id "$old_id" --arg h "$hash" --arg iid "${IMAGE_ID-$repo@$digest}" '{items: [
     {metadata: {name: "sandboxd-x", labels: {"controller-revision-hash": $h}}, spec: ($t.spec + {nodeName: "node-1"}),
@@ -240,6 +241,14 @@ WANT_INIT=sha-key2 HAVE_INIT=sha-key1 scenario sha-old sha-vmm yes
 check "an init container change with a daemon upgrade still upgrades in place" \
   '! grep -q "^delete" "$state/calls" && jq -e --arg i "$repo:sha-new" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
 
+WANT_TOLERATIONS='[{"key":"tuist.dev/disk-guard","operator":"Exists","effect":"NoSchedule"}]' scenario sha-new sha-vmm yes
+check "a new NoSchedule toleration leaves the Pod running and only moves its revision" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+WANT_TOLERATIONS='[{"key":"tuist.dev/drain","operator":"Exists","effect":"NoExecute"}]' scenario sha-new sha-vmm yes
+check "a new NoExecute toleration still replaces the Pod" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
 WANT_INIT=sha-key scenario sha-new sha-oldvmm yes
 check "an init container change does not hide a vmm change" \
   'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
@@ -252,5 +261,79 @@ NODE_TAINTS='[{"key":"node.kubernetes.io/unschedulable","effect":"NoSchedule"},{
   scenario sha-old sha-oldvmm yes
 check "a cordoned node under disk pressure still gets its Pod replaced" \
   'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "Leaving" "$state/out"'
+
+# fleet <Pods> [Pod that streams a restore at first] [Pod whose replacement
+# never gets ready]: Pods p1..pN on nodes n1..nN all need a replacement (a vmm
+# change). Each replacement takes a second to get ready, so Pods rolling at
+# once overlap; the fake records the most at once and the delete order.
+fleet() {
+  state="$scratch/fleet"
+  rm -rf "$state"
+  mkdir -p "$state/bin"
+  local want have
+  want=$(template sha-new sha-vmm)
+  have=$(template sha-old sha-oldvmm)
+  jq -n --argjson t "$want" '{metadata: {uid: "ds-uid"}, spec: {selector: {matchLabels: {"app.kubernetes.io/name": "sandboxd"}}, template: $t}}' > "$state/ds.json"
+  jq -n --argjson old "$have" --argjson new "$want" '{items: [
+    {metadata: {labels: {"controller-revision-hash": "old"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 1, data: {spec: {template: $old}}},
+    {metadata: {labels: {"controller-revision-hash": "new"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 2, data: {spec: {template: $new}}}]}' > "$state/revisions.json"
+  jq -n --argjson t "$have" --argjson n "$1" --arg id "$old_id" '{items: [range(1; $n + 1) | tostring as $i
+    | {metadata: {name: "p\($i)", labels: {"controller-revision-hash": "old"}}, spec: ($t.spec + {nodeName: "n\($i)"}),
+       status: {containerStatuses: [{name: "sandboxd", containerID: $id, ready: true}]}}]}' > "$state/pods.json"
+  jq -n --arg c "$config" '{data: {"config.env": $c}}' > "$state/cm.json"
+  [ -n "${2:-}" ] && echo 1 > "$state/lazy-$2"
+  echo 0 > "$state/now"
+  echo 0 > "$state/max"
+  cat > "$state/bin/kubectl" <<EOF
+#!/usr/bin/env bash
+state="$state"
+broken="${3:-}"
+EOF
+  cat >> "$state/bin/kubectl" <<'EOF'
+shift 2
+case "$1 $2" in
+  "get daemonset") cat "$state/ds.json" ;;
+  "get controllerrevisions") cat "$state/revisions.json" ;;
+  "get configmap") cat "$state/cm.json" ;;
+  "get pods")
+    # Each deleted Pod's replacement, scheduled on its node.
+    jq --arg d "$(cat "$state/deleted" 2>/dev/null)" '.items += [$d | split("\n")[] | select(. != "")
+      | {metadata: {name: "\(.)-new"}, spec: {nodeName: ("n" + ltrimstr("p"))}}]' "$state/pods.json" ;;
+  "exec "*)
+    f="$state/lazy-$2"
+    if [ -e "$f" ]; then
+      echo "sandboxd_handover_blocked{reason=\"lazy_disks\"} $(cat "$f")"
+      rm "$f"
+    fi ;;
+  "delete pod")
+    echo "$3" >> "$state/deleted"
+    flock "$state/lock" sh -c 'n=$(($(cat "$1/now") + 1)); echo $n > "$1/now"; [ $n -gt $(cat "$1/max") ] && echo $n > "$1/max"; true' _ "$state" ;;
+  "wait --for=condition=Ready")
+    pod=${3#pod/}
+    [ "${pod%-new}" = "$broken" ] && exit 1
+    /bin/sleep 1
+    flock "$state/lock" sh -c 'echo $(($(cat "$1/now") - 1)) > "$1/now"' _ "$state" ;;
+  *) ;;
+esac
+EOF
+  printf '#!/bin/sh\n' > "$state/bin/sleep"
+  chmod +x "$state/bin/kubectl" "$state/bin/sleep"
+  fleet_status=0
+  PATH="$state/bin:$PATH" KUBECTL="$state/bin/kubectl" SANDBOXD_UPGRADE_SLEEP=1 SANDBOXD_UPGRADE_LAZY_WAIT_SECONDS=3 \
+    SANDBOXD_UPGRADE_REPLACE_READY_SECONDS=2 \
+    bash "$script" tuist-sandboxes sandboxd > "$state/out" 2>&1 || fleet_status=$?
+}
+
+fleet 7 p2
+check "seven Pods roll three at a time" \
+  '[ "$fleet_status" = 0 ] && [ "$(cat "$state/max")" = 3 ] && [ "$(wc -l < "$state/deleted")" = 7 ] &&
+   grep -q "^Rolled 7 sandboxd Pods" "$state/out"'
+check "a Pod still streaming a restore rolls after the others" \
+  '[ "$(tail -1 "$state/deleted")" = p2 ] && grep -q "p2: 1 sandboxes still receive their disks or memory; rolling it after the others" "$state/out"'
+
+fleet 12 "" p1
+check "a Pod that fails to roll fails the run and stops the rest" \
+  '[ "$fleet_status" != 0 ] && grep -q "p1-new on n1 was not ready" "$state/out" &&
+   [ "$(wc -l < "$state/deleted")" -lt 12 ] && ! grep -q "^Rolled" "$state/out"'
 
 [ "$failures" -eq 0 ] || { echo "$failures failures"; exit 1; }

@@ -28,21 +28,36 @@ pub struct Directories {
 }
 
 impl Directories {
-    pub fn from_env() -> Self {
-        let base = Self::resolve(Platform::current(), |name| std::env::var(name).ok());
+    /// `None` when no home directory can be found; see `resolve`.
+    pub fn from_env() -> Option<Self> {
+        // `home_dir` skips an empty `HOME` and then reads the passwd entry.
+        let base = Self::resolve(
+            Platform::current(),
+            |name| std::env::var(name).ok(),
+            std::env::home_dir(),
+        )?;
         // Luft-issued sessions must not reuse the CLI's tokens or its saved
         // Tuist origins. Keep the legacy layout untouched for the shipping apps.
-        Self {
+        Some(Self {
             config: base.config.join("luft"),
             state: base.state.join("luft"),
             data: base.data.join("luft"),
-        }
+        })
     }
 
     /// Mirrors `Environment.configDirectory`/`stateDirectory` and the Linux
     /// credential store. Windows has no Swift client, so it uses the
     /// platform's local application data, never roaming credentials.
-    pub fn resolve(platform: Platform, env: impl Fn(&str) -> Option<String>) -> Self {
+    ///
+    /// The home is an absolute `HOME`, else the account's home. With neither,
+    /// locations that would sit under the home don't resolve: a relative or
+    /// shared fallback (the working directory, `/tmp`) lets another local user
+    /// plant credentials the session would then use.
+    pub fn resolve(
+        platform: Platform,
+        env: impl Fn(&str) -> Option<String>,
+        account_home: Option<PathBuf>,
+    ) -> Option<Self> {
         // `Environment.variable` prefers the `TUIST_`-prefixed name and only
         // accepts absolute paths.
         let xdg = |name: &str| {
@@ -52,42 +67,40 @@ impl Directories {
                 .filter(|path| path.is_absolute())
                 .map(|path| normalized(&path))
         };
-        // NSHomeDirectory() reads HOME; the Linux store falls back to /tmp.
-        let home = || {
-            env("HOME")
-                .map(PathBuf::from)
-                .or_else(std::env::home_dir)
-                .unwrap_or_else(|| PathBuf::from("/tmp"))
-        };
+        let home = env("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or(account_home.filter(|path| path.is_absolute()));
+        let under_home = |relative: &str| home.as_ref().map(|home| home.join(relative));
         let tuist = |base: PathBuf| base.join("tuist");
 
-        match platform {
+        Some(match platform {
             Platform::MacOS => Self {
-                config: tuist(xdg("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"))),
-                state: tuist(xdg("XDG_STATE_HOME").unwrap_or_else(|| home().join(".local/state"))),
-                data: tuist(xdg("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"))),
+                config: tuist(xdg("XDG_CONFIG_HOME").or_else(|| under_home(".config"))?),
+                state: tuist(xdg("XDG_STATE_HOME").or_else(|| under_home(".local/state"))?),
+                data: tuist(xdg("XDG_CONFIG_HOME").or_else(|| under_home(".config"))?),
             },
             // The Linux CLI keeps credentials under $HOME/.config/tuist
             // regardless of XDG_CONFIG_HOME, while locks follow XDG_STATE_HOME.
             Platform::Linux => Self {
-                config: tuist(home().join(".config")),
-                state: tuist(xdg("XDG_STATE_HOME").unwrap_or_else(|| home().join(".local/state"))),
-                data: tuist(xdg("XDG_DATA_HOME").unwrap_or_else(|| home().join(".local/share"))),
+                config: tuist(under_home(".config")?),
+                state: tuist(xdg("XDG_STATE_HOME").or_else(|| under_home(".local/state"))?),
+                data: tuist(xdg("XDG_DATA_HOME").or_else(|| under_home(".local/share"))?),
             },
             Platform::Windows => {
                 let local = || {
                     env("LOCALAPPDATA")
                         .map(PathBuf::from)
                         .filter(|path| path.is_absolute())
-                        .unwrap_or_else(|| home().join("AppData/Local"))
+                        .or_else(|| under_home("AppData/Local"))
                 };
                 Self {
-                    config: tuist(xdg("XDG_CONFIG_HOME").unwrap_or_else(local)),
-                    state: tuist(xdg("XDG_STATE_HOME").unwrap_or_else(local)),
-                    data: tuist(xdg("XDG_DATA_HOME").unwrap_or_else(local)),
+                    config: tuist(xdg("XDG_CONFIG_HOME").or_else(local)?),
+                    state: tuist(xdg("XDG_STATE_HOME").or_else(local)?),
+                    data: tuist(xdg("XDG_DATA_HOME").or_else(local)?),
                 }
             }
-        }
+        })
     }
 }
 
@@ -126,7 +139,9 @@ mod tests {
                 ("XDG_CONFIG_HOME", "/other"),
                 ("XDG_STATE_HOME", "relative"),
             ]),
-        );
+            None,
+        )
+        .unwrap();
         assert_eq!(dirs.config, PathBuf::from("/cfg/tuist"));
         assert_eq!(dirs.data, dirs.config);
         assert_eq!(dirs.state, PathBuf::from("/Users/ana/.local/state/tuist"));
@@ -144,10 +159,47 @@ mod tests {
                 ("XDG_DATA_HOME", "/xdg/data"),
                 ("TUIST_XDG_DATA_HOME", "/tuist/data"),
             ]),
-        );
+            None,
+        )
+        .unwrap();
         assert_eq!(dirs.config, PathBuf::from("/home/ana/.config/tuist"));
         assert_eq!(dirs.state, PathBuf::from("/xdg/state/tuist"));
         assert_eq!(dirs.data, PathBuf::from("/tuist/data/tuist"));
+    }
+
+    // TUIST-X7-04: an empty `HOME` resolved credentials in the working
+    // directory, and no home at all in `/tmp`, where another local user can
+    // plant them first.
+    #[cfg(unix)]
+    #[test]
+    fn never_resolves_under_the_working_directory_or_tmp() {
+        for home in [None, Some(""), Some("relative")] {
+            let pairs: Vec<_> = home.map(|home| ("HOME", home)).into_iter().collect();
+            assert_eq!(
+                Directories::resolve(Platform::Linux, env(&pairs), None),
+                None
+            );
+            assert_eq!(
+                Directories::resolve(Platform::MacOS, env(&pairs), None),
+                None
+            );
+            let dirs = Directories::resolve(
+                Platform::Linux,
+                env(&pairs),
+                Some(PathBuf::from("/home/ana")),
+            )
+            .unwrap();
+            assert_eq!(dirs.config, PathBuf::from("/home/ana/.config/tuist"));
+        }
+        // Absolute XDG locations need no home where the CLI honors them.
+        let dirs = Directories::resolve(
+            Platform::MacOS,
+            env(&[("XDG_CONFIG_HOME", "/cfg"), ("XDG_STATE_HOME", "/state")]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(dirs.config, PathBuf::from("/cfg/tuist"));
+        assert_eq!(dirs.state, PathBuf::from("/state/tuist"));
     }
 
     #[test]
@@ -163,7 +215,9 @@ mod tests {
                 ("LOCALAPPDATA", local.to_str().unwrap()),
                 ("APPDATA", roaming.to_str().unwrap()),
             ]),
-        );
+            None,
+        )
+        .unwrap();
         assert_eq!(dirs.config, local.join("tuist"));
         assert_eq!(dirs.data, dirs.config);
         assert_eq!(dirs.state, dirs.config);
@@ -174,7 +228,9 @@ mod tests {
                 ("TUIST_XDG_DATA_HOME", override_path.to_str().unwrap()),
                 ("TUIST_XDG_CONFIG_HOME", "relative"),
             ]),
-        );
+            None,
+        )
+        .unwrap();
         assert_eq!(dirs.data, override_path.join("tuist"));
         assert_eq!(dirs.config, local.join("tuist"));
     }

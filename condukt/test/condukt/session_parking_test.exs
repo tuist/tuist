@@ -199,7 +199,7 @@ defmodule Condukt.SessionParkingTest do
 
     await(fn -> Session.waiting(pid) end)
     worker = Process.monitor(:sys.get_state(pid).turn.worker)
-    assert Condukt.abort(pid) == :ok
+    assert {:ok, _} = Condukt.abort(pid)
 
     assert Task.await(run) == {:error, :aborted}
     assert_receive {:DOWN, ^worker, :process, _pid, _reason}
@@ -280,7 +280,7 @@ defmodule Condukt.SessionParkingTest do
     await(fn -> Map.keys(:sys.get_state(pid).turn.parking.running) == ["call_s"] end)
     worker = Process.monitor(:sys.get_state(pid).turn.worker)
 
-    assert Condukt.abort(pid) == :ok
+    assert {:ok, _} = Condukt.abort(pid)
     assert Task.await(run) == {:error, :aborted}
     assert_receive {:cancelled, :slow}
     refute_receive {:cancelled, :fast}, 100
@@ -463,7 +463,7 @@ defmodule Condukt.SessionParkingTest do
         os_pid = await(fn -> File.read(pid_file) |> then(&(match?({:ok, <<_, _::binary>>}, &1) && elem(&1, 1))) end)
         if park_after == 50, do: await(fn -> Session.waiting(pid) end)
 
-        assert Condukt.abort(pid) == :ok
+        assert {:ok, _} = Condukt.abort(pid)
         assert Task.await(run) == {:error, :aborted}
         assert await(fn -> not os_alive?(String.trim(os_pid)) end)
         stop_supervised!(ParkingAgent)

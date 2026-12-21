@@ -19,10 +19,12 @@ import XcodeGraph
 
 import struct TSCUtility.Version
 
+import TestCoverageAttribution
 import TuistKit
 @testable import TuistRunCommand
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct RunCommandServiceErrorTests {
     @Test
     func test_description() {
@@ -41,6 +43,7 @@ struct RunCommandServiceErrorTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct RunCommandServiceTests {
     private let generator = MockGenerating()
     private let generatorFactory = MockGeneratorFactorying()

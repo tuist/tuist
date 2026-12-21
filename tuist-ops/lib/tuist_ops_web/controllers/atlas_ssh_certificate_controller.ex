@@ -11,7 +11,8 @@ defmodule TuistOpsWeb.AtlasSSHCertificateController do
   tunnel for the thread its approver created.
 
   Body: `email`, `env` (`staging` | `canary` | `production`), `machine`,
-  `thread_id`, `intent`, `ttl_seconds`, `public_key`, `approval_id`.
+  `thread_id`, `intent`, `ttl_seconds`, `public_key`, `approval_id`, and
+  optionally `tier` (`diag`, the default, or `operator`).
   """
   use TuistOpsWeb, :controller
 
@@ -24,7 +25,7 @@ defmodule TuistOpsWeb.AtlasSSHCertificateController do
       {:ok, %{grant: grant, certificate: certificate, principal: principal}} ->
         Logger.info(
           "host_ssh: issued grant=#{grant.id} serial=#{grant.serial} approver=#{grant.approver_email} " <>
-            "thread=#{grant.orb_thread_id} env=#{grant.env} machine=#{grant.machine} " <>
+            "thread=#{grant.orb_thread_id} env=#{grant.env} machine=#{grant.machine} tier=#{grant.tier} " <>
             "key=#{grant.public_key_fingerprint} expires_at=#{DateTime.to_iso8601(grant.expires_at)}"
         )
 
@@ -34,6 +35,7 @@ defmodule TuistOpsWeb.AtlasSSHCertificateController do
           grant_id: grant.id,
           env: grant.env,
           machine: grant.machine,
+          tier: grant.tier,
           thread_id: grant.orb_thread_id,
           principal: principal,
           key_id: grant.key_id,
@@ -58,6 +60,9 @@ defmodule TuistOpsWeb.AtlasSSHCertificateController do
           :unprocessable_entity,
           "ttl_seconds must be between 1 and #{HostSSH.max_ttl_seconds()}"
         )
+
+      {:error, :invalid_tier} ->
+        error(conn, :unprocessable_entity, "tier must be diag or operator")
 
       {:error, :invalid_public_key} ->
         error(conn, :unprocessable_entity, "public_key must be one ssh-ed25519 public key")

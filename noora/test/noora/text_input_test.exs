@@ -31,6 +31,15 @@ defmodule Noora.TextInputTest do
              ~r/<label\b[^>]*\bfor="#{Regex.escape(id)}"[^>]*>\s*API URL\s*<\/label>/
   end
 
+  test "a form field input submits under the field's name, and an input without a name has none" do
+    field = Phoenix.Component.to_form(%{"name" => "App"}, as: :project)[:name]
+
+    assert render_component(&TextInput.text_input/1, %{field: field}) =~
+             ~r/<input\b[^>]*\bname="project\[name\]"/
+
+    refute render_component(&TextInput.text_input/1, %{label: "Value"}) =~ ~r/<input\b[^>]*\bname=/
+  end
+
   test "suffix help opens inward from the right edge and is keyboard-focusable" do
     html =
       render_component(&TextInput.text_input/1, %{

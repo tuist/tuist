@@ -7,7 +7,9 @@ defmodule Tuist.Vault.ReencryptionTest do
 
   alias Cloak.Ciphers.AES.GCM
   alias Tuist.Accounts.Account
+  alias Tuist.Automations.AccountRules
   alias Tuist.Automations.Workers.SlackNotificationWorker
+  alias Tuist.Projects
   alias Tuist.Release
   alias Tuist.Slack
   alias Tuist.Slack.Client
@@ -138,6 +140,41 @@ defmodule Tuist.Vault.ReencryptionTest do
 
     use_keys([{"k2", new_key}])
     assert {:ok, ^url} = Slack.decrypt_webhook_url(rotated["webhook_url_encrypted"])
+  end
+
+  test "projects enrolled after key retirement inherit readable trigger and recovery Slack webhooks", %{
+    legacy_key: legacy_key,
+    new_key: new_key
+  } do
+    account = AccountsFixtures.account_fixture()
+    trigger_url = "https://hooks.slack.com/services/trigger"
+    recovery_url = "https://hooks.slack.com/services/recovery"
+    {:ok, trigger} = Slack.encrypt_webhook_url(trigger_url)
+    {:ok, recovery} = Slack.encrypt_webhook_url(recovery_url)
+    action = %{"type" => "send_slack", "channel" => "#alerts", "message" => "Alert"}
+
+    attrs = %{
+      "name" => "Detect flakes",
+      "monitor_type" => "flaky_run_count",
+      "trigger_config" => %{"threshold" => 3, "window_type" => "last_days", "window" => "30d"},
+      "trigger_actions" => [Map.put(action, "webhook_url_encrypted", trigger)],
+      "recovery_enabled" => true,
+      "recovery_config" => %{"window_type" => "last_days", "window" => "7d", "condition" => "no_new_matches"},
+      "recovery_actions" => [Map.put(action, "webhook_url_encrypted", recovery)]
+    }
+
+    assert {:ok, %{alerts: []}} = AccountRules.create(account.id, :all, attrs)
+    use_keys([{"k2", new_key}, {"V1", legacy_key}])
+    counts = Release.reencrypt_vault("k2")
+    assert counts["automation_account_rules.trigger_actions"] == %{reencrypted: 1, changed: 0, failed: 0}
+    assert counts["automation_account_rules.recovery_actions"] == %{reencrypted: 1, changed: 0, failed: 0}
+
+    use_keys([{"k2", new_key}])
+    project = Projects.create_project!(%{name: "enrolled", account: account})
+    assert [%{alerts: [alert]}] = AccountRules.list(account.id)
+    assert alert.project_id == project.id
+    assert {:ok, ^trigger_url} = Slack.decrypt_webhook_url(hd(alert.trigger_actions)["webhook_url_encrypted"])
+    assert {:ok, ^recovery_url} = Slack.decrypt_webhook_url(hd(alert.recovery_actions)["webhook_url_encrypted"])
   end
 
   defp store_secret(account, secret) do

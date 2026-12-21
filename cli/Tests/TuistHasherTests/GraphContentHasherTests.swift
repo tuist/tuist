@@ -8,8 +8,10 @@ import TuistRootDirectoryLocator
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistHasher
 
+@Suite(.coverageAttribution)
 struct GraphContentHasherTests {
     private let fileSystem = FileSystem()
     private let rootDirectoryLocator = MockRootDirectoryLocating()

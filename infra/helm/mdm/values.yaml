@@ -79,7 +79,9 @@ scep:
   replicaCount: 1
   # Device identity certificate validity in days. Long-lived on purpose:
   # the fleet is reprovisioned by DFU restore, not kept alive for years,
-  # and macOS does not renew the MDM identity on its own.
+  # and macOS does not renew the MDM identity on its own. Rendered into
+  # mdm-scep-defaults; mdm-scep-overrides beats it without a deploy (see
+  # "Device identity lifetime" in infra/mdm/README.md).
   certValidityDays: 3650
   # Days before expiry that re-issuing a certificate for an existing
   # subject is permitted; 0 means always. Re-enrolling a machine after a

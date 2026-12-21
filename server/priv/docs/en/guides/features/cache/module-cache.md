@@ -36,6 +36,16 @@ The command re-uses binaries to speed up the process.
 
 If a binary fails to upload, the command still uploads the rest, then exits with a non-zero status and lists the targets that weren't uploaded. Run `tuist cache` again to retry: it checks the binaries it finds in the local cache and uploads the ones the remote cache doesn't have, so you don't need to clean the local cache first. Pass `--no-upload` to only store binaries in the local cache.
 
+### Using an xcodebuild wrapper {#xcodebuild-wrapper}
+
+If your app build uses a wrapper to select a custom toolchain, set `TUIST_XCODEBUILD_PATH` to the absolute path of the same executable when warming the cache:
+
+```bash
+TUIST_XCODEBUILD_PATH="$PWD/scripts/custom xcodebuild" tuist cache
+```
+
+Tuist runs the wrapper directly. Forward all arguments to `xcodebuild` with `"$@"`. Changing the wrapper alone doesn't invalidate existing cached binaries.
+
 ### Destination selection {#destination-selection}
 
 Use `--destination simulator` or `--destination device` to cache, generate, and test for one destination:

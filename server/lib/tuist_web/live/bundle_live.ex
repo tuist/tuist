@@ -364,19 +364,14 @@ defmodule TuistWeb.BundleLive do
 
     action = String.to_existing_atom(params["type"])
 
+    updated_filters = Filter.Operations.update_filters(current_filters, action, params)
+
+    # Dropping the current filters' params first removes the ones a delete or clear took away.
     updated_query_params =
-      if action == :delete do
-        filter_id = params["payload_filter_id"]
-
-        Map.drop(query_params, ["filter_#{filter_id}_op", "filter_#{filter_id}_val", "file-breakdown-page"])
-      else
-        updated_filters = Filter.Operations.update_filters(current_filters, action, params)
-        filter_params = Filter.Operations.encode_filters_to_query(updated_filters)
-
-        query_params
-        |> Map.merge(filter_params)
-        |> Map.delete("file-breakdown-page")
-      end
+      query_params
+      |> Map.drop(Map.keys(Filter.Operations.encode_filters_to_query(current_filters)))
+      |> Map.merge(Filter.Operations.encode_filters_to_query(updated_filters))
+      |> Map.delete("file-breakdown-page")
 
     {:noreply,
      socket
@@ -1038,6 +1033,7 @@ defmodule TuistWeb.BundleLive do
         id: "type",
         field: :artifact_type,
         display_name: dgettext("dashboard_cache", "Type"),
+        searchable: false,
         type: :option,
         options: [:binary, :localization, :asset, :font, :file, :directory, :unknown],
         options_display_names: %{
@@ -1057,6 +1053,7 @@ defmodule TuistWeb.BundleLive do
         field: :size,
         display_name: dgettext("dashboard_cache", "Size (KB)"),
         type: :number,
+        unit: :kilobytes,
         operator: :>=,
         value: nil
       },
@@ -1065,6 +1062,7 @@ defmodule TuistWeb.BundleLive do
         field: :space_usage,
         display_name: dgettext("dashboard_cache", "Space usage (%)"),
         type: :number,
+        unit: :percent,
         operator: :>=,
         value: nil
       }

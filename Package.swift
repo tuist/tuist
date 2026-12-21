@@ -78,6 +78,7 @@ let tuistCargoCacheDependency: Target.Dependency = "TuistCore"
 #endif
 var tuistCargoCommandDependencies: [Target.Dependency] = [
     "TuistCAS",
+    "TuistCoverageMapping",
     tuistCargoCacheDependency,
     "TuistREAPI",
     "TuistHTTP",
@@ -384,6 +385,7 @@ var tuistConfigLoaderTestDependencies: [Target.Dependency] = [
     pathDependency,
     fileSystemDependency,
     .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+    .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
     mockableDependency,
 ]
 var tuistShareCommandDependencies: [Target.Dependency] = [
@@ -447,6 +449,12 @@ var tuistSandboxCommandDependencies: [Target.Dependency] = [
     "TuistHTTP",
     "TuistNooraExtension",
     .product(name: "Noora", package: "tuist.Noora"),
+    // SandboxWebSocket's Linux client.
+    .product(name: "NIOCore", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
+    .product(name: "NIOPosix", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
+    .product(name: "NIOWebSocket", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
+    .product(name: "NIOSSL", package: "apple.swift-nio-ssl", condition: .when(platforms: [.linux])),
+    .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
 ]
 var tuistSnapshotsCommandDependencies: [Target.Dependency] = [
     pathDependency,
@@ -556,6 +564,9 @@ tuistInspectCommandDependencies.append(contentsOf: [
     xcodeGraphDependency,
 ])
 #endif
+#if os(Linux)
+tuistDependencies.append("TuistDumpCommand")
+#endif
 
 var targets: [Target] = [
     // MARK: Cross-platform targets
@@ -663,6 +674,7 @@ var targets: [Target] = [
             processDependency,
             fileSystemDependency,
             pathDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/RosalindTests"
     ),
@@ -780,6 +792,14 @@ var targets: [Target] = [
         swiftSettings: [
             .define("MOCKING", .when(configuration: .debug)),
         ]
+    ),
+    .target(
+        name: "TuistCoverageMapping",
+        dependencies: [
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+            .product(name: "ZIPFoundation", package: "tuist.ZIPFoundation", condition: .when(platforms: [.linux])),
+        ],
+        path: "cli/Sources/TuistCoverageMapping"
     ),
     .target(
         name: "TuistUniqueIDGenerator",
@@ -1141,6 +1161,7 @@ var targets: [Target] = [
             pathDependency,
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistTestSupportTests"
     ),
@@ -1184,6 +1205,7 @@ var targets: [Target] = [
             "TuistServer",
             "TuistTesting",
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistCASTests"
     ),
@@ -1193,6 +1215,7 @@ var targets: [Target] = [
             "TuistProcess",
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistProcessTests"
     ),
@@ -1241,6 +1264,7 @@ var targets: [Target] = [
             "TuistEnvironmentTesting",
             fileSystemDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistHTTPTests"
     ),
@@ -1250,6 +1274,7 @@ var targets: [Target] = [
             "TuistLogging",
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistLoggingTests"
     ),
@@ -1257,6 +1282,7 @@ var targets: [Target] = [
         name: "TuistUserInputReaderTests",
         dependencies: [
             "TuistUserInputReader",
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistUserInputReaderTests"
     ),
@@ -1273,6 +1299,7 @@ var targets: [Target] = [
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistAuthCommandTests"
     ),
@@ -1343,6 +1370,7 @@ var targets: [Target] = [
             "TuistEnvironmentTesting",
             "TuistNooraTesting",
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistBuildCommandTests"
     ),
@@ -1354,6 +1382,7 @@ var targets: [Target] = [
             "TuistEnvironmentTesting",
             "TuistNooraTesting",
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistTestCommandTests"
     ),
@@ -1370,6 +1399,9 @@ var targets: [Target] = [
             "TuistServer",
             argumentParserDependency,
             mockableDependency,
+            fileSystemDependency,
+            .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistRunnerCommandTests"
     ),
@@ -1386,6 +1418,8 @@ var targets: [Target] = [
             "TuistServer",
             argumentParserDependency,
             mockableDependency,
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistSandboxCommandTests"
     ),
@@ -1402,6 +1436,7 @@ var targets: [Target] = [
             "TuistServer",
             pathDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistSnapshotsCommandTests"
     ),
@@ -1421,6 +1456,7 @@ var targets: [Target] = [
             "TuistTesting",
             argumentParserDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistCoverageCommandTests"
     ),
@@ -1441,6 +1477,7 @@ var targets: [Target] = [
             processDependency,
             mockableDependency,
             .product(name: "Noora", package: "tuist.Noora"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistInitCommandTests"
     ),
@@ -1454,6 +1491,7 @@ var targets: [Target] = [
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
             processDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistAndroidTests"
     ),
@@ -1542,6 +1580,50 @@ targets.append(
         ]
     )
 )
+// macOS dumps manifests through TuistLoader in TuistKit, which does not build on Linux.
+targets.append(contentsOf: [
+    .target(
+        name: "TuistDumpCommand",
+        dependencies: [
+            argumentParserDependency,
+            fileSystemDependency,
+            pathDependency,
+            processDependency,
+            .product(name: "Crypto", package: "apple.swift-crypto"),
+            "ProjectDescription",
+            "TuistAlert",
+            "TuistConstants",
+            "TuistCoreCache",
+            "TuistEncodable",
+            "TuistEnvironment",
+            "TuistEnvKey",
+            "TuistLogging",
+            "TuistRootDirectoryLocator",
+            "TuistSupport",
+        ],
+        path: "cli/Sources/TuistDumpCommand",
+        exclude: [
+            "AGENTS.md",
+            "ProjectDescription/AGENTS.md",
+            "ProjectDescription/ProjectDescription.docc",
+        ],
+        resources: [.embedInCode("ProjectDescription")]
+    ),
+    .testTarget(
+        name: "TuistDumpCommandTests",
+        dependencies: [
+            "TuistDumpCommand",
+            "TuistEnvironment",
+            "TuistEnvironmentTesting",
+            "TuistTestSupport",
+            fileSystemDependency,
+            .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+            pathDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
+        ],
+        path: "cli/Tests/TuistDumpCommandTests"
+    ),
+])
 #endif
 
 // MARK: - macOS-only targets
@@ -1581,6 +1663,7 @@ targets.append(contentsOf: [
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
             pathDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistAppleArchiverTests"
     ),
@@ -1630,6 +1713,7 @@ targets.append(contentsOf: [
     .target(
         name: "TuistKit",
         dependencies: [
+            "TuistCoverageMapping",
             pathDependency,
             argumentParserDependency,
             mockableDependency,
@@ -1845,6 +1929,7 @@ targets.append(contentsOf: [
             mockableDependency,
             "ProjectDescription",
             fileSystemDependency,
+            .product(name: "Glob", package: "tuist.FileSystem"),
             "TuistRootDirectoryLocator",
             "TuistGit",
         ],
@@ -2219,7 +2304,7 @@ let package = Package(
         ),
         .package(id: "tuist.Path", .upToNextMajor(from: "0.3.8")),
         .package(id: "p-x9.MachOKit", .upToNextMajor(from: "0.46.1")),
-        .package(id: "tuist.FileSystem", .upToNextMajor(from: "0.19.1")),
+        .package(id: "tuist.FileSystem", .upToNextMajor(from: "0.19.5")),
         .package(id: "apple.swift-system", from: "1.5.0"),
         .package(id: "apple.swift-crypto", from: "3.0.0"),
         .package(id: "swiftlang.swift-subprocess", exact: "0.4.0"),
@@ -2250,7 +2335,7 @@ let package = Package(
         ),
         .package(id: "tuist.sdk", .upToNextMajor(from: "0.2.0")),
         // Per-test coverage evidence for the unit and acceptance test targets (Module.swift).
-        .package(id: "tuist.TestCoverageAttribution", .upToNextMinor(from: "0.5.3")),
+        .package(id: "tuist.TestCoverageAttribution", .upToNextMinor(from: "0.6.0")),
         .package(id: "apple.swift-collections", "1.1.4"..<"1.3.0"),
         .package(id: "apple.swift-service-context", .upToNextMajor(from: "1.0.0")),
         .package(id: "pointfreeco.swift-snapshot-testing", .upToNextMajor(from: "1.18.1")),

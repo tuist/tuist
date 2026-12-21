@@ -3,7 +3,7 @@ defmodule TuistWeb.Plugs.DrainingPlugTest do
 
   import Plug.Test
 
-  alias TuistWeb.Draining
+  alias Tuist.Draining
   alias TuistWeb.Plugs.DrainingPlug
 
   defmodule Router do

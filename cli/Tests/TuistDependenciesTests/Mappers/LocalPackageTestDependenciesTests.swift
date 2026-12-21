@@ -4,8 +4,10 @@ import TuistCore
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistDependencies
 
+@Suite(.coverageAttribution)
 struct LocalPackageTestDependenciesTests {
     @Test(arguments: [false, true])
     func preservesTestOnlyDependenciesAcrossPackages(crossPackageRuntime: Bool) async throws {

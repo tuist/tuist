@@ -203,7 +203,7 @@ var (
 
 	podStartTimeoutsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "tuist_runners_pool_pod_start_timeouts_total",
-		Help: "Bound Linux runner Pods reaped after failing to start their dispatch poller within the configured timeout.",
+		Help: "Linux runner Pods reaped after the start timeout: bound Pods whose dispatch poller did not start (poller_not_started), and unplaced Pods a queued job was waiting for (unschedulable). Warm spares the scheduler could not place are not counted.",
 	}, []string{poolLabel, reasonLabel})
 
 	stuckTerminationsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{

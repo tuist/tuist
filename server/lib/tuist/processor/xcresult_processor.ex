@@ -18,6 +18,7 @@ defmodule Tuist.Processor.XCResultProcessor do
   """
 
   alias Tuist.Processor.XCResultNIF
+  alias Tuist.Processor.XCResultTempDirs
   alias Tuist.Processor.ZipExtractor
   alias Tuist.Storage
 
@@ -63,6 +64,7 @@ defmodule Tuist.Processor.XCResultProcessor do
   defp process_archive(archive_path, temp_dir, read_coverage) do
     with :ok <- span("xcresult.extract_archive", fn -> extract_archive(archive_path, temp_dir) end),
          xcresult_path when not is_nil(xcresult_path) <- find_xcresult(temp_dir),
+         :ok <- validate_bundle_name(xcresult_path, temp_dir),
          :ok <- validate_xcresult(xcresult_path) do
       root_dir = Path.dirname(xcresult_path)
 
@@ -74,7 +76,8 @@ defmodule Tuist.Processor.XCResultProcessor do
              span("xcresult.parse", fn -> parse_xcresult_with_telemetry(xcresult_path, root_dir) end) do
         log_coverage_error(parsed_data)
         quarantined_tests = span("xcresult.read_quarantined_tests", fn -> read_quarantined_tests(xcresult_path) end)
-        {:ok, apply_quarantine(parsed_data, quarantined_tests)}
+
+        {:ok, parsed_data |> apply_quarantine(quarantined_tests) |> put_coverage_paths(xcresult_path)}
       end
     else
       nil -> {:error, :xcresult_not_found}
@@ -165,11 +168,19 @@ defmodule Tuist.Processor.XCResultProcessor do
     end
   end
 
-  # Callers upload either a PKZIP archive (legacy CLI clients) or an
-  # AppleArchive payload (newer CLI clients — faster via LZFSE). Sniff the
-  # magic bytes and dispatch: Erlang's `:zip` for PKZIP, the Swift NIF
-  # (AppleArchive framework) for everything else.
-  @pkzip_magic <<0x50, 0x4B>>
+  # The bundle's path below the extraction directory is the one name from the
+  # upload that reaches native tools. The zip extractor already refuses such
+  # names; AppleArchive uploads are extracted by the NIF, so check here too.
+  defp validate_bundle_name(xcresult_path, temp_dir) do
+    relative = Path.relative_to(xcresult_path, temp_dir)
+    if ZipExtractor.shell_safe_name?(relative), do: :ok, else: refuse_entry(relative, "holds shell metacharacters")
+  end
+
+  # A replay cannot make the entry acceptable, so the worker fails the run once.
+  defp refuse_entry(name, why) do
+    Logger.warning("xcresult upload refused: entry #{inspect(name)} #{why}")
+    {:error, :bundle_invalid}
+  end
 
   # Bundles with screenshots and screen recordings reach a few GiB, and a large
   # suite writes tens of thousands of objects into the bundle's database.
@@ -177,6 +188,33 @@ defmodule Tuist.Processor.XCResultProcessor do
   # processor's disk is rejected.
   @max_extracted_bytes 16 * 1024 * 1024 * 1024
   @max_extracted_entries 500_000
+
+  # The NIF refuses any AppleArchive entry other than a directory or a regular
+  # file (a symbolic link would let later reads leave the extraction
+  # directory) and reports it as `unsupported_entry`, and a path that appears
+  # twice as `duplicate_entry`. It checks the zip limits before writing each
+  # entry and reports `archive_too_large`. Other failures, including an entry
+  # it could not create, stay opaque and retryable.
+  defp decompress_archive(archive_path, temp_dir) do
+    case XCResultNIF.decompress_archive(archive_path, temp_dir, @max_extracted_bytes, @max_extracted_entries) do
+      {:error, failure} = error when is_binary(failure) ->
+        case JSON.decode(failure) do
+          {:ok, %{"code" => "archive_too_large"}} -> {:error, :archive_too_large}
+          {:ok, %{"code" => "unsupported_entry", "path" => path}} -> refuse_entry(path, "is not a file or directory")
+          {:ok, %{"code" => "duplicate_entry", "path" => path}} -> refuse_entry(path, "appears more than once")
+          _ -> error
+        end
+
+      result ->
+        result
+    end
+  end
+
+  # Callers upload either a PKZIP archive (legacy CLI clients) or an
+  # AppleArchive payload (newer CLI clients — faster via LZFSE). Sniff the
+  # magic bytes and dispatch: Erlang's `:zip` for PKZIP, the Swift NIF
+  # (AppleArchive framework) for everything else.
+  @pkzip_magic <<0x50, 0x4B>>
 
   defp extract_archive(archive_path, temp_dir) do
     case File.open(archive_path, [:read, :binary], fn file -> IO.binread(file, 2) end) do
@@ -187,11 +225,12 @@ defmodule Tuist.Processor.XCResultProcessor do
              ) do
           :ok -> :ok
           {:error, :archive_too_large} = error -> error
+          {:error, {:unsafe_entry_name, name}} -> refuse_entry(name, "has an unsafe name")
           {:error, reason} -> {:error, {:zip_unzip_failed, reason}}
         end
 
       {:ok, _} ->
-        XCResultNIF.decompress_archive(archive_path, temp_dir)
+        decompress_archive(archive_path, temp_dir)
 
       {:error, reason} ->
         {:error, {:archive_read_failed, reason}}
@@ -248,6 +287,20 @@ defmodule Tuist.Processor.XCResultProcessor do
       :parse_timeout
     else
       {:parse_failed, String.replace(message, xcresult_path, "<xcresult>")}
+    end
+  end
+
+  # The project's coverage paths, which the client records in the coverage
+  # manifest: the bundle's coverage and evidence are stored without the files
+  # outside them (`Tuist.Tests.Coverage.Scope`), as a run that sends them
+  # inline is. A manifest written before clients recorded them, or one this
+  # job removed because it reads no coverage, scopes nothing.
+  defp put_coverage_paths(parsed_data, xcresult_path) do
+    with {:ok, content} <- File.read(Path.join(xcresult_path, "tuist_coverage_manifest.json")),
+         {:ok, %{"paths" => [_ | _] = paths}} <- JSON.decode(content) do
+      Map.put(parsed_data, "coverage_paths", Enum.filter(paths, &is_binary/1))
+    else
+      _ -> parsed_data
     end
   end
 
@@ -483,13 +536,7 @@ defmodule Tuist.Processor.XCResultProcessor do
     end
   end
 
-  defp make_temp_dir do
-    temp_dir =
-      Path.join(System.tmp_dir!(), "tuist_xcresult_processor_#{:erlang.unique_integer([:positive])}")
-
-    File.mkdir_p!(temp_dir)
-    temp_dir
-  end
+  defp make_temp_dir, do: XCResultTempDirs.create!()
 
   defp find_xcresult(temp_dir) do
     # Three shapes to accept, in the order they appear in practice:
@@ -539,8 +586,13 @@ defmodule Tuist.Processor.XCResultProcessor do
     end
   end
 
+  # Runs in an `after` block, so raising here would replace the run's result
+  # and have the worker retry it into a new directory. `XCResultTempDirs` sweeps a
+  # directory left behind.
   defp cleanup_temp(temp_dir) do
-    {:ok, _} = File.rm_rf(temp_dir)
-    :ok
+    case XCResultTempDirs.remove(temp_dir) do
+      :ok -> :ok
+      {:error, reason, path} -> Logger.error("could not remove #{inspect(path)} after processing: #{inspect(reason)}")
+    end
   end
 end

@@ -13,8 +13,10 @@ defmodule TuistWeb.OnceRunLive do
 
   alias Noora.Filter
   alias Tuist.OnceEvents
+  alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.Utilities.ByteFormatter
   alias Tuist.Utilities.DateFormatter
+  alias TuistWeb.Components.BuildDependencies
 
   @page_size 50
   @refresh_interval_ms 1_000
@@ -41,7 +43,6 @@ defmodule TuistWeb.OnceRunLive do
            selected_project: project,
            run: run,
            failure_category: Tuist.BuildMetrics.failure_category(project.id, "once", run.run_id),
-           available_filters: define_filters(),
            cache: OnceEvents.cache_summary(run),
            # Filled by `load_cache/1` when the Cache tab is the one shown.
            cache_detail_metrics: nil,
@@ -67,8 +68,12 @@ defmodule TuistWeb.OnceRunLive do
     page search sort_by sort_order
     filter_result_op filter_result_val filter_cache_op filter_cache_val
     cache_view cache_search cache_page cache_outcome cache_sort_by cache_sort_order
+    filter_scope_op filter_scope_val filter_namespace_op filter_namespace_val
+    filter_license_op filter_license_val filter_vulnerabilities_op filter_vulnerabilities_val
+    filter_freshness_op filter_freshness_val
   )
 
+  @dependency_sort_fields ~w(name scope version license vulnerabilities scanned_at)
   @action_sort_fields ~w(action status cache duration finished)
   @cache_views ~w(actions content-objects)
   @cache_outcomes ~w(hit miss stored reused)
@@ -77,16 +82,19 @@ defmodule TuistWeb.OnceRunLive do
   def handle_params(params, uri, socket) do
     query = Map.take(params, @query_params)
     parsed_uri = URI.parse(uri)
+    dependencies? = socket.assigns.live_action == :dependencies
+    query = if dependencies?, do: legacy_dependency_query(socket.assigns.run, params, query), else: query
+    sort_fields = if dependencies?, do: @dependency_sort_fields, else: @action_sort_fields
 
     {:noreply,
      socket
      |> assign(
-       run_path: String.trim_trailing(parsed_uri.path, "/cache"),
+       run_path:
+         ~p"/#{socket.assigns.selected_account.name}/#{socket.assigns.selected_project.name}/once/runs/#{socket.assigns.run.run_id}",
        uri: parsed_uri,
        query: query,
-       active_filters: Filter.Operations.decode_filters_from_query(query, socket.assigns.available_filters),
        search: query["search"] || "",
-       sort_by: one_of(query["sort_by"], @action_sort_fields, "action"),
+       sort_by: one_of(query["sort_by"], sort_fields, hd(sort_fields)),
        sort_order: one_of(query["sort_order"], ["desc"], "asc"),
        selected_cache_view: one_of(query["cache_view"], @cache_views, "actions"),
        cache_search: query["cache_search"] || "",
@@ -117,7 +125,7 @@ defmodule TuistWeb.OnceRunLive do
   def handle_event("search", %{"search" => search}, socket) do
     {:noreply,
      push_patch(socket,
-       to: socket.assigns.run_path <> table_patch(socket.assigns.query, %{"search" => search, "page" => "1"})
+       to: socket.assigns.uri.path <> table_patch(socket.assigns.query, %{"search" => search, "page" => "1"})
      )}
   end
 
@@ -126,7 +134,7 @@ defmodule TuistWeb.OnceRunLive do
 
     {:noreply,
      socket
-     |> push_patch(to: socket.assigns.run_path <> table_patch(query, %{"page" => "1"}))
+     |> push_patch(to: socket.assigns.uri.path <> table_patch(query, %{"page" => "1"}))
      |> push_event("open-dropdown", %{id: "filter-#{filter_id}-value-dropdown"})
      |> push_event("open-popover", %{id: "filter-#{filter_id}-value-popover"})}
   end
@@ -152,7 +160,7 @@ defmodule TuistWeb.OnceRunLive do
 
     {:noreply,
      socket
-     |> push_patch(to: socket.assigns.run_path <> table_patch(query, %{"page" => "1"}))
+     |> push_patch(to: socket.assigns.uri.path <> table_patch(query, %{"page" => "1"}))
      |> push_event("close-dropdown", %{id: "all", all: true})
      |> push_event("close-popover", %{id: "all", all: true})}
   end
@@ -177,6 +185,9 @@ defmodule TuistWeb.OnceRunLive do
     schedule_refresh(socket)
   end
 
+  def handle_info({:dependency_inventory_updated, _}, %{assigns: %{live_action: action}} = socket)
+      when action in [:dependencies, :overview], do: schedule_refresh(socket)
+
   def handle_info(:refresh, socket) do
     run = OnceEvents.get_run(socket.assigns.selected_project.id, socket.assigns.run.run_id)
 
@@ -198,7 +209,62 @@ defmodule TuistWeb.OnceRunLive do
   # every load and every refresh, and the reverse, although neither was shown.
   # Switching tabs is a patch, which runs `handle_params/3` and loads the other.
   defp load_tab(%{assigns: %{live_action: :cache}} = socket), do: load_cache(socket)
-  defp load_tab(socket), do: load_actions(socket)
+  defp load_tab(%{assigns: %{live_action: :dependencies}} = socket), do: load_dependencies(socket)
+
+  defp load_tab(socket) do
+    socket
+    |> assign(:dependency_summary, DependencyInventory.summary(socket.assigns.run))
+    |> assign_filters(define_filters())
+    |> load_actions()
+  end
+
+  defp assign_filters(socket, filters) do
+    assign(socket,
+      available_filters: filters,
+      active_filters: Filter.Operations.decode_filters_from_query(socket.assigns.query, filters)
+    )
+  end
+
+  defp legacy_dependency_query(run, params, query) do
+    query = Map.put_new(query, "page", params["dependency_page"] || "1")
+    scope = params["scope"] && DependencyInventory.get_scope(run, params["scope"])
+
+    if scope do
+      Map.merge(%{"filter_scope_op" => "==", "filter_scope_val" => scope.scope_id}, query)
+    else
+      query
+    end
+  end
+
+  defp load_dependencies(socket) do
+    %{run: run, query: query} = socket.assigns
+    coverage = DependencyInventory.coverage(run)
+    socket = assign_filters(socket, dependency_filters(coverage && coverage.scopes))
+
+    inventory =
+      if coverage && coverage.dependencies > 0 do
+        DependencyInventory.table(run,
+          page: dependency_page(query["page"]),
+          search: socket.assigns.search,
+          filters: Filter.Operations.convert_filters_to_flop(socket.assigns.active_filters),
+          sort_by: socket.assigns.sort_by,
+          sort_order: socket.assigns.sort_order
+        )
+      else
+        %{dependencies: [], total_pages: 1, page: 1}
+      end
+
+    assign(socket, inventory: Map.put(inventory, :coverage, coverage))
+  end
+
+  defp dependency_page(page) when is_binary(page) and byte_size(page) <= 6 do
+    case Integer.parse(page) do
+      {page, ""} when page > 0 -> page
+      _ -> 1
+    end
+  end
+
+  defp dependency_page(_page), do: 1
 
   defp schedule_refresh(%{assigns: %{refresh_scheduled?: true}} = socket), do: {:noreply, socket}
 
@@ -275,7 +341,22 @@ defmodule TuistWeb.OnceRunLive do
             ~p"/#{@selected_account.name}/#{@selected_project.name}/once/runs/#{@run.run_id}/cache"
           }
         />
+        <.tab_menu_horizontal_item
+          label={dgettext("dashboard_projects", "Dependencies")}
+          selected={@live_action == :dependencies}
+          patch={@run_path <> "/dependencies"}
+        />
       </.tab_menu_horizontal>
+      <.dependency_inventory
+        :if={@live_action == :dependencies}
+        inventory={@inventory}
+        query={@query}
+        search={@search}
+        sort_by={@sort_by}
+        sort_order={@sort_order}
+        available_filters={@available_filters}
+        active_filters={@active_filters}
+      />
       <.once_cache_tab
         :if={@live_action == :cache}
         project={@selected_project}
@@ -381,34 +462,27 @@ defmodule TuistWeb.OnceRunLive do
           {dgettext("dashboard_projects", "Host"), @run.host_class}
         ]} />
 
+        <BuildDependencies.dependency_summary
+          :if={@dependency_summary.total > 0}
+          summary={@dependency_summary}
+          path={@run_path <> "/dependencies"}
+          outdated_path={@run_path <> "/dependencies?filter_freshness_op=%3D%3D&filter_freshness_val=outdated"}
+          affected_path={@run_path <> "/dependencies?filter_vulnerabilities_op=%3D%3D&filter_vulnerabilities_val=known"}
+        />
+
         <.card
           title={dgettext("dashboard_projects", "Actions")}
           icon="subtask"
           data-part="once-actions-card"
         >
           <.card_section data-part="once-actions-section">
-            <div data-part="filters">
-              <.form for={%{}} id="once-actions-search-form" phx-change="search" phx-submit="search">
-                <.text_input
-                  type="search"
-                  id="once-actions-search"
-                  name="search"
-                  placeholder={dgettext("dashboard_projects", "Search actions, targets or files...")}
-                  show_suffix={false}
-                  value={@search}
-                  phx-debounce="200"
-                />
-              </.form>
-              <.filter_dropdown
-                id="once-actions-filter-dropdown"
-                label={dgettext("dashboard_projects", "Filter")}
-                available_filters={@available_filters}
-                active_filters={@active_filters}
-              />
-            </div>
-            <div :if={Enum.any?(@active_filters)} data-part="active-filters">
-              <.active_filter :for={filter <- @active_filters} filter={filter} />
-            </div>
+            <.table_controls
+              id="once-actions"
+              search={@search}
+              available_filters={@available_filters}
+              active_filters={@active_filters}
+              placeholder={dgettext("dashboard_projects", "Search actions, targets or files...")}
+            />
             <div :if={Enum.any?(@actions)} data-part="once-actions-table">
               <.table id="once-actions-table" rows={@actions} row_key={& &1.id}>
                 <:col
@@ -1145,6 +1219,349 @@ defmodule TuistWeb.OnceRunLive do
   defp truncate_hash(hash) when byte_size(hash) <= 12, do: hash
   defp truncate_hash(hash), do: binary_part(hash, 0, 12) <> "…"
 
+  defp table_controls(assigns) do
+    ~H"""
+    <div data-part="filters">
+      <.form for={%{}} id={@id <> "-search-form"} phx-change="search" phx-submit="search">
+        <.text_input
+          type="search"
+          id={@id <> "-search"}
+          name="search"
+          placeholder={@placeholder}
+          show_suffix={false}
+          value={@search}
+          phx-debounce="200"
+        />
+      </.form>
+      <.filter_dropdown
+        id={@id <> "-filter-dropdown"}
+        label={dgettext("dashboard_projects", "Filter")}
+        all_used_label={dgettext("dashboard_projects", "All filters in use")}
+        available_filters={@available_filters}
+        active_filters={@active_filters}
+      />
+    </div>
+    <div :if={Enum.any?(@active_filters)} data-part="active-filters">
+      <.active_filter :for={filter <- @active_filters} filter={filter} />
+      <.clear_filters
+        active_filters={@active_filters}
+        label={dgettext("dashboard_projects", "Clear filters")}
+      />
+    </div>
+    """
+  end
+
+  defp dependency_inventory(assigns) do
+    ~H"""
+    <.card
+      id="dependency-inventory"
+      icon="package"
+      title={dgettext("dashboard_projects", "Build dependencies")}
+    >
+      <:actions :if={@inventory.coverage}>
+        <.tooltip
+          id="dependency-coverage-hint"
+          size="large"
+          placement="bottom-end"
+          title={
+            if @inventory.coverage.complete?,
+              do: dgettext("dashboard_projects", "Dependency coverage"),
+              else: dgettext("dashboard_projects", "Incomplete dependency list")
+          }
+          description={inventory_coverage_description(@inventory.coverage)}
+        >
+          <:trigger :let={attrs}>
+            <.ghost_button
+              {attrs}
+              type="button"
+              variant="secondary"
+              size="small"
+              aria-label={dgettext("dashboard_projects", "About dependency coverage")}
+            >
+              <.alert_circle />
+            </.ghost_button>
+          </:trigger>
+        </.tooltip>
+      </:actions>
+      <.card_section data-part="once-dependencies-section">
+        <.table_controls
+          :if={@inventory.coverage && @inventory.coverage.dependencies > 0}
+          id="once-dependencies"
+          search={@search}
+          available_filters={@available_filters}
+          active_filters={@active_filters}
+          placeholder={dgettext("dashboard_projects", "Search dependencies...")}
+        />
+        <.empty_card_section
+          :if={@inventory.dependencies == []}
+          title={inventory_empty_label(@inventory.coverage)}
+        >
+          <:image>
+            <img
+              src={~p"/images/empty_line_chart_light.png"}
+              data-theme="light"
+              loading="lazy"
+              decoding="async"
+              alt=""
+            />
+            <img
+              src={~p"/images/empty_line_chart_dark.png"}
+              data-theme="dark"
+              loading="lazy"
+              decoding="async"
+              alt=""
+            />
+          </:image>
+        </.empty_card_section>
+        <.table
+          :if={@inventory.dependencies != []}
+          id="build-dependencies-table"
+          rows={@inventory.dependencies}
+          row_key={& &1.id}
+          row_expandable={fn _dependency -> true end}
+          expand_label={dgettext("dashboard_projects", "Toggle dependency details")}
+        >
+          <:col
+            :let={dependency}
+            label={dgettext("dashboard_projects", "Dependency")}
+            patch={column_patch(assigns, "name")}
+            sort_order={@sort_by == "name" && @sort_order}
+          >
+            <.text_and_description_cell label={dependency.name} description={dependency.namespace} />
+          </:col>
+          <:col
+            :let={dependency}
+            :if={length(@inventory.coverage.scopes) > 1}
+            label={dgettext("dashboard_projects", "Scope")}
+            patch={column_patch(assigns, "scope")}
+            sort_order={@sort_by == "scope" && @sort_order}
+          >
+            <.text_cell label={dependency.scope.scope_id} />
+          </:col>
+          <:col
+            :let={dependency}
+            label={dgettext("dashboard_projects", "Version")}
+            patch={column_patch(assigns, "version")}
+            sort_order={@sort_by == "version" && @sort_order}
+          >
+            <.text_cell label={
+              if(dependency.version == "",
+                do: dgettext("dashboard_projects", "Unversioned"),
+                else: dependency.version
+              )
+            } />
+          </:col>
+          <:col
+            :let={dependency}
+            label={dgettext("dashboard_projects", "Latest at build time")}
+          >
+            <BuildDependencies.latest_cell dependency={dependency} />
+          </:col>
+          <:col
+            :let={dependency}
+            label={dgettext("dashboard_projects", "License")}
+            patch={column_patch(assigns, "license")}
+            sort_order={@sort_by == "license" && @sort_order}
+          >
+            <.text_and_description_cell
+              :if={dependency.declared_license}
+              label={dependency.declared_license["declaration"]}
+              description={dependency.declared_license["provenance"]}
+              title={dependency.declared_license["declaration"]}
+            />
+            <.text_cell
+              :if={!dependency.declared_license}
+              label={dgettext("dashboard_projects", "Not reported")}
+            />
+          </:col>
+          <:col
+            :let={dependency}
+            label={dgettext("dashboard_projects", "Vulnerabilities")}
+            patch={column_patch(assigns, "vulnerabilities")}
+            sort_order={@sort_by == "vulnerabilities" && @sort_order}
+          >
+            <.badge_cell
+              label={vulnerability_label(dependency)}
+              color={vulnerability_color(dependency)}
+              style="light-fill"
+            />
+          </:col>
+          <:col
+            :let={dependency}
+            label={dgettext("dashboard_projects", "Last checked")}
+            patch={column_patch(assigns, "scanned_at")}
+            sort_order={@sort_by == "scanned_at" && @sort_order}
+          >
+            <.text_and_description_cell
+              :if={dependency.scan && dependency.scan.scanned_at}
+              label={DateFormatter.from_now(dependency.scan.scanned_at)}
+              title={dependency.scan.database}
+              description={
+                if(has_advisories?(dependency) && dependency.scan.status == "failed",
+                  do: scan_label(dependency)
+                )
+              }
+            />
+            <.text_cell :if={!dependency.scan || !dependency.scan.scanned_at} label="–" />
+          </:col>
+          <:expanded_content :let={dependency}>
+            <.dependency_details dependency={dependency} />
+          </:expanded_content>
+        </.table>
+        <.pagination_group
+          :if={@inventory.total_pages > 1}
+          current_page={@inventory.page}
+          number_of_pages={@inventory.total_pages}
+          page_patch={&table_patch(@query, %{"page" => to_string(&1)})}
+        />
+      </.card_section>
+    </.card>
+    """
+  end
+
+  defp inventory_empty_label(nil),
+    do: dgettext("dashboard_projects", "No dependency inventory is available for this run.")
+
+  defp inventory_empty_label(%{dependencies: count}) when count > 0,
+    do: dgettext("dashboard_projects", "No dependencies match your search or filters")
+
+  defp inventory_empty_label(%{complete?: true}),
+    do: dgettext("dashboard_projects", "The covered resolvers selected no dependencies.")
+
+  defp inventory_empty_label(_coverage),
+    do: dgettext("dashboard_projects", "No dependency records were received for this run.")
+
+  defp inventory_coverage_description(coverage) do
+    resolvers = Enum.map_join(coverage.coverage, ", ", & &1["resolver_family"])
+
+    [
+      if(coverage.complete?,
+        do: dgettext("dashboard_projects", "This list covers the reported resolvers."),
+        else: dgettext("dashboard_projects", "This build may have dependencies that aren’t listed.")
+      ),
+      if(resolvers != "", do: dgettext("dashboard_projects", "Reported resolvers: %{resolvers}", resolvers: resolvers)),
+      if(coverage.unscanned > 0,
+        do: dgettext("dashboard_projects", "Without a successful scan: %{count}", count: coverage.unscanned)
+      )
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+  end
+
+  defp dependency_filters(scopes) do
+    scope_filter =
+      if is_list(scopes) and length(scopes) > 1 do
+        [
+          %Filter.Filter{
+            id: "scope",
+            field: :scope,
+            display_name: dgettext("dashboard_projects", "Scope"),
+            type: :option,
+            options: scopes,
+            searchable: true,
+            operator: :==
+          }
+        ]
+      else
+        []
+      end
+
+    scope_filter ++
+      [
+        %Filter.Filter{
+          id: "freshness",
+          field: :freshness,
+          display_name: dgettext("dashboard_projects", "Freshness"),
+          type: :option,
+          searchable: false,
+          operator: :==,
+          options: ~w(outdated current unknown),
+          options_display_names: %{
+            "outdated" => dgettext("dashboard_projects", "Outdated"),
+            "current" => BuildDependencies.update_label("current"),
+            "unknown" => dgettext("dashboard_projects", "Unknown")
+          }
+        },
+        %Filter.Filter{
+          id: "namespace",
+          field: :namespace,
+          display_name: dgettext("dashboard_projects", "Namespace"),
+          type: :text,
+          placeholder: dgettext("dashboard_projects", "Enter namespace"),
+          operator: :=~
+        },
+        %Filter.Filter{
+          id: "license",
+          field: :license,
+          display_name: dgettext("dashboard_projects", "License"),
+          type: :text,
+          placeholder: dgettext("dashboard_projects", "Enter license"),
+          operator: :=~
+        },
+        %Filter.Filter{
+          id: "vulnerabilities",
+          field: :vulnerabilities,
+          display_name: dgettext("dashboard_projects", "Vulnerabilities"),
+          type: :option,
+          searchable: false,
+          operator: :==,
+          options: ~w(known succeeded pending failed unmapped unsupported),
+          options_display_names: %{
+            "known" => dgettext("dashboard_projects", "Known vulnerabilities"),
+            "succeeded" => dgettext("dashboard_projects", "No known matches"),
+            "pending" => dgettext("dashboard_projects", "Scan pending"),
+            "failed" => dgettext("dashboard_projects", "Lookup failed"),
+            "unmapped" => dgettext("dashboard_projects", "Unmapped"),
+            "unsupported" => dgettext("dashboard_projects", "Unsupported mapping")
+          }
+        }
+      ]
+  end
+
+  defp dependency_details(assigns) do
+    ~H"""
+    <div data-part="dependency-details">
+      <dl data-part="dependency-source">
+        <div>
+          <dt>{dgettext("dashboard_projects", "Source fingerprint")}:</dt>
+          <dd><code dir="ltr">{Base.encode16(@dependency.source_id, case: :lower)}</code></dd>
+        </div>
+        <div :if={@dependency.revision != ""}>
+          <dt>{dgettext("dashboard_projects", "Revision")}:</dt>
+          <dd><code dir="ltr">{@dependency.revision}</code></dd>
+        </div>
+      </dl>
+      <BuildDependencies.advisories
+        :if={has_advisories?(@dependency)}
+        advisories={@dependency.scan.advisories}
+      />
+    </div>
+    """
+  end
+
+  defp has_advisories?(%{scan: %{advisories: [_ | _]}}), do: true
+  defp has_advisories?(_dependency), do: false
+
+  defp vulnerability_label(dependency) do
+    if has_advisories?(dependency),
+      do: dgettext("dashboard_projects", "Known vulnerabilities"),
+      else: scan_label(dependency)
+  end
+
+  defp vulnerability_color(dependency) do
+    cond do
+      has_advisories?(dependency) -> "destructive"
+      match?(%{scan: %{status: "failed"}}, dependency) -> "warning"
+      true -> "neutral"
+    end
+  end
+
+  defp scan_label(%{osv: nil}), do: dgettext("dashboard_projects", "Unmapped")
+  defp scan_label(%{scan: nil}), do: dgettext("dashboard_projects", "Unsupported mapping")
+  defp scan_label(%{scan: %{status: "pending"}}), do: dgettext("dashboard_projects", "Scan pending")
+  defp scan_label(%{scan: %{status: "failed"}}), do: dgettext("dashboard_projects", "Lookup failed")
+  defp scan_label(%{scan: %{status: "succeeded"}}), do: dgettext("dashboard_projects", "No known matches")
+
   defp load_cache(socket) do
     assigns = socket.assigns
     run = assigns.run
@@ -1219,6 +1636,7 @@ defmodule TuistWeb.OnceRunLive do
         id: "result",
         field: :result,
         display_name: dgettext("dashboard_projects", "Status"),
+        searchable: false,
         type: :option,
         options: results,
         options_display_names: Map.new(results, &{&1, action_status_label(&1)}),
@@ -1228,6 +1646,7 @@ defmodule TuistWeb.OnceRunLive do
         id: "cache",
         field: :cache,
         display_name: dgettext("dashboard_projects", "Cache"),
+        searchable: false,
         type: :option,
         options: ["hit", "miss"],
         options_display_names: %{

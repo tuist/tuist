@@ -231,9 +231,11 @@ rules:
     # cluster-info to system:authenticated by default via
     # system:public-info-viewer, but Tuist-managed Hetzner clusters
     # don't ship that binding, so we grant the operator's SA explicit
-    # read on the single ConfigMap by name.
+    # read on the single ConfigMap by name. kube-system/kubeadm-config gives
+    # the pod subnet, which hosts on the OpenSSH backport exempt from sshd's
+    # per-source penalties (controllers/linux/host_openssh.go).
     resources: [configmaps]
-    resourceNames: [cluster-info]
+    resourceNames: [cluster-info, kubeadm-config]
     verbs: [get]
   - apiGroups: ["apps"]
     # The rack Linux kind refuses to join a node while the Cilium agent would
@@ -687,6 +689,12 @@ spec:
             {{- range .Values.rackLinuxFleet.authorizedKeys }}
             - {{ printf "--rack-linux-authorized-key=%s" . | quote }}
             {{- end }}
+            {{- range .Values.rackLinuxFleet.edgeNetdevBudgetSites }}
+            - {{ printf "--rack-edge-netdev-budget-site=%s" . | quote }}
+            {{- end }}
+            {{- range .Values.rackLinuxFleet.storeRingSites }}
+            - {{ printf "--rack-store-ring-site=%s" . | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.rackLinuxFleet.amt.provisioningExternalSecret.enabled }}
             - --rack-linux-amt-provisioning-secret-name={{ include "tuist.rackLinuxFleetName" . }}-amt-provisioning
@@ -725,8 +733,14 @@ spec:
             - --rackhost-actions-cache-store={{ $name }}={{ . }}
             {{- end }}
             {{- end }}
+            {{- $siteMirrors := include "tuist.rackSiteImageMirrors" . }}
             {{- with include "tuist.rackImageMirrors" . }}
             - --rackhost-image-mirrors={{ . }}
+            {{- end }}
+            {{- range $mirror := splitList "," $siteMirrors | compact }}
+            - --rackhost-site-image-mirror={{ $mirror }}
+            {{- end }}
+            {{- if or (include "tuist.rackImageMirrors" .) $siteMirrors }}
             - --rackhost-image-mirror-hosts={{ include "tuist.rackImageMirrorHosts" $ }}
             {{- end }}
             {{- if .Values.rackFleet.cardRootKey.enabled }}
@@ -750,10 +764,17 @@ spec:
             - --rack-lease-fleet-name={{ include "tuist.rackFleetName" . }}
             - --rack-lease-hosts={{ join "," .Values.rackFleet.borrow.hosts }}
             {{- /* A borrow-only env pushes the VM egress firewall to its lent
-            hosts too, so it passes the gateways their VMs may reach. */}}
+            hosts too, so it passes the gateways their VMs may reach, and the
+            rack image caches they pull golden bases through (the lender's:
+            a borrow-only env runs none, since rack-nodes needs
+            rackFleet.enabled). The lease reconciler gives every lent host the
+            mirrors, so no --rackhost-image-mirror-hosts. */}}
             {{- if not .Values.rackFleet.enabled }}
             {{- with .Values.rackFleet.vmCacheGatewayCIDRs }}
             - --rackhost-vm-cache-gateway-cidrs={{ join "," . }}
+            {{- end }}
+            {{- with include "tuist.rackImageMirrors" . }}
+            - --rackhost-image-mirrors={{ . }}
             {{- end }}
             {{- end }}
             {{- end }}
@@ -799,7 +820,9 @@ spec:
             {{- if .Values.macosFleet.tailscale.enabled }}
             # Tailscale + node_exporter artifact paths. Both are
             # baked into the operator image at the Dockerfile-pinned
-            # versions (TAILSCALE_VERSION / NODE_EXPORTER_VERSION).
+            # versions (TAILSCALE_VERSION / NODE_EXPORTER_VERSION); the
+            # tailscale tarball here is the default that
+            # macosFleet.tailscale.version replaces.
             # When the chart's macosFleet.tailscale.enabled is off,
             # both flags stay empty and the bootstrap steps
             # short-circuit.
@@ -932,6 +955,12 @@ spec:
             - --linux-node-certificates
             {{- end }}
             - --linux-rollout-max-draining={{ .Values.macosFleet.linuxRolloutMaxDraining | default 1 }}
+            {{- with .Values.macosFleet.kataAVIC }}
+            {{- if not (has . (list "on" "off")) }}
+            {{- fail "macosFleet.kataAVIC must be on, off or empty" }}
+            {{- end }}
+            - --kata-avic={{ . }}
+            {{- end }}
             {{- with .Values.macosFleet.kataExtraEnableAnnotations }}
             - --kata-extra-enable-annotations={{ join "," . }}
             {{- end }}
@@ -971,6 +1000,22 @@ spec:
             # An env var rather than a flag: an operator image older than this
             # value ignores it instead of refusing to start.
             - name: CAPI_TART_VERSION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.rackLinuxFleet.enabled }}
+            {{- with (dig "tailscale" "version" "" .Values.rackLinuxFleet) }}
+            - name: CAPI_RACK_LINUX_TAILSCALE_VERSION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with (dig "tailscale" "allowedVersions" list .Values.rackLinuxFleet) }}
+            - name: CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with (dig "tailscale" "version" "" .Values.macosFleet) }}
+            # An env var rather than a flag, like CAPI_TART_VERSION: an operator
+            # image older than this value ignores it instead of refusing to start.
+            - name: CAPI_TAILSCALE_VERSION
               value: {{ . | quote }}
             {{- end }}
             {{- if $ovhAny }}

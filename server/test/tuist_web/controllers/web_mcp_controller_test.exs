@@ -43,6 +43,7 @@ defmodule TuistWeb.WebMCPControllerTest do
       gradle_builds = names.("?page=builds&build_system=gradle")
       assert "list_gradle_builds" in gradle_builds
       assert "list_build_entities" in gradle_builds
+      assert "list_dependencies" in gradle_builds
       assert "list_projects" in gradle_builds
       assert "search_tuist" in gradle_builds
       refute "list_xcode_builds" in gradle_builds

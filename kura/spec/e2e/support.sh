@@ -629,6 +629,9 @@ DNS.7 = private-ap.kura.internal
 DNS.8 = kura-ap-sibling.kura.internal
 DNS.9 = private-ap-sibling.kura.internal
 EOF
+  if [ -n "${1:-}" ]; then
+    printf 'IP.1 = %s\n' "$1" >>"${KURA_MTLS_CERT_DIR}/openssl.cnf"
+  fi
 
   openssl genrsa -out "${KURA_MTLS_CERT_DIR}/ca.key" 2048 >/dev/null 2>&1
   openssl req -x509 -new -nodes \

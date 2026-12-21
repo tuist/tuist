@@ -61,7 +61,7 @@ end
 - **Exclusions.** A pattern starting with `!` leaves out the files it matches, and wins over the other patterns. A list with only exclusions keeps everything else.
 - **Path dependencies.** When `paths` has at least one pattern that isn't an exclusion, the `lib` and `priv` directories of every path dependency inside the repository are added for you.
 
-Files outside `paths` are never stored, so they don't appear in any figure, on the file list or in the per-test record that selection reads. When you leave `paths` out, nothing is filtered.
+Files outside `paths` are never stored, so they don't appear in any figure, on the file list or in the per-test record that selection reads. Selection drops a changed file outside `paths` before it checks tracked files, so Tuist's default tracked files only match inside your paths (see <.localized_link href="/guides/features/selective-testing/elixir#monorepos">Monorepos</.localized_link>). When you leave `paths` out, nothing is filtered.
 
 Changing `paths` doesn't make a commit incomplete or force a full run. Files you add start counting from the next run that measures them.
 

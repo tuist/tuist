@@ -108,7 +108,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	defer clear(key)
-	logger.Info("fetched the node key", "node", env("NODE_NAME"), "key_version", version)
+	logger.Info("fetched the node key", "node", env("NODE_NAME"), "key_version", version, "transport", "v3")
 
 	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(key))+1)
 	defer clear(encoded)

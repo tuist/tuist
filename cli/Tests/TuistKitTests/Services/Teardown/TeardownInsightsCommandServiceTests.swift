@@ -10,8 +10,10 @@ import TuistLoggerTesting
 import TuistMachineMetrics
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TeardownInsightsCommandServiceTests {
     private let subject: TeardownInsightsCommandService
     private let launchAgentService = MockLaunchAgentServicing()

@@ -6,6 +6,7 @@
 //! for a level that is not held collapse into one consultation.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use moka::Expiry;
@@ -39,6 +40,13 @@ const REFUSAL_TTL: Duration = Duration::from_secs(3);
 /// credential runs out, not whether it was withdrawn.
 const REVALIDATE_AFTER: Duration = Duration::from_secs(10 * 60);
 
+/// How long before `REVALIDATE_AFTER` a level still in use is asked about
+/// again in the background. A credential in steady use then never reaches its
+/// serving deadline, where the request that finds it waits a backend round
+/// trip, and no answer is served for longer than before: the deadline holds,
+/// the refresh only lands ahead of it.
+const REFRESH_AHEAD: Duration = Duration::from_secs(2 * 60);
+
 /// How long an entry lives at all — the reuse ceiling. Past `REVALIDATE_AFTER`
 /// it answers only while the backend cannot be reached, and past this it is
 /// gone, so an outage cannot keep a credential alive for as long as the outage
@@ -57,6 +65,7 @@ const NETWORK_POLICY_TTL: Duration = Duration::from_secs(60);
 
 const _: () = assert!(REFUSAL_TTL.as_secs() <= REVALIDATE_AFTER.as_secs());
 const _: () = assert!(REVALIDATE_AFTER.as_secs() < CONFIRMED_TTL.as_secs());
+const _: () = assert!(REFRESH_AHEAD.as_secs() < REVALIDATE_AFTER.as_secs());
 
 /// What one evaluation settled for one credential and target, and the two
 /// windows that govern reusing it. The entry's own cache lifetime is the third
@@ -64,8 +73,9 @@ const _: () = assert!(REVALIDATE_AFTER.as_secs() < CONFIRMED_TTL.as_secs());
 #[derive(Clone, Debug)]
 struct AccessEntry {
     access: Access,
-    /// When the answer was worked out, compared against the revocation marker:
-    /// an entry evaluated before the credential was reported invalid is void.
+    /// When the check that produced the answer started, compared against the
+    /// revocation marker: an answer the backend may have given before the
+    /// credential was reported invalid is void, however late it was written.
     evaluated_at: Instant,
     /// Served without asking the backend again until this instant. Past it the
     /// entry answers only while the backend cannot be reached.
@@ -84,6 +94,10 @@ struct AccessEntry {
 impl AccessEntry {
     fn serves(&self, now: Instant) -> bool {
         now < self.serve_until
+    }
+
+    fn due_for_refresh(&self, now: Instant) -> bool {
+        now + REFRESH_AHEAD >= self.serve_until
     }
 
     fn settles_refusals(&self, now: Instant) -> bool {
@@ -130,11 +144,59 @@ impl<K> Expiry<K, AccessEntry> for EntryExpiry {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct CredentialKey([u8; 32]);
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct EntryKey {
     credential: CredentialKey,
     scope: crate::auth::target::Scope,
     identifier: String,
+}
+
+trait EntryKeyLookup {
+    fn key_parts(&self) -> (CredentialKey, crate::auth::target::Scope, &str);
+}
+
+impl EntryKeyLookup for EntryKey {
+    fn key_parts(&self) -> (CredentialKey, crate::auth::target::Scope, &str) {
+        (self.credential, self.scope, self.identifier.as_str())
+    }
+}
+
+struct EntryKeyRef<'a> {
+    credential: CredentialKey,
+    scope: crate::auth::target::Scope,
+    identifier: &'a str,
+}
+
+impl EntryKeyLookup for EntryKeyRef<'_> {
+    fn key_parts(&self) -> (CredentialKey, crate::auth::target::Scope, &str) {
+        (self.credential, self.scope, self.identifier)
+    }
+}
+
+impl std::hash::Hash for EntryKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key_parts().hash(state);
+    }
+}
+
+impl std::hash::Hash for dyn EntryKeyLookup + '_ {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key_parts().hash(state);
+    }
+}
+
+impl PartialEq for dyn EntryKeyLookup + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
+    }
+}
+
+impl Eq for dyn EntryKeyLookup + '_ {}
+
+impl<'a> std::borrow::Borrow<dyn EntryKeyLookup + 'a> for EntryKey {
+    fn borrow(&self) -> &(dyn EntryKeyLookup + 'a) {
+        self
+    }
 }
 
 /// What the engine answers a request with. Uncached — the entry above is the
@@ -229,13 +291,16 @@ pub struct AuthEngine {
     entries: Cache<EntryKey, AccessEntry>,
     /// One lock per entry key, so exactly one request asks the backend a given
     /// question at a time.
-    consultations: AsyncCache<EntryKey, Arc<Mutex<()>>>,
+    consultations: Cache<EntryKey, Arc<Mutex<()>>>,
     /// When a credential was last reported invalid. A 401 is about the
     /// credential, not one target, and there is no way to enumerate a
     /// credential's entries — so they are voided by comparison instead: an
     /// entry evaluated before the marker is dead. The marker lives as long as
     /// the longest entry can, so nothing written before it can outlive it.
     revocations: Cache<CredentialKey, Instant>,
+    /// Set before the first revocation marker is inserted so steady-state cache
+    /// hits skip the second cache lookup while no credential has been revoked.
+    has_revocations: AtomicBool,
     /// Credentials whose last consultation could not reach the backend.
     /// Presence holds the next attempt off, so an outage costs one probe per
     /// credential per backoff window rather than one per cold target.
@@ -244,6 +309,9 @@ pub struct AuthEngine {
     /// as long as an access level can be, and only written for a credential an
     /// evaluation confirmed.
     origins: Cache<CredentialKey, Arc<str>>,
+    /// Set before the first signed origin is cached so `origin()` skips hashing
+    /// the authorization header again when no signed origins are held.
+    has_origins: AtomicBool,
     metrics: Metrics,
 }
 
@@ -281,7 +349,7 @@ impl AuthEngine {
                 .eviction_policy(EvictionPolicy::lru())
                 .expire_after(EntryExpiry)
                 .build(),
-            consultations: AsyncCache::builder()
+            consultations: Cache::builder()
                 .max_capacity(config.cache_max_entries as u64)
                 .eviction_policy(EvictionPolicy::lru())
                 .time_to_idle(UNAVAILABLE_BACKOFF * 20)
@@ -293,6 +361,7 @@ impl AuthEngine {
                 // no entry lives past the reuse ceiling.
                 .time_to_live(CONFIRMED_TTL)
                 .build(),
+            has_revocations: AtomicBool::new(false),
             unreachable: Cache::builder()
                 .max_capacity(config.cache_max_entries as u64)
                 .eviction_policy(EvictionPolicy::lru())
@@ -303,6 +372,7 @@ impl AuthEngine {
                 .eviction_policy(EvictionPolicy::lru())
                 .time_to_live(CONFIRMED_TTL)
                 .build(),
+            has_origins: AtomicBool::new(false),
             metrics,
         })
     }
@@ -330,7 +400,91 @@ impl AuthEngine {
         }
     }
 
-    pub async fn evaluate_access(&self, ctx: &RequestContext) -> AccessDecision {
+    /// Zero-allocation steady-state fast path for gRPC requests whose
+    /// canonical account and optional namespace already hold a fresh,
+    /// non-revoked, non-refresh-due `Allow` entry in the access cache.
+    ///
+    /// Returns `false` on any miss, refusal, revocation, refresh-ahead window,
+    /// non-normalized handle, or oversized identifier so the caller falls back
+    /// to [`Self::evaluate_access`], preserving every policy, refresh-ahead,
+    /// and error-formatting rule without duplicating them.
+    pub fn try_fast_allow_grpc(
+        &self,
+        authorization: &str,
+        canonical_account: &str,
+        namespace_id: Option<&str>,
+        operation: &str,
+    ) -> bool {
+        let authorization = policy::trim_field_value(authorization);
+        if authorization.is_empty() {
+            return false;
+        }
+        let account = canonical_account.trim();
+        if account.is_empty() || !super::target::lowercase_is_identity(account) {
+            return false;
+        }
+        let namespace = namespace_id.map(str::trim).filter(|ns| !ns.is_empty());
+        if let Some(ns) = namespace
+            && !super::target::lowercase_is_identity(ns)
+        {
+            return false;
+        }
+
+        let (scope, identifier, mut buf) = match namespace {
+            None => (crate::auth::target::Scope::Account, account, [0_u8; 128]),
+            Some(ns) => {
+                let total = account.len() + 1 + ns.len();
+                let mut buf = [0_u8; 128];
+                if total > buf.len() {
+                    return false;
+                }
+                buf[..account.len()].copy_from_slice(account.as_bytes());
+                buf[account.len()] = b'/';
+                buf[account.len() + 1..total].copy_from_slice(ns.as_bytes());
+                (crate::auth::target::Scope::Project, "", buf)
+            }
+        };
+        let identifier = if let Some(ns) = namespace {
+            let total = account.len() + 1 + ns.len();
+            // SAFETY: `account`, `'/'`, and `ns` are valid UTF-8.
+            std::str::from_utf8(&buf[..total]).expect("UTF-8 identifier")
+        } else {
+            let _ = &mut buf;
+            identifier
+        };
+
+        let required = Access::required(&super::target::action_for_grpc_operation(operation));
+        let credential_key = fingerprint(authorization);
+        let lookup = EntryKeyRef {
+            credential: credential_key,
+            scope,
+            identifier,
+        };
+
+        let start = Instant::now();
+        let Some(entry) = self.entries.get(&lookup as &dyn EntryKeyLookup) else {
+            return false;
+        };
+        if entry.access < required {
+            return false;
+        }
+        if self.has_revocations.load(Ordering::Acquire)
+            && let Some(revoked_at) = self.revocations.get(&credential_key)
+            && entry.evaluated_at < revoked_at
+        {
+            return false;
+        }
+        let now = Instant::now();
+        if !entry.serves(now) || entry.due_for_refresh(now) {
+            return false;
+        }
+        self.metrics.record_auth_cache("access", "hit");
+        self.metrics
+            .record_auth_decision("decide", "allow", start.elapsed());
+        true
+    }
+
+    pub async fn evaluate_access(self: &Arc<Self>, ctx: &RequestContext) -> AccessDecision {
         // Presence, including a blank credential, never selects network trust.
         if ctx.authorization.is_none()
             && !ctx
@@ -381,7 +535,7 @@ impl AuthEngine {
     }
 
     async fn answer(
-        &self,
+        self: &Arc<Self>,
         ctx: &RequestContext,
         request: &policy::ResolvedRequest<'_>,
         required: Access,
@@ -389,8 +543,16 @@ impl AuthEngine {
         entry_key: EntryKey,
     ) -> Outcome {
         let held = self.valid_entry(&entry_key, &credential_key);
-        if let Some(outcome) = settle(held.as_ref(), required, request, Instant::now()) {
+        let now = Instant::now();
+        if let Some(outcome) = settle(held.as_ref(), required, request, now) {
             self.metrics.record_auth_cache("access", "hit");
+            if matches!(outcome, Outcome::Allow)
+                && held
+                    .as_ref()
+                    .is_some_and(|entry| entry.due_for_refresh(now))
+            {
+                self.refresh_ahead(ctx, credential_key, entry_key);
+            }
             return outcome;
         }
 
@@ -417,8 +579,7 @@ impl AuthEngine {
 
         let lock = self
             .consultations
-            .get_with(entry_key.clone(), async { Arc::new(Mutex::new(())) })
-            .await;
+            .get_with(entry_key.clone(), || Arc::new(Mutex::new(())));
 
         let _guard = match lock.try_lock() {
             Ok(guard) => guard,
@@ -447,30 +608,95 @@ impl AuthEngine {
         self.metrics
             .record_auth_cache("access", if held.is_some() { "revalidate" } else { "miss" });
 
-        match self.evaluate_policy(ctx, request).await {
+        let asked_at = Instant::now();
+        let result = self.evaluate_policy(ctx, request).await;
+        self.record(&result, asked_at, credential_key, entry_key, ctx);
+        match result {
+            Authentication::Access(access) | Authentication::Settled(access) => {
+                respond(access, required, request)
+            }
+            Authentication::Deny(deny) => Outcome::Refuse(deny),
+            Authentication::Unavailable(_) => {
+                self.without_backend(required, held.as_ref(), request)
+            }
+        }
+    }
+
+    /// Asks the backend about a level that still serves this request, off the
+    /// request's path, while the consultation lock is free. Its answer is
+    /// written as any consultation's is: a revocation it learns of voids the
+    /// entry right away, and an unreachable backend leaves the entry to reach
+    /// its deadline as it would have.
+    fn refresh_ahead(
+        self: &Arc<Self>,
+        ctx: &RequestContext,
+        credential_key: CredentialKey,
+        entry_key: EntryKey,
+    ) {
+        if self.unreachable.get(&credential_key).is_some() {
+            return;
+        }
+        // Take the consultation lock before cloning `ctx` or spawning, so
+        // concurrent hits while a refresh is already in flight pay neither.
+        let lock = self
+            .consultations
+            .get_with(entry_key.clone(), || Arc::new(Mutex::new(())));
+        let Ok(guard) = lock.try_lock_owned() else {
+            return;
+        };
+        // Whoever held the lock before us may have just refreshed it.
+        if !self
+            .valid_entry(&entry_key, &credential_key)
+            .is_some_and(|entry| entry.due_for_refresh(Instant::now()))
+        {
+            return;
+        }
+        let engine = Arc::clone(self);
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            let _guard = guard;
+            let Ok(request) = policy::resolve_request(&ctx) else {
+                return;
+            };
+            engine.metrics.record_auth_cache("access", "refresh");
+            let asked_at = Instant::now();
+            let result = engine.evaluate_policy(&ctx, &request).await;
+            engine.record(&result, asked_at, credential_key, entry_key, &ctx);
+        });
+    }
+
+    /// Writes what an evaluation that started at `asked_at` settled into the
+    /// caches.
+    fn record(
+        &self,
+        result: &Authentication,
+        asked_at: Instant,
+        credential_key: CredentialKey,
+        entry_key: EntryKey,
+        ctx: &RequestContext,
+    ) {
+        match *result {
             Authentication::Access(access) => {
                 if access == Access::Invalid {
                     // The credential itself is finished, so every entry it has
-                    // is finished with it, not only this target's. The marker
-                    // is written first, so the entry stored below survives its
-                    // own revocation check.
+                    // is finished with it, not only this target's: every check
+                    // started before now may have heard otherwise. The marker
+                    // is when this was learned, not when it was asked.
+                    self.has_revocations.store(true, Ordering::Release);
                     self.revocations.insert(credential_key, Instant::now());
                 }
-                self.remember(entry_key, access, ctx, false);
+                self.remember(entry_key, access, asked_at, ctx, false);
                 self.remember_origin(credential_key, access, ctx);
-                respond(access, required, request)
             }
             Authentication::Settled(access) => {
-                self.remember(entry_key, access, ctx, true);
+                self.remember(entry_key, access, asked_at, ctx, true);
                 self.remember_origin(credential_key, access, ctx);
-                respond(access, required, request)
             }
             // Cheap to re-derive — no round trip reached the backend — so
             // caching it buys nothing.
-            Authentication::Deny(deny) => Outcome::Refuse(deny),
+            Authentication::Deny(_) => {}
             Authentication::Unavailable(_) => {
                 self.unreachable.insert(credential_key, ());
-                self.without_backend(required, held.as_ref(), request)
             }
         }
     }
@@ -503,7 +729,14 @@ impl AuthEngine {
     /// A `settled` level's refusals are replayed without asking the backend
     /// again for as long as it is served, other refusals only briefly; see
     /// `Authentication::Settled`.
-    fn remember(&self, entry_key: EntryKey, access: Access, ctx: &RequestContext, settled: bool) {
+    fn remember(
+        &self,
+        entry_key: EntryKey,
+        access: Access,
+        asked_at: Instant,
+        ctx: &RequestContext,
+        settled: bool,
+    ) {
         let settled_for = if settled {
             REVALIDATE_AFTER
         } else {
@@ -522,7 +755,7 @@ impl AuthEngine {
             entry_key,
             AccessEntry {
                 access,
-                evaluated_at: now,
+                evaluated_at: asked_at,
                 serve_until: now + REVALIDATE_AFTER,
                 settled_until: now + settled_for,
                 lifetime,
@@ -536,6 +769,7 @@ impl AuthEngine {
             return;
         }
         if let Some(origin) = policy::credential_origin(ctx) {
+            self.has_origins.store(true, Ordering::Release);
             self.origins.insert(credential_key, origin);
         }
     }
@@ -543,6 +777,10 @@ impl AuthEngine {
     /// Where the credential that authorized a request was issued, when it
     /// carried a signed origin. For usage attribution only.
     pub fn origin(&self, authorization: &str) -> Option<Arc<str>> {
+        if !self.has_origins.load(Ordering::Acquire) {
+            return None;
+        }
+        let authorization = policy::trim_field_value(authorization);
         if authorization.is_empty() {
             return None;
         }
@@ -550,14 +788,19 @@ impl AuthEngine {
     }
 
     /// The entry for this key, unless the credential has been reported invalid
-    /// since it was written.
+    /// since the check behind it started. An `Invalid` entry is that report
+    /// itself, and is never voided by it: its check started before the marker
+    /// it wrote, and voiding it would send every later request with the dead
+    /// credential back to the backend.
     fn valid_entry(
         &self,
         entry_key: &EntryKey,
         credential_key: &CredentialKey,
     ) -> Option<AccessEntry> {
         let entry = self.entries.get(entry_key)?;
-        if let Some(revoked_at) = self.revocations.get(credential_key)
+        if entry.access != Access::Invalid
+            && self.has_revocations.load(Ordering::Acquire)
+            && let Some(revoked_at) = self.revocations.get(credential_key)
             && entry.evaluated_at < revoked_at
         {
             return None;
@@ -601,8 +844,10 @@ impl AuthEngine {
         self.entries.invalidate_all();
         self.consultations.invalidate_all();
         self.revocations.invalidate_all();
+        self.has_revocations.store(false, Ordering::Release);
         self.unreachable.invalidate_all();
         self.origins.invalidate_all();
+        self.has_origins.store(false, Ordering::Release);
         held as usize
     }
 
@@ -617,10 +862,9 @@ impl AuthEngine {
         let request = policy::resolve_request(ctx).expect("a resolvable request");
         let credential_key = fingerprint(policy::authorization_header(ctx).unwrap_or_default());
         self.consultations
-            .get_with(entry_key(&credential_key, &request.target), async {
+            .get_with(entry_key(&credential_key, &request.target), || {
                 Arc::new(Mutex::new(()))
             })
-            .await
             .lock_owned()
             .await
     }
@@ -921,18 +1165,20 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         });
-        let engine = AuthEngine::new(
-            AuthConfig {
-                base_url: format!("http://{address}"),
-                connect_timeout: Duration::from_secs(1),
-                request_timeout: Duration::from_secs(1),
-                verifier: None,
-                introspection: None,
-                cache_max_entries: 100,
-            },
-            Metrics::new("test".into(), "test".into()),
-        )
-        .unwrap();
+        let engine = Arc::new(
+            AuthEngine::new(
+                AuthConfig {
+                    base_url: format!("http://{address}"),
+                    connect_timeout: Duration::from_secs(1),
+                    request_timeout: Duration::from_secs(1),
+                    verifier: None,
+                    introspection: None,
+                    cache_max_entries: 100,
+                },
+                Metrics::new("test".into(), "test".into()),
+            )
+            .unwrap(),
+        );
         assert!(matches!(
             engine.network_build_event_access("acme", "ios").await,
             AccessDecision::Allow

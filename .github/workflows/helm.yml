@@ -38,7 +38,9 @@ on:
       - .github/scripts/linux-runner-image-*
       - .github/scripts/ghcr-manifest-digest*
       - .github/scripts/helm-adopt-release-objects*
+      - .github/scripts/external-secrets-presync*
       - .github/scripts/helm-move-release-objects*
+      - .github/scripts/helm-release-size*
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
       - .github/scripts/trusted-proxies-preflight*
@@ -49,7 +51,7 @@ on:
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
-      - server/lib/tuist_web/draining.ex
+      - server/lib/tuist/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
   pull_request:
@@ -64,7 +66,9 @@ on:
       - .github/scripts/linux-runner-image-*
       - .github/scripts/ghcr-manifest-digest*
       - .github/scripts/helm-adopt-release-objects*
+      - .github/scripts/external-secrets-presync*
       - .github/scripts/helm-move-release-objects*
+      - .github/scripts/helm-release-size*
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
       - .github/scripts/trusted-proxies-preflight*
@@ -75,7 +79,7 @@ on:
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
-      - server/lib/tuist_web/draining.ex
+      - server/lib/tuist/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
   merge_group: {}
@@ -130,6 +134,7 @@ jobs:
             "infra/helm/rack-nodes|"
             "infra/helm/xcresult-processor|"
             "infra/helm/runner-nodes|"
+            "infra/helm/cnpg-cluster|"
             "infra/helm/rack-cache-gateways|"
             "infra/helm/remote-execution|values-ci.yaml"
             "infra/helm/symptoms|values-production.yaml values-ci.yaml"
@@ -157,6 +162,10 @@ jobs:
             exit 1
           fi
 
+      - name: Test Kura egress fence policy-map budget
+        run: |
+          mise use -g yq@4.52.5
+          python3 infra/helm/platform/test-kura-egress-fence-budget.py
       - name: Start production Alloy log pipeline
         run: |
           mise use -g yq@4.52.5
@@ -186,18 +195,28 @@ jobs:
         run: bash infra/helm/k8s-monitoring/test-runner-host-disk-alert.sh
       - name: Test RustFS capacity alerts
         run: bash infra/helm/k8s-monitoring/test-rustfs-capacity-alerts.sh
+      - name: Test oban_jobs alerts
+        run: bash infra/helm/k8s-monitoring/test-oban-jobs-alerts.sh
       - name: Test runner VM host-OOM alert
         run: python3 infra/helm/k8s-monitoring/test-runner-vm-oom-alert.py
       - name: Test runner queue time alert
         run: bash infra/helm/k8s-monitoring/test-runner-queue-time-alert.sh
       - name: Test runner 16 vCPU queue alert
         run: bash infra/helm/k8s-monitoring/test-runner-16vcpu-queue-alert.sh
+      - name: Test runner pool stalled alert
+        run: bash infra/helm/k8s-monitoring/test-runner-pool-stalled-alert.sh
       - name: Test Linux sandbox refusal alert
         run: bash infra/helm/k8s-monitoring/test-sandbox-refusal-alert.sh
+      - name: Test stranded Linux sandbox alert
+        run: bash infra/helm/k8s-monitoring/test-sandbox-stranded-alert.sh
+      - name: Test wedged Linux sandbox VM alert
+        run: bash infra/helm/k8s-monitoring/test-sandbox-wedged-alert.sh
       - name: Test remote execution alerts
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
       - name: Test threat indicator alerts
         run: python3 infra/helm/k8s-monitoring/test-threat-indicator-alerts.py
+      - name: Test nginx worker crash alert
+        run: python3 infra/helm/k8s-monitoring/test-ingress-nginx-worker-crash-alert.py
       - name: Test alert copies split across Pulse environments
         run: bash infra/helm/k8s-monitoring/test-pulse-environment-copies.sh
       - name: Test Kura thin pool alerts
@@ -311,6 +330,24 @@ jobs:
             echo "::error::render/validation failed for: ${failed[*]}"
             exit 1
           fi
+      # Helm stores the chart and the rendered release in a Secret that
+      # Kubernetes caps at 1 MiB; over it, the deploy fails creating the
+      # Secret. Measured on the chart as server-deployment.yml installs it,
+      # without crds/ and README.md, with placeholder images, so it fails
+      # with headroom (95%) and warns from 85%.
+      - name: tuist release fits its release Secret
+        run: |
+          set -euo pipefail
+          chart="$(mktemp -d)/tuist"
+          cp -R infra/helm/tuist "$chart"
+          rm -r "$chart/crds" "$chart/README.md"
+          for env in production canary staging; do
+            echo "$env:"
+            bash .github/scripts/helm-release-size.sh tuist "$chart" --namespace tuist \
+              -f "$chart/values-managed-common.yaml" \
+              -f "$chart/values-managed-$env.yaml" \
+              -f "$chart/values-ci.yaml"
+          done
       # Check cookie ownership after the full manifest render validation.
       - name: Test cluster cookie ownership and managed environment wiring
         run: python3 infra/helm/tuist/test-cluster-cookie.py
@@ -322,10 +359,16 @@ jobs:
         run: python3 infra/helm/tuist/test-sso-domain-verification.py
       - name: Test ClickHouse tailnet Service exposure
         run: python3 infra/helm/tuist/test-clickhouse-tailnet.py
+      - name: Test Pulse client TLS fails closed without the Pulse CA
+        run: python3 infra/helm/tuist/test-pulse-tls.py
       - name: CNPG promotion stays in the environment write tier
         run: |
           mise use -g yq@4.52.5
           bash infra/helm/pomerium/test-access-tiers.sh
+      - name: Test sandbox HTTPS rollout gates and isolation
+        run: python3 infra/helm/tuist/test-sandbox-ports.py
+      - name: Test macOS sandboxes boot the runner images and defaults
+        run: python3 infra/helm/tuist/test-macos-sandbox-images.py
       # A release a deploy waits on must not run pods on a rack node, or a dark
       # rack fails every deploy. See "Deploys and the rack's health" in
       # infra/rack-nodes/AGENTS.md.
@@ -350,6 +393,8 @@ jobs:
           bash .github/scripts/ghcr-manifest-digest.test.sh
       - name: Deploys adopt objects already annotated for their release
         run: bash .github/scripts/helm-adopt-release-objects.test.sh
+      - name: Deploys sync their ExternalSecrets before the upgrade
+        run: bash .github/scripts/external-secrets-presync.test.sh
       - name: Deploys move objects only from the release that owns them
         run: bash .github/scripts/helm-move-release-objects.test.sh
       - name: Canary waits for its macOS hosts to run the operator's tart-kubelet
@@ -389,12 +434,14 @@ jobs:
             kubeconform -strict -summary xcresult-processor.yaml
           done
       # The runner-nodes chart renders the tuist chart's DaemonSets on the Linux
-      # runner boxes, which the tuist release must then leave out: one owner
-      # each, and none in the release a deploy waits on.
+      # runner boxes and the Macs, which the tuist release must then leave out: one owner
+      # each, and none in the release a deploy waits on. The managed sandbox
+      # default is a macOS 27 image the Scaleway minis cannot run, so only the
+      # rack runs macOS sandboxd (`macos-sandboxes.yaml`).
       - name: kubeconform the runner-nodes chart
         run: |
           set -euo pipefail
-          want="tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
+          want="tuist-macos-sandboxd-rack tuist-tuist-kata-vcpu-pin tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
           for env in staging canary production; do
             values=(-f infra/helm/tuist/values-managed-common.yaml -f "infra/helm/tuist/values-managed-$env.yaml" -f infra/helm/tuist/values-ci.yaml)
             helm template tuist-runner-nodes infra/helm/runner-nodes --namespace tuist \
@@ -416,6 +463,27 @@ jobs:
               fi
             done
             kubeconform -strict -summary runner-nodes.yaml
+          done
+      # The cnpg-cluster chart renders the tuist chart's CloudNativePG Cluster
+      # in a release the deploy does not wait on. Exactly one release may
+      # render it, and it must carry `keep`: the deploy moves it between
+      # releases, and Helm deletes what a release stops rendering otherwise.
+      - name: The CNPG Cluster renders in the cnpg-cluster chart only
+        run: |
+          set -euo pipefail
+          for env in staging canary production; do
+            values=(-f infra/helm/tuist/values-managed-common.yaml -f "infra/helm/tuist/values-managed-$env.yaml" -f infra/helm/tuist/values-ci.yaml)
+            helm template tuist-cnpg-cluster infra/helm/cnpg-cluster --namespace tuist \
+              --set tuistRelease=tuist "${values[@]}" > cnpg-cluster.yaml
+            got="$(yq ea '[select(.kind != null) | .kind + "/" + .metadata.name + "/" + (.metadata.annotations["helm.sh/resource-policy"] // "")] | join(" ")' cnpg-cluster.yaml)"
+            if [ "$got" != "Cluster/tuist-tuist-pg/keep" ]; then
+              echo "::error::The $env render of infra/helm/cnpg-cluster has [$got], expected the Cluster tuist-tuist-pg with helm.sh/resource-policy: keep."
+              exit 1
+            fi
+            if [ "$(helm template tuist infra/helm/tuist --namespace tuist "${values[@]}" | yq ea '[select(.kind == "Cluster" and .apiVersion == "postgresql.cnpg.io/v1")] | length')" != 0 ]; then
+              echo "::error::The $env tuist render still has the CNPG Cluster, which infra/helm/cnpg-cluster owns."
+              exit 1
+            fi
           done
       # The rack charts render with another chart's values, which the loop
       # above cannot express. Deploys pass the CSI image; CI pins a placeholder.

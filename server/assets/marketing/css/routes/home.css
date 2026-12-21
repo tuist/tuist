@@ -506,22 +506,12 @@
       }
     }
 
-    /* Compute feature — same structure/padding/spacing as the cache feature;
-       only the illustration differs (single full-width panel, 332px, filled
-       in later). */
-    & > [data-part="compute"] {
+    & > [data-part="compute"],
+    & > [data-part="sandboxes"] {
       display: flex;
       flex-direction: column;
       /* 48px between the text block and the illustration. */
       gap: var(--noora-spacing-11);
-      /* The runner grid reads the purple tint softer than the flat fills
-         (dither over dark cells), so it gets its own dark alpha — 16%
-         instead of the global --marketing-tint-alpha. Light mode keeps the
-         solid purple-50 like everywhere else. */
-      --marketing-tint-purple: light-dark(
-        var(--noora-purple-50),
-        color-mix(in oklch, var(--noora-purple-500) 16%, transparent)
-      );
 
       & > [data-part="text"] {
         display: flex;
@@ -551,6 +541,17 @@
           margin-top: var(--noora-spacing-7);
         }
       }
+    }
+
+    & > [data-part="compute"] {
+      /* The runner grid reads the purple tint softer than the flat fills
+         (dither over dark cells), so it gets its own dark alpha — 16%
+         instead of the global --marketing-tint-alpha. Light mode keeps the
+         solid purple-50 like everywhere else. */
+      --marketing-tint-purple: light-dark(
+        var(--noora-purple-50),
+        color-mix(in oklch, var(--noora-purple-500) 16%, transparent)
+      );
 
       & > [data-part="illustration"] {
         display: flex;
@@ -649,8 +650,6 @@
             & > strong {
               color: var(--noora-surface-label-primary);
               font-weight: var(--noora-font-weight-medium);
-              /* Tabular figures so the counting numbers don't reflow the row
-                 as digit widths change. */
               font-variant-numeric: tabular-nums;
             }
           }
@@ -888,6 +887,21 @@
             }
           }
         }
+      }
+    }
+
+    & > [data-part="sandboxes"] > [data-part="illustration"] {
+      position: relative;
+      height: 332px;
+      overflow: hidden;
+      pointer-events: none;
+
+      & > canvas {
+        /* Crop the empty sky rather than flattening the dunes on wide screens. */
+        position: absolute;
+        bottom: 0;
+        width: 100%;
+        height: clamp(100%, 38vw, 106%);
       }
     }
 

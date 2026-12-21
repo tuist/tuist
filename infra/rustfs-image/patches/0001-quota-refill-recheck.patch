@@ -1,0 +1,114 @@
+diff --git a/crates/ecstore/src/bucket/quota/reservation.rs b/crates/ecstore/src/bucket/quota/reservation.rs
+index 48d6f38..576c335 100644
+--- a/crates/ecstore/src/bucket/quota/reservation.rs
++++ b/crates/ecstore/src/bucket/quota/reservation.rs
+@@ -28,7 +28,7 @@ use futures::{StreamExt, stream};
+ use rustfs_lock::NamespaceLockGuard;
+ use serde::{Deserialize, Serialize};
+ use sha2::{Digest, Sha256};
+-use std::collections::{BTreeMap, HashSet};
++use std::collections::{BTreeMap, BTreeSet, HashSet};
+ use std::sync::Arc;
+ use std::time::Duration;
+ use time::OffsetDateTime;
+@@ -648,6 +648,7 @@ async fn reserve_sharded(context: QuotaContext, old_size: u64, new_size: u64) ->
+             });
+         }
+         let shard_was_empty = shard.grants.is_empty() && shard.reservations.is_empty() && shard.accounted_usage == 0;
++        let observed_grants: BTreeSet<Uuid> = shard.grants.keys().copied().collect();
+         if shard_created || shard_was_empty {
+             fence_namespace_mutations(&store, RUSTFS_META_BUCKET, &data.shard_object, None).await?;
+             save_shard_locked(Arc::clone(&store), &data.shard_object, &shard, &shard_guard).await?;
+@@ -671,6 +672,7 @@ async fn reserve_sharded(context: QuotaContext, old_size: u64, new_size: u64) ->
+             Arc::clone(&store),
+             &data.allocator_object,
+             data.shard_index,
++            &observed_grants,
+             growth,
+             bucket_incarnation,
+             quota_revision,
+@@ -1820,6 +1822,7 @@ async fn refill_sharded_credit(
+     store: Arc<ECStore>,
+     allocator_object: &str,
+     shard_index: u16,
++    observed_grants: &BTreeSet<Uuid>,
+     growth: u64,
+     bucket_incarnation: Uuid,
+     quota_revision: OffsetDateTime,
+@@ -1840,6 +1843,12 @@ async fn refill_sharded_credit(
+     let mut allocator =
+         load_current_allocator_locked(Arc::clone(&store), allocator_object, bucket_incarnation, quota_revision, quota_limit)
+             .await?;
++    // The requester read its grants under a shared lock. If a concurrent refill
++    // funded this shard since then, issuing another chunk would strand credit;
++    // return so the caller reloads and adopts the newer grant instead.
++    if !allocator.grants_for(shard_index).keys().eq(observed_grants.iter()) {
++        return Ok(());
++    }
+     let issued = allocator.issued_bytes()?;
+     let amount = credit_grant_amount(issued, quota_limit, growth)?;
+     let grant_id = Uuid::new_v4();
+@@ -3306,6 +3315,63 @@ mod tests {
+         );
+     }
+ 
++    #[tokio::test]
++    #[serial]
++    async fn concurrent_first_writes_to_one_shard_do_not_strand_quota_for_other_shards() {
++        use crate::object_api::PutObjReader;
++        use crate::storage_api_contracts::bucket::{BucketOperations, MakeBucketOptions};
++        use crate::storage_api_contracts::object::ObjectIO;
++
++        let (_directories, store) = metadata_sys::test_support::isolated_store_over_temp_disks().await;
++        metadata_sys::init_bucket_metadata_sys(Arc::clone(&store), Vec::new()).await;
++        crate::services::notification_sys::install_cross_pool_fence_fleet_proof_for_test();
++        let bucket = format!("quota-refill-race-{}", Uuid::new_v4());
++        store
++            .make_bucket(&bucket, &MakeBucketOptions::default())
++            .await
++            .expect("create quota bucket");
++        // 16 shards, so each fair chunk is 10_000 bytes and the limit funds exactly one chunk per shard.
++        store
++            .update_bucket_metadata_config(
++                &bucket,
++                "quota.json",
++                serde_json::to_vec(&super::super::BucketQuota::new_sharded(160_000)).expect("serialize v2 quota"),
++            )
++            .await
++            .expect("enable v2 quota");
++        let mut by_shard: BTreeMap<u16, Vec<String>> = BTreeMap::new();
++        for index in 0..20_000 {
++            let name = format!("quota-object-{index}");
++            by_shard.entry(shard_index(&name)).or_default().push(name);
++        }
++        let put = |object: String| {
++            let store = Arc::clone(&store);
++            let bucket = bucket.clone();
++            async move {
++                let mut body = PutObjReader::from_vec(vec![7; 100]);
++                store.put_object(&bucket, &object, &mut body, &ObjectOptions::default()).await
++            }
++        };
++        // Bootstrap the allocator from another shard so shard 0 starts empty.
++        put(by_shard[&1][0].clone()).await.expect("bootstrap write");
++
++        let burst = by_shard[&0]
++            .iter()
++            .take(16)
++            .cloned()
++            .map(|object| tokio::spawn(put(object)))
++            .collect::<Vec<_>>();
++        for task in burst {
++            task.await.expect("join").expect("concurrent first writes to shard 0 fit one chunk");
++        }
++
++        for shard in 2..SHARDED_LEDGER_COUNT {
++            put(by_shard[&shard][0].clone())
++                .await
++                .unwrap_or_else(|err| panic!("shard {shard} must still receive its chunk: {err}"));
++        }
++    }
++
+     #[tokio::test]
+     #[serial]
+     async fn sharded_reservation_persists_a_populated_lazy_shard_before_refill() {

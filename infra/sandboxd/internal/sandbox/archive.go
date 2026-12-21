@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -50,7 +51,29 @@ const (
 	// stream until it is loaded and the disks' fill starts (lazydisks.go).
 	memoryFaultWorkers = 8
 	memoryFillWorkers  = 8
+	// maxArchiveWorkingSet bounds the chunks an archive names for a warm
+	// restore to fetch first: 1 GiB of 2 MiB chunks. Lists of about 2,000
+	// chunks made restores slower per stored chunk than no list
+	// (production, 2026-12-12): the guest answered before half of them
+	// arrived, and the list named only about 40% of what it faulted on.
+	maxArchiveWorkingSet = 512
+	// maxConfigureWorkingSet is the most of those the chunks a restore's
+	// configure faulted on take (restoreWorkingSet): it faulted on 130 at
+	// the median and 350 at p90 (production, 2026-12-14).
+	maxConfigureWorkingSet = 128
 )
+
+// A whole archive (a disk snapshot's, or one without memory) is downloaded
+// before its boot, so its speed is the boot's. Linux nodes have a 1 Gbit/s
+// link: on staging a 5.37 GB disk snapshot archive restored in 60 to 81 s
+// with 8 streams and one decoder, and in 52 to 54 s, the link's speed, with
+// 32 streams and a decoder per CPU, holding 470 MiB instead of 190 MiB at
+// its peak (2026-12-07). Concurrent restores of one archive share its
+// download (fetchArchive).
+func init() {
+	archive.DownloadStreams = 32
+	archive.DecoderConcurrency = 0
+}
 
 var (
 	ErrArchiveInterrupted = errors.New("archive interrupted by a resume or delete")
@@ -208,33 +231,34 @@ func (m *Manager) Archive(ctx context.Context, args protocol.ArchiveArgs) (res p
 		Template: meta.Template, Tag: meta.Tag, WorkspaceGB: meta.WorkspaceGB,
 		SourceSandbox: meta.ID, CreatedAt: time.Now().UTC(), DisksSynced: meta.DisksSynced,
 	}
+	if set := loadWorkingSet(sb.root, rootfsWorkingSetFile, int(maxRootfsBytes/archive.MemoryChunkSize)); len(set) > 0 {
+		header.RootfsWorkingSet = set[:min(len(set), maxRootfsWorkingSet)]
+	}
 	var memory *archivedMemory
 	if withMemory {
 		if memory, err = openMemory(sb.root); err != nil {
 			return res, err
 		}
 		defer memory.close()
-		memory.lazyDisks = args.LazyDisks
-		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat}
+		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat, WorkingSet: archiveWorkingSet(sb.root, memory.size)}
 		header.CachePlaceholder = vm.Exists(filepath.Join(sb.root, firecracker.CachePath))
 	}
-	var pace int64
-	if args.Background {
-		pace = m.cfg.BackgroundArchiveBytesPerSecond
-	}
-	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, pace, start)
+	// Lazy disks need the tail the memory image leaves.
+	res, yielded, err := m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, memory != nil && args.LazyDisks, args.Background, start)
 	if err != nil {
 		if sb.resumesSince(resumes) {
 			return res, ErrArchiveInterrupted
 		}
 		return res, err
 	}
-	m.log.Info("sandbox archived", "sandbox", args.SandboxID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "tail_offset", res.TailOffset, "parts", len(res.Parts), "disks_synced", meta.DisksSynced, "background", args.Background, "duration", time.Since(start))
+	m.log.Info("sandbox archived", "sandbox", args.SandboxID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "tail_offset", res.TailOffset, "parts", len(res.Parts), "disks_synced", meta.DisksSynced, "background", args.Background, "yielded", yielded, "duration", time.Since(start))
 	return res, nil
 }
 
 // ArchiveDisks uploads a disk snapshot's kernel, rootfs and workspace like
-// Archive, so a sandbox can be created from it on any node. The files are
+// Archive, so a sandbox can be created from it on any node. With LazyDisks
+// the disks are chunked ahead of the disk stream, so a restore boots on
+// them while they arrive instead of after downloading them. The files are
 // opened under the snapshot lock and streamed after it is released: a
 // delete or a newer save of the snapshot meanwhile only unlinks them, and
 // the server discards an upload whose snapshot is gone.
@@ -245,8 +269,10 @@ func (m *Manager) ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksAr
 	snap, dir, err := m.loadDiskSnapshot(args.SnapshotID)
 	var sources []archive.Source
 	closeSources := func() {}
+	var rootfsSet []int
 	if err == nil {
 		sources, closeSources, err = openArchivedFiles(dir)
+		rootfsSet = loadWorkingSet(dir, rootfsWorkingSetFile, int(maxRootfsBytes/archive.MemoryChunkSize))
 	}
 	m.snapMu.Unlock()
 	if err != nil {
@@ -254,14 +280,18 @@ func (m *Manager) ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksAr
 	}
 	defer closeSources()
 	// A save requires a synced pause, so the disks hold every write.
-	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, archive.Header{
+	header := archive.Header{
 		Template: snap.Template, Tag: snap.Tag, WorkspaceGB: snap.WorkspaceGB,
 		SourceSandbox: snap.SourceSandbox, CreatedAt: time.Now().UTC(), DisksSynced: true,
-	}, sources, nil, 0, start)
+	}
+	if len(rootfsSet) > 0 {
+		header.RootfsWorkingSet = rootfsSet[:min(len(rootfsSet), maxRootfsWorkingSet)]
+	}
+	res, _, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, nil, args.LazyDisks, false, start)
 	if err != nil {
 		return res, err
 	}
-	m.log.Info("disk snapshot archived", "snapshot", args.SnapshotID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "parts", len(res.Parts), "duration", time.Since(start))
+	m.log.Info("disk snapshot archived", "snapshot", args.SnapshotID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "parts", len(res.Parts), "lazy_disks", res.LazyDisks, "rootfs_working_set", len(header.RootfsWorkingSet), "duration", time.Since(start))
 	return res, nil
 }
 
@@ -288,8 +318,6 @@ func openArchivedFiles(dir string) ([]archive.Source, func(), error) {
 type archivedMemory struct {
 	mem, snapshot *os.File
 	size          int64
-	// lazyDisks chunks the rootfs and the workspace after the memory too.
-	lazyDisks bool
 }
 
 func openMemory(root string) (*archivedMemory, error) {
@@ -311,27 +339,78 @@ func openMemory(root string) (*archivedMemory, error) {
 	return &archivedMemory{mem: mem, snapshot: snapshot, size: info.Size()}, nil
 }
 
+// archiveWorkingSet maps the jail's last working set (workingSetFile, in
+// 64 KiB resume chunks) onto the archive's 2 MiB memory chunks, keeping the
+// order the guest first touched them. A warm restore waits for most of the
+// stored memory before its agent answers (about 75% in production,
+// 2026-12-11) and the fill takes chunks in address order, so fetching the
+// chunks a resume faulted on first gets the guest running sooner. It only
+// holds what the last resume faulted on before it answered, so the fill
+// still follows it.
+//
+// A jail restored from an archive has archiveWorkingSetFile instead, already
+// in archive chunks; once a local resume writes workingSetFile after it,
+// the newer of the two says what the guest touches now.
+func archiveWorkingSet(root string, size int64) []int {
+	if newerFile(root, archiveWorkingSetFile, workingSetFile) {
+		set := loadWorkingSet(root, archiveWorkingSetFile, int((size+archive.MemoryChunkSize-1)/archive.MemoryChunkSize))
+		return set[:min(len(set), maxArchiveWorkingSet)]
+	}
+	set := loadWorkingSet(root, workingSetFile, int((size+resumeChunkSize-1)/resumeChunkSize))
+	per := int(archive.MemoryChunkSize / resumeChunkSize)
+	seen := make(map[int]bool, len(set))
+	var chunks []int
+	for _, i := range set {
+		if c := i / per; !seen[c] {
+			seen[c] = true
+			chunks = append(chunks, c)
+			if len(chunks) == maxArchiveWorkingSet {
+				break
+			}
+		}
+	}
+	return chunks
+}
+
+// newerFile reports whether the jail's file name exists and was written
+// after other, or other does not exist.
+func newerFile(root, name, other string) bool {
+	a, err := os.Lstat(filepath.Join(root, name))
+	if err != nil {
+		return false
+	}
+	b, err := os.Lstat(filepath.Join(root, other))
+	return err != nil || a.ModTime().After(b.ModTime())
+}
+
 func (a *archivedMemory) close() {
 	a.mem.Close()
 	a.snapshot.Close()
 }
 
 // upload streams the archive through the presigned parts: the memory
-// image's chunks first when there is one, then the disk stream, which also
-// carries the VM state and the memory index and is hashed on its own so a
-// warm restore can read and check just this tail. With sealArgs, every
-// byte is sealed before it leaves the node (archive.Seal). A pace above
-// zero caps the bytes per second it sends (Uploader.Pace).
-func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64, sealArgs *protocol.ArchiveSeal, header archive.Header, sources []archive.Source, memory *archivedMemory, pace int64, start time.Time) (res protocol.ArchiveResult, err error) {
+// image's chunks first when there is one, then with lazyDisks the rootfs's
+// and the workspace's chunks, then the disk stream, which also carries the
+// VM state and the chunk indexes. After any chunks the disk stream is hashed
+// on its own, so a restore can read and check just this tail. With sealArgs, every
+// byte is sealed before it leaves the node (archive.Seal). A background
+// upload is paced (Uploader.Pace) and holds its parts back while a restore
+// on the node streams from the store (Uploader.YieldTo), answering how long
+// it held them.
+func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64, sealArgs *protocol.ArchiveSeal, header archive.Header, sources []archive.Source, memory *archivedMemory, lazyDisks, background bool, start time.Time) (res protocol.ArchiveResult, yielded time.Duration, err error) {
 	seal, err := archiveSeal(sealArgs)
 	if err != nil {
-		return res, err
+		return res, 0, err
 	}
 	uploader, err := archive.NewUploader(ctx, m.http, partURLs, partSize)
 	if err != nil {
-		return res, err
+		return res, 0, err
 	}
-	uploader.Pace(pace)
+	if background {
+		uploader.Pace(m.cfg.BackgroundArchiveBytesPerSecond)
+		uploader.YieldTo(m.restoreStreaming, backgroundArchiveYieldBudget)
+		defer func() { yielded = uploader.Yielded() }()
+	}
 	var tail io.Writer = uploader
 	tailHash := sha256.New()
 	var tailOffset, memoryBytes, diskBytes int64
@@ -344,19 +423,21 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 		}
 		if err != nil {
 			uploader.Close()
-			return res, err
+			return res, 0, err
 		}
 		defer indexFile.Close()
 		sources = append(sources, archive.Source{Name: firecracker.SnapshotPath, File: memory.snapshot}, archive.Source{Name: archive.MemoryIndexName, File: indexFile})
-		if memory.lazyDisks {
-			var closeIndexes func()
-			sources, diskBytes, closeIndexes, err = writeLazyDisks(uploader, sources, seal)
-			if err != nil {
-				uploader.Close()
-				return res, err
-			}
-			defer closeIndexes()
+	}
+	if lazyDisks {
+		var closeIndexes func()
+		sources, diskBytes, closeIndexes, err = writeLazyDisks(uploader, sources, seal)
+		if err != nil {
+			uploader.Close()
+			return res, 0, err
 		}
+		defer closeIndexes()
+	}
+	if memory != nil || lazyDisks {
 		tailOffset = uploader.Bytes()
 		tail = io.MultiWriter(uploader, tailHash)
 	}
@@ -373,7 +454,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 		err = closeErr
 	}
 	if err != nil {
-		return res, err
+		return res, 0, err
 	}
 	parts := make([]protocol.ArchivePart, 0, len(uploader.Parts()))
 	for _, part := range uploader.Parts() {
@@ -383,11 +464,13 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 		Parts: parts, Bytes: uploader.Bytes(), SHA256: uploader.SHA256(), StoredBytes: stored + memoryBytes + diskBytes,
 		DisksSynced: header.DisksSynced, DurationMs: time.Since(start).Milliseconds(), Sealed: seal != nil,
 	}
-	if memory != nil {
-		res.TailOffset, res.TailSHA256 = tailOffset, hex.EncodeToString(tailHash.Sum(nil))
-		res.Compat, res.MemoryBytes, res.LazyDisks = header.Memory.Compat, memoryBytes, memory.lazyDisks
+	if memory != nil || lazyDisks {
+		res.TailOffset, res.TailSHA256, res.LazyDisks = tailOffset, hex.EncodeToString(tailHash.Sum(nil)), lazyDisks
 	}
-	return res, nil
+	if memory != nil {
+		res.Compat, res.MemoryBytes = header.Memory.Compat, memoryBytes
+	}
+	return res, 0, nil
 }
 
 // writeLazyDisks writes the rootfs and the workspace among sources to the
@@ -452,12 +535,44 @@ func (sb *Sandbox) resumesSince(resumes uint64) bool {
 	return sb.resumes != resumes
 }
 
+// backgroundArchiveYieldBudget bounds how long one background archive holds
+// its parts back for restores (restoreStreaming), so it still finishes,
+// well inside the server's 31-minute archive call, on a node that restores
+// all the time. A restore's memory took 15 s at p50 and 37 s at p90 on
+// 2026-12-05.
+const backgroundArchiveYieldBudget = 10 * time.Minute
+
+// restoreStreaming reports whether a restore on the node is downloading its
+// archive or still faulting its memory in from the store: someone waits for
+// it, and a background archive uploading beside it slowed the memory from
+// 3.8 to 6.2 ms a stored chunk on 2026-12-04. Disks still filling after
+// the guest answers do not count; they fill for minutes after every
+// restore.
+func (m *Manager) restoreStreaming() bool {
+	if m.restoring.Load() > 0 {
+		return true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, sb := range m.sandboxes {
+		sb.mu.Lock()
+		pending := sb.memoryPending
+		sb.mu.Unlock()
+		if pending {
+			return true
+		}
+	}
+	return false
+}
+
 // createFromArchive is Create's path for a sandbox restored from an
 // archive: the jail gets the archived kernel and disks, downloaded and
 // checked against the size and checksum they were uploaded with, and the VM
 // cold boots on them. The caller holds sb.opMu and discards the sandbox when
 // this fails; the archive itself is never touched.
 func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args protocol.CreateArgs, log *slog.Logger) (res protocol.CreateResult, err error) {
+	m.restoring.Add(1)
+	defer m.restoring.Add(-1)
 	src := args.FromArchive
 	if src.URL == "" || src.Bytes <= 0 || src.SHA256 == "" {
 		return res, errors.New("from_archive needs a URL, a size and a checksum")
@@ -521,7 +636,7 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 					return res, err
 				}
 			}
-			res, err = m.warmCreate(ctx, sb, src, args.WorkspaceGB, uid, log)
+			res, err = m.warmCreate(ctx, sb, src, header.Memory.WorkingSet, header.RootfsWorkingSet, args.WorkspaceGB, uid, log)
 			sb.mu.Lock()
 			memoryLoaded := !sb.memoryPending
 			sb.mu.Unlock()
@@ -557,22 +672,24 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 		for _, name := range []string{firecracker.SnapshotPath, archive.MemoryIndexName} {
 			_ = os.Remove(filepath.Join(sb.root, name))
 		}
-		// Downloading whole disks before the boot can outlast the server's
-		// restore deadline and leave the boot none, so they arrive through
-		// their mounts as the guest reads them, as after a warm restore.
-		if src.LazyDisks && lazydisk.Supported() {
-			disks, err := m.openLazyDisks(sb, src, args.WorkspaceGB, uid, true)
-			if err != nil {
-				return res, err
-			}
-			sb.mu.Lock()
-			sb.lazy, sb.disksPending = disks, true
-			sb.mu.Unlock()
-			return m.coldCreateAfterWarm(ctx, sb, log)
+	}
+	// Downloading whole disks before the boot took a minute for a project's
+	// disk snapshot and can outlast the server's restore deadline, so they
+	// arrive through their mounts as the guest reads them, as after a warm
+	// restore. The rootfs chunks the last such boot faulted on come first.
+	if src.LazyDisks && lazydisk.Supported() {
+		disks, err := m.openLazyDisks(sb.root, src, args.WorkspaceGB, uid, true)
+		if err != nil {
+			return res, err
 		}
+		disks.prefetchRootfs(header.RootfsWorkingSet)
+		sb.mu.Lock()
+		sb.lazy, sb.disksPending = disks, true
+		sb.mu.Unlock()
+		return m.coldCreateAfterWarm(ctx, sb, log)
 	}
 	if src.LazyDisks {
-		if err := m.fillDisks(ctx, sb, src, args.WorkspaceGB, uid, log); err != nil {
+		if err := m.fillDisks(ctx, sb.root, src, args.WorkspaceGB, uid, log); err != nil {
 			return res, err
 		}
 	}
@@ -592,14 +709,17 @@ func (m *Manager) downloadArchive(ctx context.Context, src *protocol.ArchiveSour
 		firecracker.RootfsPath:    maxRootfsBytes,
 		firecracker.WorkspacePath: int64(workspaceGB) << 30,
 	}
+	optional := maps.Clone(bootFiles)
 	offset, size, sum := int64(0), src.Bytes, src.SHA256
 	if src.TailOffset > 0 {
 		if src.TailOffset >= src.Bytes || src.TailSHA256 == "" {
 			return archive.Header{}, errors.New("from_archive has a tail outside the archive")
 		}
 		offset, size, sum = src.TailOffset, src.Bytes-src.TailOffset, src.TailSHA256
-		limits[firecracker.SnapshotPath] = maxSnapshotBytes
-		limits[archive.MemoryIndexName] = archive.MaxMemoryIndexBytes(int64(memoryMB) << 20)
+		// Only an archive with a memory image has them, which its header
+		// says; a disk snapshot's lazy disks leave a tail without.
+		optional[firecracker.SnapshotPath] = maxSnapshotBytes
+		optional[archive.MemoryIndexName] = archive.MaxMemoryIndexBytes(int64(memoryMB) << 20)
 		// The disk stream holds the disks' indexes; the disks are read
 		// from the object ahead of it.
 		if src.LazyDisks {
@@ -615,7 +735,7 @@ func (m *Manager) downloadArchive(ctx context.Context, src *protocol.ArchiveSour
 		for name := range limits {
 			_ = os.Remove(filepath.Join(dir, name))
 		}
-		for name := range bootFiles {
+		for name := range optional {
 			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
@@ -631,7 +751,14 @@ func (m *Manager) downloadArchive(ctx context.Context, src *protocol.ArchiveSour
 				r = seal.Reader(r)
 			}
 			var extractErr error
-			header, extractErr = archive.ExtractOptional(r, dir, limits, bootFiles)
+			header, extractErr = archive.ExtractOptional(r, dir, limits, optional)
+			if extractErr == nil && header.Memory != nil {
+				for _, name := range []string{firecracker.SnapshotPath, archive.MemoryIndexName} {
+					if !vm.Exists(filepath.Join(dir, name)) {
+						extractErr = fmt.Errorf("%w: missing %s", archive.ErrInvalid, name)
+					}
+				}
+			}
 			return extractErr
 		})
 		if err == nil {
@@ -791,18 +918,19 @@ func (m *Manager) cloneArchivedFiles(src, dst string) error {
 // longer depends on this process. Until every chunk is on the node the sandbox depends on
 // the archive, so the server keeps it until EventMemoryLoaded; a chunk that
 // cannot be fetched kills the VM, which could never run on without it.
-func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workspaceGB, uid int, log *slog.Logger) (protocol.CreateResult, error) {
+func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workingSet, rootfsSet []int, workspaceGB, uid int, log *slog.Logger) (protocol.CreateResult, error) {
 	var disks *lazyDisks
 	if src.LazyDisks {
 		if !lazydisk.Supported() {
-			if err := m.fillDisks(ctx, sb, src, workspaceGB, uid, log); err != nil {
+			if err := m.fillDisks(ctx, sb.root, src, workspaceGB, uid, log); err != nil {
 				return protocol.CreateResult{}, err
 			}
 		} else {
 			var err error
-			if disks, err = m.openLazyDisks(sb, src, workspaceGB, uid, true); err != nil {
+			if disks, err = m.openLazyDisks(sb.root, src, workspaceGB, uid, true); err != nil {
 				return protocol.CreateResult{}, err
 			}
+			disks.prefetchRootfs(rootfsSet)
 			sb.mu.Lock()
 			sb.lazy, sb.disksPending = disks, true
 			sb.mu.Unlock()
@@ -816,6 +944,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	if err != nil {
 		return protocol.CreateResult{}, err
 	}
+	prefetch := storedWorkingSet(index, workingSet)
 	seal, err := archiveSeal(src.Seal)
 	if err != nil {
 		return protocol.CreateResult{}, err
@@ -862,6 +991,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 		}
 		served <- server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: memoryFaultWorkers, FillWorkers: memoryFillWorkers, Release: true,
+			Prefetch: prefetch, PrefetchWorkers: memoryFillWorkers,
 			OnLoaded: func(stats uffd.Stats) {
 				if stats.Released {
 					// The VM no longer needs this process, so a handover
@@ -885,10 +1015,14 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	sb.mu.Lock()
 	sb.memoryPending = true
 	sb.memoryLoading = loading
+	sb.memoryServer = server
 	sb.mu.Unlock()
 	inst, _, err := m.restoreWith(ctx, sb, log, memSocket, false, nil, false)
 	sb.mu.Lock()
 	sb.memoryLoading = nil
+	sb.memoryServer = nil
+	configureStarted := sb.configureStarted
+	sb.configureStarted = time.Time{}
 	sb.mu.Unlock()
 	if err != nil {
 		stopServing()
@@ -928,8 +1062,26 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	_ = os.Remove(filepath.Join(sb.root, archive.MemoryIndexName))
 	m.refreshGauges()
 	stats := server.Stats()
+	// How well the archived working set predicted this restore: of the
+	// chunks the guest faulted on before it answered, those the list named
+	// (it was right but not yet fetched) and the rest (it missed them).
+	listed := 0
+	for _, i := range prefetch {
+		if server.Touched(i) {
+			listed++
+		}
+	}
+	touched := server.TouchedCount()
 	log.Info("sandbox resumed from its archived memory", "restore", time.Since(started), "pid", inst.PID(),
-		"chunks", stats.Chunks, "stored_chunks", memory.StoredChunks(), "faulted", stats.Faulted, "filled", stats.Filled)
+		"chunks", stats.Chunks, "stored_chunks", memory.StoredChunks(), "faulted", stats.Faulted, "filled", stats.Filled,
+		"prefetch", len(prefetch), "prefetched", stats.Prefetched, "touched", touched, "touched_listed", listed, "touched_unlisted", touched-listed)
+	var configured []int
+	if !configureStarted.IsZero() {
+		configured = server.TouchedSince(configureStarted)
+	}
+	if err := saveWorkingSet(sb.root, archiveWorkingSetFile, restoreWorkingSet(server.WorkingSet(), configured, prefetch, server.Touched)); err != nil {
+		log.Warn("saving the restore's memory working set failed", "error", err)
+	}
 	return protocol.CreateResult{BootMs: time.Since(started).Milliseconds(), MemoryPending: true}, nil
 }
 
@@ -941,9 +1093,10 @@ func loadRefused(err error) bool {
 }
 
 // coldCreateAfterWarm boots the kernel on a restore's disks once its
-// archived memory did not resume. Disks still arriving through their mounts
-// keep arriving as after a warm restore, so the archive stays until they are
-// all on the node.
+// archived memory did not resume, or when it has none. Disks still arriving
+// through their mounts keep arriving as after a warm restore, so the archive
+// stays until they are all on the node. Their fill starts once the guest
+// answers: until then the chunks the boot reads get the bandwidth.
 func (m *Manager) coldCreateAfterWarm(ctx context.Context, sb *Sandbox, log *slog.Logger) (protocol.CreateResult, error) {
 	// The placeholder only stood in for the VM state's drive.
 	for _, name := range []string{firecracker.SnapshotPath, firecracker.MemPath, archive.MemoryIndexName, memSocket, firecracker.CachePath} {
@@ -953,13 +1106,11 @@ func (m *Manager) coldCreateAfterWarm(ctx context.Context, sb *Sandbox, log *slo
 	sb.memoryPending = false
 	disks := sb.lazy
 	sb.mu.Unlock()
-	if disks != nil {
-		disks.startFill()
-	}
 	res, err := m.coldCreate(ctx, sb, log)
 	if err != nil || disks == nil {
 		return res, err
 	}
+	disks.startFill()
 	sb.mu.Lock()
 	inst := sb.inst
 	sb.mu.Unlock()
@@ -974,8 +1125,63 @@ func (m *Manager) memoryLoaded(sb *Sandbox, stats uffd.Stats, elapsed time.Durat
 	id := sb.meta.ID
 	sb.mu.Unlock()
 	m.log.Info("sandbox memory loaded from its archive", "sandbox", id, "elapsed", elapsed,
-		"chunks", stats.Chunks, "faulted", stats.Faulted, "filled", stats.Filled, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
+		"chunks", stats.Chunks, "faulted", stats.Faulted, "filled", stats.Filled, "prefetched", stats.Prefetched, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
 	m.restorePartLoaded(sb, true)
+}
+
+// restoreWorkingSet is what a restore from archive leaves for the next
+// archive to fetch first, at most maxArchiveWorkingSet chunks: the chunks
+// the guest faulted on before configure (touched, in touch order), then up
+// to maxConfigureWorkingSet it faulted on from configure on (configured),
+// then the listed chunks it did not fault on, which the prefetch fetched
+// before the guest reached them. Leaving those out would make each
+// archive's list drop the chunks the previous one named.
+//
+// Configure's chunks get room of their own: guests touched 900 to 3,500
+// chunks before answering, so a list in touch order ended before them, and
+// configure then waited on about 130 chunks at the median read from the
+// store (production, 2026-12-14).
+func restoreWorkingSet(touched, configured, prefetch []int, wasTouched func(int) bool) []int {
+	configured = configured[:min(len(configured), maxConfigureWorkingSet)]
+	inConfigure := make(map[int]bool, len(configured))
+	for _, i := range configured {
+		inConfigure[i] = true
+	}
+	set := make([]int, 0, maxArchiveWorkingSet)
+	for _, i := range touched {
+		if len(set) == maxArchiveWorkingSet-len(configured) {
+			break
+		}
+		if !inConfigure[i] {
+			set = append(set, i)
+		}
+	}
+	set = append(set, configured...)
+	for _, i := range prefetch {
+		if len(set) == maxArchiveWorkingSet {
+			break
+		}
+		if !wasTouched(i) {
+			set = append(set, i)
+		}
+	}
+	return set
+}
+
+// storedWorkingSet keeps the working set's chunks that the archive stores:
+// a chunk of zeros needs no fetch, and the header may name chunks past the
+// image.
+func storedWorkingSet(index archive.MemoryIndex, set []int) []int {
+	stored := make([]int, 0, min(len(set), maxArchiveWorkingSet))
+	for _, i := range set {
+		if len(stored) == maxArchiveWorkingSet {
+			break
+		}
+		if i >= 0 && i < len(index.Chunks) && index.Chunks[i].Length > 0 {
+			stored = append(stored, i)
+		}
+	}
+	return stored
 }
 
 // baseSource writes every chunk a warm restore installs into the jail's
@@ -1070,5 +1276,5 @@ func (m *Manager) memoryFailed(sb *Sandbox, inst vm.Instance, err error) {
 	killCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = inst.Kill(killCtx)
-	m.markDied(sb, err.Error())
+	m.markDied(sb, err.Error(), "unusable")
 }

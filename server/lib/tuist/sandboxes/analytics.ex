@@ -141,7 +141,9 @@ defmodule Tuist.Sandboxes.Analytics do
 
     %{
       value: value,
-      trend: if(value && previous_value, do: Float.round(value - previous_value, 1)),
+      # Percentage points against the previous period. Like the other
+      # widgets' `trend/2`, a period without data to compare reads as no change.
+      trend: if(value, do: if(previous_value, do: Float.round(value - previous_value, 1), else: 0.0)),
       values: buckets |> Enum.with_index() |> Enum.map(fn {_bucket, index} -> rate.(Map.get(by_bucket, index, [])) end)
     }
   end
@@ -179,7 +181,7 @@ defmodule Tuist.Sandboxes.Analytics do
     query_end_dt = DateTime.add(end_dt, 1, :second)
 
     buckets = buckets(start_dt, end_dt, :day)
-    metered = metered_usage(account_id, start_dt, query_end_dt)
+    metered = metered_usage(account_id, start_dt, query_end_dt, start_dt)
 
     sessions =
       account_id
@@ -221,17 +223,25 @@ defmodule Tuist.Sandboxes.Analytics do
   Macs ran (`macos_ms`, whatever their shape), and Linux sandboxes'
   vCPU-milliseconds (`linux_vcpu_ms`) and GiB-milliseconds of memory
   (`linux_gib_ms`), measured like `compute/2`. Days with no usage are left out.
-  """
-  def billable_usage(account_id, %DateTime{} = from, %DateTime{} = to) when is_integer(account_id) do
-    buckets = buckets(from, DateTime.add(to, -1, :microsecond), :day)
-    metered = metered_usage(account_id, from, to)
 
-    sessions =
+  `:simulators_from` counts simulator hosts' usage (events with source
+  `simulator`) only from that time, and none of it when nil; without it,
+  their usage counts like any other.
+  """
+  def billable_usage(account_id, %DateTime{} = from, %DateTime{} = to, opts \\ []) when is_integer(account_id) do
+    simulators_from = Keyword.get(opts, :simulators_from, from)
+    buckets = buckets(from, DateTime.add(to, -1, :microsecond), :day)
+    metered = metered_usage(account_id, from, to, simulators_from)
+
+    {simulators, sessions} =
       account_id
       |> lifecycle_events(from, to)
       |> Enum.chunk_by(& &1.sandbox_id)
       |> sessions(to)
       |> clip(from, to)
+      |> Enum.split_with(& &1.simulator_host?)
+
+    sessions = sessions ++ if(simulators_from, do: clip(simulators, simulators_from, to), else: [])
 
     {macos, linux} = Enum.split_with(sessions, &(&1.platform == :darwin))
 
@@ -264,11 +274,12 @@ defmodule Tuist.Sandboxes.Analytics do
 
   # Billed CPU of bursting sandboxes, by the bucket of the report that
   # metered it, and each metered sandbox's first report.
-  defp metered_usage(account_id, start_dt, end_dt) do
+  defp metered_usage(account_id, start_dt, end_dt, simulators_from) do
     rows =
       ClickHouseRepo.all(
         from(u in UsageEvent,
           where: u.account_id == ^account_id and u.inserted_at >= ^start_dt and u.inserted_at < ^end_dt,
+          where: ^billable_simulators(simulators_from),
           group_by: [u.sandbox_id, fragment("toStartOfHour(?)", u.inserted_at)],
           select: %{
             sandbox_id: u.sandbox_id,
@@ -290,6 +301,9 @@ defmodule Tuist.Sandboxes.Analytics do
       memory_by_bucket: &sum_by_bucket(rows, &1, fn row -> row.excess_memory_mib_ms / (1024 * 1000) end)
     }
   end
+
+  defp billable_simulators(nil), do: dynamic([u], u.source != "simulator")
+  defp billable_simulators(from), do: dynamic([u], u.source != "simulator" or u.inserted_at >= ^from)
 
   defp sum_by_bucket(rows, buckets, amount) do
     Enum.reduce(rows, %{}, fn row, acc ->
@@ -562,7 +576,8 @@ defmodule Tuist.Sandboxes.Analytics do
       guaranteed_vcpus: guaranteed / 1000,
       bursting?: guaranteed < event.vcpus * 1000,
       memory_mb: event.memory_mb,
-      platform: platform(event, guaranteed)
+      platform: platform(event, guaranteed),
+      simulator_host?: event.source == "simulator"
     }
   end
 

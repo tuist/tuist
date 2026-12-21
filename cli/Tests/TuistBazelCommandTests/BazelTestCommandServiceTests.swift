@@ -1,3 +1,5 @@
+import FileSystem
+import FileSystemTesting
 import Foundation
 import Mockable
 import Testing
@@ -9,9 +11,30 @@ import TuistProcess
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistBazelCommand
 
+@Suite(.coverageAttribution)
 struct BazelTestCommandServiceTests {
+    @Test(.inTemporaryDirectory) func inventoriesOnlyManagedAuthenticatedReportsForThisProject() throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let root = URL(fileURLWithPath: directory.pathString)
+        try Data().write(to: root.appendingPathComponent("MODULE.bazel"))
+        let rc = root.appendingPathComponent(BazelrcFile.name)
+        let configuration = """
+        build --credential_helper=example.test=/usr/bin/helper
+        build --bes_backend=grpcs://example.test
+        build --bes_header=x-tuist-account-handle=a
+        build --bes_header=x-tuist-project-handle=p
+        """
+        try Data(configuration.utf8).write(to: rc)
+        #expect(BazelTestCommandService.usesSignedBES(directory: directory, fullHandle: "a/p", arguments: []))
+        #expect(!BazelTestCommandService.usesSignedBES(directory: directory, fullHandle: "a/q", arguments: []))
+        #expect(!BazelTestCommandService.usesSignedBES(directory: directory, fullHandle: "a/p", arguments: ["--bes_backend="]))
+        try Data((configuration + "\nbuild --bes_header=x-tuist-network-trusted-publishing=true").utf8).write(to: rc)
+        #expect(!BazelTestCommandService.usesSignedBES(directory: directory, fullHandle: "a/p", arguments: []))
+    }
+
     @Test func parses_wrapper_options_and_preserves_bazel_arguments() throws {
         let command = try BazelTestCommand.parse([
             "--no-quarantine", "--bazel", "bazelisk", "--", "--config=ci", "--", "//:suite", "-//:excluded",

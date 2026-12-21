@@ -11,8 +11,10 @@ import TuistNooraTesting
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCoverageCommand
 
+@Suite(.coverageAttribution)
 struct CoverageCompleteCommandServiceTests {
     private let completeCommitCoverageService = MockCompleteCommitCoverageServicing()
     private let serverEnvironmentService = MockServerEnvironmentServicing()
@@ -324,6 +326,30 @@ struct CoverageCompleteCommandServiceTests {
             success.takeaways.map { $0.plain() }
                 .contains("See the commits your runs reported coverage for at https://tuist.dev/acme/app/tests/coverage/commits")
         )
+    }
+
+    @Test(.withMockedEnvironment())
+    func namesTheCargoAliasWhenRunThroughIt() async throws {
+        try await givenProject()
+        given(completeCommitCoverageService)
+            .completeCommitCoverage(fullHandle: .any, serverURL: .any, gitCommitSHA: .any)
+            .willReturn(.pending)
+        let subject = CoverageCompleteCommandService(
+            completeCommitCoverageService: completeCommitCoverageService,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader,
+            gitController: gitController,
+            commandName: "tuist cargo coverage-complete"
+        )
+        let alertController = AlertController()
+
+        try await AlertController.$current.withValue(alertController) {
+            try await subject.run(path: nil, fullHandle: nil, commit: "abcdef1234567", json: false)
+        }
+
+        let takeaways = try #require(alertController.success().last).takeaways.map { $0.plain() }
+        #expect(takeaways.contains { $0.contains("tuist cargo coverage-complete --commit <sha>") })
+        #expect(!takeaways.contains { $0.contains("tuist coverage complete") })
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

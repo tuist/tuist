@@ -3,6 +3,7 @@ defmodule TuistEx.Analytics.HTTP do
 
   alias TuistEx.Analytics.Actor
   alias TuistEx.Analytics.Config
+  alias TuistEx.Analytics.DependencyInventory
   alias TuistEx.Analytics.Report
   alias TuistEx.Auth
   alias TuistEx.HTTP
@@ -75,10 +76,12 @@ defmodule TuistEx.Analytics.HTTP do
          {:ok, token} <- if(report?, do: Auth.reporting_token(options), else: Auth.token(options)) do
       body = if report? and is_nil(token), do: report_body(body, suffix), else: body
 
-      url =
+      project_url =
         config.url <>
           "/api/projects/" <>
-          config.project_handle.account <> "/" <> config.project_handle.project <> suffix
+          config.project_handle.account <> "/" <> config.project_handle.project
+
+      url = project_url <> suffix
 
       report_headers =
         if report?,
@@ -96,9 +99,18 @@ defmodule TuistEx.Analytics.HTTP do
         end
 
       case response do
-        {:ok, status, decoded} when status in 200..299 -> {:ok, decoded}
-        {:ok, status, decoded} -> {:error, {:http, status, decoded}}
-        {:error, reason} -> {:error, reason}
+        {:ok, status, decoded} when status in 200..299 ->
+          if method == :post and suffix == "/mix/builds" and is_binary(token) and token != "" do
+            DependencyInventory.publish(project_url, token, body)
+          end
+
+          {:ok, decoded}
+
+        {:ok, status, decoded} ->
+          {:error, {:http, status, decoded}}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end

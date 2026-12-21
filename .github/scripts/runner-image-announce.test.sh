@@ -60,6 +60,18 @@ jq -e --arg now "$now" '.metadata.labels["tuist.dev/upcoming-runner-images"] == 
 grep -q -- '--server-side --field-manager=runner-image-release --force-conflicts' "$scratch/apply.args" ||
   fail "apply flags: $(cat "$scratch/apply.args")"
 
+# A line the server holds (its annotation) keeps the image the server staged
+# for it, and the annotation is not the apply's to write.
+jq -n --arg s "$(image c)" '{
+  metadata: {annotations: {"tuist.dev/runner-image-held-lines": ({"26.6.stacked": "rolled back"} | tojson)}},
+  data: {"26.6.stacked": $s}}' > "$scratch/existing.json"
+announce "$(jq -cn --arg a "$(image b)" --arg t "$(image d)" '{"26.6.standalone": $a, "26.6.stacked": $t}')"
+[ "$(jq -c .data "$scratch/applied.json")" = "$(jq -cn --arg a "$(image b)" --arg s "$(image c)" \
+  '{"26.6.stacked": $s, "26.6.standalone": $a}')" ] ||
+  fail "a line the server holds must keep its image: $(jq -c .data "$scratch/applied.json")"
+jq -e '.metadata.annotations | has("tuist.dev/runner-image-held-lines") | not' "$scratch/applied.json" > /dev/null ||
+  fail "the apply must leave the server's hold annotation alone"
+
 # The first announcement names only what the release resolved.
 rm "$scratch/existing.json"
 announce "$(jq -cn --arg a "$(image b)" '{"26.6.standalone": $a}')"

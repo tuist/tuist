@@ -1,0 +1,3 @@
+#!/bin/sh
+# exec keeps the PID: the server's view scripts find the daemon by it.
+exec /opt/tuist/emuview/venv/bin/python -I /opt/tuist/emuview/emuview.py "$@"

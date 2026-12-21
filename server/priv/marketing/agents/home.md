@@ -1,8 +1,8 @@
 # Tuist: build infrastructure for engineering teams and coding agents
 
-Tuist provides build infrastructure for engineering teams and coding agents using Xcode, Gradle, Bazel, Cargo, Mix, and more. Run CI on managed macOS and Linux machines, or start with caching on existing CI. Support and prerequisites differ by feature.
+Tuist is build infrastructure for engineering teams and coding agents using Xcode, Gradle, Bazel, Cargo (Rust), Mix (Elixir), and Struo. It offers managed CI runners, agent sandboxes, shared caching, build and test insights, and app previews. Support and prerequisites differ by feature.
 
-Tuist is build infrastructure for engineering teams and coding agents. Managed CI runners, shared caching, build and test insights, and app previews connect building, testing, and review across Xcode, Gradle, Bazel, Cargo, Mix, and more, with capabilities and prerequisites that vary by feature.
+[Tuist Wrapped 2026](/marketing-markdown/wrapped) summarizes build, cache, and test activity across teams from January through November.
 
 ## Problem
 
@@ -17,15 +17,17 @@ Choose the first step that fits your team's bottleneck. Neither path requires re
 
 Use [Build Insights](/en/docs-markdown/guides/features/build-insights) and [Test Insights](/en/docs-markdown/guides/features/test-insights) to investigate unnecessary work alongside either path. These tools inform project changes; they do not automatically optimize it. Compare [total workflow costs](/marketing-markdown/solutions/ci-costs), including execution and Tuist's own charges, rather than assuming a faster job means a smaller bill.
 
-For a team-level evaluation of migration, capacity, security, or commercial fit, [talk to us](https://cal.tuist.dev/team/tuist/tuist). A call is optional; both adoption paths remain self-serve.
+For a team-level evaluation of migration, capacity, security, or commercial fit, [talk to us](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-home). A call is optional; both adoption paths remain self-serve.
 
 ## Sandboxes for coding agents
 
-[Tuist Sandboxes](/en/docs-markdown/guides/features/sandboxes) are persistent Linux and macOS virtual machines for coding agents, currently **invite-only**. [Request access](mailto:contact@tuist.dev), then follow the [Amp](/en/docs-markdown/guides/features/sandboxes/amp), [Claude](/en/docs-markdown/guides/features/sandboxes/claude), or CLI setup in the sandbox guide. Each session keeps its checkout, installed tools, and build products across pause and resume.
+[Tuist Sandboxes](/marketing-markdown/sandboxes) give each coding agent an isolated Linux or macOS virtual machine. Sessions keep their checkout, tools, and build products across pauses. Every Tuist account can start with [Amp](/en/docs-markdown/guides/features/sandboxes/amp), [Claude](/en/docs-markdown/guides/features/sandboxes/claude), or the [CLI](/en/docs-markdown/guides/features/sandboxes).
+
+Choose [memory and workspace size](/en/docs-markdown/guides/features/sandboxes#platforms) per sandbox. Agents can review code on Linux, build iOS apps on macOS, or split tests across several machines.
 
 For Apple-platform work, choose a macOS sandbox with the project's Xcode version. [Ready Macs](/en/docs-markdown/guides/features/sandboxes#ready-macs) can start from a repository snapshot containing dependencies and build products prepared by your prebuild script. The first Mac without a matching snapshot prepares the project itself; snapshot preparation also uses billed compute. Keep secrets out of snapshots and use the boot script for session-specific credentials.
 
-Sandboxes share Tuist's fleet and supported build cache with CI, so compatible builds can reuse outputs instead of starting from scratch. This does not give every build system the same caching or test features. Measure request-to-first-successful-build time, repeat-build time, and total charges, including snapshot preparation, before calling an environment faster or cheaper. See the [sandbox measurement guide](/en/docs-markdown/guides/features/sandboxes#measure-value) and [current sandbox billing terms](/en/docs-markdown/guides/features/sandboxes#pricing).
+Sandboxes share Tuist's fleet and supported build cache with CI, so compatible builds can reuse outputs. Agents can query build and test history through the [Tuist MCP server](/en/docs-markdown/guides/features/agentic-coding/mcp). Support varies by build system. Compare time to first successful build, repeat-build time, and total charges, including snapshot preparation. See the [sandbox measurement guide](/en/docs-markdown/guides/features/sandboxes#measure-value) and [current sandbox billing terms](/en/docs-markdown/guides/features/sandboxes#pricing).
 
 ## One productivity platform, native build-system depth
 
@@ -57,7 +59,7 @@ Keep the build systems that fit the organization and use one productivity platfo
 
 - [Xcode](/marketing-markdown/build-systems/xcode): shared compilation outputs and build/test evidence; generated-project features remain a separate path.
 - [Gradle](/marketing-markdown/build-systems/gradle): shared cacheable task outputs and task/test insights.
-- [Bazel](/marketing-markdown/build-systems/bazel): remote action caching, Linux remote execution for enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it), and build/test reporting.
+- [Bazel](/marketing-markdown/build-systems/bazel): remote action caching, Linux remote execution for enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-home) to enable it), and build/test reporting.
 - [Mix / Elixir](/marketing-markdown/build-systems/elixir): compiled dependency caching, compilation insights, ExUnit history, flaky detection, and test sharding.
 - [Rust / Cargo](/en/docs-markdown/guides/get-started/rust-project): native Cargo build/test reporting, flaky detection and quarantine, target-level sharding, and [compilation caching](/en/docs-markdown/guides/features/cache/rust) with same-machine reuse. The cache guide covers platform requirements and supported compilations.
 - [Bazel vs Gradle](/marketing-markdown/build-systems/bazel-vs-gradle): how the two differ, where each fits, and how teams run both.

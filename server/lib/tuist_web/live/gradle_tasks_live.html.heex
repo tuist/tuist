@@ -243,12 +243,17 @@
         <.filter_dropdown
           id="bottlenecks-filter-dropdown"
           label={dgettext("dashboard_gradle", "Filter")}
+          all_used_label={dgettext("dashboard_gradle", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_gradle", "Clear filters")}
+        />
       </div>
       <%= if @analytics.ok? do %>
         <% result = @analytics.result %>
@@ -405,12 +410,17 @@
           <.filter_dropdown
             id="bottlenecks-detail-filter-dropdown"
             label={dgettext("dashboard_gradle", "Filter")}
+            all_used_label={dgettext("dashboard_gradle", "All filters in use")}
             available_filters={@available_filters}
             active_filters={@active_filters}
           />
         </div>
         <div :if={Enum.any?(@active_filters)} data-part="active-filters">
           <.active_filter :for={filter <- @active_filters} filter={filter} />
+          <.clear_filters
+            active_filters={@active_filters}
+            label={dgettext("dashboard_gradle", "Clear filters")}
+          />
         </div>
         <.table
           id="gradle-bottleneck-history"

@@ -890,6 +890,7 @@ defmodule TuistWeb.SandboxesLive do
     """
   end
 
+  def display_name(%Sandbox{name: name}) when is_binary(name), do: name
   def display_name(%Sandbox{amp_orb_id: orb_id}) when is_binary(orb_id), do: orb_id
   def display_name(%Sandbox{anthropic_session_id: session_id}) when is_binary(session_id), do: session_id
   def display_name(%Sandbox{id: id}), do: id

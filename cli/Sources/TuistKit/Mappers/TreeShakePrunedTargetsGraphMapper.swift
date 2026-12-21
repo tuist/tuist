@@ -292,13 +292,15 @@ public struct TreeShakePrunedTargetsGraphMapper: GraphMapping {
                     sourceTargets.contains
                 )
                 testAction.testPlans = testAction.testPlans?.compactMap {
-                    treeShake(testPlan: $0, sourceTargets: sourceTargets)
+                    treeShake(testPlan: $0, sourceTargets: sourceTargets, prunedTargets: prunedTargets)
                 }
                 // Fall back to a surviving testable in the test action; if there's only a
                 // surviving test plan, use its first surviving testable; otherwise fall back
                 // to the build action's first surviving buildable.
                 let testFallback = testAction.targets.lazy.map(\.target).first(where: isReferenceableFromScheme)
-                    ?? testAction.testPlans?.lazy.flatMap(\.testTargets).map(\.target).first(where: isReferenceableFromScheme)
+                    ?? testAction.testPlans?.lazy.flatMap(\.testTargets).map(\.target).first {
+                        sourceTargets.contains($0) && isReferenceableFromScheme($0)
+                    }
                     ?? scheme.buildAction?.targets.first(where: isReferenceableFromScheme)
                 testAction.preActions = testAction.preActions.map {
                     rewriteExecutionActionTarget($0, prunedTargets: prunedTargets, fallback: testFallback)
@@ -376,11 +378,14 @@ public struct TreeShakePrunedTargetsGraphMapper: GraphMapping {
 
     private func treeShake(
         testPlan: TestPlan,
-        sourceTargets: Set<TargetReference>
+        sourceTargets: Set<TargetReference>,
+        prunedTargets: Set<TargetReference>
     ) -> TestPlan? {
         let testTargets = testPlan.testTargets.filter { sourceTargets.contains($0.target) }
         if testTargets.isEmpty {
-            return nil
+            // Keep unresolved references for diagnostics, but never revive a plan emptied by pruning.
+            let wasPruned = testPlan.testTargets.contains { prunedTargets.contains($0.target) }
+            return testPlan.kind == .referenced && !wasPruned ? testPlan : nil
         } else {
             let codeCoverageTargets = testPlan.codeCoverageTargets.filter(sourceTargets.contains)
             let coverage = testPlan.coverage.map {

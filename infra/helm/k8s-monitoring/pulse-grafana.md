@@ -34,6 +34,17 @@ person in Grafana's secure fields (Basic Auth password for HTTP sources,
 password for PostgreSQL). Agents do not read that Secret. Never put credentials
 in this JSON, dashboards, Git Sync, query parameters or PRs.
 
+The workload sources reach Pulse over TLS (infra/helm/pulse `tls.mode` serve
+or only): `https://` with `tlsAuthWithCACert` for Prometheus and Jaeger, and
+`sslmode: verify-full` with `tlsConfigurationMethod: file-content` for
+PostgreSQL. Each verifies against its environment's Pulse CA, pasted into
+`secureJsonData.tlsCACert` (the CA certificate field). Copy it from `status.ca`
+of CertificateRequest `pulse-tls-1` in `observability`, which holds only the
+public certificate, never from Secret `pulse-tls-ca`, which also holds the CA's
+key. The CA lasts ten years, so renewals of `pulse-tls` do not change it.
+Management's Pulse is standalone and does not serve TLS (`tls.mode` applies to
+the cluster topology only), so its source stays on `http://`.
+
 `manageAlerts: false` disables the unsupported data source-managed ruler, not
 Grafana-managed alerting. Grafana writes recording rules to
 `<url>/api/v1/write`, but Pulse accepts remote write only at
@@ -81,8 +92,12 @@ outage would reach the on-call through them, but then slow Pulse scans after a
 rollout paged `runner-cache-volume-saves-failing` as a `DatasourceError`
 incident while saves were healthy. A Pulse outage pages once, through the
 watchdogs below, instead of as an incident on whichever rule failed to
-evaluate. (Grafana's provisioning API accepts Keep last state, but the Atlas
-Grafana tool only sets Normal, Alerting or Error.) The `-prod`, `-stg` and `-can` copies of
+evaluate. Atlas's `grafana__alerting_rules_write` sets only Normal, Alerting
+or Error, so set Keep last state through Grafana's provisioning API with
+Atlas's `grafana__grafana_api_request`: `PUT
+/api/v1/provisioning/alert-rules/<uid>` with the whole rule JSON as the body
+and the `X-Disable-Provenance: true` header, which keeps the rule editable in
+the UI, then `GET` it back. The `-prod`, `-stg` and `-can` copies of
 `pulse-scan-memory-rejections` and `pulse-datanode-telemetry-missing` also keep
 **Error: Error**, since they watch Pulse itself.
 

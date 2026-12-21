@@ -318,9 +318,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		} else if waiting {
 			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
+		hadVM := r.Store.Get(pod.Namespace, pod.Name) != nil
+		teardownStart := time.Now()
 		if err := r.deletePod(ctx, pod); err != nil {
 			logger.Error(err, "delete failed; will retry")
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+		// The host's sandbox capacity check counts a deleted Pod until its
+		// finalizer comes off just below, so this is when its VM slot is
+		// free. On 2026-12-04 a create on larch b03 was refused 39 s after
+		// the warm runner it waited for was retired, and nothing said how
+		// long that runner's VM took to go.
+		if hadVM {
+			logger.Info("pod VM torn down",
+				"teardown", time.Since(teardownStart).Round(time.Millisecond).String(),
+				"sinceDeletion", time.Since(pod.DeletionTimestamp.Time).Round(time.Millisecond).String())
 		}
 		if err := r.completePodDeletion(ctx, pod); err != nil {
 			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
@@ -521,6 +533,18 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 		env["TUIST_ACTIONS_CACHE_URL"] = ActionsCacheGuestURL
 	}
 
+	// A pool can give its guests a bigger disk than the image's
+	// (RunnerPoolSpec.PodDiskGB, rendered as this annotation), resized below.
+	// TUIST_GUEST_DISK_GROW tells the guest whether to look for that space:
+	// the look runs before the first poll and costs seconds of diskutil on a
+	// disk the host never grew. The guest still looks when the variable is
+	// missing, so an image newer than this host keeps growing its disk.
+	diskGB, diskErr := guestDiskGBFromPod(pod)
+	env["TUIST_GUEST_DISK_GROW"] = "0"
+	if diskErr == nil && diskGB > 0 {
+		env["TUIST_GUEST_DISK_GROW"] = "1"
+	}
+
 	vmName := VMNameForPod(pod)
 	envDir, err := r.Tart.StageEnvFile(vmName, env)
 	if err != nil {
@@ -626,12 +650,10 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 			return fmt.Errorf("tart set: %w", err)
 		}
 	}
-	// A pool can give its guests a bigger disk than the image's
-	// (RunnerPoolSpec.PodDiskGB, rendered as this annotation). The guest
-	// grows its APFS container into the space at boot, before it polls.
-	// Best-effort: on error the VM boots on the image's disk, which is what
-	// every guest had before, rather than leaving the Pod stuck.
-	diskGB, err := guestDiskGBFromPod(pod)
+	// The guest grows its APFS container into the space at boot, before it
+	// polls. Best-effort: on error the VM boots on the image's disk, which is
+	// what every guest had before, rather than leaving the Pod stuck.
+	err = diskErr
 	if err == nil && diskGB > 0 {
 		err = r.Tart.ResizeDisk(ctx, vmName, diskGB)
 	}
@@ -759,7 +781,7 @@ func goldenNodeLabel(vmName string) (string, bool) {
 // restarts and GC evictions without any shared in-memory state to keep
 // consistent.
 func GoldenNodeLabels(ctx context.Context, t *tart.Client) (map[string]string, error) {
-	vms, err := t.List(ctx)
+	vms, err := t.ListLocal(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -905,7 +927,7 @@ func (r *Reconciler) ensureGolden(ctx context.Context, image string) (name strin
 func (r *Reconciler) materializeGolden(ctx context.Context, image, name string) error {
 	r.pullMu.Lock()
 	defer r.pullMu.Unlock()
-	pulled, err := r.pullGoldenImage(ctx, image)
+	pulled, err := r.pullGoldenImage(ctx, image, true)
 	if err != nil {
 		return err
 	}
@@ -934,14 +956,14 @@ func (r *Reconciler) recordGolden(ctx context.Context) {
 // does or a cache's pull fails. The golden keeps the name image gives it, so
 // where the bytes came from changes nothing a Pod, a Node label or the GC
 // keys on.
-func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePull, error) {
+func (r *Reconciler) pullGoldenImage(ctx context.Context, image string, reclaim bool) (imagePull, error) {
 	logger := log.FromContext(ctx)
 	mirrors, err := r.Images.sources(ctx, image)
 	if err != nil {
 		return imagePull{}, err
 	}
 	for _, pull := range mirrors {
-		err := r.pullWithReclaim(ctx, pull)
+		err := r.pullWithReclaim(ctx, pull, reclaim)
 		if err == nil {
 			return pull, nil
 		}
@@ -951,7 +973,7 @@ func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePu
 		logger.Error(err, "pull from the rack image cache failed; pulling from the upstream", "image", image, "mirror", pull.mirror)
 	}
 	upstream := imagePull{ref: image}
-	if err := r.pullWithReclaim(ctx, upstream); err != nil {
+	if err := r.pullWithReclaim(ctx, upstream, reclaim); err != nil {
 		return imagePull{}, err
 	}
 	return upstream, nil
@@ -962,7 +984,7 @@ func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePu
 // the digest's first provision. RunOnceReclaim is the aggressive variant:
 // under genuine no-space it evicts even within-retention unreferenced
 // goldens, which a non-aggressive pass would keep.
-func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull) error {
+func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull, reclaim bool) error {
 	source := "upstream"
 	if pull.mirror != "" {
 		source = "mirror"
@@ -973,7 +995,7 @@ func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull) error 
 	if err == nil {
 		return nil
 	}
-	if r.GC == nil || !IsNoSpaceError(err) {
+	if !reclaim || r.GC == nil || !IsNoSpaceError(err) {
 		return fmt.Errorf("tart pull: %w", err)
 	}
 	r.GC.RunOnceReclaim(ctx)
@@ -2177,8 +2199,9 @@ func (s *Store) Snapshot() map[string]*Entry {
 }
 
 // nodeAccessRetry is how long to wait before retrying a Pod whose references
-// this host may not read yet: 2 s, doubling with each 403 in a row, up to
-// the usual 30 s.
+// this host may not read yet: 250 ms, doubling with each 403 in a row, up to
+// the usual 30 s. The grant usually lands within a second of the bind, and a
+// cold runner's whole boot waits on it, so the first retries are short.
 func (r *Reconciler) nodeAccessRetry(uid types.UID) time.Duration {
 	r.accessMu.Lock()
 	defer r.accessMu.Unlock()
@@ -2187,7 +2210,7 @@ func (r *Reconciler) nodeAccessRetry(uid types.UID) time.Duration {
 	}
 	n := r.accessWaits[uid]
 	r.accessWaits[uid] = n + 1
-	retry := 2 * time.Second
+	retry := 250 * time.Millisecond
 	for i := 0; i < n && retry < 30*time.Second; i++ {
 		retry *= 2
 	}

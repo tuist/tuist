@@ -31,6 +31,7 @@ blocked_account_handles = [
   "support",
   "faq",
   "terms",
+  "zero-to-bazel",
   "privacy",
   "cookie",
   "legal",
@@ -112,6 +113,7 @@ blocked_account_handles = [
   "maintenance",
   "changelog",
   "roadmap",
+  "wrapped",
   "beta",
   "alpha",
   "test",
@@ -228,6 +230,43 @@ config :esbuild,
     ],
     cd: Path.expand("../assets/apidocs", __DIR__),
     env: %{"NODE_PATH" => "#{Path.expand("../deps", __DIR__)}:#{node_modules_path}"}
+  ],
+  # MCP Apps views (`Tuist.MCP.Components.Resources`). Hosts render them in a
+  # sandbox that blocks outside origins, so fonts, icons and images are inlined
+  # and the server serves the bundle as one HTML document. Output stays out of
+  # priv/static: it is served as an MCP resource, not over HTTP.
+  mcp_apps: [
+    args: [
+      "preview.ts",
+      "test_run.ts",
+      "test_case.ts",
+      "build_analytics.ts",
+      "build_timeline.ts",
+      "build.ts",
+      "bundle.ts",
+      "device_screen.ts",
+      "flaky_tests.ts",
+      "module_cache.ts",
+      "selective_testing.ts",
+      "--bundle",
+      "--format=esm",
+      "--target=es2020",
+      "--loader:.svg=text",
+      "--loader:.woff2=dataurl",
+      "--outdir=../../priv/mcp_apps",
+      "--alias:noora/icons=#{Path.expand("../../noora/lib/noora/icons", __DIR__)}",
+      "--alias:noora/noora.css=#{noora_static_path}/noora.css"
+    ],
+    cd: Path.expand("../assets/mcp_apps", __DIR__),
+    env: %{"NODE_PATH" => node_modules_path}
+  ],
+  # Zero to Bazel stands apart from the Tuist dashboard and marketing site:
+  # only the LiveView client and its own stylesheet, no Noora.
+  zero_to_bazel: [
+    args:
+      ~w(zero_to_bazel.js --bundle --target=es2017 --outdir=../../priv/static/zero-to-bazel/assets --entry-names=bundle),
+    cd: Path.expand("../assets/zero_to_bazel", __DIR__),
+    env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]
 
 config :excellent_migrations, start_after: "20240926093919"
@@ -355,6 +394,9 @@ config :logger, :console,
     :connection_id,
     :reported_pod,
     :reported_pool,
+    # A sandbox node's report about a sandbox placed on another node.
+    :assigned_node,
+    :reported_state,
     :binding,
     :open_sessions,
     :reason,
@@ -419,6 +461,8 @@ config :logger, :console,
     :reconciling,
     # Tuist.Sandboxes structured fields
     :sandbox_id,
+    :assigned_node,
+    :reported_state,
     :agent_environment_id,
     :anthropic_environment_id,
     :environment_id,
@@ -428,7 +472,13 @@ config :logger, :console,
     :boot_ms,
     :restore_ms,
     :admit_ms,
+    # Where a slow resume admission spent it (`Tuist.Sandboxes.Capacity`)
+    :phases_ms,
     :node_call_ms,
+    # A slow call to a node and its round trip (`Tuist.Sandboxes.Nodes`)
+    :node_op,
+    :round_trip_ms,
+    :node_ms,
     :placement_ms,
     # Each connected macOS host's warm VM and why it was or was not chosen
     :shape,
@@ -438,6 +488,10 @@ config :logger, :console,
     :snapshot_ms,
     :mem_bytes,
     :disks_synced,
+    # Which check refused a disk snapshot's room on its node
+    :ceiling_bytes,
+    :fits_budget,
+    :fits_filesystem,
     :from_archive,
     :archive_key,
     :archive_bytes,
@@ -563,6 +617,8 @@ config :tuist, :runner_air_fleet_share_percent, 15
 # billing period. Each must match the first tier of the environment's runner
 # Stripe Price for that platform; see `Tuist.Runners.Allowance`.
 config :tuist, :runner_free_monthly_minutes, 100
+# Platforms whose pools' learned warm floors grow within hours of a new burst pattern (Tuist.Runners.LearnedWarmFloors).
+config :tuist, :runner_learned_warm_floor_fast_growth_platforms, [:linux]
 config :tuist, :runner_linux_free_monthly_minutes, 2_500
 
 # Linux OS catalog: the Ubuntu releases a Linux profile can run on. Same
@@ -636,8 +692,9 @@ config :tuist, :runner_macos_shapes, [
 # in step with that catalog. Exactly one entry should carry
 # `default: true`.
 config :tuist, :runner_macos_xcode_versions, [
-  %{xcode_version: "27.3-beta"},
-  %{xcode_version: "27.2", default: true},
+  %{xcode_version: "27.3", default: true},
+  %{xcode_version: "27.3-rc"},
+  %{xcode_version: "27.2"},
   %{xcode_version: "27.1"},
   %{xcode_version: "27.0"},
   %{xcode_version: "26.6"},
@@ -685,7 +742,6 @@ config :tuist, :urls,
   linkedin: "https://www.linkedin.com/company/tuistio",
   newsletter: "https://lists.tuist.dev/subscription/form",
   podcast: "https://podcast.tuist.dev",
-  peertube: "https://videos.tuist.dev",
   status: "https://status.tuist.dev",
   get_started: "https://tuist.dev/en/docs",
   forum: "https://community.tuist.dev",

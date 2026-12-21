@@ -6,11 +6,8 @@ defmodule Tuist.Authorization do
 
   object :run do
     action :create do
-      desc("Allows users of a project to create a run.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to create a run.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to create runs.")
+      allow([:authenticated_as_user, permits: "project:runs:write"])
 
       desc(
         "Allows the authenticated project to create the run if it matches the project for which the run is being created."
@@ -26,14 +23,8 @@ defmodule Tuist.Authorization do
       desc("Allows the authenticated subject to read a project's run if the project is public.")
       allow(:public_project)
 
-      desc("Allows users of a project to read a run.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to read a run.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of a project to read a run.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of a project to read runs.")
+      allow([:authenticated_as_user, permits: "project:runs:read"])
 
       desc("Allows the authenticated project to read the run if it matches the project whose run is being read.")
 
@@ -47,12 +38,24 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_account, scopes_permit: "project:runs:write"])
     end
 
-    action :update do
-      desc("Allows users of a project to update a run.")
-      allow([:authenticated_as_user, user_role: :user])
+    # The session archive holds the CLI's logs and HTTP traffic for the run, and archives
+    # uploaded by CLIs before body redaction contain credentials. Unlike `:read`, it is
+    # never granted by a project being public, nor by an operator grant.
+    action :read_session do
+      desc("Allows members of a project to download run session archives.")
+      allow([:authenticated_as_user, permits: "project:runs:read_session"])
 
-      desc("Allows the admin of a project to update a run.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows the authenticated project to download the session archives of its own runs.")
+      allow([:authenticated_as_project, :projects_match])
+
+      desc("Allows an account token with project:runs:read or project:runs:write scope to download session archives.")
+      allow([:authenticated_as_account, scopes_permit: "project:runs:read"])
+      allow([:authenticated_as_account, scopes_permit: "project:runs:write"])
+    end
+
+    action :update do
+      desc("Allows members of a project to update runs.")
+      allow([:authenticated_as_user, permits: "project:runs:write"])
 
       desc("Allows the authenticated project to update the run if it matches the project whose run is being read.")
 
@@ -65,11 +68,8 @@ defmodule Tuist.Authorization do
 
   object :bundle do
     action :create do
-      desc("Allows users of a project to create a bundle.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to create a bundle.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to create bundles.")
+      allow([:authenticated_as_user, permits: "project:bundles:write"])
 
       desc(
         "Allows the authenticated project to create the bundle if it matches the project for which the bundle is being created."
@@ -86,14 +86,8 @@ defmodule Tuist.Authorization do
 
       allow(:public_project)
 
-      desc("Allows users of a project to read a bundle.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to read a bundle.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of a project to read a bundle.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of a project to read bundles.")
+      allow([:authenticated_as_user, permits: "project:bundles:read"])
 
       desc("Allows the authenticated project to read the bundle if it matches the project whose bundle is being read.")
 
@@ -110,11 +104,8 @@ defmodule Tuist.Authorization do
     action :delete do
       desc("Bundle deletion is dashboard-only and is not available to project or account tokens.")
 
-      desc("Allows users of a project to delete a bundle.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to delete a bundle.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to delete bundles.")
+      allow([:authenticated_as_user, permits: "project:bundles:delete"])
 
       desc("Allows users with ops write access to delete any bundle.")
       allow([:authenticated_as_user, :ops_write_access])
@@ -123,11 +114,8 @@ defmodule Tuist.Authorization do
 
   object :account do
     action :cache_create do
-      desc("Allows users of an account to create entries in the account cache.")
-      allow([:authenticated_as_user, :cache_write_policy_permits_subject, user_role: :user])
-
-      desc("Allows the admin of an account to create entries in the account cache.")
-      allow([:authenticated_as_user, :cache_write_policy_permits_subject, user_role: :admin])
+      desc("Allows members of an account to create entries in the account cache.")
+      allow([:authenticated_as_user, :cache_write_policy_permits_subject, permits: "account:cache:write"])
 
       desc(
         "Allows an account token with account:cache:write scope to create entries in its own account's cache, or, for a user-issued token, in an account its issuer can write to."
@@ -142,14 +130,8 @@ defmodule Tuist.Authorization do
     end
 
     action :cache_read do
-      desc("Allows users of an account to read the account cache.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read the account cache.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to read the account cache.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to read the account cache.")
+      allow([:authenticated_as_user, permits: "account:cache:read"])
 
       desc("Allows an account token with account:cache:read or account:cache:write scope to read account cache.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:cache:read"])
@@ -157,14 +139,8 @@ defmodule Tuist.Authorization do
     end
 
     action :cache_endpoint_read do
-      desc("Allows users of an account to discover its cache endpoints.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to discover its cache endpoints.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to discover its cache endpoints.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to discover the account's cache endpoints.")
+      allow([:authenticated_as_user, permits: "account:cache:read"])
 
       desc("Allows an authenticated project to discover cache endpoints for its own account.")
       allow([:authenticated_as_project, :accounts_match])
@@ -178,56 +154,135 @@ defmodule Tuist.Authorization do
     end
 
     action :update do
-      desc("Allows the admin of an account to update its settings.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to update the account's settings.")
+      allow([:authenticated_as_user, permits: "account:organization:write"])
 
       desc("Allows users with ops write access to update any account's settings.")
       allow([:authenticated_as_user, :ops_write_access])
     end
 
+    action :authentication_update do
+      desc("Allows members of an account to manage single sign-on, SCIM and login domains.")
+
+      allow([:authenticated_as_user, permits: "account:authentication:write"])
+
+      desc("Allows users with ops write access to manage single sign-on, SCIM and login domains on any account.")
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
+    action :workload_identities_update do
+      desc("Allows members of an account to manage workload identity trust policies.")
+
+      allow([:authenticated_as_user, permits: "account:workload_identities:write"])
+
+      desc("Allows users with ops write access to manage workload identity trust policies on any account.")
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
+    action :integrations_update do
+      desc("Allows members of an account to manage the GitHub app, Origin, Entire and other integration installations.")
+
+      allow([:authenticated_as_user, permits: "account:integrations:write"])
+
+      desc(
+        "Allows users with ops write access to manage the GitHub app, Origin, Entire and other integration installations on any account."
+      )
+
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
+    action :agent_integrations_update do
+      desc(
+        "Allows members of an account to manage Amp, Claude, Devin and Gemini connections, which give agents account-wide CI access."
+      )
+
+      allow([:authenticated_as_user, permits: "account:agent_integrations:write"])
+
+      desc(
+        "Allows users with ops write access to manage Amp, Claude, Devin and Gemini connections, which give agents account-wide CI access on any account."
+      )
+
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
+    action :webhooks_update do
+      desc("Allows members of an account to manage webhook endpoints and their deliveries.")
+
+      allow([:authenticated_as_user, permits: "account:webhooks:write"])
+
+      desc("Allows users with ops write access to manage webhook endpoints and their deliveries on any account.")
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
+    action :ai_update do
+      desc("Allows members of an account to manage the organization AI configuration.")
+      allow([:authenticated_as_user, permits: "account:ai:write"])
+
+      desc("Allows users with ops write access to manage the organization AI configuration on any account.")
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
+    action :cache_settings_update do
+      desc("Allows members of an account to manage the cache write policy and custom cache endpoints.")
+
+      allow([:authenticated_as_user, permits: "account:cache_settings:write"])
+
+      desc(
+        "Allows users with ops write access to manage the cache write policy and custom cache endpoints on any account."
+      )
+
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
+    action :sandbox_settings_update do
+      desc("Allows members of an account to manage sandbox settings, prebuilds and integration sandboxes.")
+
+      allow([:authenticated_as_user, permits: "account:sandbox_settings:write"])
+
+      desc(
+        "Allows users with ops write access to manage sandbox settings, prebuilds and integration sandboxes on any account."
+      )
+
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
     action :delete do
-      desc("Allows the admin of an account to delete the account.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to delete the account.")
+      allow([:authenticated_as_user, permits: "account:organization:delete"])
     end
   end
 
   object :account_token do
     action :create do
-      desc("Allows the admin of an account to create an account token.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to create account tokens.")
+      allow([:authenticated_as_user, permits: "account:tokens:write"])
     end
 
     action :read do
-      desc("Allows users of an account to read account tokens.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read account tokens.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to read account tokens.")
+      allow([:authenticated_as_user, permits: "account:tokens:read"])
 
       desc("Allows users with ops access to read any account tokens.")
       allow([:authenticated_as_user, :ops_access])
     end
 
     action :delete do
-      desc("Allows the admin of an account to delete account tokens.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to delete account tokens.")
+      allow([:authenticated_as_user, permits: "account:tokens:write"])
     end
   end
 
   object :artifact do
     action :create do
-      desc("Artifact publication uses existing preview-write permissions.")
-      allow([:authenticated_as_user, user_role: :user])
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to publish artifacts.")
+      allow([:authenticated_as_user, permits: "project:previews:write"])
       allow([:authenticated_as_project, :projects_match])
       allow([:authenticated_as_account, scopes_permit: "project:previews:write"])
     end
 
     action :read do
-      desc("Artifact closures stay private, including in public projects.")
-      allow([:authenticated_as_user, user_role: :user])
-      allow([:authenticated_as_user, user_role: :admin])
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of a project to read artifacts.")
+      allow([:authenticated_as_user, permits: "project:previews:read"])
       allow([:authenticated_as_user, :ops_access])
       allow([:authenticated_as_project, :projects_match])
       allow([:authenticated_as_account, scopes_permit: "project:previews:read"])
@@ -237,11 +292,8 @@ defmodule Tuist.Authorization do
 
   object :preview do
     action :create do
-      desc("Allows users of a project to create a preview.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to create a preview.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to create previews.")
+      allow([:authenticated_as_user, permits: "project:previews:write"])
 
       desc(
         "Allows the authenticated project to create the preview if it matches the project for which the preview is being created."
@@ -258,14 +310,8 @@ defmodule Tuist.Authorization do
 
       allow(:public_project)
 
-      desc("Allows users of a project to read a preview.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to read a preview.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of a project to read a preview.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of a project to read previews.")
+      allow([:authenticated_as_user, permits: "project:previews:read"])
 
       desc("Allows the authenticated project to read the preview if it matches the project whose preview is being read.")
 
@@ -280,11 +326,8 @@ defmodule Tuist.Authorization do
     end
 
     action :delete do
-      desc("Allows users of a project to delete a preview.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to delete a preview.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to delete previews.")
+      allow([:authenticated_as_user, permits: "project:previews:delete"])
 
       desc(
         "Allows the authenticated project to delete the preview if it matches the project whose preview is being deleted."
@@ -304,19 +347,14 @@ defmodule Tuist.Authorization do
   object :notification do
     action :preview_published do
       desc("Allows members of a project's account to be notified when one of its previews is published.")
-      allow([:authenticated_as_user, user_role: :user])
-      allow([:authenticated_as_user, user_role: :admin])
-      allow([:authenticated_as_user, user_role: :viewer])
+      allow([:authenticated_as_user, permits: "project:notifications:subscribe"])
     end
   end
 
   object :project do
     action :cache_create do
-      desc("Allows users of a project's account to create entries in the project cache.")
-      allow([:authenticated_as_user, :cache_write_policy_permits_subject, user_role: :user])
-
-      desc("Allows the admin of a project's account to create entries in the project cache.")
-      allow([:authenticated_as_user, :cache_write_policy_permits_subject, user_role: :admin])
+      desc("Allows members of a project's account to create entries in the project cache.")
+      allow([:authenticated_as_user, :cache_write_policy_permits_subject, permits: "project:cache:write"])
 
       desc(
         "Allows the authenticated project to create cache entries if it matches the project whose cache is being written."
@@ -332,14 +370,8 @@ defmodule Tuist.Authorization do
       desc("Allows the authenticated subject to read a project's cache if the project is public.")
       allow(:public_project)
 
-      desc("Allows users of a project's account to read the project cache.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project's account to read the project cache.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of a project's account to read the project cache.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of a project's account to read the project cache.")
+      allow([:authenticated_as_user, permits: "project:cache:read"])
 
       desc("Allows the authenticated project to read the cache if it matches the project whose cache is being read.")
 
@@ -354,11 +386,8 @@ defmodule Tuist.Authorization do
     end
 
     action :cache_update do
-      desc("Allows users of a project's account to update project cache.")
-      allow([:authenticated_as_user, :cache_write_policy_permits_subject, user_role: :user])
-
-      desc("Allows the admin of a project's account to update project cache.")
-      allow([:authenticated_as_user, :cache_write_policy_permits_subject, user_role: :admin])
+      desc("Allows members of a project's account to update the project cache.")
+      allow([:authenticated_as_user, :cache_write_policy_permits_subject, permits: "project:cache:write"])
 
       desc("Allows the authenticated project to update project cache if it matches the project.")
       allow([:authenticated_as_project, :projects_match])
@@ -368,11 +397,8 @@ defmodule Tuist.Authorization do
     end
 
     action :create do
-      desc("Allows users of an account to create a project.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to create a project.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to create projects.")
+      allow([:authenticated_as_user, permits: "account:projects:create"])
 
       desc(
         "Allows an account token with project:admin:write scope and access to all of the account's projects to create a project in its account."
@@ -388,14 +414,8 @@ defmodule Tuist.Authorization do
     end
 
     action :read do
-      desc("Allows users of an account to read projects.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read projects.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to read projects.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to read its projects.")
+      allow([:authenticated_as_user, permits: "project:admin:read"])
 
       desc("Allows users with ops access to read any projects.")
       allow([:authenticated_as_user, :ops_access])
@@ -406,8 +426,8 @@ defmodule Tuist.Authorization do
     end
 
     action :update do
-      desc("Allows the admin of an account to update a project.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to update its projects.")
+      allow([:authenticated_as_user, permits: "project:admin:write"])
 
       desc("Allows an account token with project:admin:write scope to update a project it can access.")
 
@@ -419,9 +439,32 @@ defmodule Tuist.Authorization do
       ])
     end
 
+    # Queuing a remote build hands the job a clone token for the project's
+    # repository and a token that writes its Previews, builds and tests, and
+    # runs an uploaded patch, so a token restricted to other projects may not.
+    action :remote_build do
+      desc("Allows members of a project's account to build the project on the account's runners.")
+      allow([:authenticated_as_user, permits: "account:remote_builds:write"])
+
+      desc("Allows users with ops write access to build any project on its account's runners.")
+      allow([:authenticated_as_user, :ops_write_access])
+
+      desc(
+        "Allows an account token with account:runners:write scope to build a project it can access, when the user it was issued to, if any, administers the account."
+      )
+
+      allow([:authenticated_as_account, issuer_role: :admin, scopes_permit: "account:runners:write"])
+
+      desc(
+        "Allows an account token with account:remote_builds:write scope to build a project it can access, when the user it was issued to, if any, administers the account."
+      )
+
+      allow([:authenticated_as_account, issuer_role: :admin, scopes_permit: "account:remote_builds:write"])
+    end
+
     action :delete do
-      desc("Allows the admin of an account to delete a project.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to delete its projects.")
+      allow([:authenticated_as_user, permits: "project:delete"])
 
       desc("Allows an account token with project:admin:write scope to delete a project it can access.")
 
@@ -439,14 +482,8 @@ defmodule Tuist.Authorization do
       desc("Allows anyone to read a public project dashboard.")
       allow(:public_project)
 
-      desc("Allows users of an account to read private project dashboards.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read private project dashboards.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to read private project dashboards.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to read its private project dashboards.")
+      allow([:authenticated_as_user, permits: "project:dashboard:read"])
 
       desc("Allows users with ops access to read any dashboard.")
       allow([:authenticated_as_user, :ops_access])
@@ -464,14 +501,8 @@ defmodule Tuist.Authorization do
       desc("Allows anyone to read a public account's non-admin dashboards.")
       allow(:public_account)
 
-      desc("Allows users of an account to read its dashboards.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read its dashboards.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to read its dashboards.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to read its dashboards.")
+      allow([:authenticated_as_user, permits: "project:dashboard:read"])
 
       desc("Allows users with ops access to read any account dashboard.")
       allow([:authenticated_as_user, :ops_access])
@@ -481,7 +512,7 @@ defmodule Tuist.Authorization do
   object :billing do
     action :read do
       desc("Allows admins to read billing information for Tuist hosted accounts.")
-      allow([:authenticated_as_user, :billing_access])
+      allow([:authenticated_as_user, :billing_available, permits: "account:billing:read"])
 
       desc("Allows users with ops access to read any billing information.")
       allow([:authenticated_as_user, :ops_access])
@@ -489,18 +520,12 @@ defmodule Tuist.Authorization do
 
     action :update do
       desc("Allows admins to update billing information for Tuist hosted accounts.")
-      allow([:authenticated_as_user, :billing_access])
+      allow([:authenticated_as_user, :billing_available, permits: "account:billing:write"])
     end
 
     action :usage_read do
-      desc("Allows users of an account to read organization token usage.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read organization token usage.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to read organization token usage.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to read organization token usage.")
+      allow([:authenticated_as_user, permits: "account:usage:read"])
 
       desc("Allows users with ops access to read any organization token usage.")
       allow([:authenticated_as_user, :ops_access])
@@ -509,14 +534,8 @@ defmodule Tuist.Authorization do
 
   object :projects do
     action :read do
-      desc("Allows users of an account to read projects.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read projects.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to read projects.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to read its projects.")
+      allow([:authenticated_as_user, permits: "project:admin:read"])
 
       desc("Allows users with ops access to read any projects.")
       allow([:authenticated_as_user, :ops_access])
@@ -531,15 +550,8 @@ defmodule Tuist.Authorization do
       desc("Allows anyone to read runner state for a public account.")
       allow(:public_account)
 
-      desc("Allows users of an account to read runner jobs, workflows, and live runner state.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read runner jobs, workflows, and live runner state.")
-
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to read runner jobs, workflows, and live runner state.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to read runner jobs, workflows, and live runner state.")
+      allow([:authenticated_as_user, permits: "account:runners:read"])
 
       desc("Allows users with ops access to read runner jobs, workflows, and live runner state.")
       allow([:authenticated_as_user, :ops_access])
@@ -547,14 +559,57 @@ defmodule Tuist.Authorization do
       desc("Allows an account token with account:runners:read or account:runners:write scope to read runner state.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+
+      desc(
+        "Allows an account token with account:remote_builds:write scope to read runner state, so it can follow the builds it starts."
+      )
+
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
+    end
+
+    # A remote build runs a working tree's uncommitted changes, so its job and
+    # logs stay with the account's members even when the account is public,
+    # as its Preview does.
+    action :remote_build_read do
+      desc("Allows members of an account to read its remote builds' jobs and logs.")
+      allow([:authenticated_as_user, permits: "account:remote_builds:read"])
+
+      desc("Allows users with ops access to read any remote build's job and logs.")
+      allow([:authenticated_as_user, :ops_access])
+
+      desc("Allows an account token with account:runners:read or account:runners:write scope to read remote builds.")
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+
+      desc("Allows an account token with account:remote_builds:write scope to read remote builds.")
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
+    end
+
+    # Starting and cancelling remote builds, without the rest of :update
+    # (runner profiles, other API jobs, volumes, secrets). Agents get this
+    # through account:remote_builds:write; the project's :remote_build check
+    # still applies to every build.
+    action :remote_build_write do
+      desc("Allows members of an account to start and cancel its remote builds.")
+      allow([:authenticated_as_user, permits: "account:remote_builds:write"])
+
+      desc("Allows users with ops write access to start and cancel any account's remote builds.")
+      allow([:authenticated_as_user, :ops_write_access])
+
+      desc(
+        "Allows an account token with account:runners:write or account:remote_builds:write scope to start and cancel the account's remote builds."
+      )
+
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
     end
 
     action :update do
       desc(
-        "Allows the admin of an account to manage its runner profiles, run and cancel API jobs, and clear its runner volumes."
+        "Allows members of an account to manage its runner profiles, run and cancel API jobs, and clear its runner volumes."
       )
 
-      allow([:authenticated_as_user, user_role: :admin])
+      allow([:authenticated_as_user, permits: "account:runners:write"])
 
       desc("Allows users with ops write access to manage any account's runner profiles and runner volumes.")
       allow([:authenticated_as_user, :ops_write_access])
@@ -571,35 +626,25 @@ defmodule Tuist.Authorization do
     # permission from reading runner state and is deliberately withheld from
     # read-only viewers.
     action :interactive_access do
-      desc("Allows users of an account to attach an interactive shell or VNC session to its runners.")
-      allow([:authenticated_as_user, user_role: :user])
+      desc("Allows members of an account to attach an interactive shell or VNC session to its runners.")
 
-      desc("Allows the admin of an account to attach an interactive shell or VNC session to its runners.")
-      allow([:authenticated_as_user, user_role: :admin])
+      allow([:authenticated_as_user, permits: "account:runners:interactive"])
     end
   end
 
   object :sandboxes do
     action :read do
-      desc("Allows users of an account to see its sandboxes and their project snapshots.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to see its sandboxes and their project snapshots.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to see its sandboxes and their project snapshots.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to see its sandboxes and their project snapshots.")
+      allow([:authenticated_as_user, permits: "account:sandboxes:read"])
 
       desc("Allows users with ops access to see any account's sandboxes.")
       allow([:authenticated_as_user, :ops_access])
     end
 
     action :update do
-      desc("Allows users of an account to pause, resume, archive and delete its sandboxes and project snapshots.")
-      allow([:authenticated_as_user, user_role: :user])
+      desc("Allows members of an account to pause, resume, archive and delete its sandboxes and project snapshots.")
 
-      desc("Allows the admin of an account to pause, resume, archive and delete its sandboxes and project snapshots.")
-      allow([:authenticated_as_user, user_role: :admin])
+      allow([:authenticated_as_user, permits: "account:sandboxes:manage"])
 
       desc("Allows users with ops write access to pause, resume and delete any account's sandboxes.")
       allow([:authenticated_as_user, :ops_write_access])
@@ -607,16 +652,10 @@ defmodule Tuist.Authorization do
 
     action :write do
       desc(
-        "Allows users of an account to create, use and manage its sandboxes through the API and run commands in them, except in sandboxes that serve an integration, which only admins reach inside."
+        "Allows members of an account to create, use and manage its sandboxes through the API and run commands in them, except in sandboxes that serve an integration, which only admins reach inside."
       )
 
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc(
-        "Allows the admin of an account to create, use and manage its sandboxes through the API and run commands in them."
-      )
-
-      allow([:authenticated_as_user, user_role: :admin])
+      allow([:authenticated_as_user, permits: "account:sandboxes:write"])
 
       desc(
         "Allows an account token with account:sandboxes:write scope to do what a user of the account can: create, use and manage its sandboxes through the API and run commands in them, except in sandboxes that serve an integration."
@@ -637,14 +676,8 @@ defmodule Tuist.Authorization do
 
   object :organization do
     action :read do
-      desc("Allows users of an account to read organization info.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to read organization info.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to read organization info.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to read organization info.")
+      allow([:authenticated_as_user, permits: "account:organization:read"])
 
       desc("Allows users with ops access to read any organization info.")
       allow([:authenticated_as_user, :ops_access])
@@ -658,28 +691,28 @@ defmodule Tuist.Authorization do
     end
 
     action :update do
-      desc("Allows the admin of an account to update organization info.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to update organization info.")
+      allow([:authenticated_as_user, permits: "account:organization:write"])
     end
 
     action :delete do
-      desc("Allows the admin of an account to delete organization.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to delete the organization.")
+      allow([:authenticated_as_user, permits: "account:organization:delete"])
     end
   end
 
   object :invitation do
     action :create do
-      desc("Allows the admin of an account to create invitations.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to create invitations.")
+      allow([:authenticated_as_user, permits: "account:invitations:write"])
 
       desc("Allows an account token with account:members:write scope to create invitations.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:members:write"])
     end
 
     action :read do
-      desc("Allows the admin of an account to read invitations.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to read invitations.")
+      allow([:authenticated_as_user, permits: "account:invitations:read"])
 
       desc("Allows users with ops access to read any invitations.")
       allow([:authenticated_as_user, :ops_access])
@@ -690,8 +723,8 @@ defmodule Tuist.Authorization do
     end
 
     action :delete do
-      desc("Allows the admin of an account to delete invitations.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to delete invitations.")
+      allow([:authenticated_as_user, permits: "account:invitations:write"])
 
       desc("Allows an account token with account:members:write scope to delete invitations.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:members:write"])
@@ -700,16 +733,16 @@ defmodule Tuist.Authorization do
 
   object :member do
     action :update do
-      desc("Allows the admin of an account to update members.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to update members.")
+      allow([:authenticated_as_user, permits: "account:members:write"])
 
       desc("Allows an account token with account:members:write scope to update members.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:members:write"])
     end
 
     action :delete do
-      desc("Allows the admin of an account to delete members.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of an account to remove members.")
+      allow([:authenticated_as_user, permits: "account:members:write"])
 
       desc("Allows an account token with account:members:write scope to delete members.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:members:write"])
@@ -721,14 +754,8 @@ defmodule Tuist.Authorization do
       desc("Allows anyone to access public project URLs.")
       allow(:public_project)
 
-      desc("Allows users of an account to access private project URLs.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of an account to access private project URLs.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of an account to access private project URLs.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of an account to access private project URLs.")
+      allow([:authenticated_as_user, permits: "project:dashboard:read"])
     end
   end
 
@@ -745,42 +772,33 @@ defmodule Tuist.Authorization do
 
   object :automation_alert do
     action :create do
-      desc("Allows the admin of a project to create an automation alert.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to create automation alerts.")
+      allow([:authenticated_as_user, permits: "project:alerts:write"])
     end
 
     action :read do
-      desc("Allows users of a project to read automation alerts.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to read automation alerts.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of a project to read automation alerts.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of a project to read automation alerts.")
+      allow([:authenticated_as_user, permits: "project:alerts:read"])
 
       desc("Allows users with ops access to read any automation alerts.")
       allow([:authenticated_as_user, :ops_access])
     end
 
     action :update do
-      desc("Allows the admin of a project to update an automation alert.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to update automation alerts.")
+      allow([:authenticated_as_user, permits: "project:alerts:write"])
     end
 
     action :delete do
-      desc("Allows the admin of a project to delete an automation alert.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to delete automation alerts.")
+      allow([:authenticated_as_user, permits: "project:alerts:write"])
     end
   end
 
   object :test do
     action :create do
-      desc("Allows users of a project to create a test.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to create a test.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to create tests.")
+      allow([:authenticated_as_user, permits: "project:tests:write"])
 
       desc(
         "Allows the authenticated project to create the test if it matches the project for which the test is being created."
@@ -796,14 +814,8 @@ defmodule Tuist.Authorization do
       desc("Allows the authenticated subject to read a project's tests if the project is public.")
       allow(:public_project)
 
-      desc("Allows users of a project to read tests.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to read tests.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of a project to read tests.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of a project to read tests.")
+      allow([:authenticated_as_user, permits: "project:tests:read"])
 
       desc("Allows the authenticated project to read tests if it matches the project.")
       allow([:authenticated_as_project, :projects_match])
@@ -817,11 +829,8 @@ defmodule Tuist.Authorization do
     end
 
     action :update do
-      desc("Allows users of a project to update a tests data.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to update tests data.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to update test data.")
+      allow([:authenticated_as_user, permits: "project:tests:write"])
 
       desc("Allows an account token with project:tests:write scope to update tests data.")
       allow([:authenticated_as_account, scopes_permit: "project:tests:write"])
@@ -830,11 +839,8 @@ defmodule Tuist.Authorization do
 
   object :build do
     action :create do
-      desc("Allows users of a project to create a build.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to create a build.")
-      allow([:authenticated_as_user, user_role: :admin])
+      desc("Allows members of a project to create builds.")
+      allow([:authenticated_as_user, permits: "project:builds:write"])
 
       desc(
         "Allows the authenticated project to create the build if it matches the project for which the build is being created."
@@ -850,14 +856,8 @@ defmodule Tuist.Authorization do
       desc("Allows the authenticated subject to read a project's builds if the project is public.")
       allow(:public_project)
 
-      desc("Allows users of a project to read builds.")
-      allow([:authenticated_as_user, user_role: :user])
-
-      desc("Allows the admin of a project to read builds.")
-      allow([:authenticated_as_user, user_role: :admin])
-
-      desc("Allows read-only viewers of a project to read builds.")
-      allow([:authenticated_as_user, user_role: :viewer])
+      desc("Allows members of a project to read builds.")
+      allow([:authenticated_as_user, permits: "project:builds:read"])
 
       desc("Allows the authenticated project to read builds if it matches the project.")
       allow([:authenticated_as_project, :projects_match])

@@ -5,8 +5,10 @@ import TuistEnvironment
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ServerURLServiceTests {
     let subject = ServerEnvironmentService()
 

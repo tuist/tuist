@@ -338,6 +338,13 @@ if ! proxy_trust_current; then
   fi
 fi
 
+# The origin key policy acts only on writes: rewrite the existing Let's
+# Encrypt Certificates through it, so Certificates a deploy rewrote (ingress-shim
+# resyncs, chart upgrades) keep the mode in platform/origin-certificate-keys.
+# A no-op when that ConfigMap does not exist.
+log "Applying the origin certificate key policy"
+bash "$REPO_ROOT/infra/mise/tasks/k8s/origin-certificate-keys.sh" "$WL_KUBECONFIG" apply
+
 # The Kura gateways on rack nodes (infra/helm/rack-cache-gateways), from the
 # same values, as a release nothing waits on. A rack is down for days at a
 # time, and the wait above holds a DaemonSet until every pod it wants is Ready,

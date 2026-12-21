@@ -153,6 +153,12 @@ A Kata host whose kubelet is v1.36 or newer (`podLevelResourceManagers`) adds:
   best-effort` and `topologyManagerScope: pod`. The Memory Manager stays at
   `None`: the RISE boxes have one NUMA node, so there is nothing to align, and
   the CPU manager allocates the Pod-level CPU set without it.
+- the `prefer-align-cpus-by-uncorecache` CPU manager option (GA in v1.36). A
+  Ryzen 9900X or 9950X has one L3 cache per half of its cores, and packed
+  allocation gives a runner cores from both halves once the first fills
+  (cores 5-8 on a 9900X). On staging those runners built Redis 10% and ran
+  PostHog lint 16% slower than runners within one half. The option keeps a
+  Pod's cores in one L3 when one has room and admits it packed otherwise.
 - Kata's `static_sandbox_resource_mgmt = true`
   (`config.d/50-tuist-static-sandbox.toml`), so the VM is sized once from the
   Pod-level budget: 1 vCPU and 2 GiB for Kata plus the budget. Without it Kata

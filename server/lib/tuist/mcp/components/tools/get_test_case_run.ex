@@ -27,7 +27,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestCaseRun do
         "module_name" => %{"type" => "string"},
         "suite_name" => %{"type" => "string"},
         "status" => %{"type" => "string"},
-        "duration" => %{"type" => "integer"},
+        "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
         "is_ci" => %{"type" => "boolean"},
         "is_flaky" => %{"type" => "boolean"},
         "is_new" => %{"type" => "boolean"},
@@ -55,10 +55,15 @@ defmodule Tuist.MCP.Components.Tools.GetTestCaseRun do
             "type" => "object",
             "properties" => %{
               "repetition_number" => %{"type" => "integer"},
+              "source" => %{"type" => "string", "description" => "run for ordinary attempts, stress for stress reruns."},
+              "test_case_run_argument_id" => %{
+                "type" => ["string", "null"],
+                "description" => "Groups attempts for one parameterized input."
+              },
               "status" => %{"type" => "string"},
-              "duration" => %{"type" => "integer"}
+              "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."}
             },
-            "required" => ["repetition_number", "status", "duration"],
+            "required" => ["repetition_number", "source", "test_case_run_argument_id", "status", "duration"],
             "additionalProperties" => false
           }
         },
@@ -95,7 +100,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestCaseRun do
   @impl EMCP.Tool
   def description,
     do:
-      "Get detailed information about a specific test case run including failures, repetitions and, when the run's coverage-based selection kept the test, why (its reason and the changed file that matched). Use list_test_case_run_attachments to inspect attachments."
+      "Inspect failures, attempts (ms) and coverage selection reasons. If repetitions is empty, answer retry questions with 'unknown', not 'no': attempts may be unreported. A retry pass needs a failure followed by success for the same argument in source=run. Exclude stress reruns. Attachments: list_test_case_run_attachments."
 
   def execute(conn, %{"test_case_run_id" => test_case_run_id}) do
     with {:ok, run, _project} <-
@@ -135,9 +140,13 @@ defmodule Tuist.MCP.Components.Tools.GetTestCaseRun do
              }
            end),
          repetitions:
-           Enum.map(run.repetitions, fn repetition ->
+           run.repetitions
+           |> Enum.sort_by(&{&1.test_case_run_argument_id, &1.source, &1.repetition_number})
+           |> Enum.map(fn repetition ->
              %{
                repetition_number: repetition.repetition_number,
+               source: repetition.source,
+               test_case_run_argument_id: repetition.test_case_run_argument_id,
                status: to_string(repetition.status),
                duration: repetition.duration
              }

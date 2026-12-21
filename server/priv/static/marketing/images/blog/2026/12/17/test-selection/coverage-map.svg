@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 316">
+  <style>
+    svg { --purple: oklch(54.8% 0.266 287.4); --tint: oklch(97.5% 0.012 291.5); }
+    text { font: 500 18px system-ui, sans-serif; fill: #222226; }
+    .heading { font-size: 16px; fill: #67676e; }
+    .file { font: 18px ui-monospace, monospace; }
+    .action { font-size: 16px; font-weight: 600; fill: var(--purple); }
+    .card { fill: white; stroke: #dcdce0; }
+    .selected { fill: var(--tint); stroke: var(--purple); }
+    .link { stroke: #bdbdc5; stroke-width: 2; fill: none; }
+    .trace { stroke: var(--purple); stroke-dasharray: 1; }
+    .baseline { opacity: 0; }
+    @media (prefers-reduced-motion: no-preference) {
+      .baseline { animation: coverage 8s infinite; }
+      .change { animation: change 8s infinite; }
+      .result { animation: result 8s infinite; }
+      .trace { animation: trace 8s ease-in-out infinite; }
+      @keyframes coverage { 0%, 34%, 100% { opacity: 1 } 39%, 94% { opacity: 0 } }
+      @keyframes change { 0%, 39%, 98%, 100% { opacity: 0 } 45%, 92% { opacity: 1 } }
+      @keyframes result { 0%, 58%, 98%, 100% { opacity: 0 } 64%, 92% { opacity: 1 } }
+      @keyframes trace {
+        0% { stroke-dashoffset: -1 }
+        20%, 31%, 60%, 92% { stroke-dashoffset: 0 }
+        41%, 46%, 100% { stroke-dashoffset: 1 }
+      }
+    }
+  </style>
+  <defs>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse">
+      <circle cx="7" cy="7" r="1" fill="#dedee5"/>
+    </pattern>
+    <rect id="test" width="242" height="52" rx="12"/>
+    <rect id="file" width="182" height="52" rx="12"/>
+    <path id="checkout" pathLength="1" d="M206 141 C270 141 260 106 334 106"/>
+    <path id="receipt" pathLength="1" d="M206 141 C270 141 260 176 334 176"/>
+    <path id="address" pathLength="1" d="M206 246 H334"/>
+    <path id="document" d="M0 0h10l6 6v14H0Z M10 0v6h6 M4 11h8m-8 4h6" fill="none" stroke="#71717a" stroke-linejoin="round" stroke-width="1.5"/>
+  </defs>
+  <rect width="600" height="316" fill="#fafafa"/>
+  <rect width="600" height="316" fill="url(#dots)"/>
+  <text class="baseline" x="24" y="44">Coverage on main</text>
+  <text class="change" x="24" y="44">Change on a branch</text>
+  <text class="heading" x="334" y="44">Tests</text>
+  <g class="link">
+    <use href="#checkout"/><use href="#receipt"/><use href="#address"/>
+    <g class="trace">
+      <use href="#checkout"/><use href="#receipt"/><use class="baseline" href="#address"/>
+    </g>
+  </g>
+  <g class="card">
+    <use href="#file" x="24" y="115"/><use href="#file" x="24" y="220"/>
+    <use href="#test" x="334" y="80"/><use href="#test" x="334" y="150"/><use href="#test" x="334" y="220"/>
+  </g>
+  <g class="selected">
+    <use class="change" href="#file" x="24" y="115"/>
+    <g class="result"><use href="#test" x="334" y="80"/><use href="#test" x="334" y="150"/></g>
+  </g>
+  <use href="#document" x="42" y="131"/><use href="#document" x="42" y="236"/>
+  <text class="file" x="70" y="147">rounding.rs</text>
+  <text class="file" x="70" y="252">address.rs</text>
+  <text x="350" y="112">Checkout total</text>
+  <text x="350" y="182">Receipt</text>
+  <text x="350" y="252">Delivery address</text>
+  <g class="result" text-anchor="end">
+    <text class="action" x="560" y="112">Run</text>
+    <text class="action" x="560" y="182">Run</text>
+    <text class="heading" x="560" y="252">Skip</text>
+  </g>
+</svg>

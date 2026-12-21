@@ -16,6 +16,9 @@ defmodule Tuist.Runners.JobLog do
     field :line_number, Ch, type: "UInt32"
     field :ts, Ch, type: "DateTime64(6, 'UTC')"
     field :message, Ch, type: "String"
+    # Step boundaries the Buildkite and GitLab parsers found on this
+    # line; see `Tuist.Runners.JobSteps.record_from_log/3`.
+    field :step_markers, Ch, type: "Array(String)", default: []
     field :inserted_at, Ch, type: "DateTime64(6, 'UTC')"
   end
 end

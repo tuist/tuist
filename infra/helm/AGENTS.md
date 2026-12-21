@@ -16,8 +16,8 @@ The runner queue-time p90 rule is in `k8s-monitoring/runner-queue-time-alert-rul
 tested by `test-runner-queue-time-alert.sh`; it reads a server histogram, so
 renaming its `limit_held` or `platform` tags breaks the rule.
 Runner macOS host-health rules are in `k8s-monitoring/runner-macos-host-alert-rules.json`;
-`test-runner-macos-host-alerts.sh` tests their risk, socket-count and collector
-freshness expressions with promtool. Keep the four `macos_host_*` metric families
+`test-runner-macos-host-alerts.sh` tests their risk, socket-count, collector
+freshness and wired-memory expressions with promtool. Keep the four `macos_host_*` metric families
 in the Mac scrape allow-list. Rule JSON is a Grafana provisioning payload, not a
 Helm-installed resource; publishing it is a separate rollout step.
 
@@ -72,7 +72,7 @@ Helm-installed resource; publishing it is a separate rollout step.
   other images' bursts wait for. Images with a job in most weekday working
   hours keep one: every Tahoe Xcode runs on a bundle, and bundle-27 and
   bundle-26 keep one each (`rackFleet.runners.xcodeOverrides`, default 0).
-  The catalog default is 27.2, but it only seeds new accounts' protected
+  The catalog default is 27.3, but it only seeds new accounts' protected
   `macos` profile; existing accounts' `tuist-macos` stays on 26.6, which
   bundle-26 holds.
   Re-measure from `tuist.runner_jobs` before changing them.
@@ -170,6 +170,16 @@ Helm-installed resource; publishing it is a separate rollout step.
   the tuist release) as the `tuist-xcresult-processor` release, installed with
   `--wait=hookOnly` and reported by a non-gating `kubectl rollout status`.
   A new template the processor needs has to be symlinked into that chart too.
+- Nor is the CloudNativePG Cluster: Helm's wait reads its Ready condition,
+  False through a whole rolling update, and a supervised one waits for a
+  manual promote. Managed values set `postgresql.cnpg.ownRelease`, and
+  `cnpg-cluster/` renders the Cluster (symlinked `postgresql-cnpg.yaml`,
+  guarded by `tuist.rendersCnpgCluster`) as the unwaited
+  `tuist-cnpg-cluster` release; the rest of that template stays in the tuist
+  release. The Cluster always carries `helm.sh/resource-policy: keep`, and
+  `server-deployment.yml` hands it over only after the tuist upgrade
+  succeeded, so an `--atomic` rollback still finds it owned by the tuist
+  release.
 - Embedded object storage uses the same digest-pinned `ghcr.io/coollabsio/minio` community image for the server and bundled `mc` initializer because the upstream Quay images no longer allow anonymous pulls. Keep both image pins aligned and validate changes with `helm:k3s-smoke`; managed environments use external storage.
 - The K3s smoke task builds its MinIO/mc image from checksum-pinned upstream
   release binaries and imports it into the disposable cluster. Existing-context

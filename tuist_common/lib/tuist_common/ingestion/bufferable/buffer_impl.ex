@@ -28,6 +28,10 @@ defmodule TuistCommon.Ingestion.Bufferable.BufferImpl do
 
       def child_spec(child_opts) do
         %{header: header, insert_sql: insert_sql, insert_opts: insert_opts} = opts()
+        {settings, child_opts} = Keyword.pop(child_opts, :settings)
+
+        insert_opts =
+          if settings, do: Keyword.put(insert_opts, :settings, settings), else: insert_opts
 
         child_opts =
           Keyword.merge(child_opts,

@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.ListGradleBuilds do
   @moduledoc """
-  List Gradle build runs for a project. Only available for projects with build_system=gradle. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  List Gradle build runs for a project. Only available for projects with build_system=gradle.
   """
 
   use Tuist.MCP.Tool,
@@ -17,7 +17,7 @@ defmodule Tuist.MCP.Components.Tools.ListGradleBuilds do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "git_branch" => %{
           "type" => "string",
@@ -116,7 +116,7 @@ defmodule Tuist.MCP.Components.Tools.ListGradleBuilds do
   @impl EMCP.Tool
   def description,
     do:
-      "List Gradle build runs for a project. Only available for projects with build_system=gradle. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Compare Gradle builds by requested tasks, status, duration and local and remote task cache hits. Filter by branch, status or tag."
 
   def execute(_conn, args, project) do
     page = MCPTool.page(args)

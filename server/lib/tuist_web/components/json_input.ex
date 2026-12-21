@@ -12,6 +12,7 @@ defmodule TuistWeb.Components.JSONInput do
   attr :name, :string, required: true
   attr :value, :string, required: true
   attr :label, :string, required: true
+  attr :sublabel, :string, default: nil
   attr :error, :string, default: nil
   attr :hint, :string, default: nil
   attr :placeholder, :string, default: nil
@@ -27,6 +28,7 @@ defmodule TuistWeb.Components.JSONInput do
         name={@name}
         value={@value}
         label={@label}
+        sublabel={@sublabel}
         aria-label={@label}
         aria-invalid={not is_nil(@error)}
         error={@error}

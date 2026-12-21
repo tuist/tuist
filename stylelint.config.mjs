@@ -60,6 +60,13 @@ const runtimeProperties = {
     // Set inline per snapshot image by server/lib/tuist_web/live/snapshot_build_live.ex
     // from the image's width and height.
     "--snapshot-aspect": "",
+    // Set inline per device family by
+    // server/lib/tuist_web/live/simulator_live/device_frame.ex.
+    "--side-button-start": "",
+    "--side-button-length": "",
+    "--cutout-top": "",
+    "--cutout-width": "",
+    "--cutout-height": "",
   },
 };
 

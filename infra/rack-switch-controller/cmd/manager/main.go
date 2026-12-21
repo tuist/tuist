@@ -186,6 +186,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	var omadaClient *omada.Client
+	if engine != nil {
+		omadaClient = engine.Omada
+	}
+	poller := telemetry.New(omadaClient, ef.site, mgr.GetClient(), namespace, ctrl.Log.WithName("telemetry"))
+	// A PicOS switch is read once per resync; a reading two resyncs old means
+	// the reconciler stopped reaching it, and an absent reading says so.
+	poller.PicOSMaxAge = 2 * resyncInterval
+	metrics.Registry.MustRegister(poller)
+	if engine != nil {
+		if err := mgr.Add(poller); err != nil {
+			setupLog.Error(err, "setup switch telemetry")
+			os.Exit(1)
+		}
+	}
+
 	if err := (&controllers.RackSwitchReconciler{
 		Client:             mgr.GetClient(),
 		Recorder:           mgr.GetEventRecorderFor("rack-switch-controller"),
@@ -193,20 +209,12 @@ func main() {
 		Credentials:        credentials,
 		PicOS:              picosEngine,
 		PicOSAdminPassword: picosPassword,
+		Telemetry:          poller,
 		Egress:             egress,
 		ResyncInterval:     resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackSwitch reconciler")
 		os.Exit(1)
-	}
-
-	if engine != nil {
-		poller := telemetry.New(engine.Omada, ef.site, mgr.GetClient(), namespace, ctrl.Log.WithName("telemetry"))
-		metrics.Registry.MustRegister(poller)
-		if err := mgr.Add(poller); err != nil {
-			setupLog.Error(err, "setup switch telemetry")
-			os.Exit(1)
-		}
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

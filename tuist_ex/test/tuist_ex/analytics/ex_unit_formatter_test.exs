@@ -281,6 +281,31 @@ defmodule TuistEx.Analytics.ExUnitFormatterTest do
     end
   end
 
+  # Evidence recorded earlier names each test's file; a run that records
+  # none still reports those files, or it can't serve as a baseline for it.
+  test "lists the test files in the snapshot of a coverage run that records no evidence" do
+    {:ok, pid} =
+      GenServer.start_link(ExUnitFormatter,
+        environment: &environment/1,
+        submit: fn _payload, _opts -> :ok end,
+        mode: {:defer, self()},
+        coverage: true
+      )
+
+    send_lifecycle(pid, [
+      {:suite_started, []},
+      {:test_finished, new_test([])},
+      {:suite_finished, %{run: 1_000}}
+    ])
+
+    :ok = GenServer.stop(pid)
+
+    assert [{%{coverage_snapshot: snapshot}, _opts, false}] = ExUnitFormatter.take_deferred()
+    test_file = Path.expand("test/some_test.exs")
+    assert %{test?: true, lines: lines} = Enum.find(snapshot, &(&1.path == test_file))
+    assert lines == %{}
+  end
+
   test "tells the caller when every failed test timed out" do
     timeout = {:error, %ExUnit.TimeoutError{timeout: 60_000, type: "test"}, []}
     assertion = {:error, %ExUnit.AssertionError{message: "nope"}, []}

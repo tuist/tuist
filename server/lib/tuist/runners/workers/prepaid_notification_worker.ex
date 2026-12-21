@@ -8,8 +8,8 @@ defmodule Tuist.Runners.Workers.PrepaidNotificationWorker do
 
   import Ecto.Query
 
-  alias Tuist.Accounts
   alias Tuist.Accounts.UserNotifier
+  alias Tuist.Authorization.Access
   alias Tuist.Repo
   alias Tuist.Runners.PrepaidNotification
   alias Tuist.Runners.PrepaidNotifications
@@ -39,7 +39,7 @@ defmodule Tuist.Runners.Workers.PrepaidNotificationWorker do
     now = DateTime.truncate(DateTime.utc_now(), :second)
 
     if PrepaidNotifications.active?(activation, account, now) &&
-         Accounts.owns_account_or_is_admin_to_account_organization?(user, account) do
+         Access.manage_billing?(Access.for(user, account)) do
       usage = PrepaidNotifications.usage_cents(activation, account, now)
       budget = PrepaidNotifications.budget_cents(activation)
 

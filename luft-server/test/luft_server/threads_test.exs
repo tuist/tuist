@@ -30,7 +30,8 @@ defmodule LuftServer.ThreadsTest do
          Map.merge(selection, %{
            repository: "Org/Repo",
            base_branch: "main",
-           account_handle: "untrusted"
+           account_handle: "untrusted",
+           reasoning_effort: "untrusted"
          })}
   end
 
@@ -93,6 +94,12 @@ defmodule LuftServer.ThreadsTest do
        ctx do
     attrs = attrs(%{"repository" => "org/repo", "account_handle" => "wrong"})
 
+    Repo.insert!(%LuftServer.ModelRouting.Route{
+      user_sub: ctx.session.user_sub,
+      route: "threads",
+      reasoning_effort: "high"
+    })
+
     assert {:ok, thread} =
              Threads.create(ctx.scope, ctx.session, "team", attrs,
                execution: NormalizingAdmission
@@ -101,6 +108,8 @@ defmodule LuftServer.ThreadsTest do
     assert thread.repository == "Org/Repo"
     assert thread.base_branch == "main"
     assert thread.account_handle == "team"
+    # The thread keeps the effort its route chose when it started.
+    assert Repo.get!(Thread, thread.id).reasoning_effort == "high"
     assert {:ok, replay} = Threads.create(ctx.scope, ctx.session, "team", attrs)
     assert replay.id == thread.id
   end

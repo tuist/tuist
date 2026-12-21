@@ -177,6 +177,34 @@ OTLP export under `job="rustfs-larch"`, for example
 `histogram_quantile(0.5, sum by (le) (rate(rustfs_s3_put_object_duration_ms_bucket{job="rustfs-larch"}[1h])))`
 and `rate(rustfs_http_server_response_body_bytes_total{job="rustfs-larch"}[5m])`.
 
+#### Sharded snapshots quota
+
+The classic quota serializes every upload's commit on one bucket-wide ledger,
+which caps 300 KB snapshot images at roughly 140 MB/s however many run at
+once. `snapshots.shardedQuota` keeps the snapshots bucket on RustFS's sharded
+protocol (v2) instead, which reached about 350 MB/s in an isolated test on
+larch-store-a. It needs `ghcr.io/tuist/rustfs` (`infra/rustfs-image`):
+stock 1.0.6 falsely rejects concurrent first uploads under v2.
+
+With it set, the setup CronJob stops running `mc quota set` on that bucket
+and runs `files/set_quota.py`, which writes the quota only when the limit
+changed, since every quota write starts a new ledger. RustFS reports a
+bucket's limit but not its protocol, so switching an existing bucket is a
+one-time step: once the store pod runs the patched image, start one Job from
+the CronJob with `FORCE=1` on the `snapshots-quota` container:
+
+```bash
+kubectl -n rustfs-larch create job rustfs-larch-snapshots-v2 \
+  --from=cronjob/rustfs-larch-setup --dry-run=client -o json |
+  jq '.spec.template.spec.containers[0].env += [{"name":"FORCE","value":"1"}]' |
+  kubectl apply -f -
+```
+
+The first uploads after the switch may get 503 SlowDown while the new ledger
+starts, as after any quota change. To roll back, unset `shardedQuota` and
+deploy: the setup CronJob's next `mc quota set` puts the bucket back on the
+classic protocol. Only then return the store to upstream's image.
+
 ### Single-member OVH performance variant
 
 `values-staging-ovh.yaml` installs a second release, `rustfs-ovh`, as one
@@ -201,6 +229,44 @@ The server reads `TUIST_SHARD_STORAGE_TARGETS` at startup, so restart it after
 publishing a target. Enabled public targets are chosen in ID order, so
 `rustfs-staging-ovh-v1` takes precedence over `rustfs-staging-v1` for
 enrolled test accounts; disable it in the target map to switch back.
+
+## TLS beside plaintext
+
+`tls.host` adds a second S3 listener on 19443 (infra/rustfs-image patch 0002)
+while 9000 keeps serving plaintext, so in-cluster callers move one at a time
+with no extra hop. The host gets a public Let's Encrypt certificate and an A
+record at the `-s3` Service's cluster IP: clients verify it with the OS trust
+store, including customer runner jobs that follow presigned URLs.
+
+1. Deploy with `tls.host` set. The Certificate, the DNSEndpoint, the Service
+   port and the policy ports appear; the store pod is untouched.
+2. Once the Certificate is Ready, the next deploy adds the listener's
+   environment and certificate mount to the StatefulSet. It is `OnDelete`, so
+   nothing restarts. The image must carry patch 0002 (`1.0.6-tuist.2` or
+   later); older images ignore the variables.
+3. In a quiet window, delete the store pod. Its restart is a short outage of
+   the store (single member). Check `openssl s_client -connect
+   <host>:19443 -groups X25519MLKEM768` from a pod in `tuist`.
+4. Callers move by themselves. From step 2 the target publishes
+   `private_tls_endpoint`, and every server pod probes it every 30 seconds
+   (`Tuist.Shards.PrivateTLS`). In-cluster targets and presigned URLs switch
+   to `https://<host>:19443` after two passing probes, and back to 9000 after
+   one failure. `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` in the server overrides
+   pins everyone to 9000. To undo the listener, unset `tls.host` and restart
+   the pod again.
+5. `tls.mode: use` moves this chart's own callers to 19443: the gateway's
+   upstream (verifying the certificate against `tls.host`), the setup Job and
+   the published targets' in-cluster `endpoint` and `private_endpoint`, so the
+   server dials TLS from its first request instead of after two probes. Callers
+   configured elsewhere move by value: the main chart's `registryCache.s3.endpoint`
+   and `runnersFleetLinux.cacheVolumes.actionsCache.store` take
+   `https://<host>:19443`. 9000 stays open, and the server's
+   `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` no longer reaches the targets; revert
+   by deploying `serve`.
+6. `tls.mode: only` closes 9000 to everything but the store's own peers: the
+   `-s3` Service drops the port and the policies admit only 19443. The store
+   keeps listening on 9000 for its peers and probes, so no restart. Until the
+   certificate is Ready, both modes render as `serve`. Revert by deploying `use`.
 
 ## Approval boundary and bootstrap
 

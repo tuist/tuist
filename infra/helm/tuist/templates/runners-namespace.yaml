@@ -56,10 +56,19 @@ metadata:
 rules:
   - apiGroups: [tuist.dev]
     resources: [runnerpools]
-    # Read-only: the chart renders RunnerPool CRs from
-    # `runnersFleet` values; the server only reads them at dispatch
-    # time to discover the fleet name.
-    verbs: [get, list, watch]
+    # The chart renders RunnerPool CRs from `runnersFleet` values; the
+    # server reads them at dispatch time to discover the fleet name. A
+    # runner image rollout (`Tuist.Runners.LineImages`) creates and
+    # deletes a line's candidate pool, which carries no Helm ownership,
+    # and patches `spec.image` of the line's pools when it promotes it.
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    # `tuist-runner-line-images`: the images rollouts promoted, which
+    # the chart renders the lines' pools on (`templates/runner-pool.yaml`).
+    # `tuist-upcoming-runner-images`: a rolled-back line's image for the
+    # hosts to stage, and the held lines (`Tuist.Runners.LineHolds`).
+    verbs: [get, create, patch]
   - apiGroups: [""]
     resources: [serviceaccounts]
     # `get`/`list` read SA labels (`tuist.dev/runner-pool`) during
@@ -289,7 +298,8 @@ spec:
         - protocol: TCP
           port: 3900
     {{- with .Values.runnersFleet.networkPolicy.rustfsNamespace }}
-    # Presigned object requests to the RustFS store's private endpoint.
+    # Presigned object requests to the RustFS store's private endpoint, over
+    # plaintext 9000 or the TLS listener on 19443.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -301,6 +311,8 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+        - protocol: TCP
+          port: 19443
     {{- end }}
     {{- with .Values.runnersFleet.remoteExecutionGateway }}
     {{- if .name }}
@@ -398,6 +410,12 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.server.service.targetPort | default 8080 }}
+        {{- if include "tuist.internalTLSRunnerDispatch" . }}
+        # The internal API's TLS port (server.internalTLS.runnerDispatch):
+        # the same /api/internal/runners endpoints, served over TLS.
+        - protocol: TCP
+          port: {{ .Values.server.internalTLS.port }}
+        {{- end }}
 {{- if .Values.registryCache.enabled }}
 ---
 # Cache-egress policy: lets a runner Pod reach the in-cluster Docker

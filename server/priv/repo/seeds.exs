@@ -33,6 +33,8 @@ alias Tuist.Runners.Jobs
 alias Tuist.Runners.JobSteps
 alias Tuist.Runners.Profile
 alias Tuist.Runners.RunnerSession
+alias Tuist.Runners.WorkflowJob
+alias Tuist.Runners.WorkflowJobs
 alias Tuist.Shards.ShardPlan
 alias Tuist.Shards.ShardPlanModule
 alias Tuist.Shards.ShardPlanTestSuite
@@ -3931,7 +3933,7 @@ runner_jobs_account_id = organization.account.id
 for schema <- [
       Tuist.Runners.JobCompletion,
       Tuist.Runners.Claim,
-      Tuist.Runners.WorkflowJob,
+      WorkflowJob,
       RunnerSession
     ] do
   Repo.delete_all(from(row in schema, where: row.account_id == ^runner_jobs_account_id))
@@ -4291,6 +4293,13 @@ end
 
 runner_linked_command_events = :ets.new(:runner_linked_command_events, [:bag, :public])
 
+backdate_runner_job = fn workflow_job_id, times ->
+  WorkflowJob
+  |> Repo.get!(workflow_job_id)
+  |> Ecto.Changeset.change(times)
+  |> Repo.update!()
+end
+
 completed_jobs
 |> Enum.with_index()
 |> Enum.each(fn {job, idx} ->
@@ -4323,30 +4332,8 @@ completed_jobs
       enqueued_at: enqueued_at
     })
 
-  :ok =
-    Jobs.record_claimed(
-      %{
-        workflow_job_id: workflow_job_id,
-        account_id: runner_jobs_account_id,
-        fleet_name: fleet,
-        platform: "macos",
-        vcpus: 6,
-        memory_gb: 14,
-        repository: repo,
-        workflow_run_id: workflow_job_id - 1000,
-        workflow_name: job.workflow,
-        run_attempt: job.run_attempt,
-        job_name: job.job_name,
-        head_branch: branch,
-        head_sha: random_sha.(),
-        requested_dispatch_label: Map.get(job, :requested_dispatch_label, ""),
-        enqueued_at: enqueued_at
-      },
-      "runner-pod-#{rem(idx, 4)}",
-      claimed_at
-    )
-
-  :ok = Jobs.record_running(workflow_job_id, "tuist-tuist-runner-pod-#{rem(idx, 4)}")
+  :ok = WorkflowJobs.transition_claimed(workflow_job_id, "runner-pod-#{rem(idx, 4)}", claimed_at)
+  :ok = WorkflowJobs.transition_running(workflow_job_id, "tuist-tuist-runner-pod-#{rem(idx, 4)}", claimed_at)
 
   {:ok, _} = Jobs.complete(workflow_job_id, job.conclusion)
 
@@ -4794,32 +4781,7 @@ completed_jobs
     updated_at: now_seconds
   })
 
-  # `completed_at` is set by `complete/2` to `DateTime.utc_now()`, but for seed
-  # realism we re-INSERT a final row with the desired completion time so the
-  # Duration column reflects the configured `duration_s`.
-  case Tuist.ClickHouseRepo.one(
-         from(j in Job,
-           hints: ["FINAL"],
-           where: j.workflow_job_id == ^workflow_job_id,
-           limit: 1
-         )
-       ) do
-    nil ->
-      :ok
-
-    job_row ->
-      row =
-        job_row
-        |> Map.from_struct()
-        |> Map.delete(:__meta__)
-        |> Map.merge(%{
-          started_at: started_at,
-          completed_at: completed_at,
-          updated_at: DateTime.utc_now()
-        })
-
-      IngestRepo.insert_all(Job, [row])
-  end
+  backdate_runner_job.(workflow_job_id, started_at: started_at, completed_at: completed_at)
 end)
 
 linked_runner_workflow_run_id = 4_199_000
@@ -5225,12 +5187,13 @@ runner_concurrency_rows =
         pod_name: "seeded-#{job.platform}-#{day_index}-#{job_index}",
         runner_name: "tuist-#{job.platform}-runner-#{job_index}",
         requested_dispatch_label: "tuist-default",
-        updated_at: DateTime.add(now, job_index, :microsecond)
+        inserted_at: DateTime.truncate(job.claimed_at, :second),
+        updated_at: DateTime.truncate(completed_at, :second)
       }
     end)
   end)
 
-IngestRepo.insert_all(Job, runner_concurrency_rows)
+Repo.insert_all(WorkflowJob, runner_concurrency_rows)
 IO.puts("  - runner concurrency history: #{length(runner_concurrency_rows)} hourly job samples")
 
 # Running jobs — currently being executed
@@ -5300,29 +5263,8 @@ running_jobs
       enqueued_at: enqueued_at
     })
 
-  :ok =
-    Jobs.record_claimed(
-      %{
-        workflow_job_id: workflow_job_id,
-        account_id: runner_jobs_account_id,
-        fleet_name: fleet,
-        platform: job.platform,
-        vcpus: job.vcpus,
-        memory_gb: job.memory_gb,
-        repository: repo,
-        workflow_run_id: workflow_job_id - 1000,
-        workflow_name: job.workflow,
-        run_attempt: job.run_attempt,
-        job_name: job.job_name,
-        head_branch: branch,
-        head_sha: random_sha.(),
-        enqueued_at: enqueued_at
-      },
-      "runner-pod-#{idx + 10}",
-      claimed_at
-    )
-
-  :ok = Jobs.record_running(workflow_job_id, "tuist-tuist-runner-pod-#{idx + 10}")
+  :ok = WorkflowJobs.transition_claimed(workflow_job_id, "runner-pod-#{idx + 10}", claimed_at)
+  :ok = WorkflowJobs.transition_running(workflow_job_id, "tuist-tuist-runner-pod-#{idx + 10}", claimed_at)
 
   # Open billing session for the still-running seeded job —
   # mirrors what `serve_claim/5` does after a successful mint.
@@ -5341,26 +5283,7 @@ running_jobs
     updated_at: now_seconds
   })
 
-  # Backdate `started_at` to make the duration visible in the dashboard.
-  case Tuist.ClickHouseRepo.one(
-         from(j in Job,
-           hints: ["FINAL"],
-           where: j.workflow_job_id == ^workflow_job_id,
-           limit: 1
-         )
-       ) do
-    nil ->
-      :ok
-
-    job_row ->
-      row =
-        job_row
-        |> Map.from_struct()
-        |> Map.delete(:__meta__)
-        |> Map.merge(%{started_at: started_at, updated_at: DateTime.utc_now()})
-
-      IngestRepo.insert_all(Job, [row])
-  end
+  backdate_runner_job.(workflow_job_id, started_at: started_at)
 end)
 
 # Claimed but not yet running — runner is minting a JIT
@@ -5407,27 +5330,7 @@ claimed_jobs
       enqueued_at: enqueued_at
     })
 
-  :ok =
-    Jobs.record_claimed(
-      %{
-        workflow_job_id: workflow_job_id,
-        account_id: runner_jobs_account_id,
-        fleet_name: fleet,
-        platform: job.platform,
-        vcpus: job.vcpus,
-        memory_gb: job.memory_gb,
-        repository: repo,
-        workflow_run_id: workflow_job_id - 1000,
-        workflow_name: job.workflow,
-        run_attempt: job.run_attempt,
-        job_name: job.job_name,
-        head_branch: branch,
-        head_sha: random_sha.(),
-        enqueued_at: enqueued_at
-      },
-      "runner-pod-#{idx + 20}",
-      claimed_at
-    )
+  :ok = WorkflowJobs.transition_claimed(workflow_job_id, "runner-pod-#{idx + 20}", claimed_at)
 end)
 
 # Queued — still waiting for a runner
@@ -5520,10 +5423,10 @@ if File.exists?(runner_smoke_log_path) do
       enqueued_at: DateTime.add(smoke_started_at, -10, :second)
     })
 
-  {:ok, smoke_candidate} = Jobs.pick_queued("macos-xcode-26.4", [])
-  :ok = Jobs.record_claimed(smoke_candidate, "runner-pod-smoke", smoke_started_at)
-  :ok = Jobs.record_running(smoke_workflow_job_id, "tuist-runner-smoke")
+  :ok = WorkflowJobs.transition_claimed(smoke_workflow_job_id, "runner-pod-smoke", smoke_started_at)
+  :ok = WorkflowJobs.transition_running(smoke_workflow_job_id, "tuist-runner-smoke", smoke_started_at)
   {:ok, _} = Jobs.complete(smoke_workflow_job_id, "success")
+  backdate_runner_job.(smoke_workflow_job_id, started_at: smoke_started_at, completed_at: smoke_completed_at)
 
   smoke_lines =
     runner_smoke_log_path
@@ -5590,6 +5493,17 @@ if File.exists?(runner_smoke_log_path) do
     "  - runner smoke job seeded: /#{organization.account.name}/runners/runs/#{smoke_workflow_run_id}/jobs/#{smoke_workflow_job_id}"
   )
 end
+
+# Publish the same rows the detail page reads, including simulated timings.
+# A newer version keeps pending lifecycle events from overwriting them.
+replica_version = DateTime.utc_now()
+
+runner_rows =
+  from(j in WorkflowJob, where: j.account_id == ^runner_jobs_account_id)
+  |> Repo.all()
+  |> Enum.map(&%{WorkflowJobs.replica_row(&1) | updated_at: replica_version})
+
+IngestRepo.insert_all(Job, runner_rows)
 
 # =============================================================================
 # Webhook endpoints and deliveries

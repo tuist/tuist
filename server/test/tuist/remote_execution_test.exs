@@ -4,6 +4,7 @@ defmodule Tuist.RemoteExecutionTest do
   use TuistTestSupport.Cases.DataCase, async: false
   use Mimic
 
+  import TuistTestSupport.Fixtures.BillingFixtures
   import TuistTestSupport.Fixtures.ProjectsFixtures
 
   alias Tuist.Cache
@@ -140,6 +141,30 @@ defmodule Tuist.RemoteExecutionTest do
 
   defp submit(project, params \\ %{}, opts \\ [wait: 5_000]),
     do: RemoteExecution.submit(project, Map.merge(%{"hash" => @hash, "size" => 10}, params), opts)
+
+  test "refuses new builds, but not running ones, while the fleet reports it is full", %{project: project} do
+    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
+
+    assert {:ok, %{done: false}} = submit(project, %{"invocation_id" => "running"}, wait: 0)
+    assert_receive {:holding, _task}, 2_000
+
+    until = System.system_time(:millisecond) + 60_000
+    Phoenix.PubSub.broadcast(Tuist.PubSub, VMs.room_topic(), {:remote_execution_fleet_full, until})
+
+    assert {:error, :fleet_full} = submit(project, %{"size" => 11, "invocation_id" => "new"}, wait: 0)
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 12, "invocation_id" => "running"}, wait: 0)
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 13}, wait: 0)
+  end
+
+  test "admits new builds again once the fleet's report lapses", %{project: project} do
+    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
+    assert {:ok, %{done: false}} = submit(project, %{"invocation_id" => "running"}, wait: 0)
+
+    lapsed = System.system_time(:millisecond) - 1
+    Phoenix.PubSub.broadcast(Tuist.PubSub, VMs.room_topic(), {:remote_execution_fleet_full, lapsed})
+
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 11, "invocation_id" => "new"}, wait: 0)
+  end
 
   test "refuses new work once a free account has spent its free minutes", %{project: project} do
     account_id = project.account_id
@@ -334,6 +359,8 @@ defmodule Tuist.RemoteExecutionTest do
   end
 
   test "a burst prepares at most six VMs at a time and charges the rest to the limit", %{project: project} do
+    # Air accounts execute with at most 8 vCPUs (`Limits.effective/1`).
+    subscription_fixture(account_id: project.account_id, plan: :pro)
     {:ok, _settings} = configure(project, max_concurrency: 12)
     test = self()
     # {placing now, most at once, holding}
@@ -554,6 +581,7 @@ defmodule Tuist.RemoteExecutionTest do
     stub(Tuist.Environment, :remote_execution_endpoint, fn -> "grpcs://execution.example" end)
     stub(Kura, :runner_cache_endpoint_url, fn _account, :linux -> "http://kura.tuist.svc:4000" end)
     account = project_fixture().account
+    subscription_fixture(account_id: account.id, plan: :pro)
 
     # 16 vCPUs and 32 GB hold eight VMs of 2 vCPUs and 4 GB.
     assert {:ok,

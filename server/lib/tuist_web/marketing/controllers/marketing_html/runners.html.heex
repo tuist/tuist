@@ -258,7 +258,7 @@ dithered dividers. --%>
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "See each runner job next to its build performance, cache activity, and CPU and memory usage in the Tuist dashboard. The detail available depends on your CI integration."
+                "See each job's build performance, cache activity, and CPU and memory usage in the Tuist dashboard."
               )}
             </p>
           </div>
@@ -419,7 +419,7 @@ dithered dividers. --%>
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "Runners access your team's shared Tuist cache on the same private network, reducing network overhead for cache lookups and restores. The cache mesh replicates outputs between locations over time. Cache volumes also keep directories like DerivedData and Gradle caches between jobs."
+                "Runners reach your Tuist cache on a private network, and cache volumes keep DerivedData between jobs."
               )}
             </p>
           </div>
@@ -466,7 +466,7 @@ dithered dividers. --%>
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "Retire the Mac minis and autoscaling groups. Jobs run on Tuist's managed fleet within your account's concurrency limits and queue only when they would exceed them."
+                "Retire the Mac minis and autoscaling groups. Jobs run on Tuist's managed fleet."
               )}
             </p>
           </div>
@@ -508,7 +508,7 @@ dithered dividers. --%>
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "Pick a macOS or Linux profile by CPU, memory, and Xcode version, and reference it from your pipeline. Linux runners include KVM for Android emulators."
+                "Pick a macOS or Linux machine by CPU, memory, and Xcode version. Linux runners can run Android emulators."
               )}
             </p>
           </div>
@@ -551,7 +551,7 @@ dithered dividers. --%>
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "Inspect the job record and machine metrics of the runner where a job failed. Log and step visibility depends on your CI integration."
+                "Inspect the job record and machine metrics of the runner where a job failed."
               )}
             </p>
           </div>
@@ -601,13 +601,51 @@ dithered dividers. --%>
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "Run on current Xcode and macOS releases without building runner images or installing toolchains yourself."
+                "Run on current Xcode and macOS releases without building images yourself."
               )}
             </p>
           </div>
         </div>
       </div>
     </section>
+
+    <% platforms =
+      for platform <- pricing_compute_platforms() do
+        machines =
+          for machine <- platform.machines do
+            per_minute = machine.price |> String.trim_leading("$") |> String.to_float()
+
+            %{
+              id: "#{machine.vcpus}-#{machine.memory_gb}",
+              label:
+                dgettext("marketing", "%{vcpus} vCPU · %{memory} GB",
+                  vcpus: machine.vcpus,
+                  memory: machine.memory_gb
+                ),
+              spec: platform.description,
+              hourly: Float.round(per_minute * 60, 3)
+            }
+          end
+
+        %{
+          id: platform.id,
+          name: platform.name,
+          machines: machines,
+          default: if(platform.id == "linux", do: "2-8", else: hd(machines).id)
+        }
+      end %>
+    <.compute_pricing
+      id="runners-pricing"
+      platforms={platforms}
+      machine_select={true}
+      usage_label={dgettext("marketing", "Runner usage")}
+      description={
+        dgettext(
+          "marketing",
+          "Choose a machine and add up the hours your CI jobs run each month."
+        )
+      }
+    />
 
     <.runners_cta />
   </main>

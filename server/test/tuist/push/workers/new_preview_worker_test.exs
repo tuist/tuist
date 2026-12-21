@@ -190,8 +190,13 @@ defmodule Tuist.Push.Workers.NewPreviewWorkerTest do
       :ok = Push.notify_new_preview(preview)
       :ok = Push.notify_new_preview(preview)
 
-      assert [%{args: %{"preview_id" => preview_id}}] = all_enqueued(worker: NewPreviewWorker)
+      assert [%{args: %{"preview_id" => preview_id}} = job] = all_enqueued(worker: NewPreviewWorker)
       assert preview_id == preview.id
+
+      # A build uploaded after the first job completed and was pruned.
+      Repo.delete!(job)
+      :ok = Push.notify_new_preview(preview)
+      refute_enqueued(worker: NewPreviewWorker)
     end
 
     test "does nothing without an APNs key or FCM credentials", %{project: project} do

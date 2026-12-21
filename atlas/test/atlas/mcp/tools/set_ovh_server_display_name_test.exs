@@ -136,7 +136,7 @@ defmodule Atlas.MCP.Tools.SetOVHServerDisplayNameTest do
 
     for name <- [@rename["displayName"], "prep-tuist-runners-ovh-production"] do
       assert {:error, message} = SetOVHServerDisplayName.execute(slack, %{@rename | "displayName" => name})
-      assert message =~ "only callable over Atlas MCP"
+      assert message =~ "unavailable in shared Slack sessions"
     end
 
     assert MCP.list_pending_tool_approvals(user) == []

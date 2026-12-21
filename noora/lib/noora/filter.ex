@@ -17,6 +17,7 @@ defmodule Noora.Filter do
   - `:type` - Filter type (`:text`, `:number`, or `:option`)
   - `:options` - List of available options (for `:option` type only)
   - `:options_display_names` - Map of option values to display names
+  - `:options_badge_colors` - Map of option values to `Noora.Badge` colors, to show the chosen value as a badge, such as a status
   - `:operator` - Comparison operator (e.g., `:==`, `:=~`, `:<`)
   - `:value` - Current filter value
 
@@ -38,6 +39,7 @@ defmodule Noora.Filter do
       %Noora.Filter.Filter{
         id: "status",
         display_name: "Status",
+        searchable: false,
         type: :option,
         options: [:active, :inactive, :pending],
         options_display_names: %{
@@ -106,6 +108,7 @@ defmodule Noora.Filter do
     />
 
     <.active_filter :for={filter <- @active_filters} filter={filter} />
+    <.clear_filters active_filters={@active_filters} />
   </div>
   ```
 
@@ -133,6 +136,7 @@ defmodule Noora.Filter do
 
   use Phoenix.Component
 
+  import Noora.Badge
   import Noora.Button
   import Noora.Dropdown
   import Noora.Icon
@@ -150,8 +154,12 @@ defmodule Noora.Filter do
     - `:type` - Filter type (`:text`, `:number`, or `:option`)
     - `:options` - List of available options (for `:option` type only)
     - `:options_display_names` - Map of option values to display names
+    - `:options_badge_colors` - Map of option values to `Noora.Badge` colors, such as `%{"failure" => "destructive", "success" => "success"}`. An `:option` filter shows its chosen value as a badge, which suits values people recognize by color, such as statuses.
     - `:operator` - Comparison operator (e.g., `:==`, `:=~`, `:<`)
     - `:value` - Current filter value
+    - `:searchable` - Whether the value menu of an `:option` filter has a search box (default `true`)
+    - `:placeholder` - Placeholder of a `:text` filter's value field, such as `"e.g. AppCore"`. Defaults to Enter and the display name, such as \"Enter module\". A number filter's defaults to an example of its unit, such as \"e.g. 5m or 1h 30m\".
+    - `:unit` - The unit a `:number` filter's value is in: `:milliseconds`, `:seconds`, `:kilobytes`, `:megabytes`, or `:percent` (a `:percentage` filter's default). People type values with units, such as \"90s\", \"1h 30m\", or \"2 MB\", and the chip shows them that way; the value stays a number in this unit. Without a unit, the value is a plain number.
     """
     defstruct [
       :id,
@@ -160,9 +168,12 @@ defmodule Noora.Filter do
       :type,
       :options,
       :options_display_names,
+      :options_badge_colors,
+      :unit,
       :operator,
       :value,
-      searchable: false
+      :placeholder,
+      searchable: true
     ]
   end
 
@@ -170,7 +181,7 @@ defmodule Noora.Filter do
     @moduledoc false
     alias Noora.Filter.Filter
 
-    @valid_actions [:change_value, :change_operator, :delete]
+    @valid_actions [:change_value, :change_operator, :delete, :clear]
 
     def update_filters(current_filters, :change_value, params) do
       filter_id = params["payload_filter_id"]
@@ -205,6 +216,11 @@ defmodule Noora.Filter do
       Enum.reject(current_filters, &(&1.id == filter_id))
     end
 
+    def update_filters(current_filters, :clear, params) do
+      filter_ids = payload_filter_ids(params)
+      Enum.reject(current_filters, &(&1.id in filter_ids))
+    end
+
     def add_filter_to_query(filter_id, socket, params \\ nil) do
       params = params || URI.decode_query(socket.assigns.uri.query)
       filter = Enum.find(socket.assigns.available_filters, &(&1.id == filter_id))
@@ -233,6 +249,11 @@ defmodule Noora.Filter do
             "before",
             "after"
           ])
+
+        :clear ->
+          filter_keys = Enum.flat_map(payload_filter_ids(params), &["filter_#{&1}_op", "filter_#{&1}_val"])
+          # Reset pagination
+          Map.drop(query_params, filter_keys ++ ["before", "after"])
 
         action ->
           updated_filters = update_filters(current_filters, action, params)
@@ -327,6 +348,14 @@ defmodule Noora.Filter do
 
     defp coerce_operator(_, _), do: nil
 
+    @doc """
+    The ids of the filters an `update_filter` event acts on: the one filter of
+    a change or delete, or every filter a `clear` removes.
+    """
+    def payload_filter_ids(%{"payload_filter_ids" => ids}), do: String.split(ids, ",", trim: true)
+    def payload_filter_ids(%{"payload_filter_id" => id}) when is_binary(id), do: [id]
+    def payload_filter_ids(_params), do: []
+
     defp coerce_action(action_str) do
       Enum.find(@valid_actions, fn action -> to_string(action) == action_str end)
     end
@@ -367,6 +396,11 @@ defmodule Noora.Filter do
   attr(:id, :string, required: true, doc: "Unique ID for the dropdown")
   attr(:label, :string, default: "Filter", doc: "Label for the dropdown")
 
+  attr(:all_used_label, :string,
+    default: "All filters in use",
+    doc: "Label of the disabled menu item the dropdown lists once every available filter is active"
+  )
+
   attr(:on_select, :string,
     default: "add_filter",
     doc: "Event to trigger when a filter is selected"
@@ -375,24 +409,33 @@ defmodule Noora.Filter do
   attr(:rest, :global, doc: "Additional attributes")
 
   def filter_dropdown(assigns) do
-    filtered_filters = filter_available_filters(assigns.available_filters, assigns.active_filters)
+    assigns =
+      assign(assigns, :filtered_filters, filter_available_filters(assigns.available_filters, assigns.active_filters))
 
-    if Enum.empty?(filtered_filters) do
-      ~H""
-    else
-      assigns = assign(assigns, :filtered_filters, filtered_filters)
-
-      ~H"""
-      <.dropdown id={@id} label={@label} on_select={@on_select} {@rest}>
-        <:icon><.filter /></:icon>
-        <.menu_item
-          :for={filter <- @filtered_filters}
-          value={filter.id}
-          label={filter.display_name}
-        />
-      </.dropdown>
-      """
-    end
+    # Once every filter is active the dropdown still opens, to a disabled item
+    # saying why there is nothing left to add, so the toolbar keeps its shape.
+    ~H"""
+    <.dropdown
+      :if={@available_filters != []}
+      id={@id}
+      label={@label}
+      on_select={@on_select}
+      {@rest}
+    >
+      <:icon><.filter /></:icon>
+      <.menu_item
+        :for={filter <- @filtered_filters}
+        value={filter.id}
+        label={filter.display_name}
+      />
+      <.menu_item
+        :if={@filtered_filters == []}
+        value="all-filters-in-use"
+        label={@all_used_label}
+        disabled
+      />
+    </.dropdown>
+    """
   end
 
   defp filter_available_filters(available_filters, active_filters) do
@@ -404,7 +447,13 @@ defmodule Noora.Filter do
 
   def active_filter(assigns) do
     ~H"""
-    <div id={@filter.id} class="noora-filter">
+    <%!-- Chips slide into the gap a removed one leaves (NooraFilterChip). --%>
+    <div
+      id={@filter.id}
+      class="noora-filter"
+      phx-hook="NooraFilterChip"
+      data-empty={is_nil(@filter.value)}
+    >
       <span data-part="label">{@filter.display_name}</span>
       <div
         :if={length(operators(@filter)) > 1}
@@ -412,22 +461,12 @@ defmodule Noora.Filter do
         phx-hook="NooraDropdown"
         data-part="dropdown"
         data-on-select="update_filter"
+        data-close-on-select
         data-meta-type="change_operator"
         data-meta-payload_filter_id={@filter.id}
+        data-positioning-offset-main-axis={8}
       >
-        <div data-part="trigger">
-          <span data-part="label">
-            {operator_text(@filter.operator)}
-          </span>
-          <div data-part="indicator">
-            <div data-part="indicator-down">
-              <.chevron_down />
-            </div>
-            <div data-part="indicator-up">
-              <.chevron_up />
-            </div>
-          </div>
-        </div>
+        <div data-part="trigger">{operator_text(@filter.operator)}</div>
         <div data-part="positioner">
           <div class="noora-dropdown-content noora-menu-panel" data-part="content">
             <div data-part="items">
@@ -449,24 +488,23 @@ defmodule Noora.Filter do
         phx-hook="NooraDropdown"
         data-part="dropdown"
         data-on-select="update_filter"
+        data-close-on-select
         data-meta-type="change_value"
         data-meta-payload_filter_id={@filter.id}
+        data-positioning-offset-main-axis={8}
+        data-filled={!is_nil(@filter.value)}
       >
-        <div data-part="trigger">
-          <span :if={!is_nil(@filter.value)} data-part="badge">
+        <div data-part="trigger" data-badge={not is_nil(badge_color(@filter, @filter.value))}>
+          <.badge
+            :if={badge_color(@filter, @filter.value)}
+            label={get_display_value(@filter)}
+            color={badge_color(@filter, @filter.value)}
+            style="light-fill"
+            size="medium"
+          />
+          <%= if is_nil(badge_color(@filter, @filter.value)) do %>
             {get_display_value(@filter)}
-          </span>
-          <span :if={is_nil(@filter.value)} data-part="placeholder">
-            Enter value
-          </span>
-          <div data-part="indicator">
-            <div data-part="indicator-down">
-              <.chevron_down />
-            </div>
-            <div data-part="indicator-up">
-              <.chevron_up />
-            </div>
-          </div>
+          <% end %>
         </div>
         <div data-part="positioner">
           <div class="noora-dropdown-content noora-menu-panel" data-part="content">
@@ -481,7 +519,7 @@ defmodule Noora.Filter do
               <.menu_item
                 :for={option <- @filter.options}
                 value={option}
-                label={Map.get(@filter.options_display_names, option, to_string(option))}
+                label={option_label(@filter, option)}
               />
             </div>
           </div>
@@ -492,61 +530,76 @@ defmodule Noora.Filter do
         id={"filter-#{@filter.id}-value-popover"}
         phx-hook="NooraPopover"
         data-part="popover"
+        data-positioning-placement="bottom-start"
+        data-close-on-interact-outside
+        data-close-on-escape
+        data-filled={!is_nil(@filter.value)}
       >
-        <div data-part="trigger">
-          <span :if={!is_nil(@filter.value)} data-part="badge">
-            {get_display_value(@filter)}
-          </span>
-          <span :if={is_nil(@filter.value)} data-part="placeholder">
-            Enter value
-          </span>
-          <div data-part="indicator">
-            <.chevron_down />
-          </div>
-        </div>
+        <div data-part="trigger">{get_display_value(@filter)}</div>
         <div data-part="positioner">
           <div data-part="content">
-            <span>Filter by {@filter.display_name}</span>
-            <form phx-submit="update_filter" autocomplete="off">
+            <%!-- Applying closes the popup, as Cancel does. --%>
+            <form
+              id={"filter-#{@filter.id}-value-form"}
+              phx-hook="NooraFilterValueForm"
+              phx-submit={
+                JS.push("update_filter")
+                |> JS.dispatch("phx:close-popover",
+                  detail: %{id: "filter-#{@filter.id}-value-popover"}
+                )
+              }
+              autocomplete="off"
+            >
               <input type="hidden" name="type" value="change_value" />
               <input type="hidden" name="payload_filter_id" value={@filter.id} />
+              <%!-- Number filters read typed values with units, such as
+              "90s" or "2 MB", and suggest what they mean (NooraFilterNumber).
+              The hidden input submits the chosen value in the filter's unit. --%>
+              <div
+                :if={@filter.type in [:number, :percentage]}
+                id={"filter-#{@filter.id}-value-number"}
+                phx-hook="NooraFilterNumber"
+                data-part="number"
+                data-unit={number_unit(@filter)}
+                data-integer={to_string(@filter.type == :number)}
+              >
+                <.text_input
+                  id={"filter-#{@filter.id}-value-input"}
+                  type="basic"
+                  value={if is_nil(@filter.value), do: nil, else: get_display_value(@filter)}
+                  placeholder={number_placeholder(@filter)}
+                  aria-label={"Filter by #{@filter.display_name}"}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded="false"
+                  aria-controls={"filter-#{@filter.id}-value-suggestions"}
+                  data-part="number-input"
+                  phx-hook="PlaceCursorAtEnd"
+                />
+                <input type="hidden" name="value" value={@filter.value} />
+                <div
+                  id={"filter-#{@filter.id}-value-suggestions"}
+                  data-part="suggestions"
+                  role="listbox"
+                  aria-label={"#{@filter.display_name} values"}
+                  phx-update="ignore"
+                >
+                </div>
+              </div>
               <.text_input
+                :if={@filter.type not in [:number, :percentage]}
                 name="value"
                 type="basic"
-                input_type={
-                  case @filter.type do
-                    :number -> "number"
-                    :percentage -> "number"
-                    _ -> nil
-                  end
-                }
-                min={
-                  case @filter.type do
-                    :number -> 0
-                    :percentage -> 0
-                    _ -> nil
-                  end
-                }
-                max={
-                  case @filter.type do
-                    :percentage -> 100
-                    _ -> nil
-                  end
-                }
-                step={
-                  case @filter.type do
-                    :number -> 1
-                    :percentage -> 0.1
-                    _ -> nil
-                  end
-                }
                 value={@filter.value}
+                placeholder={value_placeholder(@filter)}
+                aria-label={"Filter by #{@filter.display_name}"}
                 phx-hook="PlaceCursorAtEnd"
               />
               <div data-part="actions">
                 <.button
                   type="button"
                   variant="secondary"
+                  size="small"
                   label="Cancel"
                   phx-click={
                     JS.dispatch("phx:close-popover",
@@ -554,7 +607,12 @@ defmodule Noora.Filter do
                     )
                   }
                 />
-                <.button type="submit" label="Apply" />
+                <.button
+                  type="submit"
+                  size="small"
+                  label="Apply"
+                  disabled={is_nil(@filter.value) or String.trim(to_string(@filter.value)) == ""}
+                />
               </div>
             </form>
           </div>
@@ -569,6 +627,32 @@ defmodule Noora.Filter do
         <.trash />
       </button>
     </div>
+    """
+  end
+
+  @doc """
+  A button that removes every active filter at once, for after the active
+  filters. It shows only while two or more filters are active and sends
+  `update_filter` with type `clear` and the filters' comma-separated ids in
+  `payload_filter_ids`, which `Operations` handles.
+  """
+  attr(:active_filters, :list, required: true, doc: "List of currently active filters")
+  attr(:label, :string, default: "Clear filters", doc: "Label for the button")
+  attr(:rest, :global, doc: "Additional attributes")
+
+  def clear_filters(assigns) do
+    ~H"""
+    <.ghost_button
+      :if={length(@active_filters) >= 2}
+      type="button"
+      variant="secondary"
+      size="small"
+      label={@label}
+      phx-click="update_filter"
+      phx-value-type="clear"
+      phx-value-payload_filter_ids={Enum.map_join(@active_filters, ",", & &1.id)}
+      {@rest}
+    />
     """
   end
 
@@ -595,11 +679,121 @@ defmodule Noora.Filter do
   def operator_text(:>=), do: "greater than or equal to"
   def operator_text(operator), do: to_string(operator)
 
+  defp get_display_value(%Filter{value: nil}), do: "Enter value"
+
   defp get_display_value(%Filter{type: :option, value: value, options_display_names: display_names})
        when is_map(display_names) and not is_nil(value) do
     # Value could be an atom, integer, or string
     Map.get(display_names, value, value)
   end
 
+  defp get_display_value(%Filter{type: type, value: value} = filter) when type in [:number, :percentage] do
+    format_number(value, number_unit(filter))
+  end
+
   defp get_display_value(%Filter{value: value}), do: value
+
+  # A percentage filter is in percent unless it says otherwise.
+  defp number_unit(%Filter{unit: unit}) when not is_nil(unit), do: to_string(unit)
+  defp number_unit(%Filter{type: :percentage}), do: "percent"
+  defp number_unit(_filter), do: nil
+
+  defp number_placeholder(%Filter{placeholder: placeholder}) when is_binary(placeholder), do: placeholder
+
+  defp number_placeholder(filter) do
+    case number_unit(filter) do
+      unit when unit in ["milliseconds", "seconds"] -> "e.g. 5m or 1h 30m"
+      unit when unit in ["kilobytes", "megabytes"] -> "e.g. 500 KB or 2 MB"
+      "percent" -> "e.g. 95%"
+      _ -> "e.g. 100"
+    end
+  end
+
+  @duration_units [{"h", 3_600_000}, {"min", 60_000}, {"s", 1000}]
+  @size_units [{"GB", 1024 * 1024}, {"MB", 1024}, {"KB", 1}]
+  @unit_factors %{"milliseconds" => 1, "seconds" => 1000, "kilobytes" => 1, "megabytes" => 1024}
+
+  # Shows a number in its unit the way the number field reads it back
+  # (formatNumber in js/filterNumber.js): durations under a minute in one
+  # unit and longer ones in hours, minutes, and seconds; sizes in the largest
+  # unit that shows them exactly; percentages with a percent sign.
+  defp format_number(value, unit) do
+    case parse_number(value) do
+      nil -> to_string(value)
+      number -> format_parsed_number(number, unit)
+    end
+  end
+
+  defp format_parsed_number(number, "percent"), do: "#{trim_number(number)}%"
+
+  defp format_parsed_number(number, unit) when unit in ["milliseconds", "seconds"] do
+    ms = number * @unit_factors[unit]
+
+    cond do
+      ms < 1000 ->
+        "#{trim_number(ms)} ms"
+
+      ms < 60_000 ->
+        "#{trim_number(ms / 1000)} s"
+
+      true ->
+        @duration_units
+        |> Enum.map_reduce(ms, fn {label, factor}, rest ->
+          amount = if label == "s", do: rest / factor, else: trunc(rest / factor)
+          {{amount, label}, rest - amount * factor}
+        end)
+        |> elem(0)
+        |> Enum.reject(fn {amount, _label} -> amount == 0 end)
+        |> Enum.map_join(" ", fn {amount, label} -> "#{trim_number(amount)} #{label}" end)
+    end
+  end
+
+  defp format_parsed_number(number, unit) when unit in ["kilobytes", "megabytes"] do
+    kb = number * @unit_factors[unit]
+
+    {label, factor} =
+      Enum.find(@size_units, List.last(@size_units), fn {_label, factor} ->
+        kb >= factor and Float.round(kb / factor, 2) * factor == kb
+      end)
+
+    "#{trim_number(kb / factor)} #{label}"
+  end
+
+  defp format_parsed_number(number, _unit), do: trim_number(number)
+
+  defp parse_number(value) when is_number(value), do: value
+
+  defp parse_number(value) when is_binary(value) do
+    case Float.parse(value) do
+      {number, ""} -> number
+      _ -> nil
+    end
+  end
+
+  defp parse_number(_value), do: nil
+
+  # At most two decimals, without a trailing ".0".
+  defp trim_number(number) do
+    rounded = Float.round(number / 1, 2)
+    if rounded == trunc(rounded), do: Integer.to_string(trunc(rounded)), else: Float.to_string(rounded)
+  end
+
+  defp option_label(%Filter{options_display_names: display_names}, option) when is_map(display_names),
+    do: Map.get(display_names, option, to_string(option))
+
+  defp option_label(_filter, option), do: to_string(option)
+
+  defp badge_color(%Filter{options_badge_colors: colors}, option) when is_map(colors) and not is_nil(option),
+    do: Map.get(colors, option)
+
+  defp badge_color(_filter, _option), do: nil
+
+  defp value_placeholder(%Filter{placeholder: placeholder}) when is_binary(placeholder), do: placeholder
+
+  # Lowercases the name's first letter unless the name has other capitals,
+  # so "Module" reads "Enter module" and "CI runner" stays as written.
+  defp value_placeholder(%Filter{display_name: name}) do
+    {first, rest} = String.next_grapheme(name)
+    if rest == String.downcase(rest), do: "Enter #{String.downcase(first)}#{rest}", else: "Enter #{name}"
+  end
 end

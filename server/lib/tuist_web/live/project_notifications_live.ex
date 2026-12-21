@@ -5,6 +5,7 @@ defmodule TuistWeb.ProjectNotificationsLive do
 
   alias Tuist.Alerts
   alias Tuist.Authorization
+  alias Tuist.Automations
   alias Tuist.Bundles
   alias Tuist.Environment
   alias Tuist.Projects
@@ -55,30 +56,21 @@ defmodule TuistWeb.ProjectNotificationsLive do
 
   defp assign_alert_defaults(socket, project) do
     alert_rules = Alerts.get_project_alert_rules(project)
+    migrated_ids = project |> Alerts.migrated_automation_ids() |> Map.values() |> MapSet.new()
+
+    migrated =
+      if MapSet.size(migrated_ids) > 0 do
+        Enum.filter(Automations.list_alerts(project.id), &MapSet.member?(migrated_ids, &1.id))
+      else
+        []
+      end
 
     edit_alert_forms =
       Map.new(alert_rules, fn rule ->
         {rule.id, alert_rule_to_form(rule)}
       end)
 
-    socket
-    |> assign(alert_rules: alert_rules)
-    # Metric alert create form defaults
-    |> assign(create_alert_form_name: "")
-    |> assign(create_alert_form_category: :build_run_duration)
-    |> assign(create_alert_form_metric: :p99)
-    |> assign(create_alert_form_deviation: 20.0)
-    |> assign(create_alert_form_rolling_window_size: 100)
-    |> assign(create_alert_form_git_branch: "")
-    |> assign(create_alert_form_branch_error: nil)
-    |> assign(create_alert_form_scheme: "")
-    |> assign(create_alert_form_bundle_name: "")
-    |> assign(create_alert_form_environment: "any")
-    |> assign(create_alert_form_channel_id: nil)
-    |> assign(create_alert_form_channel_name: nil)
-    |> assign(create_alert_form_webhook_url: nil)
-    # Metric alert edit forms - one per alert rule
-    |> assign(edit_alert_forms: edit_alert_forms)
+    assign(socket, alert_rules: alert_rules, migrated_automations: migrated, edit_alert_forms: edit_alert_forms)
   end
 
   defp alert_rule_to_form(rule) do
@@ -321,86 +313,6 @@ defmodule TuistWeb.ProjectNotificationsLive do
   end
 
   # Alert event handlers
-
-  def handle_event("open_create_alert_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(create_alert_form_name: "")
-      |> assign(create_alert_form_category: :build_run_duration)
-      |> assign(create_alert_form_metric: :p99)
-      |> assign(create_alert_form_deviation: 20.0)
-      |> assign(create_alert_form_rolling_window_size: 100)
-      |> assign(create_alert_form_git_branch: "")
-      |> assign(create_alert_form_branch_error: nil)
-      |> assign(create_alert_form_scheme: "")
-      |> assign(create_alert_form_bundle_name: "")
-      |> assign(create_alert_form_environment: "any")
-      |> assign(create_alert_form_channel_id: nil)
-      |> assign(create_alert_form_channel_name: nil)
-      |> assign(create_alert_form_webhook_url: nil)
-
-    {:noreply, socket}
-  end
-
-  # Create form handlers
-  def handle_event("update_create_alert_form_name", %{"value" => name}, socket) do
-    {:noreply, assign(socket, create_alert_form_name: name)}
-  end
-
-  def handle_event("update_create_alert_form_category", %{"category" => category}, socket) do
-    category = String.to_existing_atom(category)
-
-    default_metric =
-      case category do
-        :bundle_size -> :install_size
-        _ -> :p99
-      end
-
-    {:noreply,
-     socket
-     |> assign(create_alert_form_category: category)
-     |> assign(create_alert_form_metric: default_metric)
-     |> assign(create_alert_form_branch_error: nil)}
-  end
-
-  def handle_event("update_create_alert_form_metric", %{"metric" => metric}, socket) do
-    {:noreply, assign(socket, create_alert_form_metric: String.to_existing_atom(metric))}
-  end
-
-  def handle_event("update_create_alert_form_deviation", %{"value" => deviation_str}, socket) do
-    case Float.parse(deviation_str) do
-      {deviation, _} -> {:noreply, assign(socket, create_alert_form_deviation: deviation)}
-      :error -> {:noreply, socket}
-    end
-  end
-
-  def handle_event("update_create_alert_form_rolling_window_size", %{"value" => size_str}, socket) do
-    case Integer.parse(size_str) do
-      {size, _} -> {:noreply, assign(socket, create_alert_form_rolling_window_size: size)}
-      :error -> {:noreply, socket}
-    end
-  end
-
-  def handle_event("update_create_alert_form_git_branch", %{"value" => git_branch}, socket) do
-    {:noreply,
-     socket
-     |> assign(create_alert_form_git_branch: git_branch)
-     |> assign(create_alert_form_branch_error: nil)}
-  end
-
-  def handle_event("update_create_alert_form_scheme", %{"value" => scheme}, socket) do
-    {:noreply, assign(socket, create_alert_form_scheme: scheme)}
-  end
-
-  def handle_event("update_create_alert_form_bundle_name", %{"value" => bundle_name}, socket) do
-    {:noreply, assign(socket, create_alert_form_bundle_name: bundle_name)}
-  end
-
-  def handle_event("update_create_alert_form_environment", %{"environment" => environment}, socket) do
-    {:noreply, assign(socket, create_alert_form_environment: environment)}
-  end
-
-  # Edit form handlers
   def handle_event("update_edit_alert_form_name", %{"id" => id, "value" => name}, socket) do
     {:noreply, update_edit_alert_form(socket, id, :name, name)}
   end
@@ -461,43 +373,10 @@ defmodule TuistWeb.ProjectNotificationsLive do
     {:noreply, update_edit_alert_form(socket, id, :environment, environment)}
   end
 
-  def handle_event("create_alert_rule", _params, %{assigns: assigns} = socket) do
-    attrs = %{
-      project_id: assigns.selected_project.id,
-      name: assigns.create_alert_form_name,
-      category: assigns.create_alert_form_category,
-      metric: assigns.create_alert_form_metric,
-      deviation_percentage: assigns.create_alert_form_deviation,
-      rolling_window_size: assigns.create_alert_form_rolling_window_size,
-      git_branch: assigns.create_alert_form_git_branch,
-      scheme: assigns.create_alert_form_scheme,
-      bundle_name: assigns.create_alert_form_bundle_name,
-      environment: assigns.create_alert_form_environment,
-      slack_channel_id: assigns.create_alert_form_channel_id,
-      slack_channel_name: assigns.create_alert_form_channel_name,
-      slack_webhook_url: assigns.create_alert_form_webhook_url
-    }
-
-    case Alerts.create_alert_rule(attrs) do
-      {:ok, _alert_rule} ->
-        socket =
-          socket
-          |> assign_alert_defaults(assigns.selected_project)
-          |> push_event("close-modal", %{id: "create-alert-modal"})
-
-        {:noreply, socket}
-
-      {:error, changeset} ->
-        {:noreply, assign(socket, create_alert_form_branch_error: branch_error(changeset))}
-    end
-  end
-
   def handle_event("update_alert_rule", %{"id" => id}, %{assigns: assigns} = socket) do
-    {:ok, alert_rule} = Alerts.get_alert_rule(id)
-    alert_rule = Repo.preload(alert_rule, :project)
-
-    if Authorization.authorize(:project_update, assigns.current_user, alert_rule.project) == :ok do
-      form = Map.get(assigns.edit_alert_forms, id)
+    with %{} = alert_rule <- Enum.find(assigns.alert_rules, &(&1.id == id)),
+         :ok <- Authorization.authorize(:project_update, assigns.current_user, assigns.selected_project) do
+      form = Map.fetch!(assigns.edit_alert_forms, id)
 
       attrs = %{
         name: form.name,
@@ -523,35 +402,25 @@ defmodule TuistWeb.ProjectNotificationsLive do
 
           {:noreply, socket}
 
+        {:error, %{errors: [id: _]}} ->
+          {:noreply, assign_alert_defaults(socket, assigns.selected_project)}
+
         {:error, changeset} ->
           {:noreply, update_edit_alert_form(socket, id, :branch_error, branch_error(changeset))}
       end
     else
-      {:noreply, socket}
+      _ -> {:noreply, socket}
     end
   end
 
-  def handle_event("delete_alert_rule", %{"alert_rule_id" => alert_rule_id}, socket) do
-    current_user = socket.assigns.current_user
-    selected_project = socket.assigns.selected_project
-    {:ok, alert_rule} = Alerts.get_alert_rule(alert_rule_id)
-    alert_rule = Repo.preload(alert_rule, :project)
-
-    if Authorization.authorize(:project_update, current_user, alert_rule.project) == :ok do
-      {:ok, _} = Alerts.delete_alert_rule(alert_rule)
-      {:noreply, assign_alert_defaults(socket, selected_project)}
+  def handle_event("delete_alert_rule", %{"alert_rule_id" => id}, %{assigns: assigns} = socket) do
+    with %{} = alert_rule <- Enum.find(assigns.alert_rules, &(&1.id == id)),
+         :ok <- Authorization.authorize(:project_update, assigns.current_user, assigns.selected_project) do
+      Alerts.delete_alert_rule(alert_rule)
+      {:noreply, assign_alert_defaults(socket, assigns.selected_project)}
     else
-      {:noreply, socket}
+      _ -> {:noreply, socket}
     end
-  end
-
-  def handle_event("close_create_alert_modal", _params, %{assigns: %{selected_project: selected_project}} = socket) do
-    socket =
-      socket
-      |> push_event("close-modal", %{id: "create-alert-modal"})
-      |> assign_alert_defaults(selected_project)
-
-    {:noreply, socket}
   end
 
   def handle_event("close_edit_alert_modal", %{"id" => id}, %{assigns: %{selected_project: selected_project}} = socket) do
@@ -591,26 +460,6 @@ defmodule TuistWeb.ProjectNotificationsLive do
   end
 
   def handle_event("oauth_channel_selected", _params, socket) do
-    {:noreply, socket}
-  end
-
-  def handle_event("create_alert_form_channel_selected", %{"channel_token" => channel_token}, socket) do
-    case Slack.verify_channel_result(channel_token) do
-      {:ok, %{channel_id: channel_id, channel_name: channel_name, webhook_url: webhook_url}} ->
-        socket =
-          socket
-          |> assign(create_alert_form_channel_id: channel_id)
-          |> assign(create_alert_form_channel_name: channel_name)
-          |> assign(create_alert_form_webhook_url: webhook_url)
-
-        {:noreply, socket}
-
-      {:error, _reason} ->
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("create_alert_form_channel_selected", _params, socket) do
     {:noreply, socket}
   end
 

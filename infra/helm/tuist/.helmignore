@@ -1,0 +1,7 @@
+# Helm stores the whole chart in every release Secret, which Kubernetes caps
+# at 1 MiB. Keep files the templates never read out of the chart: tests,
+# operator scripts, and the environment and CI values files, which deploys
+# pass with -f from the checkout. Templates read only rack-sites/ via .Files.
+test-*.py
+scripts/
+values-*.yaml

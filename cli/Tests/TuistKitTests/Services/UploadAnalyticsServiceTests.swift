@@ -10,9 +10,11 @@ import TuistHTTP
 import TuistServer
 import TuistSupport
 
+import TestCoverageAttribution
 @testable import TuistKit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct UploadAnalyticsServiceTests {
     private let fullHandle = "tuist-org/tuist"
     private let serverURL = URL(string: "https://tuist.dev")!

@@ -12,9 +12,11 @@ enum RunnerProfileOutput {
         return labels.isEmpty ? "No branches" : labels.joined(separator: ", ")
     }
 
-    static func shape(vcpus: Int, memoryGB: Int, xcodeVersion: String?) -> String {
-        let shape = "\(vcpus) vCPU, \(memoryGB) GB"
-        return xcodeVersion.map { "\(shape), Xcode \($0)" } ?? shape
+    static func shape(vcpus: Int, memoryGB: Int, xcodeVersion: String?, accountImageID: String? = nil) -> String {
+        var shape = "\(vcpus) vCPU, \(memoryGB) GB"
+        if let xcodeVersion { shape += ", Xcode \(xcodeVersion)" }
+        if let accountImageID { shape += ", image \(accountImageID)" }
+        return shape
     }
 }
 
@@ -150,6 +152,7 @@ protocol RunnerProfileCreateCommandServicing {
         vcpus: Int,
         memoryGB: Int,
         xcodeVersion: String?,
+        accountImageID: String?,
         saveCacheFromAllBranches: Bool?,
         saveCacheFromDefaultBranch: Bool?,
         saveCacheFromBranches: [String]?,
@@ -183,6 +186,7 @@ struct RunnerProfileCreateCommandService: RunnerProfileCreateCommandServicing {
         vcpus: Int,
         memoryGB: Int,
         xcodeVersion: String?,
+        accountImageID: String?,
         saveCacheFromAllBranches: Bool?,
         saveCacheFromDefaultBranch: Bool?,
         saveCacheFromBranches: [String]?,
@@ -205,6 +209,7 @@ struct RunnerProfileCreateCommandService: RunnerProfileCreateCommandServicing {
             vcpus: vcpus,
             memoryGB: memoryGB,
             xcodeVersion: xcodeVersion,
+            accountImageID: accountImageID,
             saveCacheFromAllBranches: saveCacheFromAllBranches,
             saveCacheFromDefaultBranch: saveCacheFromDefaultBranch,
             saveCacheFromBranches: saveCacheFromBranches
@@ -216,7 +221,8 @@ struct RunnerProfileCreateCommandService: RunnerProfileCreateCommandServicing {
         let shape = RunnerProfileOutput.shape(
             vcpus: profile.vcpus,
             memoryGB: profile.memory_gb,
-            xcodeVersion: profile.xcode_version
+            xcodeVersion: profile.xcode_version,
+            accountImageID: profile.account_image_id
         )
         Noora.current.success(
             .alert(
@@ -270,7 +276,8 @@ struct RunnerProfileUpdateCommandService: RunnerProfileUpdateCommandServicing {
         let shape = RunnerProfileOutput.shape(
             vcpus: profile.vcpus,
             memoryGB: profile.memory_gb,
-            xcodeVersion: profile.xcode_version
+            xcodeVersion: profile.xcode_version,
+            accountImageID: profile.account_image_id
         )
         let saveCacheFrom = RunnerProfileOutput.saveCacheFrom(
             allBranches: profile.cache_writer_all_branches,

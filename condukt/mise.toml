@@ -4,7 +4,7 @@
 lockfile = true
 
 [tools]
-erlang = "28.5.0.9"
+erlang = "28.5.0.10"
 elixir = "1.19.7-otp-28"
 git-cliff = "2.12.0"
 rust = "1.91"

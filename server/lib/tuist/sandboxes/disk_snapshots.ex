@@ -73,6 +73,8 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   # A report can be older than a save that just finished.
   @report_grace_seconds 120
   @save_timeout 120_000
+  # How often a user snapshot the node refused for disk tries again (`save_user/3`).
+  @user_room_poll_ms 2_000
   # A snapshot is popular once this many Orbs were spawned in its lineage
   # within the window. Measured in production (2026-11): a busy project
   # spawns over ten Orbs a day.
@@ -98,6 +100,79 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   def unused_retention_hours, do: @unused_retention_hours
 
   @doc """
+  The account's user snapshots (`Tuist.Sandboxes.snapshot/3`), newest first,
+  with their total count.
+  """
+  def list_user(account_id, page, page_size) do
+    query = from(s in DiskSnapshot, where: s.account_id == ^account_id and not is_nil(s.expires_at))
+
+    offset = (page - 1) * page_size
+    page_query = from(s in query, order_by: [desc: s.inserted_at, desc: s.id], limit: ^page_size, offset: ^offset)
+
+    {Repo.all(page_query), Repo.aggregate(query, :count)}
+  end
+
+  @doc "The account's user snapshot `id`, or nil."
+  def get_user(account_id, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        Repo.one(
+          from(s in DiskSnapshot, where: s.id == ^uuid and s.account_id == ^account_id and not is_nil(s.expires_at))
+        )
+
+      :error ->
+        nil
+    end
+  end
+
+  @doc "How many user snapshots the account holds, saving ones included."
+  def count_user(account_id),
+    do: Repo.aggregate(from(s in DiskSnapshot, where: s.account_id == ^account_id and not is_nil(s.expires_at)), :count)
+
+  @doc """
+  Saves a paused sandbox's disks as a user snapshot that expires at
+  `attrs.expires_at`, then queues its upload to object storage like any
+  snapshot (`Archives.queue_disk_snapshot/1`). `attrs` also carries the
+  optional `name`, the source's `guest_grant` and `egress`, and the creator. Its last pause
+  must have synced its disks, which every pause does.
+
+  The source keeps its disks, so its node must take the snapshot's ceiling
+  on top of the source's own, and placement packs sandboxes onto the
+  busiest node: both production attempts on 2026-12-11 found no room on the
+  first try. A refused save asks the node to free room
+  (`Archives.make_node_room/1`, which drops snapshot copies and cached jails
+  at once) and tries again for up to `room_wait_ms:` (default none), then
+  answers `{:error, :snapshot_no_disk}`.
+  """
+  def save_user(sandbox, attrs, opts \\ [])
+
+  def save_user(%Sandbox{state: :paused, node_name: node_name} = sandbox, %{expires_at: %DateTime{}} = attrs, opts)
+      when is_binary(node_name) do
+    key = Map.take(attrs, [:expires_at, :name, :guest_grant, :egress, :created_by_user_id, :created_by_account_token_id])
+    save_user_making_room(sandbox, key, System.monotonic_time(:millisecond) + Keyword.get(opts, :room_wait_ms, 0))
+  end
+
+  def save_user(%Sandbox{state: state}, _attrs, _opts), do: {:error, {:invalid_state, state}}
+
+  defp save_user_making_room(sandbox, key, deadline) do
+    case do_save(sandbox, key) do
+      {:error, :no_capacity} ->
+        Archives.make_node_room([sandbox.node_name])
+        wait = min(@user_room_poll_ms, deadline - System.monotonic_time(:millisecond))
+
+        if wait > 0 do
+          Process.sleep(wait)
+          save_user_making_room(sandbox, key, deadline)
+        else
+          {:error, :snapshot_no_disk}
+        end
+
+      result ->
+        result
+    end
+  end
+
+  @doc """
   The newest ready snapshot an account saved under `amp_snapshot_id` that a
   sandbox of this template and workspace size can be created from.
   """
@@ -120,11 +195,16 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   `template:` and `workspace_gb:` given. Only a snapshot of a template tag a
   connected node creates new sandboxes with qualifies: the rootfs carries
   `sbx-worker`, so a snapshot of an older image would hold sessions back on it.
+
+  `min_workspace_gb:` takes a snapshot of at least that workspace size
+  instead, which the sandbox then boots with: a repository's Macs keep one
+  snapshot per template (`delete_superseded/2`) whatever size each create
+  asks for, and an exact match let creates of 30 and 80 GB rebuild and
+  replace each other's snapshot, so most Macs booted without one (2026-12).
   """
   def find_ready_for_repository(%AgentEnvironment{} = agent_environment, repository, setup_sha256, opts \\ [])
       when is_binary(repository) and is_binary(setup_sha256) do
     template = Keyword.get(opts, :template, agent_environment.template)
-    workspace_gb = Keyword.get(opts, :workspace_gb, agent_environment.workspace_gb)
     current = current_templates(template)
     tags = for info <- current, do: info.tag
     sources = for %{rootfs_source: source} <- current, is_binary(source), uniq: true, do: source
@@ -132,16 +212,26 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     if current == [] do
       nil
     else
-      Repo.one(
-        from(s in DiskSnapshot,
-          where: s.agent_environment_id == ^agent_environment.id and s.repository == ^repository,
-          where: s.setup_sha256 == ^setup_sha256 and s.state == :ready,
-          where: s.template == ^template and (s.template_tag in ^tags or s.rootfs_source in ^sources),
-          where: s.workspace_gb == ^workspace_gb,
-          order_by: [desc: s.inserted_at],
-          limit: 1
-        )
+      from(s in DiskSnapshot,
+        where: s.agent_environment_id == ^agent_environment.id and s.repository == ^repository,
+        where: s.setup_sha256 == ^setup_sha256 and s.state == :ready,
+        where: s.template == ^template and (s.template_tag in ^tags or s.rootfs_source in ^sources),
+        order_by: [desc: s.inserted_at],
+        limit: 1
       )
+      |> where_workspace_gb(opts, agent_environment)
+      |> Repo.one()
+    end
+  end
+
+  defp where_workspace_gb(query, opts, agent_environment) do
+    case Keyword.fetch(opts, :min_workspace_gb) do
+      {:ok, min} ->
+        where(query, [s], s.workspace_gb >= ^min)
+
+      :error ->
+        workspace_gb = Keyword.get(opts, :workspace_gb, agent_environment.workspace_gb)
+        where(query, [s], s.workspace_gb == ^workspace_gb)
     end
   end
 
@@ -254,6 +344,65 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   end
 
   @doc """
+  Records that a build's job is still running a step
+  (`BuildRepositorySnapshotWorker`'s heartbeat). Only a building row is
+  touched, so a saved or failed one keeps its own `updated_at`.
+  """
+  def beat_build(id) do
+    Repo.update_all(from(s in DiskSnapshot, where: s.id == ^id and s.state == :building), set: [updated_at: now()])
+    :ok
+  rescue
+    error ->
+      Logger.warning("sandboxes: snapshot build #{id} heartbeat not recorded: #{inspect(error)}")
+      :ok
+  end
+
+  @doc """
+  Builds whose job Oban still records as executing but whose heartbeat
+  stopped, because the pod running the step went away: each job is put back
+  in the queue, or, past its last attempt, discarded with its build failed.
+  Oban's Lifeline would only rescue them after 30 minutes, and every Mac of
+  the repository boots without a snapshot meanwhile: on 2026-12-14 a
+  rollout stopped a build's create step and left it stalled from 11:37.
+  Answers how many it recovered.
+  """
+  def recover_stalled_builds(now \\ DateTime.utc_now()) do
+    cutoff = now |> DateTime.add(-stalled_after_seconds(), :second) |> DateTime.truncate(:second)
+    worker = inspect(BuildRepositorySnapshotWorker)
+
+    stalled =
+      Repo.all(
+        from(j in Oban.Job,
+          join: s in DiskSnapshot,
+          on: fragment("? ->> 'disk_snapshot_id'", j.args) == fragment("?::text", s.id),
+          where:
+            j.worker == ^worker and j.state == "executing" and j.attempted_at < ^cutoff and
+              s.state == :building and s.updated_at < ^cutoff,
+          select: {j, s}
+        )
+      )
+
+    Enum.each(stalled, fn {job, build} -> recover_stalled_build(job, build, now) end)
+    length(stalled)
+  end
+
+  # Two minutes: three missed beats, plus room for a slow write.
+  defp stalled_after_seconds, do: div(BuildRepositorySnapshotWorker.heartbeat_interval(), 1000) * 4
+
+  defp recover_stalled_build(job, build, now) do
+    executing = from(j in Oban.Job, where: j.id == ^job.id and j.state == "executing")
+
+    if job.attempt < job.max_attempts do
+      Logger.warning("sandboxes: requeuing the stalled step of snapshot build #{build.id}")
+      Repo.update_all(executing, set: [state: "available", scheduled_at: now])
+    else
+      Logger.warning("sandboxes: failing snapshot build #{build.id}: its last attempt stalled")
+      {count, _} = Repo.update_all(executing, set: [state: "discarded", discarded_at: now])
+      if count == 1, do: fail_build(build, "its last attempt stalled")
+    end
+  end
+
+  @doc """
   Marks a build failed. The row keeps the key from building again until
   `delete_expired/0` removes it.
   """
@@ -302,15 +451,20 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     }
 
     attrs = Map.merge(attrs, key)
-    insert = fn -> %DiskSnapshot{} |> DiskSnapshot.create_changeset(attrs) |> Repo.insert() end
 
     with {:ok, node} <- connected_node(node_name),
+         attrs = Map.put(attrs, :disk_bytes, measured_disk_bytes(sandbox)),
+         insert = fn -> %DiskSnapshot{} |> DiskSnapshot.create_changeset(attrs) |> Repo.insert() end,
          {:ok, snapshot} <- reserve_disk(sandbox, node, attrs, insert, opts) do
       case Nodes.call(node_name, "save_disks", save_args(sandbox, snapshot, opts), timeout: @save_timeout) do
         {:ok, data} ->
           {:ok, ready} =
             snapshot
-            |> DiskSnapshot.update_changeset(%{state: :ready, last_used_at: now(), disk_bytes: data["bytes"]})
+            |> DiskSnapshot.update_changeset(%{
+              state: :ready,
+              last_used_at: now(),
+              disk_bytes: if(sandbox.platform == :darwin, do: data["bytes"], else: snapshot.disk_bytes)
+            })
             |> Repo.update()
 
           release_macos_slot(sandbox)
@@ -331,6 +485,25 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
           delete(snapshot)
           {:error, reason}
       end
+    end
+  end
+
+  # A Linux snapshot clones the sandbox's rootfs and workspace, so it
+  # reserves the blocks the node measures them allocating, shared or not
+  # (a paused sandbox's `disks_bytes` in `status`), instead of its ceiling,
+  # which counts a whole workspace image: on 2026-12-12 a host with room for
+  # a sandbox's real disks refused to snapshot it for its 30 GiB ceiling.
+  # That is the most the clone can come to hold alone once the sandbox, its
+  # template and the snapshot it was created from diverge or go. The jail's
+  # reported use is not: it leaves out the blocks shared with that snapshot.
+  # A node that does not measure them (an older daemon) leaves `disk_bytes`
+  # unset and the ceiling reserved.
+  defp measured_disk_bytes(%Sandbox{platform: :darwin}), do: nil
+
+  defp measured_disk_bytes(%Sandbox{id: id, node_name: node_name}) do
+    case Nodes.call(node_name, "status", %{sandbox_id: id}, []) do
+      {:ok, %{"state" => "paused", "disks_bytes" => bytes}} when is_integer(bytes) and bytes > 0 -> bytes
+      _status -> nil
     end
   end
 
@@ -390,6 +563,10 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   # Orb from the current one and has it save the next. Once that save is
   # ready Amp boots new Orbs from it, so copies of the identifier the Orb
   # was spawned from are superseded too, not only older saves of this one.
+  # A user snapshot supersedes nothing: an account keeps as many as it took,
+  # each until its expiry.
+  defp delete_superseded(%DiskSnapshot{expires_at: %DateTime{}}, _sandbox), do: :ok
+
   defp delete_superseded(%DiskSnapshot{agent_environment_id: agent_environment_id} = snapshot, _sandbox)
        when is_integer(agent_environment_id) do
     query =
@@ -566,27 +743,19 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
   @doc """
   Deletes snapshots unused for longer than Amp reuses one (keeping those
-  archived in account storage, without their node copy, for 14 days), saves
-  that never finished, builds that outlived their command's deadline (with their
-  builder sandbox), and failed builds old enough to try again.
+  archived in account storage, without their node copy, for 14 days), user
+  snapshots past their expiry whatever their use, saves that never finished,
+  builds that outlived their command's deadline (with their builder sandbox),
+  and failed builds old enough to try again.
   """
   def delete_expired do
     unused_before = DateTime.add(now(), -@unused_retention_hours, :hour)
-    stuck_before = DateTime.add(now(), -@stuck_saving_minutes, :minute)
-    build_before = DateTime.add(now(), -@stuck_build_minutes, :minute)
-    failed_before = DateTime.add(now(), -@failed_build_retry_minutes, :minute)
 
     drop_unused_node_copies(unused_before)
 
-    unfinished =
-      dynamic(
-        [s],
-        (s.state == :saving and s.updated_at < ^stuck_before) or
-          (s.state == :building and s.inserted_at < ^build_before) or
-          (s.state == :failed and s.updated_at < ^failed_before)
-      )
+    expired = dynamic([s], not is_nil(s.expires_at) and s.expires_at < ^now())
 
-    from(s in DiskSnapshot, where: ^dynamic([s], ^unused_ready(unused_before) or ^unfinished))
+    from(s in DiskSnapshot, where: ^dynamic([s], ^unused_ready(unused_before) or ^unfinished() or ^expired))
     |> Repo.all()
     |> Enum.each(fn snapshot ->
       Logger.info("sandboxes: deleting an expired disk snapshot",
@@ -609,25 +778,42 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     delete_expired_copies()
   end
 
+  # Saves that never finished, builds past their deadline, and failed builds
+  # old enough to try again.
+  defp unfinished do
+    stuck_before = DateTime.add(now(), -@stuck_saving_minutes, :minute)
+    build_before = DateTime.add(now(), -@stuck_build_minutes, :minute)
+    failed_before = DateTime.add(now(), -@failed_build_retry_minutes, :minute)
+
+    dynamic(
+      [s],
+      (s.state == :saving and s.updated_at < ^stuck_before) or
+        (s.state == :building and s.inserted_at < ^build_before) or
+        (s.state == :failed and s.updated_at < ^failed_before)
+    )
+  end
+
   # Ready snapshots past their retention: 72 hours unused, or 14 days for one
-  # archived in account storage.
+  # archived in account storage. A user snapshot keeps until its expiry.
   defp unused_ready(unused_before) do
     archive_before = DateTime.add(now(), -@account_archive_retention_days, :day)
 
     dynamic(
       [s],
-      s.state == :ready and
+      s.state == :ready and is_nil(s.expires_at) and
         (s.last_used_at < ^archive_before or
            (s.last_used_at < ^unused_before and (is_nil(s.archived_at) or not is_nil(s.archive_store))))
     )
   end
 
-  # Unused snapshots archived in account storage keep only their archive.
+  # Unused snapshots archived in account storage keep only their archive, and
+  # so do unused user snapshots archived anywhere: they outlive the 72 hours,
+  # and a node copy would hold its ceiling of the node's disk until expiry.
   defp drop_unused_node_copies(unused_before) do
     from(s in DiskSnapshot,
       where:
         s.state == :ready and s.last_used_at < ^unused_before and not is_nil(s.node_name) and
-          not is_nil(s.archived_at) and is_nil(s.archive_store),
+          not is_nil(s.archived_at) and (is_nil(s.archive_store) or not is_nil(s.expires_at)),
       select: {s.id, s.node_name}
     )
     |> Repo.all()
@@ -867,12 +1053,10 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   end
 
   defp copy_to_holders(snapshot, peak) do
-    site = Archives.restore_site(snapshot)
-
     peers =
       snapshot
       |> copy_candidates()
-      |> Enum.filter(&(is_nil(site) or Sites.shard_storage_site(&1.name) == site))
+      |> Enum.filter(&copy_peer?(snapshot, &1))
       |> Map.new(&{&1.name, &1})
 
     weights = placement_weights(peers)
@@ -898,6 +1082,15 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     end
   end
 
+  # A node at the archive's site, which restores its lazy disks if it has
+  # them.
+  defp copy_peer?(snapshot, node) do
+    site = Archives.restore_site(snapshot)
+
+    (is_nil(site) or Sites.shard_storage_site(node.name) == site) and
+      (not Archives.lazy_disks?(snapshot) or Map.get(node, :lazy_disk_snapshots) == true)
+  end
+
   defp wanted_holders(snapshot, peak, peers) do
     if mac_repository?(snapshot),
       do: min(@max_copies + 1, peers),
@@ -913,7 +1106,10 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     do: MacosCapacity.reserve_snapshot_copy(node, snapshot, insert)
 
   defp reserve_copy(snapshot, node, insert),
-    do: Capacity.reserve_disk_snapshot(node, snapshot, insert, budget_percent: copy_budget_percent(snapshot))
+    do:
+      Capacity.reserve_disk_snapshot(node, Map.take(snapshot, [:workspace_gb, :template]), insert,
+        budget_percent: copy_budget_percent(snapshot)
+      )
 
   # Enough nodes hold the lineage, or the snapshot has its most copies.
   defp enough?({holders, room}, wanted), do: holders >= wanted or room <= 0

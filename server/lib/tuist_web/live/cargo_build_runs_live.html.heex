@@ -31,12 +31,17 @@
         <.filter_dropdown
           id="filter-dropdown"
           label={dgettext("dashboard_builds", "Filter")}
+          all_used_label={dgettext("dashboard_builds", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={@active_filters != []} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_builds", "Clear filters")}
+        />
       </div>
       <.async_result :let={result} assign={@cargo_build_runs}>
         <:loading><.skeleton_chart /></:loading>

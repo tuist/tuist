@@ -25,6 +25,8 @@ defmodule Tuist.Kubernetes.Client do
   @token_path Path.join(@service_account_dir, "token")
   @ca_path Path.join(@service_account_dir, "ca.crt")
   @field_manager "tuist-server"
+  @resize_conflict_attempts 4
+  @resize_conflict_backoff_ms 250
 
   # ----- Generic verbs (used by Kura) -----
 
@@ -239,15 +241,22 @@ defmodule Tuist.Kubernetes.Client do
   this does not narrow the principal to a ServiceAccount; the caller compares
   the username itself.
 
+  A nil `audience` reviews the token for the apiserver's own audiences, as a
+  Pod's automounted token claims.
+
   Returns `{:error, :unauthenticated}` when the token is rejected or does not
   claim `audience`.
   """
-  def create_bound_token_review(token, audience, opts \\ []) when is_binary(token) and is_binary(audience) do
+  def create_bound_token_review(token, audience, opts \\ [])
+      when is_binary(token) and (is_binary(audience) or is_nil(audience)) do
+    # No audiences means the apiserver's own.
+    audiences = List.wrap(audience)
+
     body =
       JSON.encode!(%{
         "apiVersion" => "authentication.k8s.io/v1",
         "kind" => "TokenReview",
-        "spec" => %{"token" => token, "audiences" => [audience]}
+        "spec" => %{"token" => token, "audiences" => audiences}
       })
 
     case request(:post, "/apis/authentication.k8s.io/v1/tokenreviews",
@@ -258,7 +267,7 @@ defmodule Tuist.Kubernetes.Client do
          ) do
       {:ok, %{"status" => %{"authenticated" => true, "user" => %{"username" => username} = user} = status}}
       when is_binary(username) ->
-        if audience in (status["audiences"] || [audience]) do
+        if Enum.all?(audiences, &(&1 in (status["audiences"] || audiences))) do
           {:ok, %{username: username, uid: user["uid"], extra: Map.get(user, "extra") || %{}}}
         else
           {:error, :unauthenticated}
@@ -474,14 +483,24 @@ defmodule Tuist.Kubernetes.Client do
   """
   def resize_sandbox_daemon_memory(namespace, name, bytes, opts \\ [])
       when is_binary(namespace) and is_binary(name) and is_integer(bytes) and bytes > 0 do
+    resize_sandbox_daemon_memory(namespace, name, bytes, opts, @resize_conflict_attempts)
+  end
+
+  # The kubelet rewrites the Pod's status, more than once, while it applies a
+  # resize, such as the CPU one `Capacity.reconcile_allocation/1` sends just
+  # before this, which moves its resourceVersion between the read and the
+  # write. The caller holds the node's lock, so a fresh read is still the
+  # latest. An immediate single reread lost that race 11 times on 2026-12-10,
+  # each failing a `ReclaimCapacityWorker` run.
+  defp resize_sandbox_daemon_memory(namespace, name, bytes, opts, attempts) do
     case patch_sandbox_daemon_memory(namespace, name, bytes, opts) do
-      # The kubelet rewrites the Pod's status while a resize is in progress,
-      # which moves its resourceVersion between the read and the write. The
-      # caller holds the node's lock, so a fresh read is still the latest.
       {:error, "Kubernetes API patch " <> _ = reason} = conflict ->
-        if String.contains?(reason, " returned 409:"),
-          do: patch_sandbox_daemon_memory(namespace, name, bytes, opts),
-          else: conflict
+        if attempts > 1 and String.contains?(reason, " returned 409:") do
+          Process.sleep(@resize_conflict_backoff_ms)
+          resize_sandbox_daemon_memory(namespace, name, bytes, opts, attempts - 1)
+        else
+          conflict
+        end
 
       result ->
         result
@@ -703,6 +722,30 @@ defmodule Tuist.Kubernetes.Client do
          "metadata" => %{"namespace" => namespace, "name" => name}
        }) do
     {:ok, "/apis/apps/v1/namespaces/#{namespace}/deployments/#{name}"}
+  end
+
+  defp manifest_path(%{
+         "apiVersion" => "batch/v1",
+         "kind" => "Job",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/apis/batch/v1/namespaces/#{namespace}/jobs/#{name}"}
+  end
+
+  defp manifest_path(%{
+         "apiVersion" => "tuist.dev/v1alpha1",
+         "kind" => "RunnerPool",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/apis/tuist.dev/v1alpha1/namespaces/#{namespace}/runnerpools/#{name}"}
+  end
+
+  defp manifest_path(%{
+         "apiVersion" => "v1",
+         "kind" => "ConfigMap",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/api/v1/namespaces/#{namespace}/configmaps/#{name}"}
   end
 
   defp manifest_path(%{"kind" => kind}), do: {:error, "unsupported Kubernetes manifest kind #{kind}"}

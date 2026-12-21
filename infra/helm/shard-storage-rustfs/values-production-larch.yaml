@@ -7,6 +7,10 @@
 # link between the sites.
 enabled: true
 namespace: rustfs-larch
+# Upstream 1.0.6 with the sharded quota refill fix (infra/rustfs-image), which
+# snapshots.shardedQuota needs, and the TLS listener on 19443 (patch 0002).
+# The StatefulSet is OnDelete: the store pod takes it only when recreated.
+image: ghcr.io/tuist/rustfs:1.0.6-tuist.2@sha256:1e42958c3803ae9a2429c93008e201194917e8ed4356f0671c959de1f6b874ee
 generateCredentials: true
 target:
   id: rustfs-larch-production-v1
@@ -19,6 +23,12 @@ target:
   # ber1's Macs place here too, through their own entrance: their reads
   # already take ~40 ms a range there, and the alternative is rustfs-gra.
   placementSites: [ber1]
+# In-cluster callers on TLS 19443 (values.yaml `tls`): the gateway, setup Job,
+# targets, Docker mirror and actions-cache probe; `only` closes plaintext 9000.
+tls:
+  mode: only
+  host: s3-larch-cluster.tuist.dev
+  clusterIssuer: letsencrypt-cloudflare
 privateNetwork:
   enabled: true
   # Only the server: Linux runners never place here (target.site is larch).
@@ -35,6 +45,9 @@ actionsCache:
 snapshots:
   bucket: snapshots
   maxGB: 500
+  # The quota stays 500 GB, so the setup job writes nothing until the
+  # one-time FORCE=1 switch (README, "Sharded snapshots quota").
+  shardedQuota: true
 runnerEntrances:
   - site: larch
     host: s3-larch.tuist.dev
@@ -46,7 +59,7 @@ runnerEntrances:
   - site: ber1
     host: s3-larch-via-ber1.tuist.dev
     ingressClassName: kura-ber1-runners
-    address: 10.10.0.11
+    address: 10.10.0.12
     clientCIDRs: [10.10.0.0/24]
 runnerEntranceTLS:
   clusterIssuer: letsencrypt-cloudflare
@@ -82,5 +95,5 @@ gateway:
 ingress:
   enabled: false
   # The rack gateways are host-network: on this node they arrive as host,
-  # from ber1-store-a as remote-node.
+  # from alder-store-a as remote-node.
   hostNetworkController: true

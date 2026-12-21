@@ -47,6 +47,7 @@ defmodule Tuist.Runners.ActionsCacheTest do
     stub(Sites, :actions_cache_location, fn _node -> {:linux, "gra"} end)
     stub(Storage, :generate_upload_url, fn _key, _actor, _opts -> "http://store/upload" end)
     stub(Storage, :object_exists?, fn _key, _actor -> true end)
+    stub(Storage, :object_missing?, fn _key, _actor -> false end)
     stub(Storage, :generate_download_url, fn _key, _actor, _opts -> "http://store/download" end)
 
     runs = start_supervised!({Agent, fn -> %{} end})
@@ -233,6 +234,32 @@ defmodule Tuist.Runners.ActionsCacheTest do
         })
 
       assert restore(pod, "deps") == nil
+    end
+
+    test "checks the store at most hourly and drops an entry whose object it lost, so the key saves again", ctx do
+      pod = running(ctx, "pod-main", push("main"))
+      id = save(pod, "deps")
+
+      backdate = fn ->
+        Repo.update_all(from(e in Entry, where: e.id == ^id),
+          set: [last_used_at: DateTime.add(DateTime.utc_now(), -7200)]
+        )
+      end
+
+      stub(Storage, :object_missing?, fn _key, _actor -> flunk("checked an entry used within the hour") end)
+      assert restore(pod, "deps") == "deps"
+
+      backdate.()
+      expect(Storage, :object_missing?, fn _key, _actor -> false end)
+      assert restore(pod, "deps") == "deps"
+      assert DateTime.diff(DateTime.utc_now(), Repo.get!(Entry, id).last_used_at) < 60
+
+      backdate.()
+      expect(Storage, :object_missing?, fn key, _actor -> String.ends_with?(key, id) end)
+      assert restore(pod, "deps") == nil
+      refute Repo.get(Entry, id)
+      assert save(pod, "deps") != id
+      assert restore(pod, "deps") == "deps"
     end
 
     test "a pod with no executed job is pending", %{account: account} do

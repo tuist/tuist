@@ -77,6 +77,50 @@ defmodule TuistWeb.Noora.NooraLiveTest do
              ~s(&lt;.button label=&quot;Primary&quot; variant=&quot;primary&quot; /&gt;)
   end
 
+  test "the filter page's Try it example adds, changes, and removes filters", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/noora/filter")
+
+    refute has_element?(view, "#try-it-preview .noora-filter")
+
+    render_hook(view, "add_filter", %{"value" => "status"})
+    render_hook(view, "add_filter", %{"value" => "git_branch"})
+
+    # The dropdown no longer offers filters that are active. Its items render
+    # through a portal, which only the parsed HTML reaches.
+    offered =
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find("#filter-try-it-content-portal [data-part=item]")
+      |> Enum.flat_map(&Floki.attribute(&1, "data-value"))
+
+    assert offered == ["scheme", "duration_seconds"]
+
+    render_hook(view, "update_filter", %{"type" => "change_value", "payload_filter_id" => "status", "value" => "failure"})
+    render_hook(view, "update_filter", %{"type" => "change_operator", "payload_filter_id" => "status", "value" => "!="})
+
+    assert has_element?(view, "#try-it-preview #status .noora-badge[data-color=destructive]", "Failed")
+    assert has_element?(view, "#try-it-preview #status [data-part=trigger]", "is not")
+
+    render_hook(view, "update_filter", %{"type" => "delete", "payload_filter_id" => "status"})
+
+    refute has_element?(view, "#try-it-preview #status")
+    assert has_element?(view, "#try-it-preview #git_branch")
+
+    # Every example can be edited, and its Reset puts back only its own filters.
+    render_hook(view, "update_filter", %{"type" => "change_value", "payload_filter_id" => "branch", "value" => "release"})
+    render_hook(view, "update_filter", %{"type" => "delete", "payload_filter_id" => "build_duration"})
+
+    assert has_element?(view, "#types-preview #branch", "release")
+    refute has_element?(view, "#types-preview #build_duration")
+
+    view |> element("#types [data-part=reset]") |> render_click()
+
+    assert has_element?(view, "#types-preview #branch", "main")
+    assert has_element?(view, "#types-preview #build_duration", "5 min")
+    assert has_element?(view, "#try-it-preview #git_branch")
+  end
+
   test "shows a mobile example in a frame that renders the example alone", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/noora/date-picker")
 

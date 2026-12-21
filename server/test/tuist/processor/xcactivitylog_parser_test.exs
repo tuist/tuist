@@ -45,6 +45,71 @@ defmodule Tuist.Processor.XCActivityLogParserTest do
     assert {:ok, %{"status" => "success", "targets" => []}} = parse()
   end
 
+  test "drops upload CAS outputs and task write durations when xcode cache upload is disabled" do
+    payload =
+      JSON.encode!(%{
+        "status" => "success",
+        "cacheable_tasks" => [
+          %{
+            "type" => "swift",
+            "status" => "miss",
+            "key" => "0~miss",
+            "read_duration" => 12.0,
+            "write_duration" => 45.0,
+            "cas_output_node_ids" => ["0~upload-only", "0~shared"]
+          },
+          %{
+            "type" => "swift",
+            "status" => "hit_remote",
+            "key" => "0~hit",
+            "read_duration" => 8.0,
+            "write_duration" => nil,
+            "cas_output_node_ids" => ["0~download-only", "0~shared"]
+          }
+        ],
+        "cas_outputs" => [
+          %{"node_id" => "0~download-only", "operation" => "download", "size" => 100},
+          %{"node_id" => "0~shared", "operation" => "download", "size" => 200},
+          %{"node_id" => "0~shared", "operation" => "upload", "size" => 200},
+          %{"node_id" => "0~upload-only", "operation" => "upload", "size" => 500}
+        ]
+      })
+
+    install_parser("printf '%s' '#{payload}' > \"$4\"")
+
+    assert {:ok, parsed_disabled} =
+             XCActivityLogParser.parse("log.xcactivitylog", "cas.db", "cas_metadata", false, fn data ->
+               {:ok, Map.update!(data, "build_steps", &Enum.to_list/1)}
+             end)
+
+    assert Enum.map(parsed_disabled["cas_outputs"], &{&1["node_id"], &1["operation"]}) == [
+             {"0~download-only", "download"},
+             {"0~shared", "download"}
+           ]
+
+    assert [miss_task, hit_task] = parsed_disabled["cacheable_tasks"]
+    assert miss_task["read_duration"] == 12.0
+    assert miss_task["write_duration"] == nil
+    assert miss_task["cas_output_node_ids"] == ["0~shared"]
+    assert hit_task["cas_output_node_ids"] == ["0~download-only", "0~shared"]
+
+    assert {:ok, parsed_enabled} =
+             XCActivityLogParser.parse("log.xcactivitylog", "cas.db", "cas_metadata", true, fn data ->
+               {:ok, Map.update!(data, "build_steps", &Enum.to_list/1)}
+             end)
+
+    assert Enum.map(parsed_enabled["cas_outputs"], &{&1["node_id"], &1["operation"]}) == [
+             {"0~download-only", "download"},
+             {"0~shared", "download"},
+             {"0~shared", "upload"},
+             {"0~upload-only", "upload"}
+           ]
+
+    assert [enabled_miss_task, _] = parsed_enabled["cacheable_tasks"]
+    assert enabled_miss_task["write_duration"] == 45.0
+    assert enabled_miss_task["cas_output_node_ids"] == ["0~upload-only", "0~shared"]
+  end
+
   test "returns an error when the parser is not built" do
     File.rm(@executable_path)
 

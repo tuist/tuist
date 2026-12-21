@@ -25,6 +25,17 @@ spec:
     - host: {{ .Values.server.ingress.host | quote }}
       http:
         paths:
+          {{- if .Values.sandboxPorts.enabled }}
+          # The gateway returns 404 for the app hostname. Public requests
+          # never reach the control endpoint; its clients use the ClusterIP.
+          - path: /_internal/sandboxes/ports
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "tuist.componentName" (dict "root" . "component" "sandbox-ports") }}
+                port:
+                  number: 8080
+          {{- end }}
           {{- with .Values.server.ingress.extraPaths }}
           {{- toYaml . | nindent 10 }}
           {{- end }}

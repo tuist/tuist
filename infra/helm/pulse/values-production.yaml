@@ -33,8 +33,8 @@ cluster:
     # nodes without a server pod. 1500m is the most the deploy's capacity gate
     # (one-node loss plus the server's surge slot) admitted on that day.
     resources:
-      requests: {cpu: 1500m, memory: 4Gi}
-      limits: {memory: 8Gi}
+      requests: {cpu: 1500m, memory: 8Gi}
+      limits: {memory: 10Gi}
     # At 128MB the shared write buffer filled within seconds, so the metric
     # region flushed a 1MB, one-row-group L0 file every ~5s (64 files in 6
     # minutes between compactions). A scan of recent data merges every
@@ -43,6 +43,24 @@ cluster:
     # 1GB is upstream's own default for an 8Gi node.
     writeBufferSize: 1GB
     writeBufferRejectSize: 2GB
+    # 2GB write buffer + 25% scan (kept from above) + 12% query + 8%
+    # compaction + 1.5GB of caches is about 8GiB, 80% of the 10Gi limit; the
+    # rest is for allocator overhead and untracked allocations (Pulse's own
+    # defaults were a 1GB page cache and 512MB for each result cache, plus
+    # unbounded queries and compaction). The 8Gi request reserves that
+    # budget on the node, so the kubelet does not evict a datanode first
+    # under node memory pressure.
+    memory:
+      scanLimit: "25%"
+      queryPool: "12%"
+      compactionLimit: "8%"
+      pageCache: 512MB
+      sstMetaCache: 256MB
+      resultCache: 128MB
+      prefilterCache: 64MB
+      indexMetadataCache: 64MB
+      indexContentCache: 128MB
+      indexResultCache: 128MB
   etcd:
     resources:
       requests: {cpu: 250m, memory: 512Mi}

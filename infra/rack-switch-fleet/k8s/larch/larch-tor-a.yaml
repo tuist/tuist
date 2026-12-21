@@ -15,7 +15,7 @@ spec:
   applyOrder: 2
   applyNote: Carries the live internet port, so a bad change takes the site off the internet. Changed only after the same change has been applied to larch-tor-b and the rack is still up.
   credentialItem: rack-switch-controller picos admin
-  configRevision: a1b59770a5b2d4a6
+  configRevision: 19075245dad9b7b3
   config:
     hostname: larch-tor-a
     managementVlan: 20
@@ -33,6 +33,8 @@ spec:
         name: edge-vrrp
       - id: 4001
         name: wan
+      - id: 4002
+        name: inter-site
     lags:
       - id: 1
         name: isl larch-tor-b
@@ -68,27 +70,27 @@ spec:
       - port: 6
         description: ""
         spanningTree: true
-        nativeVlan: 1
+        nativeVlan: 10
         taggedVlans: []
       - port: 7
         description: ""
         spanningTree: true
-        nativeVlan: 1
+        nativeVlan: 10
         taggedVlans: []
       - port: 8
         description: ""
         spanningTree: true
-        nativeVlan: 1
+        nativeVlan: 10
         taggedVlans: []
       - port: 9
         description: ""
         spanningTree: true
-        nativeVlan: 1
+        nativeVlan: 10
         taggedVlans: []
       - port: 10
         description: ""
         spanningTree: true
-        nativeVlan: 1
+        nativeVlan: 10
         taggedVlans: []
       - port: 11
         description: ""
@@ -169,6 +171,7 @@ spec:
           - 20
           - 4000
           - 4001
+          - 4002
       - port: 26
         description: isl larch-tor-b
         spanningTree: true
@@ -178,6 +181,7 @@ spec:
           - 20
           - 4000
           - 4001
+          - 4002
       - port: 27
         description: wan cogent
         spanningTree: false
@@ -197,6 +201,7 @@ spec:
           - 20
           - 4000
           - 4001
+          - 4002
       - port: 30
         description: ""
         spanningTree: true
@@ -206,6 +211,7 @@ spec:
           - 20
           - 4000
           - 4001
+          - 4002
       - port: 31
         description: ""
         spanningTree: true
@@ -236,6 +242,26 @@ spec:
     - port: 5
       purpose: data
       peer: larch-runner-a05
+      detail: runner/en0
+    - port: 6
+      purpose: data
+      peer: larch-runner-a06
+      detail: runner/en0
+    - port: 7
+      purpose: data
+      peer: larch-runner-a07
+      detail: runner/en0
+    - port: 8
+      purpose: data
+      peer: larch-runner-a08
+      detail: runner/en0
+    - port: 9
+      purpose: data
+      peer: larch-runner-a09
+      detail: runner/en0
+    - port: 10
+      purpose: data
+      peer: larch-runner-a10
       detail: runner/en0
     - port: 23
       purpose: management

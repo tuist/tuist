@@ -746,6 +746,38 @@ defmodule Tuist.Automations.Alerts.AlertTest do
       assert "contains invalid actions" in errors_on(changeset).trigger_actions
     end
 
+    test "accepts a send_webhook action only for an endpoint of the project's account" do
+      project = ProjectsFixtures.project_fixture()
+      other_project = ProjectsFixtures.project_fixture()
+
+      endpoint = fn account_id ->
+        {:ok, endpoint, _} =
+          Tuist.Webhooks.create_endpoint(account_id, %{
+            "name" => "Amp",
+            "url" => "https://example.com/amp",
+            "event_types" => ["automation.triggered"]
+          })
+
+        endpoint
+      end
+
+      own = endpoint.(project.account_id)
+      foreign = endpoint.(other_project.account_id)
+
+      changeset = fn id ->
+        Alert.changeset(
+          %Alert{},
+          valid_attrs(project, %{"trigger_actions" => [%{"type" => "send_webhook", "webhook_endpoint_id" => id}]})
+        )
+      end
+
+      assert changeset.(own.id).valid?
+
+      assert "references a webhook endpoint outside this account" in errors_on(changeset.(foreign.id)).trigger_actions
+
+      assert "contains invalid actions" in errors_on(changeset.("not-a-uuid")).trigger_actions
+    end
+
     test "accepts a send_slack action with channel and message" do
       project = ProjectsFixtures.project_fixture()
 
@@ -760,6 +792,26 @@ defmodule Tuist.Automations.Alerts.AlertTest do
         )
 
       assert changeset.valid?
+    end
+
+    test "accepts immediate, grouped and daily delivery for send_slack actions and rejects others" do
+      project = ProjectsFixtures.project_fixture()
+
+      valid? = fn delivery ->
+        action = %{"type" => "send_slack", "channel" => "C123", "message" => "hi", "delivery" => delivery}
+        Alert.changeset(%Alert{}, valid_attrs(project, %{"trigger_actions" => [action]})).valid?
+      end
+
+      assert valid?.("immediate")
+      assert valid?.("grouped")
+      assert valid?.("daily")
+      refute valid?.("daily_digest")
+      refute valid?.(nil)
+
+      digest = %{"type" => "send_slack", "channel" => "C1", "message" => "hi", "delivery" => "grouped"}
+      changeset = fn action -> Alert.changeset(%Alert{}, valid_attrs(project, %{"trigger_actions" => [action]})) end
+      assert changeset.(Map.put(digest, "digest_message", "{{test_case.name}} {{event}}")).valid?
+      refute changeset.(Map.put(digest, "digest_message", 42)).valid?
     end
 
     test "rejects send_slack action with empty channel" do

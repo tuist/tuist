@@ -216,10 +216,15 @@ defmodule Tuist.Runners.Workers.FetchLogsWorkerTest do
         {:ok, %Req.Response{status: 404, body: ""}}
       end)
 
-      # A 4th attempt is still inside the snooze budget covering GitHub's
-      # publication delay, so we keep snoozing rather than surfacing an error.
+      # A 4th run, after three snoozes, is still inside the snooze budget covering
+      # GitHub's publication delay, so we keep snoozing rather than surfacing an error.
       assert {:snooze, seconds} =
-               FetchLogsWorker.perform(%Oban.Job{args: args(9_910_007, account.id), attempt: 4, max_attempts: 8})
+               FetchLogsWorker.perform(%Oban.Job{
+                 args: args(9_910_007, account.id),
+                 attempt: 1,
+                 max_attempts: 3,
+                 meta: %{"snoozed" => 3}
+               })
 
       assert seconds > 0
     end
@@ -237,7 +242,12 @@ defmodule Tuist.Runners.Workers.FetchLogsWorkerTest do
       # a step, an archive GitHub never published) is not actionable, so
       # the worker completes rather than discarding with an error.
       assert :ok =
-               FetchLogsWorker.perform(%Oban.Job{args: args(9_910_004, account.id), attempt: 6, max_attempts: 10})
+               FetchLogsWorker.perform(%Oban.Job{
+                 args: args(9_910_004, account.id),
+                 attempt: 1,
+                 max_attempts: 3,
+                 meta: %{"snoozed" => 5}
+               })
 
       assert JobLogs.list_for_job(9_910_004) == []
       refute_enqueued(worker: ArchiveLogsWorker, args: %{workflow_job_id: 9_910_004})

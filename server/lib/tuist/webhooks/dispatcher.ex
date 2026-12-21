@@ -13,12 +13,34 @@ defmodule Tuist.Webhooks.Dispatcher do
   of crashing the upstream write.
   """
   alias Tuist.AppBuilds.Preview
+  alias Tuist.Environment
+  alias Tuist.MCP.Events.Queue
   alias Tuist.Projects
   alias Tuist.Repo
+  alias Tuist.Signals
   alias Tuist.Webhooks
   alias Tuist.Webhooks.Workers.DeliveryWorker
 
   require Logger
+
+  @project_events Signals.project_events()
+
+  @doc "Dispatches {data, source_id} pairs once per subscribed endpoint, even on report replay."
+  def dispatch_project_events(event_type, project_id, entries) when event_type in @project_events do
+    with %Projects.Project{account_id: account_id} <- get_project(project_id),
+         [_ | _] = endpoints <- Webhooks.list_endpoints_subscribed_to(account_id, event_type) do
+      entries
+      |> Stream.flat_map(fn {data, source_id} ->
+        Stream.map(endpoints, fn endpoint ->
+          key = Queue.key(["webhook", endpoint.id, event_type, project_id, source_id])
+          {key, build_job(endpoint, event_type, %{"object" => Map.put(data, "project_id", project_id)})}
+        end)
+      end)
+      |> insert_jobs(&Queue.enqueue_fanout/1)
+    else
+      _ -> :ok
+    end
+  end
 
   @doc """
   Dispatches a `test_case.updated` event for a single ClickHouse test_case
@@ -33,10 +55,10 @@ defmodule Tuist.Webhooks.Dispatcher do
     actor_id = Keyword.get(opts, :actor_id)
     alert_id = Keyword.get(opts, :alert_id)
 
-    with %Projects.Project{account_id: account_id} <- Repo.get(Projects.Project, test_case.project_id),
+    with %Projects.Project{account_id: account_id} = project <- get_project(test_case.project_id),
          [_ | _] = endpoints <-
-           Webhooks.list_endpoints_subscribed_to(account_id, "test_case.updated") do
-      object = test_case_snapshot(test_case)
+           Webhooks.list_endpoints_subscribed_to(account_id, Signals.test_webhook()) do
+      object = test_case_snapshot(test_case, Repo.preload(project, :account))
 
       body = %{
         "object" => object,
@@ -46,7 +68,7 @@ defmodule Tuist.Webhooks.Dispatcher do
       }
 
       endpoints
-      |> Stream.map(&build_job(&1, "test_case.updated", body))
+      |> Stream.map(&build_job(&1, Signals.test_webhook(), body))
       |> insert_jobs()
     else
       _ -> :ok
@@ -63,12 +85,14 @@ defmodule Tuist.Webhooks.Dispatcher do
   def dispatch_test_case_created(_project_id, []), do: :ok
 
   def dispatch_test_case_created(project_id, test_cases) when is_list(test_cases) do
-    with %Projects.Project{account_id: account_id} <- Repo.get(Projects.Project, project_id),
+    with %Projects.Project{account_id: account_id} = project <- get_project(project_id),
          [_ | _] = endpoints <-
            Webhooks.list_endpoints_subscribed_to(account_id, "test_case.created") do
+      project = Repo.preload(project, :account)
+
       test_cases
       |> Stream.flat_map(fn test_case ->
-        body = %{"object" => test_case_snapshot(test_case)}
+        body = %{"object" => test_case_snapshot(test_case, project)}
         Stream.map(endpoints, &build_job(&1, "test_case.created", body))
       end)
       |> insert_jobs()
@@ -144,6 +168,65 @@ defmodule Tuist.Webhooks.Dispatcher do
     end
   end
 
+  @doc """
+  Enqueues an `automation.triggered` or `automation.recovered` delivery to
+  the one endpoint a `send_webhook` automation action targets.
+
+  Unlike the account-wide fan-out above, the automation picks the endpoint,
+  so this delivers only when that endpoint belongs to the automation's
+  account and still subscribes to the event type; otherwise it returns
+  `{:ok, :skipped}`. Enqueue failures are returned so the automation batch
+  retries instead of recording the transition as done.
+  """
+  def dispatch_automation_event(alert, test_case, endpoint_id, phase) when phase in [:triggered, :recovered] do
+    dispatch_to_endpoint(alert, endpoint_id, phase, fn project ->
+      test_case_snapshot(test_case, Repo.preload(project, :account))
+    end)
+  end
+
+  @doc "Delivers project signal data to the endpoint selected by an automation action."
+  def dispatch_project_automation_event(alert, data, endpoint_id, phase) when phase in [:triggered, :recovered] do
+    dispatch_to_endpoint(alert, endpoint_id, phase, fn project -> Map.put(data, "project_id", project.id) end)
+  end
+
+  @doc "Enqueues an account's spend snapshot without resolving a project."
+  def dispatch_spend_automation_event(rule, data, endpoint_id) do
+    dispatch_to_account_endpoint(rule, rule.account_id, endpoint_id, :triggered, fn -> data end)
+  end
+
+  defp dispatch_to_endpoint(alert, endpoint_id, phase, snapshot) do
+    case get_project(alert.project_id) do
+      nil -> {:ok, :skipped}
+      project -> dispatch_to_account_endpoint(alert, project.account_id, endpoint_id, phase, fn -> snapshot.(project) end)
+    end
+  end
+
+  defp dispatch_to_account_endpoint(alert, account_id, endpoint_id, phase, snapshot) do
+    event_type = Signals.automation_event(phase)
+
+    with {:ok, endpoint_id} <- Ecto.UUID.cast(endpoint_id),
+         {:ok, endpoint} <- Webhooks.get_account_endpoint(endpoint_id, account_id),
+         true <- event_type in endpoint.event_types do
+      body = %{
+        "object" => snapshot.(),
+        "automation" => %{
+          "id" => alert.id,
+          "name" => alert.name,
+          "monitor_type" => alert.monitor_type
+        }
+      }
+
+      case endpoint |> build_job(event_type, body) |> Oban.insert() do
+        {:ok, _job} -> :ok
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      _ -> {:ok, :skipped}
+    end
+  end
+
+  defp get_project(project_id), do: Repo.get(Projects.Project, project_id)
+
   defp build_job(endpoint, event_type, body) do
     event_id = Ecto.UUID.generate()
 
@@ -154,21 +237,26 @@ defmodule Tuist.Webhooks.Dispatcher do
         "created" => System.system_time(:second)
       })
 
-    DeliveryWorker.new(%{
-      "webhook_endpoint_id" => endpoint.id,
-      "event_id" => event_id,
-      "event_type" => event_type,
-      "payload" => payload
-    })
+    # The payload travels in `meta`, which has no index: `args`' GIN index
+    # records every key and value of every row, and a job stays for up to
+    # a day of retries.
+    DeliveryWorker.new(
+      %{
+        "webhook_endpoint_id" => endpoint.id,
+        "event_id" => event_id,
+        "event_type" => event_type
+      },
+      meta: %{"payload" => payload}
+    )
   end
 
   # Keep all batches atomic; a later failure must not leave a partial fan-out.
-  defp insert_jobs(jobs) do
+  defp insert_jobs(jobs, insert_batch \\ &Oban.insert_all/1) do
     {:ok, :ok} =
       Repo.transaction(fn ->
         jobs
         |> Stream.chunk_every(1_000)
-        |> Enum.each(&Oban.insert_all/1)
+        |> Enum.each(insert_batch)
       end)
 
     :ok
@@ -178,8 +266,11 @@ defmodule Tuist.Webhooks.Dispatcher do
       :ok
   end
 
-  defp test_case_snapshot(test_case) do
+  defp test_case_snapshot(test_case, project) do
     %{
+      "account_handle" => project.account.name,
+      "project_handle" => project.name,
+      "url" => "#{Environment.app_url()}/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case.id}",
       "id" => test_case.id,
       "name" => test_case.name,
       "module_name" => test_case.module_name,

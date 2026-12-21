@@ -17,14 +17,15 @@
 //! prom supply the prometheus HTTP API Server compliance
 
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use auth::PermissionTableTargets;
 use catalog::CatalogManagerRef;
 use common_query::Output;
 use promql_parser::label::{MatchOp, Matcher};
-use promql_parser::parser::Expr as PromqlExpr;
+use promql_parser::parser::{AtModifier, Expr as PromqlExpr};
+use promql_parser::util::{ExprVisitor, walk_expr};
 use query::parser::{PromQuery, QueryLanguageParser, QueryStatement};
 use session::context::QueryContextRef;
 use snafu::ResultExt;
@@ -103,6 +104,86 @@ impl ParsedPromQuery {
     pub fn into_parts(self) -> (PromQuery, QueryStatement) {
         (self.query, self.statement)
     }
+
+    /// Tuist: a range query longer than `span` as consecutive queries over at
+    /// most `span` each, or `None` when it is shorter or cannot be split.
+    ///
+    /// A range query evaluates each step independently, so pieces evaluating
+    /// the same step timestamps return the same samples, while each reads
+    /// only its own span of data (plus lookback and ranges). `@ start()` and
+    /// `@ end()` refer to the whole query's range, so queries using them, and
+    /// wrapped (aliased, explained) ones, are not split.
+    pub(crate) fn split_by_time(&self, span: Duration) -> Option<Vec<ParsedPromQuery>> {
+        let QueryStatement::Promql(eval_stmt, None) = &self.statement else {
+            return None;
+        };
+        let step = eval_stmt.interval;
+        let range = eval_stmt.end.duration_since(eval_stmt.start).ok()?;
+        if step.is_zero() || range <= span || !splittable(&eval_stmt.expr) {
+            return None;
+        }
+        // Each piece evaluates `steps` steps, starting on the query's own
+        // grid, so it spans (steps - 1) * step <= span.
+        let steps = u32::try_from(span.as_nanos() / step.as_nanos())
+            .ok()?
+            .max(1);
+        let mut pieces = Vec::new();
+        let mut start = eval_stmt.start;
+        while start <= eval_stmt.end {
+            let end = start
+                .checked_add(step * (steps - 1))
+                .map_or(eval_stmt.end, |end| end.min(eval_stmt.end));
+            let mut piece = self.clone();
+            piece.query.start = unix_seconds(start);
+            piece.query.end = unix_seconds(end);
+            if let QueryStatement::Promql(stmt, _) = &mut piece.statement {
+                stmt.start = start;
+                stmt.end = end;
+            }
+            pieces.push(piece);
+            match start.checked_add(step * steps) {
+                Some(next) => start = next,
+                None => break,
+            }
+        }
+        Some(pieces)
+    }
+}
+
+/// Whether evaluating `expr` over part of a range returns the same samples
+/// as over the whole range (see [`ParsedPromQuery::split_by_time`]).
+fn splittable(expr: &PromqlExpr) -> bool {
+    struct Visitor(bool);
+
+    impl ExprVisitor for Visitor {
+        type Error = ();
+
+        fn pre_visit(&mut self, expr: &PromqlExpr) -> std::result::Result<bool, ()> {
+            let whole_range = |at: &Option<AtModifier>| {
+                matches!(at, Some(AtModifier::Start) | Some(AtModifier::End))
+            };
+            self.0 &= match expr {
+                PromqlExpr::VectorSelector(selector) => !whole_range(&selector.at),
+                PromqlExpr::MatrixSelector(selector) => !whole_range(&selector.vs.at),
+                PromqlExpr::Subquery(subquery) => !whole_range(&subquery.at),
+                PromqlExpr::Extension(_) => false,
+                _ => true,
+            };
+            Ok(self.0)
+        }
+    }
+
+    let mut visitor = Visitor(true);
+    let _ = walk_expr(&mut visitor, expr);
+    visitor.0
+}
+
+/// A timestamp as the fractional Unix seconds range queries accept.
+fn unix_seconds(time: SystemTime) -> String {
+    let since = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("{}.{:03}", since.as_secs(), since.subsec_millis())
 }
 
 /// Resolves the optional schema selector shared by Prometheus query paths.
@@ -217,6 +298,72 @@ pub trait PrometheusHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Tuist: the pieces of split range queries, as (start, end) seconds.
+    fn split(query: &str, start: &str, end: &str, step: &str) -> Option<Vec<(u64, u64)>> {
+        let query = ParsedPromQuery::parse(
+            PromQuery {
+                query: query.to_string(),
+                start: start.to_string(),
+                end: end.to_string(),
+                step: step.to_string(),
+                ..Default::default()
+            },
+            &session::context::QueryContext::arc(),
+        )
+        .unwrap();
+        let seconds = |time: SystemTime| {
+            time.duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        query
+            .split_by_time(Duration::from_secs(86_400))
+            .map(|pieces| {
+                pieces
+                    .into_iter()
+                    .map(|piece| {
+                        let QueryStatement::Promql(stmt, _) = piece.statement() else {
+                            unreachable!()
+                        };
+                        // The parameters say the same as the statement.
+                        assert_eq!(piece.query().start, format!("{}.000", seconds(stmt.start)));
+                        (seconds(stmt.start), seconds(stmt.end))
+                    })
+                    .collect()
+            })
+    }
+
+    #[test]
+    fn test_split_by_time() {
+        // Three days at 300 s steps evaluate 0, 300, ..., 259_200: 865 steps,
+        // 288 a day (0 to 86_100), the last alone.
+        assert_eq!(
+            Some(vec![
+                (0, 86_100),
+                (86_400, 172_500),
+                (172_800, 258_900),
+                (259_200, 259_200)
+            ]),
+            split("up", "0", "259200", "300")
+        );
+        // Steps that do not divide a day: 12 steps of 7_000 s (77_000 s) a
+        // piece, from 100; the last piece ends at the query's own end.
+        assert_eq!(
+            Some(vec![(100, 77_100), (84_100, 161_100), (168_100, 200_000)]),
+            split("up", "100", "200000", "7000")
+        );
+        // A day or less runs whole.
+        assert_eq!(None, split("up", "0", "86400", "300"));
+        // `@ start()` and `@ end()` refer to the whole range; a fixed `@` does not.
+        assert_eq!(None, split("up @ start()", "0", "259200", "300"));
+        assert_eq!(None, split("rate(up[5m] @ end())", "0", "259200", "300"));
+        assert_eq!(
+            None,
+            split("max_over_time(up[1h:5m] @ end())", "0", "259200", "300")
+        );
+        assert_eq!(4, split("up @ 100", "0", "259200", "300").unwrap().len());
+    }
 
     #[test]
     fn test_resolve_schema_from_matchers() {

@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/infra/mdm/enroller
 
-go 1.26.10
+go 1.26.12
 
 require howett.net/plist v1.0.1
 

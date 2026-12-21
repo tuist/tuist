@@ -218,4 +218,20 @@ func TestReverseTicketsAnnounceAndCarryGuestConnections(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("listener outlived the forward")
 	}
+	// The forward's guest work ends after its listener closes and persists
+	// the record under Root while holding Gate; wait for it, or TempDir's
+	// cleanup races the write.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.Gate.Lock()
+		active := m.active[a.SandboxID]
+		m.Gate.Unlock()
+		if active == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the forward's guest work never ended")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }

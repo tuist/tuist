@@ -57,3 +57,22 @@ func MasterNodeLabels(root string) (map[string]string, error) {
 	}
 	return labels, nil
 }
+
+// NodeLabels advertises one MasterNodeLabelPrefix label per checkout lineage
+// with a master on this host, so dispatch can prefer this host for jobs that
+// attach the checkout, as it does for custom volumes. Without them a
+// repository whose jobs attach only a checkout was never steered to a host
+// holding one: on 2026-12-16 a new account's checkouts started empty on 9 of
+// 12 Linux and 13 of 16 macOS jobs. The value is `true`: the host keeps the
+// master current from jobs' exports, so the HEAD generation it was restored
+// from does not describe it.
+func (c *Checkouts) NodeLabels() map[string]string {
+	labels := map[string]string{}
+	if c == nil {
+		return labels
+	}
+	for _, master := range c.masters() {
+		labels[MasterNodeLabelPrefix+master.scope[:48]] = "true"
+	}
+	return labels
+}

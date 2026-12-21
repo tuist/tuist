@@ -45,6 +45,49 @@ defmodule TuistWeb.MCPAgentIdentityTest do
       end
     end
 
+    test "starts a remote build of a pushed commit, its only write", %{account: account} do
+      stub(Tuist.GitHub.Client, :get_repository, fn _installation, "acme/app" ->
+        {:ok, %{"id" => 4242, "full_name" => "acme/app", "default_branch" => "main"}}
+      end)
+
+      stub(Tuist.Runners.Allowance, :exhausted?, fn _ -> false end)
+      stub(Tuist.Sandboxes.RepositorySetups, :config, fn _, "acme/app", _kind -> {:ok, nil} end)
+      stub(Tuist.Docs.CLI, :latest_release, fn -> "4.220.1" end)
+
+      stub(Tuist.Runners.Dispatch, :resolve_dispatch_target, fn _, [label] ->
+        {:ok, %{pool_name: "pool-linux", requested_dispatch_label: label, platform: :linux, vcpus: 4, memory_gb: 16}}
+      end)
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "acme/app"],
+          preload: [:account]
+        )
+
+      token = amp_token()
+
+      assert %{"created" => true, "job" => %{"job_name" => "gradle :app:assembleDebug"}} =
+               token
+               |> call_tool(
+                 "start_remote_build",
+                 Map.merge(handles(project), %{
+                   "action" => "gradle",
+                   "commit_sha" => String.duplicate("a", 40),
+                   "arguments" => [":app:assembleDebug"]
+                 })
+               )
+               |> structured()
+
+      assert error_text(token, "create_runner_profile", %{
+               "account_handle" => account.name,
+               "name" => "agent",
+               "platform" => "linux",
+               "vcpus" => 4,
+               "memory_gb" => 16
+             }) =~ "You do not have access"
+    end
+
     test "cannot write, nor read another account's project", %{project: project, other_project: other_project} do
       token = amp_token()
 

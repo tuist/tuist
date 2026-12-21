@@ -3,32 +3,74 @@ defmodule Atlas.Engineering.Errors.DropAlerterTest do
   use Atlas.DataCase, async: false
   use Mimic
 
+  alias Atlas.Engineering.Errors
+  alias Atlas.Engineering.Errors.Availability
   alias Atlas.Engineering.Errors.DropAlerter
+  alias Atlas.Engineering.Errors.Event
+  alias Atlas.Engineering.Projects.Project
+  alias Atlas.Ingestion.Buffer
+  alias Atlas.IngestRepo
   alias Atlas.Slack.API
 
   setup :verify_on_exit!
 
   setup context do
-    name = :"drop_alerter_#{System.unique_integer([:positive])}"
-
-    {:ok, pid} =
-      start_supervised(
-        {DropAlerter,
-         [
-           name: name,
-           flush_interval_ms: 60_000
-         ]}
-      )
+    pid = start_supervised!(DropAlerter)
 
     Mimic.allow(API, self(), pid)
 
     previous_channel = Application.get_env(:atlas, :default_alert_slack_channel)
     on_exit(fn -> Application.put_env(:atlas, :default_alert_slack_channel, previous_channel) end)
 
-    {:ok, Map.merge(context, %{alerter: name, pid: pid})}
+    {:ok, Map.merge(context, %{alerter: DropAlerter, pid: pid})}
   end
 
   describe "coalescing" do
+    test "reports buffer and envelope failures without forwarding customer data", %{pid: pid} do
+      Application.delete_env(:atlas, :default_alert_slack_channel)
+      stub(IngestRepo, :query!, fn _, _, _ -> raise "private payload" end)
+      {:ok, state} = Buffer.init(name: Event.Buffer, insert_sql: "", insert_opts: [], header: "", buffer: ["row"])
+      {:reply, :ok, _} = Buffer.handle_call(:flush, nil, state)
+
+      project = %Project{id: Ecto.UUID.generate()}
+      envelope = ~s({}\n{"type":"event"}\n{}\n)
+      stub(Availability, :enabled?, fn -> false end)
+      :ok = Errors.ingest_envelope(project, envelope)
+      stub(Availability, :enabled?, fn -> true end)
+      expect(Event.Buffer, :insert, fn _ -> raise "private payload" end)
+      :ok = Errors.ingest_envelope(project, envelope)
+
+      buckets = :sys.get_state(pid).buckets
+      assert buckets.flush_failure.count == 1
+      assert buckets.flush_failure.byte_size == 3
+      assert buckets.ingest_failure.count == 1
+      refute inspect(buckets) =~ "private payload"
+    end
+
+    test "Slack reports lost counter updates separately from dropped events" do
+      Application.put_env(:atlas, :default_alert_slack_channel, "C_TEST_CHANNEL")
+      parent = self()
+
+      expect(API, :post_message, 2, fn _, _, text, _ ->
+        send(parent, {:posted, text})
+        {:ok, %{}}
+      end)
+
+      DropAlerter.report_counter_failure(:issue_failure, 2)
+      DropAlerter.report_counter_failure(:issue_account_failure, 3)
+      DropAlerter.report_counter_failure(:issue_failure, 5)
+      :ok = DropAlerter.flush()
+
+      messages =
+        for _ <- 1..2 do
+          assert_receive {:posted, text}
+          text
+        end
+
+      assert Enum.any?(messages, &String.contains?(&1, "7 issue counter updates"))
+      assert Enum.any?(messages, &String.contains?(&1, "3 account attribution counter updates"))
+    end
+
     test "coalesces repeated flush failures into a single Slack post",
          %{pid: pid} = ctx do
       test_pid = self()

@@ -51,13 +51,14 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveToolsTest do
   defp error_text(%{"isError" => true, "content" => [%{"text" => text}]}), do: text
 
   describe "run_runner_job_command" do
-    test "runs the command as the member and logs the call without the command", context do
+    test "runs the command as the member and logs the call and its outcome without the command", context do
       %{account: account, member: member} = context
 
       expect(ShellCommands, :run, fn job, ^account, ^member, "cat $SECRET_FILE", opts ->
         assert job.workflow_job_id == 42
         assert opts[:timeout_ms] == 5000
-        {:ok, %{exit_status: 0, output: "hi\n", output_truncated: false, timed_out: false}}
+        opts[:on_start].(%{id: "5f0c6d1e-0000-4000-8000-000000000001"})
+        {:ok, %{exit_status: 7, output: "hi\n", output_truncated: false, timed_out: false}}
       end)
 
       conn = %Plug.Conn{assigns: %{current_user: member}}
@@ -69,14 +70,21 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveToolsTest do
 
           assert result["structuredContent"] == %{
                    "workflow_job_id" => 42,
-                   "exit_status" => 0,
+                   "exit_status" => 7,
                    "output" => "hi\n",
                    "output_truncated" => false,
                    "timed_out" => false
                  }
         end)
 
-      assert log =~ "runners: mcp exec in job 42 of account #{account.id} by user #{member.id}"
+      # sha256("cat $SECRET_FILE"), computed outside the code under test.
+      assert log =~
+               "runners: mcp exec in job 42 of account #{account.id} by user #{member.id}: command sha256 " <>
+                 "f76ecaae1376904eae6c40a7d58cc1e8da442f4ed15c0280d73d36820e48c584 (16 bytes)"
+
+      assert log =~
+               ~r/runners: mcp exec in job 42 of account #{account.id} by user #{member.id} finished in shell session 5f0c6d1e-0000-4000-8000-000000000001 after \d+ ms: exit status 7/
+
       refute log =~ "SECRET_FILE"
     end
 

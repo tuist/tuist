@@ -113,7 +113,10 @@ defmodule Atlas.MCP.Tools.MarkStripeInvoicePaidTest do
           %{audit_interface: "worker"},
           %{audit_interface: "api"},
           %{audit_interface: "slack"},
-          %{audit_interface: "mcp", mcp_claims: %{"slack_agent" => "systems_investigator"}}
+          %{
+            audit_interface: "mcp",
+            mcp_claims: %{"slack_agent" => "systems_investigator", "slack_requester_scopes" => ["finance:write"]}
+          }
         ] do
       conn = %{assigns: Map.put(assigns, :current_user, user)}
       assert {:error, message} = execute_tool(MarkStripeInvoicePaid, conn, args)

@@ -63,4 +63,8 @@ defmodule Tuist.Runners.Telemetry do
   # Jobs whose ClickHouse row is still non-terminal after the outbox
   # flush has had time to settle, while Postgres holds a terminal state.
   def event_name_replica_divergence, do: [:tuist, :runners, :replica, :divergence]
+
+  # Paused runner image rollouts plus promoted lines the post-promotion
+  # check found regressed and could not revert, per platform.
+  def event_name_image_rollout_attention, do: [:tuist, :runners, :image_rollout, :attention]
 end

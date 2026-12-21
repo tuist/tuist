@@ -4,7 +4,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
 
   import OpenApiSpex.TestAssertions, only: [assert_schema: 3]
 
-  alias Tuist.FeatureFlags
   alias Tuist.TestImpactAnalysis.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -70,12 +69,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
   end
 
   describe "POST /api/projects/:account_handle/:project_handle/tests/selective-testing/coverage/baseline" do
-    test "answers not_enabled when test impact analysis isn't enabled for the project", %{
+    test "answers not_enabled for an unsupported build system", %{
       conn: conn,
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> false end)
+      {:ok, project} = Tuist.Projects.update_project(project, %{build_system: :bazel})
 
       response =
         conn
@@ -92,12 +91,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert_schema(response, "TestImpactBaseline", Spec.spec())
     end
 
-    test "returns the nearest full run on the platform and whether the diff is stored", %{
+    test "returns the nearest full run on the platform and never a cached diff", %{
       conn: conn,
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+      stub(Tuist.Environment, :env, fn -> :prod end)
 
       repository_id =
         CoverageFixtures.seed_history(user.account, [
@@ -127,14 +126,14 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert response == %{"baseline_sha" => "base", "diff_cached" => false}
       assert_schema(response, "TestImpactBaseline", Spec.spec())
 
+      # A stored diff isn't offered: the runs request decides from the one the
+      # client sends.
       :ok = Storage.put_diff(%{project_id: project.id, commit_sha: "merge", baseline_sha: "base", changed_files: []})
 
-      assert conn |> post(path, params) |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => true}
+      assert conn |> post(path, params) |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => false}
     end
 
     test "scopes a Mix request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       repository_id =
         CoverageFixtures.seed_history(user.account, [
           CoverageFixtures.commit("base", [], 0),
@@ -163,8 +162,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
     end
 
     test "scopes a Gradle request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       repository_id =
         CoverageFixtures.seed_history(user.account, [
           CoverageFixtures.commit("base", [], 0),
@@ -190,8 +187,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
     end
 
     test "returns the reason there's no baseline", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       repository_id =
         CoverageFixtures.seed_history(user.account, [
           CoverageFixtures.commit("base", [], 0),
@@ -278,12 +273,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       xcode: %{scheme: "App"}
     }
 
-    test "is not found when test impact analysis isn't enabled for the project", %{
+    test "is not found for an unsupported build system", %{
       conn: conn,
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> false end)
+      {:ok, project} = Tuist.Projects.update_project(project, %{build_system: :bazel})
 
       conn =
         post(
@@ -295,8 +290,29 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert json_response(conn, :not_found)["message"] == "Test impact analysis isn't enabled for this project."
     end
 
+    test "rejects more, or longer, client globs than it matches", %{conn: conn, user: user, project: project} do
+      url = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs"
+
+      for {key, patterns} <- [
+            paths: Enum.map(1..1001, &"Module#{&1}/**"),
+            tracked_files: Enum.map(1..1001, &"Module#{&1}/**"),
+            paths: [String.duplicate("a", 255) <> "**"],
+            tracked_files: [String.duplicate("a", 255) <> "**"]
+          ] do
+        assert conn |> post(url, Map.put(@run_params, key, patterns)) |> json_response(:bad_request), "#{key}"
+      end
+
+      # A large umbrella's generated paths, two per path dependency, stay accepted.
+      umbrella = for i <- 1..300, sub <- ["lib", "priv"], do: "apps/app_#{i}/#{sub}/**"
+
+      assert %{"outcome" => _} =
+               conn
+               |> post(url, @run_params |> Map.put(:paths, umbrella) |> Map.put(:tracked_files, umbrella))
+               |> json_response(:ok)
+    end
+
     test "records a fallback without a baseline", %{conn: conn, user: user, project: project} do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+      stub(Tuist.Environment, :env, fn -> :can end)
 
       response =
         conn
@@ -314,13 +330,53 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert {:ok, %{outcome: "fallback", baseline_sha: nil}} = Storage.get_run(project.id, id)
     end
 
-    test "asks for the client's diff when it can't diff the stored files itself", %{
+    test "records who created a dirty run and keeps at most 100 of its uncommitted files", %{
       conn: conn,
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+      uncommitted =
+        for index <- 1..101, do: %{path: "Docs/#{index}.md", status: "M", blob: "w#{index}", head_blob: "h#{index}"}
 
+      response =
+        conn
+        |> post(~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs", %{
+          build_system: "xcode",
+          head_sha: "head",
+          modules: [%{name: "AppTests"}],
+          dirty: true,
+          uncommitted_files: uncommitted
+        })
+        |> json_response(:ok)
+
+      assert {:ok, run} = Storage.get_run(project.id, response["id"])
+      assert {run.auth_subject, run.actor_account_id, run.auth_token_id} == {"user", user.account.id, ""}
+      assert %{complete: false, files: files} = Storage.checkouts(project.id, [run.id])[run.id]
+      assert length(files) == 100
+    end
+
+    test "refuses uncommitted files with a path longer than a file system allows", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      conn =
+        post(conn, ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs", %{
+          build_system: "xcode",
+          head_sha: "head",
+          modules: [%{name: "AppTests"}],
+          dirty: true,
+          uncommitted_files: [%{path: String.duplicate("a", 4_097), status: "M", blob: "w", head_blob: "h"}]
+        })
+
+      assert json_response(conn, :bad_request)
+    end
+
+    test "falls back with the client's reason when it can't diff the stored files itself", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
       repository_id =
         CoverageFixtures.seed_history(user.account, [
           CoverageFixtures.commit("base", [], 0),
@@ -333,22 +389,29 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
         commit_sha: "base"
       )
 
+      path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs"
+
+      params =
+        %{
+          @run_params
+          | head_sha: "head",
+            commit_sha: "head"
+        }
+        |> Map.drop([:baseline_sha, :changed_files, :changed_files_count, :parent_shas])
+        |> Map.put(:resolve_baseline, true)
+
+      response = conn |> post(path, params) |> json_response(:ok)
+
+      assert %{"id" => id, "outcome" => "fallback", "reason" => "diff_unavailable"} = response
+      assert_schema(response, "TestImpactRun", Spec.spec())
+      assert {:ok, %{baseline_sha: "base"}} = Storage.get_run(project.id, id)
+
       response =
         conn
-        |> post(
-          ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs",
-          %{
-            @run_params
-            | head_sha: "head",
-              commit_sha: "head"
-          }
-          |> Map.drop([:baseline_sha, :changed_files, :changed_files_count, :parent_shas])
-          |> Map.put(:resolve_baseline, true)
-        )
-        |> json_response(:conflict)
+        |> post(path, Map.put(params, :fallback_reason, "commit_files_pending"))
+        |> json_response(:ok)
 
-      assert response == %{"reason" => "diff_required", "baseline_sha" => "base"}
-      assert_schema(response, "TestImpactDiffRequired", Spec.spec())
+      assert %{"outcome" => "fallback", "reason" => "commit_files_pending"} = response
     end
 
     test "records a selection against the baseline with its counts and skip list", %{
@@ -356,8 +419,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       CoverageFixtures.seed_history(user.account, [
         CoverageFixtures.commit("base", [], 0),
         CoverageFixtures.commit("head", ["base"], 1)
@@ -389,6 +450,8 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
                "skipped_tests" => [%{"module" => "AppTests", "suite" => "LoginTests", "name" => "testLogout"}]
              } = response
 
+      # Only a Mix project with the run policy's flag gets a coverage scope.
+      refute Map.has_key?(response, "coverage_scope")
       assert_schema(response, "TestImpactRun", Spec.spec())
 
       assert {:ok, %{baseline_run_ids: [^baseline_run_id], requested_modules: ["AppTests"]}} =
@@ -402,8 +465,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       user: user,
       project: project
     } do
-      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
-
       CoverageFixtures.seed_history(user.account, [
         CoverageFixtures.commit("base", [], 0),
         CoverageFixtures.commit("head", ["base"], 1)

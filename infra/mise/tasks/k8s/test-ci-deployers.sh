@@ -73,7 +73,7 @@ can() { local who="$1"; shift; kc "$who" auth can-i "$@" 2>/dev/null; } # can <i
 admits() { if kc "$1" create --dry-run=server -f "$2" >"$work/out" 2>&1; then echo yes; else echo no; fi; }
 
 # --- Fixture: the cluster the manifests land on --------------------------------
-for ns in onepassword platform tuist-sandboxes kube-sensitive; do kc admin create namespace "$ns" >/dev/null; done
+for ns in onepassword platform tuist-sandboxes tuist-runners kube-sensitive; do kc admin create namespace "$ns" >/dev/null; done
 # Schemaless stand-ins for the CRDs the checks name. Without one, `auth can-i`
 # answers "no" for an unknown type, so a deny check would pass vacuously.
 crd() { # crd <plural> <group> <Kind>
@@ -85,9 +85,11 @@ crd() { # crd <plural> <group> <Kind>
   crd secretstores external-secrets.io SecretStore
   crd pushsecrets external-secrets.io PushSecret
   crd certificates cert-manager.io Certificate
+  crd certificaterequests cert-manager.io CertificateRequest
   crd clusters postgresql.cnpg.io Cluster
   crd objectstores barmancloud.cnpg.io ObjectStore
   crd ciliumnetworkpolicies cilium.io CiliumNetworkPolicy
+  crd runnerpools tuist.dev RunnerPool
 } | kc admin apply -f - >/dev/null
 for _ in $(seq 60); do kc admin get secretstores.external-secrets.io -A >/dev/null 2>&1 && kc admin get ciliumnetworkpolicies.cilium.io -A >/dev/null 2>&1 && break; sleep 0.5; done
 kc admin apply -f - >/dev/null <<'EOF'
@@ -155,8 +157,57 @@ ci_identity() { client "$1" "github-actions:server-k8s-staging:$1.yml" github-ac
 declare -A scoped=(
   [pulse-deployment]=observability [pulse-metric-split]=observability [slack-deployment]=slack
   [noora-storybook-deployment]=noora [typesense-deployment]=typesense [mdm-deployment]=mdm
-  [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft)
-for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment; do ci_identity "$wf"; done
+  [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft
+  [vm-registry-deployment]=vm-image-registry)
+for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment ci-deployers-apply; do ci_identity "$wf"; done
+ci_identity runner-image-base-announce
+ci_identity macos-xcode-image
+ci_identity runner-image-release
+ci_identity symptoms-deployment
+
+# Symptoms reads only the Pulse CA's CertificateRequests in observability.
+wf=symptoms-deployment
+check "symptoms: list CertificateRequests in observability" yes "$(can "$wf" list certificaterequests.cert-manager.io -n observability)"
+check "symptoms: cannot change CertificateRequests" no "$(can "$wf" create certificaterequests.cert-manager.io -n observability)"
+check "symptoms: cannot read Secrets in observability" no "$(can "$wf" get secrets -n observability)"
+check "symptoms: cannot read Certificates in observability" no "$(can "$wf" get certificates.cert-manager.io -n observability)"
+check "symptoms: no CertificateRequests elsewhere" no "$(can "$wf" list certificaterequests.cert-manager.io -n tuist-staging)"
+
+# Base publication is independent of runner-release readiness. Its OIDC
+# identity may announce immutable bases, never mark runners ready or launch
+# workloads. Test actual API authorization rather than just the YAML shape.
+wf=runner-image-base-announce
+# The announcements live next to the RunnerPools, in tuist-runners.
+check "base announcer: read RunnerPools" yes "$(can "$wf" list runnerpools.tuist.dev -A)"
+check "base announcer: create base ConfigMap" yes "$(can "$wf" create configmaps -n tuist-runners)"
+check "base announcer: patch its base announcement" yes "$(can "$wf" patch configmap/tuist-upcoming-runner-bases -n tuist-runners)"
+check "base announcer: cannot edit runner readiness" no "$(can "$wf" patch configmap/tuist-upcoming-runner-images -n tuist-runners)"
+check "base announcer: cannot change RunnerPools" no "$(can "$wf" patch runnerpools.tuist.dev -n tuist-runners)"
+check "base announcer: cannot create Pods" no "$(can "$wf" create pods -n tuist-runners)"
+check "base announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
+check "base announcer: cannot mint tokens" no "$(can "$wf" create serviceaccounts --subresource=token -n tuist-runners)"
+check "base announcer: cannot write RBAC" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n tuist-runners)"
+
+# A Layer 1 bundle build reads only the simulators CI uses on it.
+wf=macos-xcode-image
+check "image build: get the warm simulators" yes "$(can "$wf" get configmap/tuist-runner-warm-simulators -n tuist-runners)"
+check "image build: cannot change them" no "$(can "$wf" patch configmap/tuist-runner-warm-simulators -n tuist-runners)"
+check "image build: cannot read other ConfigMaps" no "$(can "$wf" get configmap/tuist-upcoming-runner-images -n tuist-runners)"
+check "image build: cannot list ConfigMaps" no "$(can "$wf" list configmaps -n tuist-runners)"
+check "image build: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
+
+# The release announces upcoming images and runs the staging gate, which
+# lists the announcement and golden-budget ConfigMaps in tuist-runners.
+wf=runner-image-release
+check "runner announcer: read RunnerPools and nodes" yesyes "$(can "$wf" list runnerpools.tuist.dev -A)$(can "$wf" list nodes)"
+check "runner announcer: list ConfigMaps in tuist-runners" yes "$(can "$wf" list configmaps -n tuist-runners)"
+check "runner announcer: create its announcement" yes "$(can "$wf" create configmaps -n tuist-runners)"
+check "runner announcer: patch its announcement" yes "$(can "$wf" patch configmap/tuist-upcoming-runner-images -n tuist-runners)"
+check "runner announcer: cannot edit base announcements" no "$(can "$wf" patch configmap/tuist-upcoming-runner-bases -n tuist-runners)"
+check "runner announcer: no ConfigMaps in the server namespace" no "$(can "$wf" list configmaps -n tuist-staging)"
+check "runner announcer: cannot list ConfigMaps cluster-wide" no "$(can "$wf" list configmaps -A)"
+check "runner announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
+check "runner announcer: cannot change RunnerPools" no "$(can "$wf" patch runnerpools.tuist.dev -n tuist-runners)"
 
 # --- Bound roles are explicit ------------------------------------------------------
 # This API server runs no aggregation controller, so an aggregated role would
@@ -213,13 +264,15 @@ for wf in "${!scoped[@]}"; do
   check "$wf: read pod logs in $ns" yes "$(can "$wf" get pods --subresource=log -n "$ns")"
 done
 check "server-deployment: cluster-admin" yes "$(can server-deployment '*' '*')"
+check "ci-deployers-apply: cluster-admin" yes "$(can ci-deployers-apply '*' '*')"
 
 # --- Secrets: readable only where the namespace holds nothing else -------------------
 # observability also holds k8s-monitoring's Secrets (its Helm release state);
 # Pulse keeps its own release state in ConfigMaps and may only create Secrets.
+# The VM image registry does the same, so its deployer never reads the bucket key.
 for wf in "${!scoped[@]}"; do
   ns="${scoped[$wf]}"
-  if [[ "$ns" == observability ]]; then want=no; else want=yes; fi
+  if [[ "$ns" == observability || "$ns" == vm-image-registry ]]; then want=no; else want=yes; fi
   for verb in get list watch; do
     check "$wf: $verb Secrets in $ns" "$want" "$(can "$wf" "$verb" secrets -n "$ns")"
   done
@@ -257,6 +310,8 @@ es prefix.json slack slack-runtime "{$store,\"data\":[{\"secretKey\":\"a\",\"rem
 es pulse-own.json observability pulse-credentials "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"PULSE_TOKEN/password\"}}]}"
 es pulse-vault.json observability pulse-credentials "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
 es noora.json noora noora "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"SLACK_INVITATION_APP/x\"}}]}"
+es vmreg-own.json vm-image-registry vm-image-registry-s3 "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"VM_IMAGE_REGISTRY_S3\"}}]}"
+es vmreg-vault.json vm-image-registry vm-image-registry-s3 "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
 es server.json tuist-staging server "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
 check "slack-deployment: ExternalSecret of its own item" yes "$(admits slack-deployment "$work/own.json")"
 check "slack-deployment: ExternalSecret of the admin kubeconfig" no "$(admits slack-deployment "$work/kubeconfig.json")"
@@ -266,6 +321,8 @@ check "slack-deployment: ExternalSecret with a generator" no "$(admits slack-dep
 check "slack-deployment: ExternalSecret of an item sharing its prefix" no "$(admits slack-deployment "$work/prefix.json")"
 check "pulse-deployment: ExternalSecret of its own item" yes "$(admits pulse-deployment "$work/pulse-own.json")"
 check "pulse-deployment: ExternalSecret of the admin kubeconfig" no "$(admits pulse-deployment "$work/pulse-vault.json")"
+check "vm-registry-deployment: ExternalSecret of its own item" yes "$(admits vm-registry-deployment "$work/vmreg-own.json")"
+check "vm-registry-deployment: ExternalSecret of the admin kubeconfig" no "$(admits vm-registry-deployment "$work/vmreg-vault.json")"
 check "noora-storybook-deployment: any ExternalSecret" no "$(admits noora-storybook-deployment "$work/noora.json")"
 check "server-deployment: ExternalSecret is not limited" yes "$(admits server-deployment "$work/server.json")"
 

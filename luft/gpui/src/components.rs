@@ -4,8 +4,10 @@
 //! it cannot be a dependency.
 mod button;
 mod composer;
+mod markdown;
 mod message;
 
 pub use button::{Button, Variant};
 pub use composer::composer;
+pub use markdown::Markdown;
 pub use message::{chat_message, message, presence_dot};

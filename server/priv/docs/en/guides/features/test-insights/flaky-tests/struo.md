@@ -36,7 +36,7 @@ Open the test case's history in Tuist to compare its attempts, failures, and aff
 
 You can mark or unmark a test as flaky from its detail page while investigating a failure. The default flaky-test detection automation also clears the flag after its recovery window, normally 14 days without another trigger.
 
-Struo projects do not currently expose an **Automations** settings tab. Detection and stored test state are available, but the settings workflow documented for build systems with quarantine enforcement is not yet exposed for Struo.
+Open <.localized_link href="/guides/features/automations#individual-tests">Automations</.localized_link> in your organization's sidebar and filter by your Struo project to edit detection or send notifications.
 
 ## Quarantine {#quarantining}
 
@@ -44,8 +44,6 @@ Tuist can attribute reported cases to their stored quarantine state, but the nat
 
 Use your runner's own filtering or failure policy when you need execution-time quarantine. Do not rely on dashboard state alone to change the command's exit code.
 
-## Slack notifications {#slack-notifications}
-
-Struo projects do not currently expose the project-settings workflow for configuring flaky-test Slack alerts. Use the shared test queries below to integrate reported flaky state with your own notifications.
+<!-- @snippet: ./_slack -->
 
 <!-- @snippet: ./_querying -->

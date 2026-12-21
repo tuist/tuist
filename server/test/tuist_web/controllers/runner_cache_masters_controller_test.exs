@@ -71,7 +71,9 @@ defmodule TuistWeb.RunnerCacheMastersControllerTest do
         clone_url: "https://github.com/org/repo",
         default_branch: "main",
         uid: 502,
-        volume_key: "key"
+        volume_key: "key",
+        # Without it a host restores a macOS 27 lineage's ASIF master as a sparse image.
+        format: "asif"
       }
 
       expect(VolumePrefetch, :for_node, fn "mac-01", :macos -> [checkout] end)

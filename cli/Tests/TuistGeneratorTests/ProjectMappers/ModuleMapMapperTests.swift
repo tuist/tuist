@@ -7,8 +7,10 @@ import TuistCore
 import TuistGenerator
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct ModuleMapMapperTests {
     private var subject: ModuleMapMapper { ModuleMapMapper() }
 

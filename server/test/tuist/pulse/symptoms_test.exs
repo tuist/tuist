@@ -146,6 +146,27 @@ defmodule Tuist.Pulse.SymptomsTest do
       assert :ok = perform_job(SyncSymptomsWorker, %{})
     end
 
+    @tag :tmp_dir
+    test "the worker reports a failed sync only when the previous run failed too", %{tmp_dir: dir} do
+      path = Path.join(dir, "token")
+      File.write!(path, "token")
+      stub(Environment, :symptoms_config, fn -> [base_url: "https://symptoms.internal", token_path: path] end)
+      stub(Req, :get, fn _url, _opts -> {:ok, %Req.Response{status: 503, body: ""}} end)
+
+      previous_run =
+        &Repo.insert!(%Oban.Job{worker: inspect(SyncSymptomsWorker), queue: "pulse_symptoms", args: %{}, state: &1})
+
+      previous_run.("completed")
+      assert {:cancel, {:http_status, 503}} = perform_job(SyncSymptomsWorker, %{})
+
+      previous_run.("cancelled")
+      assert {:error, {:http_status, 503}} = perform_job(SyncSymptomsWorker, %{})
+
+      previous_run.("completed")
+      previous_run.("discarded")
+      assert {:error, {:http_status, 503}} = perform_job(SyncSymptomsWorker, %{})
+    end
+
     test "announces openings and reopenings at board or page tier only", %{user: user, account: account} do
       subscribe_to_symptoms(user, account)
 

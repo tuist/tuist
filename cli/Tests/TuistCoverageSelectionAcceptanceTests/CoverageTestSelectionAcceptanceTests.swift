@@ -302,8 +302,9 @@ private struct Shop {
         let options = (selectiveTesting ? [] : ["--no-selective-testing"]) + passthrough
             // Parallel testing boots simulator clones on every run, which costs more than it saves
             // for a fixture this size and, on a busy machine, stalls a launch for minutes or fails
-            // to launch the UI test runner.
-            + (parallelTesting ? [] : ["-parallel-testing-enabled", "NO"])
+            // to launch the UI test runner. A parallel run caps the clones at two: still clones, but
+            // one per core saturates the simulator until its services crash under the UI tests.
+            + (parallelTesting ? ["-maximum-parallel-testing-workers", "2"] : ["-parallel-testing-enabled", "NO"])
         Logger.testingLogHandler.flush()
         if sharded {
             let reference = "acceptance-\(UUID().uuidString.prefix(8))"

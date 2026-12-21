@@ -171,7 +171,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
     {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/tokens")
 
     organization = account |> Repo.preload(:organization) |> Map.fetch!(:organization)
-    {:ok, _role} = Accounts.update_user_role_in_organization(user, organization, :user)
+    {:ok, _role} = Accounts.update_user_role_in_organization(user, organization, :user, enforce_last_admin: false)
 
     html =
       render_submit(lv, "create_account_token", %{
@@ -385,6 +385,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
              "account:pulse:write",
              "account:registry:read",
              "account:registry:write",
+             "account:remote_builds:write",
              "account:runners:read",
              "account:runners:write",
              "account:sandboxes:write",
@@ -486,7 +487,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
     {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/tokens/#{token.id}")
 
     organization = account |> Repo.preload(:organization) |> Map.fetch!(:organization)
-    {:ok, _role} = Accounts.update_user_role_in_organization(user, organization, :user)
+    {:ok, _role} = Accounts.update_user_role_in_organization(user, organization, :user, enforce_last_admin: false)
 
     render_hook(lv, "revoke_account_token", %{})
 

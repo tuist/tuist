@@ -5,9 +5,8 @@ set -euo pipefail
 
 calls="Mix.Tasks.Ecto.Migrate.run([]); Mix.Tasks.Ecto.Migrations.run([])"
 
-# `--create` creates the databases first, in the same Mix process. It calls
-# Ecto's task directly: the project's ecto.create alias also starts the app,
-# which slows down the migrations that follow.
+# `--create` creates the databases first, in the same Mix process, by calling
+# Ecto's task directly.
 if [ "${1:-}" = "--create" ]; then
   calls="Mix.Tasks.Ecto.Create.run([]); ${calls}"
   shift

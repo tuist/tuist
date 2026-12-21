@@ -49,7 +49,9 @@ defmodule Mix.Tasks.Tuist.Test do
 
   ## Coverage
 
-  With `--cover`, the run's line coverage is reported with it. The task
+  With `--cover`, or `tuist: [coverage: [enabled: true]]` (which
+  `TUIST_TEST_COVERAGE=0`/`1` overrides), the run's line coverage is reported
+  with it. The task
   compiles the project, recompiles the modules a compile wrote since the last
   run with the runtime's native line counters (a build
   `mix tuist.test.build --cover` made needs none), switches the counters on
@@ -82,8 +84,26 @@ defmodule Mix.Tasks.Tuist.Test do
   starting with `!` excludes the files it matches, Tuist's defaults
   included. A request that fails also runs every test, with a warning. Shards planned by
   `mix tuist.test.build` run only what was selected. `--no-selective-testing`
-  runs every test and still records evidence for later runs. Umbrella roots
+  runs every test, and records evidence for later runs when its coverage is
+  scoped to tests. Umbrella roots
   are not selected.
+
+  Selection doesn't need coverage: only recording what each test executes
+  does. A run with coverage scoped to tests, the default for a project with
+  the strategy (`coverage: [scope: :test]`, or
+  `TUIST_TEST_COVERAGE_SCOPE=test`), records it, the evidence later runs
+  select from, and runs test modules one at a time to do it. Any other run,
+  with coverage scoped to the run (`scope: :run`) or without coverage,
+  selects from the evidence other runs recorded, such as the default
+  branch's, at full concurrency and records none: a test it passes keeps
+  being selected until a run that records evidence passes it, and a test
+  added since the last such run always runs. `TUIST_TEST_SELECTIVE_TESTING=0`
+  turns selection off, as `--no-selective-testing` does.
+
+  Selection applies on CI. A local run, such as a developer's `mix test`
+  through the alias, runs every test unless the project sets
+  `selective_testing: [strategy: :coverage, local: true]`;
+  `TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) overrides that for one run.
 
   In a repository that holds other projects, `coverage: [paths: ["**",
   "../shared/**"]]` limits coverage and selection to those globs, relative
@@ -158,6 +178,7 @@ defmodule Mix.Tasks.Tuist.Test do
 
   defp run_in_test_env(args) do
     {options, test_args} = split_args(args)
+    test_args = Coverage.with_configured(test_args)
     validate_shard_options(options, Shards.index(options))
     warn_if_formatter_override(test_args)
 
@@ -181,6 +202,7 @@ defmodule Mix.Tasks.Tuist.Test do
               :ok
             else
               options = options |> quarantine(test_args) |> select_tests()
+              {options, test_args} = record_evidence(options, test_args)
 
               case retries_for(options, test_args) do
                 0 ->
@@ -345,14 +367,27 @@ defmodule Mix.Tasks.Tuist.Test do
               coverage_summary: CoverageSummary.options(options[:shard_index])
             )
 
-          evidence? = TestSelection.configured?() and evidence_supported?()
-          test_args = Coverage.without_cover(test_args)
-
-          {Keyword.put(options, :coverage_evidence, evidence?),
-           if(evidence?, do: one_at_a_time(test_args), else: test_args)}
+          # Whether it records evidence waits for selection, whose answer
+          # carries the scope the project's branch rules chose
+          # (`record_evidence/2`).
+          {options, Coverage.without_cover(test_args)}
         else
           {options, test_args}
         end
+    end
+  end
+
+  # A run counting coverage natively records evidence when its scope is
+  # `test`: the scope the run set itself, else the one the project's branch
+  # rules chose when selection asked the server, else the project's. Shards apply what their plan job decided.
+  defp record_evidence(options, test_args) do
+    if options[:coverage_native] == true and is_nil(Keyword.get(options, :coverage_evidence)) do
+      evidence? = options[:coverage_scope] == :test and evidence_supported?()
+
+      {Keyword.put(options, :coverage_evidence, evidence?),
+       if(evidence?, do: one_at_a_time(test_args), else: test_args)}
+    else
+      {options, test_args}
     end
   end
 
@@ -409,8 +444,25 @@ defmodule Mix.Tasks.Tuist.Test do
   end
 
   # A plan for an impact run that selected tests hands each shard the run's
-  # whole skip list, and the run, which it reports its tests with.
-  defp shard_selection(options, shard) do
+  # whole skip list, and the run, which it reports its tests with. Every
+  # shard of a run records at the scope the plan job's runs request chose,
+  # which the shard read carries, unless the run set one itself.
+  @doc false
+  def shard_selection(
+        options,
+        shard,
+        config \\ Mix.Project.config(),
+        environment \\ &System.get_env/1
+      ) do
+    scope =
+      TestSelection.coverage_scope(
+        {:shard, %{coverage_scope: TestSelection.server_scope(shard["coverage_scope"])}},
+        config,
+        environment
+      )
+
+    options = Keyword.put(options, :coverage_scope, scope)
+
     case shard do
       %{"test_impact_run_id" => run_id, "skipped_tests" => skipped}
       when is_binary(run_id) and is_list(skipped) ->
@@ -428,25 +480,17 @@ defmodule Mix.Tasks.Tuist.Test do
     end
   end
 
-  # Coverage-based test selection, for a project that opts into it and a run
-  # that measures coverage, which keeps the evidence fresh. The run's Git
-  # history goes up first, so the server's graph has the checkout's commit,
-  # and the run reuses it. Shards apply what the plan job decided. A VM
-  # whose ExUnit can't take the skip list doesn't ask: nothing could be
-  # left out.
+  # Coverage-based test selection, for a project that opts into it, whether
+  # or not the run measures coverage. The run's Git history goes up first,
+  # as a coverage run's does, so the server's graph has the checkout's commit
+  # and its files, and the run reuses it. Shards apply what the plan job
+  # decided. A VM whose ExUnit can't take the skip list doesn't ask: nothing
+  # could be left out.
   defp select_tests(options) do
     if is_nil(options[:shard_index]) and selects?(options) and filter_installed?() do
-      network_publishing? = network_publishing?(options)
-
-      history =
-        options |> collect_history(network_publishing?) |> sync_history(network_publishing?)
-
+      history = selection_history(Keyword.put(options, :coverage, true))
       index = TestSelection.index(TestSelection.test_files())
-
-      decide_options =
-        options
-        |> Keyword.take([:url, :project, :scheme])
-        |> Keyword.put(:files_stored, history && Map.get(history, :files_stored))
+      decide_options = selection_options(options, history)
 
       outcome =
         case Isolated.run(
@@ -458,10 +502,32 @@ defmodule Mix.Tasks.Tuist.Test do
         end
 
       TestSelection.report(outcome)
+      scope = TestSelection.coverage_scope(outcome)
+      TestSelection.report_coverage(outcome, options[:coverage] == true)
+      options = Keyword.put(options, :coverage_scope, scope)
+      warn_unrecorded(options, outcome)
       options |> Keyword.put(:history, files_stored(history, outcome)) |> apply_selection(outcome)
     else
-      options
+      Keyword.put_new(options, :coverage_scope, Coverage.coverage_scope())
     end
+  end
+
+  @doc false
+  # The run's Git history, uploaded before selection, here and in
+  # `mix tuist.test.build`'s plan: a commit the server's graph lacks has no
+  # place for the files selection uploads as a diff, so the server can't
+  # read them (`commit_files_pending`), nor walk from it to a baseline
+  # (`history_unknown`).
+  def selection_history(options) do
+    network_publishing? = network_publishing?(options)
+    options |> collect_history(network_publishing?) |> sync_history(network_publishing?)
+  end
+
+  @doc false
+  def selection_options(options, history) do
+    options
+    |> Keyword.take([:url, :project, :scheme])
+    |> Keyword.put(:files_stored, history && Map.get(history, :files_stored))
   end
 
   # Selection already stored the commit's files: the report skips them.
@@ -470,10 +536,26 @@ defmodule Mix.Tasks.Tuist.Test do
 
   defp files_stored(history, _outcome), do: history
 
+  # A selection by a run that records no evidence never refreshes it: what
+  # it passes is selected again next time.
+  defp warn_unrecorded(options, {:selected, _selection}) do
+    if options[:coverage] != true or options[:coverage_scope] != :test do
+      Mix.shell().info(
+        "Tuist: this run records no evidence (it needs coverage on and scoped to tests), " <>
+          "so the tests it passes are selected again until a run that records evidence passes them"
+      )
+    end
+  end
+
+  defp warn_unrecorded(_options, _outcome), do: :ok
+
+  # A local run selects only when the project or the environment allows it
+  # (`TestSelection.selects_here?/2`).
   @doc false
-  def selects?(options, config \\ Mix.Project.config()) do
-    TestSelection.configured?(config) and options[:coverage] == true and
-      options[:no_selective_testing] != true and options[:prepare_only] != true and
+  def selects?(options, config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    TestSelection.configured?(config) and options[:no_selective_testing] != true and
+      TestSelection.selects_here?(config, environment) and
+      not TestSelection.disabled_by_environment?(environment) and options[:prepare_only] != true and
       not Mix.Project.umbrella?()
   end
 

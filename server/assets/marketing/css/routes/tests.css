@@ -847,7 +847,13 @@
           }
         }
 
+        /* Title, description paragraphs and the optional link sit one
+           even gap apart. */
         & > [data-part="text"] {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: var(--noora-spacing-3);
           padding: var(--noora-spacing-7);
 
           & > [data-part="title"] {
@@ -856,7 +862,6 @@
           }
 
           & > [data-part="description"] {
-            margin-top: var(--noora-spacing-3);
             color: var(--noora-surface-label-secondary);
             font: var(--noora-font-weight-regular) var(--noora-font-body-large);
           }

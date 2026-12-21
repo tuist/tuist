@@ -284,6 +284,12 @@ The configuration of the service is done at runtime through environment variable
 > The necessary variables are verified at startup. If any are missing, the launch will fail and the error message will detail the absent variables.
 
 
+### Organization analytics {#organization-context}
+
+Self-hosted servers disable organization analytics by default. Set `TUIST_ORGANIZATION_CONTEXT_ENABLED=1` and restart the server and workers to compute daily counts locally. Authorized agents can request the counts through the [`get_organization_context` MCP tool](/guides/features/agentic-coding/mcp).
+
+At 04:17 UTC each day, a background job reads the past seven days of CI test and Xcode build activity from ClickHouse and replaces a snapshot in PostgreSQL. Context becomes available after the first refresh. Tuist ignores snapshots older than 48 hours.
+
 ### License configuration {#license-configuration}
 
 As an on-premise user, you'll receive a license that you'll need to expose as an environment variable. The license is used to validate the deployment and ensure that the service is running within the terms of the agreement.
@@ -584,7 +590,7 @@ A self-hosted Tuist server cannot install the GitHub App that runs on `https://t
 
 | Setting | Value |
 | --- | --- |
-| Callback URLs | `YOUR_APP_URL/users/auth/github/callback` and `YOUR_APP_URL/integrations/github/authorize` |
+| Callback URLs | `YOUR_APP_URL/users/auth/github/callback`, `YOUR_APP_URL/integrations/github/authorize` and `YOUR_APP_URL/integrations/github/connect/callback` |
 | Setup URL | `YOUR_APP_URL/integrations/github/setup` |
 | Redirect on update | Enabled |
 | Webhook URL | `YOUR_APP_URL/webhooks/github` |
@@ -604,7 +610,7 @@ Grant the **Members: read-only** organization permission as well. During github.
 
 Subscribe the App to the `Check run`, `Pull request`, and `Issue comment` events.
 
-Keep **Request user authorization (OAuth) during installation** disabled so GitHub sends installers to the Setup URL. Tuist starts a separate authorization step using the additional `/integrations/github/authorize` callback to verify installation ownership. When installation starts on GitHub, the installer then selects a Tuist organization. Installations on a GitHub organization always show this choice; installs started in Tuist retain their organization.
+Keep **Request user authorization (OAuth) during installation** disabled so GitHub sends installers to the Setup URL. Tuist starts a separate authorization step using the additional `/integrations/github/authorize` callback to verify installation ownership. Connecting a GitHub account from Luft uses the `/integrations/github/connect/callback` callback to learn which GitHub user the signed-in Tuist user is; Tuist keeps only the GitHub user ID and login, never the token. When installation starts on GitHub, the installer then selects a Tuist organization. Installations on a GitHub organization always show this choice; installs started in Tuist retain their organization.
 
 ##### Configuring the server {#platform-github-configuring-the-server}
 
@@ -626,6 +632,16 @@ Set the following environment variables, then restart the server:
 
 Once the server restarts, organization admins install the App and connect repositories to projects following the <.localized_link href="/guides/integrations/gitforge/github">GitHub integration guide</.localized_link>.
 
+##### Rotating the App's credentials {#platform-github-rotating-credentials}
+
+The server reads the App's credentials from these environment variables on every use, so a rotation takes effect once every server and processor replica has restarted with the new values.
+
+- **Private key:** In the App's settings on GitHub, generate a new private key. GitHub Apps can have several active keys, so the old key keeps working. Update `TUIST_GITHUB_APP_PRIVATE_KEY_BASE64` (or `TUIST_GITHUB_APP_PRIVATE_KEY`) and restart every replica. Replicas still running with the old key keep working during a rolling restart, and installation tokens minted with the old key are no longer reused once a replica runs with the new one. When every replica has restarted, delete the old key on GitHub.
+- **Webhook secret:** GitHub signs deliveries with one secret at a time. Update the secret on GitHub and `TUIST_GITHUB_APP_WEBHOOK_SECRET` together, then restart. Deliveries rejected in between appear as failed in the App's **Advanced** settings, where you can redeliver them.
+- **Client secret:** Generate a second client secret on GitHub, update `TUIST_GITHUB_APP_CLIENT_SECRET`, restart every replica, then delete the old client secret on GitHub. GitHub accepts both while they exist.
+
+GitHub Enterprise Server Apps registered through the manifest flow are rotated from the integrations page instead; see the <.localized_link href="/guides/integrations/gitforge/github#rotating-credentials">GitHub integration guide</.localized_link>.
+
 ##### OIDC authentication depends on this {#platform-github-oidc}
 
 <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link> resolves the repository claim in the CI token against the repositories connected to your projects, and a connection can only be created through an installed GitHub App. Complete the setup above before your CI workflows authenticate with OIDC.
@@ -636,7 +652,7 @@ Your Tuist server also needs outbound access to your CI provider's OIDC issuer t
 | --- | --- |
 | GitHub Actions | `token.actions.githubusercontent.com` |
 | CircleCI | `oidc.circleci.com` |
-| Bitrise | `token.builds.bitrise.io` |
+| Bitrise ([trust policy](/guides/server/authentication#bitrise)) | `token.builds.bitrise.io` |
 
 ##### GitHub Enterprise Server {#platform-github-enterprise-server}
 

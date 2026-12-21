@@ -35,6 +35,15 @@ type Usage struct {
 	// MemoryGB is the VM's size, which the server may have picked above the
 	// one the action asked for: an OOM kill raises the next run above it.
 	MemoryGB int `json:"memory_gb"`
+	// DiskReadMs and DiskReadBytes are what the VM's workspace disk read
+	// while the command ran: the inputs the executor linked from the node's
+	// inputs image are read from it the first time, cold in a new VM.
+	// DiskReadMs sums the time reads were in flight, so it reaches the wall
+	// time only when they were serial. MajorFaults counts the pages the
+	// command faulted in from disk. Diagnostics: sizing does not read them.
+	DiskReadMs    int64 `json:"disk_read_ms"`
+	DiskReadBytes int64 `json:"disk_read_bytes"`
+	MajorFaults   int64 `json:"major_faults"`
 }
 
 // SizingProperty set to "off" runs the action in exactly the VM size its
@@ -89,6 +98,9 @@ type CgroupMeter struct {
 	Interval time.Duration
 	// VCPUs the guest has; the per-second core readings are capped at it.
 	VCPUs int
+	// Disk is the block device statistics file of the disk the command's
+	// inputs are on (DiskStat), read before and after it; empty skips it.
+	Disk string
 
 	dir      string
 	fd       *os.File
@@ -101,6 +113,10 @@ type CgroupMeter struct {
 	lastAt   time.Time
 	peak     int64
 	prepared bool
+	disk     [2]int64 // read sectors and read ms at Start
+	diskOK   bool
+	faults   int64 // the cgroup's major faults at Start
+	faultsOK bool
 }
 
 // Prepare creates the cgroup, enables the cpu and memory controllers in its
@@ -142,6 +158,8 @@ func (m *CgroupMeter) Start() {
 	m.started = time.Now()
 	m.lastAt = m.started
 	m.lastCPU, _ = m.cpuUsec()
+	m.disk, m.diskOK = diskReads(m.Disk)
+	m.faults, m.faultsOK = m.keyed("memory.stat", "pgmajfault")
 	m.stop, m.done = make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(m.done)
@@ -201,12 +219,37 @@ func (m *CgroupMeter) Stop() (Usage, bool) {
 		usage.AnonPeakBytes, _ = readInt(filepath.Join(m.dir, "memory.peak"))
 	}
 	usage.OOMKills, _ = m.keyed("memory.events", "oom_kill")
+	if disk, ok := diskReads(m.Disk); ok && m.diskOK {
+		usage.DiskReadBytes, usage.DiskReadMs = (disk[0]-m.disk[0])*512, disk[1]-m.disk[1]
+	}
+	if faults, ok := m.keyed("memory.stat", "pgmajfault"); ok && m.faultsOK {
+		usage.MajorFaults = faults - m.faults
+	}
 	if len(m.samples) > 0 {
 		sorted := slices.Clone(m.samples)
 		slices.Sort(sorted)
 		usage.P90Cores = math.Round(sorted[min(len(sorted)-1, int(float64(len(sorted))*0.9))]*100) / 100
 	}
 	return usage, true
+}
+
+// diskReads reads the sectors read and the milliseconds spent reading from a
+// block device statistics file (Documentation/admin-guide/iostats.rst).
+func diskReads(path string) ([2]int64, bool) {
+	if path == "" {
+		return [2]int64{}, false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return [2]int64{}, false
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) < 4 {
+		return [2]int64{}, false
+	}
+	sectors, err1 := strconv.ParseInt(fields[2], 10, 64)
+	ms, err2 := strconv.ParseInt(fields[3], 10, 64)
+	return [2]int64{sectors, ms}, err1 == nil && err2 == nil
 }
 
 func (m *CgroupMeter) cpuUsec() (int64, bool) { return m.keyed("cpu.stat", "usage_usec") }
@@ -274,6 +317,7 @@ func usageMetadata(u Usage) (*anypb.Any, error) {
 	s, err := structpb.NewStruct(map[string]any{
 		"kind": UsageKind, "cpu_ms": u.CPUMs, "wall_ms": u.WallMs, "p90_cores": u.P90Cores,
 		"anon_peak_bytes": u.AnonPeakBytes, "oom_kills": u.OOMKills, "vcpus": u.VCPUs, "memory_gb": u.MemoryGB,
+		"disk_read_ms": u.DiskReadMs, "disk_read_bytes": u.DiskReadBytes, "major_faults": u.MajorFaults,
 	})
 	if err != nil {
 		return nil, err
@@ -296,7 +340,8 @@ func ReadUsage(md *re.ExecutedActionMetadata) (Usage, bool) {
 		return Usage{
 			CPUMs: int64(n("cpu_ms")), WallMs: int64(n("wall_ms")), P90Cores: n("p90_cores"),
 			AnonPeakBytes: int64(n("anon_peak_bytes")), OOMKills: int64(n("oom_kills")), VCPUs: int(n("vcpus")),
-			MemoryGB: int(n("memory_gb")),
+			MemoryGB:   int(n("memory_gb")),
+			DiskReadMs: int64(n("disk_read_ms")), DiskReadBytes: int64(n("disk_read_bytes")), MajorFaults: int64(n("major_faults")),
 		}, true
 	}
 	return Usage{}, false

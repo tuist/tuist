@@ -61,12 +61,17 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert job.args["webhook_endpoint_id"] == subscribed.id
       assert job.args["event_type"] == "test_case.updated"
 
-      payload = job.args["payload"]
+      payload = job.meta["payload"]
       assert payload["type"] == "test_case.updated"
       assert payload["events"] == ["marked_flaky", "muted"]
       assert payload["object"]["id"] == test_case.id
       assert payload["object"]["is_flaky"] == true
       assert payload["object"]["state"] == "muted"
+      assert payload["object"]["project_handle"] == project.name
+
+      assert payload["object"]["url"] ==
+               "#{Tuist.Environment.app_url()}/#{payload["object"]["account_handle"]}/#{project.name}/tests/test-cases/#{test_case.id}"
+
       refute Map.has_key?(payload, "account")
       refute Map.has_key?(payload, "endpoint")
     end
@@ -116,8 +121,164 @@ defmodule Tuist.Webhooks.DispatcherTest do
                )
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert job.args["payload"]["actor_id"] == 42
-      assert job.args["payload"]["alert_id"] == alert_id
+      assert job.meta["payload"]["actor_id"] == 42
+      assert job.meta["payload"]["alert_id"] == alert_id
+    end
+  end
+
+  describe "project events" do
+    test "only credentialed build and test failures reach subscribed account endpoints" do
+      project = ProjectsFixtures.project_fixture()
+      events = ["build.failed", "test_run.failed"]
+      endpoint = automation_endpoint(project.account_id, events)
+      automation_endpoint(ProjectsFixtures.project_fixture().account_id, events)
+      automation_endpoint(project.account_id, ["preview.published"])
+
+      for {status, auth} <- [{"success", ""}, {"failure", "network_trusted"}] do
+        opts = [project_id: project.id, status: status, submission_auth: auth]
+        assert {:ok, _} = RunsFixtures.build_fixture(opts)
+        assert {:ok, _} = RunsFixtures.test_fixture([test_modules: []] ++ opts)
+      end
+
+      {:ok, build} = RunsFixtures.build_fixture(project_id: project.id, status: "failure", git_branch: "main")
+      {:ok, run} = RunsFixtures.test_fixture(project_id: project.id, status: "failure", test_modules: [], is_ci: true)
+
+      jobs = Oban.Job |> Tuist.Repo.all() |> Enum.filter(&(&1.worker == inspect(DeliveryWorker)))
+      assert length(jobs) == 2
+      assert Enum.all?(jobs, &(&1.args["webhook_endpoint_id"] == endpoint.id))
+      payloads = Map.new(jobs, &{&1.args["event_type"], &1.meta["payload"]})
+      assert payloads["build.failed"]["object"]["build_id"] == build.id
+      assert payloads["build.failed"]["object"]["git_branch"] == "main"
+      assert payloads["test_run.failed"]["object"]["test_run_id"] == run.id
+      assert payloads["test_run.failed"]["object"]["is_ci"]
+      assert_payload_matches_schema!(payloads["build.failed"], "WebhookBuildFailedEvent")
+      assert_payload_matches_schema!(payloads["test_run.failed"], "WebhookTestRunFailedEvent")
+    end
+
+    test "a replay of the same batch does not enqueue another delivery per source and endpoint" do
+      project = ProjectsFixtures.project_fixture()
+      endpoints = for _ <- 1..2, do: automation_endpoint(project.account_id, ["preview.published"])
+      ids = [Ecto.UUID.generate(), Ecto.UUID.generate()]
+      entries = Enum.map(ids, &{%{"preview_id" => &1, "project_id" => project.id}, &1})
+
+      for _ <- 1..2 do
+        assert :ok = Dispatcher.dispatch_project_events("preview.published", project.id, entries)
+      end
+
+      deliveries =
+        for job <- Tuist.Repo.all(Oban.Job) do
+          payload = job.meta["payload"]
+          assert_payload_matches_schema!(payload, "WebhookPreviewPublishedEvent")
+          {job.args["webhook_endpoint_id"], payload["object"]["preview_id"]}
+        end
+
+      expected = for endpoint <- endpoints, id <- ids, do: {endpoint.id, id}
+      assert Enum.sort(deliveries) == Enum.sort(expected)
+    end
+
+    test "spend notifications conform to the triggered webhook without a project" do
+      account = TuistTestSupport.Fixtures.AccountsFixtures.account_fixture()
+      rule = %{id: Ecto.UUID.generate(), account_id: account.id, name: "Budget", monitor_type: "spend"}
+      endpoint = automation_endpoint(account.id, ["automation.triggered"])
+
+      data = %{
+        "account_name" => account.name,
+        "product" => "all",
+        "measure" => "actual",
+        "amount_cents" => 1550,
+        "threshold_cents" => 1500,
+        "currency" => "USD",
+        "period_start" => "2026-01-01T00:00:00Z",
+        "period_end" => "2026-02-01T00:00:00Z"
+      }
+
+      assert :ok = Dispatcher.dispatch_spend_automation_event(rule, data, endpoint.id)
+      assert [job] = Tuist.Repo.all(Oban.Job)
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookAutomationTriggeredEvent")
+    end
+
+    test "project automations target only the selected endpoint and subscribed phase" do
+      project = ProjectsFixtures.project_fixture()
+      alert = %{automation_alert(project) | monitor_type: "build_run_duration"}
+      target = automation_endpoint(project.account_id, ["automation.triggered", "automation.recovered"])
+      foreign = automation_endpoint(ProjectsFixtures.project_fixture().account_id, ["automation.triggered"])
+      recovery = automation_endpoint(project.account_id, ["automation.recovered"])
+      data = %{"category" => alert.monitor_type, "current" => 10, "previous" => 8, "deviation" => 25.0}
+
+      for endpoint <- [foreign, recovery] do
+        assert {:ok, :skipped} = Dispatcher.dispatch_project_automation_event(alert, data, endpoint.id, :triggered)
+      end
+
+      for phase <- [:triggered, :recovered] do
+        assert :ok = Dispatcher.dispatch_project_automation_event(alert, data, target.id, phase)
+      end
+
+      jobs = Tuist.Repo.all(Oban.Job)
+      assert length(jobs) == 2
+
+      for {phase, schema} <- [
+            {"automation.triggered", "WebhookAutomationTriggeredEvent"},
+            {"automation.recovered", "WebhookAutomationRecoveredEvent"}
+          ] do
+        job = Enum.find(jobs, &(&1.args["event_type"] == phase))
+        assert job.args["webhook_endpoint_id"] == target.id
+        payload = job.meta["payload"]
+        assert payload["automation"]["id"] == alert.id
+        assert payload["object"] == Map.put(data, "project_id", project.id)
+        assert_payload_matches_schema!(payload, schema)
+      end
+    end
+  end
+
+  describe "dispatch_automation_event/4" do
+    defp automation_alert(project) do
+      %Tuist.Automations.Alerts.Alert{
+        id: Ecto.UUID.generate(),
+        project_id: project.id,
+        name: "Flaky test detection",
+        monitor_type: "flaky_run_count"
+      }
+    end
+
+    defp automation_endpoint(account_id, event_types) do
+      {:ok, endpoint, _} =
+        Webhooks.create_endpoint(account_id, %{
+          "name" => "Amp",
+          "url" => "https://example.com/amp",
+          "event_types" => event_types
+        })
+
+      endpoint
+    end
+
+    test "delivers the phase's event only to the targeted endpoint, matching the documented schema" do
+      project = ProjectsFixtures.project_fixture()
+      alert = automation_alert(project)
+      targeted = automation_endpoint(project.account_id, ["automation.triggered", "automation.recovered"])
+      _other = automation_endpoint(project.account_id, ["automation.triggered", "automation.recovered"])
+      test_case = insert_test_case(project, is_flaky: true)
+
+      assert :ok = Dispatcher.dispatch_automation_event(alert, test_case, targeted.id, :recovered)
+
+      [job] = Tuist.Repo.all(Oban.Job)
+      assert job.args["webhook_endpoint_id"] == targeted.id
+      payload = job.meta["payload"]
+      assert payload["type"] == "automation.recovered"
+      assert payload["object"]["id"] == test_case.id
+      assert payload["automation"] == %{"id" => alert.id, "name" => alert.name, "monitor_type" => "flaky_run_count"}
+      assert_payload_matches_schema!(payload, "WebhookAutomationRecoveredEvent")
+    end
+
+    test "skips an endpoint of another account or one not subscribed to the phase" do
+      project = ProjectsFixtures.project_fixture()
+      alert = automation_alert(project)
+      foreign = automation_endpoint(ProjectsFixtures.project_fixture().account_id, ["automation.triggered"])
+      recovery_only = automation_endpoint(project.account_id, ["automation.recovered"])
+      test_case = insert_test_case(project)
+
+      assert {:ok, :skipped} = Dispatcher.dispatch_automation_event(alert, test_case, foreign.id, :triggered)
+      assert {:ok, :skipped} = Dispatcher.dispatch_automation_event(alert, test_case, recovery_only.id, :triggered)
+      assert Tuist.Repo.aggregate(Oban.Job, :count) == 0
     end
   end
 
@@ -156,7 +317,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       jobs = Tuist.Repo.all(Oban.Job)
       assert length(jobs) == length(test_cases) * length(endpoints)
 
-      assert MapSet.new(jobs, &{&1.args["webhook_endpoint_id"], &1.args["payload"]["object"]["id"]}) ==
+      assert MapSet.new(jobs, &{&1.args["webhook_endpoint_id"], &1.meta["payload"]["object"]["id"]}) ==
                MapSet.new(for endpoint <- endpoints, test_case <- test_cases, do: {endpoint.id, test_case.id})
     end
 
@@ -178,7 +339,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       jobs = Tuist.Repo.all(Oban.Job)
       assert length(jobs) == 2
       assert Enum.all?(jobs, &(&1.args["event_type"] == "test_case.created"))
-      ids = jobs |> Enum.map(& &1.args["payload"]["object"]["id"]) |> Enum.sort()
+      ids = jobs |> Enum.map(& &1.meta["payload"]["object"]["id"]) |> Enum.sort()
       assert ids == Enum.sort([a.id, b.id])
     end
 
@@ -205,7 +366,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
 
       [job] = Tuist.Repo.all(Oban.Job)
       assert job.args["event_type"] == "preview.deleted"
-      assert job.args["payload"]["object"]["id"] == preview.id
+      assert job.meta["payload"]["object"]["id"] == preview.id
     end
   end
 
@@ -227,7 +388,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert job.args["webhook_endpoint_id"] == subscribed.id
       assert job.args["event_type"] == "preview.created"
 
-      payload = job.args["payload"]
+      payload = job.meta["payload"]
       assert payload["type"] == "preview.created"
       assert payload["object"]["id"] == preview.id
       assert payload["object"]["project_id"] == project.id
@@ -270,7 +431,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert :ok = Dispatcher.dispatch_test_case_created(project.id, [test_case])
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert_payload_matches_schema!(job.args["payload"], "WebhookTestCaseCreatedEvent")
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookTestCaseCreatedEvent")
     end
 
     test "test_case.updated" do
@@ -292,7 +453,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
                )
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert_payload_matches_schema!(job.args["payload"], "WebhookTestCaseUpdatedEvent")
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookTestCaseUpdatedEvent")
     end
 
     # `last_status` is `Enum8('success' = 0, 'failure' = 1, 'skipped' = 2)`
@@ -314,8 +475,8 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert :ok = Dispatcher.dispatch_test_case_event(test_case, [:skipped])
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert job.args["payload"]["object"]["last_status"] == "skipped"
-      assert_payload_matches_schema!(job.args["payload"], "WebhookTestCaseUpdatedEvent")
+      assert job.meta["payload"]["object"]["last_status"] == "skipped"
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookTestCaseUpdatedEvent")
     end
 
     test "preview.created" do
@@ -332,7 +493,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert :ok = Dispatcher.dispatch_preview_created(preview)
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert_payload_matches_schema!(job.args["payload"], "WebhookPreviewCreatedEvent")
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookPreviewCreatedEvent")
     end
 
     test "preview.deleted" do
@@ -349,7 +510,7 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert :ok = Dispatcher.dispatch_preview_deleted(preview)
 
       [job] = Tuist.Repo.all(Oban.Job)
-      assert_payload_matches_schema!(job.args["payload"], "WebhookPreviewDeletedEvent")
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookPreviewDeletedEvent")
     end
   end
 end

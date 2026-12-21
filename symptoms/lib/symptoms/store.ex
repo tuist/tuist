@@ -265,7 +265,7 @@ defmodule Symptoms.Store do
       from(e in Entity,
         where:
           e.environment == ^environment and e.kind == ^kind and
-            ((e.service == ^service and e.key == ^key) or fragment("? = ANY(?)", ^key, e.aliases)),
+            ((e.service == ^service and e.key == ^key) or fragment("? @> ?", e.aliases, ^[key])),
         order_by: [asc: fragment("? = ANY(?)", ^key, e.aliases)],
         limit: 1,
         select: e.id
@@ -486,7 +486,8 @@ defmodule Symptoms.Store do
     )
   end
 
-  defp hour_of_week_filter(at) do
+  @doc false
+  def hour_of_week_filter(at) do
     Enum.reduce(hour_of_week_ranges(at), dynamic(false), fn {from, to}, acc ->
       dynamic([w], ^acc or (w.window_start >= ^from and w.window_start < ^to))
     end)

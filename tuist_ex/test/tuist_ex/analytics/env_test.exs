@@ -162,6 +162,25 @@ defmodule TuistEx.Analytics.EnvTest do
 
     assert Env.git_remote_url_origin(environment) == "https://github.com/acme/private.git"
 
+    # Also behind a git remote helper, whatever the case and however many `@` the userinfo holds.
+    assert Env.without_credentials(
+             "https::https://x-access-token:secret-token@github.com/acme/private.git"
+           ) ==
+             "https::https://github.com/acme/private.git"
+
+    assert Env.without_credentials("HTTPS::https://oauth2:p@ss@gitlab.com:8443/group/repo") ==
+             "HTTPS::https://gitlab.com:8443/group/repo"
+
+    assert Env.without_credentials("ftps::ftps://u:t@ftp.example.com/repo.git") ==
+             "ftps::ftps://ftp.example.com/repo.git"
+
+    # A helper whose userinfo names a profile rather than a secret keeps it.
+    assert Env.without_credentials("codecommit::us-east-1://profile@repo") ==
+             "codecommit::us-east-1://profile@repo"
+
+    assert Env.without_credentials("https://github.com/user@example.com/repo.git") ==
+             "https://github.com/user@example.com/repo.git"
+
     # Remotes without credentials, and the forms that are not web addresses, are left as they are.
     assert Env.without_credentials("https://github.com/acme/private.git") ==
              "https://github.com/acme/private.git"

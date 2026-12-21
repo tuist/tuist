@@ -82,7 +82,8 @@ spec:
   type: LoadBalancer
   loadBalancerClass: tailscale
   selector:
-    cnpg.io/poolerName: {{ include "tuist.cnpgServicePooler" . }}
+    # The active cluster's pooler, like the pg-active Services.
+    cnpg.io/poolerName: {{ printf "%s-pooler-rw" (include "tuist.cnpgActiveCluster" .) }}
   ports:
     - name: pgbouncer
       port: 5432

@@ -127,8 +127,8 @@ defmodule Tuist.Tests.FlakinessEvidenceIngestionTest do
     ingest(project, modules("success") ++ [passing_assertion])
     assert [job] = all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
     assertion_run = Enum.find(case_runs(failed), &(&1.name == "test_assertion"))
-    assert job.args["test_case_run_ids"] == [assertion_run.id]
-    assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, job.args)
+    assert job.meta["test_case_run_ids"] == [assertion_run.id]
+    assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, job.args, meta: job.meta)
     RunsFixtures.optimize_test_case_runs()
     assert Enum.count(case_runs(failed), & &1.is_flaky) == 1
   end

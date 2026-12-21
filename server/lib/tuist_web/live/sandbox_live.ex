@@ -142,6 +142,9 @@ defmodule TuistWeb.SandboxLive do
   defp error_message(:sandbox_macos_concurrency_limit),
     do: dgettext("dashboard_sandboxes", "Resuming would exceed this account's macOS vCPU limit.")
 
+  defp error_message(:sandbox_member_concurrency_limit),
+    do: dgettext("dashboard_sandboxes", "Its creator is already running as many sandboxes as each member may.")
+
   defp error_message(reason) when reason in [:not_connected, :node_disconnected, :no_node, :timeout],
     do: dgettext("dashboard_sandboxes", "The machine running this sandbox is unreachable. Please retry.")
 

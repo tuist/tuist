@@ -9,6 +9,8 @@ defmodule TuistWeb.ProjectAutomationLive do
   alias Tuist.Accounts.User
   alias Tuist.Authorization
   alias Tuist.Automations
+  alias Tuist.Projects
+  alias Tuist.Signals
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.ProjectAutomationsLive
 
@@ -18,28 +20,36 @@ defmodule TuistWeb.ProjectAutomationLive do
   def mount(
         %{"automation_id" => automation_id},
         _session,
-        %{assigns: %{selected_project: selected_project, current_user: current_user}} = socket
+        %{assigns: %{selected_account: account, current_user: current_user}} = socket
       ) do
-    if Authorization.authorize(:automation_alert_read, current_user, selected_project) != :ok do
+    if Authorization.authorize(:automation_alert_read, current_user, account) != :ok do
       raise TuistWeb.Errors.UnauthorizedError,
             dgettext("dashboard_projects", "You are not authorized to perform this action.")
     end
 
     with {:ok, _} <- Ecto.UUID.cast(automation_id),
          {:ok, automation} <- Automations.get_alert(automation_id),
-         true <- automation.project_id == selected_project.id do
-      {revisions, has_more_revisions?} = fetch_revisions(automation.id)
+         %{account_id: account_id} = project <- Projects.get_project_by_id(automation.project_id),
+         true <- account_id == account.id,
+         true <- socket.assigns.live_action != :legacy_project or socket.assigns.selected_project.id == project.id do
+      if socket.assigns.live_action == :legacy_project do
+        {:ok, redirect(socket, to: ~p"/#{account.name}/automations/rules/#{automation.id}")}
+      else
+        {revisions, has_more_revisions?} = fetch_revisions(automation.id)
 
-      {:ok,
-       socket
-       |> assign(:automation, automation)
-       |> assign(:revisions, revisions)
-       |> assign(:has_more_revisions?, has_more_revisions?)
-       |> assign(
-         :head_title,
-         "#{automation.name} · #{dgettext("dashboard_projects", "Automations")} · #{selected_project.name} · Tuist"
-       )
-       |> assign(OpenGraph.og_image_assigns("settings"))}
+        {:ok,
+         socket
+         |> assign(:selected_tab, "automations")
+         |> assign(:automation_project, project)
+         |> assign(:automation, automation)
+         |> assign(:revisions, revisions)
+         |> assign(:has_more_revisions?, has_more_revisions?)
+         |> assign(
+           :head_title,
+           "#{automation.name} · #{dgettext("dashboard_projects", "Automations")} · #{project.name} · Tuist"
+         )
+         |> assign(OpenGraph.og_image_assigns("settings"))}
+      end
     else
       _ ->
         raise TuistWeb.Errors.NotFoundError,
@@ -62,6 +72,13 @@ defmodule TuistWeb.ProjectAutomationLive do
 
   def recovery_summary(%{recovery_enabled: false}), do: dgettext("dashboard_projects", "Disabled")
 
+  @regressions Signals.regressions()
+  def recovery_summary(%{monitor_type: metric, recovery_actions: actions}) when metric in @regressions do
+    dgettext("dashboard_projects", "When the deviation falls below the threshold: %{actions}.",
+      actions: actions_summary(actions)
+    )
+  end
+
   def recovery_summary(%{recovery_config: %{"condition" => "no_new_matches"} = recovery_config} = automation) do
     dgettext(
       "dashboard_projects",
@@ -78,6 +95,10 @@ defmodule TuistWeb.ProjectAutomationLive do
       window: window_summary(recovery_config)
     )
   end
+
+  @project_events Signals.project_monitors()
+  def cadence_summary(%{monitor_type: metric}) when metric in @project_events,
+    do: dgettext("dashboard_projects", "Immediately")
 
   def cadence_summary(%{cadence: cadence}) do
     dgettext("dashboard_projects", "Every %{cadence}", cadence: cadence)

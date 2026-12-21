@@ -1,0 +1,210 @@
+name: Runner Image (SIP on)
+
+# Derives the shared simulator VMs' image from a released runner image: clones
+# the release's stacked image by digest, bakes in the tenant lockdown
+# (shared-tenants/tenants.sh harden and the network wall), turns SIP on from recovery
+# (infra/runner-image/enable-sip.pkr.hcl), checks `csrutil status` on a
+# throwaway clone, and pushes `:<release tag>-sip-on`. No layer is rebuilt, so
+# the contents are the release's, and the push uploads only what turning SIP on
+# changed. Then it runs the shared-tenant escape test on the new tag
+# (shared-tenant-escape-test.yml).
+#
+# Called by runner-image.yml (`sip_on_release`), or dispatched once this file
+# is on main. Nothing deploys these tags, and runners and sandboxes stay on
+# SIP off: customer jobs may write the system TCC.db or use dtrace at runtime.
+# See infra/runner-image/shared-tenants/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "runner-image release version to derive from (e.g. 0.90.1)."
+        required: true
+      profile:
+        description: "Profile of that release. Only macOS 27 profiles keep their recovery boot working on the macOS 27 builders."
+        required: true
+        default: "bundle-27-macos-27"
+      escape_test:
+        description: "Run the shared-tenant escape test on the pushed image."
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      release:
+        type: string
+        required: true
+      profile:
+        type: string
+        required: true
+      escape_test:
+        type: boolean
+        default: true
+
+concurrency:
+  group: runner-image-sip-on
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  derive:
+    # The builder stacked-builders.json pins bundle-27-macos-27 to, which keeps
+    # its base cached, so the clone pulls only the release's overlay.
+    runs-on: ["self-hosted", "macos", "bare-metal", "macos-27", "runner-image-builder-2"]
+    timeout-minutes: 120
+    outputs:
+      image: ${{ steps.source.outputs.target }}
+    env:
+      VM_NAME: sip-on-${{ github.run_id }}-${{ github.run_attempt }}
+      CHECK_NAME: sip-check-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR (crane)
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
+
+      - name: Resolve the release image
+        id: source
+        env:
+          RELEASE: ${{ inputs.release }}
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::release must look like 0.90.1"; exit 1; }
+          case "$PROFILE" in *-macos-27) ;; *) echo "::error::profile must be a macOS 27 profile, not ${PROFILE}"; exit 1 ;; esac
+          tag="macos-${PROFILE//./-}-${RELEASE}-stacked"
+          digest="$(crane digest "ghcr.io/tuist/tuist-runner:${tag}")"
+          echo "Source: ghcr.io/tuist/tuist-runner:${tag}@${digest}"
+          echo "ref=ghcr.io/tuist/tuist-runner@${digest}" >> "$GITHUB_OUTPUT"
+          echo "target=ghcr.io/tuist/tuist-runner:${tag}-sip-on" >> "$GITHUB_OUTPUT"
+
+      - name: Clone the release image
+        env:
+          SOURCE: ${{ steps.source.outputs.ref }}
+          TART_REGISTRY_HOSTNAME: ghcr.io
+          TART_REGISTRY_USERNAME: tuist-bot
+          TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tart delete "$VM_NAME" 2>/dev/null || true
+          # A clone of a stacked release keeps its layout (base plus overlay), so
+          # the push uploads only the overlay (14 s in run 49807763527). Tart
+          # refuses --stacked here: the image already has a stacked disk.
+          time tart clone "$SOURCE" "$VM_NAME"
+
+      # The tenant lockdown has to be in the image before SIP goes on: with SIP
+      # on, harden's umask default and its cron.allow and at.allow writes block,
+      # and chmod can't close some of the world-writable paths (escape-test
+      # runs 49863491240 and 50093012989). The escape test runs harden again,
+      # so a lockdown that macOS undoes at boot still shows up as a FAIL.
+      - name: Bake the tenant lockdown
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          env_dir="$RUNNER_TEMP/bake-env"
+          mkdir -p "$env_dir"
+          echo "TUIST_SANDBOX=1" > "$env_dir/tuist.env"
+          tart run --no-graphics --dir "env:${env_dir}:ro" "$VM_NAME" > "$RUNNER_TEMP/bake-vm.log" 2>&1 &
+          run_pid=$!
+          for _ in $(seq 1 60); do
+            tart exec "$VM_NAME" /usr/bin/true 2>/dev/null && break
+            kill -0 "$run_pid" 2>/dev/null || { echo "::error::the VM exited while booting"; cat "$RUNNER_TEMP/bake-vm.log"; exit 1; }
+            sleep 5
+          done
+          tart exec "$VM_NAME" /usr/bin/csrutil status
+          guest() { # seconds, command
+            local secs=$1; shift
+            local c="$*"
+            echo "::group::guest: ${c:0:160}"
+            local rc=0
+            perl -e 'alarm shift; exec @ARGV' "$secs" tart exec "$VM_NAME" /bin/sh -c "$*" </dev/null || rc=$?
+            echo "::endgroup::"
+            [ "$rc" -eq 0 ] || { echo "::error::guest command exited $rc (142 = timed out after ${secs}s)"; return "$rc"; }
+          }
+          payload="$(tar -C infra/runner-image -czf - shared-tenants | base64 | tr -d '\n')"
+          guest 60 "echo '${payload}' | /usr/bin/base64 -D > /tmp/shared-tenants.tgz"
+          guest 60 'sudo -n rm -rf /opt/tuist/shared-tenants && sudo -n tar -C /opt/tuist -xzf /tmp/shared-tenants.tgz && rm -f /tmp/shared-tenants.tgz && sudo -n chown -R root:wheel /opt/tuist/shared-tenants'
+          # Apple ships these world-writable; harden fixes them with SIP off. Listed
+          # before and after, so the escape test (after a boot, SIP on) tells a
+          # chmod that failed from a path a daemon resets at boot.
+          ww='/System/Library/AssetsV2 /System/Library/AssetsV2/downloadDir /Library/AppStore /Library/Preferences/Audio/Data /System/Library/AssetsV2/locks /Library/Apple/System/Library/Receipts/com.apple.files.data-template.plist /private/var/db/spindump/UUIDToBinaryLocations'
+          guest 60 "ls -ldeO $ww 2>&1; true"
+          guest 1800 'sudo -n /opt/tuist/shared-tenants/tenants.sh harden'
+          guest 60 "ls -ldeO $ww 2>&1; true"
+          # Loaded at every boot from here on.
+          guest 60 'for p in dev.tuist.tenant-netwall.plist dev.tuist.tenant-volumes.plist dev.tuist.tenant-execd.plist; do sudo -n install -m 0644 -o root -g wheel "/opt/tuist/shared-tenants/$p" "/Library/LaunchDaemons/$p"; done'
+          # Scrub runner/base TCC grants from the system TCC.db, grant only
+          # Full Disk Access to /opt/tuist/tart-guest-agent (root cleanup under
+          # SIP) and lock that binary to root:staff 0750. Tenant commands run
+          # through dev.tuist.tenant-execd (zero TCC grants). Must run with SIP
+          # off because the system TCC.db is SIP-protected after.
+          guest 60 'sudo -n /opt/tuist/shared-tenants/tenants.sh grant-control-plane'
+          # A marker, so the escape test tells a bake that never reached the
+          # pushed disk from state macOS resets once SIP is on.
+          guest 60 'date -u | sudo -n tee /private/var/db/tuist-shared-tenants-baked'
+          guest 60 'cat /usr/lib/cron/cron.allow /usr/lib/cron/at.allow; launchctl config user umask 2>/dev/null; ls -ldO /Volumes /usr/lib/cron/cron.allow'
+          # A clean shutdown, so the pushed disk is consistent.
+          tart exec "$VM_NAME" /bin/sh -c 'sudo -n /sbin/shutdown -h now' </dev/null || true
+          for _ in $(seq 1 60); do kill -0 "$run_pid" 2>/dev/null || break; sleep 5; done
+          if kill -0 "$run_pid" 2>/dev/null; then echo "::error::the VM did not shut down within 300 s"; tart stop "$VM_NAME" || true; exit 1; fi
+
+      - name: Enable SIP
+        working-directory: infra/runner-image
+        run: |
+          packer init enable-sip.pkr.hcl
+          packer build -var "vm_name=${VM_NAME}" enable-sip.pkr.hcl
+
+      # A throwaway clone, so the pushed image does not carry this boot. Its
+      # env share sets TUIST_SANDBOX=1: without one, dispatch-poll.sh halts the
+      # VM for want of a dispatch token, which beat the first answer on the
+      # released bundle image (run 49796034247).
+      - name: Check SIP is on
+        run: |
+          set -euo pipefail
+          tart clone "$VM_NAME" "$CHECK_NAME"
+          env_dir="$RUNNER_TEMP/sip-check-env"
+          mkdir -p "$env_dir"
+          echo "TUIST_SANDBOX=1" > "$env_dir/tuist.env"
+          tart run --no-graphics --dir "env:${env_dir}:ro" "$CHECK_NAME" > /tmp/sip-check.log 2>&1 &
+          run_pid=$!
+          status=""
+          for _ in $(seq 1 60); do
+            status="$(tart exec "$CHECK_NAME" /usr/bin/csrutil status 2>/dev/null || true)"
+            [ -n "$status" ] && break
+            kill -0 "$run_pid" 2>/dev/null || { echo "the check VM exited before answering"; break; }
+            sleep 5
+          done
+          # What survived Enable SIP's recovery boot and the first SIP-on boot.
+          perl -e 'alarm shift; exec @ARGV' 60 tart exec "$CHECK_NAME" /bin/sh -c 'cat /private/var/db/tuist-shared-tenants-baked; ls -la /private/var/at/; ls -ldO /Volumes /Library/AppStore /opt/tuist/tart-guest-agent /Library/LaunchDaemons/dev.tuist.tenant-*.plist; ls -ldeO /System/Library/AssetsV2 /System/Library/AssetsV2/downloadDir; for _ in $(seq 1 15); do sudo -n test -S /var/run/tuist-tenant-exec/exec.sock && break; sleep 1; done; dscl . -read /Groups/_tuisttenants PrimaryGroupID; sudo -n ls -ld /var/run/tuist-tenant-exec /var/run/tuist-tenant-exec/exec.sock; sudo -n cat /private/var/log/tuist-tenant-execd.log 2>&1' </dev/null 2>&1 || true
+          tart stop "$CHECK_NAME" 2>/dev/null || true
+          tart delete "$CHECK_NAME" 2>/dev/null || true
+          echo "csrutil: ${status:-no answer within 300 s}"
+          echo "$status" | grep -q 'status: enabled' || { echo "::error::SIP is not enabled in the image"; cat /tmp/sip-check.log; exit 1; }
+
+      - name: Push image to GHCR
+        timeout-minutes: 90
+        env:
+          TART_REGISTRY_HOSTNAME: ghcr.io
+          TART_REGISTRY_USERNAME: tuist-bot
+          TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          TART_NO_AUTO_PRUNE: "1"
+        uses: ./.github/actions/tart-push
+        with:
+          local-name: ${{ env.VM_NAME }}
+          remote-names: ${{ steps.source.outputs.target }}
+
+      - name: Cleanup
+        if: always()
+        run: |
+          tart delete "$CHECK_NAME" 2>/dev/null || true
+          tart delete "$VM_NAME" 2>/dev/null || true
+
+  escape-test:
+    needs: derive
+    if: inputs.escape_test
+    uses: ./.github/workflows/shared-tenant-escape-test.yml
+    with:
+      image: ${{ needs.derive.outputs.image }}
+    secrets: inherit

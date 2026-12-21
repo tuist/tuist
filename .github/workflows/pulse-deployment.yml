@@ -218,6 +218,8 @@ jobs:
               --set migration.standalone=serving | yq ea -o=json -I=0 '.' | jq -s 'map(select(. != null))' > "$dir/migration.json"
           fi
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load selected deployment identity in CI only
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -250,7 +252,7 @@ jobs:
               account_id: account.id,
               enrolled_account_id: Keyword.get(config, :account_id),
               pulse_reader_available: Code.ensure_loaded?(Tuist.Pulse) and function_exported?(Tuist.Pulse, :query, 4),
-              expected_endpoint: Keyword.get(config, :base_url) == "http://pulse.observability.svc.cluster.local:4000",
+              expected_endpoint: Keyword.get(config, :base_url) in ["http://pulse.observability.svc.cluster.local:4000", "https://pulse.observability.svc.cluster.local:4000"],
               pulse_flag: FunWithFlags.enabled?(:pulse, for: account)
             }))' > "$inspection.out" 2> "$inspection.err"; then
             echo '::error::Staging reader inspection failed; raw runtime output is withheld.'
@@ -301,7 +303,7 @@ jobs:
           fi
           jq -r '.[] | [.kind, .metadata.name] | @tsv' "$planned" > "$dir/resources.tsv"
           while IFS=$'\t' read -r kind name; do
-            case "$kind" in ConfigMap|Service|StatefulSet|Deployment|PodDisruptionBudget|ExternalSecret|NetworkPolicy|CiliumNetworkPolicy) ;; *) exit 1 ;; esac
+            case "$kind" in ConfigMap|Service|StatefulSet|Deployment|PodDisruptionBudget|ExternalSecret|NetworkPolicy|CiliumNetworkPolicy|Certificate|Issuer) ;; *) echo "::error::Pulse preflight does not know kind $kind ($name)"; exit 1 ;; esac
             existing=$(kubectl -n observability get "$kind" "$name" --ignore-not-found \
               -o 'jsonpath={.metadata.name}{"\t"}{.metadata.annotations.meta\.helm\.sh/release-name}{"\t"}{.metadata.annotations.meta\.helm\.sh/release-namespace}{"\t"}{.metadata.labels.app\.kubernetes\.io/managed-by}')
             if [[ -n "$existing" && "$existing" != "$(printf '%s\tpulse\tobservability\tHelm' "$name")" ]]; then
@@ -440,22 +442,36 @@ jobs:
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/pulse-deploy"
+          # The probes run after the upgrade: over TLS when the rendered
+          # tls.mode serves it (ConfigMap pulse-frontend-tls) and the operator's
+          # pulse-tls-override does not turn it off. They verify Pulse against
+          # ca.crt of Secret pulse-tls-ca, mounted without the CA's key.
+          tls=$(jq -r 'any(.[]; .kind == "ConfigMap" and .metadata.name == "pulse-frontend-tls")' "$dir/resources.json")
+          if [[ "$(kubectl -n observability get configmap pulse-tls-override --ignore-not-found \
+            -o jsonpath='{.data.PULSE_FRONTEND__HTTP__TLS__MODE}')" == disable ]]; then
+            tls=false
+          fi
+          echo "Smoke probes reach Pulse over $([[ "$tls" == true ]] && echo https || echo http)."
           jq -n --arg name "$SMOKE_POD" --arg run "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$DEPLOY_ENV" --arg dashboard "$DASHBOARD_ENABLED" --arg environment "$DEPLOY_ENV" \
-            --rawfile script .github/scripts/pulse-smoke.mjs '
+            --arg tls "$tls" --rawfile script .github/scripts/pulse-smoke.mjs '
+            ($tls == "true") as $tls |
             {apiVersion:"v1",kind:"Pod",metadata:{name:$name,namespace:"observability"},spec:{
               restartPolicy:"Never",activeDeadlineSeconds:180,automountServiceAccountToken:false,
               nodeSelector:{"node.cluster.x-k8s.io/pool":"general"},
               securityContext:{runAsNonRoot:true,runAsUser:1000,fsGroup:1000,seccompProfile:{type:"RuntimeDefault"}},
               volumes:([{name:"auth",secret:{secretName:"pulse-auth",defaultMode:288}}] +
-                if $dashboard == "true" then [{name:"dashboard",secret:{secretName:"pulse-dashboard-auth",defaultMode:288}}] else [] end),
+                if $dashboard == "true" then [{name:"dashboard",secret:{secretName:"pulse-dashboard-auth",defaultMode:288}}] else [] end +
+                if $tls then [{name:"pulse-ca",secret:{secretName:"pulse-tls-ca",items:[{key:"ca.crt",path:"ca.crt"}],defaultMode:292}}] else [] end),
               containers:[{name:"probe",image:"node:22.14.0-alpine3.21",command:["node","--input-type=module","-e",$script],
                 securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
                 volumeMounts:([{name:"auth",mountPath:"/auth",readOnly:true}] +
-                  if $dashboard == "true" then [{name:"dashboard",mountPath:"/dashboard",readOnly:true}] else [] end),
+                  if $dashboard == "true" then [{name:"dashboard",mountPath:"/dashboard",readOnly:true}] else [] end +
+                  if $tls then [{name:"pulse-ca",mountPath:"/pulse-ca",readOnly:true}] else [] end),
                 resources:{requests:{cpu:"25m",memory:"32Mi"},limits:{memory:"128Mi"}},
-                env:[{name:"PULSE_URL",value:"http://pulse.observability:4000"},{name:"DEPLOY_ENV",value:$environment},
+                env:([{name:"PULSE_URL",value:(if $tls then "https" else "http" end + "://pulse.observability:4000")},{name:"DEPLOY_ENV",value:$environment},
                   {name:"SMOKE_RUN",value:$run},{name:"PULSE_AUTH_FILE",value:"/auth/passwd"}] +
-                  if $dashboard == "true" then [{name:"PULSE_DASHBOARD_AUTH_FILE",value:"/dashboard/passwd"}] else [] end
+                  if $dashboard == "true" then [{name:"PULSE_DASHBOARD_AUTH_FILE",value:"/dashboard/passwd"}] else [] end +
+                  if $tls then [{name:"NODE_EXTRA_CA_CERTS",value:"/pulse-ca/ca.crt"}] else [] end)
               }]}}
           ' > "$dir/native.json"
           jq --rawfile pipeline infra/helm/pulse/loki-otlp.yaml \
@@ -510,7 +526,7 @@ jobs:
             jq --arg name "$probe" --arg run "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$DEPLOY_ENV-cluster" '
               .metadata.name = $name |
               .spec.containers[0].env |= map(
-                if .name == "PULSE_URL" then .value = "http://pulse-frontend.observability:4000"
+                if .name == "PULSE_URL" then .value |= sub("//pulse[.]observability:"; "//pulse-frontend.observability:")
                 elif .name == "SMOKE_RUN" then .value = $run else . end)' "$dir/smoke.json" > "$dir/cluster-smoke.json"
             kubectl create -f "$dir/cluster-smoke.json" > /dev/null
             kubectl -n observability wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$probe" --timeout=180s ||

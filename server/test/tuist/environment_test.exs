@@ -4,6 +4,27 @@ defmodule Tuist.EnvironmentTest do
 
   alias Tuist.Environment
 
+  test "accepts no Linux sandbox node service account unless configured" do
+    stub(System, :get_env, fn "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS", "" -> "" end)
+    assert Environment.linux_sandbox_node_service_accounts() == []
+
+    stub(System, :get_env, fn "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS", "" -> " tuist-sandboxd, ,workers " end)
+    assert Environment.linux_sandbox_node_service_accounts() == ["tuist-sandboxd", "workers"]
+  end
+
+  test "webhook overlap uses an absolute deadline and fails closed on invalid configuration" do
+    now = ~U[2026-12-01 12:00:00Z]
+    stub(Environment, :github_app_webhook_secret, fn -> "primary" end)
+    stub(Environment, :github_app_webhook_rotation, fn -> {"additional", "2026-12-01T12:01:00Z"} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary", "additional"]
+    assert Environment.github_app_webhook_secrets(DateTime.add(now, 60, :second)) == ["primary"]
+    assert Environment.github_app_webhook_secrets(DateTime.add(now, 61, :second)) == ["primary"]
+    stub(Environment, :github_app_webhook_rotation, fn -> {"additional", "invalid"} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary"]
+    stub(Environment, :github_app_webhook_rotation, fn -> {nil, nil} end)
+    assert Environment.github_app_webhook_secrets(now) == ["primary"]
+  end
+
   test "handle policies exempt app only for projects and preserve migration reservations" do
     account_handles = Environment.blocked_account_handles()
 
@@ -108,6 +129,13 @@ defmodule Tuist.EnvironmentTest do
     end
   end
 
+  describe "legacy_bitrise_account_ids/1" do
+    test "reads account IDs and ignores anything that isn't one" do
+      assert Environment.legacy_bitrise_account_ids(" 3279, 5330,,12abc, -4, 0 ,8643 ") == [3279, 5330, 8643]
+      assert Environment.legacy_bitrise_account_ids(nil) == []
+    end
+  end
+
   describe "kura_thin_region_ids/0" do
     test "reads the trimmed region IDs enrolled in thin Kura volumes" do
       stub(System, :get_env, fn
@@ -125,6 +153,50 @@ defmodule Tuist.EnvironmentTest do
       end)
 
       assert Environment.kura_thin_region_ids() == []
+    end
+  end
+
+  describe "kura_tuist_base_url/0" do
+    defp kura_env(vars) do
+      stub(System, :get_env, fn name, default ->
+        case Map.fetch(vars, name) do
+          {:ok, value} ->
+            value
+
+          :error ->
+            if name in ["TUIST_KURA_TUIST_TLS_URL", "TUIST_INTERNAL_TLS_CAP"],
+              do: default,
+              else: Mimic.call_original(System, :get_env, [name, default])
+        end
+      end)
+
+      stub(System, :get_env, fn
+        "TUIST_KURA_TUIST_BASE_URL" -> Map.get(vars, "TUIST_KURA_TUIST_BASE_URL")
+        name -> Mimic.call_original(System, :get_env, [name])
+      end)
+    end
+
+    test "moves Kura to the internal TLS URL unless the operator capped internal TLS" do
+      plain = "http://tuist-tuist-server.tuist.svc.cluster.local.:80"
+      tls = "https://tuist-tuist-server.tuist.svc.cluster.local"
+
+      kura_env(%{"TUIST_KURA_TUIST_BASE_URL" => plain})
+      assert Environment.kura_tuist_base_url() == plain
+      assert Environment.kura_tuist_tls_url() == nil
+
+      kura_env(%{"TUIST_KURA_TUIST_BASE_URL" => plain, "TUIST_KURA_TUIST_TLS_URL" => tls})
+      assert Environment.kura_tuist_base_url() == tls
+
+      for cap <- ["serve", "off"] do
+        kura_env(%{
+          "TUIST_KURA_TUIST_BASE_URL" => plain,
+          "TUIST_KURA_TUIST_TLS_URL" => tls,
+          "TUIST_INTERNAL_TLS_CAP" => cap
+        })
+
+        assert Environment.kura_tuist_base_url() == plain
+        assert Environment.kura_tuist_tls_url() == nil
+      end
     end
   end
 
@@ -741,6 +813,32 @@ defmodule Tuist.EnvironmentTest do
       assert Environment.database_ssl_options() == [cacertfile: path]
     end
 
+    @tag :tmp_dir
+    test "checks the certificate against the configured server name instead of the dialed host", %{tmp_dir: tmp_dir} do
+      path = write_ca_pem(tmp_dir)
+
+      stub_database_ssl_env(%{
+        "TUIST_DATABASE_SSL_VERIFY" => "1",
+        "TUIST_DATABASE_SSL_CA_CERT_FILE" => path,
+        "TUIST_DATABASE_SSL_SERVER_NAME" => "tuist-tuist-pg-rw"
+      })
+
+      assert Environment.database_ssl_options() == [
+               cacertfile: path,
+               server_name_indication: ~c"tuist-tuist-pg-rw"
+             ]
+    end
+
+    test "verifies against the OS trust store and checks the configured server name without a CA file" do
+      stub_database_ssl_env(%{
+        "TUIST_DATABASE_SSL_VERIFY" => "1",
+        "TUIST_DATABASE_SSL_SERVER_NAME" => "db.example.com"
+      })
+
+      assert [cacerts: cacerts, server_name_indication: ~c"db.example.com"] = Environment.database_ssl_options()
+      assert cacerts != []
+    end
+
     test "raises when the configured CA file has no certificates" do
       stub_database_ssl_env(%{"TUIST_DATABASE_SSL_VERIFY" => "1", "TUIST_DATABASE_SSL_CA_CERT_FILE" => __ENV__.file})
 
@@ -754,6 +852,56 @@ defmodule Tuist.EnvironmentTest do
       path = Path.join(tmp_dir, "ca.pem")
       File.write!(path, :public_key.pem_encode([{:Certificate, der, :not_encrypted}]))
       path
+    end
+  end
+
+  describe "clickhouse_connection_options/1" do
+    defp stub_clickhouse_ca(pem) do
+      env = %{"TUIST_CLICKHOUSE_CA_CERT_PEM" => pem}
+      stub(System, :get_env, fn name -> Map.get(env, name) end)
+      stub(System, :get_env, fn name, default -> Map.get(env, name, default) end)
+    end
+
+    test "keeps plain HTTP, without TLS options, for an http URL even when a CA is configured" do
+      der = :public_key.pkix_test_root_cert(~c"ClickHouse CA", [])[:cert]
+      stub_clickhouse_ca(:public_key.pem_encode([{:Certificate, der, :not_encrypted}]))
+
+      assert Environment.clickhouse_connection_options("http://default:pw@tuist-tuist-clickhouse:8123/tuist") ==
+               [scheme: "http", tls_options: []]
+    end
+
+    test "verifies an https URL against the configured CA only" do
+      der = :public_key.pkix_test_root_cert(~c"ClickHouse CA", [])[:cert]
+      stub_clickhouse_ca(:public_key.pem_encode([{:Certificate, der, :not_encrypted}]))
+
+      assert Environment.clickhouse_connection_options("https://default:pw@tuist-tuist-clickhouse:8443/tuist") ==
+               [scheme: "https", tls_options: [verify: :verify_peer, cacerts: [der]]]
+    end
+
+    test "accepts the CA with newlines escaped, as tart-kubelet hands env to the xcresult VMs" do
+      der = :public_key.pkix_test_root_cert(~c"ClickHouse CA", [])[:cert]
+      pem = :public_key.pem_encode([{:Certificate, der, :not_encrypted}])
+      stub_clickhouse_ca(String.replace(pem, "\n", "\\n"))
+
+      assert [scheme: "https", tls_options: [verify: :verify_peer, cacerts: [^der]]] =
+               Environment.clickhouse_connection_options("https://tuist-clickhouse-staging.example.ts.net:8443/tuist")
+    end
+
+    test "verifies an https URL against the OS trust store without a configured CA" do
+      stub_clickhouse_ca(nil)
+
+      assert [scheme: "https", tls_options: [verify: :verify_peer, cacerts: cacerts]] =
+               Environment.clickhouse_connection_options("https://clickhouse.example.com:8443/tuist")
+
+      assert cacerts != []
+    end
+
+    test "raises when the configured CA holds no certificates" do
+      stub_clickhouse_ca("not a certificate")
+
+      assert_raise RuntimeError, ~r/TUIST_CLICKHOUSE_CA_CERT_PEM/, fn ->
+        Environment.clickhouse_connection_options("https://tuist-tuist-clickhouse:8443/tuist")
+      end
     end
   end
 

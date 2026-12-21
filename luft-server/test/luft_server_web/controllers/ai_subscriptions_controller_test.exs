@@ -14,9 +14,15 @@ defmodule LuftServerWeb.AISubscriptionsControllerTest do
 
   setup do
     Req.Test.set_req_test_to_shared()
+    stub_openai("ada@example.com")
+    stub_luft_access(true)
+    %{bearer: bearer()}
+  end
+
+  # OpenAI's device authorization, approving at once as the ChatGPT account `email`.
+  defp stub_openai(email) do
     pid = self()
 
-    # OpenAI's device authorization, approving at once.
     Req.Test.stub(LuftServer.OpenAI, fn conn ->
       {:ok, body, conn} = Plug.Conn.read_body(conn)
       send(pid, {:openai, conn.request_path, body})
@@ -32,13 +38,15 @@ defmodule LuftServerWeb.AISubscriptionsControllerTest do
           Req.Test.json(conn, %{
             access_token: LuftServer.FakeOpenAI.token(),
             refresh_token: "refresh",
+            id_token:
+              "header." <>
+                Base.url_encode64(Jason.encode!(%{"email" => email}),
+                  padding: false
+                ) <> ".signature",
             expires_in: 3600
           })
       end
     end)
-
-    stub_luft_access(true)
-    %{bearer: bearer()}
   end
 
   test "people Tuist no longer lets use Luft can neither read nor change subscriptions", %{
@@ -83,7 +91,10 @@ defmodule LuftServerWeb.AISubscriptionsControllerTest do
              |> json_response(200)
 
     # Luft says which subscriptions can run its threads: Claude's can't.
-    assert %{"connected" => true, "runs_threads" => false} = provider(subscriptions, "claude")
+    # A Claude token names no account.
+    assert %{"connected" => true, "runs_threads" => false, "account" => nil} =
+             provider(subscriptions, "claude")
+
     assert_push "snapshot", %{subscriptions: pushed}
     assert provider(pushed, "claude")["connected"]
     # Saved encrypted, never as the token itself.
@@ -107,7 +118,9 @@ defmodule LuftServerWeb.AISubscriptionsControllerTest do
 
     assert %{"status" => "connected"} = poll(bearer, login_id)
     assert_push "snapshot", %{subscriptions: pushed}
-    assert %{"connected" => true, "runs_threads" => true} = provider(pushed, "chatgpt")
+    # The ChatGPT account it signed in as shows, from OpenAI's ID token.
+    assert %{"connected" => true, "runs_threads" => true, "account" => "ada@example.com"} =
+             provider(pushed, "chatgpt")
 
     # The sign-in finished, so there is nothing left to cancel.
     assert authorized(bearer)
@@ -135,6 +148,88 @@ defmodule LuftServerWeb.AISubscriptionsControllerTest do
     assert Enum.all?(events, &match?(%{actor_sub: "1", owner: "user:1"}, &1))
     refute inspect(events) =~ token
     refute inspect(events) =~ LuftServer.FakeOpenAI.token()
+  end
+
+  test "people connect several subscriptions of a provider, name them and disconnect one", %{
+    bearer: bearer
+  } do
+    token = fn char -> "sk-ant-oat01-" <> String.duplicate(char, 40) end
+    authorized(bearer) |> put("/api/me/ai-subscriptions/claude", %{token: token.("a")})
+    Repo.update_all(Subscription, set: [inserted_at: ~U[2025-01-01 00:00:00Z]])
+
+    assert %{"connections" => [first, second]} =
+             authorized(bearer)
+             |> put("/api/me/ai-subscriptions/claude", %{token: token.("b")})
+             |> json_response(200)
+
+    assert %{"provider" => "claude", "name" => nil, "connected" => true} = first
+    assert %{"provider" => "claude", "connected" => true} = second
+
+    assert %{"connections" => [%{"name" => "Work"}, %{"name" => nil}]} =
+             authorized(bearer)
+             |> patch("/api/me/ai-subscriptions/#{first["id"]}", %{name: "  Work "})
+             |> json_response(200)
+
+    assert authorized(bearer)
+           |> patch("/api/me/ai-subscriptions/#{first["id"]}", %{name: "two\nlines"})
+           |> json_response(422)
+
+    # Two ChatGPT accounts; threads run on the one connected first.
+    connect_chatgpt(bearer)
+    # Timestamps have one-second precision; these were added a while ago.
+    Repo.update_all(from(s in Subscription, where: s.provider == :chatgpt),
+      set: [inserted_at: ~U[2026-01-01 00:00:00Z]]
+    )
+
+    stub_openai("grace@example.com")
+    connect_chatgpt(bearer)
+
+    assert %{"connections" => connections, "subscriptions" => summary} =
+             authorized(bearer) |> get("/api/me/ai-subscriptions") |> json_response(200)
+
+    assert [
+             %{"account" => "ada@example.com", "runs_threads" => true},
+             %{"account" => "grace@example.com", "runs_threads" => false} = grace
+           ] = Enum.filter(connections, &(&1["provider"] == "chatgpt"))
+
+    assert %{"connected" => true, "account" => "ada@example.com"} = provider(summary, "chatgpt")
+
+    # Signing in again as Grace renews her subscription, keeping its name,
+    # instead of adding another.
+    assert %{"connections" => renamed} =
+             authorized(bearer)
+             |> patch("/api/me/ai-subscriptions/#{grace["id"]}", %{name: "Personal"})
+             |> json_response(200)
+
+    assert %{"name" => "Personal"} = Enum.find(renamed, &(&1["id"] == grace["id"]))
+    connect_chatgpt(bearer)
+
+    assert %{"connections" => after_again} =
+             authorized(bearer) |> get("/api/me/ai-subscriptions") |> json_response(200)
+
+    assert [_ada, %{"id" => id, "name" => "Personal"}] =
+             Enum.filter(after_again, &(&1["provider"] == "chatgpt"))
+
+    assert id == grace["id"]
+
+    # Disconnecting one leaves the others; threads keep running on Ada's.
+    assert %{"connections" => left} =
+             authorized(bearer)
+             |> delete("/api/me/ai-subscriptions/#{first["id"]}")
+             |> json_response(200)
+
+    assert Enum.sort(Enum.map(left, & &1["id"])) ==
+             Enum.sort(Enum.map(connections, & &1["id"]) -- [first["id"]])
+
+    assert {:ok, %{access_token: chatgpt_token}} =
+             LuftServer.AISubscriptions.credentials("1", :chatgpt)
+
+    assert chatgpt_token == LuftServer.FakeOpenAI.token()
+
+    assert {:ok, %{access_token: claude_token}} =
+             LuftServer.AISubscriptions.credentials("1", :claude)
+
+    assert claude_token == token.("b")
   end
 
   test "a credential that no longer decrypts reads as disconnected, with a warning", %{
@@ -204,6 +299,19 @@ defmodule LuftServerWeb.AISubscriptionsControllerTest do
         conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{message: "Not found."})
       end
     end)
+  end
+
+  defp connect_chatgpt(bearer) do
+    assert %{"login_id" => login_id} =
+             authorized(bearer)
+             |> post("/api/me/ai-subscriptions/chatgpt/login")
+             |> json_response(200)
+
+    Repo.update_all(Subscription,
+      set: [next_poll_at: DateTime.add(DateTime.utc_now(:second), -1)]
+    )
+
+    assert %{"status" => "connected"} = poll(bearer, login_id)
   end
 
   defp poll(bearer, login_id) do

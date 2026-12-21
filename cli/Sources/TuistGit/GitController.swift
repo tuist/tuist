@@ -120,6 +120,23 @@ public protocol GitControlling {
     /// which is what the server keys the listing by.
     func commitFiles(workingDirectory: AbsolutePath, sha: String, limit: Int) async throws -> GitCommitFiles
 
+    /// What uploads `sha`'s files to a server that takes them as a diff from a commit it knows: the
+    /// raw diff from the one of `bases` (the server's, nearest first) that changes the fewest paths,
+    /// or the whole tree when the checkout has none of them. With `.history` remote access, a
+    /// shallow clone without any of them fetches the nearest one first, its trees only, within the
+    /// limits' budget. Only trees are read, never blobs.
+    func commitFilesUpload(
+        workingDirectory: AbsolutePath,
+        sha: String,
+        bases: [String],
+        limits: GitHistoryLimits
+    ) async throws -> GitCommitFilesUpload
+
+    /// Every tracked file the working tree or the index changed against HEAD, in path order, with
+    /// its working-tree and HEAD blobs. Untracked files are left out, as `uncommittedTrackedFiles`
+    /// leaves them out.
+    func uncommittedFiles(workingDirectory: AbsolutePath) async throws -> [GitUncommittedFile]
+
     /// The Git blob object id of every source file with one of `pathExtensions`, keyed by its path
     /// relative to `workingDirectory`, which must be the repository's top level. Tracked files the
     /// working tree has changed, and untracked files Git does not ignore, are hashed from the
@@ -453,7 +470,7 @@ public struct GitController: GitControlling {
 
         let remoteURLOrigin: String?
         if try await hasUrlOrigin(workingDirectory: workingDirectory) {
-            remoteURLOrigin = try await urlOrigin(workingDirectory: workingDirectory)
+            remoteURLOrigin = try await Self.remoteWithoutCredentials(urlOrigin(workingDirectory: workingDirectory))
         } else {
             remoteURLOrigin = nil
         }
@@ -465,6 +482,23 @@ public struct GitController: GitControlling {
             remoteURLOrigin: remoteURLOrigin,
             baseBranch: baseBranch,
             pullRequestNumber: pullRequestNumber
+        )
+    }
+
+    // The userinfo of an http(s) or ftp(s) remote, also behind a git remote helper (`https::https://…`):
+    // everything up to the authority's last `@`, as the Gradle plugin, `tuist_ex` and the server remove it.
+    // swiftlint:disable:next force_try
+    private static let remoteCredentials = try! NSRegularExpression(
+        pattern: "^((?:[a-z][a-z0-9+.-]*::)?(?:https?|ftps?)://)[^/?#]*@",
+        options: [.caseInsensitive]
+    )
+
+    /// `remote` without the token a CI checkout often authenticates with (`https://user:token@host/repo.git`),
+    /// which identifies nothing about the repository and must not leave the machine. scp-style, `ssh://` and
+    /// other helpers' remotes (`codecommit::us-east-1://profile@repo`) are returned unchanged.
+    public static func remoteWithoutCredentials(_ remote: String) -> String {
+        remoteCredentials.stringByReplacingMatches(
+            in: remote, range: NSRange(remote.startIndex..., in: remote), withTemplate: "$1"
         )
     }
 

@@ -7,6 +7,9 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 func TestSlotAddresses(t *testing.T) {
@@ -258,5 +261,81 @@ func TestParseNamespaceList(t *testing.T) {
 	got := ParseNamespaceList("sbx-abc123 (id: 0)\ncni-1234\nsbx-tmpl-deadbeef (id: 2)\n\n")
 	if len(got) != 2 || got[0] != "sbx-abc123" || got[1] != "sbx-tmpl-deadbeef" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestSetEgressRestrictsTheGuestAndSendsItsDNSToTheFilter(t *testing.T) {
+	f := &fakeRunner{}
+	filter := &egress.Filter{Log: slog.Default()}
+	m := &Manager{Run: f.run, Log: slog.Default(), DNSFilter: filter, DNSFilterPort: 10053}
+	policy := &protocol.Egress{CIDRs: []string{"203.0.113.0/24"}, Domains: []string{"api.example.com"}}
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, policy); err != nil {
+		t.Fatal(err)
+	}
+	in := "ip netns exec sbx-abc iptables -w 5 -t "
+	want := []string{
+		in + "filter -A SBX-EGRESS -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+		in + "filter -A SBX-EGRESS -d 172.31.0.21/32 -p udp --dport 10053 -j ACCEPT",
+		in + "filter -A SBX-EGRESS -d 172.31.0.21/32 -p tcp --dport 10053 -j ACCEPT",
+		in + "filter -A SBX-EGRESS -d 203.0.113.0/24 -j ACCEPT",
+		in + "filter -A SBX-EGRESS -j SBX-EGRESS-DNS",
+		in + "filter -A SBX-EGRESS -j REJECT --reject-with icmp-admin-prohibited",
+		in + "nat -A PREROUTING -i tap0 -p udp --dport 53 -j DNAT --to-destination 172.31.0.21:10053",
+		in + "nat -A PREROUTING -i tap0 -p tcp --dport 53 -j DNAT --to-destination 172.31.0.21:10053",
+		in + "filter -A FORWARD -i tap0 -j SBX-EGRESS",
+	}
+	var got []string
+	for _, call := range f.calls {
+		if strings.Contains(call, " -A ") {
+			got = append(got, call)
+		}
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("rules, in order:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// Again, as after a daemon restart: the namespace kept its chains, so
+	// only the filter learns of the sandbox again.
+	f.calls = nil
+	m.DNSFilter = &egress.Filter{Log: slog.Default()}
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, policy); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range f.calls {
+		if strings.Contains(call, " -A ") || strings.Contains(call, " -F ") {
+			t.Fatalf("rebuilt a namespace that had its policy: %s", call)
+		}
+	}
+
+	if err := m.Admit(context.Background(), "sbx-abc", netip.MustParseAddr("198.51.100.4")); err != nil {
+		t.Fatal(err)
+	}
+	if last := f.calls[len(f.calls)-1]; last != in+"filter -A SBX-EGRESS-DNS -d 198.51.100.4/32 -j ACCEPT" {
+		t.Fatalf("admit ran %q", last)
+	}
+}
+
+func TestSetEgressWithoutAPolicyOrAFilter(t *testing.T) {
+	f := &fakeRunner{}
+	m := &Manager{Run: f.run, Log: slog.Default()}
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, nil); err != nil || len(f.calls) != 0 {
+		t.Fatalf("an open sandbox ran %v (%v)", f.calls, err)
+	}
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}); !errors.Is(err, ErrEgressUnsupported) {
+		t.Fatalf("a node without the filter accepted a policy: %v", err)
+	}
+}
+
+func TestEnsurePodNATLetsGuestsReachOnlyTheDNSFilter(t *testing.T) {
+	f := &fakeRunner{}
+	m := &Manager{Run: f.run, Log: slog.Default(), DNSFilter: &egress.Filter{}, DNSFilterPort: 10053}
+	if err := m.EnsurePodNAT(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(f.calls, "\n")
+	drop := strings.Index(joined, "-I INPUT 1 -s 172.31.0.0/16 -j DROP")
+	accept := strings.Index(joined, "-I INPUT 1 -s 172.31.0.0/16 -p udp --dport 10053 -j ACCEPT")
+	if drop < 0 || accept < drop {
+		t.Fatalf("the filter's accept must be inserted after, so ahead of, the drop:\n%s", joined)
 	}
 }

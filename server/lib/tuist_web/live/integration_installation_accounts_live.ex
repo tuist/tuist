@@ -15,11 +15,11 @@ defmodule TuistWeb.IntegrationInstallationAccountsLive do
   on_mount {TuistWeb.Authentication, :ensure_authenticated}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
     if connected?(socket),
       do: Tuist.PubSub.subscribe(Accounts.organization_memberships_topic(socket.assigns.current_user.id))
 
-    {:ok, assign_accounts(socket), layout: false}
+    {:ok, socket |> assign(provider: session["provider"]) |> assign_accounts(), layout: false}
   end
 
   @impl true
@@ -28,7 +28,8 @@ defmodule TuistWeb.IntegrationInstallationAccountsLive do
   end
 
   defp assign_accounts(socket) do
-    assign(socket, accounts: IntegrationInstallationController.eligible_accounts(socket.assigns.current_user))
+    %{current_user: user, provider: provider} = socket.assigns
+    assign(socket, accounts: IntegrationInstallationController.eligible_accounts(user, provider))
   end
 
   @impl true

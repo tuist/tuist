@@ -47,7 +47,7 @@ defmodule Tuist.Tests.Workers.SweepPendingTestCaseRunFlakyCorrectionsWorkerTest 
     assert length(jobs) == 3
 
     enqueued_groups =
-      MapSet.new(jobs, fn job -> MapSet.new(job.args["test_case_run_ids"]) end)
+      MapSet.new(jobs, fn job -> MapSet.new(job.meta["test_case_run_ids"]) end)
 
     assert enqueued_groups ==
              MapSet.new([

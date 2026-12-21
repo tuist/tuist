@@ -8,22 +8,26 @@ public struct ProjectShowCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "show",
             _superCommandName: "project",
-            abstract: "Show information about the specified project. Use --web flag to open the project in the browser."
+            abstract: "Show information about the specified project. Use --web to open the project in the browser."
         )
     }
 
     @Argument(
         help: "The project to show. The full handle must be in the format of account-handle/project-handle.",
-        completion: .directory,
         envKey: .projectShowFullHandle
     )
     var fullHandle: String?
 
     @Flag(
-        help: "Open a project in the browser.",
+        help: "Open the project in the browser (prints the URL in non-interactive environments).",
         envKey: .projectShowWeb
     )
     var web: Bool = false
+
+    @Flag(
+        help: "The output in JSON format."
+    )
+    var json: Bool = false
 
     @Option(
         name: .shortAndLong,
@@ -37,6 +41,7 @@ public struct ProjectShowCommand: AsyncParsableCommand {
         try await ProjectShowService().run(
             fullHandle: fullHandle,
             web: web,
+            json: json,
             path: path
         )
     }

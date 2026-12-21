@@ -36,6 +36,7 @@ defmodule Tuist.Sandboxes.Workers.PauseIdleOrbWorkerTest do
     args: args
   } do
     stub_pause({:error, :node_disconnected})
+    stub(Nodes, :await_reconnect, fn _node, _gone, _wait_ms -> {:error, :not_connected} end)
 
     assert :ok = perform_job(PauseIdleOrbWorker, args)
     assert Repo.reload!(sandbox).state == :running

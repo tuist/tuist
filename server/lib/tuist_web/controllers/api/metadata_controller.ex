@@ -5,8 +5,12 @@ defmodule TuistWeb.API.MetadataController do
   alias OpenApiSpex.Schema
   alias Tuist.Builds.Metadata
 
+  tags ["Builds"]
+
   operation(:limits,
-    summary: "Discover the supported custom metadata budget without sending credentials or build data.",
+    summary: "Get custom metadata limits.",
+    description:
+      "Returns how many custom metadata values build and test reports may send. Needs no credentials and accepts no build data.",
     operation_id: "getCustomMetadataLimits",
     responses: %{
       ok:

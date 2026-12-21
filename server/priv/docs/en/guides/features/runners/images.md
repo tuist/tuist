@@ -29,10 +29,14 @@ Each image contains **exactly one Xcode**, which is selected with `xcode-select`
 
 {{runner_macos_xcode_versions}}
 
+Each macOS release offers these Xcode versions. <.localized_link href="/guides/features/sandboxes#xcode">macOS sandboxes</.localized_link> offer the same images, with the same defaults:
+
+{{runner_macos_releases_table}}
+
 - **Path.** Xcode is at `/Applications/Xcode_<version>.app`. For a version with a patch component, `/Applications/Xcode_<major>.<minor>.app` points at the same bundle, so `Xcode_26.4.app` resolves to `Xcode_26.4.1.app`. Workflows that hardcode a GitHub-style path or call `xcode-select -s` with it keep working.
 - **Simulators.** The iOS, tvOS, watchOS and visionOS simulator runtimes that ship with that Xcode are downloaded into the image, so the first `xcodebuild test` doesn't have to fetch them.
 - **Metal toolchain.** Since Xcode 26, the Metal compiler isn't bundled with Xcode and has to be downloaded separately. Every image includes the Metal toolchain matching its Xcode, installed for the user jobs run as, so `xcrun metal` and projects with `.metal` sources build without running `xcodebuild -downloadComponent MetalToolchain`.
-- **Betas.** Beta profiles (for example `27.3-beta`) track the latest beta of that release. When Apple ships a new beta, the image is rebuilt and the profile moves to it without a change on your side.
+- **Betas and release candidates.** Pre-release profiles (for example `27.3-rc`) track the latest beta or release candidate of that release. When Apple ships a new one, the image is rebuilt and the profile moves to it without a change on your side. Each release offers one pre-release at a time: once its release candidate ships, profiles on its beta move to the release candidate.
 
 ### Pre-booted simulators {#pre-booted-simulators}
 
@@ -80,7 +84,8 @@ Linux runners are x86_64 (amd64) virtual machines on **Ubuntu 24.04** or **Ubunt
 
 - **Build toolchain:** `build-essential` (GCC, G++, make), autoconf, automake, libtool, `pkg-config`, CMake, Ninja, m4, bison, flex, gettext
 - **Development headers:** OpenSSL, libffi, zlib, bzip2, readline, SQLite, ncurses, libxml2, libxslt, libyaml, libcurl, uuid
-- **Python:** Python 3 with `pip` and `venv` (the Ubuntu release's version)
+- **Java:** OpenJDK 21 (headless), with `JAVA_HOME` and `JAVA_HOME_21_X64` set, as on GitHub's Ubuntu image
+- **Python:** Python 3 with `pip` and `venv` (the Ubuntu release's version); `pip` installs into the system Python without `--break-system-packages`, as on GitHub's Ubuntu image
 - **Containers:** Docker CLI with Buildx and Compose; the daemon runs alongside the job (see <.localized_link href="/guides/features/runners/docker">Docker</.localized_link>)
 - **Kubernetes:** `kubectl`, Helm
 - **Android:** Android SDK at `/usr/local/lib/android/sdk` with command-line tools, platform-tools, and every platform and build-tools release from API 34 up, licenses accepted
@@ -94,14 +99,14 @@ Linux runners are x86_64 (amd64) virtual machines on **Ubuntu 24.04** or **Ubunt
 
 - **User and paths.** Jobs run as `runner` (UID 1000) with home `/home/runner`, in the `docker` group, with passwordless `sudo`.
 - **`ImageOS`** is `ubuntu24` or `ubuntu22`, matching GitHub-hosted runners.
-- **Android.** `ANDROID_HOME` and `ANDROID_SDK_ROOT` point at the SDK. The emulator isn't preinstalled; see <.localized_link href="/guides/features/runners#android-emulators">Android emulators</.localized_link>.
+- **Android.** `ANDROID_HOME` and `ANDROID_SDK_ROOT` point at the SDK. The emulator isn't preinstalled; see <.localized_link href="/guides/features/runners/android-emulators">Android emulators</.localized_link>.
 - **Locale.** `LANG` and `LC_ALL` are `C.UTF-8`, and `DEBIAN_FRONTEND` is `noninteractive`, so `sudo apt-get install` doesn't prompt.
 
 ### Not included {#linux-not-included}
 
 The Linux image covers the build basics rather than every language toolchain GitHub preinstalls. Install what your job needs with the usual setup actions (`actions/setup-java`, `actions/setup-node`, `actions/setup-go`, `ruby/setup-ruby`), with mise, or with `apt-get`:
 
-- **Language runtimes** such as Java, Node.js, Go, Ruby, .NET and Rust.
+- **Other language runtimes** such as other Java versions, Node.js, Go, Ruby, .NET and Rust.
 - **The Android NDK.** Install the version you need with `"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;<version>"`. `ANDROID_NDK_HOME` is left unset so that a build fails clearly instead of pointing at an NDK that isn't there.
 - **Browsers** and cloud CLIs other than `kubectl`, Helm and `gh`.
 
@@ -111,4 +116,4 @@ To keep a toolchain between jobs instead of installing it every time, put it on 
 
 Images are rebuilt when Apple ships a new Xcode or beta, when the CI agents are updated, and when we change the images themselves. A job always runs on a complete, tested image: new images roll out to the fleet gradually and never change while a job runs.
 
-If a tool your workflow relies on is missing, [contact us](mailto:contact@tuist.dev) or ask in the [community Slack](https://slack.tuist.dev).
+If a tool your workflow relies on is missing, [contact us](mailto:contact@tuist.dev) or ask in the [community Discord](https://discord.gg/VDX5Tq8x99).

@@ -30,15 +30,24 @@ defmodule TuistCommon.GitHub do
 
   ## Options
     * `:finch` - The Finch instance to use for requests (required)
+    * `:with_commit` - Return `{tag, sha}` when GitHub supplies a commit.
   """
   @spec list_tags(String.t(), String.t() | nil, keyword()) ::
-          {:ok, [String.t()]} | {:error, term()}
+          {:ok, [String.t() | {String.t(), String.t()}]} | {:error, term()}
   def list_tags(repository_full_handle, token, opts \\ []) do
     url = "#{@api_base}/repos/#{repository_full_handle}/tags?per_page=#{@per_page}"
+    {with_commit, opts} = Keyword.pop(opts, :with_commit, false)
 
     with {:ok, tags} <-
            paginated_get(url, token, opts, fn body ->
-             Enum.map(body, &Map.get(&1, "name"))
+             Enum.map(body, fn
+               %{"name" => tag, "commit" => %{"sha" => sha}}
+               when with_commit and is_binary(tag) and is_binary(sha) ->
+                 {tag, sha}
+
+               item ->
+                 item["name"]
+             end)
            end) do
       {:ok, Enum.reject(tags, &is_nil/1)}
     end

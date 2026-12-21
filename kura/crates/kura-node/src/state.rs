@@ -350,6 +350,7 @@ impl AppState {
         let topology = view.and_then(|view| view.topology.as_ref());
         let endpoint =
             crate::peer_topology::endpoint(self.config.peer_topology.as_ref(), topology, peer)?;
+        self.peer_client_factory.check_url(endpoint)?;
         let suffix = url
             .strip_prefix(peer)
             .filter(|suffix| suffix.starts_with('/'))

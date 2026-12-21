@@ -97,6 +97,21 @@ covered by this list.
   fresh-encoder case matching the write-group lifecycle. These changes live in
   `src/mito2/src/wal/encoder.rs`, `src/mito2/src/memtable/{time_series,simple_bulk_memtable}.rs`
   and `src/mito2/benches/bench_wal_encode.rs`.
+- **Memory budgets count what readers hold.** A scan reserved each row
+  group's whole decoded size from the scan memory limit, and compaction
+  estimated each input file's largest decoded row group. A reader holds the
+  fetched compressed column chunks and a few decoded batches, and a reader of
+  a selection, such as one metric's rows of the shared physical table,
+  decodes only those. A PromQL scan opens every file in its time range at
+  once, so over ten hours of a busy production region it failed the limit,
+  and compactions of busy windows were skipped as larger than the compaction
+  limit. Both now count `row_group_reader_bytes`: the compressed bytes plus
+  four batches of the rows decoded (`src/mito2/src/sst/parquet.rs`,
+  `sst/parquet/push_decoder.rs`); compaction adds one decoded output row
+  group per output. A compaction still estimated past the whole limit
+  reserves all of it and runs alone instead of being skipped, since a
+  skipped window keeps its files and grows its next plan
+  (`compaction/scheduler/planning.rs`).
 - **Renamed to Pulse.** Every upstream name in the code is now a Pulse name:
   crates (`common-pulse-telemetry`), types, modules and files, the `pulse`
   binary and the image's entrypoint, comments, and the names Pulse stores or
@@ -264,6 +279,68 @@ covered by this list.
   it. Keep those versions when importing upstream's lockfile;
   `prom_store.rs`'s `test_zstd_decoder_includes_the_cve_2026_124851_fix` fails
   below libzstd 1.6.0.
+- **serde_json 1.0.157** (`Cargo.lock`). `axum` and `vrl` compile in
+  serde_json's `raw_value` feature, and before 1.0.157 (RUSTSEC-2026-0650)
+  parsing into `serde_json::Value` restarted the 128-level depth limit inside
+  each `"$serde_json::private::RawValue"` key. A Sentry envelope header under
+  the 1 MiB limit then overflowed an 8 MiB worker stack and aborted the
+  frontend. The same release fixes RUSTSEC-2026-0649 (a `RawValue` built
+  from a map skipped validation), and 1.0.156 fixed RUSTSEC-2026-0659 (bool
+  map keys). Keep 1.0.157 or later
+  when importing upstream's lockfile; `sentry.rs`'s
+  `rejects_headers_nesting_raw_values` aborts below it.
+- **TLS on the HTTP port** ([`src/servers/src/http/tls_listener.rs`](src/servers/src/http/tls_listener.rs),
+  `[http.tls]` in [`src/servers/src/http.rs`](src/servers/src/http.rs)).
+  Upstream's HTTP server only spoke plaintext; collectors and the server
+  reached Pulse with their credentials in the clear. `[http.tls]` takes the
+  same options as `[grpc.tls]`. `prefer` serves TLS and plaintext on the
+  same port, telling them apart by a connection's first byte (a TLS
+  handshake record is `0x16`, an HTTP request starts with a letter), so
+  clients move to `https://` one at a time with no new port or Service;
+  `require` closes plaintext connections. Handshakes run off the accept loop
+  under a 10-second deadline. rustls on aws-lc-rs offers X25519MLKEM768
+  first, so clients that support it get hybrid post-quantum key exchange.
+  `disable` (the default) keeps upstream's listener unchanged.
+- **Post-quantum key exchange to Kafka**
+  (`KafkaClientTls::to_tls_config` in
+  [`src/common/wal/src/config/kafka/common.rs`](src/common/wal/src/config/kafka/common.rs)).
+  The WAL's Kafka client builds its rustls config on aws-lc-rs with
+  X25519MLKEM768 first instead of X25519, so a broker whose JDK supports the
+  hybrid group negotiates it. A broker without it picks X25519 from the same
+  ClientHello. Only the Kafka client changes; other rustls clients keep the
+  process default provider.
+- **Range queries split by day** (`do_range_query` in
+  [`src/servers/src/http/prometheus.rs`](src/servers/src/http/prometheus.rs),
+  `ParsedPromQuery::split_by_time` in
+  [`src/servers/src/prometheus_handler.rs`](src/servers/src/prometheus_handler.rs)).
+  A PromQL scan opens every SST of its range at once, so a query over weeks
+  needed memory for weeks of files and hit the query memory limit. As Mimir's
+  query frontend does, an HTTP range query longer than a day now runs as
+  one-day pieces on the query's own step grid, two at a time, and the
+  matrices are joined by series. Each piece evaluates its own lookback and
+  range windows, so results match an unsplit query. Queries using
+  `@ start()` or `@ end()`, which depend on the whole range, and aliased or
+  wrapped statements run unsplit. Instant queries and SQL `TQL` are unchanged.
+- **Cached `schema_exists` lookups**
+  ([`src/catalog/src/kvbackend/manager.rs`](src/catalog/src/kvbackend/manager.rs)).
+  `KvBackendCatalogManager::schema_exists` reads `SchemaCache` from
+  `cache_registry` before falling back to an uncached `SchemaManager::exists`
+  RPC. PostgreSQL handshakes on `:4003` validate the database on every
+  connection; reading `SchemaCache` (already invalidated on
+  `CacheIdent::SchemaName`) keeps existing-database handshakes working through
+  brief `metasrv` / `etcd` leader elections.
+- **Bounded HTTP connections with keep-alive shedding**
+  ([`src/servers/src/http/bounded_listener.rs`](src/servers/src/http/bounded_listener.rs),
+  [`src/servers/src/http/tls_listener.rs`](src/servers/src/http/tls_listener.rs),
+  `http.max_connections` in [`src/servers/src/http.rs`](src/servers/src/http.rs)).
+  When `http.max_connections > 0` (default `0`, set to `512` on managed
+  frontends), a shared semaphore bounds accepted HTTP connections across both
+  plaintext and `MaybeTlsListener` paths so connection bursts from resharding
+  collectors cannot exhaust file descriptors (`EMFILE`), and each bounded
+  connection enforces a 60-second idle read timeout so stalled pre-auth or idle
+  keep-alive peers cannot pin slots indefinitely. Once active connections reach
+  75% of the cap, HTTP/1.x responses include `Connection: close` so idle
+  keep-alive peers release slots instead of holding them open across probes.
 
 ## Build, release and deploy
 

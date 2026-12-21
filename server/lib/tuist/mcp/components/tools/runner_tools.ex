@@ -6,6 +6,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.RemoteBuilds
 
   def authorize_account(arguments, assigns) do
     with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, :read, :runners),
@@ -182,6 +183,11 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
           "items" => %{"type" => "string"},
           "description" => "Additional branch names or * patterns whose jobs save custom cache volume changes."
         },
+        "account_image_id" => %{
+          "type" => ["string", "null"],
+          "description" =>
+            "The account image this Linux profile's jobs run instead of its Ubuntu release's Tuist runner image, or null."
+        },
         "inserted_at" => %{"type" => "string"},
         "updated_at" => %{"type" => "string"}
       },
@@ -198,6 +204,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
         "cache_writer_all_branches",
         "cache_writer_default_branch",
         "cache_writer_branches",
+        "account_image_id",
         "inserted_at",
         "updated_at"
       ],
@@ -337,6 +344,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
       cache_writer_all_branches: profile.cache_writer_all_branches,
       cache_writer_default_branch: profile.cache_writer_default_branch,
       cache_writer_branches: profile.cache_writer_branches || [],
+      account_image_id: profile.account_image_id,
       inserted_at: Formatter.iso8601(profile.inserted_at),
       updated_at: Formatter.iso8601(profile.updated_at)
     }
@@ -354,6 +362,11 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
         "type" => "string",
         "description" =>
           "An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default."
+      },
+      "account_image_id" => %{
+        "type" => ["string", "null"],
+        "description" =>
+          "Linux only: a converted account image (list_account_images) to run this profile's jobs on instead of the Ubuntu release, or null to go back. Each job starts on a fresh runner that pulls the image, so jobs start cold. Early access."
       }
     }
   end
@@ -467,10 +480,14 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
     %{line_number: line.line_number, ts: Formatter.iso8601(line.ts), message: line.message}
   end
 
-  def with_job(account, workflow_job_id, fun) do
-    case Tuist.Runners.Jobs.get_for_account(account.id, workflow_job_id) do
-      {:ok, job} -> fun.(job)
-      {:error, :not_found} -> {:error, "Runner job not found: #{workflow_job_id}"}
+  # A public account's remote builds are its members' only
+  # (`RemoteBuilds.job_readable?/3`); others get the error a missing job gets.
+  def with_job(assigns, account, workflow_job_id, fun) do
+    with true <- RemoteBuilds.job_readable?(MCPTool.authenticated_subject(assigns), account, workflow_job_id),
+         {:ok, job} <- Tuist.Runners.Jobs.get_for_account(account.id, workflow_job_id) do
+      fun.(job)
+    else
+      _ -> {:error, "Runner job not found: #{workflow_job_id}"}
     end
   end
 
@@ -556,7 +573,9 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobs do
   alias Tuist.Runners.Jobs
 
   @impl EMCP.Tool
-  def description, do: "List CI runner jobs for an account."
+  def description,
+    do:
+      "Find CI jobs by repository, workflow, branch or status. Compare enqueue, claim, start and completion times to separate waiting from execution."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -609,23 +628,22 @@ defmodule Tuist.MCP.Components.Tools.GetRunnerJob do
   alias Tuist.MCP.Components.Tools.RunnerTools
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Runners.JobMetrics
-  alias Tuist.Runners.Jobs
 
   @impl EMCP.Tool
   def description,
-    do: "Get a CI runner job for an account, including whether its machine ran out of memory and what to change."
+    do:
+      "Get one CI job's enqueue, claim, start and completion times, machine size and outcome, including out-of-memory diagnostics and suggested fixes."
 
   @impl EMCP.Tool
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- RunnerTools.authorize_account(arguments, conn.assigns),
-         {:ok, job} <- Jobs.get_for_account(account.id, workflow_job_id) do
+         {:ok, job} <- RunnerTools.with_job(conn.assigns, account, workflow_job_id, &{:ok, &1}) do
       job
       |> RunnerTools.serialize_job()
       |> Map.put(:out_of_memory, JobMetrics.out_of_memory_report(job.workflow_job_id))
       |> MCPTool.json_response(__MODULE__)
     else
-      {:error, :not_found} -> EMCP.Tool.error("Runner job not found: #{workflow_job_id}")
       {:error, message} -> EMCP.Tool.error(message)
     end
   end
@@ -673,7 +691,7 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerWorkflows do
   alias Tuist.Runners.Jobs
 
   @impl EMCP.Tool
-  def description, do: "List CI runner workflows for an account."
+  def description, do: "Compare CI workflows by repository, job outcome counts, average duration and last run."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -734,7 +752,8 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerProfiles do
   alias Tuist.Runners.Profiles
 
   @impl EMCP.Tool
-  def description, do: "List CI runner profiles for an account."
+  def description,
+    do: "List configured runner profiles with runs-on labels, CPU, memory, OS, Xcode version and cache write policy."
 
   @impl EMCP.Tool
   def call(conn, arguments) do
@@ -838,6 +857,7 @@ defmodule Tuist.MCP.Components.Tools.CreateRunnerProfile do
         "memory_gb",
         "xcode_version",
         "os_version",
+        "account_image_id",
         "cache_writer_all_branches",
         "cache_writer_default_branch",
         "cache_writer_branches"
@@ -901,6 +921,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateRunnerProfile do
         "memory_gb",
         "xcode_version",
         "os_version",
+        "account_image_id",
         "cache_writer_all_branches",
         "cache_writer_default_branch",
         "cache_writer_branches"
@@ -995,14 +1016,14 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobSteps do
   alias Tuist.Runners.JobSteps
 
   @impl EMCP.Tool
-  def description, do: "List the steps recorded for a CI runner job."
+  def description, do: "Find slow or failed steps in one CI job by name, start and completion times and conclusion."
 
   @impl EMCP.Tool
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- RunnerTools.authorize_account(arguments, conn.assigns),
          {:ok, response} <-
-           RunnerTools.with_job(account, workflow_job_id, fn job ->
+           RunnerTools.with_job(conn.assigns, account, workflow_job_id, fn job ->
              {:ok, %{steps: Enum.map(JobSteps.list_for_job(job.workflow_job_id), &RunnerTools.serialize_job_step/1)}}
            end) do
       MCPTool.json_response(response, __MODULE__)
@@ -1046,14 +1067,16 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobMetrics do
   alias Tuist.Runners.JobMetrics
 
   @impl EMCP.Tool
-  def description, do: "List machine metrics recorded for a CI runner job."
+  def description,
+    do:
+      "Inspect CPU, memory, disk and network samples during a CI job, including recorded out-of-memory kills and victim processes."
 
   @impl EMCP.Tool
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- RunnerTools.authorize_account(arguments, conn.assigns),
          {:ok, response} <-
-           RunnerTools.with_job(account, workflow_job_id, fn job ->
+           RunnerTools.with_job(conn.assigns, account, workflow_job_id, fn job ->
              {:ok,
               %{metrics: Enum.map(JobMetrics.list_for_job(job.workflow_job_id), &RunnerTools.serialize_job_metric/1)}}
            end) do
@@ -1100,14 +1123,14 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobLogs do
   alias Tuist.Runners.JobLogs
 
   @impl EMCP.Tool
-  def description, do: "List captured log lines for a CI runner job."
+  def description, do: "Read captured CI job output by line offset, up to 500 lines per call."
 
   @impl EMCP.Tool
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- RunnerTools.authorize_account(arguments, conn.assigns),
          {:ok, response} <-
-           RunnerTools.with_job(account, workflow_job_id, fn job ->
+           RunnerTools.with_job(conn.assigns, account, workflow_job_id, fn job ->
              limit = arguments |> Map.get("limit", 200) |> max(1) |> min(500)
              offset = arguments |> Map.get("offset", 0) |> max(0)
 
@@ -1126,4 +1149,154 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobLogs do
   end
 
   def call(_conn, _arguments), do: EMCP.Tool.error("Provide account_handle and workflow_job_id.")
+end
+
+defmodule Tuist.MCP.Components.Tools.StartRemoteBuild do
+  @moduledoc """
+  Queue a remote Xcode or Gradle build of a pushed commit on the account's runners.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "start_remote_build",
+    title: "Start Remote Build",
+    read_only_hint: false,
+    destructive_hint: false,
+    authorize: [action: :remote_build, category: :project],
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => %{"type" => "string", "description" => "The account that owns the project."},
+        "project_handle" => %{"type" => "string", "description" => "The project handle."},
+        "action" => %{
+          "type" => "string",
+          "enum" => ["build", "test", "gradle"],
+          "description" =>
+            "build or test runs tuist xcodebuild on a macOS runner; gradle runs the Gradle wrapper on a Linux runner."
+        },
+        "commit_sha" => %{
+          "type" => "string",
+          "pattern" => "^[0-9a-f]{40}$",
+          "description" =>
+            "The full SHA of a commit pushed to the project's connected GitHub repository. Uncommitted or unpushed changes are not built."
+        },
+        "ref" => %{
+          "type" => "string",
+          "description" => "The ref the commit belongs to, such as refs/heads/main. Shown on the job."
+        },
+        "scheme" => %{"type" => "string", "description" => "Xcode only, and required for it. The scheme."},
+        "configuration" => %{"type" => "string", "description" => "Xcode only. Defaults to Debug."},
+        "destination" => %{
+          "type" => "string",
+          "description" =>
+            "Xcode only. An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone."
+        },
+        "workspace" => %{
+          "type" => "string",
+          "description" => "Xcode only. The .xcworkspace, relative to the repository root."
+        },
+        "project_path" => %{
+          "type" => "string",
+          "description" => "Xcode only. The .xcodeproj, relative to the repository root."
+        },
+        "only_testing" => %{
+          "type" => "array",
+          "items" => %{"type" => "string"},
+          "description" => "Xcode test only. Test identifiers, as xcodebuild's -only-testing takes them."
+        },
+        "arguments" => %{
+          "type" => "array",
+          "items" => %{"type" => "string"},
+          "minItems" => 1,
+          "maxItems" => 100,
+          "description" =>
+            "Gradle only, and required for it. The tasks and options passed to the Gradle wrapper, such as :app:assembleDebug."
+        },
+        "directory" => %{
+          "type" => "string",
+          "description" =>
+            "Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root."
+        },
+        "preview" => %{
+          "type" => "boolean",
+          "description" => "false skips sharing the built app as a Preview. Defaults to true."
+        },
+        "idempotency_key" => %{
+          "type" => "string",
+          "description" => "Retrying with the same key returns the build queued first instead of a new one."
+        }
+      },
+      "required" => ["account_handle", "project_handle", "action", "commit_sha"],
+      "additionalProperties" => false
+    },
+    output_schema: %{
+      "type" => "object",
+      "properties" => %{
+        "job" => Tuist.MCP.Components.Tools.RunnerTools.job_schema(),
+        "job_url" => %{"type" => "string", "description" => "The job's dashboard page."},
+        "created" => %{
+          "type" => "boolean",
+          "description" => "false when the idempotency key returned a build queued earlier."
+        }
+      },
+      "required" => ["job", "job_url", "created"],
+      "additionalProperties" => false
+    }
+
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
+  alias Tuist.Docs
+  alias Tuist.Environment
+  alias Tuist.MCP.Components.Tools.RunnerTools
+  alias Tuist.Repo
+  alias Tuist.Runners.Jobs
+  alias Tuist.Runners.RemoteBuilds
+
+  @fields ~w(action commit_sha ref scheme configuration destination workspace project_path only_testing arguments directory preview idempotency_key)
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Build or test a project at a pushed commit on the account's runners, as `tuist xcodebuild --remote` and `tuist gradle --remote` do. " <>
+        "The job checks out the commit from the project's connected GitHub repository, runs the repository's tuist.toml [remote.macos] or [remote.linux] setup, " <>
+        "and shares a built app as a private Preview. Follow it with get_runner_job and list_runner_job_logs. " <>
+        "Requires account administration or the account:remote_builds:write scope; it uses the account's runner minutes."
+
+  def execute(conn, arguments, project) do
+    attrs =
+      arguments
+      |> Map.take(@fields)
+      |> Map.new(fn {key, value} -> {String.to_existing_atom(key), value} end)
+      |> Map.merge(%{
+        # No CLI queued it, so the newest release shares a Gradle build's APK.
+        cli_version: if(arguments["action"] == "gradle", do: Docs.CLI.latest_release()),
+        created_by_user_id: user_id(conn.assigns),
+        created_by_token_id: token_id(conn.assigns)
+      })
+
+    project = Repo.preload(project, :account)
+
+    with true <- Environment.runners_available?(),
+         {:ok, job, outcome} <- RemoteBuilds.create(project, attrs),
+         {:ok, runner_job} <- Jobs.get_for_account(project.account.id, job.workflow_job_id) do
+      {:ok,
+       %{
+         job: RunnerTools.serialize_job(runner_job),
+         job_url:
+           "#{Environment.app_url()}/#{project.account.name}/runners/runs/#{runner_job.workflow_run_id}/jobs/#{runner_job.workflow_job_id}",
+         created: outcome == :created
+       }}
+    else
+      false -> {:error, "Runners are not enabled for this account."}
+      {:error, %Ecto.Changeset{} = changeset} -> {:error, inspect(changeset.errors)}
+      {:error, :not_found} -> {:error, "The queued job could not be read back."}
+      {:error, reason} -> {:error, RemoteBuilds.error_message(reason)}
+    end
+  end
+
+  defp user_id(%{current_user: %User{id: id}}), do: id
+  defp user_id(%{current_subject: %AuthenticatedAccount{issued_by: %User{id: id}}}), do: id
+  defp user_id(_assigns), do: nil
+
+  defp token_id(%{current_subject: %AuthenticatedAccount{token_id: id}}), do: id
+  defp token_id(_assigns), do: nil
 end

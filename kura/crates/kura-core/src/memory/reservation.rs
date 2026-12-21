@@ -9,6 +9,8 @@ use crate::metrics::ResponseStreamReservationMetrics;
 
 use super::{MemoryController, MemoryControllerInner};
 
+mod charges;
+
 pub(super) const FOREGROUND_ADMISSION_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(30);
 pub(super) const RESPONSE_STREAM_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -315,8 +317,7 @@ impl TransientMemoryReservation {
             .permit
             .as_ref()
             .map_or(0, OwnedSemaphorePermit::num_permits);
-        let from_self = requested.min(floor_held);
-        let from_pool = requested - from_self;
+        let (from_self, from_pool) = charges::split(requested, floor_held);
         if from_pool > 0 {
             if !self
                 .controller
@@ -428,12 +429,12 @@ impl TransientMemoryReservation {
             return Ok(released_bytes);
         };
         let held_bytes = permit.num_permits();
-        let released = released_bytes.min(held_bytes);
+        let (released, from_floor) = charges::split(released_bytes, held_bytes);
         if released == held_bytes {
             self.elastic_permit = None;
         } else if released > 0 {
             drop(permit.split(released).ok_or(())?);
         }
-        Ok(released_bytes - released)
+        Ok(from_floor)
     }
 }

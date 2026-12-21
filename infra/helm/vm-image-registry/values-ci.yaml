@@ -1,0 +1,7 @@
+# Render-only references. No connection to an object store or Kubernetes.
+bucket:
+  name: tuist-vm-images-ci
+read:
+  tailnet:
+    hostname: tuist-vm-images-ci
+    tags: tag:tuist-k8s-staging

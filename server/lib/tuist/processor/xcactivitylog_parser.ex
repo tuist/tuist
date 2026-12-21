@@ -30,7 +30,7 @@ defmodule Tuist.Processor.XCActivityLogParser do
     * `xcactivitylog_path` - Path to the .xcactivitylog file
     * `cas_analytics_db_path` - Path to the CAS analytics SQLite database
     * `legacy_cas_metadata_path` - Path to the legacy CAS metadata directory (for backward compatibility)
-    * `xcode_cache_upload_enabled` - Accepted for call-site compatibility; the parser does not read it
+    * `xcode_cache_upload_enabled` - When `false`, drops `upload` CAS outputs and task `write_duration` values that Xcode's log still emits against the shared machine-wide CAS analytics DB
     * `consume` - Ingests the summary and lazy step enumerable before temporary-file cleanup
 
   ## Returns
@@ -38,7 +38,7 @@ defmodule Tuist.Processor.XCActivityLogParser do
     * The return value of `consume` on successful parsing
     * `{:error, reason}` - If parsing fails
   """
-  def parse(xcactivitylog_path, cas_analytics_db_path, legacy_cas_metadata_path, _xcode_cache_upload_enabled, consume) do
+  def parse(xcactivitylog_path, cas_analytics_db_path, legacy_cas_metadata_path, xcode_cache_upload_enabled, consume) do
     output_path = Path.join(System.tmp_dir!(), "xcactivitylog_#{System.unique_integer([:positive])}.json")
 
     steps_path = output_path <> ".steps.jsonl"
@@ -54,12 +54,69 @@ defmodule Tuist.Processor.XCActivityLogParser do
         end)
 
       with {:ok, parsed} <- result do
+        parsed = drop_disabled_uploads(parsed, xcode_cache_upload_enabled)
         steps = steps_path |> File.stream!() |> Stream.map(&JSON.decode!/1)
         consume.(Map.put(parsed, "build_steps", steps))
       end
     after
       File.rm(output_path)
       File.rm(steps_path)
+    end
+  end
+
+  defp drop_disabled_uploads(parsed, true), do: parsed
+
+  defp drop_disabled_uploads(parsed, _disabled) do
+    {upload_outputs, kept_outputs} =
+      parsed
+      |> Map.get("cas_outputs")
+      |> case do
+        outputs when is_list(outputs) -> Enum.split_with(outputs, &(&1["operation"] == "upload"))
+        _ -> {[], nil}
+      end
+
+    upload_only_node_ids =
+      if is_list(kept_outputs) do
+        upload_ids = MapSet.new(upload_outputs, & &1["node_id"])
+        kept_ids = MapSet.new(kept_outputs, & &1["node_id"])
+        MapSet.difference(upload_ids, kept_ids)
+      else
+        MapSet.new()
+      end
+
+    parsed
+    |> then(fn data ->
+      if is_list(kept_outputs), do: Map.put(data, "cas_outputs", kept_outputs), else: data
+    end)
+    |> then(fn data ->
+      case Map.get(data, "cacheable_tasks") do
+        tasks when is_list(tasks) ->
+          Map.put(data, "cacheable_tasks", Enum.map(tasks, &strip_task_upload(&1, upload_only_node_ids)))
+
+        _ ->
+          data
+      end
+    end)
+  end
+
+  defp strip_task_upload(task, upload_only_node_ids) do
+    task =
+      if Map.has_key?(task, "write_duration") do
+        Map.put(task, "write_duration", nil)
+      else
+        task
+      end
+
+    case Map.get(task, "cas_output_node_ids") do
+      node_ids when is_list(node_ids) ->
+        if MapSet.size(upload_only_node_ids) == 0 do
+          task
+        else
+          Map.put(task, "cas_output_node_ids", Enum.reject(node_ids, &MapSet.member?(upload_only_node_ids, &1)))
+        end
+
+      _ ->
+        task
     end
   end
 

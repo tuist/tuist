@@ -29,6 +29,7 @@ defmodule Atlas.Authorization do
     "notes" => "Shared Markdown notes",
     "support" => "Customer support threads and messages",
     "time_off_approvals" => "Approve or reject employee holiday requests",
+    "tuist_data" => "Read-only SQL and analytics on the production Tuist databases, credentials included",
     "admin" => "Admin section access (users, roles, identities, sessions, MCP)"
   }
 

@@ -10,8 +10,10 @@
     import TuistEnvironment
     import TuistTesting
 
+    import TestCoverageAttribution
     @testable import TuistServer
 
+    @Suite(.coverageAttribution)
     struct RetryingURLTransferTests {
         @Test(
             .withMockedEnvironment(),

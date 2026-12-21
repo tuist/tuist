@@ -31,6 +31,7 @@ defmodule Tuist.Tests.Coverage.Workers.CommitWorker do
   import Ecto.Query
 
   alias Tuist.Environment
+  alias Tuist.Oban.Run
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.Commits
@@ -126,8 +127,8 @@ defmodule Tuist.Tests.Coverage.Workers.CommitWorker do
 
   # Marks this run of the job released, so reports from now on schedule
   # their fold as usual, then lets the pending job go now; returns how many
-  # were pending. Released is per attempt, which every run of a job
-  # (snoozed, retried) bumps. In that order, each its own statement: a
+  # were pending. Released is per run (`Tuist.Oban.Run`), which every run of
+  # a job (snoozed, retried) raises. In that order, each its own statement: a
   # report holding this job's row (`folding?/2`) has scheduled its job by
   # the time the first update goes through, and one that locks the row
   # after it sees the job released.
@@ -135,7 +136,7 @@ defmodule Tuist.Tests.Coverage.Workers.CommitWorker do
     Repo.update_all(
       from(j in Oban.Job,
         where: j.id == ^job.id,
-        update: [set: [meta: fragment("? || jsonb_build_object('released', ?::int)", j.meta, ^job.attempt)]]
+        update: [set: [meta: fragment("? || jsonb_build_object('released', ?::int)", j.meta, ^Run.number(job))]]
       ),
       []
     )
@@ -154,7 +155,14 @@ defmodule Tuist.Tests.Coverage.Workers.CommitWorker do
   # ends. In id order, so two reports never wait on each other's rows.
   defp folding?(project_id, sha) do
     from(j in commit_jobs(project_id, sha),
-      where: j.state == "executing" and fragment("coalesce((?->>'released')::int, 0) < ?", j.meta, j.attempt),
+      where:
+        j.state == "executing" and
+          fragment(
+            "coalesce((?->>'released')::int, 0) < ? + coalesce((?->>'snoozed')::int, 0)",
+            j.meta,
+            j.attempt,
+            j.meta
+          ),
       order_by: j.id,
       lock: "FOR UPDATE",
       select: j.id

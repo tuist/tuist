@@ -415,6 +415,46 @@ defmodule TuistEx.GitTest do
     assert blobs["lib/c.ex"] == git!(repo, ["hash-object", "lib/c.ex"])
   end
 
+  test "uncommitted_files/1 lists every tracked change against HEAD with both blobs", %{
+    repo: repo
+  } do
+    write!(repo, "mix.lock", "lock\n")
+    write!(repo, "lib/gone.ex", "g\n")
+    commit!(repo, "base")
+    head_lock = git!(repo, ["rev-parse", "HEAD:mix.lock"])
+    head_gone = git!(repo, ["rev-parse", "HEAD:lib/gone.ex"])
+
+    # A regenerated lock file (unstaged), a deletion, a staged new file, and
+    # an untracked file, which is left out.
+    write!(repo, "mix.lock", "regenerated\n")
+    File.rm!(Path.join(repo, "lib/gone.ex"))
+    write!(repo, "lib/new.ex", "n\n")
+    git!(repo, ["add", "lib/new.ex"])
+    write!(repo, "untracked.ex", "u\n")
+
+    assert Git.uncommitted_files(repo) ==
+             {:ok,
+              [
+                %{path: "lib/gone.ex", status: "D", blob: nil, head_blob: head_gone},
+                %{
+                  path: "lib/new.ex",
+                  status: "A",
+                  blob: git!(repo, ["hash-object", "lib/new.ex"]),
+                  head_blob: nil
+                },
+                %{
+                  path: "mix.lock",
+                  status: "M",
+                  blob: git!(repo, ["hash-object", "mix.lock"]),
+                  head_blob: head_lock
+                }
+              ]}
+
+    git!(repo, ["checkout", "--", "mix.lock", "lib/gone.ex"])
+    git!(repo, ["rm", "--cached", "-q", "lib/new.ex"])
+    assert Git.uncommitted_files(repo) == {:ok, []}
+  end
+
   test "parse_raw_parents/1 reads parents off commit objects" do
     raw = """
     commit aaa

@@ -194,17 +194,23 @@ func copyBounded(src io.Reader, dst string, limit int64, hash io.Writer) error {
 	return err
 }
 
-// lfsPointers lists the LFS objects a tree references, from `git lfs ls-files --long`.
-func lfsPointers(listing []byte) []string {
-	var oids []string
+type lfsPointer struct {
+	OID  string
+	Path string
+}
+
+// lfsPointers lists the LFS files of a tree, from `git lfs ls-files --long`
+// lines of the form "<oid> <*|-> <path>".
+func lfsPointers(listing []byte) []lfsPointer {
+	var pointers []lfsPointer
 	scanner := bufio.NewScanner(strings.NewReader(string(listing)))
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) > 0 && checkoutOID.MatchString(fields[0]) {
-			oids = append(oids, fields[0])
+		fields := strings.SplitN(scanner.Text(), " ", 3)
+		if len(fields) == 3 && checkoutOID.MatchString(fields[0]) {
+			pointers = append(pointers, lfsPointer{OID: fields[0], Path: fields[2]})
 		}
 	}
-	return oids
+	return pointers
 }
 
 // ReceiveCheckoutExport writes an export a guest streamed as a tar archive to
