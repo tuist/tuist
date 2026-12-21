@@ -2548,9 +2548,13 @@ defmodule TuistWeb.API.SandboxesController do
   # administrators reach inside it. An account token is never an
   # administrator, which also keeps the `account:sandboxes:write` grant a
   # Claude Code session or an Orb exchanges out of everyone else's sessions.
+  #
+  # A simulator's Mac or an emulator's host is reached only through the
+  # simulator actions (`require_simulator_guest_access/2`).
   defp require_guest_access(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _opts) do
     with {:ok, sandbox} <- Sandboxes.get_sandbox(account, sandbox_id),
-         reason when not is_nil(reason) <- guest_denial(conn, account, sandbox) do
+         reason when not is_nil(reason) <-
+           if(sandbox.simulator_host, do: :simulator_host, else: guest_denial(conn, account, sandbox)) do
       conn |> sandbox_error(reason) |> halt()
     else
       _ -> conn

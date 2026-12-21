@@ -2186,6 +2186,29 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn |> get(~p"/api/accounts/#{account.name}/sandboxes/agent-environments") |> json_response(:forbidden)
     end
 
+    # Simulators bill per simulator, not their Mac, so a command there would
+    # be a whole Mac at a simulator's price.
+    test "not even an administrator reaches inside a simulator's Mac", %{conn: conn, account: account} do
+      host =
+        sandbox_fixture(account: account, platform: :darwin, state: :running, node_name: "node-a", simulator_host: true)
+
+      reject(&Nodes.call/4)
+
+      assert_guest_forbidden(conn, account, host)
+
+      for {method, path} <- [get: "ports", put: "ports/3400", delete: "ports/3400"] do
+        response = dispatch(conn, @endpoint, method, "/api/accounts/#{account.name}/sandboxes/#{host.id}/#{path}", %{})
+        assert %{"code" => "forbidden"} = json_response(response, :forbidden), "#{method} #{path}"
+      end
+
+      assert %{"message" => message} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{host.id}/exec", %{command: "uname"})
+               |> json_response(:forbidden)
+
+      assert message =~ "hosts cloud simulators"
+    end
+
     test "an administrator runs commands in an agent's sandbox, and the log names who did", %{
       conn: conn,
       account: account,

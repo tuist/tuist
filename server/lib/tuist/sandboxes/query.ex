@@ -1045,6 +1045,13 @@ defmodule Tuist.Sandboxes.Query do
       {:forbidden, "forbidden",
        "The sandbox serves an agent environment, an Amp Orb or remote execution. Only account administrators can run commands in it or reach its files."}
 
+  # A simulator's Mac or an emulator's host is billed as its simulators, not
+  # as a sandbox, so only the device and simulator tools reach inside it.
+  defp describe(:simulator_host),
+    do:
+      {:forbidden, "forbidden",
+       "The sandbox hosts cloud simulators or emulators: drive them with the simulator and device tools. Commands, files, ports, shells and snapshots need a sandbox of your own."}
+
   defp describe({:invalid_cwd, cwd}),
     do: {:bad_request, "invalid_cwd", "The working directory #{cwd} does not exist in the sandbox or is not a directory."}
 

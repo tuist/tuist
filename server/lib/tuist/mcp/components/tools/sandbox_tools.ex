@@ -62,6 +62,11 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                      :create_snapshot
                    ] ++ Map.keys(@simulator_tools)
 
+  # The guest actions that aren't the fixed device scripts: a simulator's Mac
+  # or an emulator's host refuses them, since its simulators are billed, not
+  # it, as the HTTP API's `require_guest_access/2` does.
+  @host_actions @command_actions ++ [:expose_port, :list_ports, :unexpose_port, :open_sandbox_view, :create_snapshot]
+
   # Prebuilds keep their script's output, which can hold secrets: only
   # account administrators read them, as in the HTTP API. Starting a build
   # is a member action.
@@ -209,7 +214,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # runs: nothing else records who reached inside which sandbox.
   defp guest_access(action, conn, account, %{"sandbox_id" => id} = args) when action in @guest_actions do
     with {:ok, id} <- Ecto.UUID.cast(id),
-         {:ok, sandbox} <- Sandboxes.get_sandbox(account, id) do
+         {:ok, sandbox} <- Sandboxes.get_sandbox(account, id),
+         :ok <- host_access(action, sandbox) do
       admin? = match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :sandbox_settings_update, :account))
 
       cond do
@@ -234,6 +240,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
           :ok
       end
     else
+      {:error, text} when is_binary(text) -> {:error, text}
       _ -> :ok
     end
   end
@@ -249,6 +256,11 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   end
 
   defp guest_access(_action, _conn, _account, _args), do: :ok
+
+  defp host_access(action, %Sandboxes.Sandbox{simulator_host: true}) when action in @host_actions,
+    do: {:error, error_text(Query.error(:simulator_host))}
+
+  defp host_access(_action, _sandbox), do: :ok
 
   # Only the action, never its device, path, bundle ID or URL.
   defp guest_kind(:screenshot, %{"target" => "screen"}), do: "mcp screenshot of the screen"

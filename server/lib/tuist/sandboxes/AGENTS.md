@@ -1835,7 +1835,12 @@ socket, the poller and the caller share a replica:
   VM is the boundary. The Macs are ordinary `purpose: :agent` sandboxes so
   they keep counting against the account's macOS limit, marked
   `simulator_host` (set by the server, never cast from a caller), so their
-  events carry source `simulator`. Billing skips their usage until
+  events carry source `simulator`. A simulator host is billed as its
+  simulators, so nothing but the device and simulator tools reaches inside
+  it: the API's guest actions (`require_guest_access/2`), the ports API, the
+  MCP command, port, view and snapshot tools and SSH refuse it
+  (`:simulator_host`, code `forbidden`), or a simulator would buy a whole
+  Mac. Billing skips their usage until
   `TUIST_SIMULATORS_BILLING_STARTS_AT` (Helm `sandboxes.simulatorsBillingStartsAt`,
   unset everywhere until simulators and emulators are generally available),
   and the allowance refuses them only from then; the Usage page shows it as

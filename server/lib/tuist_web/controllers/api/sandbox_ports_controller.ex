@@ -104,6 +104,7 @@ defmodule TuistWeb.API.SandboxPortsController do
 
   defp with_sandbox(conn, action) do
     with {:ok, sandbox} <- Sandboxes.get_sandbox(conn.assigns.selected_account, conn.params.sandbox_id),
+         true <- not sandbox.simulator_host || {:error, :simulator_host},
          :ok <- Ports.authorize(Authentication.authenticated_subject(conn), sandbox) do
       Sandboxes.log_guest_action(sandbox, "HTTPS port #{action_name(conn)}", Authentication.authenticated_subject(conn))
       action.(sandbox)

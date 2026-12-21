@@ -403,6 +403,37 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     assert {:error, "Agent sandboxes are not enabled" <> _} = SandboxTools.execute(:exec, conn, args.(host))
   end
 
+  # Simulators bill per simulator, not their Mac, so a command there would
+  # be a whole Mac at a simulator's price.
+  test "a simulator's Mac refuses commands, ports, its view and snapshots, and still runs the device tools",
+       %{account: account} do
+    conn = %Plug.Conn{assigns: %{current_user: AccountsFixtures.user_fixture()}}
+    stub(Tuist.Authorization, :authorize, fn _action, %User{}, _account -> :ok end)
+    stub(FeatureFlags, :sandboxes_enabled?, fn _account -> true end)
+    host = sandbox_fixture(account: account, platform: :darwin, state: :running, simulator_host: true)
+    args = %{"account_handle" => account.name, "sandbox_id" => host.id}
+    reject(&Nodes.call/4)
+
+    for {action, extra} <- [
+          start_command: %{"command" => "uname"},
+          run_command: %{"command" => "uname"},
+          list_commands: %{},
+          expose_port: %{"port" => 3400},
+          list_ports: %{},
+          open_sandbox_view: %{},
+          create_snapshot: %{}
+        ] do
+      assert {:error, "code: forbidden\n" <> message} = SandboxTools.execute(action, conn, Map.merge(args, extra)),
+             "#{action}"
+
+      assert message =~ "hosts cloud simulators"
+    end
+
+    expect(Sandboxes, :exec, fn %Sandbox{id: id}, _command, _opts when id == host.id -> {:error, :not_connected} end)
+    assert {:error, "code: " <> refusal} = SandboxTools.execute(:device_ui, conn, args)
+    refute refusal =~ "hosts cloud simulators"
+  end
+
   describe "simulator tools" do
     setup %{account: account} do
       user = AccountsFixtures.user_fixture()

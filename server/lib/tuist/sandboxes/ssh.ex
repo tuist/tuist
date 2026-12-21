@@ -65,9 +65,14 @@ defmodule Tuist.Sandboxes.SSH do
   defp reachable(key, account) do
     account
     |> Sandboxes.list_sandboxes(limit: 50)
-    |> Enum.filter(&(&1.state in @reachable_states and Ports.authorize(key.user, &1) == :ok))
+    |> Enum.filter(&(&1.state in @reachable_states and shell?(key, &1)))
     |> Enum.map(&%{&1 | account: account})
   end
+
+  # A simulator's Mac or an emulator's host is reached only through its
+  # simulators' tools, which bill it; `Ports.authorize/2` admits it for the
+  # simulator's live view.
+  defp shell?(key, sandbox), do: not sandbox.simulator_host and Ports.authorize(key.user, sandbox) == :ok
 
   @doc """
   Resolves the SSH user to `:lobby`, `{:ok, sandbox}`, `{:none, account}`
@@ -95,7 +100,7 @@ defmodule Tuist.Sandboxes.SSH do
         Enum.flat_map(accounts, fn account ->
           account
           |> Sandboxes.list_sandboxes(name: name, limit: 1)
-          |> Enum.filter(&(&1.state in @reachable_states and Ports.authorize(key.user, &1) == :ok))
+          |> Enum.filter(&(&1.state in @reachable_states and shell?(key, &1)))
           |> Enum.map(&%{&1 | account: account})
         end)
 
@@ -231,6 +236,7 @@ defmodule Tuist.Sandboxes.SSH do
          {:ok, sandbox} <- Sandboxes.get_sandbox(account, found.id),
          sandbox = %{sandbox | account: account},
          true <- (sandbox.state in @reachable_states and usable?(key, sandbox.account)) || {:error, :not_found},
+         true <- not sandbox.simulator_host || {:error, :simulator_host},
          :ok <- Ports.authorize(key.user, sandbox) do
       {:ok, sandbox}
     end

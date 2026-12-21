@@ -47,6 +47,24 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:error, :not_found} = SSH.keepalive(key, executor.id)
   end
 
+  # Simulators bill per simulator, not their Mac, so a shell there would be
+  # a whole Mac at a simulator's price.
+  test "a simulator's Mac is neither listed nor connected to", %{user: user, key: key} do
+    host =
+      SandboxesFixtures.sandbox_fixture(
+        account: user.account,
+        platform: :darwin,
+        state: :running,
+        simulator_host: true
+      )
+
+    reject(&Sandboxes.open_pty/1)
+
+    assert SSH.list(key) == []
+    assert {:none, _account} = SSH.resolve(key, user.account.name)
+    assert {:error, :simulator_host} = SSH.connect(key, host.id)
+  end
+
   test "an account handle attaches to its newest running sandbox, else a paused one", %{user: user, key: key} do
     handle = user.account.name
     assert {:none, %{id: account_id}} = SSH.resolve(key, String.upcase(handle))
