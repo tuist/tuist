@@ -101,7 +101,36 @@ defmodule Tuist.Sandboxes.Simulators do
   @helper_ports 3400..3499
   @view_watched_seconds 300
 
+  # The devices the dashboard offers to create, newest first. iOS: the
+  # current iPhones and iPads the image's newest runtime supports (iOS 27.3
+  # on `macos-bundle-27-macos-27-xcode-27-2`, `simctl list runtimes`,
+  # production, 2026-12-21; older ones and iPhone Duo, whose fold the device
+  # frame does not draw, are left out). Android: the hardware profiles
+  # production booted. The API and CLI still take any device type.
+  @device_choices %{
+    ios: [
+      "iPhone 18 Pro",
+      "iPhone 18 Pro Max",
+      "iPhone Air",
+      "iPhone 17 Pro",
+      "iPhone 17 Pro Max",
+      "iPhone 17",
+      "iPhone 17e",
+      "iPhone 16 Pro",
+      "iPhone 16",
+      "iPhone 16e",
+      "iPad Pro 13-inch (M5)",
+      "iPad Pro 11-inch (M5)",
+      "iPad Air 13-inch (M4)",
+      "iPad Air 11-inch (M4)",
+      "iPad (A16)",
+      "iPad mini (A20 Pro)"
+    ],
+    android: ["pixel_7"]
+  }
+
   def max_per_host(platform \\ :ios), do: Map.fetch!(@max_per_host, platform)
+  def device_choices(platform), do: Map.fetch!(@device_choices, platform)
   def default_device(platform), do: Map.fetch!(@default_device, platform)
   def idle_seconds, do: @idle_seconds
 

@@ -33,6 +33,7 @@ defmodule TuistWeb.SimulatorsLive do
        head_title: "#{dgettext("dashboard_sandboxes", "Simulators")} · #{account.name} · Tuist",
        can_create: can_create?(user, account),
        create_platform: "ios",
+       create_device: Simulators.default_device(:ios),
        creating: false
      )
      |> load()}
@@ -46,7 +47,13 @@ defmodule TuistWeb.SimulatorsLive do
 
   @impl true
   def handle_event("select_platform", %{"value" => [platform]}, socket) when platform in ["ios", "android"] do
-    {:noreply, assign(socket, create_platform: platform)}
+    {:noreply, assign(socket, create_platform: platform, create_device: default_device(platform))}
+  end
+
+  def handle_event("select_device", %{"value" => [device]}, socket) do
+    if device in device_choices(socket.assigns.create_platform),
+      do: {:noreply, assign(socket, create_device: device)},
+      else: {:noreply, socket}
   end
 
   # Authorization and the flag are rechecked, since an open page can
@@ -58,11 +65,9 @@ defmodule TuistWeb.SimulatorsLive do
         %{assigns: %{selected_account: account, current_user: user, creating: false}} = socket
       ) do
     if FeatureFlags.cloud_simulators_enabled?(account) and can_create?(user, account) do
-      device = params |> Map.get("device", "") |> String.trim()
-
       body = %{
         "platform" => socket.assigns.create_platform,
-        "device" => if(device == "", do: nil, else: device),
+        "device" => socket.assigns.create_device,
         "wait_seconds" => 0
       }
 
@@ -108,8 +113,11 @@ defmodule TuistWeb.SimulatorsLive do
     assign(socket, simulators: simulators)
   end
 
-  def default_device("android"), do: Simulators.default_device(:android)
-  def default_device(_platform), do: Simulators.default_device(:ios)
+  def default_device(platform), do: Simulators.default_device(platform_atom(platform))
+  def device_choices(platform), do: Simulators.device_choices(platform_atom(platform))
+
+  defp platform_atom("android"), do: :android
+  defp platform_atom(_platform), do: :ios
 
   def platform(%{platform: :android}), do: dgettext("dashboard_sandboxes", "Android emulator")
   def platform(%{}), do: dgettext("dashboard_sandboxes", "iOS simulator")

@@ -342,7 +342,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(page, "[data-part='back-button'][href='/#{account.name}/simulators']")
   end
 
-  test "the simulators page creates a simulator of the chosen device and opens its page while it boots", %{
+  test "the simulators page creates a simulator of the chosen platform and device and opens its page while it boots", %{
     conn: conn,
     user: user,
     account: account
@@ -350,7 +350,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     user_id = user.id
     account_id = account.id
 
-    expect(Simulators, :create, fn %{id: ^account_id}, "pixel_9", opts ->
+    expect(Simulators, :create, fn %{id: ^account_id}, "pixel_7", opts ->
       assert opts[:platform] == :android
       assert opts[:wait_ms] == 0
       assert opts[:created_by_user_id] == user_id
@@ -359,7 +359,7 @@ defmodule TuistWeb.SimulatorLiveTest do
        Repo.insert!(%Simulator{
          account_id: account_id,
          platform: :android,
-         device_type: "pixel_9",
+         device_type: "pixel_7",
          state: :creating,
          last_active_at: DateTime.utc_now(:second)
        })}
@@ -367,16 +367,19 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     {:ok, list, _} = live(conn, ~p"/#{account.name}/simulators")
     assert has_element?(list, "#create-simulator-button")
-    # The modal's body renders through a portal, out of `form/3`'s reach.
-    assert render(list) =~ ~s(id="create-simulator-device-ios" name="device" value="iPhone 18 Pro")
+    # The modal's body renders through a portal, out of `element/2`'s reach.
+    assert render(list) =~ "iPad Pro 13-inch (M5)"
 
+    render_hook(list, "select_device", %{"value" => ["iPhone Air"]})
+    # A device of the other platform, or one the page does not offer, is ignored.
     render_hook(list, "select_platform", %{"value" => ["android"]})
-    assert render(list) =~ ~s(id="create-simulator-device-android" name="device" value="pixel_7")
+    render_hook(list, "select_device", %{"value" => ["iPhone Air"]})
+    refute render(list) =~ "iPad Pro 13-inch (M5)"
 
-    render_submit(list, "create", %{"device" => " pixel_9 "})
+    render_submit(list, "create", %{})
     {path, _flash} = assert_redirect(list, 1_000)
 
-    [created] = Repo.all(from(s in Simulator, where: s.device_type == "pixel_9"))
+    [created] = Repo.all(from(s in Simulator, where: s.platform == :android))
     assert path == "/#{account.name}/simulators/#{created.id}"
   end
 end

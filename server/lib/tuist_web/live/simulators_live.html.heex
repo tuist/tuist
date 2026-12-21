@@ -21,11 +21,9 @@
         id="create-simulator-modal"
         title={dgettext("dashboard_sandboxes", "Create simulator")}
         description={
-          dgettext(
-            "dashboard_sandboxes",
-            "Boots a device on Tuist's Macs or Android hosts. It's deleted after 10 minutes without use."
-          )
+          dgettext("dashboard_sandboxes", "Boots a device on Tuist's Macs or Android hosts.")
         }
+        on_dismiss="dismiss_create"
       >
         <:trigger :let={attrs}>
           <.button
@@ -38,6 +36,7 @@
             <:icon_left><.icon name="plus" /></:icon_left>
           </.button>
         </:trigger>
+        <.content_divider />
         <.form for={%{}} id="create-simulator-form" phx-submit="create">
           <div data-part="create-simulator-body">
             <div data-part="create-simulator-field">
@@ -61,26 +60,38 @@
                 />
               </.select>
             </div>
-            <.text_input
-              id={"create-simulator-device-#{@create_platform}"}
-              name="device"
-              type="basic"
-              value={default_device(@create_platform)}
-              label={dgettext("dashboard_sandboxes", "Device")}
-              hint={
-                if @create_platform == "android",
-                  do:
-                    dgettext(
-                      "dashboard_sandboxes",
-                      "An Android hardware profile, such as pixel_7."
-                    ),
-                  else:
-                    dgettext("dashboard_sandboxes", "An iOS device type, such as iPhone 18 Pro.")
-              }
-              autocomplete="off"
-            />
+            <div data-part="create-simulator-field">
+              <.label
+                label={dgettext("dashboard_sandboxes", "Device")}
+                tooltip={
+                  if @create_platform == "android",
+                    do: dgettext("dashboard_sandboxes", "The Android hardware profile to boot."),
+                    else:
+                      dgettext(
+                        "dashboard_sandboxes",
+                        "The iPhone or iPad to boot, on the newest iOS the Macs have."
+                      )
+                }
+                tooltip_id="create-simulator-device-tooltip"
+              />
+              <%!-- Keyed by platform, so switching it resets the choice. --%>
+              <.select
+                id={"create-simulator-device-#{@create_platform}"}
+                name="device_choice"
+                label={dgettext("dashboard_sandboxes", "Device")}
+                value={@create_device}
+                on_value_change="select_device"
+              >
+                <:item
+                  :for={device <- device_choices(@create_platform)}
+                  value={device}
+                  label={device}
+                />
+              </.select>
+            </div>
           </div>
         </.form>
+        <.content_divider />
         <:footer>
           <.modal_footer>
             <:action>
