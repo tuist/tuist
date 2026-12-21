@@ -100,7 +100,17 @@ public struct SettingsContentHasher: SettingsContentHashing {
         let filteredElements = filterCASPluginOptions(
             from: filterWarningFlags(from: elements, isSwiftFlags: key.hasPrefix("OTHER_SWIFT_FLAGS"))
         )
-        return filteredElements.isEmpty ? nil : .array(filteredElements)
+        if filteredElements.isEmpty || isAddedForCASPluginOptions(elements, filtered: filteredElements) {
+            return nil
+        }
+        return .array(filteredElements)
+    }
+
+    /// Whether the value is one `XcodeCacheSettingsProjectMapper` wrote where the project
+    /// had none: its `-cas-plugin-option` pairs followed by `$(inherited)`. The project's
+    /// own `$(inherited)` stays ahead of the pairs, and stays hashed.
+    private func isAddedForCASPluginOptions(_ elements: [String], filtered: [String]) -> Bool {
+        elements.first == "-cas-plugin-option" && filtered == ["$(inherited)"]
     }
 
     /// Drops `-cas-plugin-option <value>` pairs, which `XcodeCacheSettingsProjectMapper`

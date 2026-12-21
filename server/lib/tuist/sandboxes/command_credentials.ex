@@ -112,14 +112,15 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   member sandbox `sandbox`: account administrators always, as for
   integration sandboxes; anyone else only when their own cache access covers
   the sandbox's `guest_grant`, so they can take nothing from it they don't
-  hold. `subject` is `{:mcp_user, subject}` for a user acting through MCP,
-  whose Macs boot with the snapshot's CI grant.
+  hold. `subject` is `{:mcp_user, subject}` for a user acting through MCP's
+  device tools, whose fixed scripts reach Macs that boot with the snapshot's
+  CI grant; MCP's command tools pass the plain user, as the API does.
   A sandbox created before the grant was stored takes the first caller's.
   """
   def guest_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
 
-    Authorization.authorize(:account_update, plain(subject), account) == :ok or
+    Authorization.authorize(:account_sandbox_settings_update, plain(subject), account) == :ok or
       covers?(caller_grant(subject, account), guest_grant(sandbox, subject))
   end
 

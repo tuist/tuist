@@ -7,8 +7,10 @@ import TuistCore
 import TuistThreadSafe
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistHasher
 
+@Suite(.coverageAttribution)
 struct BinaryCacheFingerprintHasherTests {
     @Test func sharedDependencyFingerprintsDoNotDependOnOtherPlatforms() async throws {
         let combined = try await fingerprints(destinations: [.iPhone, .iPad, .macWithiPadDesign, .mac])

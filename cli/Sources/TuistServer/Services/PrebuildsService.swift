@@ -17,7 +17,8 @@ public protocol PrebuildsServicing: Sendable {
         serverURL: URL,
         repository: String,
         platform: ServerPrebuildPlatform?,
-        xcodeVersion: String?
+        xcodeVersion: String?,
+        osVersion: String?
     ) async throws -> ServerPrebuild
     func listPrebuilds(
         accountHandle: String,
@@ -40,12 +41,18 @@ public struct PrebuildsService: PrebuildsServicing {
         serverURL: URL,
         repository: String,
         platform: ServerPrebuildPlatform?,
-        xcodeVersion: String?
+        xcodeVersion: String?,
+        osVersion: String?
     ) async throws -> ServerPrebuild {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).createPrebuild(.init(
                 path: .init(account_handle: accountHandle),
-                body: .json(.init(platform: platform, repository: repository, xcode_version: xcodeVersion))
+                body: .json(.init(
+                    os_version: osVersion,
+                    platform: platform,
+                    repository: repository,
+                    xcode_version: xcodeVersion
+                ))
             ))
         }
         switch response {

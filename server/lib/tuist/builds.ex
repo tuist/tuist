@@ -5,6 +5,7 @@ defmodule Tuist.Builds do
 
   import Ecto.Query
 
+  alias Tuist.Automations.ProjectSignals
   alias Tuist.BuildEntities
   alias Tuist.Builds.Build
   alias Tuist.Builds.BuildFile
@@ -19,7 +20,6 @@ defmodule Tuist.Builds do
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.KeyValueStore
-  alias Tuist.MCP.Events.Publisher
   alias Tuist.Projects.Project
   alias Tuist.Repo
 
@@ -80,8 +80,10 @@ defmodule Tuist.Builds do
   end
 
   # ID-only MCP references must identify one project, including historical rows.
+  # Deduplicated here rather than with DISTINCT, which makes ClickHouse skip the
+  # `proj_by_id` projection and scan the whole table.
   defp unique_build_project(uuid) do
-    case ClickHouseRepo.all(from(b in Build, where: b.id == ^uuid, select: b.project_id, distinct: true, limit: 2)) do
+    case from(b in Build, where: b.id == ^uuid, select: b.project_id) |> ClickHouseRepo.all() |> Enum.uniq() do
       [project_id] -> project_id
       _ -> nil
     end
@@ -127,7 +129,7 @@ defmodule Tuist.Builds do
         other -> other
       end)
 
-    changeset = Build.create_changeset(%Build{}, attrs)
+    changeset = %Build{} |> Build.create_changeset(attrs) |> reject_id_of_another_project()
 
     if changeset.valid? do
       build = Ecto.Changeset.apply_changes(changeset)
@@ -156,25 +158,48 @@ defmodule Tuist.Builds do
         )
       end
 
-      if build.status == "failure" and build.submission_auth != "network_trusted",
-        do:
-          Publisher.publish(
-            "build.failed",
-            %{
-              "project_id" => build.project_id,
-              "build_system" => "xcode",
-              "build_id" => build.id,
-              "is_ci" => build.is_ci,
-              "git_branch" => build.git_branch || ""
-            },
-            "xcode:#{build.id}"
-          )
+      if build.status == "failure" and build.submission_auth != "network_trusted" do
+        data = %{
+          "project_id" => build.project_id,
+          "build_system" => "xcode",
+          "build_id" => build.id,
+          "is_ci" => build.is_ci,
+          "git_branch" => build.git_branch || ""
+        }
+
+        ProjectSignals.dispatch("build.failed", build.project_id, data)
+      end
 
       {:ok, build}
     else
       {:error, changeset}
     end
   end
+
+  # Build ids come from the client and ClickHouse enforces no uniqueness, while
+  # issues, files, targets, cache tasks, CAS outputs and steps are read by build
+  # id alone. A build reusing another project's id would read that project's
+  # child rows and add its own to them, so an id only other projects hold is
+  # refused. An id the project already holds is its own row being replaced (the
+  # processing worker writes over its placeholder), which stays allowed even
+  # when another project shares it from before this check. Two first claims of
+  # one id inside a buffer flush window can still both pass.
+  defp reject_id_of_another_project(%Ecto.Changeset{valid?: true} = changeset) do
+    id = Ecto.Changeset.get_field(changeset, :id)
+    project_id = Ecto.Changeset.get_field(changeset, :project_id)
+
+    # No DISTINCT: ClickHouse skips the `proj_by_id` projection for it and scans
+    # the whole table, while the plain read prunes to the id's granules.
+    holders = ClickHouseRepo.all(from(b in Build, where: b.id == ^id, select: b.project_id))
+
+    if holders != [] and project_id not in holders do
+      Ecto.Changeset.add_error(changeset, :id, "belongs to another project")
+    else
+      changeset
+    end
+  end
+
+  defp reject_id_of_another_project(changeset), do: changeset
 
   defp create_build_files(build, files) do
     now = :second |> DateTime.utc_now() |> DateTime.to_naive()

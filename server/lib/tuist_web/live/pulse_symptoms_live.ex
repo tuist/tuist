@@ -243,12 +243,17 @@ defmodule TuistWeb.PulseSymptomsLive do
             <.filter_dropdown
               id="symptoms-filter-dropdown"
               label={dgettext("dashboard", "Filter")}
+              all_used_label={dgettext("dashboard", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
           </div>
           <div :if={@active_filters != []} data-part="active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard", "Clear filters")}
+            />
           </div>
           <%= cond do %>
             <% @symptoms.failed -> %>

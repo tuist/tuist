@@ -10,6 +10,10 @@ defmodule Tuist.Sandboxes.Workers.RecoverArchiveUploadWorker do
   alias Tuist.Sandboxes.Archives
 
   @impl Oban.Worker
+  def perform(%Oban.Job{args: %{"disk_snapshot_id" => id, "upload_id" => upload_id}}) do
+    Archives.recover_disk_snapshot_upload(id, upload_id)
+  end
+
   def perform(%Oban.Job{args: %{"sandbox_id" => id, "upload_id" => upload_id} = args}) do
     Archives.recover_upload(id, upload_id, cache: args["cache"] == true)
   end

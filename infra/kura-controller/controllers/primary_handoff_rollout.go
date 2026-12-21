@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -217,6 +218,7 @@ func (r *KuraInstanceReconciler) reconcilePrimaryHandoffRollout(ctx context.Cont
 		// its strategy and forget the marker.
 		before := sts.DeepCopy()
 		delete(sts.Annotations, primaryHandoffRolloutAnnotation)
+		delete(sts.Annotations, primaryPlacementAnnotation)
 		return false, r.Patch(ctx, sts, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	}
 	if sts.Status.ObservedGeneration < sts.Generation || sts.Status.UpdateRevision == "" {
@@ -235,6 +237,21 @@ func (r *KuraInstanceReconciler) reconcilePrimaryHandoffRollout(ctx context.Cont
 			return true, nil
 		}
 		before := sts.DeepCopy()
+		_, placing := before.Annotations[primaryPlacementAnnotation]
+		wait, err := r.placePrimaryBeforeRelease(ctx, instance.Spec.AccountHandle, instance.Name, sts, pods.Items, primary, time.Now())
+		if err != nil {
+			return true, err
+		}
+		if wait {
+			if placing {
+				return true, nil
+			}
+			if err := r.Patch(ctx, sts, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+				return true, err
+			}
+			logger.Info("moving the Kura primary for egress headroom before releasing the rollout", "from", primary, "placement", sts.Annotations[primaryPlacementAnnotation])
+			return true, nil
+		}
 		delete(sts.Annotations, primaryHandoffRolloutAnnotation)
 		sts.Spec.UpdateStrategy = appsv1.StatefulSetUpdateStrategy{
 			Type:          appsv1.RollingUpdateStatefulSetStrategyType,
@@ -243,7 +260,7 @@ func (r *KuraInstanceReconciler) reconcilePrimaryHandoffRollout(ctx context.Cont
 		if err := r.Patch(ctx, sts, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			return true, err
 		}
-		logger.Info("released Kura StatefulSet rollout after the primary handoff")
+		logger.Info("released Kura StatefulSet rollout after the primary handoff", "primary", primary)
 		return false, nil
 	case step.replace == nil:
 		logger.V(1).Info("holding Kura rollout", "reason", step.wait)

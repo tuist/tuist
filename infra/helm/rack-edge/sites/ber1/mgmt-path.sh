@@ -11,12 +11,15 @@ if [ "$(cat /proc/sys/net/ipv4/ip_forward)" != 1 ]; then
 fi
 ip link set enp87s0 up
 case "${NODE_NAME:?the pod passes the name of the node it runs on}" in
-  ber1-edge-a) vrrp_address=10.255.255.1/29 machines_address=10.10.0.2/24 peer_address=10.255.255.2 uplinks="enp2s0f1np1 enp2s0f0np0" ;;
-  ber1-edge-b) vrrp_address=10.255.255.2/29 machines_address=10.10.0.3/24 peer_address=10.255.255.1 uplinks="enp2s0f1np1 enp2s0f0np0" ;;
+  ber1-edge-a) vrrp_address=10.255.255.1/29 machines_address=10.10.0.2/24 link_address=10.255.254.2/29 peer_address=10.255.255.2 uplinks="enp2s0f1np1 enp2s0f0np0" ;;
+  ber1-edge-b) vrrp_address=10.255.255.2/29 machines_address=10.10.0.3/24 link_address=10.255.254.3/29 peer_address=10.255.255.1 uplinks="enp2s0f1np1 enp2s0f0np0" ;;
   *) echo "$NODE_NAME is not one of the site's edges" >&2; exit 1 ;;
 esac
 for uplink in $uplinks; do
   ethtool -G "$uplink" rx 4096 tx 4096
+done
+for uplink in $uplinks; do
+  ethtool -K "$uplink" rx-udp-gro-forwarding on rx-gro-list off
 done
 edge_vlan_bond() {
   bond=$1 vlan=$2 i=0
@@ -37,6 +40,9 @@ edge_vlan_bond vrrp0 4000
 ip addr replace "$vrrp_address" dev vrrp0
 edge_vlan_bond machines0 10
 ip addr replace "$machines_address" dev machines0
+edge_vlan_bond sites0 4002
+ip addr replace "$link_address" dev sites0
+ip route replace unreachable 10.20.0.0/24 metric 4000 proto static
 edge_vlan_bond wan0 4001
 if [ -s /run/rack-edge/first-wan ]; then
   read -r first_wan </run/rack-edge/first-wan
@@ -62,9 +68,11 @@ table ip tuist_mgmt_path {
     oifname "tailscale0" ip saddr { 192.168.0.12,192.168.0.11,192.168.0.13,192.168.50.0/24 } masquerade
     iifname "tailscale0" oifname "enp87s0" ip daddr { 192.168.0.14,192.168.0.18,192.168.0.15,192.168.0.16,192.168.0.17 } masquerade
     oifname != { "tailscale0", "enp87s0" } ip saddr 192.168.50.0/24 masquerade
-    oifname "wan0" ip saddr { 10.10.0.101, 10.10.0.102, 10.10.0.103, 10.10.0.104, 10.10.0.105, 10.10.0.106, 10.10.0.107, 10.10.0.108, 10.10.0.109, 10.10.0.110, 10.10.0.111, 10.10.0.112, 10.10.0.113, 10.10.0.114, 10.10.0.115, 10.10.0.116 } snat ip to 95.130.119.16-95.130.119.31 persistent
-    oifname != { "tailscale0", "machines0", "enp87s0" } ip saddr 10.10.0.0/24 masquerade
+    oifname "sites0" ip saddr { 10.10.0.12 } ip daddr 149.6.170.1 snat ip to 149.6.170.31
+    oifname "wan0" ip saddr { 10.10.0.101, 10.10.0.102, 10.10.0.103, 10.10.0.104, 10.10.0.105, 10.10.0.106, 10.10.0.107, 10.10.0.108, 10.10.0.109, 10.10.0.110, 10.10.0.111, 10.10.0.112, 10.10.0.113, 10.10.0.114, 10.10.0.115, 10.10.0.116, 10.10.0.117, 10.10.0.118, 10.10.0.119, 10.10.0.120, 10.10.0.121 } snat ip to 95.130.119.16-95.130.119.31 persistent
+    oifname != { "tailscale0", "machines0", "enp87s0", "sites0" } ip saddr 10.10.0.0/24 masquerade
     oifname "wan0" ip saddr { 10.255.255.0/29, 192.168.0.0/24 } masquerade
+    oifname "sites0" ip saddr { 10.255.255.0/29, 192.168.0.0/24 } masquerade
   }
   chain forward {
     type filter hook forward priority mangle;
@@ -87,7 +95,10 @@ table inet tuist_rack_machines {
     type filter hook forward priority filter;
     iifname "machines0" ct state established,related accept
     iifname "machines0" oifname { "tailscale0", "vrrp0", "enp87s0" } drop
-    iifname "machines0" ip daddr { 192.168.0.0/24, 192.168.50.0/24, 10.255.255.0/29 } drop
+    iifname "machines0" ip daddr { 192.168.0.0/24, 192.168.50.0/24, 10.255.255.0/29, 10.255.254.0/29 } drop
+    iifname "machines0" oifname "sites0" ip daddr 10.20.0.0/24 accept
+    iifname "machines0" oifname "sites0" ip saddr { 10.10.0.12 } ip daddr 149.6.170.1 accept
+    iifname "machines0" oifname "sites0" drop
   }
   chain input {
     type filter hook input priority filter;
@@ -95,6 +106,26 @@ table inet tuist_rack_machines {
     iifname "machines0" udp dport 67 accept
     iifname "machines0" icmp type echo-request accept
     iifname "machines0" drop
+  }
+}
+table inet tuist_rack_sites
+delete table inet tuist_rack_sites
+table inet tuist_rack_sites {
+  chain input {
+    type filter hook input priority filter;
+    iifname "sites0" ct state established,related accept
+    iifname "sites0" meta l4proto { icmp, ipv6-icmp } accept
+    iifname "sites0" ip saddr 10.255.254.0/29 tcp dport 179 accept
+    iifname "sites0" ip saddr 10.255.254.0/29 udp dport 3784 accept
+    iifname "sites0" udp dport 41641 accept
+    iifname "sites0" drop
+  }
+  chain forward {
+    type filter hook forward priority filter;
+    iifname "sites0" ct state established,related accept
+    iifname "sites0" ct status dnat accept
+    iifname "sites0" oifname "machines0" ip saddr 10.20.0.0/24 ip daddr { 10.10.0.12 } accept
+    iifname "sites0" drop
   }
 }
 table inet tuist_rack_wan

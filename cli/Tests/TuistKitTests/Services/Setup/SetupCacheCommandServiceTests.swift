@@ -20,8 +20,10 @@ import TuistServer
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct SetupCacheCommandServiceTests {
     private var subject: SetupCacheCommandService { makeService() }
     private let launchAgentService = MockLaunchAgentServicing()
@@ -755,6 +757,36 @@ struct SetupCacheCommandServiceTests {
             .called(1)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment()) func setupCache_forwardsClassicalKeyExchange() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.currentExecutablePathStub = AbsolutePath("/usr/local/bin/tuist")
+        environment.variables["TUIST_CAS_CLASSICAL_KEY_EXCHANGE"] = "1"
+
+        let config = Tuist.test(fullHandle: "organization/project")
+        configLoader.reset()
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(config)
+
+        // When
+        try await subject.run(path: nil)
+
+        // Then: the proxy under launchd sees only the variables setup hands it, so
+        // this is the only way to turn the post-quantum key share off for a network
+        // that drops the larger ClientHello.
+        verify(launchAgentService)
+            .setupLaunchAgent(
+                label: .any,
+                plistFileName: .any,
+                programArguments: .any,
+                environmentVariables: .value([
+                    "TUIST_CAS_CLASSICAL_KEY_EXCHANGE": "1",
+                ])
+            )
+            .called(1)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func setupCache_defaultsTheCASLogPathOnCI() async throws {
         // Given
         let environment = try #require(Environment.mocked)
@@ -781,6 +813,74 @@ struct SetupCacheCommandServiceTests {
                 environmentVariables: .value([
                     "TUIST_CAS_LOG": environment.casLogPath().pathString,
                     "TUIST_CAS_PREFETCH": "full",
+                ])
+            )
+            .called(1)
+    }
+
+    /// A Tuist runner's compilation cache arrives warm on an attached volume, and a
+    /// full prefetch there slows the reads the build waits on.
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func setupCache_prefetchesOnlyKeysOnCIWithADurableStore() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.currentExecutablePathStub = AbsolutePath("/usr/local/bin/tuist")
+        environment.variables["CI"] = "1"
+        environment.variables["TUIST_CAS_LOG"] = "/tmp/cas.log"
+        environment.variables["TUIST_COMPILATION_CACHE_CAS_PATH"] = "/Users/runner/.tuist-compilation-cache"
+
+        let config = Tuist.test(fullHandle: "organization/project")
+        configLoader.reset()
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(config)
+
+        // When
+        try await subject.run(path: nil)
+
+        // Then
+        verify(launchAgentService)
+            .setupLaunchAgent(
+                label: .any,
+                plistFileName: .any,
+                programArguments: .any,
+                environmentVariables: .value([
+                    "TUIST_CAS_LOG": "/tmp/cas.log",
+                    "TUIST_CAS_PREFETCH": "keys",
+                ])
+            )
+            .called(1)
+    }
+
+    /// The proxy under launchd sees only the variables setup hands it, so a job's
+    /// own prefetch mode has to be forwarded over the CI default.
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func setupCache_prefersAnExplicitPrefetchModeOverTheCIDefault() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.currentExecutablePathStub = AbsolutePath("/usr/local/bin/tuist")
+        environment.variables["CI"] = "1"
+        environment.variables["TUIST_CAS_LOG"] = "/tmp/cas.log"
+        environment.variables["TUIST_CAS_PREFETCH"] = "off"
+
+        let config = Tuist.test(fullHandle: "organization/project")
+        configLoader.reset()
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(config)
+
+        // When
+        try await subject.run(path: nil)
+
+        // Then
+        verify(launchAgentService)
+            .setupLaunchAgent(
+                label: .any,
+                plistFileName: .any,
+                programArguments: .any,
+                environmentVariables: .value([
+                    "TUIST_CAS_LOG": "/tmp/cas.log",
+                    "TUIST_CAS_PREFETCH": "off",
                 ])
             )
             .called(1)

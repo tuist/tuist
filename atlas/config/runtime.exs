@@ -422,6 +422,29 @@ mercury_source =
       }
   end
 
+# A Wise personal API token reads the business profile's balances and activity
+# and drafts transfers that a person pays in Wise. WISE_PROFILE_ID is the
+# business profile's ID, since one token sees all of its owner's profiles.
+wise_source =
+  case System.get_env("WISE_API_TOKEN") do
+    value when value in [nil, ""] ->
+      nil
+
+    api_token ->
+      %{
+        atlas_account_key: System.get_env("WISE_ATLAS_ACCOUNT_KEY"),
+        atlas_account_name: System.get_env("WISE_ATLAS_ACCOUNT_NAME"),
+        provider: :wise,
+        key: System.get_env("WISE_SOURCE_KEY") || "wise",
+        name: System.get_env("WISE_SOURCE_NAME") || "Wise",
+        api_token: api_token,
+        profile_id:
+          System.get_env("WISE_PROFILE_ID") ||
+            raise("environment variable WISE_PROFILE_ID is required when WISE_API_TOKEN is set"),
+        base_url: System.get_env("WISE_API_BASE_URL")
+      }
+  end
+
 # Cloudflare Email Worker webhook secret. The Worker signs raw RFC822 email
 # payloads sent to /api/inbox/emails with this shared secret.
 inbox_allowed_sender_domains =
@@ -464,14 +487,20 @@ if license_signing_private_key = System.get_env("ATLAS_LICENSE_SIGNING_PRIVATE_K
   config :atlas, :licenses, signing_private_key: license_signing_private_key
 end
 
+# Setting the seed turns on hybrid ed25519+mldsa65 license files, for the
+# license and account IDs in the scope or, without one, every license. See
+# server/docs/license-signatures.md before changing either.
+config :atlas, :licenses,
+  mldsa65_signing_seed: System.get_env("ATLAS_LICENSE_MLDSA65_SIGNING_SEED"),
+  mldsa65_scope: System.get_env("ATLAS_LICENSE_MLDSA65_SCOPE")
+
 # Headless-browser pool for the `browse_url` MCP tool. Off by default; set
-# CHROME_PATH (typically baked into the Docker image) to enable.
+# CHROME_PATH (typically baked into the Docker image) to enable. Atlas.Browser
+# starts it behind its egress proxy, so do not configure :browse_chrome pools.
 if chrome_path = System.get_env("CHROME_PATH") do
-  config :browse_chrome,
-    default_pool: Atlas.BrowserPool,
-    pools: [
-      {Atlas.BrowserPool, [pool_size: positive_integer_env.("ATLAS_BROWSER_POOL_SIZE", 2), chrome_path: chrome_path]}
-    ]
+  config :atlas, Atlas.Browser,
+    chrome_path: chrome_path,
+    pool_size: positive_integer_env.("ATLAS_BROWSER_POOL_SIZE", 2)
 end
 
 tax_certificate_profile = Application.get_env(:atlas, :tax_certificate_profile, [])
@@ -496,7 +525,7 @@ config :atlas, :finance,
   sync_overlap_minutes: positive_integer_env.("ATLAS_FINANCE_SYNC_OVERLAP_MINUTES", 5),
   sales_slack_channel_id: System.get_env("ATLAS_FINANCE_SALES_SLACK_CHANNEL_ID", "C072A0Z53B7"),
   internal_entity_names: finance_internal_entity_names,
-  sources: Enum.reject([qonto_source, mercury_source], &is_nil/1)
+  sources: Enum.reject([qonto_source, mercury_source, wise_source], &is_nil/1)
 
 config :atlas, :granola,
   api_key: System.get_env("GRANOLA_API_KEY"),
@@ -631,6 +660,16 @@ case System.get_env("MCP_PROXY_SERVERS") do
         "analytics.read",
         "zone-waf.read",
         "account-rulesets.read"
+      ]
+
+      # Identity and refresh, zone lookup by name, and account API token
+      # management (Cloudflare's OAuth catalogue has no user-token scope).
+      cloudflare_token_scopes = [
+        "user:read",
+        "account:read",
+        "offline_access",
+        "zone.read",
+        "account-api-tokens.write"
       ]
 
       config :atlas, :mcp_proxy,
@@ -778,6 +817,34 @@ case System.get_env("MCP_PROXY_SERVERS") do
             scopes: cloudflare_read_scopes,
             max_scopes: cloudflare_read_scopes,
             tool_allowlist: ["search", "execute", "docs", "whoami"]
+          },
+          # A second Cloudflare connection whose grant may change account API
+          # token policies, kept apart so the general one above stays
+          # read-only. Agents see only `whoami` here; the token tools
+          # (Atlas.Integrations.CloudflareTokens) send fixed requests through
+          # its `execute`, and every policy change waits for the caller's
+          # approval of the exact before/after policy. User-owned tokens have
+          # no OAuth scope and stay a dashboard edit by their owner.
+          %{
+            name: "cloudflare-tokens",
+            url: "https://mcp.cloudflare.com/mcp",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.cloudflare.com/authorize",
+            token_url: "https://mcp.cloudflare.com/token",
+            registration_url: "https://mcp.cloudflare.com/register",
+            # Cloudflare's metadata names the token endpoint for RFC 7009
+            # revocation; each grant revokes and deletes the session it used.
+            revocation_url: "https://mcp.cloudflare.com/token",
+            scopes: cloudflare_token_scopes,
+            max_scopes: cloudflare_token_scopes,
+            # account-api-tokens.write can update, roll or delete every account
+            # token, and Cloudflare's server always adds offline_access. Atlas
+            # keeps no refresh token, and a grant ends the session it used, so a
+            # connection lasts at most its access token's hour and the person
+            # connects again for each grant.
+            discard_refresh_token: true,
+            allowed_user_emails: ["marek@tuist.dev", "pedro@tuist.dev"],
+            tool_allowlist: ["whoami"]
           },
           # Stripe's hosted MCP server, reached with each person's own Stripe
           # login: Stripe's consent screen picks the accounts and sandboxes
@@ -959,11 +1026,25 @@ if config_env() == :prod do
 
   host = System.get_env("PHX_HOST") || "example.com"
 
+  # With DATABASE_SSL_CA_CERT_FILE, TLS is on and the server's certificate must
+  # chain to that CA and name the host in DATABASE_URL (Postgrex's defaults).
+  # DATABASE_SSL alone encrypts without authenticating the server, so anyone on
+  # the path can complete the handshake and read the password.
+  database_ca_cert_file = System.get_env("DATABASE_SSL_CA_CERT_FILE", "")
+
   database_ssl_opts =
-    if System.get_env("DATABASE_SSL") in ~w(true 1) do
-      [ssl: true, ssl_opts: [verify: :verify_none]]
-    else
-      []
+    cond do
+      database_ca_cert_file != "" ->
+        File.regular?(database_ca_cert_file) ||
+          raise "DATABASE_SSL_CA_CERT_FILE must point to an existing PEM file with CA certificates, got: #{inspect(database_ca_cert_file)}"
+
+        [ssl: [cacertfile: database_ca_cert_file]]
+
+      System.get_env("DATABASE_SSL") in ~w(true 1) ->
+        [ssl: [verify: :verify_none]]
+
+      true ->
+        []
     end
 
   config :atlas, Atlas.Guardian,

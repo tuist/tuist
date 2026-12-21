@@ -257,6 +257,37 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
     assert issued_by_id == user.id
   end
 
+  test "a user code handed to the agent cannot complete the emailed-code claim" do
+    email = AccountsFixtures.unique_user_email()
+    user = AccountsFixtures.user_fixture(email: email)
+
+    service_auth =
+      build_conn()
+      |> post("/agent/identity", %{"type" => "service_auth", "login_hint" => email})
+      |> json_response(200)
+
+    anonymous = build_conn() |> post("/agent/identity", %{"type" => "anonymous"}) |> json_response(200)
+
+    anonymous_claim =
+      build_conn()
+      |> post("/agent/identity/claim", %{"claim_token" => anonymous["claim_token"], "email" => email})
+      |> json_response(200)
+
+    for {claim_token, user_code} <- [
+          {service_auth["claim_token"], service_auth["claim"]["user_code"]},
+          {anonymous["claim_token"], anonymous_claim["claim_attempt"]["user_code"]}
+        ] do
+      response =
+        build_conn()
+        |> post("/agent/auth/claim/complete", %{"claim_token" => claim_token, "otp" => user_code})
+        |> json_response(404)
+
+      assert response["error"] == "invalid_claim_token"
+    end
+
+    refute Repo.exists?(from(r in AgentRegistration, where: r.claimed_by_user_id == ^user.id))
+  end
+
   test "requires a recent provider authentication and a user confirmation for first linking", %{conn: conn} do
     email = AccountsFixtures.unique_user_email()
     user = AccountsFixtures.user_fixture(email: email)

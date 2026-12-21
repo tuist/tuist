@@ -4,7 +4,7 @@ chart="$(dirname "${BASH_SOURCE[0]}")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 helm lint "$chart" --namespace observability
-helm template pulse "$chart" --namespace observability > "$tmp/rendered.yaml"
+helm template pulse "$chart" --namespace observability --set cluster.kafka.tls.mode.staging=off > "$tmp/rendered.yaml"
 yq ea -o=json -I=0 '.' "$tmp/rendered.yaml" | jq -s 'map(select(. != null))' > "$tmp/resources.json"
 # Every workload cluster runs the cluster topology; the defaults size it for
 # staging and canary.
@@ -15,6 +15,12 @@ jq -e '
     ["pulse-datanode","pulse-etcd","pulse-flownode","pulse-frontend","pulse-kafka","pulse-metasrv"]) and
   (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0] |
     .image == "ghcr.io/tuist/pulse:1.44.0-canary.4" and .resources.requests == {cpu:"250m",memory:"768Mi"}) and
+  # Query spill goes to the data volume, never the 64Mi /tmp, and a restart
+  # deletes what a killed datanode left there.
+  (one("ConfigMap"; "pulse-datanode-config").data["config.toml"] |
+    contains("experimental_spill_mode = \"custom\"\nexperimental_spill_path = \"/data/pulse/spill\"\n")) and
+  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].args[0] |
+    startswith("rm -rf /data/pulse/spill\nexec pulse datanode start")) and
   (one("StatefulSet"; "pulse-kafka") | .spec.volumeClaimTemplates[0].spec.resources.requests.storage == "10Gi" and
     any(.spec.template.spec.containers[0].env[]; .name == "KAFKA_HEAP_OPTS" and .value == "-Xms512m -Xmx512m")) and
   (one("Service"; "pulse").spec.selector == {"app.kubernetes.io/instance":"pulse","app.kubernetes.io/component":"frontend"}) and
@@ -192,13 +198,15 @@ jq -e '
   ([.[] | select(.kind == "StatefulSet")] | all(.[]; .spec.persistentVolumeClaimRetentionPolicy == {whenDeleted:"Retain",whenScaled:"Retain"})) and
   (one("StatefulSet"; "pulse-etcd") | .spec.replicas == 3 and spread("etcd")) and
   (one("StatefulSet"; "pulse-kafka") | .spec.replicas == 3 and spread("kafka") and
-    (.spec.template.spec.containers[0].image | test("^docker.io/apache/kafka:[0-9.]+@sha256:[0-9a-f]{64}$"))) and
+    (.spec.template.spec.containers[0].image | test("^(docker.io/apache/kafka:[0-9.]+|ghcr.io/tuist/kafka:[0-9.]+-tuist[.][0-9]+)@sha256:[0-9a-f]{64}$")) and
+    # The no-deploy revert of the Temurin 25 image reads this ConfigMap.
+    .spec.template.spec.containers[0].envFrom[0].configMapRef == {name:"pulse-kafka-jre-override",optional:true}) and
   (one("Deployment"; "pulse-metasrv") | .spec.replicas == 3 and spread("metasrv") and
     # Topic creation runs once per leader: wait for the WAL or every broker.
     .spec.template.spec.initContainers[0].name == "wait-for-wal" and
     (.spec.template.spec.initContainers[0].args[0] | contains("pulse_wal_topic_", "-ge 3"))) and
   # Production keeps its own sizing whatever the staging/canary defaults are.
-  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].resources == {requests:{cpu:"1500m",memory:"4Gi"},limits:{memory:"8Gi"}}) and
+  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].resources == {requests:{cpu:"1500m",memory:"8Gi"},limits:{memory:"10Gi"}}) and
   (one("StatefulSet"; "pulse-kafka") | .spec.volumeClaimTemplates[0].spec.resources.requests.storage == "20Gi" and
     any(.spec.template.spec.containers[0].env[]; .name == "KAFKA_HEAP_OPTS" and .value == "-Xms1g -Xmx1g")) and
   (one("StatefulSet"; "pulse-datanode") | .spec.replicas == 3 and spread("datanode") and
@@ -304,4 +312,155 @@ for refused in topology=cluster migration.standalone=serving persistence.hostPat
   fi
 done
 if helm template pulse "$chart" -n observability --set environment=management,storage.bucket=tuist-pulso-management > /dev/null 2>&1; then exit 1; fi
+# TLS: off renders none; serve and only mount the certificate and key, never
+# the CA key; only requires TLS and probes over HTTPS.
+helm template pulse "$chart" -n observability --set tls.mode.staging=off > "$tmp/tls-off.yaml"
+if yq 'select(.metadata.name == "pulse-frontend-config")' "$tmp/tls-off.yaml" | grep -q tls; then
+  echo "FAIL: TLS rendered while tls.mode is off" >&2
+  exit 1
+fi
+for mode in serve only; do
+  helm template pulse "$chart" -n observability --set tls.mode.staging=$mode > "$tmp/tls-$mode.yaml"
+  yq ea -o=json -I=0 '.' "$tmp/tls-$mode.yaml" | jq -s 'map(select(. != null))' | jq -e --arg mode $mode '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | .[0];
+    # The mode comes from env, the chart'"'"'s ConfigMap first and the operator'"'"'s
+    # override last, never from config.toml, which Pulse ranks above env.
+    (one("ConfigMap"; "pulse-frontend-config").data."config.toml" |
+      contains("[http.tls]\ncert_path") and (contains("mode =") | not)) and
+    (one("ConfigMap"; "pulse-frontend-tls").data ==
+      {PULSE_FRONTEND__HTTP__TLS__MODE: (if $mode == "only" then "require" else "prefer" end),
+       PULSE_FRONTEND__POSTGRES__TLS__MODE: (if $mode == "only" then "require" else "prefer" end)}) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0].envFrom ==
+      [{configMapRef: {name: "pulse-frontend-tls"}}, {configMapRef: {name: "pulse-tls-override", optional: true}}]) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec |
+      ([.volumes[] | select(.name == "tls").secret.items[].key] == ["tls.crt", "tls.key"]) and ([.volumes[] | select(.name == "tls").secret.secretName] == ["pulse-frontend-cert"]) and
+      ((.containers[0].readinessProbe.httpGet.scheme // "HTTP") == (if $mode == "only" then "HTTPS" else "HTTP" end))) and
+    (one("Certificate"; "pulse-tls") | .spec.secretName == "pulse-frontend-cert" and .spec.issuerRef.name == "pulse-ca" and (.spec.dnsNames | index("pulse.observability.svc.cluster.local"))) and
+    (one("Certificate"; "pulse-tls-ca").spec.isCA) and
+    all(.[]; .kind != "Secret")
+  ' | grep -qx true
+done
+# Kafka WAL TLS: off renders exactly what the chart rendered before it existed
+# (no listener, annotation or override); serve rolls only the brokers; use
+# moves the clients to 9094 behind a plaintext fallback the cap selects.
+for environment in staging canary production; do
+  values="$chart/values.yaml"
+  [[ "$environment" == production ]] && values="$chart/values-production.yaml"
+  for mode in off serve use internal quorum-serve quorum only; do
+    helm template pulse "$chart" -n observability -f "$values" \
+      --set "environment=$environment,storage.bucket=tuist-pulso-$environment,cluster.kafka.tls.mode.$environment=$mode" |
+      yq ea -o=json -I=0 '.' | jq -s 'map(select(. != null))' > "$tmp/kafka-$environment-$mode.json"
+  done
+  jq -e -n --slurpfile off "$tmp/kafka-$environment-off.json" --slurpfile serve "$tmp/kafka-$environment-serve.json" \
+    --slurpfile use "$tmp/kafka-$environment-use.json" --slurpfile internal "$tmp/kafka-$environment-internal.json" '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
+    def kafka: one("StatefulSet"; "pulse-kafka");
+    def clients: [one("Deployment"; "pulse-metasrv"), one("StatefulSet"; "pulse-datanode")];
+    $off[0] as $off | $serve[0] as $serve | $use[0] as $use | $internal[0] as $internal |
+    # internal leaves the clients as use renders them and only adds broker
+    # replication over SSL, verified against the CA (never its key).
+    ([$internal | clients[] | .spec.template] == [$use | clients[] | .spec.template]) and
+    all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+      ($internal | one("ConfigMap"; $name).data) == ($use | one("ConfigMap"; $name).data)) and
+    ($internal | one("ConfigMap"; "pulse-kafka-config").data as $d |
+      ($d | del(.["ssl-internal.properties"])) == ($use | one("ConfigMap"; "pulse-kafka-config").data) and
+      ($d["ssl-internal.properties"] | contains("inter.broker.listener.name=SSL") and
+        contains("ssl.truststore.location=/etc/kafka-ca/ca.crt"))) and
+    ($use | one("ConfigMap"; "pulse-kafka-config").data | has("ssl-internal.properties") | not) and
+    ($internal | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "internal" and
+      (.spec.template.metadata.annotations["checksum/config"] != ($use | kafka.spec.template.metadata.annotations["checksum/config"])) and
+      any(.spec.template.spec.volumes[]; .name == "kafka-ca" and .secret.secretName == "pulse-tls-ca" and
+        .secret.items == [{key: "ca.crt", path: "ca.crt"}]) and
+      (.spec.template.spec.containers[0] | any(.volumeMounts[]; .name == "kafka-ca" and .mountPath == "/etc/kafka-ca") and
+        (.args[0] | contains("ssl-internal.properties")))) and
+    all($internal[]; .kind != "Secret") and
+    ($off | tostring | contains("pulse-kafka-tls") or contains("9094") | not) and
+    ($serve | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "serve" and
+      (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-jre-override", optional: true}}] and
+        any(.ports[]; .containerPort == 9094)) and
+      [.spec.template.spec.volumes[] | select(.name == "tls").secret | .secretName, [.items[].key]] ==
+        ["pulse-kafka-cert", ["tls.crt", "tls.key"]]) and
+    ($serve | one("ConfigMap"; "pulse-kafka-config").data["ssl.properties"] |
+      contains("listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,SSL:SSL") and
+      contains("ssl.keystore.type=PEM")) and
+    ($serve | one("ConfigMap"; "pulse-kafka-config").data["server.properties"] | contains("inter.broker.listener.name=PLAINTEXT")) and
+    ($serve | one("Certificate"; "pulse-kafka-tls").spec | .privateKey.encoding == "PKCS8" and .issuerRef.name == "pulse-ca" and
+      (.dnsNames | index("pulse-kafka-2.pulse-kafka.observability.svc.cluster.local"))) and
+    ($serve | one("Certificate"; "pulse-tls-ca").spec.isCA) and
+    # serve leaves the clients as off renders them; use leaves the brokers as serve does.
+    ([$serve | clients[] | .spec.template] == [$off | clients[] | .spec.template]) and
+    (($use | kafka.spec.template) == ($serve | kafka.spec.template)) and
+    all($use | clients[]; .spec.template.spec |
+      any(.volumes[]; .name == "kafka-ca" and .secret.secretName == "pulse-tls-ca" and .secret.items == [{key: "ca.crt", path: "ca.crt"}]) and
+      all(.containers[0], (.initContainers // [])[];
+        (.args | tostring | test("config-kafka-tls[.]toml|:9094")) and
+        ((.envFrom // []) | all(.configMapRef.name? != "pulse-kafka-tls-override")))) and
+    all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+      ($use | one("ConfigMap"; $name).data) as $data |
+      $data["config.toml"] == ($off | one("ConfigMap"; $name).data["config.toml"]) and
+      ($data["config-kafka-tls.toml"] | contains(":9094\"") and (contains(":9092") | not) and
+        endswith("[wal.tls]\nserver_ca_cert_path = \"/etc/pulse/kafka-ca/ca.crt\"\n"))) and
+    all($use[], $serve[]; .kind != "Secret")
+  ' > /dev/null || { echo "FAIL: Kafka TLS rendering in $environment" >&2; exit 1; }
+  # quorum-serve adds the SSL controller listener beside 9093 and leaves the
+  # voters there; quorum moves the voters to it. Neither touches the clients.
+  jq -e -n --slurpfile internal "$tmp/kafka-$environment-internal.json" \
+    --slurpfile qs "$tmp/kafka-$environment-quorum-serve.json" --slurpfile q "$tmp/kafka-$environment-quorum.json" '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
+    def kafka: one("StatefulSet"; "pulse-kafka");
+    def clients: [one("Deployment"; "pulse-metasrv"), one("StatefulSet"; "pulse-datanode")];
+    def config: one("ConfigMap"; "pulse-kafka-config").data;
+    $internal[0] as $internal | $qs[0] as $qs | $q[0] as $q |
+    all($qs, $q; ([. | clients[] | .spec.template] == [$internal | clients[] | .spec.template]) and
+      all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+        ($internal | one("ConfigMap"; $name).data) as $want | ($q | one("ConfigMap"; $name).data) == $want)) and
+    ($qs | config | del(.["ssl-quorum-serve.properties"])) == ($internal | config) and
+    ($q | config | del(.["ssl-quorum.properties"])) == ($qs | config) and
+    ($qs | config["ssl-quorum-serve.properties"] |
+      contains("CONTROLLER_SSL://:9095") and contains("CONTROLLER_SSL:SSL") and
+      contains("controller.listener.names=CONTROLLER,CONTROLLER_SSL")) and
+    ($q | config["ssl-quorum.properties"] | contains("controller.listener.names=CONTROLLER_SSL,CONTROLLER") and
+      ([scan("@pulse-kafka-[0-2][.]pulse-kafka[.]observability[.]svc[.]cluster[.]local:9095")] | length == 3)) and
+    all($qs, $q; kafka as $k | ($k.metadata.annotations["tuist.dev/kafka-tls-mode"] | IN("quorum-serve", "quorum")) and
+      ($k.spec.template.spec.containers[0] | any(.ports[]; .containerPort == 9095) and
+        any(.volumeMounts[]; .name == "kafka-ca" and .mountPath == "/etc/kafka-ca") and
+        (.args[0] | contains("ssl-internal.properties")))) and
+    ($q | kafka.spec.template.spec.containers[0].args[0] | contains("ssl-quorum.properties")) and
+    ($qs | kafka.spec.template.spec.containers[0].args[0] | contains("ssl-quorum.properties") | not) and
+    ([$qs, $q | kafka.spec.template.metadata.annotations["checksum/config"]] | unique | length == 2) and
+    ($internal | tostring | contains("9095") | not) and
+    all($qs[], $q[]; .kind != "Secret")
+  ' > /dev/null || { echo "FAIL: Kafka controller quorum TLS rendering in $environment" >&2; exit 1; }
+  # only closes plaintext 9092 and 9093 on the nodes and changes nothing else.
+  jq -e -n --slurpfile q "$tmp/kafka-$environment-quorum.json" --slurpfile only "$tmp/kafka-$environment-only.json" '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
+    def kafka: one("StatefulSet"; "pulse-kafka");
+    def clients: [one("Deployment"; "pulse-metasrv"), one("StatefulSet"; "pulse-datanode")];
+    def config: one("ConfigMap"; "pulse-kafka-config").data;
+    $q[0] as $q | $only[0] as $only |
+    ([$only | clients[] | .spec.template] == [$q | clients[] | .spec.template]) and
+    all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+      ($only | one("ConfigMap"; $name).data) == ($q | one("ConfigMap"; $name).data)) and
+    ($only | config | del(.["ssl-only.properties"])) == ($q | config) and
+    ($only | config["ssl-only.properties"] |
+      contains("listeners=SSL://:9094,CONTROLLER_SSL://:9095") and
+      contains("listener.security.protocol.map=SSL:SSL,CONTROLLER_SSL:SSL") and
+      contains("controller.listener.names=CONTROLLER_SSL") and (contains("PLAINTEXT") | not)) and
+    ($only | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "only" and
+      (.spec.template.spec.containers[0] |
+        ([.ports[].containerPort] | sort) == [9094, 9095] and
+        .readinessProbe.tcpSocket.port == "broker-tls" and
+        (.args[0] | contains("ssl-only.properties") and contains("advertised=\"SSL://$host:9094\"")))) and
+    ($q | kafka.spec.template.spec.containers[0] | .readinessProbe.tcpSocket.port == "broker" and
+      (.args[0] | contains("ssl-only.properties") | not)) and
+    ([$only[] | select(.kind == "Service" and .metadata.name == "pulse-kafka") | .spec.ports[].port] | sort) == [9094, 9095] and
+    ($only | kafka.spec.template.metadata.annotations["checksum/config"]) != ($q | kafka.spec.template.metadata.annotations["checksum/config"]) and
+    all($only[]; .kind != "Secret")
+  ' > /dev/null || { echo "FAIL: Kafka plaintext closing (only) rendering in $environment" >&2; exit 1; }
+done
+if helm template pulse "$chart" -n observability --set cluster.kafka.tls.mode.staging=strict > /dev/null 2>&1 ||
+  helm template pulse "$chart" -n observability -f "$chart/values-management.yaml" --set cluster.kafka.tls.mode.management=serve > /dev/null 2>&1; then
+  echo "FAIL: an invalid Kafka TLS mode rendered" >&2
+  exit 1
+fi
 echo 'PASS: per-environment private backend, scoped auth, isolated S3 prefix, HA topology on every workload cluster, side-by-side standalone migration and hostPath management backend'

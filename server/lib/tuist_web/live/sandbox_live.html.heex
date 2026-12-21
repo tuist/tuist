@@ -101,6 +101,14 @@
           <div data-part="title">{dgettext("dashboard_sandboxes", "Sandbox ID")}</div>
           <span data-part="label">{@sandbox.id}</span>
         </div>
+        <div :if={@sandbox.labels not in [nil, %{}]} data-part="metadata">
+          <div data-part="title">{dgettext("dashboard_sandboxes", "Labels")}</div>
+          <span data-part="label">
+            {@sandbox.labels
+            |> Enum.sort()
+            |> Enum.map_join(", ", fn {key, value} -> "#{key}=#{value}" end)}
+          </span>
+        </div>
         <div data-part="metadata">
           <div data-part="title">{dgettext("dashboard_sandboxes", "Created by")}</div>
           <SandboxesLive.creator_badge_cell creator={@sandbox.creator_actor} />

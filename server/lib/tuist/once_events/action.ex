@@ -12,9 +12,9 @@ defmodule Tuist.OnceEvents.Action do
 
   alias Tuist.OnceEvents.Run
 
-  @primary_key {:id, UUIDv7, autogenerate: true}
+  @primary_key {:id, Ecto.UUID, autogenerate: {UUIDv7, :generate, []}}
   schema "once_actions" do
-    belongs_to :run, Run, foreign_key: :once_run_id, type: UUIDv7
+    belongs_to :run, Run, foreign_key: :once_run_id, type: Ecto.UUID
     field :run_id, :string
     field :project_id, :integer
 

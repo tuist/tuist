@@ -309,6 +309,174 @@ identity that Kubernetes `podSelector`/`ipBlock` rules never match; without
 this policy Hubble shows them as `POLICY_DENIED` and Pulse has no
 `tuist-kube-apiserver` or `tuist-etcd` series. Pulse still authenticates them.
 
+### TLS (`tls.mode`)
+
+The frontends serve TLS on their HTTP (4000) and Postgres (4003) ports when
+`tls.mode.<environment>` says so, one step per deploy, staging first, then
+canary, then production:
+
+| Mode | 4000 and 4003 accept | Rolls |
+| --- | --- | --- |
+| `off` | plaintext | - |
+| `serve` | TLS and plaintext on the same port (`[http.tls]` and `[postgres.tls]` mode `prefer`) | frontends |
+| `only` | TLS only (`require`); the readiness probe moves to HTTPS | frontends |
+
+`serve` changes nothing for a client that keeps `http://`. Between `serve`
+and `only`, move each client to `https://` and have it verify against the CA
+in Secret `pulse-tls-ca` (`ca.crt`), in its own deploy: the Alloy writers
+(`infra/helm/k8s-monitoring`), the server's `TUIST_PULSE_URL` and the
+`sentryPulse` DSNs (server, registry, Kura), Symptoms, and Grafana's data
+sources through the PDC agents. The chart refuses `off` to `only` and back in
+one deploy. cert-manager issues the CA (`pulse-tls-ca`) and the frontends'
+certificate (Certificate `pulse-tls`, Secret `pulse-frontend-cert`, renewed a month before it expires and reloaded
+without a restart), because Pulse's deployer cannot read Secrets back to keep
+a Helm-generated CA; both Secrets outlive a return to `off`. The frontends
+mount only the certificate and its key. Clients in other namespaces need the
+CA certificate copied to them, which the client steps add. rustls on
+aws-lc-rs offers X25519MLKEM768 first, so a client that supports it gets
+hybrid post-quantum key exchange; one that does not gets X25519.
+
+The frontends read the mode as env (`PULSE_FRONTEND__HTTP__TLS__MODE` and
+`PULSE_FRONTEND__POSTGRES__TLS__MODE`) from ConfigMap `pulse-frontend-tls`,
+then from `pulse-tls-override`, which the chart never renders. Kubernetes keeps
+the last source's value, and `config.toml` leaves `mode` out because Pulse
+ranks its config file above env. So each step reverts without a deploy, and the
+revert survives later deploys (`observability` write; canary and production
+need an elevation):
+
+```sh
+# From only: plaintext again (prefer). From serve: TLS off (disable).
+kubectl -n observability create configmap pulse-tls-override \
+  --from-literal=PULSE_FRONTEND__HTTP__TLS__MODE=prefer \
+  --from-literal=PULSE_FRONTEND__POSTGRES__TLS__MODE=prefer
+kubectl -n observability rollout restart deployment/pulse-frontend
+```
+
+Delete `pulse-tls-override` and restart the frontends to undo it, and before
+the next step forward. By deploy:
+
+- Revert from `only`: `serve` admits plaintext again.
+- Revert from `serve`: `off`. Move clients back to `http://` first.
+
+### Kafka WAL TLS (`cluster.kafka.tls.mode`)
+
+The WAL's client traffic (metasrv, the datanodes and metasrv's `wait-for-wal`
+init container to the brokers) moves to TLS through
+`cluster.kafka.tls.mode.<environment>` in `values.yaml`, one step per deploy,
+staging first, then canary, then production. Every environment ships `off`,
+which renders byte-identical to the chart before this setting existed.
+
+| Mode | Brokers | WAL clients | Rolls |
+| --- | --- | --- | --- |
+| `off` | PLAINTEXT 9092 | 9092 | - |
+| `serve` | PLAINTEXT 9092 and SSL 9094 | 9092 | brokers, one at a time |
+| `use` | unchanged from `serve` | SSL 9094, verifying `ca.crt` of Secret `pulse-tls-ca` | metasrv, then datanodes (`pulse-datanode-rollout.sh`) |
+| `internal` | replicate to each other over SSL 9094, verifying the same `ca.crt` | unchanged from `use` | brokers, one at a time |
+| `quorum-serve` | also serve the KRaft controller API on SSL 9095 beside plaintext 9093; voters stay on 9093 | unchanged | brokers, one at a time |
+| `quorum` | controller voters and the brokers' controller connections move to SSL 9095, verifying the same `ca.crt`; 9093 stays open | unchanged | brokers, one at a time |
+| `only` | close plaintext 9092 and 9093: listeners, Service and container ports, and advertised listeners are SSL 9094 and 9095 only; the readiness probe checks 9094 | unchanged | brokers, one at a time |
+
+Back the same way: `internal` -> `use` moves replication back to 9092,
+`use` -> `serve` moves the clients back to 9092, `serve` -> `off` removes the
+listener. The chart refuses `off` to `use`, anything below `use` to
+`internal`, and `use` or `internal` to `off` in one deploy, reading the live
+`pulse-kafka` StatefulSet's `tuist.dev/kafka-tls-mode` annotation.
+
+`internal` appends `inter.broker.listener.name=SSL` and a PEM truststore
+(`/etc/kafka-ca/ca.crt`, only `ca.crt` of Secret `pulse-tls-ca`) to the
+broker's configuration at start. Brokers move one at a time: a broker on SSL
+fetches from its peers' 9094, which every broker serves from `serve` on, and
+peers still on PLAINTEXT fetch from its 9092, so the roll never splits the
+replicas. The broker certificate names every broker's advertised host, so
+hostname verification passes.
+
+The KRaft controller quorum moves in two rolls. `quorum-serve` adds a
+`CONTROLLER_SSL` listener on 9095 to every node while
+`controller.listener.names=CONTROLLER,CONTROLLER_SSL` keeps the voters on
+9093. `quorum` lists `CONTROLLER_SSL` first and points
+`controller.quorum.voters` at 9095. Plaintext 9093 stays open in both, so a
+node that has rolled reaches its peers on 9095 while a node that has not
+reaches it on 9093, and the quorum keeps a majority through every restart.
+A local three-node Kafka 4.3.2 rehearsal under continuous `acks=all` writes
+went `internal` -> `quorum-serve` -> `quorum` and back with no failed write,
+only retriable `NOT_LEADER_OR_FOLLOWER` while partition leaders moved. The
+chart refuses `quorum` from anything but `quorum-serve`, and anything but
+`quorum-serve` or `only` from `quorum`.
+
+`only` closes the plaintext listeners, which nothing uses once every node runs
+`quorum`: the WAL clients and replication are on 9094 and the voters on 9095.
+A node on `only` and a node on `quorum` reach each other only over SSL, so the
+roll needs no intermediate step, and `only` -> `quorum` reopens them. The
+chart refuses `only` from anything but `quorum`, and anything but `quorum`
+from `only`. A local three-node Kafka 4.3.2 rehearsal of the chart's rendered
+properties, under continuous `acks=all` writes over SSL, rolled `quorum` ->
+`only` with every write acknowledged and read back (only retriable
+`NOT_LEADER_OR_FOLLOWER` while leaders moved), 0 under-replicated partitions
+after each restart, the voters on `CONTROLLER_SSL` with no follower lag, and
+9092 and 9093 closed on every node; one node then went back to `quorum` and
+rejoined cleanly.
+
+cert-manager issues the broker certificate (Certificate `pulse-kafka-tls`,
+Secret `pulse-kafka-cert`) from the same CA as the frontends (`pulse-ca`),
+for `pulse-kafka-{0,1,2}.pulse-kafka.observability.svc[.cluster.local]` and
+the `pulse-kafka` Service names. Kafka 4.3.2 reads a PEM keystore
+(`ssl.keystore.type=PEM`) whose unencrypted key must be PKCS#8
+(`DefaultSslEngineFactory.PemStore` builds a `PKCS8EncodedKeySpec`), so the
+Certificate sets `privateKey.encoding: PKCS8`; the broker concatenates
+`tls.key` and `tls.crt` into `/tmp/kafka-tls/keystore.pem` at start. Brokers
+load it only at start. The certificate lasts a year and renews 90 days
+early; the renewal bumps the Certificate's `status.revision`, which the chart
+hashes into the brokers' `checksum/kafka-cert`, so the next deploy rolls them
+onto it. If no deploy will run before the old certificate expires, restart the
+brokers one at a time after the renewal (`kubectl -n observability delete pod
+pulse-kafka-<n>`, waiting until `kafka-topics.sh --describe
+--under-replicated-partitions` is empty before the next). The listener speaks
+TLS 1.3 only and does not ask clients for certificates.
+
+Post-quantum key exchange: Pulse's WAL client is rskafka on rustls 0.23 with
+aws-lc-rs, and offers X25519MLKEM768 first. `apache/kafka:4.3.2` runs Temurin
+21.0.12, whose TLS 1.3 has no ML-KEM hybrid groups (JEP 527 is in JDK 27 and
+25.0.5; the 21 backport is 21.0.14), so its brokers negotiate X25519 with
+every client, with each other and on the controller quorum.
+`ghcr.io/tuist/kafka` (`infra/kafka-image`) is the same Kafka on Temurin
+25.0.5.1, which negotiates X25519MLKEM768 on all of those links with no
+Kafka setting. Every environment runs it since 19 December 2026.
+
+The image keeps upstream's Temurin 21 at `/opt/java/openjdk-21`. ConfigMap
+`pulse-kafka-jre-override` with `PULSE_KAFKA_JRE=21`, which only an operator
+creates, starts the brokers on it (classical X25519 again) without a deploy,
+and every later deploy keeps it:
+
+```sh
+kubectl -n observability create configmap pulse-kafka-jre-override --from-literal=PULSE_KAFKA_JRE=21
+kubectl -n observability rollout restart sts/pulse-kafka
+kubectl -n observability rollout status sts/pulse-kafka
+```
+
+Undo it with `kubectl -n observability delete configmap pulse-kafka-jre-override`
+and the same restart. The restart rolls one broker at a time with
+`minReadySeconds`. On `apache/kafka` the switch does nothing.
+
+#### Reverting
+
+Deploy `cluster.kafka.tls.mode` one step back (`quorum` to `quorum-serve`,
+and so on); `pulse.validate` refuses a move of more than one step from what
+the brokers run (their `tuist.dev/kafka-tls-mode` annotation). The
+no-deploy cap (`pulse-kafka-tls-override`, `mise run k8s:pulse-kafka-tls-cap`)
+was removed on 19 December 2026, after the controller quorum had run on TLS
+in every environment since 19 December 09:37 UTC.
+
+#### Risks
+
+- Each step restarts one tier. A broker restart moves its partition
+  leadership; Pulse writes retry against the new leader, and with replication
+  factor 3 and `min.insync.replicas=2` one broker down never refuses a write.
+  The StatefulSet's rolling update waits only for 9092 to accept connections,
+  not for the broker to rejoin every ISR, so watch under-replicated partitions
+  during the `serve` deploy.
+- In `use` the clients need Secret `pulse-tls-ca`; the pods wait for it
+  rather than starting without TLS.
+
 ## Errors
 
 Errors are Sentry events stored one row per event in `errors`. Pulse accepts

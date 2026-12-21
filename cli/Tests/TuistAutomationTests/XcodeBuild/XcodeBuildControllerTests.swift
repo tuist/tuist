@@ -9,6 +9,7 @@ import TuistEnvironment
 import TuistProcess
 import TuistSupport
 
+import TestCoverageAttribution
 @testable import TuistAutomation
 @testable import TuistTesting
 
@@ -18,6 +19,7 @@ final class MockFormatter: Formatting {
     }
 }
 
+@Suite(.coverageAttribution)
 struct XcodeBuildControllerTests {
     var subject: XcodeBuildController!
     var formatter = MockFormatter()
@@ -28,6 +30,147 @@ struct XcodeBuildControllerTests {
             formatter: formatter,
             commandRunner: commandRunner
         )
+    }
+
+    @Test(.withMockedEnvironment())
+    func run_uses_xcrun_by_default() async throws {
+        // Given
+        let command = ["/usr/bin/xcrun", "xcodebuild", "build"]
+        commandRunner.succeedCommand(command)
+
+        // When
+        try await subject.run(arguments: ["build"])
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func default_controller_runs_environment_wrapper_with_spaces() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let path = directory.appending(component: "custom xcodebuild")
+        let wrapper = """
+        #!/bin/sh
+        case "$1" in
+          build) [ "$#" = 3 ] && [ "$2" = -scheme ] && [ "$3" = 'My App' ] ;;
+          archive) [ "$2" = -showBuildSettings ] || exit 1
+                   echo 'Build settings for action build and target App:' ;;
+          -version) echo 'Xcode 16.0.0' ;;
+          *) exit 1 ;;
+        esac
+        """
+        try wrapper.write(toFile: path.pathString, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path.pathString)
+        let environment = try #require(Environment.mocked)
+        environment.variables["TUIST_XCODEBUILD_PATH"] = path.pathString
+        let controller = XcodeBuildController()
+
+        try await controller.run(arguments: ["build", "-scheme", "My App"])
+        let settings = try await controller.showBuildSettings(
+            .workspace(directory.appending(component: "App.xcworkspace")),
+            scheme: "App",
+            configuration: "Debug",
+            derivedDataPath: nil
+        )
+        #expect(settings["App"] != nil)
+        let version = try await controller.version()
+        #expect(version?.description == "16.0.0")
+    }
+
+    @Test(.withMockedEnvironment())
+    func relative_wrapper_path_fails_before_launch() async throws {
+        let environment = try #require(Environment.mocked)
+        environment.variables["TUIST_XCODEBUILD_PATH"] = "relative/wrapper"
+        await #expect(throws: (any Error).self) {
+            try await subject.run(arguments: ["build"])
+        }
+        #expect(commandRunner.calls.isEmpty)
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func run_uses_custom_xcodebuild_path() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.variables["TUIST_XCODEBUILD_PATH"] = "/other/wrapper"
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let path = directory.appending(component: "custom xcodebuild")
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: commandRunner, xcodebuildPath: path)
+        let command = [path.pathString, "build"]
+        commandRunner.succeedCommand(command)
+
+        // When
+        try await subject.run(arguments: ["build"])
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func show_build_settings_uses_xcrun_by_default() async throws {
+        // Given
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let target = XcodeBuildTarget.workspace(directory.appending(component: "App.xcworkspace"))
+        let command = [
+            "/usr/bin/xcrun", "xcodebuild", "archive", "-showBuildSettings", "-skipUnavailableActions",
+            "-configuration", "Debug", "-scheme", "App",
+        ] + target.xcodebuildArguments
+        commandRunner.succeedCommand(command)
+
+        // When
+        _ = try await subject.showBuildSettings(target, scheme: "App", configuration: "Debug", derivedDataPath: nil)
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func show_build_settings_uses_custom_xcodebuild_path() async throws {
+        // Given
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let path = directory.appending(component: "custom xcodebuild")
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: commandRunner, xcodebuildPath: path)
+        let target = XcodeBuildTarget.workspace(directory.appending(component: "App.xcworkspace"))
+        let command = [
+            path.pathString, "archive", "-showBuildSettings", "-skipUnavailableActions",
+            "-configuration", "Debug", "-scheme", "App",
+        ] + target.xcodebuildArguments
+        commandRunner.succeedCommand(command)
+
+        // When
+        _ = try await subject.showBuildSettings(target, scheme: "App", configuration: "Debug", derivedDataPath: nil)
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.withMockedEnvironment())
+    func version_uses_xcodebuild_when_path_is_nil() async throws {
+        // Given
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: commandRunner, xcodebuildPath: nil)
+        let command = ["xcodebuild", "-version"]
+        commandRunner.succeedCommand(command, output: "Xcode 16.0.0")
+
+        // When
+        _ = try await subject.version()
+
+        // Then
+        #expect(commandRunner.called(command))
+    }
+
+    @Test(.inTemporaryDirectory)
+    func version_uses_custom_xcodebuild_path() async throws {
+        // Given
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let path = directory.appending(component: "custom xcodebuild")
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: commandRunner, xcodebuildPath: path)
+        let command = [path.pathString, "-version"]
+        commandRunner.succeedCommand(command, output: "Xcode 16.0.0")
+
+        // When
+        _ = try await subject.version()
+
+        // Then
+        #expect(commandRunner.called(command))
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())

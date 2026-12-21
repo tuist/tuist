@@ -45,6 +45,9 @@ defmodule TuistWeb.RunnerJobReportsController do
   An API job's executor flushes on a short interval, so the response to it
   is how a cancellation reaches the VM: `{"cancel_requested": true}` once
   the caller asked to cancel the job.
+
+  A Postgres or ClickHouse pool that cannot serve the request answers 503
+  with `Retry-After`, which the hook and executor retry.
   """
   def logs(conn, params) do
     first_line_number = params |> Map.get("first_line_number", 1) |> to_integer(1)
@@ -68,6 +71,14 @@ defmodule TuistWeb.RunnerJobReportsController do
     else
       error -> render_error(conn, error, "runner log ingest")
     end
+  rescue
+    error in DBConnection.ConnectionError ->
+      Logger.warning("runners: log ingest unavailable", reason: inspect(error.reason))
+
+      conn
+      |> put_resp_header("retry-after", "1")
+      |> put_status(:service_unavailable)
+      |> json(%{error: "log ingest temporarily unavailable"})
   end
 
   @doc """
@@ -80,8 +91,10 @@ defmodule TuistWeb.RunnerJobReportsController do
         "finished_at": 1750684860
       }
 
-  Closes the lifecycle row, frees the account's concurrency slot and
-  records the billable window. A failed write is reported as 500 rather
+  Closes the lifecycle row and records the billable window. The job
+  sends this from inside its VM, so it is not proof the VM stopped: the
+  account's concurrency slot is freed, and the window's end settled,
+  when the Pod stops. A failed write is reported as 500 rather
   than swallowed: the window is recorded nowhere else, and the hook
   retries on a non-2xx.
   """

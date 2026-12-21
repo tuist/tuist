@@ -45,20 +45,57 @@ defmodule Tuist.GitHistory.Upload do
   with `status` (`A`, `M` or `D`) too, `git_blob_id` empty for a deleted
   path. A stream that meets a malformed record or passes the size limits
   raises `ArgumentError`. Returns `fun`'s result, or `{:error, reason}` when
-  the upload can't be downloaded. The object is deleted once `fun` returns.
+  the upload can't be downloaded. The object is deleted once `fun` returns,
+  unless it returns `{:keep, result}`, when it is kept, for a job to read it
+  again (`Tuist.GitHistory.CommitUpload`), and `result` is returned.
   """
   def with_entries(key, account, kind, fun) when kind in [:tree, :diff] do
-    path = Path.join(System.tmp_dir!(), "commit_files_#{System.unique_integer([:positive])}.deflate")
+    path = temporary_path()
 
     try do
-      with :ok <- PublishCoverageWorker.download(key, path, account, @max_compressed_bytes) do
-        result = path |> records() |> entries(kind) |> fun.()
-        Tuist.Storage.delete_object(key, account)
-        result
+      with :ok <- download(key, account, path) do
+        case path |> read(kind) |> fun.() do
+          {:keep, result} ->
+            result
+
+          result ->
+            Tuist.Storage.delete_object(key, account)
+            result
+        end
       end
     after
       File.rm(path)
     end
+  end
+
+  @doc "A path in the temporary directory to download an upload to."
+  def temporary_path, do: Path.join(System.tmp_dir!(), "commit_files_#{System.unique_integer([:positive])}.deflate")
+
+  @doc "Downloads the object at `key` to `path`, within the upload's size limit."
+  def download(key, account, path), do: PublishCoverageWorker.download(key, path, account, @max_compressed_bytes)
+
+  @doc "The entries of an upload downloaded to `path`, as `with_entries/4` passes them."
+  def read(path, kind) when kind in [:tree, :diff], do: path |> records() |> entries(kind)
+
+  @doc """
+  A whole tree's `files` (maps with `path`, `git_blob_id` and `mode`) as an
+  upload of it: what the server stages an inline listing's request as, so
+  every staged object reads the same way.
+  """
+  def encode_tree(files) do
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+
+    records =
+      Enum.map(files, fn file ->
+        mode = Integer.to_string(Map.get(file, :mode) || 0, 8)
+        [mode, " blob ", Map.get(file, :git_blob_id) || "", ?\t, file.path, 0]
+      end)
+
+    compressed = :zlib.deflate(z, records, :finish)
+    :zlib.deflateEnd(z)
+    :zlib.close(z)
+    IO.iodata_to_binary(compressed)
   end
 
   @doc false

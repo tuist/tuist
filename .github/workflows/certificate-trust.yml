@@ -75,7 +75,7 @@ jobs:
     env:
       GOWORK: 'off'
       GOTOOLCHAIN: local
-      TRUST_EXPECTED_GO_SDK: go1.26.10
+      TRUST_EXPECTED_GO_SDK: go1.26.12
     defaults:
       run:
         working-directory: infra/certificate-trust
@@ -89,7 +89,7 @@ jobs:
           java-version: '21'
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache: false
       - name: Race-test both runner shell discovery and WSS clients
         run: |

@@ -35,7 +35,10 @@ defmodule AtlasWeb.InferenceController do
       if streamed?(params) do
         stream_upstream(conn, binding, token, request)
       else
-        proxy_upstream(conn, binding, token, request)
+        # Hash Plug.RequestId's value: callers may supply arbitrary request IDs.
+        request_id = List.first(get_resp_header(conn, "x-request-id")) || :crypto.strong_rand_bytes(16)
+        correlation_id = Base.encode16(:crypto.hash(:sha256, request_id), case: :lower)
+        conn |> put_resp_header("x-atlas-inference-id", correlation_id) |> proxy_upstream(binding, token, request)
       end
     else
       {:error, :missing_model} ->
@@ -145,7 +148,10 @@ defmodule AtlasWeb.InferenceController do
         if operation == :chat_completion and Inference.streaming_required?(response) do
           proxy_streaming_completion(conn, binding, token, request, operation)
         else
-          record_relay(binding, token, response, nil, operation)
+          diagnostics =
+            if operation == :chat_completion, do: completion_diagnostics(conn, response, "ordinary"), else: %{}
+
+          record_relay(binding, token, response, nil, operation, diagnostics)
           send_upstream_response(conn, response, "application/json")
         end
 
@@ -163,13 +169,26 @@ defmodule AtlasWeb.InferenceController do
       request
       |> Inference.streaming_request()
       |> Keyword.put(:into, collect_streamed_completion(stream_ref))
+      |> Keyword.update!(:retry, fn retry ->
+        fn request, response_or_error ->
+          retry? = retry.(request, response_or_error)
+          # Req retries the transport, but cannot undo the collector's external writes.
+          if retry?, do: Process.put(stream_ref, [])
+          retry?
+        end
+      end)
 
     try do
       case Inference.request_fun().(request) do
         {:ok, response} ->
           case Inference.completion_from_stream(response, Process.get(stream_ref)) do
             {:ok, response} ->
-              record_relay(binding, token, response, nil, operation)
+              diagnostics =
+                conn
+                |> completion_diagnostics(response, "streaming_required_fallback")
+                |> Map.merge(stream_evidence(Process.get(stream_ref)))
+
+              record_relay(binding, token, response, nil, operation, diagnostics)
               send_upstream_response(conn, response, "application/json")
 
             {:error, reason} ->
@@ -309,7 +328,77 @@ defmodule AtlasWeb.InferenceController do
   defp stream_usage_ref(conn_ref), do: {conn_ref, :inference_usage}
   defp stream_parser_ref(conn_ref), do: {conn_ref, :inference_stream_parser}
 
-  defp record_relay(%ModelBinding{} = binding, %Token{} = token, response, usage_payload, operation) do
+  defp completion_diagnostics(conn, response, path) do
+    body = diagnostic_body(response_body(response))
+    choices = Map.get(body, "choices")
+
+    choice =
+      case choices do
+        [choice | _] when is_map(choice) -> choice
+        _ -> %{}
+      end
+
+    message =
+      case Map.get(choice, "message") do
+        message when is_map(message) -> message
+        _ -> %{}
+      end
+
+    %{
+      "correlation_id" => List.first(get_resp_header(conn, "x-atlas-inference-id")),
+      "relay_path" => path,
+      "response_shape" => %{
+        "choice_count" => if(is_list(choices), do: length(choices)),
+        "finish_reason" => finish_reason_category(Map.fetch(choice, "finish_reason")),
+        "text_present" => is_binary(message["content"]) and message["content"] != "",
+        "refusal_present" => not is_nil(message["refusal"]),
+        "error_present" => not is_nil(body["error"])
+      }
+    }
+  end
+
+  defp diagnostic_body(body) when is_map(body), do: body
+
+  defp diagnostic_body(body) when is_binary(body) do
+    case JSON.decode(body) do
+      {:ok, body} when is_map(body) -> body
+      _ -> %{}
+    end
+  end
+
+  defp diagnostic_body(_body), do: %{}
+
+  defp finish_reason_category({:ok, reason})
+       when reason in ["stop", "length", "content_filter", "tool_calls", "function_call"], do: reason
+
+  defp finish_reason_category({:ok, nil}), do: "null"
+  defp finish_reason_category({:ok, reason}) when is_binary(reason), do: "unrecognized"
+  defp finish_reason_category({:ok, _}), do: "invalid_type"
+  defp finish_reason_category(:error), do: "missing"
+
+  defp stream_evidence(chunks) do
+    {events, _parser} =
+      ServerSentEvents.Parser.parse(
+        %ServerSentEvents.Parser{phase: :start},
+        chunks |> Enum.reverse() |> IO.iodata_to_binary()
+      )
+
+    %{
+      "stream_done_seen" => Enum.any?(events, &(String.trim(&1.data) == "[DONE]")),
+      "stream_terminal_choice_seen" =>
+        Enum.any?(events, fn event ->
+          case JSON.decode(event.data) do
+            {:ok, %{"choices" => choices}} when is_list(choices) ->
+              Enum.any?(choices, fn choice -> is_map(choice) and is_binary(choice["finish_reason"]) end)
+
+            _ ->
+              false
+          end
+        end)
+    }
+  end
+
+  defp record_relay(%ModelBinding{} = binding, %Token{} = token, response, usage_payload, operation, diagnostics \\ %{}) do
     Inference.touch_model_binding(binding)
 
     {:ok, usage} =
@@ -331,7 +420,7 @@ defmodule AtlasWeb.InferenceController do
       "cost_usd" => usage.cost_usd
     }
 
-    metadata = decision_usage_metadata(metadata, response, binding, operation)
+    metadata = metadata |> Map.merge(diagnostics) |> decision_usage_metadata(response, binding, operation)
 
     Audit.record(:"inference.relayed", %{
       target_type: "inference_model",

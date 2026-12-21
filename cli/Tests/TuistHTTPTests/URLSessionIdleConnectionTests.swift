@@ -3,8 +3,10 @@
     import Testing
     import TuistEnvironmentTesting
 
+    import TestCoverageAttribution
     @testable import TuistHTTP
 
+    @Suite(.coverageAttribution)
     struct URLSessionIdleConnectionTests {
         @Test(.withMockedEnvironment())
         func configuration_closes_idle_connections_before_the_server_does() {

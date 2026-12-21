@@ -1,0 +1,471 @@
+#simulator {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-7);
+
+  & > [data-part="back-button"] {
+    align-self: flex-start;
+  }
+
+  & > [data-part="header"] > [data-part="title"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+
+    & > h1 {
+      margin: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
+    }
+  }
+
+  /* The device takes the room it needs; the panel keeps a readable width
+     beside it and moves below on narrower screens. */
+  & > [data-part="workspace"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+    align-items: start;
+    gap: var(--noora-spacing-6);
+
+    @media (width <= 1100px) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  & [data-part="panel"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+    min-width: 0;
+  }
+
+  /* Status pill in the card header, driven by the hook. */
+  & [data-part="connection"] {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    margin-inline-end: var(--noora-spacing-2);
+    border-radius: 999px;
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-2) var(--noora-spacing-4);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+    white-space: nowrap;
+
+    & > [data-part="dot"] {
+      border-radius: 50%;
+      background: var(--noora-surface-label-tertiary);
+      width: 8px;
+      height: 8px;
+    }
+
+    &[data-state="streaming"] {
+      color: var(--noora-surface-label-primary);
+
+      & > [data-part="dot"] {
+        animation: simulator-pulse 2s ease-in-out infinite;
+        background: var(--noora-green-500);
+      }
+    }
+
+    &[data-state="connecting"] > [data-part="dot"],
+    &[data-state="reconnecting"] > [data-part="dot"] {
+      background: var(--noora-yellow-500);
+    }
+
+    &[data-state="failed"] > [data-part="dot"] {
+      background: var(--noora-red-500);
+    }
+  }
+
+  /* The stage: a tinted, dotted surface the device sits on, like a desk. */
+  & [data-part="stage-section"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-5);
+  }
+
+  & [data-part="stage"] {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    /* A device on its side is as wide as the stage allows. */
+    container-type: inline-size;
+    border-radius: var(--noora-radius-4);
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--noora-surface-label-tertiary) 35%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 16px 16px;
+    background-color: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-8) var(--noora-spacing-6);
+    overflow: hidden;
+  }
+
+  /* Holds the room the turned device takes; the hook sizes it when the device
+     lies on its side, and the device then turns about the frame's center. */
+  & [data-part="frame"] {
+    position: relative;
+
+    &[data-sideways="true"] > [data-part="device"] {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      translate: -50% -50%;
+      --screen-h: min(
+        calc(var(--stage-h) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw))),
+        calc((100cqw - 32px) / (1 + 2 * var(--bezel-y)))
+      );
+    }
+  }
+
+  & [data-part="device-actions"] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--noora-spacing-3);
+  }
+
+  & [data-part="shortcuts"] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--noora-spacing-4) var(--noora-spacing-7);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+    & > span {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--noora-spacing-3);
+    }
+  }
+
+  /* The device: a dark body around the screen, shaped like the device it
+     represents (`TuistWeb.SimulatorLive.DeviceFrame` sets its bezels, corner
+     radii, camera cutout and side buttons as fractions of the screen's
+     height). The screen keeps the stream's aspect ratio, which the hook sets
+     once the first frame arrives. `--screen-h` is the screen's height: as
+     tall as the stage allows with its bezels, and narrow enough that the whole device fits
+     its width. */
+  & [data-part="device"] {
+    --simulator-aspect: 1206 / 2622;
+    --simulator-hw: 2.1741;
+    --simulator-rotation: 0deg;
+    --bezel-x: 0.017;
+    --bezel-y: 0.017;
+    --screen-radius: 0.071;
+    --body-radius: 0.088;
+    /* Leaves room for the header, the card's toolbar and the shortcuts. */
+    --stage-h: clamp(540px, calc(100vh - 300px), 880px);
+    --screen-h: min(
+      calc(var(--stage-h) / (1 + 2 * var(--bezel-y))),
+      calc((100cqw - 32px) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw)))
+    );
+    position: relative;
+    rotate: var(--simulator-rotation);
+    transition: rotate 0.35s ease;
+    box-sizing: content-box;
+    outline: none;
+    box-shadow:
+      inset 0 0 0 1.5px #48484a,
+      inset 0 0 0 4px #1c1c1e,
+      0 1px 2px rgb(0 0 0 / 30%),
+      0 30px 60px -20px rgb(0 0 0 / 50%);
+    border-radius: calc(var(--body-radius) * var(--screen-h));
+    background: linear-gradient(145deg, #3a3a3c, #1c1c1e 40%, #111113);
+    padding: calc(var(--bezel-y) * var(--screen-h)) calc(var(--bezel-x) * var(--screen-h));
+    aspect-ratio: var(--simulator-aspect);
+    height: var(--screen-h);
+    touch-action: none;
+    direction: ltr;
+    user-select: none;
+
+    &:focus-visible {
+      outline: var(--noora-focus-ring-width) solid var(--noora-focus-ring-color);
+      outline-offset: 4px;
+    }
+
+    /* Pixels have a matte aluminium frame around the glass. */
+    &[data-frame="pixel"],
+    &[data-frame="android-tablet"] {
+      box-shadow:
+        inset 0 0 0 2px #5a5d63,
+        inset 0 0 0 4px #202124,
+        0 1px 2px rgb(0 0 0 / 30%),
+        0 30px 60px -20px rgb(0 0 0 / 50%);
+      background: linear-gradient(160deg, #2f3134, #1b1c1e 45%, #121314);
+    }
+
+    & > [data-part="side-button"] {
+      position: absolute;
+      background: linear-gradient(90deg, #2c2c2e, #48484a);
+      pointer-events: none;
+
+      &[data-side="right"] {
+        top: var(--side-button-start);
+        inset-inline-start: 100%;
+        border-radius: 0 3px 3px 0;
+        width: 3px;
+        height: var(--side-button-length);
+      }
+
+      &[data-side="left"] {
+        top: var(--side-button-start);
+        inset-inline-end: 100%;
+        border-radius: 3px 0 0 3px;
+        background: linear-gradient(270deg, #2c2c2e, #48484a);
+        width: 3px;
+        height: var(--side-button-length);
+      }
+
+      &[data-side="top"] {
+        bottom: 100%;
+        inset-inline-start: var(--side-button-start);
+        border-radius: 3px 3px 0 0;
+        background: linear-gradient(0deg, #2c2c2e, #48484a);
+        width: var(--side-button-length);
+        height: 3px;
+      }
+    }
+
+    /* The camera cutout over the screen: Dynamic Island, notch or punch hole. */
+    & > [data-part="cutout"] {
+      position: absolute;
+      top: calc((var(--bezel-y) + var(--cutout-top)) * var(--screen-h));
+      left: 50%;
+      translate: -50% 0;
+      z-index: 1;
+      background: #000;
+      width: calc(var(--cutout-width) * var(--screen-h));
+      height: calc(var(--cutout-height) * var(--screen-h));
+      pointer-events: none;
+
+      &[data-kind="island"],
+      &[data-kind="hole"] {
+        border-radius: 999px;
+      }
+
+      &[data-kind="hole"] {
+        box-shadow: 0 0 0 1px #1a1a1a;
+      }
+
+      &[data-kind="notch"] {
+        border-radius: 0 0 calc(0.6 * var(--cutout-height) * var(--screen-h))
+          calc(0.6 * var(--cutout-height) * var(--screen-h));
+      }
+    }
+
+    & > [data-part="home-button"] {
+      position: absolute;
+      bottom: calc(var(--bezel-y) * var(--screen-h) / 2);
+      left: 50%;
+      translate: -50% 50%;
+      box-shadow: inset 0 0 0 1.5px #48484a;
+      border-radius: 50%;
+      width: calc(0.1 * var(--screen-h));
+      height: calc(0.1 * var(--screen-h));
+      pointer-events: none;
+    }
+
+    & > [data-part="screen"] {
+      display: block;
+      cursor: pointer;
+      border-radius: calc(var(--screen-radius) * var(--screen-h));
+      background: #000;
+      width: 100%;
+      height: 100%;
+    }
+
+    & > [data-part="status"] {
+      display: flex;
+      position: absolute;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: var(--noora-spacing-4);
+      inset: calc(var(--bezel-y) * var(--screen-h)) calc(var(--bezel-x) * var(--screen-h));
+      border-radius: calc(var(--screen-radius) * var(--screen-h));
+      padding-inline: var(--noora-spacing-8);
+      pointer-events: none;
+      color: #d1d1d6;
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      text-align: center;
+
+      & > [data-part="spinner"] {
+        animation: simulator-spin 0.9s linear infinite;
+        border: 3px solid rgb(255 255 255 / 20%);
+        border-top-color: #fff;
+        border-radius: 50%;
+        width: 28px;
+        height: 28px;
+      }
+    }
+
+    &[data-state="streaming"] > [data-part="status"] {
+      display: none;
+    }
+
+    /* Dims the last frame so the status reads over it. */
+    &[data-state="reconnecting"] > [data-part="status"],
+    &[data-state="failed"] > [data-part="status"] {
+      backdrop-filter: blur(4px);
+      background: rgb(0 0 0 / 60%);
+    }
+
+    &[data-state="failed"] > [data-part="status"] > [data-part="spinner"] {
+      display: none;
+    }
+  }
+
+  /* Full screen shows the device as large as the viewport allows. Keep
+     `:fullscreen` unprefixed on its own: grouping `:-webkit-full-screen` into
+     the same selector list makes Firefox drop the entire rule. */
+  & #simulator-card:fullscreen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-3);
+    box-sizing: border-box;
+    box-shadow: none;
+    border-radius: 0;
+    background: var(--noora-surface-background-primary);
+    padding: var(--noora-spacing-3);
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+
+    & > [data-part="header"] {
+      flex-shrink: 0;
+      padding: var(--noora-spacing-2) var(--noora-spacing-3) 0;
+    }
+
+    & > [data-part="stage-section"] {
+      flex: 1;
+      gap: var(--noora-spacing-3);
+      box-shadow: none;
+      border-radius: 0;
+      padding: var(--noora-spacing-3);
+      min-height: 0;
+    }
+
+    & [data-part="stage"] {
+      flex: 1;
+      container-type: size;
+      padding: var(--noora-spacing-6);
+      min-height: 0;
+    }
+
+    & [data-part="device"] {
+      --stage-h: 100cqh;
+    }
+
+    & [data-part="shortcuts"] {
+      display: none;
+    }
+  }
+
+  & [data-part="details"] {
+    display: grid;
+    gap: var(--noora-spacing-5);
+    margin: 0;
+
+    & > div {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+      min-width: 0;
+    }
+
+    & dt {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+    }
+
+    & dd {
+      margin: 0;
+      overflow: hidden;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+
+      & a {
+        color: var(--noora-surface-label-primary);
+        text-decoration: underline;
+      }
+    }
+  }
+
+  & [data-part="logs-form"] {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--noora-spacing-4);
+
+    & > :first-child {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  & [data-part="logs"] {
+    margin: var(--noora-spacing-5) 0 0;
+    border-radius: var(--noora-radius-3);
+    background: light-dark(var(--noora-neutral-light-200), var(--noora-neutral-dark-1200));
+    padding: var(--noora-spacing-5);
+    min-height: 120px;
+    max-height: 360px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-regular) var(--noora-font-code-small);
+    direction: ltr;
+    white-space: pre;
+  }
+
+  & [data-part="logs-status"] {
+    margin: var(--noora-spacing-5) 0 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  & [data-simulator-logs][data-state="following"] [data-part="logs-status"]::before {
+    display: inline-block;
+    vertical-align: middle;
+    animation: simulator-pulse 2s ease-in-out infinite;
+    margin-inline-end: var(--noora-spacing-3);
+    border-radius: 50%;
+    background: var(--noora-green-500);
+    width: 8px;
+    height: 8px;
+    content: "";
+  }
+
+  & [data-simulator-logs][data-state="failed"] [data-part="logs-status"] {
+    color: var(--noora-red-500);
+  }
+}
+
+@keyframes simulator-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes simulator-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #simulator [data-part="spinner"],
+  #simulator [data-part="dot"],
+  #simulator [data-part="logs-status"]::before {
+    animation: none !important;
+  }
+
+  #simulator [data-part="device"] {
+    transition: none;
+  }
+}

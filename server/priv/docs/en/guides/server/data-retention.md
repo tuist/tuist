@@ -9,6 +9,8 @@
 
 Tuist applies separate retention policies to uploaded artifact files and the records used for dashboards and insights. Deleting an expired artifact file does not delete its associated insights records.
 
+Dependency snapshots from Xcode, Gradle, Cargo, Mix and Bazel clients have no time-based expiry. Deleting the project removes them.
+
 For artifact files, the hosted Tuist server uses plan-based windows capped at 30 days. Artifact cleanup is disabled by default on self-hosted instances, where operators can opt in and configure a separate window for each supported artifact type.
 
 ## Artifact files {#artifact-files}
@@ -38,6 +40,10 @@ Self-hosted artifact cleanup is opt-in, configurable separately for each artifac
 
 Dashboard and activity records have retention policies independent of artifact-file cleanup. The windows below do not vary by hosted plan, including Enterprise.
 
+### Build releases {#build-releases}
+
+Tuist keeps reported releases until you delete the project. Reporting a release does not extend the lifetime of the build report, its logs or its artifacts.
+
 ### Xcode build and test insights {#xcode-build-and-test-insights}
 
 Core Xcode build and test records currently have no fixed time-based deletion schedule. Other report data, such as timeline steps and machine metrics, expires separately:
@@ -60,14 +66,20 @@ Bazel indexed profile steps include nullable per-action remote queue, input-fetc
 | --- | --- |
 | Gradle build records, task records and the failure messages of failed tasks and configuration steps, cache event records, Mix build records, compiled file records, build step records and diagnostics, Cargo build records (including aggregate compilation-cache measurements) and compiler observations, Bazel invocations, Bazel trace profiles, indexed profile steps and action diagnostics, pending Bazel profile and test ingestion records, Bazel invocation logs, Bazel remote action-cache observations, and records of remotely executed actions (command, environment, platform, exit code and the start of their output) | 90 days |
 | Starts of Bazel invocations, which list them as running until they finish | 2 days |
+| Struo action details, cache events and machine samples in ClickHouse | 90 days from when the server first records the run. Replays do not restart this period. Run summaries remain until project deletion. |
 | Xcode module compilation and cache history on persistent module detail pages | 30 days |
 | Task, declared Struo action, Bazel BEP action, compiled file and module observations on persistent detail pages | 90 days, except Xcode modules above |
 | Persistent task/action/module/file identity metadata | 365 days without an observation |
 | Runner job logs, archived runner logs, and runner job machine metrics | 90 days |
+| Source uploaded for a remote build (`tuist xcodebuild --remote`): the commit and the uncommitted changes | Until the build finishes, at most about 26 hours after the build was queued (or after the upload, when no build uses it). Deleted earlier when its project or account is deleted |
+| Build secrets for runner jobs (`tuist runner secret set`) | Until deleted. Deleted with the account |
 | Code coverage line detail (per-line and per-function coverage of each test run, shown on a file's coverage page) | 31 days |
 | Code coverage totals of each test run | 365 days |
 | Code coverage of a commit (its totals, targets and per-file figures) | 3 years; 90 days for commits only a pull request added |
 | Webhook delivery history | No fixed deletion schedule |
+| External MCP tool listings and calls (usage measurements only) | 30 days for individual measurements, 12 months for daily aggregates |
+| Sandbox command records (command, working directory, status and exit code) | 7 days after the command finishes |
+| A sandbox's disks, memory and archive, including its commands' stdin, stdout and stderr | Until the sandbox is deleted. Tuist deletes a sandbox paused or errored for 14 days, with exceptions for Amp orbs. See <.localized_link href="/guides/features/sandboxes#security-retention">sandbox data retention</.localized_link> |
 
 Persistent detail URLs do not depend on a particular build remaining available. Their identity metadata can outlive individual observations, so a detail page may have no history in the selected period. New history is indexed from reports received after the feature is deployed; existing run-level history is not retroactively copied.
 

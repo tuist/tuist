@@ -607,7 +607,8 @@ defmodule Condukt do
   defdelegate clear(agent), to: Condukt.Session
 
   @doc """
-  Aborts current operation.
+  Aborts current operation and returns `{:ok, withdrawn}`, the queued
+  steering and follow-up messages it withdrew. See `Condukt.Session.abort/1`.
   """
   defdelegate abort(agent), to: Condukt.Session
 

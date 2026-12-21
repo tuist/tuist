@@ -98,9 +98,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildIssues do
   alias Tuist.MCP.Tool, as: MCPTool
 
   @impl EMCP.Tool
-  def description,
-    do:
-      "List build issues (warnings and errors) for a specific Xcode build run. The build_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/builds/build-runs/{id}."
+  def description, do: "Locate warnings and errors in one Xcode build by target, step type, file and source position."
 
   def execute(conn, args) do
     build_run_id = MCPTool.resource_id(Map.get(args, "build_run_id"))

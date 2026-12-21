@@ -83,16 +83,13 @@ pub fn resolve_range(header: Option<&str>, size: u64) -> RangeOutcome {
     };
     let (first, last) = (first.trim(), last.trim());
 
-    let (start, end_inclusive) = if first.is_empty() {
+    if first.is_empty() {
         // `bytes=-N`: the final N bytes. A suffix at least as long as the
         // artifact is the whole artifact, not an error.
         let Ok(suffix) = last.parse::<u64>() else {
             return RangeOutcome::Full;
         };
-        if suffix == 0 || size == 0 {
-            return RangeOutcome::Unsatisfiable;
-        }
-        (size.saturating_sub(suffix.min(size)), size - 1)
+        resolve_suffix(suffix, size)
     } else {
         let Ok(start) = first.parse::<u64>() else {
             return RangeOutcome::Full;
@@ -100,21 +97,37 @@ pub fn resolve_range(header: Option<&str>, size: u64) -> RangeOutcome {
         if start >= size {
             return RangeOutcome::Unsatisfiable;
         }
-        let end_inclusive = if last.is_empty() {
-            size - 1
+        let end = if last.is_empty() {
+            u64::MAX
         } else {
             let Ok(end) = last.parse::<u64>() else {
                 return RangeOutcome::Full;
             };
-            if end < start {
-                return RangeOutcome::Unsatisfiable;
-            }
-            end.min(size - 1)
+            end
         };
-        (start, end_inclusive)
-    };
+        resolve_bounds(start, end, size)
+    }
+}
 
-    let length = end_inclusive - start + 1;
+fn resolve_suffix(suffix: u64, size: u64) -> RangeOutcome {
+    if suffix == 0 || size == 0 {
+        return RangeOutcome::Unsatisfiable;
+    }
+    let length = if suffix < size { suffix } else { size };
+    RangeOutcome::Partial(ServedRange {
+        start: size - length,
+        length,
+        partial: true,
+    })
+}
+
+fn resolve_bounds(start: u64, end: u64, size: u64) -> RangeOutcome {
+    if start >= size || end < start {
+        return RangeOutcome::Unsatisfiable;
+    }
+    let last = size - 1;
+    let end = if end < last { end } else { last };
+    let length = end - start + 1;
     // A range covering the whole artifact is still answered as a 206: the
     // client asked with a Range header, and 206 keeps the reply's meaning
     // unambiguous when it retries.

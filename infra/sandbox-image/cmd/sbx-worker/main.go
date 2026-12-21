@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	anthropic "github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/lib/environments"
-	"github.com/anthropics/anthropic-sdk-go/option"
+	anthropic "github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/lib/environments"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
 	"github.com/tuist/tuist/infra/sandbox-image/internal/guest"
 )
@@ -48,6 +48,11 @@ func run(logger *slog.Logger) int {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		defer stop()
 		return runClaudeCode(ctx, logger, workdir, workOrder)
+	}
+	if os.Getenv(geminiInteractionIDEnv) != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		return runGemini(ctx, logger, workdir)
 	}
 	maxIdle := defaultMaxIdle
 	if raw := os.Getenv("SBX_MAX_IDLE"); raw != "" {
@@ -97,12 +102,17 @@ func run(logger *slog.Logger) int {
 	err = worker.HandleItem(ctx, environments.HandleItemOptions{})
 	duration := time.Since(start)
 	switch {
-	case err == nil:
-		logger.Info("worker finished", slog.Duration("duration", duration))
-		return 0
-	case ctx.Err() != nil && errors.Is(err, context.Canceled):
-		// A stop_worker from sandboxd, not a failure.
+	case ctx.Err() != nil && (err == nil || errors.Is(err, context.Canceled)):
+		// A stop_worker from sandboxd, not a failure. HandleItem returns nil
+		// when ctx is cancelled.
 		logger.Info("worker stopped by signal", slog.Duration("duration", duration))
+		return 0
+	case err == nil:
+		// A clean end, an idle timeout, a session termination or a lost lease,
+		// including a claim that never succeeded (the SDK gives up after 5
+		// minutes and logs "lease assumed lost" at Error level). Exit 0 means
+		// done or released, not served.
+		logger.Info("worker finished", slog.Duration("duration", duration))
 		return 0
 	default:
 		logger.Error("worker failed", slog.Duration("duration", duration), slog.Any("error", err))

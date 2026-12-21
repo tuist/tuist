@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 use std::assert_matches;
 use std::time::Duration;
 
@@ -36,7 +38,6 @@ use crate::compaction::{CompactionOutput, find_dynamic_options};
 use crate::config::MitoConfig;
 use crate::error::InvalidSchedulerStateSnafu;
 use crate::manifest::manager::{RegionManifestManager, RegionManifestOptions};
-use crate::metrics::COMPACTION_MEMORY_REJECTED;
 use crate::region::ManifestContext;
 use crate::request::{BackgroundNotify, OutputTx, WorkerRequest};
 use crate::schedule::remote_job_scheduler::{RemoteJob, RemoteJobSchedulerRef};
@@ -895,8 +896,9 @@ async fn test_stale_plan_execution_does_not_affect_replacement_status() {
     );
 }
 
+// Tuist: an oversized compaction runs alone instead of being skipped.
 #[tokio::test]
-async fn test_schedule_compaction_skips_task_exceeding_memory_limit() {
+async fn test_schedule_compaction_runs_task_exceeding_memory_limit_alone() {
     let job_scheduler = Arc::new(VecScheduler::default());
     let env = SchedulerEnv::new().await.scheduler(job_scheduler.clone());
     let (tx, mut rx) = mpsc::channel(4);
@@ -929,9 +931,7 @@ async fn test_schedule_compaction_skips_task_exceeding_memory_limit() {
             kv_backend,
         )
         .await;
-    let (output_tx, output_rx) = oneshot::channel();
-    let rejected = COMPACTION_MEMORY_REJECTED.with_label_values(&["oversized"]);
-    let rejected_before = rejected.get();
+    let (output_tx, _output_rx) = oneshot::channel();
 
     let scheduled = scheduler
         .schedule_manual_compaction(
@@ -949,14 +949,14 @@ async fn test_schedule_compaction_skips_task_exceeding_memory_limit() {
     assert!(scheduled);
     let finished = recv_compaction_pick_finished(&mut rx).await;
     let selected = selected_files(&finished);
+    assert!(selected.len() > 1);
     scheduler
         .handle_compaction_pick_finished(finished, &manifest_ctx, schema_metadata_manager)
         .await;
-    assert_eq!(output_rx.await.unwrap().unwrap(), 0);
-    assert_eq!(rejected_before + 1, rejected.get());
-    assert_eq!(0, job_scheduler.num_jobs());
-    assert!(!scheduler.region_status.contains_key(&region_id));
-    assert!(selected.iter().all(|file| !file.compacting()));
+    // Five 1 MiB groups exceed the 1 MiB limit, and the job still runs.
+    assert_eq!(1, job_scheduler.num_jobs());
+    assert!(scheduler.region_status.contains_key(&region_id));
+    assert!(selected.iter().all(|file| file.compacting()));
 }
 
 #[tokio::test]

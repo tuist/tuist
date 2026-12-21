@@ -66,6 +66,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "symptoms.pgClusterName" . }}-app
                   key: uri
+            {{- if .Values.postgresql.clientTLS }}
+            # TLS to the database, verified against CNPG's CA (runtime.exs).
+            - name: DATABASE_SSL_CA_CERT_FILE
+              value: /var/run/secrets/postgresql-ca/ca.crt
+            {{- end }}
             {{- if .Values.metrics.enabled }}
             - name: SYMPTOMS_METRICS_PORT
               value: {{ .Values.metrics.port | quote }}
@@ -94,6 +99,24 @@ spec:
               value: {{ printf "%s/v1/prometheus" (trimSuffix "/" .Values.pulse.url) | quote }}
             - name: SYMPTOMS_PROMETHEUS_USER
               value: {{ .Values.pulse.username | quote }}
+            {{- if include "symptoms.pulseTLS" . }}
+            # TLS to Pulse (pulse.tls). The hash rolls the pod when the CA
+            # changes; `<fullname>-overrides`, which the chart never renders,
+            # holds the no-deploy revert (SYMPTOMS_PULSE_TLS_OVERRIDE=off).
+            - name: SYMPTOMS_PULSE_CA_CERT_PEM
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "symptoms.fullname" . }}-pulse-ca
+                  key: ca.crt
+            - name: SYMPTOMS_PULSE_CA_SHA256
+              value: {{ include "symptoms.pulseCABundle" . | sha256sum | trunc 16 | quote }}
+            - name: SYMPTOMS_PULSE_TLS_OVERRIDE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "symptoms.fullname" . }}-overrides
+                  key: SYMPTOMS_PULSE_TLS_OVERRIDE
+                  optional: true
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ include "symptoms.runtimeSecretName" . }}
@@ -101,6 +124,11 @@ spec:
             - name: tuist-symptoms-state
               mountPath: /var/run/secrets/tuist-symptoms-state
               readOnly: true
+            {{- if .Values.postgresql.clientTLS }}
+            - name: postgresql-ca
+              mountPath: /var/run/secrets/postgresql-ca
+              readOnly: true
+            {{- end }}
           startupProbe:
             httpGet:
               path: {{ .Values.probes.path }}
@@ -123,6 +151,15 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
+        {{- if .Values.postgresql.clientTLS }}
+        # Only ca.crt from CNPG's `<cluster>-ca` Secret, never ca.key.
+        - name: postgresql-ca
+          secret:
+            secretName: {{ include "symptoms.pgClusterName" . }}-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         # Presented to the Tuist server's state endpoint, which verifies it
         # with TokenReview for this audience. The kubelet rotates it in place.
         - name: tuist-symptoms-state

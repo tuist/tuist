@@ -112,6 +112,59 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert name == warm.name
   end
 
+  # Hosts report their warm VMs periodically, so right after a create claimed
+  # one the host still lists it. Without counting that claim, the second
+  # create went to the same host, waited for a CI slot and booted cold.
+  test "placement does not count a warm VM a create claimed since the host's last report", %{node: node} do
+    reported_at = DateTime.add(DateTime.utc_now(), -60)
+    warm_template = %{name: "macos", ready: true, tag: "image@sha256:abc", warm: ["8x8192"]}
+    # Each host has room for both Macs, so only the warm VM decides.
+    node = %{
+      node
+      | capacity: %{memory_bytes: 48 * 1024 * 1024 * 1024, cpus: 16},
+        admission: %{node.admission | "cpu_milli" => 16_000, "memory_bytes" => 48 * 1024 * 1024 * 1024}
+    }
+
+    warm = node |> Map.put(:templates, [warm_template]) |> Map.put(:warm_reported_at, reported_at)
+    cold = node |> Map.put(:name, "cold-#{System.unique_integer([:positive])}") |> Map.put(:warm_reported_at, reported_at)
+    nodes = [warm, cold]
+
+    stub(Nodes, :connected_nodes, fn -> nodes end)
+    stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
+
+    # One the host reported before its last report holds no listed warm VM.
+    earlier = sandbox(node_name: warm.name, state: :paused)
+    earlier_at = reported_at |> DateTime.add(-120) |> DateTime.truncate(:second)
+    Repo.update_all(from(s in Sandbox, where: s.id == ^earlier.id), set: [inserted_at: earlier_at])
+
+    assert {:ok, first} = MacosCapacity.place(sandbox())
+    assert first == warm.name
+    assert {:ok, second} = MacosCapacity.place(sandbox())
+    assert second == cold.name
+  end
+
+  # A host's template warm VM cannot serve a create from a disk snapshot,
+  # and a snapshot's warm VM cannot serve a plain create.
+  test "placement prefers a host with a warm VM of the disk snapshot a create clones", %{node: node} do
+    snapshot_id = Ecto.UUID.generate()
+    template_warm = %{node | templates: [%{name: "macos", ready: true, tag: "image@sha256:abc", warm: ["8x8192"]}]}
+
+    snapshot_warm =
+      node
+      |> Map.put(:name, "snap-#{System.unique_integer([:positive])}")
+      |> Map.put(:warm_snapshots, %{snapshot_id => ["8x8192"]})
+
+    nodes = [template_warm, snapshot_warm]
+
+    stub(Nodes, :connected_nodes, fn -> nodes end)
+    stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
+
+    assert {:ok, name} = MacosCapacity.place(sandbox(), fn _node -> true end, disk_snapshot: snapshot_id)
+    assert name == snapshot_warm.name
+    assert {:ok, name} = MacosCapacity.place(sandbox())
+    assert name == template_warm.name
+  end
+
   test "placement spreads creates across hosts by free slots, not host name", %{node: node} do
     # Sorted by name, ber1's hosts come before larch's.
     ber1 = %{node | name: "tuist-tuist-rack-fleet-ber1-runner-b03"}
@@ -150,7 +203,29 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
 
     assert log =~ "sandboxes: macOS placement"
     assert log =~ "shape=8x8192"
-    assert log =~ "hosts=b04=warm:refused_no_capacity_no_slot b05=grant_stale b06=chosen"
+    assert log =~ "hosts=b04=warm:no_slot b05=grant_stale b06=chosen"
+  end
+
+  test "placement tries a host whose slot a warm VM of another template holds after a host with an idle slot",
+       %{node: node} do
+    # larch a03 on 2026-12-09: the grant counted its warm VM of another
+    # template as room, and the host waited 45 s for it to go before
+    # refusing. Here it has more granted room than the host already running
+    # a sandbox, which only the warm VM's slot takes back.
+    other = %{name: "macos-other", ready: true, tag: "image@sha256:def", warm: ["8x24576", "8x24576"]}
+    evicting = %{node | name: "evicting-#{System.unique_integer([:positive])}", templates: node.templates ++ [other]}
+    busy = %{node | name: "busy-#{System.unique_integer([:positive])}"}
+    nodes = [evicting, busy]
+    stub(Nodes, :connected_nodes, fn -> nodes end)
+    stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
+    sandbox(node_name: busy.name, node_uid: "node-uid", state: :running, resident: true, vcpus: 4)
+
+    for _attempt <- 1..5 do
+      created = sandbox(vcpus: 4)
+      assert {:ok, name} = Capacity.place(created)
+      assert name == busy.name
+      created |> Repo.reload!() |> Repo.delete!()
+    end
   end
 
   test "turns on a running VM need no grant, even when CI closed it during the restore", %{node: node} do

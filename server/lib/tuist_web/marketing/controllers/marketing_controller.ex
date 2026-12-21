@@ -32,13 +32,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     |> assign_structured_data(get_website_structured_data())
     |> assign_structured_data(get_software_application_structured_data())
     |> assign(:head_title, dgettext("marketing", "Tuist — Faster builds and reliable tests for every build system"))
-    |> assign(
-      :head_description,
-      dgettext(
-        "marketing",
-        "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
-      )
-    )
+    |> assign(:head_description, platform_description())
     |> assign(
       :head_image,
       SocialCards.image_url("home")
@@ -487,12 +481,37 @@ defmodule TuistWeb.Marketing.MarketingController do
         :head_description,
         dgettext(
           "marketing",
-          "Tuist is build infrastructure for engineering teams and coding agents."
+          "Learn why Tuist builds CI runners, agent sandboxes, shared caching, and build and test insights for engineering teams."
         )
       )
       |> assign(:head_title, dgettext("marketing", "About Tuist: build infrastructure"))
 
     render(conn, :about, layout: false)
+  end
+
+  def wrapped(conn, _params) do
+    title = "Tuist Wrapped 2026: how teams built this year"
+
+    conn
+    |> assign_structured_data(
+      get_breadcrumbs_structured_data([
+        {"Tuist", Tuist.Environment.app_url(path: ~p"/")},
+        {"Wrapped 2026", Tuist.Environment.app_url(path: ~p"/wrapped")}
+      ])
+    )
+    |> assign(:head_title, title)
+    |> assign(
+      :head_description,
+      "See how teams used Tuist in 2026 to automate builds, reuse cached work and skip tests they didn't need to run."
+    )
+    |> assign(:head_image, SocialCards.image_url("wrapped"))
+    |> assign(:head_image_dimensions, {1200, 630})
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:english_only, true)
+    |> assign(:fixed_theme, "dark")
+    # A full-screen scene: no support chat bubble over the canvas.
+    |> assign(:support_chat_disabled?, true)
+    |> render(:wrapped, layout: false)
   end
 
   def brand(conn, _params) do
@@ -820,6 +839,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     "/cache",
     "/tests",
     "/runners",
+    "/sandboxes",
     "/globe",
     "/previews",
     "/download",
@@ -877,9 +897,17 @@ defmodule TuistWeb.Marketing.MarketingController do
         &sitemap_entry(Tuist.Docs.Paths.public_path_from_slug(&1), nil)
       )
 
+    zero_to_bazel_entries =
+      if Tuist.BazelMigrations.launched?(),
+        do: [sitemap_entry(TuistWeb.ZeroToBazel.path(), nil)],
+        else: []
+
     entries =
       localized_entries ++
-        case_study_entries ++ page_entries ++ guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries
+        [sitemap_entry("/wrapped", nil)] ++
+        case_study_entries ++
+        page_entries ++
+        guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries ++ zero_to_bazel_entries
 
     conn
     |> assign(:entries, Enum.uniq_by(entries, & &1.loc))
@@ -1093,6 +1121,30 @@ defmodule TuistWeb.Marketing.MarketingController do
     # Runners are billed per minute on every plan, so the node claims no free offer.
     |> assign_feature_structured_data(dgettext("marketing", "Runners"), description, "/runners", free: false)
     |> render(:runners, layout: false)
+  end
+
+  def sandboxes(conn, _params) do
+    description =
+      dgettext(
+        "marketing",
+        "Linux and macOS sandboxes for coding agents, next to your team's build cache. Sessions pause when idle and resume with their files intact."
+      )
+
+    conn
+    |> assign(:head_title, dgettext("marketing", "Sandboxes for coding agents · Tuist"))
+    # Rendered title card until a designed `sandboxes` card ships, as on the
+    # runners page.
+    |> assign(
+      :head_image,
+      SocialCards.head_image("sandboxes", fn ->
+        OpenGraph.image_path(:marketing, title: dgettext("marketing", "Sandboxes"))
+      end)
+    )
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:head_description, description)
+    # Sandboxes are billed per use like runners, so the node claims no free offer.
+    |> assign_feature_structured_data(dgettext("marketing", "Sandboxes"), description, "/sandboxes", free: false)
+    |> render(:sandboxes, layout: false)
   end
 
   def tests(conn, _params) do

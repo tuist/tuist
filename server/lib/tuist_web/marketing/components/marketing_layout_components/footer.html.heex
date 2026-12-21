@@ -3,12 +3,16 @@
     title: dgettext("marketing", "Features"),
     links: [
       %{
-        label: dgettext("marketing", "Cache"),
-        href: TuistWeb.Marketing.MarketingHTML.localized_href("/cache")
-      },
-      %{
         label: dgettext("marketing", "Runners"),
         href: TuistWeb.Marketing.MarketingHTML.localized_href("/runners")
+      },
+      %{
+        label: dgettext("marketing", "Sandboxes"),
+        href: TuistWeb.Marketing.MarketingHTML.localized_href("/sandboxes")
+      },
+      %{
+        label: dgettext("marketing", "Cache"),
+        href: TuistWeb.Marketing.MarketingHTML.localized_href("/cache")
       },
       %{
         label: dgettext("marketing", "Tests"),
@@ -73,7 +77,11 @@
   %{
     title: dgettext("marketing", "Community"),
     links: [
-      %{label: dgettext("marketing", "Slack"), href: "https://slack.tuist.dev", external: true},
+      %{
+        label: dgettext("marketing", "Discord"),
+        href: "https://discord.gg/VDX5Tq8x99",
+        external: true
+      },
       %{
         label: dgettext("marketing", "Discourse"),
         href: "https://community.tuist.dev",
@@ -140,8 +148,7 @@
         href: "https://www.linkedin.com/company/tuistio/",
         external: true
       },
-      %{label: "YouTube", href: "https://www.youtube.com/@tuistdev", external: true},
-      %{label: dgettext("marketing", "Videos"), href: "https://videos.tuist.dev", external: true}
+      %{label: "YouTube", href: "https://www.youtube.com/@tuistdev", external: true}
     ]
   },
   %{

@@ -7,7 +7,7 @@ defmodule Tuist.MCP.Components.Tools.AmpWorkspaceTools do
   # Connections grant CI access to the whole account, so reading them requires
   # the same account administration permission as the dashboard.
   def authorize_account(arguments, assigns),
-    do: MCPTool.resolve_and_authorize_account(arguments, assigns, :update, :account)
+    do: MCPTool.resolve_and_authorize_account(arguments, assigns, :agent_integrations_update, :account)
 
   def connection_schema do
     %{

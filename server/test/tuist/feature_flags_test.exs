@@ -47,6 +47,17 @@ defmodule Tuist.FeatureFlagsTest do
       end
     end
 
+    test "canary and production show Devin only with :devin_integration on top of a sandbox flag" do
+      account = %Account{id: 42}
+
+      for env <- [:can, :prod], on <- [[:sandboxes], [:devin_integration], [:linux_sandboxes, :devin_integration]] do
+        stub(Environment, :env, fn -> env end)
+        stub(FunWithFlags, :enabled?, fn flag, [for: ^account] -> flag in on end)
+
+        assert FeatureFlags.devin_integration_enabled?(account) == (on == [:linux_sandboxes, :devin_integration])
+      end
+    end
+
     test "development, test and staging enable every platform without a flag" do
       reject(FunWithFlags, :enabled?, 2)
 
@@ -54,6 +65,7 @@ defmodule Tuist.FeatureFlagsTest do
         stub(Environment, :env, fn -> env end)
         assert FeatureFlags.sandbox_platform_enabled?(%Account{id: 42}, platform)
         assert FeatureFlags.sandboxes_enabled?(%Account{id: 42})
+        assert FeatureFlags.devin_integration_enabled?(%Account{id: 42})
       end
     end
   end
@@ -147,35 +159,6 @@ defmodule Tuist.FeatureFlagsTest do
                  })
         end
       end
-    end
-  end
-
-  describe "test_impact_analysis_enabled?/2" do
-    test "canary and production require the account flag" do
-      account = %Account{id: 42, name: "tuist"}
-
-      for env <- [:can, :prod], flag? <- [true, false], build_system <- [:xcode, :once] do
-        stub(Environment, :env, fn -> env end)
-        stub(FunWithFlags, :enabled?, fn :test_impact_analysis, [for: ^account] -> flag? end)
-
-        assert FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: build_system}) == flag?
-      end
-    end
-
-    test "other environments enable it for projects with coverage only" do
-      account = %Account{id: 42, name: "tuist"}
-      stub(Environment, :env, fn -> :stag end)
-
-      assert FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: :xcode})
-      refute FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: :bazel})
-    end
-
-    test "a project without coverage never gets it, whatever the account flag" do
-      account = %Account{id: 42, name: "tuist"}
-      stub(Environment, :env, fn -> :prod end)
-      stub(FunWithFlags, :enabled?, fn :test_impact_analysis, [for: ^account] -> true end)
-
-      refute FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: :bazel})
     end
   end
 

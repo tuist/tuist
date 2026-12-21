@@ -42,10 +42,17 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   setup ran (`test_impact_line_sets`), which coverage carry adds for a test
   skipped on it (`Tuist.TestImpactAnalysis.Carry`).
   """
+  import Ecto.Query
+
+  alias Tuist.ClickHouse.Inserts
   alias Tuist.GitHistory
   alias Tuist.IngestRepo
+  alias Tuist.Leases
   alias Tuist.Projects.Project
   alias Tuist.Repo
+  alias Tuist.TestImpactAnalysis.Checkout
+  alias Tuist.TestImpactAnalysis.PendingFailure
+  alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.Coverage
@@ -64,10 +71,21 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   @read_rounds 4
   @match_chunk 20_000
   @retention_days 31
-  @settings [insert_quorum: "auto", insert_quorum_timeout: 10_000, select_sequential_consistency: 1, max_threads: 4]
+  # No quorum and no sequential consistency: both wait on Keeper while
+  # holding a connection. What a replica behind could get wrong is covered
+  # by `PendingFailure` (decisions) and `confirm_numbering!/3` (numbering).
+  @settings [max_threads: 4]
+  # The reads of the baseline's blobs (decisions and carry), as
+  # `Tuist.ClickHouseRepo` reads: ClickHouse doesn't notice a caller that
+  # stopped waiting and would compute such a read to the end, holding CPU
+  # that concurrent requests, such as shard plans, wait on. It stops them
+  # first, with TIMEOUT_EXCEEDED.
+  @blobs_read_opts [settings: @settings ++ [max_execution_time: 15], timeout: to_timeout(second: 20)]
   @write_timeout to_timeout(minute: 5)
-  # Inserts of a line numbering a quorum left unconfirmed, at most.
-  @quorum_attempts 3
+  # How long a writer waits for every replica to hold what it wrote.
+  @confirm_attempts 30
+  @confirm_interval_ms Application.compile_env(:tuist, [__MODULE__, :confirm_interval_ms], 1_000)
+  @pending_retention_seconds 86_400
   # Evidence rows a write reads at once. A run's writes go one part of its
   # suites at a time, so a statement's memory stays bounded however many
   # tests the run holds: its file sets grow with the part, about 155 MiB for
@@ -88,11 +106,15 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
 
   @doc """
   Records the evidence of a commit's runs: maps with `test_run_id`,
-  `git_commit_sha`, `scheme`, `platform`, `ran_at`, filtered by the caller to
-  clean, instrumented, processed runs whose evidence is whole.
+  `git_commit_sha`, `scheme`, `platform`, `ran_at` and, for a dirty run,
+  `checkout_key` (`Checkout.key/3`), filtered by the caller to
+  instrumented, processed runs whose evidence is whole
+  (`Tuist.TestImpactAnalysis.Fold`): versions are keyed by the blobs the run
+  executed, its working tree's when the checkout had uncommitted changes.
   """
   def record(%Project{} = project, runs) do
-    for run <- runs, Map.get(run, :git_dirty) != true, do: record_run(project, run)
+    confirm_pending(project.id)
+    for run <- runs, do: record_run(project, run)
 
     :ok
   end
@@ -104,21 +126,24 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     params = %{
       project_id: project.id,
       run_ids: [run.test_run_id],
+      run_pins: Coverage.report_pins(project.id, [run.test_run_id]),
       run_id: run.test_run_id,
       scope: scope(run.scheme, run.platform),
-      commit_sha: run.git_commit_sha,
+      commit_sha: Map.get(run, :checkout_key) || run.git_commit_sha,
       recorded_at: DateTime.to_naive(ran_at),
       epoch: epoch,
       sets_expire_at:
         epoch |> Date.add(7 + @retention_days) |> DateTime.new!(~T[00:00:00], "Etc/UTC") |> DateTime.to_unix()
     }
 
+    pending = open_pending(project.id, params)
     write_paths(project.id, params)
 
     for {low, high} <- parts(params),
         do: record_part(project.id, Map.merge(params, %{part_low: low, part_high: high}))
 
     prune(params)
+    if pending, do: confirm_failures(pending)
   rescue
     error ->
       Logger.warning("Recording the test evidence of run #{run.test_run_id} failed: #{Exception.message(error)}")
@@ -302,19 +327,21 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
 
   # Numbers the rows `select_sql` reads (`columns` of `types`, after the
   # project and epoch) and inserts them, one writer per project at a time.
-  # The next writer numbers from what this one inserted, so the insert's
-  # quorum is confirmed before the lock is released: an insert whose quorum
-  # timed out (UNKNOWN_STATUS_OF_INSERT, 319) is on the replica that took it
-  # alone, and a writer reading another replica would number its rows again.
-  # It's retried as the same rows, the same block, which a replicated table
-  # deduplicates while waiting for the original part's quorum. Running the
-  # numbering again instead could find the rows on the replica that took
-  # them, insert nothing, and release the lock with the quorum unconfirmed.
+  # The next writer numbers from what this one inserted, so the lease is
+  # released only once every replica holds the insert
+  # (`confirm_numbering!/2`): a writer reading a replica without it would
+  # number its rows again. A writer that gives up waiting raises, and its
+  # fold is retried.
+  #
+  # The writers take turns through the project's lease (`Tuist.Leases`),
+  # which holds no transaction or connection over the ClickHouse work and is
+  # renewed while it waits for the replicas. A writer waits for it as long as
+  # one numbering may take, then fails, and its fold is retried.
   defp numbering(project_id, params, table, columns, types, select_sql) do
-    {:ok, _} =
-      Repo.transaction(
-        fn ->
-          Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["test_impact_line_paths:#{project_id}"])
+    result =
+      Leases.with_lease(
+        "test_impact_line_paths:#{project_id}",
+        fn _holder ->
           %{rows: rows} = query!(select_sql, params, timeout: @write_timeout)
 
           if rows != [] do
@@ -327,13 +354,19 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
               |> IO.iodata_to_binary()
 
             insert_rows!("INSERT INTO #{table} (project_id, epoch, #{Enum.join(columns, ", ")}, expires_at)", body)
+            confirm_numbering!(table, params)
           end
+
+          :ok
         end,
-        timeout: (@quorum_attempts + 1) * @write_timeout
+        wait: 2 * @write_timeout
       )
+
+    if result == :busy, do: raise("Timed out waiting for the test evidence line numbering of project #{project_id}")
+    :ok
   end
 
-  defp insert_rows!(sql, body, attempt \\ 1) do
+  defp insert_rows!(sql, body) do
     IngestRepo.query!("#{sql} FORMAT RowBinary", body,
       settings: @settings,
       timeout: @write_timeout,
@@ -341,16 +374,147 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       encode: false,
       cast_params: []
     )
+  end
+
+  # Waits, still holding the numbering lease, until every replica holds as
+  # many of the project's week's rows of `table` as the others: numbering is
+  # serialized and each insert lands whole on the replica that took it, so
+  # replicas that agree all hold it, and the next writer numbers from it
+  # whichever replica it reads.
+  defp confirm_numbering!(table, params) do
+    sql = """
+    SELECT count() FROM #{Inserts.database()}.#{table}
+    WHERE project_id = {project_id:Int64} AND epoch = {epoch:Date}
+    """
+
+    if not replicas_agree?(sql, Map.take(params, [:project_id, :epoch])) do
+      raise "Not every replica holds the test evidence line numbering of project #{params.project_id} yet"
+    end
+  end
+
+  # Whether every replica answers `sql` alike, polling up to
+  # `@confirm_attempts` times. Always true without replicas.
+  defp replicas_agree?(sql, params, attempt \\ 1) do
+    cond do
+      Inserts.replicas() <= 1 ->
+        true
+
+      agree?(sql, params) ->
+        true
+
+      attempt >= @confirm_attempts ->
+        false
+
+      true ->
+        Process.sleep(@confirm_interval_ms)
+        replicas_agree?(sql, params, attempt + 1)
+    end
+  end
+
+  defp agree?(sql, params) do
+    %{rows: rows} = IngestRepo.query!(Inserts.on_every_replica(sql), params, settings: @settings)
+    answers = rows |> Enum.group_by(&hd/1, &tl/1) |> Map.values()
+    length(answers) == Inserts.replicas() and length(Enum.uniq(answers)) == 1
   rescue
-    error in Ch.Error ->
-      if error.code != 319 or attempt >= @quorum_attempts, do: reraise(error, __STACKTRACE__)
+    # A replica that can't be reached can't be counted on either.
+    error in [Ch.Error, DBConnection.ConnectionError, Mint.TransportError, Mint.HTTPError] ->
+      Logger.warning("Comparing test evidence across replicas failed: #{Exception.message(error)}")
+      false
+  end
 
-      Logger.info(
-        "The replicas didn't confirm a test evidence line numbering in time, inserting it again: " <>
-          Exception.message(error)
+  # Before a run with failures writes its evidence on a replicated cluster,
+  # records the tests it failed (`PendingFailure`): decisions select them
+  # until every replica holds their `failed` confirmations, since a replica
+  # behind would otherwise let an older `passed` one skip them. Nothing to
+  # protect for a run without failures, where a missing confirmation only
+  # makes a test run.
+  defp open_pending(project_id, params) do
+    if Inserts.replicas() > 1 do
+      %{rows: rows} =
+        query!(
+          """
+          SELECT DISTINCT toString(test_case_id) FROM test_case_runs
+          WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND test_case_id IS NOT NULL
+            AND (status = 'failure' OR is_flaky)
+          """,
+          params
+        )
+
+      if rows != [] do
+        now = DateTime.utc_now()
+
+        row = %{
+          project_id: project_id,
+          test_run_id: params.run_id,
+          scope: Decimal.new(params.scope),
+          failed_test_case_ids: Enum.map(rows, &hd/1),
+          recorded_at: DateTime.from_naive!(params.recorded_at, "Etc/UTC"),
+          confirmed_at: nil,
+          inserted_at: now
+        }
+
+        Repo.insert_all(PendingFailure, [row],
+          on_conflict: {:replace, [:scope, :failed_test_case_ids, :recorded_at, :confirmed_at, :inserted_at]},
+          conflict_target: [:project_id, :test_run_id]
+        )
+
+        row
+      end
+    end
+  end
+
+  # Confirms a pending row once every replica holds, for each of its tests,
+  # either the run's `failed` confirmation or a newer one (which a later
+  # run's own row covers), as many on each.
+  defp confirm_failures(pending) do
+    sql = """
+    SELECT uniqExact(test_case_id) FROM #{Inserts.database()}.test_evidence_confirmations
+    WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64} AND test_case_id IN {ids:Array(UUID)}
+      AND ((test_run_id = {run_id:UUID} AND status = 'failed') OR recorded_at > {recorded_at:DateTime64(6)})
+    """
+
+    params = %{
+      project_id: pending.project_id,
+      scope: Decimal.to_integer(pending.scope),
+      ids: pending.failed_test_case_ids,
+      run_id: pending.test_run_id,
+      recorded_at: DateTime.to_naive(pending.recorded_at)
+    }
+
+    if replicas_agree?(sql, params) do
+      Repo.update_all(
+        from(p in PendingFailure, where: p.project_id == ^pending.project_id and p.test_run_id == ^pending.test_run_id),
+        set: [confirmed_at: DateTime.utc_now()]
       )
+    else
+      Logger.info("Not every replica holds the failed test evidence of run #{pending.test_run_id} yet")
+    end
+  end
 
-      insert_rows!(sql, body, attempt + 1)
+  # Confirms the project's rows a fold left pending, and drops the old ones.
+  defp confirm_pending(project_id) do
+    cutoff = DateTime.add(DateTime.utc_now(), -@pending_retention_seconds, :second)
+    Repo.delete_all(from(p in PendingFailure, where: p.project_id == ^project_id and p.inserted_at < ^cutoff))
+
+    from(p in PendingFailure, where: p.project_id == ^project_id and is_nil(p.confirmed_at))
+    |> Repo.all()
+    |> Enum.each(&confirm_failures/1)
+  end
+
+  @doc """
+  The tests runs failed in the scope whose `failed` confirmations not every
+  replica holds yet, `%{test_case_id => {:failed, test_run_id}}`: a decision
+  selects them whatever the confirmations it read say.
+  """
+  def pending_failures(project_id, scope) do
+    from(p in PendingFailure,
+      where: p.project_id == ^project_id and p.scope == ^Decimal.new(scope) and is_nil(p.confirmed_at),
+      order_by: [asc: p.recorded_at],
+      select: {p.test_run_id, p.failed_test_case_ids}
+    )
+    |> Repo.all()
+    |> Enum.flat_map(fn {run_id, ids} -> Enum.map(ids, &{&1, {:failed, run_id}}) end)
+    |> Map.new()
   end
 
   defp line_paths_sql do
@@ -424,7 +588,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     line_report AS (
       SELECT DISTINCT path FROM coverage_run_files
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
-        AND (test_run_id, shard_index, inserted_at) IN (#{Coverage.pinned_reports_sql()})
+        AND #{Coverage.pinned_reports_sql("run_pins")}
     )
     """
   end
@@ -481,7 +645,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     ),
     cases AS (
       SELECT assumeNotNull(test_case_id) AS test_case_id, any(module_name) AS m, any(suite_name) AS s, any(name) AS n,
-        max(status = 'success') AS passed, max(status = 'failure') AS failed, max(is_flaky) AS flaky
+        max(status = 'success') AS passed, max(status = 'failure') AS failed, max(is_flaky) AS flaky,
+        max(coverage_evidence = 'own') AS own
       FROM test_case_runs
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND test_case_id IS NOT NULL
         AND #{suite_part_sql("concat(module_name, '\\x1F', suite_name)")}
@@ -508,6 +673,10 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       INNER JOIN test_own AS o ON o.test_key = concat(c.m, '\\x1F', c.s, '\\x1F', c.n)
       LEFT JOIN suite_setup AS su ON su.suite_key = concat(c.m, '\\x1F', c.s)
       LEFT JOIN suite_test_files AS tf ON tf.suite_key = concat(c.m, '\\x1F', c.s)
+      -- Only tests ingestion recorded with evidence of their own: a report
+      -- whose evidence insert failed can leave part of its rows behind, and
+      -- a test whose files they split would be keyed by some of them.
+      WHERE c.own
     ),
     report_maps AS (
       SELECT CAST((groupArray(path), groupArray(blob)), 'Map(String, String)') AS blobs,
@@ -529,9 +698,28 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   end
 
   # The blob of every repository file the pinned reports of the runs in
-  # `{param}` hold, as CTE `name` (`path`, `blob`, `is_test`).
-  defp blobs_sql(name, param) do
-    pinned = String.replace(Coverage.pinned_reports_sql(), "{run_ids:Array(UUID)}", "{#{param}:Array(UUID)}")
+  # `{param}` hold, as CTE `name` (`path`, `blob`, `is_test`); the reports'
+  # pins are in `{param}_pins` (`Coverage.report_pins/2`). With `paths`, a
+  # subquery, only those files: a read that compares a few files' blobs
+  # doesn't read the rest.
+  #
+  # Such a read matches the layouts by those files' `(path, layout_id)`
+  # pairs: the table is sorted by path, so it reads only their granules
+  # instead of the week's layouts, every version of every file. A read of
+  # every file doesn't: the runs' files are in nearly every granule, and the
+  # pairs would only be read twice.
+  defp blobs_sql(name, param, paths \\ nil) do
+    {only, only_f} =
+      if paths do
+        {"""
+         AND (path, layout_id) IN (
+           SELECT path, layout_id FROM coverage_run_files
+           WHERE project_id = {project_id:Int64} AND test_run_id IN {#{param}:Array(UUID)} AND path IN (#{paths})
+         )
+         """, "AND f.path IN (#{paths})"}
+      else
+        {"", ""}
+      end
 
     """
     #{name} AS (
@@ -542,10 +730,11 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         WHERE project_id = {project_id:Int64} AND (epoch, layout_id) IN (
           SELECT epoch, layout_id FROM coverage_run_files
           WHERE project_id = {project_id:Int64} AND test_run_id IN {#{param}:Array(UUID)}
-        )
+        ) #{only}
       ) AS l ON l.path = f.path AND l.layout_id = f.layout_id
       WHERE f.project_id = {project_id:Int64} AND f.test_run_id IN {#{param}:Array(UUID)} AND f.in_repository
-        AND (f.test_run_id, f.shard_index, f.inserted_at) IN (#{pinned})
+        AND #{Coverage.pinned_reports_sql(String.replace(param, "_ids", "_pins"), "f")}
+        #{only_f}
       GROUP BY f.path
     )
     """
@@ -572,28 +761,44 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   recorded it.
   """
   def verdicts(project, request, baseline) do
+    # The request's own diff, never the copy it stored, which a replica
+    # behind the write would read as no change at all.
+    {paths_sql, paths_params} = Storage.strings_param("diff_paths", Enum.map(request.diff, & &1.path))
+    {statuses_sql, statuses_params} = Storage.strings_param("diff_statuses", Enum.map(request.diff, & &1.status))
+    {blobs_sql, blobs_params} = Storage.strings_param("diff_blobs", Enum.map(request.diff, &(Map.get(&1, :blob) || "")))
+    diff_sql = "arrayZip(#{paths_sql}, #{statuses_sql}, #{blobs_sql})"
+    diff_params = paths_params |> Map.merge(statuses_params) |> Map.merge(blobs_params)
+    base_run_pins = Coverage.report_pins(project.id, baseline.test_run_ids)
+
     read = fn ids, refused ->
       {ids_sql, ids_params} = Storage.array_param("ids", "Array(UUID)", if(ids == :all, do: [], else: ids))
+
+      # A read past refused commits asks about a few tests, so only their
+      # files' blobs are read. The first asks about every test, whose files
+      # are most of the baseline's: restricting it would read the file sets
+      # twice for nothing.
+      base_paths =
+        if ids != :all do
+          """
+          SELECT arrayJoin(paths) FROM test_evidence_filesets FINAL
+          WHERE project_id = {project_id:Int64} AND fileset_id IN (SELECT fileset_id FROM candidates)
+          """
+        end
 
       Enum.map(
         Storage.query!(
           """
-          WITH #{blobs_sql("base", "base_run_ids")},
-          diff AS (
-            SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
-            FROM (
-              SELECT changed_files FROM test_impact_diffs
-              WHERE project_id = {project_id:Int64} AND commit_sha = {commit_sha:String} AND baseline_sha = {baseline_sha:String}
-              LIMIT 1
-            )
-            ARRAY JOIN changed_files AS f
-          ),
-          candidates AS (
+          WITH candidates AS (
             SELECT test_case_id, fileset_id, state_digest FROM test_evidence_versions FINAL
             WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64} AND module_name IN {modules:Array(String)}
               AND ({all:Bool} OR test_case_id IN (SELECT arrayJoin(#{ids_sql})))
             ORDER BY created_at DESC, fileset_id, state_digest
             LIMIT {versions:UInt32} BY test_case_id
+          ),
+          #{blobs_sql("base", "base_run_ids", base_paths)},
+          diff AS (
+            SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
+            FROM (SELECT arrayJoin(#{diff_sql}) AS f)
           ),
           digests AS (
             SELECT fileset_id, #{digest_sql("p", "head")} AS digest, countIf(head = '') AS missing
@@ -623,22 +828,24 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
               AND (test_case_id, fileset_id, state_digest) IN (SELECT test_case_id, fileset_id, state_digest FROM matched)
             GROUP BY test_case_id, commit_sha
           )
-          ORDER BY commit_sha = {baseline_sha:String} DESC, at DESC
+          ORDER BY splitByChar('~', commit_sha)[1] = {baseline_sha:String} DESC, at DESC
           LIMIT {commits:UInt32} BY test_case_id
           """,
-          Map.merge(ids_params, %{
+          ids_params
+          |> Map.merge(diff_params)
+          |> Map.merge(%{
             project_id: project.id,
             scope: scope(baseline.scheme, baseline.platform),
             modules: request.requested_modules,
             versions: @versions_per_test,
             commits: @commits_per_test,
-            commit_sha: request.commit_sha,
             baseline_sha: baseline.commit_sha,
             base_run_ids: baseline.test_run_ids,
+            base_run_pins: base_run_pins,
             all: ids == :all,
             refused: refused
           }),
-          settings: @settings
+          @blobs_read_opts
         ).rows,
         fn [id, sha, status, at, run_id] ->
           %{test_case_id: id, commit_sha: sha, status: status(status), recorded_at: at, test_run_id: run_id}
@@ -646,9 +853,19 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       )
     end
 
-    check = fn shas ->
+    # A confirmation sits at a checkout key (`Checkout.key/3`): it counts
+    # when its uncommitted tracked files are the baseline's and its commit's
+    # tracked files are too.
+    digest = Map.get(request, :baseline_tracked_digest, "")
+
+    check = fn keys ->
+      split = Map.new(keys, &{&1, Checkout.split(&1)})
+      shas = for {_key, {sha, ^digest}} <- split, uniq: true, do: sha
       valid = valid_commits(project, request, baseline, shas)
-      Map.new(shas, &{&1, if(MapSet.member?(valid, &1), do: :ok, else: :tracked_file_changed)})
+
+      Map.new(split, fn {key, {sha, key_digest}} ->
+        {key, if(key_digest == digest and MapSet.member?(valid, sha), do: :ok, else: :tracked_file_changed)}
+      end)
     end
 
     {confirmations, _refused} = confirmed(read, check, :all, @validated_commits)
@@ -659,6 +876,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       newest = Enum.max_by(found, & &1.recorded_at, NaiveDateTime)
       {id, {newest.status, newest.test_run_id}}
     end)
+    |> Map.merge(pending_failures(project.id, scope(baseline.scheme, baseline.platform)))
   end
 
   # The confirmations `read.(ids, refused)` returns (each test's confirmations
@@ -847,25 +1065,54 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   @doc """
   The blobs of `paths` in the checkout an impact run decided (`commit_sha`,
   `baseline_sha`, `baseline_run_ids`): its baseline runs' blobs with its
-  stored diff applied, as the decision compared them. A path neither holds,
-  or one the diff deletes, is left out.
+  stored diff applied (`Runs.diff_sha/1`, a dirty checkout's own), as the
+  decision compared them. A run that took its diff from Git file state
+  (`server_diff`) and was recorded before such diffs were stored takes it
+  again (`Runs.server_diff/1`). When the diff is gone (expired, or Git no
+  longer knows either commit's files), nothing is returned rather than the
+  baseline's blobs for paths the commit changed. A path neither holds, or
+  one the diff deletes, is left out.
   """
   def checkout_blobs(_project_id, _run, []), do: %{}
 
   def checkout_blobs(project_id, %{baseline_run_ids: [_ | _]} = run, paths) do
+    case decided_diff(project_id, run) do
+      %{changed_files: files} ->
+        # Only the diff's entries for the paths asked about are joined.
+        asked = MapSet.new(paths)
+        files = Enum.filter(files, &MapSet.member?(asked, &1.path))
+        {paths_sql, paths_params} = Storage.strings_param("diff_paths", Enum.map(files, & &1.path))
+        {statuses_sql, statuses_params} = Storage.strings_param("diff_statuses", Enum.map(files, & &1.status))
+        {blobs_sql, blobs_params} = Storage.strings_param("diff_blobs", Enum.map(files, &(&1.blob || "")))
+
+        diff = """
+        SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
+        FROM (SELECT arrayJoin(arrayZip(#{paths_sql}, #{statuses_sql}, #{blobs_sql})) AS f)
+        """
+
+        params = paths_params |> Map.merge(statuses_params) |> Map.merge(blobs_params)
+        checkout_blobs(project_id, run, paths, {diff, params})
+
+      nil ->
+        %{}
+    end
+  end
+
+  def checkout_blobs(_project_id, _run, _paths), do: %{}
+
+  defp decided_diff(project_id, run) do
+    case Storage.get_diff(project_id, Runs.diff_sha(run), run.baseline_sha) do
+      {:ok, diff} -> diff
+      {:error, :not_found} -> if Map.get(run, :server_diff), do: Runs.server_diff(run)
+    end
+  end
+
+  defp checkout_blobs(project_id, run, paths, {diff_sql, diff_params}) do
     {paths_sql, paths_params} = Storage.array_param("paths", "Array(String)", paths)
 
     """
-    WITH #{blobs_sql("base", "base_run_ids")},
-    diff AS (
-      SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
-      FROM (
-        SELECT changed_files FROM test_impact_diffs
-        WHERE project_id = {project_id:Int64} AND commit_sha = {commit_sha:String} AND baseline_sha = {baseline_sha:String}
-        LIMIT 1
-      )
-      ARRAY JOIN changed_files AS f
-    )
+    WITH #{blobs_sql("base", "base_run_ids", "SELECT arrayJoin(#{paths_sql})")},
+    diff AS (#{diff_sql})
     SELECT p, head FROM (
       SELECT x.p AS p, if(d.path != '', if(d.status = 'D', '', d.blob), b.blob) AS head
       FROM (SELECT arrayJoin(#{paths_sql}) AS p) AS x
@@ -876,19 +1123,18 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     WHERE head != ''
     """
     |> Storage.query!(
-      Map.merge(paths_params, %{
+      paths_params
+      |> Map.merge(diff_params)
+      |> Map.merge(%{
         project_id: project_id,
-        commit_sha: run.commit_sha,
-        baseline_sha: run.baseline_sha,
-        base_run_ids: run.baseline_run_ids
+        base_run_ids: run.baseline_run_ids,
+        base_run_pins: Coverage.report_pins(project_id, run.baseline_run_ids)
       }),
-      settings: @settings
+      @blobs_read_opts
     )
     |> Map.fetch!(:rows)
     |> Map.new(fn [path, blob] -> {path, blob} end)
   end
-
-  def checkout_blobs(_project_id, _run, _paths), do: %{}
 
   # The commits whose tracked files are the baseline's. The request's own
   # check already found the checkout's tracked files equal to the baseline's.
@@ -914,7 +1160,10 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         true
 
       true ->
-        case GitHistory.changed_files(baseline.repository_id, sha, baseline.commit_sha, match: matcher.include_pattern) do
+        changed =
+          GitHistory.changed_files(baseline.repository_id, sha, baseline.commit_sha, match: matcher.include_pattern)
+
+        case changed do
           files when is_list(files) -> TrackedFiles.reject_excluded(matcher, files) == []
           _unknown -> false
         end

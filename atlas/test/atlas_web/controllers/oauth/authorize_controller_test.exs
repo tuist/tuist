@@ -323,6 +323,7 @@ defmodule AtlasWeb.Oauth.AuthorizeControllerTest do
           "http://[::1]:8080/cb",
           "dev.tuist.atlas://oauth-callback",
           "cursor://anysphere.cursor-retrieval/oauth/user-atlas/callback",
+          "https://ampcode.com/auth/mcp/callback",
           "https://claude.ai/api/mcp/auth_callback",
           "https://claude.com/api/mcp/auth_callback",
           "https://chatgpt.com/connector_platform_oauth_redirect",
@@ -339,6 +340,9 @@ defmodule AtlasWeb.Oauth.AuthorizeControllerTest do
           ["https://claude.ai:8443/api/mcp/auth_callback"],
           # Other pages on allowlisted hosts (open redirects, user content).
           ["https://claude.ai/cb"],
+          ["https://ampcode.com/threads/T-1"],
+          ["https://ampcode.com/auth/mcp/callback/extra"],
+          ["https://ampcode.com/auth/mcp/callback?next=https://attacker.example"],
           ["https://claude.ai/api/mcp/auth_callback/extra"],
           ["https://claude.ai/api/mcp/auth_callback?next=https://attacker.example"],
           ["https://chatgpt.com/share/abc"],

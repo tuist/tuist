@@ -2,9 +2,13 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.GitHistory
+  alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.FileChanges
   alias Tuist.Projects
+  alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.Workers.PublishCoverageWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -116,6 +120,10 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
 
     repository = GitHistory.repository_id(user.account.id, @remote)
     assert %{files_count: 2, truncated: false} = CoverageFixtures.listing(repository, @a)
+
+    # Read once the graph places the commit and its file changes are written.
+    GitHistory.record_commits(repository, "sha1", [CoverageFixtures.commit(@a, [], 0)])
+    CoverageFixtures.write_file_changes(repository, @a)
     assert Enum.map(GitHistory.commit_files(repository, @a), & &1.path) == ["Package.resolved", "Sources/A.swift"]
   end
 
@@ -187,7 +195,8 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
     }
 
     stub(Tuist.Storage, :generate_upload_url, fn key, _account -> "https://storage.test/" <> key end)
-    stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+    # A written commit's uploads are kept, so it can be written again once it moves.
+    reject(&Tuist.Storage.delete_object/2)
 
     missing = fn shas ->
       conn
@@ -223,6 +232,16 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
              %{path: "Sources/A.swift", git_blob_id: "a2"},
              %{path: "run.sh", git_blob_id: "s1"}
            ]
+
+    # Its rows gone, as when it moves up its own ref, it is written again from its upload.
+    stub(PublishCoverageWorker, :download, fn _key, path, _account, _limit -> File.write!(path, uploads.b) end)
+
+    Repo.update_all(from(l in CommitListing, where: l.repository_id == ^repository and l.sha == @b),
+      set: [changes_ref_id: nil, changes_position: nil, changes_expires_at: nil]
+    )
+
+    assert FileChanges.write(repository, @b) == :written
+    assert repository |> GitHistory.commit_files(@b) |> Enum.map(& &1.git_blob_id) == ["r1", "a2", "s1"]
 
     # A released client asking for the listing finds it known.
     assert conn
@@ -324,6 +343,27 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
              |> json_response(:ok) == %{"missing_commits" => [@a], "missing_files" => [], "pending_files" => []}
     end
 
+    test "inflate a body past 1MB only for a request whose credential authenticates", %{user: user, project: project} do
+      # Whitespace keeps the JSON valid while the body inflates past 1MB.
+      body = deflate(JSON.encode!(%{repository_url: @remote, shas: [@a]}) <> String.duplicate(" ", 1_000_000))
+      url = git_history_url(user, project, "/missing")
+      {:ok, token, _} = Tuist.Guardian.encode_and_sign(user, %{}, token_type: "access_token")
+
+      deflated_conn = fn authorization ->
+        build_conn()
+        |> put_req_header("content-type", "application/json")
+        |> put_req_header("content-encoding", "deflate")
+        |> put_req_header("authorization", authorization)
+      end
+
+      assert "Bearer #{token}"
+             |> deflated_conn.()
+             |> post(url, body)
+             |> json_response(:ok) == %{"missing_commits" => [@a], "missing_files" => [], "pending_files" => []}
+
+      assert_error_sent(413, fn -> "Bearer not-a-credential" |> deflated_conn.() |> post(url, body) end)
+    end
+
     test "take at most the project's window of commits, in one request", %{conn: conn, user: user, project: project} do
       {:ok, project} = Projects.update_project(project, %{git_history_window_commits: 1})
       shas = [@a, @b]
@@ -358,17 +398,18 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
 
   test "reports a diff whose write is queued as pending, neither missing nor known, and writes it on the next upload",
        %{conn: conn, user: user, project: project} do
-    commits = %{
-      repository_url: @remote,
-      object_format: "sha1",
-      commits: [
-        %{sha: @a, parents: [], committed_at: "2026-09-01T00:00:00Z"},
-        %{sha: @b, parents: [@a], committed_at: "2026-09-01T00:01:00Z"}
-      ],
-      branch_heads: [%{branch: "main", sha: @b}]
-    }
+    commits = fn commits, head ->
+      body = %{
+        repository_url: @remote,
+        object_format: "sha1",
+        commits: commits,
+        branch_heads: [%{branch: "main", sha: head}]
+      }
 
-    assert conn |> post(git_history_url(user, project, "/commits"), commits) |> response(:no_content)
+      assert conn |> post(git_history_url(user, project, "/commits"), body) |> response(:no_content)
+    end
+
+    commits.([%{sha: @a, parents: [], committed_at: "2026-09-01T00:00:00Z"}], @a)
     stub(Tuist.Storage, :generate_upload_url, fn key, _account -> "https://storage.test/" <> key end)
     stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
 
@@ -391,15 +432,12 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
 
     assert upload.(@a, "100644 blob a1\tSources/A.swift\0", nil) == %{"status" => "written"}
 
-    # Another write holds the repository's lock.
-    stub(FileChanges, :write, fn _repository, _sha -> :busy end)
+    # The graph doesn't place the commit yet.
     assert upload.(@b, ":100644 100644 a1 a2 M\0Sources/A.swift\0", @a) == %{"status" => "queued"}
     assert files_missing.([@b]) == %{"missing" => [], "pending" => [@b]}
 
-    # The job, or an upload meanwhile, writes it.
-    stub(FileChanges, :write, fn repository, sha ->
-      call_original(FileChanges, :write, [repository, sha])
-    end)
+    # The job, or an upload once it is placed, writes it.
+    commits.([%{sha: @b, parents: [@a], committed_at: "2026-09-01T00:01:00Z"}], @b)
 
     stub(PublishCoverageWorker, :download, fn _key, path, _account, _limit ->
       File.write!(path, deflate(""))

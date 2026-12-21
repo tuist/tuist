@@ -30,6 +30,10 @@ message ServerCapabilities {
   string safe_literal_allowlist_version = 11;
   reserved 12;
   reserved "live_url_template";
+  // Optional extensions the server can ingest AND project. Clients must not
+  // send dependency inventories unless this contains dependency_inventory.v1.
+  // Declared licenses also require dependency_inventory.declared_license.v1.
+  repeated string supported_features = 13;
 }
 
 message ArgvHashKey {
@@ -124,6 +128,8 @@ message RunEvent {
 
     GraphCompiled      graph_compiled      = 20;
     TargetInstance     target_instance     = 21;
+    DependencyInventoryChunk dependency_inventory_chunk = 22;
+    DependencyInventoryCompleted dependency_inventory_completed = 23;
 
     TargetQueued       target_queued       = 30;
     TargetStarted      target_started      = 31;
@@ -159,6 +165,69 @@ message RunEvent {
   }
 }
 
+// One inventory per selected root/capability scope. Replays use normal run/seq
+// idempotency. Missing inventories and missing completion mean unknown coverage.
+message DependencyInventoryChunk {
+  string scope_id = 1;
+  uint32 chunk_index = 2;
+  repeated ResolvedDependency dependencies = 3;
+}
+
+message ResolvedDependency {
+  string namespace = 1;
+  string name = 2;
+  // Exact resolved version, never a range. Empty for unversioned sources.
+  string version = 3;
+  // SHA-256 of the resolver's versioned credential-free canonical source.
+  bytes source_id = 4;
+  string revision = 5;
+  // Absent for sources without a verified public advisory lookup mapping.
+  OsvCoordinate osv = 6;
+  // Send only with dependency_inventory.declared_license.v1 capability.
+  DeclaredLicense declared_license = 7;
+}
+
+// Optional declaration from the exact resolved package's metadata. Absence is
+// "Not reported", never permission, a license-file match or a compliance result.
+// Both fields require a non-whitespace character, at most 1024 UTF-8 bytes,
+// and no Unicode control characters (general category Cc).
+message DeclaredLicense {
+  // Verbatim, including SPDX AND/OR/WITH and parentheses. No normalization.
+  string declaration = 1;
+  // Resolver-owned metadata locator, without source URLs or absolute paths.
+  string provenance = 2;
+}
+
+message OsvCoordinate {
+  string ecosystem = 1;
+  string name = 2;
+  string version = 3;
+}
+
+message DependencyInventoryCoverage {
+  // Opaque resolver-instance fingerprint, scoped to this project.
+  string resolver_id = 1;
+  // Versioned mapping/selection contract. Interpreted by the resolver, not core.
+  string resolver_family = 2;
+}
+
+message DependencyInventoryCompleted {
+  string scope_id = 1;
+  uint32 chunk_count = 2;
+  uint64 dependency_count = 3;
+  InventoryState state = 4;
+  repeated DependencyInventoryCoverage coverage = 5;
+  // Completeness concerns ONLY these selected resolver instances, not all
+  // possible dependencies or ecosystems in the build. Receivers must also
+  // verify contiguous chunks, distinct identity count, and absence of conflicts.
+}
+
+enum InventoryState {
+  INVENTORY_STATE_UNSPECIFIED = 0;
+  INVENTORY_STATE_COMPLETE = 1;
+  INVENTORY_STATE_INCOMPLETE = 2;
+}
+
 message RunStarted {
   string once_version = 1;
   string protocol_version = 2;
@@ -192,7 +261,7 @@ message TestRunContext {
   string external_group_id = 1;
   // Nonnegative coordinator partition, meaningful only with an external group.
   uint32 partition_index = 2;
-  // Original portable Once plan identity, shared by all assigned partitions.
+  // Original portable Struo plan identity, shared by all assigned partitions.
   string plan_id = 3;
   // Native semantic batch identity, never a case identity or worker number.
   string batch_id = 4;

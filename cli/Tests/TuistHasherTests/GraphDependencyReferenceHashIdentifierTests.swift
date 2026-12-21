@@ -3,8 +3,10 @@ import Testing
 import TuistCore
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistHasher
 
+@Suite(.coverageAttribution)
 struct GraphDependencyReferenceHashIdentifierTests {
     @Test func product_reference_identifier_uses_target_and_product_name() {
         // Given

@@ -63,15 +63,15 @@ defmodule Tuist.Vault.Reencryption do
   whose `webhook_url_encrypted` is a base64 ciphertext.
   """
   def embedded_tables do
-    [
+    for table <- ["automation_account_rules", "automation_alerts"] do
       %{
         prefix: nil,
-        table: "automation_alerts",
+        table: table,
         primary_key: ["id"],
         columns: ["recovery_actions", "trigger_actions"],
         kind: :webhook_actions
       }
-    ]
+    end
   end
 
   @doc """

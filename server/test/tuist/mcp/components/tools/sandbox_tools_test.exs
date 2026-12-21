@@ -6,30 +6,45 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
   alias Tuist.FeatureFlags
   alias Tuist.MCP.Components.Tools.ArchiveSandbox
   alias Tuist.MCP.Components.Tools.BootSandboxDevice
+  alias Tuist.MCP.Components.Tools.CancelSandboxCommand
   alias Tuist.MCP.Components.Tools.CreateSandbox
   alias Tuist.MCP.Components.Tools.CreateSandboxDevice
+  alias Tuist.MCP.Components.Tools.CreateSandboxSnapshot
+  alias Tuist.MCP.Components.Tools.CreateSimulator
   alias Tuist.MCP.Components.Tools.DeleteSandbox
   alias Tuist.MCP.Components.Tools.DeleteSandboxDevice
+  alias Tuist.MCP.Components.Tools.DeleteSandboxSnapshot
   alias Tuist.MCP.Components.Tools.GetPrebuild
   alias Tuist.MCP.Components.Tools.GetSandbox
   alias Tuist.MCP.Components.Tools.GetSandboxAnalytics
   alias Tuist.MCP.Components.Tools.GetSandboxDeviceUI
   alias Tuist.MCP.Components.Tools.GetSandboxScreenshot
+  alias Tuist.MCP.Components.Tools.GetSandboxSettings
+  alias Tuist.MCP.Components.Tools.GetSandboxSnapshot
+  alias Tuist.MCP.Components.Tools.GetSandboxUsage
   alias Tuist.MCP.Components.Tools.LaunchSandboxApp
   alias Tuist.MCP.Components.Tools.ListPrebuilds
   alias Tuist.MCP.Components.Tools.ListSandboxDevices
   alias Tuist.MCP.Components.Tools.ListSandboxes
+  alias Tuist.MCP.Components.Tools.ListSandboxSnapshots
   alias Tuist.MCP.Components.Tools.OpenSandboxURL
+  alias Tuist.MCP.Components.Tools.ReadSandboxCommand
+  alias Tuist.MCP.Components.Tools.RunSandboxCommand
   alias Tuist.MCP.Components.Tools.SendSandboxDeviceInput
+  alias Tuist.MCP.Components.Tools.StartSandboxCommand
+  alias Tuist.MCP.Components.Tools.UpdateSandboxSettings
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.SandboxCommand
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
   setup do
@@ -57,6 +72,34 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     assert %{"structuredContent" => %{"bucket" => "day", "concurrency" => %{"limits" => %{"vcpus" => 32}}}} =
              GetSandboxAnalytics.call(conn, %{"account_handle" => account.name})
+
+    assert %{"structuredContent" => %{"currency" => "USD", "macos" => %{"cents_per_minute" => 5}}} =
+             GetSandboxUsage.call(conn, %{"account_handle" => account.name})
+  end
+
+  test "members read the sandbox settings; only admins change them", %{account: account, conn: conn} do
+    args = %{"account_handle" => account.name, "member_limit_enabled" => true, "running_sandboxes_per_member" => 2}
+
+    stub(Tuist.Authorization, :authorize, fn
+      :sandboxes_write, :subject, %{id: id} when id == account.id -> :ok
+      _action, :subject, _account -> {:error, :forbidden}
+    end)
+
+    assert %{"structuredContent" => %{"member_limit_enabled" => false}} =
+             GetSandboxSettings.call(conn, %{"account_handle" => account.name})
+
+    assert %{"isError" => true} = UpdateSandboxSettings.call(conn, args)
+    refute Repo.reload!(account).sandbox_member_limit_enabled
+
+    stub(Tuist.Authorization, :authorize, fn _action, :subject, %{id: id} when id == account.id -> :ok end)
+
+    assert %{"structuredContent" => %{"member_limit_enabled" => true, "running_sandboxes_per_member" => 2}} =
+             UpdateSandboxSettings.call(conn, args)
+
+    assert %{"isError" => true, "content" => [%{"text" => text}]} =
+             UpdateSandboxSettings.call(conn, %{"account_handle" => account.name, "running_sandboxes_per_member" => nil})
+
+    assert text =~ "code: invalid_input"
   end
 
   test "prebuild tools return retained metadata and output with account authorization", %{
@@ -68,7 +111,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed", stderr: "setup error", logs_available: true)
 
     stub(Tuist.Authorization, :authorize, fn action, :subject, %{id: id}
-                                             when id == account.id and action in [:sandboxes_write, :account_update] ->
+                                             when id == account.id and
+                                                    action in [:sandboxes_write, :account_sandbox_settings_update] ->
       :ok
     end)
 
@@ -86,6 +130,44 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     end)
 
     assert %{"isError" => true} = ListPrebuilds.call(conn, %{"account_handle" => account.name})
+  end
+
+  test "create_simulator logs who created it", %{account: account} do
+    user = AccountsFixtures.user_fixture()
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+
+    devices = %{
+      "devices" => %{
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [
+          %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}
+        ]
+      }
+    }
+
+    stub(Tuist.Authorization, :authorize, fn :sandboxes_write, ^user, %{id: id} when id == account.id -> :ok end)
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}
+    end)
+
+    Logger.put_module_level(Sandboxes, :info)
+
+    {result, log} =
+      with_log([level: :info], fn ->
+        CreateSimulator.call(%Plug.Conn{assigns: %{current_user: user}}, %{
+          "account_handle" => account.name,
+          "device" => "iPhone 18 Pro"
+        })
+      end)
+
+    assert %{"structuredContent" => %{"id" => id, "sandbox_id" => sandbox_id}} = result
+
+    assert log =~
+             "sandboxes: simulator #{id} (iPhone 18 Pro) created on #{sandbox_id} of account #{account.id} by user #{user.id}"
   end
 
   describe "an account member who isn't an administrator" do
@@ -142,6 +224,43 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
       assert %{"structuredContent" => %{"bucket" => "day"}} =
                GetSandboxAnalytics.call(conn, %{"account_handle" => account.name})
+    end
+
+    test "snapshots a sandbox and creates sandboxes from the snapshot", %{account: account, conn: conn} do
+      stub(Tuist.Environment, :sandbox_archive_after_hours, fn -> 24 end)
+
+      stub(Nodes, :connected_nodes, fn -> [%{name: "node-a", disk: %{}, templates: [%{name: "default", ready: true}]}] end)
+
+      stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
+      source = sandbox_fixture(account: account, state: :paused, paused_at: DateTime.utc_now(), node_name: "node-a")
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+      expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == source.id -> {:ok, %{}} end)
+      handle = %{"account_handle" => account.name}
+
+      assert %{"structuredContent" => %{"id" => snapshot_id, "status" => "saving", "sandbox_id" => source_id}} =
+               CreateSandboxSnapshot.call(conn, Map.merge(handle, %{"sandbox_id" => source.id, "name" => "seeded"}))
+
+      assert source_id == source.id
+
+      assert %{"structuredContent" => %{"snapshots" => [%{"id" => ^snapshot_id, "name" => "seeded"}]}} =
+               ListSandboxSnapshots.call(conn, handle)
+
+      assert %{"structuredContent" => %{"id" => ^snapshot_id}} =
+               GetSandboxSnapshot.call(conn, Map.put(handle, "snapshot_id", snapshot_id))
+
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{from_disk_snapshot: ^snapshot_id}, _opts ->
+        {:ok, %{"template_tag" => "sha-abc"}}
+      end)
+
+      assert %{"structuredContent" => %{"state" => "running"}} =
+               CreateSandbox.call(conn, Map.put(handle, "snapshot_id", snapshot_id))
+
+      expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: ^snapshot_id}, _opts -> {:ok, %{}} end)
+
+      assert %{"structuredContent" => %{"id" => ^snapshot_id, "deleted" => true}} =
+               DeleteSandboxSnapshot.call(conn, Map.put(handle, "snapshot_id", snapshot_id))
     end
 
     test "a viewer can't use sandboxes", %{account: account, viewer_conn: conn} do
@@ -268,7 +387,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   describe "simulator tools" do
     setup %{account: account} do
       user = AccountsFixtures.user_fixture()
-      stub(Tuist.Authorization, :authorize, fn _action, %Tuist.Accounts.User{}, _account -> :ok end)
+      stub(Tuist.Authorization, :authorize, fn _action, %User{}, _account -> :ok end)
       sandbox = sandbox_fixture(account: account, platform: :darwin, template: "macos")
 
       %{
@@ -331,16 +450,18 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       text = "x\"; rm -rf ~; echo \""
 
       expect(Sandboxes, :exec, 3, fn %Sandbox{id: ^id}, ["/bin/bash", "-c", script], opts ->
-        assert script == Devices.input_script()
+        assert script == Devices.batch_script()
         refute script =~ "rm -rf"
-        send(self(), {:env, opts[:env]})
-        {:ok, %{exit_code: 0, stdout: udid, stderr: ""}}
+        %{"ops" => ops} = JSON.decode!(opts[:env]["TUIST_OPS"])
+        send(self(), {:batch, opts[:env]["TUIST_DEVICE"], ops})
+        results = Enum.map(ops, fn _op -> %{"ok" => true} end)
+        {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: udid, results: results, failed: nil}), stderr: ""}}
       end)
 
       assert %{"structuredContent" => %{"input" => "type", "device" => ^udid}} =
                SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "type", "text" => text}))
 
-      assert_received {:env, %{"TUIST_INPUT" => "type", "TUIST_TEXT" => ^text, "TUIST_DEVICE" => "booted"}}
+      assert_received {:batch, "booted", [%{"op" => "type", "text" => ^text}]}
 
       SendSandboxDeviceInput.call(
         conn,
@@ -354,19 +475,96 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
         })
       )
 
-      assert_received {:env,
-                       %{
-                         "TUIST_X" => "200",
-                         "TUIST_Y" => "600.5",
-                         "TUIST_END_X" => "200",
-                         "TUIST_END_Y" => "0",
-                         "TUIST_DEVICE" => "iPhone 17 Pro"
-                       }}
+      assert_received {:batch, "iPhone 17 Pro",
+                       [%{"op" => "swipe", "x" => 200, "y" => 600.5, "end_x" => 200, "end_y" => 0}]}
 
-      # An element wins over coordinates.
+      # An element wins over coordinates, and waits 5 seconds unless told otherwise.
       SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "tap", "label" => "General", "x" => 1, "y" => 2}))
-      assert_received {:env, %{"TUIST_LABEL" => "General"} = env}
-      refute Map.has_key?(env, "TUIST_X")
+      assert_received {:batch, _device, [%{"op" => "tap", "label" => "General", "wait_ms" => 5000} = op]}
+      refute Map.has_key?(op, "x")
+    end
+
+    test "then_describe answers the settled screen with ready inputs", %{conn: conn, args: args} do
+      field = fn label, value ->
+        %{"type" => "TextField", "AXLabel" => label, "AXValue" => value, "enabled" => true, "frame" => frame(20, 200)}
+      end
+
+      before_tree = [%{"type" => "Application", "AXLabel" => "App", "frame" => frame(0, 0, 402, 874), "children" => []}]
+
+      after_tree = [
+        %{
+          "type" => "Application",
+          "AXLabel" => "App",
+          "frame" => frame(0, 0, 402, 874),
+          "children" => [
+            %{"type" => "StaticText", "AXLabel" => "Sign in", "frame" => frame(20, 80)},
+            field.("Email", nil),
+            %{
+              "type" => "Button",
+              "AXLabel" => "Continue",
+              "AXUniqueId" => "continue",
+              "enabled" => false,
+              "frame" => frame(20, 400),
+              "children" => [%{"type" => "StaticText", "AXLabel" => "Continue", "frame" => frame(20, 400)}]
+            }
+          ]
+        }
+      ]
+
+      expect(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        assert [
+                 %{"op" => "describeUI"},
+                 %{"op" => "tap", "id" => "sign-in"},
+                 %{"op" => "settle"},
+                 %{"op" => "describeUI"}
+               ] =
+                 JSON.decode!(opts[:env]["TUIST_OPS"])["ops"]
+
+        results = [
+          %{"ok" => true, "tree" => before_tree},
+          %{"ok" => true, "element" => %{"type" => "Button", "id" => "sign-in"}},
+          %{"ok" => true, "settled" => true, "waited_ms" => 640},
+          %{"ok" => true, "tree" => after_tree}
+        ]
+
+        {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: "UDID", results: results, failed: nil}), stderr: ""}}
+      end)
+
+      assert %{
+               "structuredContent" => %{
+                 "element" => %{"id" => "sign-in"},
+                 "screen" => %{
+                   "changed" => true,
+                   "settled" => true,
+                   "settle_ms" => 640,
+                   "affordances" => [%{"type" => "TextField", "input" => %{"input" => "fill", "label" => "Email"}}],
+                   "disabled" => [%{"type" => "Button", "id" => "continue"}],
+                   "text" => ["Sign in"]
+                 }
+               }
+             } =
+               SendSandboxDeviceInput.call(
+                 conn,
+                 Map.merge(args, %{"input" => "tap", "id" => "sign-in", "then_describe" => true})
+               )
+    end
+
+    test "an ambiguous label sends nothing and names every match", %{conn: conn, args: args} do
+      matches = [
+        %{"type" => "Button", "label" => "Next", "id" => "next-top", "frame" => frame(0, 100, 100, 40)},
+        %{"type" => "Button", "label" => "Next", "frame" => frame(0, 700, 100, 40)}
+      ]
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+        result = %{"ok" => false, "error" => "element_ambiguous", "message" => "2 elements match.", "matches" => matches}
+        {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: "UDID", results: [result], failed: 0}), stderr: ""}}
+      end)
+
+      assert %{"isError" => true, "content" => [%{"text" => "code: element_ambiguous\n" <> text}]} =
+               SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "tap", "label" => "Next"}))
+
+      assert text =~ ~s|a Button "Next" (id "next-top") at (50, 120)|
+      assert text =~ ~s|a Button "Next" at (50, 720)|
     end
 
     test "an incomplete input fails before anything runs in the sandbox", %{conn: conn, args: args} do
@@ -384,8 +582,12 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "a missing element and an image without AXe have their own codes", %{conn: conn, args: args} do
       stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
-        exit_code = if opts[:env]["TUIST_LABEL"], do: 8, else: 7
-        {:ok, %{exit_code: exit_code, stdout: "", stderr: ""}}
+        if opts[:env]["TUIST_OPS"] do
+          result = %{"ok" => false, "error" => "element_not_found", "message" => "No element on screen has it."}
+          {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: "U", results: [result], failed: 0}), stderr: ""}}
+        else
+          {:ok, %{exit_code: 7, stdout: "", stderr: ""}}
+        end
       end)
 
       assert %{"isError" => true, "content" => [%{"text" => "code: element_not_found\n" <> _}]} =
@@ -417,8 +619,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "the log names the kind of input, never its text", %{conn: conn, args: args} do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
-      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "UDID", stderr: ""}} end)
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+        {:ok, %{exit_code: 0, stdout: JSON.encode!(%{device: "U", results: [%{"ok" => true}], failed: nil}), stderr: ""}}
+      end)
 
       log =
         capture_log([level: :info], fn ->
@@ -443,7 +647,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
       expect(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
         assert opts[:env] == %{"TUIST_DEVICE" => "iPhone 18 Pro", "TUIST_SESSION" => "T-0192abc"}
-        {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+        {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}
       end)
 
       assert %{"structuredContent" => %{"id" => ^udid, "name" => "iPhone 18 Pro", "state" => "Booted"}} =
@@ -487,7 +691,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "only admins reach the devices of a sandbox that serves an integration", %{conn: conn, account: account} do
       stub(Tuist.Authorization, :authorize, fn
-        :account_update, _subject, _account -> {:error, :forbidden}
+        :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}
         _action, _subject, _account -> :ok
       end)
 
@@ -506,7 +710,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       sandbox_id: id
     } do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "dev.tuist.App", stderr: ""}} end)
       app_path = "/Users/runner/secret-checkout/App.app"
       url = "myapp://callback?token=url-secret-1"
@@ -530,7 +733,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "the log names the OAuth client and issuer of the token, never the token", %{account: account, args: args} do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       issuer = AccountsFixtures.user_fixture()
       client_id = Ecto.UUID.generate()
       {:ok, bearer, _claims} = Tuist.Guardian.encode_and_sign(issuer, %{"client_id" => client_id})
@@ -598,4 +800,302 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
                LaunchSandboxApp.call(conn, Map.put(args, "app_path", app_path))
     end
   end
+
+  test "a member reaches inside a sandbox only with cache access that covers its grant, as through the API" do
+    organization = AccountsFixtures.organization_fixture()
+    # Members may only read this account's cache.
+    {:ok, account} = Tuist.Accounts.update_account(organization.account, %{cache_write_policy: :tokens_only})
+    member = AccountsFixtures.user_fixture()
+    Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+
+    # A repository Mac: its boot signs a CI session in, on every project.
+    mac =
+      [account: account, platform: :darwin, template: "macos"]
+      |> sandbox_fixture()
+      |> Ecto.Changeset.change(guest_grant: %{"all_projects" => true, "scopes" => ["ci"]})
+      |> Repo.update!()
+
+    # How an OAuth client's call arrives: an `mcp` token and the user who granted it.
+    conn = %Plug.Conn{
+      assigns: %{
+        current_subject: %AuthenticatedAccount{account: account, scopes: ["mcp"], all_projects: true},
+        current_user: member
+      }
+    }
+
+    args = %{"account_handle" => account.name, "sandbox_id" => mac.id}
+    reject(Commands, :start, 2)
+    reject(Commands, :read, 3)
+
+    for {tool, extra} <- [
+          {StartSandboxCommand, %{"command" => "cat ~/.config/tuist/credentials"}},
+          {RunSandboxCommand, %{"command" => "cat ~/.config/tuist/credentials"}},
+          {ReadSandboxCommand, %{"command_id" => Ecto.UUID.generate()}}
+        ] do
+      assert %{"isError" => true, "content" => [%{"text" => "code: forbidden\n" <> _}]} =
+               tool.call(conn, Map.merge(args, extra))
+    end
+  end
+
+  test "with creator-only access, the command and device tools reach inside only the creator's sandbox" do
+    admin = AccountsFixtures.user_fixture()
+    organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+    account = organization.account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
+    creator = AccountsFixtures.user_fixture()
+    :ok = Tuist.Accounts.add_user_to_organization(creator, organization, role: :user)
+
+    mac =
+      sandbox_fixture(account: account, platform: :darwin, template: "macos", created_by_user_id: creator.id)
+
+    args = %{"account_handle" => account.name, "sandbox_id" => mac.id}
+    # How an OAuth client's call arrives: an `mcp` token and the user who granted it.
+    mcp_conn = fn user ->
+      %Plug.Conn{
+        assigns: %{
+          current_subject: %AuthenticatedAccount{account: account, scopes: ["mcp"], all_projects: true, issued_by: user},
+          current_user: user
+        }
+      }
+    end
+
+    test_pid = self()
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      send(test_pid, :guest_reached)
+      {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+    end)
+
+    reject(Commands, :start, 2)
+
+    for {tool, extra} <- [
+          {ListSandboxDevices, %{}},
+          {GetSandboxScreenshot, %{}},
+          {StartSandboxCommand, %{"command" => "env"}}
+        ] do
+      assert %{"isError" => true, "content" => [%{"text" => "code: forbidden\n" <> text}]} =
+               tool.call(mcp_conn.(admin), Map.merge(args, extra))
+
+      assert text =~ "limits sandboxes to their creator"
+    end
+
+    refute_received :guest_reached
+
+    refute match?(
+             %{"content" => [%{"text" => "code: forbidden" <> _}]},
+             ListSandboxDevices.call(mcp_conn.(creator), args)
+           )
+
+    assert_received :guest_reached
+  end
+
+  describe "command tools" do
+    setup %{account: account} do
+      user = AccountsFixtures.user_fixture()
+      stub(Tuist.Authorization, :authorize, fn _action, %User{}, _account -> :ok end)
+      sandbox = sandbox_fixture(account: account, platform: :darwin, template: "macos")
+
+      %{
+        conn: %Plug.Conn{assigns: %{current_user: user}},
+        user: user,
+        args: %{"account_handle" => account.name, "sandbox_id" => sandbox.id},
+        sandbox: sandbox
+      }
+    end
+
+    test "a start runs the caller's command detached, credentialed as them, and logs it without the command", %{
+      conn: conn,
+      user: user,
+      account: account,
+      args: args,
+      sandbox: %Sandbox{id: id}
+    } do
+      Logger.put_module_level(Sandboxes, :info)
+      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+      command_id = Ecto.UUID.generate()
+      now = DateTime.utc_now(:second)
+
+      expect(Commands, :start, fn %Sandbox{id: ^id}, params ->
+        assert params == %{
+                 command: "xcodebuild -secret-flag build",
+                 cwd: "/Users/runner/work/tuist",
+                 id: command_id,
+                 timeout_ms: 5_400_000,
+                 started_by: user
+               }
+
+        {:ok,
+         %{
+           id: command_id,
+           command: params.command,
+           cwd: params.cwd,
+           stdin: false,
+           status: "running",
+           exit_code: nil,
+           started_at: now,
+           deadline_at: DateTime.add(now, 5400),
+           finished_at: nil
+         }}
+      end)
+
+      log =
+        capture_log([level: :info], fn ->
+          assert %{"structuredContent" => %{"id" => ^command_id, "status" => "running"}} =
+                   StartSandboxCommand.call(
+                     conn,
+                     Map.merge(args, %{
+                       "command" => "xcodebuild -secret-flag build",
+                       "cwd" => "/Users/runner/work/tuist",
+                       "command_id" => command_id,
+                       "timeout_seconds" => 5400
+                     })
+                   )
+        end)
+
+      assert log =~ "sandboxes: mcp start_command in #{id} of account #{account.id} by user #{user.id}"
+      refute log =~ "secret-flag"
+    end
+
+    test "reads continue from the offsets the previous read returned", %{
+      conn: conn,
+      account: account,
+      args: args,
+      sandbox: sandbox
+    } do
+      command =
+        Repo.insert!(%SandboxCommand{
+          id: Ecto.UUID.generate(),
+          sandbox_id: sandbox.id,
+          account_id: account.id,
+          command: "make",
+          deadline_at: DateTime.add(DateTime.utc_now(:second), 3600)
+        })
+
+      expect(Sandboxes, :exec, fn %Sandbox{}, ["/bin/bash", "-c", _script], opts ->
+        assert opts[:env]["TUIST_STDOUT_OFFSET"] == "10"
+        assert opts[:env]["TUIST_STDERR_OFFSET"] == "4"
+        assert opts[:env]["TUIST_WAIT"] == "25"
+        {:ok, %{exit_code: 0, stdout: "exited 0 15 4 - -\nhello", stderr: ""}}
+      end)
+
+      assert %{
+               "structuredContent" => %{
+                 "status" => "exited",
+                 "exit_code" => 0,
+                 "stdout" => "hello",
+                 "stderr" => "",
+                 "stdout_offset" => 15,
+                 "stderr_offset" => 4,
+                 "complete" => true
+               }
+             } =
+               ReadSandboxCommand.call(
+                 conn,
+                 Map.merge(args, %{"command_id" => command.id, "stdout_offset" => 10, "stderr_offset" => 4})
+               )
+
+      assert %{"isError" => true, "content" => [%{"text" => "code: not_found\nCommand not found."}]} =
+               CancelSandboxCommand.call(conn, Map.put(args, "command_id", Ecto.UUID.generate()))
+    end
+
+    test "a run that outlives its timeout is cancelled, then the tail of its output is read", %{
+      conn: conn,
+      args: args,
+      sandbox: %Sandbox{id: id}
+    } do
+      test = self()
+      command_id = Ecto.UUID.generate()
+      size = 100 * 1024
+      sizes = %{status: "running", stdout_size: size, stderr_size: 10}
+
+      expect(Commands, :start, fn %Sandbox{id: ^id}, params ->
+        # The command's own deadline is only a backstop behind the cancel.
+        assert params.timeout_ms == 35_000
+        refute Map.has_key?(params, :id)
+        {:ok, %{id: command_id}}
+      end)
+
+      expect(Commands, :read, 3, fn %Sandbox{id: ^id}, ^command_id, opts ->
+        cond do
+          opts[:wait_seconds] == 5 ->
+            send(test, :wait)
+            {:ok, sizes}
+
+          opts[:wait_seconds] == 0 ->
+            send(test, :sizes)
+            {:ok, %{sizes | status: "cancelled"}}
+
+          true ->
+            send(test, :tail)
+            # The tail: the last 64 KiB of stdout, all of the short stderr.
+            assert opts[:stdout_offset] == size - 64 * 1024
+            assert opts[:stderr_offset] == 0
+            # The cut landed inside a character; a real one later stays.
+            {:ok, %{status: "cancelled", exit_code: nil, stdout: "\uFFFD\uFFFDtail \uFFFD", stderr: "warning"}}
+        end
+      end)
+
+      expect(Commands, :cancel, fn %Sandbox{id: ^id}, ^command_id ->
+        send(test, :cancel)
+        {:ok, %{}}
+      end)
+
+      assert %{
+               "structuredContent" => %{
+                 "id" => ^command_id,
+                 "status" => "cancelled",
+                 "exit_code" => nil,
+                 "stdout" => "tail \uFFFD",
+                 "stderr" => "warning",
+                 "stdout_truncated" => true,
+                 "stderr_truncated" => false,
+                 "timed_out" => true
+               }
+             } = RunSandboxCommand.call(conn, Map.merge(args, %{"command" => "sleep 600", "timeout_seconds" => 5}))
+
+      calls = for _ <- 1..4, do: receive(do: (call -> call), after: (0 -> nil))
+      assert calls == [:wait, :cancel, :sizes, :tail]
+    end
+
+    test "a run that ends while it is being cancelled did not time out", %{conn: conn, args: args} do
+      command_id = Ecto.UUID.generate()
+      stub(Commands, :start, fn _sandbox, _params -> {:ok, %{id: command_id}} end)
+      stub(Commands, :cancel, fn _sandbox, _id -> {:ok, %{}} end)
+
+      stub(Commands, :read, fn _sandbox, _id, opts ->
+        status = if opts[:wait_seconds] == 5, do: "running", else: "exited"
+        {:ok, %{status: status, exit_code: 0, stdout_size: 3, stderr_size: 0, stdout: "ok\n", stderr: ""}}
+      end)
+
+      assert %{"structuredContent" => %{"status" => "exited", "exit_code" => 0, "timed_out" => false}} =
+               RunSandboxCommand.call(conn, Map.merge(args, %{"command" => "true", "timeout_seconds" => 5}))
+    end
+
+    test "a run that fails after its command started cancels the command", %{conn: conn, args: args} do
+      command_id = Ecto.UUID.generate()
+      stub(Commands, :start, fn _sandbox, _params -> {:ok, %{id: command_id}} end)
+      stub(Commands, :read, fn _sandbox, _id, _opts -> {:error, :node_disconnected} end)
+      expect(Commands, :cancel, fn _sandbox, ^command_id -> {:error, :node_disconnected} end)
+
+      assert %{"isError" => true} = RunSandboxCommand.call(conn, Map.put(args, "command", "make"))
+    end
+
+    test "only admins run commands in a sandbox that serves an integration", %{conn: conn, account: account} do
+      stub(Tuist.Authorization, :authorize, fn
+        :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}
+        _action, _subject, _account -> :ok
+      end)
+
+      orb = sandbox_fixture(account: account, platform: :darwin, template: "macos", amp_orb_id: "orb-2")
+      reject(Commands, :start, 2)
+
+      assert %{"isError" => true, "content" => [%{"text" => "code: forbidden\n" <> _}]} =
+               StartSandboxCommand.call(conn, %{
+                 "account_handle" => account.name,
+                 "sandbox_id" => orb.id,
+                 "command" => "cat ~/.claude/work-order"
+               })
+    end
+  end
+
+  defp frame(x, y, width \\ 200, height \\ 44), do: %{"x" => x, "y" => y, "width" => width, "height" => height}
 end

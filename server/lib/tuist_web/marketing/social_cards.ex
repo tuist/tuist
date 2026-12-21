@@ -1,7 +1,7 @@
 defmodule TuistWeb.Marketing.SocialCards do
   @moduledoc """
   The marketing pages' Open Graph images: one designed card per page,
-  shipped as a static 1920x1080 PNG under `priv/static/marketing/images/og/`.
+  shipped as a static PNG under `priv/static/marketing/images/og/`.
 
   A page with a card always uses it; pages without one keep their rendered
   title card. Per-item pages (blog posts, changelog
@@ -9,7 +9,7 @@ defmodule TuistWeb.Marketing.SocialCards do
   generated images; the docs card is the docs landing page's only.
   """
 
-  @cards ~w(home about brand download pricing blog cache tests compute previews customers changelog newsletter community docs imprint privacy openness security cookies terms longevity data-act-addendum data-processing-addendum service-level-addendum trademark-guidelines)
+  @cards ~w(home about brand download pricing blog cache tests compute previews customers changelog newsletter community docs imprint privacy openness security cookies terms longevity data-act-addendum data-processing-addendum service-level-addendum trademark-guidelines wrapped)
 
   @doc """
   Whether a designed card exists for `card`.

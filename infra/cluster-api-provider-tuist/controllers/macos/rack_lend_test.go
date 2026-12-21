@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -90,14 +91,14 @@ func lendingHost(mutate ...func(*infrav1.RackHost)) *infrav1.RackHost {
 	}}, mutate...)...)
 }
 
-func bootstrappedMachine(name string) *infrav1.RackAppleSiliconMachine {
-	return rackMachine(name, func(m *infrav1.RackAppleSiliconMachine) {
+func bootstrappedMachine(name string, mutate ...func(*infrav1.RackAppleSiliconMachine)) *infrav1.RackAppleSiliconMachine {
+	return rackMachine(name, append([]func(*infrav1.RackAppleSiliconMachine){func(m *infrav1.RackAppleSiliconMachine) {
 		m.Status.Conditions = clusterv1.Conditions{{
 			Type:               BootstrappedCondition,
 			Status:             corev1.ConditionTrue,
 			LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour)),
 		}}
-	})
+	}}, mutate...)...)
 }
 
 func newLendingReconciler(t *testing.T, borrower client.Client, objs ...runtime.Object) (*RackAppleSiliconMachineReconciler, *handOver) {
@@ -107,7 +108,17 @@ func newLendingReconciler(t *testing.T, borrower client.Client, objs ...runtime.
 	r.Borrowers = staticBorrowers{"staging": borrower}
 	h := &handOver{}
 	r.handOverRuntime = h.fn
+	r.sandboxState = noSandboxes
 	return r, h
+}
+
+func noSandboxes(context.Context, bootstrap.Config) ([]string, string, error) { return nil, "", nil }
+
+// sandboxesLeft lists the given sandbox state until cleared.
+type sandboxesLeft struct{ items []string }
+
+func (s *sandboxesLeft) fn(context.Context, bootstrap.Config) ([]string, string, error) {
+	return s.items, "", nil
 }
 
 func getLease(t *testing.T, c client.Client, name string) *infrav1.RackHostLease {
@@ -274,6 +285,42 @@ func TestLendHandsTheRuntimeOverOnceDrained(t *testing.T) {
 	}
 }
 
+// Sandboxes left on the host are bound to this env's Node; the borrower's
+// tart-kubelet would refuse every VM over them. The lend waits, with the host
+// still this env's, until the server has archived them.
+func TestLendWaitsForTheHostsSandboxesToBeArchived(t *testing.T) {
+	borrower := newBorrowerCluster(t)
+	machine := bootstrappedMachine("ber1-0")
+	r, h := newLendingReconciler(t, borrower, lendingHost(), machine,
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "ber1-0"}})
+	left := &sandboxesLeft{items: []string{"journal:4e33", "vm:sbx-4e33"}}
+	r.sandboxState = left.fn
+	lend(t, r, machine)
+	setLeaseStatus(t, borrower, "mini-01", func(s *infrav1.RackHostLeaseStatus) {
+		s.State = infrav1.LeaseAccepted
+		s.SSHPublicKey = leaseKey(t)
+	})
+
+	if gate := lend(t, r, machine); !gate.stop || gate.result.RequeueAfter == 0 {
+		t.Fatalf("gate = %+v, want the lend held and requeued", gate)
+	}
+	if len(h.calls) != 0 {
+		t.Fatalf("handed over with sandboxes on the host: %+v", h.calls)
+	}
+	if err := r.Get(context.Background(), types.NamespacedName{Name: "ber1-0"}, &corev1.Node{}); err != nil {
+		t.Fatalf("the local Node was retired before the sandboxes left (err %v)", err)
+	}
+	if rec := getHost(t, r, "mini-01").Status.Lease; !strings.Contains(rec.Message, "journal:4e33") {
+		t.Fatalf("lease message = %q, want the sandboxes named", rec.Message)
+	}
+
+	left.items = nil
+	lend(t, r, machine)
+	if len(h.calls) != 1 {
+		t.Fatalf("handovers = %+v once the sandboxes were archived, want one", h.calls)
+	}
+}
+
 // A key the borrower rotated is authorized before the borrower uses it.
 func TestLentHostGetsTheBorrowersRotatedKey(t *testing.T) {
 	borrower := newBorrowerCluster(t)
@@ -330,8 +377,10 @@ func TestReturnWaitsForTheBorrowerToRelease(t *testing.T) {
 	}
 }
 
-// Once released, the runtime is taken back: the lease key goes, this env
-// owns the runtime again, and bootstrap pushes it with a fresh tailnet login.
+// Once released, the runtime is taken back: the lease key goes and this env
+// owns the runtime again. The borrower could leave anything on the host as the
+// SSH user, who has passwordless sudo, so the host is not bootstrapped here
+// until a reinstall started after the return has erased it.
 func TestReturnReclaimsTheRuntimeOnceReleased(t *testing.T) {
 	borrower := newBorrowerCluster(t)
 	machine := bootstrappedMachine("ber1-0")
@@ -346,15 +395,11 @@ func TestReturnReclaimsTheRuntimeOnceReleased(t *testing.T) {
 	lend(t, r, machine)
 	setLeaseStatus(t, borrower, "mini-01", func(s *infrav1.RackHostLeaseStatus) { s.State = infrav1.LeaseReleased })
 
-	gate := lend(t, r, machine)
-	if gate.stop || !gate.takeOver {
-		t.Fatalf("gate = %+v, want bootstrap to run with a fresh tailnet login", gate)
+	if gate := lend(t, r, machine); !gate.stop || gate.takeOver {
+		t.Fatalf("gate = %+v, want the reclaimed host held for its erase", gate)
 	}
 	if len(h.calls) != 2 || h.calls[1].owner != "production" || h.calls[1].key != "" {
 		t.Fatalf("handovers = %+v, want the runtime back to production with no lease key", h.calls)
-	}
-	if conditions.IsTrue(machine, BootstrappedCondition) {
-		t.Fatal("the reclaimed host is not bootstrapped again")
 	}
 	if rec := getHost(t, r, "mini-01").Status.Lease; rec == nil || rec.State != infrav1.LendingReclaimed {
 		t.Fatalf("host lease record = %+v, want Reclaimed until bootstrap succeeds", rec)
@@ -363,9 +408,110 @@ func TestReturnReclaimsTheRuntimeOnceReleased(t *testing.T) {
 		t.Fatalf("the lease survived the return (err %v)", err)
 	}
 
+	for range 2 {
+		if gate := lend(t, r, machine); !gate.stop || gate.takeOver || gate.skipDrift {
+			t.Fatalf("gate = %+v, want nothing bootstrapped on a returned host before it is erased", gate)
+		}
+	}
+	if conditions.IsTrue(machine, BootstrappedCondition) || conditions.GetReason(machine, BootstrappedCondition) != "EraseRequired" || machine.Status.Phase != "AwaitingErase" {
+		t.Fatalf("machine = %s/%s, want AwaitingErase with EraseRequired", machine.Status.Phase, conditions.GetReason(machine, BootstrappedCondition))
+	}
+
+	// A reinstall that started before the return erased nothing the borrower did.
+	since := getHost(t, r, "mini-01").Status.Lease.Since
+	machine.Status.OSUpdate = &infrav1.OSUpdateStatus{Reinstall: true, Phase: OSUpdatePhaseSucceeded, StartedAt: &metav1.Time{Time: since.Add(-time.Hour)}}
+	if gate := lend(t, r, machine); gate.takeOver {
+		t.Fatalf("gate = %+v, want a reinstall from before the return not to count", gate)
+	}
+	// Nor does an in-place update after it.
+	machine.Status.OSUpdate = &infrav1.OSUpdateStatus{Phase: OSUpdatePhaseSucceeded, StartedAt: &metav1.Time{Time: since.Add(time.Hour)}}
+	if gate := lend(t, r, machine); gate.takeOver {
+		t.Fatalf("gate = %+v, want an in-place update not to count as an erase", gate)
+	}
+
+	machine.Status.OSUpdate = &infrav1.OSUpdateStatus{Reinstall: true, Phase: OSUpdatePhaseBootstrapping, StartedAt: &metav1.Time{Time: since.Add(time.Minute)}}
+	if gate := lend(t, r, machine); gate.stop || !gate.takeOver {
+		t.Fatalf("gate = %+v, want bootstrap to run with a fresh tailnet login once the host is erased", gate)
+	}
+
 	r.finishReclaim(context.Background(), getHost(t, r, "mini-01"))
 	if rec := getHost(t, r, "mini-01").Status.Lease; rec != nil {
 		t.Fatalf("host lease record = %+v after the bootstrap, want none", rec)
+	}
+}
+
+// The erase a returned host waits for runs end to end from the lending gate:
+// the host has no Node here to cordon, the borrower's tailnet state is not
+// kept, and the host is bootstrapped once its new key is trusted.
+func TestReturnedHostIsErasedThenBootstrapped(t *testing.T) {
+	borrower := newBorrowerCluster(t)
+	machine := bootstrappedMachine("ber1-0", func(m *infrav1.RackAppleSiliconMachine) {
+		m.OwnerReferences = []metav1.OwnerReference{{APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine", Name: osUpdateTestOwner, UID: "owner-uid"}}
+	})
+	host := lendingHost(func(h *infrav1.RackHost) {
+		h.Spec.LendTo = ""
+		h.Status.Lease = &infrav1.RackHostLending{Borrower: "staging", State: infrav1.LendingReclaimed, Since: &metav1.Time{Time: time.Now().Add(-time.Minute)}}
+	})
+	r, _ := newLendingReconciler(t, borrower, host, machine, ownerMachine())
+	fake := newFakeOSUpdateHost()
+	fake.version, fake.hostKey = "26.7", "SHA256:pinned"
+	fake.tailscaleState = []byte(`{"_machinekey":"staging"}`)
+	r.osUpdateDial = func(_, _ string, _ []byte, known string) (osUpdateHost, error) {
+		if known != "" && known != fake.hostKey {
+			return nil, fmt.Errorf("%w: expected %s, got %s", bootstrap.ErrHostKeyMismatch, known, fake.hostKey)
+		}
+		return fake, nil
+	}
+	conditions.MarkFalse(machine, BootstrappedCondition, "Reclaimed", clusterv1.ConditionSeverityInfo, "returned")
+	machine.Annotations = map[string]string{OSReinstallAnnotation: "26.7"}
+
+	for i := 0; i < 8 && (machine.Status.OSUpdate == nil || machine.Status.OSUpdate.Phase != OSUpdatePhaseErasing || len(fake.erases) == 0); i++ {
+		if gate := lend(t, r, machine); !gate.stop || gate.takeOver {
+			t.Fatalf("gate = %+v while erasing", gate)
+		}
+		if st := machine.Status.OSUpdate; st != nil && st.Phase == OSUpdatePhaseFailed {
+			t.Fatalf("reinstall failed: %s: %s", st.Reason, st.Message)
+		}
+		if st := machine.Status.OSUpdate; st != nil && st.Phase == OSUpdatePhaseDownloading {
+			fake.exit(bootstrap.OSUpdateJobDownload, 0, "")
+		}
+	}
+	if len(fake.erases) != 1 {
+		t.Fatalf("erases = %d, phase = %+v, want the returned host erased", len(fake.erases), machine.Status.OSUpdate)
+	}
+	creds, err := r.CredentialsManager.GetMachineBootstrap(context.Background(), "ber1-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds != nil && len(creds.TailscaleState) > 0 {
+		t.Fatalf("kept the borrower's tailnet state %q across the erase", creds.TailscaleState)
+	}
+
+	fake.reinstalled("26.7", "SHA256:new")
+	lend(t, r, machine) // the new host key: Enrolling
+	if gate := lend(t, r, machine); gate.takeOver {
+		t.Fatalf("gate = %+v before the new host key is checked", gate)
+	}
+	if machine.Status.OSUpdate.Phase != OSUpdatePhaseBootstrapping {
+		t.Fatalf("phase = %+v, want Bootstrapping", machine.Status.OSUpdate)
+	}
+	if gate := lend(t, r, machine); gate.stop || !gate.takeOver {
+		t.Fatalf("gate = %+v, want the erased host bootstrapped with a fresh tailnet login", gate)
+	}
+}
+
+// A person can bootstrap a returned host without the erase, which is logged
+// with the reason they gave.
+func TestReclaimWithoutEraseIsAnExplicitChoice(t *testing.T) {
+	host := lendingHost(func(h *infrav1.RackHost) {
+		h.Spec.LendTo = ""
+		h.Annotations = map[string]string{ReclaimWithoutEraseAnnotation: "installer not offered; host checked by hand"}
+		h.Status.Lease = &infrav1.RackHostLending{Borrower: "staging", State: infrav1.LendingReclaimed, Since: &metav1.Time{Time: time.Now()}}
+	})
+	machine := rackMachine("ber1-0")
+	r, _ := newLendingReconciler(t, newBorrowerCluster(t), host, machine)
+	if gate := lend(t, r, machine); gate.stop || !gate.takeOver {
+		t.Fatalf("gate = %+v, want the bootstrap the person chose", gate)
 	}
 }
 
@@ -387,12 +533,12 @@ func TestForceReclaimSkipsTheBorrower(t *testing.T) {
 	r.Borrowers = staticBorrowers{}
 
 	lend(t, r, machine)
-	gate := lend(t, r, machine)
-	if gate.stop {
-		t.Fatalf("gate = %+v, want the host reclaimed without the borrower", gate)
-	}
+	lend(t, r, machine)
 	if len(h.calls) != 2 || h.calls[1].owner != "production" {
 		t.Fatalf("handovers = %+v, want the runtime taken back", h.calls)
+	}
+	if rec := getHost(t, r, "mini-01").Status.Lease; rec == nil || rec.State != infrav1.LendingReclaimed {
+		t.Fatalf("host lease record = %+v, want Reclaimed and awaiting its erase", rec)
 	}
 }
 
@@ -523,9 +669,13 @@ func TestReclaimAnnotationTakesBackAHostOwnedElsewhere(t *testing.T) {
 	if err := r.Update(context.Background(), host); err != nil {
 		t.Fatal(err)
 	}
-	gate := lend(t, r, machine)
-	if !gate.takeOver || len(h.calls) != 1 || h.calls[0].owner != "production" || h.calls[0].key != "" {
-		t.Fatalf("gate = %+v, handovers = %+v, want the runtime taken back", gate, h.calls)
+	lend(t, r, machine)
+	if len(h.calls) != 1 || h.calls[0].owner != "production" || h.calls[0].key != "" {
+		t.Fatalf("handovers = %+v, want the runtime taken back", h.calls)
+	}
+	// That env ran the host as well, so it is erased before this one bootstraps it.
+	if gate := lend(t, r, machine); !gate.stop || gate.takeOver || conditions.GetReason(machine, BootstrappedCondition) != "EraseRequired" {
+		t.Fatalf("gate = %+v (%s), want the host held for its erase", gate, conditions.GetReason(machine, BootstrappedCondition))
 	}
 }
 
@@ -727,8 +877,9 @@ func TestReclaimClearsTheHostsDevicesFromBothEnvs(t *testing.T) {
 	lend(t, r, machine)
 	setLeaseStatus(t, borrower, "mini-01", func(s *infrav1.RackHostLeaseStatus) { s.State = infrav1.LeaseReleased })
 
-	if gate := lend(t, r, machine); gate.stop || !gate.takeOver {
-		t.Fatalf("gate = %+v, want the reclaim to go ahead", gate)
+	lend(t, r, machine)
+	if rec := getHost(t, r, "mini-01").Status.Lease; rec == nil || rec.State != infrav1.LendingReclaimed {
+		t.Fatalf("host lease record = %+v, want the reclaim to go ahead", rec)
 	}
 	if got := strings.Join(tn.deleted, ","); got != "lender,lender-dup,borrower" {
 		t.Fatalf("deleted %q, want both envs' devices for the host and nothing else", got)
@@ -752,8 +903,9 @@ func TestReclaimGoesAheadWhenTheDevicesCannotBeCleared(t *testing.T) {
 	lend(t, r, machine)
 	setLeaseStatus(t, borrower, "mini-01", func(s *infrav1.RackHostLeaseStatus) { s.State = infrav1.LeaseReleased })
 
-	if gate := lend(t, r, machine); gate.stop || !gate.takeOver || len(h.calls) != 2 {
-		t.Fatalf("gate = %+v, handovers = %d; want the host taken back regardless", gate, len(h.calls))
+	lend(t, r, machine)
+	if rec := getHost(t, r, "mini-01").Status.Lease; rec == nil || rec.State != infrav1.LendingReclaimed || len(h.calls) != 2 {
+		t.Fatalf("record = %+v, handovers = %d; want the host taken back regardless", rec, len(h.calls))
 	}
 }
 

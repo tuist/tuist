@@ -7,6 +7,15 @@ struct WorkingIndicator: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        #if os(macOS)
+            // The Mac shows activity with the system spinner, as in Mail and Xcode.
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+        #else
+            gust
+        #endif
+    }
+
+    @ViewBuilder private var gust: some View {
         let paused = reduceMotion || scenePhase != .active
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused)) { context in
             let style = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)

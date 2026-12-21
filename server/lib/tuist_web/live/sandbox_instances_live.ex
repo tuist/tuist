@@ -96,13 +96,12 @@ defmodule TuistWeb.SandboxInstancesLive do
         sort_order: String.to_existing_atom(socket.assigns.sort_order)
       ] ++ filter_opts(socket.assigns.active_filters)
 
-    total_pages = max(1, ceil(Sandboxes.count_sandboxes(account, opts) / @page_size))
-    page = min(page, total_pages)
+    # One extra row tells whether a next page exists without counting every match.
+    sandboxes = Sandboxes.list_sandboxes(account, opts ++ [limit: @page_size + 1, offset: (page - 1) * @page_size])
 
     assign(socket,
-      sandboxes: Sandboxes.list_sandboxes(account, opts ++ [limit: @page_size, offset: (page - 1) * @page_size]),
-      page: page,
-      total_pages: total_pages
+      sandboxes: Enum.take(sandboxes, @page_size),
+      has_next_page?: length(sandboxes) > @page_size
     )
   end
 
@@ -126,6 +125,7 @@ defmodule TuistWeb.SandboxInstancesLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_sandboxes", "Status"),
+        searchable: false,
         type: :option,
         options: @statuses,
         options_display_names: %{

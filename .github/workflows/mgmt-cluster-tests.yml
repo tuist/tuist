@@ -14,6 +14,8 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
+      - '.github/workflows/ci-deployers-apply.yml'
+      - '.github/scripts/ci-deployers-manifest.sh'
   push:
     branches: [main]
     paths:
@@ -28,6 +30,8 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
+      - '.github/workflows/ci-deployers-apply.yml'
+      - '.github/scripts/ci-deployers-manifest.sh'
 
 permissions:
   contents: read
@@ -56,7 +60,7 @@ jobs:
       # These linters are not in the repository's mise.lock. Pin their
       # versions explicitly instead of asking --locked to resolve them.
       - run: CI=1 mise exec shellcheck@0.11.0 -- shellcheck infra/mise/tasks/mgmt/{test-health,check-pod-network,reconcile-flannel,reconcile-talos,reconcile-hetzner,cleanup-ha-secrets,verify-etcd-snapshot}.sh
-      - run: CI=1 mise exec actionlint@1.7.12 -- actionlint .github/workflows/mgmt-cluster-{apply,tests}.yml
+      - run: CI=1 mise exec actionlint@1.7.12 -- actionlint .github/workflows/mgmt-cluster-{apply,tests}.yml .github/workflows/ci-deployers-apply.yml
 
   # The GitHub Actions deployer RBAC and admission policies, checked against a
   # disposable kube-apiserver: no deployer below cluster-admin may impersonate,

@@ -1836,7 +1836,7 @@ defmodule Tuist.TestsTest do
 
       delivered_names =
         jobs
-        |> Enum.map(& &1.args["payload"]["object"]["name"])
+        |> Enum.map(& &1.meta["payload"]["object"]["name"])
         |> Enum.sort()
 
       assert delivered_names == ["testNew1", "testNew2"]
@@ -4553,7 +4553,51 @@ defmodule Tuist.TestsTest do
       assert listed_test_case_names(project.id, [%{field: :state, op: :!=, value: "muted"}]) == []
     end
 
-    test "plain Cargo outcomes preserve measured timing history, including real zero durations" do
+    test "lists only the latest version of each test case a state filter selects" do
+      # Given
+      project = ProjectsFixtures.project_fixture()
+      inserted_at = NaiveDateTime.utc_now()
+
+      versions =
+        for {name, durations} <- [{"mutedA", [100, 300]}, {"mutedB", [700, 200]}],
+            id = UUIDv7.generate(),
+            {duration, offset} <- Enum.with_index(durations) do
+          RunsFixtures.test_case_fixture(
+            id: id,
+            project_id: project.id,
+            name: name,
+            state: "muted",
+            last_duration: duration,
+            inserted_at: NaiveDateTime.add(inserted_at, offset, :microsecond)
+          )
+        end
+
+      plain = RunsFixtures.test_case_fixture(project_id: project.id, name: "plain")
+
+      # Separate inserts keep the versions in separate parts until a merge.
+      for test_case <- [plain | versions] do
+        IngestRepo.insert_all(TestCase, [TuistTestSupport.Utilities.insertable_attrs(test_case)])
+      end
+
+      attrs = %{
+        filters: [%{field: :state, op: :==, value: "muted"}],
+        order_by: [:name],
+        order_directions: [:asc]
+      }
+
+      # When
+      {rows, meta} = Tests.list_test_cases(project.id, attrs)
+      {first_page, first_page_meta} = Tests.list_test_cases(project.id, Map.merge(attrs, %{page: 1, page_size: 1}))
+
+      # Then
+      assert Enum.map(rows, &{&1.name, &1.last_duration}) == [{"mutedA", 300}, {"mutedB", 200}]
+      assert meta.total_count == 2
+      assert Enum.map(first_page, & &1.name) == ["mutedA"]
+      assert first_page_meta.total_count == 2
+      assert first_page_meta.has_next_page?
+    end
+
+    test "plain Cargo outcomes preserve measured timing history, including real zero durations and timed Cargo cases" do
       project = ProjectsFixtures.project_fixture()
 
       for {scheme, duration, status} <- [
@@ -4561,7 +4605,8 @@ defmodule Tuist.TestsTest do
             {"cargo test", 0, "failure"},
             {"cargo test · local", 0, "success"},
             {"test", 0, "success"},
-            {"cargo nextest run · cargo test", 20, "success"}
+            {"cargo nextest run · cargo test", 20, "success"},
+            {"cargo test · ci", 60, "success"}
           ] do
         {:ok, _} =
           RunsFixtures.test_fixture(
@@ -4581,17 +4626,17 @@ defmodule Tuist.TestsTest do
       end
 
       {[test_case], _meta} = Tests.list_test_cases(project.id, %{})
-      assert test_case.recent_durations == [20, 0, 100]
-      assert test_case.avg_duration == 40
+      assert test_case.recent_durations == [60, 20, 0, 100]
+      assert test_case.avg_duration == 45
 
       summary = Analytics.test_case_analytics_by_id(project.id, test_case.id)
-      assert summary.total_count == 5
+      assert summary.total_count == 6
       assert summary.failed_count == 1
-      assert summary.avg_duration == 40
-      assert summary.p50_duration == 20
+      assert summary.avg_duration == 45
+      assert summary.p50_duration == 40
 
       duration = Analytics.test_case_run_duration_analytics(project.id)
-      assert duration.total_average_duration == 40
+      assert duration.total_average_duration == 45
     end
 
     test "Cargo duration migration keeps unsigned reports out of authoritative case history" do
@@ -4602,6 +4647,7 @@ defmodule Tuist.TestsTest do
             {"nextest", 0, "token"},
             {"cargo test", 0, "token"},
             {"cargo test · local", 0, "token"},
+            {"cargo test", 80, "token"},
             {"nextest", 999_999, "network_trusted"}
           ] do
         {:ok, _} =
@@ -4621,7 +4667,7 @@ defmodule Tuist.TestsTest do
           )
       end
 
-      assert %{rows: [[2, 50.0]]} =
+      assert %{rows: [[3, 60.0]]} =
                IngestRepo.query!(
                  """
                  SELECT uniqExactMerge(run_count), avgMerge(avg_duration)
@@ -5729,7 +5775,7 @@ defmodule Tuist.TestsTest do
       assert [correction_job] = all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
 
       # When
-      assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args)
+      assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args, meta: correction_job.meta)
       RunsFixtures.optimize_test_case_runs()
 
       # Then
@@ -5947,7 +5993,7 @@ defmodule Tuist.TestsTest do
       assert MapSet.new(corrections, & &1.test_case_run_id) == MapSet.new(expected_ids)
 
       jobs = all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
-      enqueued_ids = Enum.flat_map(jobs, & &1.args["test_case_run_ids"])
+      enqueued_ids = Enum.flat_map(jobs, & &1.meta["test_case_run_ids"])
       assert length(enqueued_ids) == 5_001
       assert MapSet.new(enqueued_ids) == MapSet.new(expected_ids)
     end
@@ -6001,7 +6047,7 @@ defmodule Tuist.TestsTest do
              end)
 
       jobs = all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
-      enqueued_run_ids = Enum.flat_map(jobs, & &1.args["test_case_run_ids"])
+      enqueued_run_ids = Enum.flat_map(jobs, & &1.meta["test_case_run_ids"])
       assert length(enqueued_run_ids) == MapSet.size(expected_run_ids)
       assert MapSet.new(enqueued_run_ids) == expected_run_ids
 
@@ -6086,9 +6132,9 @@ defmodule Tuist.TestsTest do
       assert [correction_job] =
                all_enqueued(worker: CorrectTestCaseRunFlakyStateWorker)
 
-      assert correction_job.args["test_case_run_ids"] == [failed_run.id]
+      assert correction_job.meta["test_case_run_ids"] == [failed_run.id]
 
-      assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args)
+      assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args, meta: correction_job.meta)
 
       RunsFixtures.optimize_test_case_runs()
       Tuist.Tests.Test.Buffer.flush()
@@ -8245,6 +8291,81 @@ defmodule Tuist.TestsTest do
       assert Map.has_key?(result, flaky_run.test_case_id)
       refute Map.has_key?(result, non_flaky_run.test_case_id)
       assert result[flaky_run.test_case_id] == 1
+    end
+  end
+
+  describe "failure_onset/2" do
+    setup do
+      project = ProjectsFixtures.project_fixture()
+      ios26 = %{name: "iPhone 17", platform: "ios_simulator", os_version: "26.0"}
+
+      ingest = fn status, sha, minute, overrides ->
+        {:ok, test} =
+          RunsFixtures.test_fixture(
+            Keyword.merge(
+              [
+                project_id: project.id,
+                account_id: project.account_id,
+                status: status,
+                git_branch: "main",
+                git_commit_sha: sha,
+                scheme: "App",
+                is_ci: true,
+                ran_at: NaiveDateTime.add(~N[2026-12-01 12:00:00], minute, :minute),
+                run_destinations: [ios26],
+                test_modules: [
+                  %{
+                    name: "AppTests",
+                    status: status,
+                    duration: 100,
+                    test_cases: [%{name: "testExample", status: status, duration: 100}]
+                  }
+                ]
+              ],
+              overrides
+            )
+          )
+
+        test
+      end
+
+      test_case_id = Tests.generate_test_case_id(project.id, "testExample", "AppTests", "")
+      %{project: project, ios26: ios26, ingest: ingest, test_case_id: test_case_id}
+    end
+
+    test "compares only default-branch CI runs with the latest failure's scheme and destination", ctx do
+      %{project: project, ios26: ios26, ingest: ingest} = ctx
+
+      ingest.("success", "c1", 0, [])
+      first_failure = ingest.("failure", "c2", 10, [])
+      # Passes on the latest failure's commit from other configurations and
+      # branches. Any of them leaking into the comparison would make the failure
+      # look flaky or recovered.
+      ingest.("success", "c3", 20, run_destinations: [%{ios26 | os_version: "27.0"}])
+      ingest.("success", "c3", 21, scheme: "Other")
+      ingest.("success", "c3", 22, is_ci: false)
+      ingest.("success", "c3", 23, git_branch: "feature")
+      ingest.("failure", "c3", 30, [])
+
+      assert %{outcome: :started, branch: "main", compared_runs: 3} =
+               onset = Tests.failure_onset(project, ctx.test_case_id)
+
+      assert onset.last_pass.git_commit_sha == "c1"
+      assert onset.first_failure.test_run_id == first_failure.id
+      assert onset.latest.git_commit_sha == "c3"
+    end
+
+    test "is nil once the default branch passes again, or when it only failed elsewhere", ctx do
+      %{project: project, ingest: ingest} = ctx
+
+      ingest.("failure", "f1", 0, git_branch: "feature")
+      assert Tests.failure_onset(project, ctx.test_case_id) == nil
+
+      ingest.("failure", "c1", 10, [])
+      assert %{outcome: :no_earlier_pass} = Tests.failure_onset(project, ctx.test_case_id)
+
+      ingest.("success", "c2", 20, [])
+      assert Tests.failure_onset(project, ctx.test_case_id) == nil
     end
   end
 

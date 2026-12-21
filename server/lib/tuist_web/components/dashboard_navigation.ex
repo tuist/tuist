@@ -55,6 +55,12 @@ defmodule TuistWeb.DashboardNavigation do
           ]
         ),
         item(
+          dgettext("dashboard", "Images"),
+          root <> "/images",
+          "package",
+          admin? and FeatureFlags.account_images_enabled?(account)
+        ),
+        item(
           dgettext("dashboard", "Members"),
           root <> "/members",
           "users",
@@ -66,6 +72,12 @@ defmodule TuistWeb.DashboardNavigation do
           item(dgettext("dashboard", "Traces"), root <> "/pulse/traces", "list_tree"),
           item(dgettext("dashboard", "Errors"), root <> "/pulse/errors", "alert_circle")
         ]),
+        item(
+          dgettext("dashboard", "Automations"),
+          root <> "/automations/rules",
+          "git_branch",
+          Authorization.authorize(:automation_alert_read, user, account) == :ok
+        ),
         item(dgettext("dashboard", "Webhooks"), root <> "/webhooks", "webhook", admin?),
         item(dgettext("dashboard", "Cache"), root <> "/cache", "database", admin?),
         item(dgettext("dashboard", "Billing"), root <> "/billing", "credit_card", admin?),
@@ -168,7 +180,7 @@ defmodule TuistWeb.DashboardNavigation do
         dgettext("dashboard", "Test Selection"),
         root <> "/tests/test-selection",
         project.name,
-        TuistWeb.TestSelectionsLive.enabled?(account, project)
+        TuistWeb.TestSelectionsLive.enabled?(project)
       ),
       page(
         dgettext("dashboard", "Tasks"),
@@ -252,8 +264,8 @@ defmodule TuistWeb.DashboardNavigation do
           "/settings" -> dgettext("dashboard", "Settings")
           "/settings/integrations" -> dgettext("dashboard", "Integrations")
           "/settings/notifications" -> dgettext("dashboard", "Notifications")
-          "/settings/automations" -> dgettext("dashboard", "Automations")
           "/settings/bundles" -> dgettext("dashboard", "Bundles")
+          "/settings/test-selection" -> dgettext("dashboard", "Test selection")
           _ -> page.title
         end
 
@@ -324,12 +336,6 @@ defmodule TuistWeb.DashboardNavigation do
           root <> "/notifications",
           project.name,
           Project.xcode_project?(project)
-        ),
-        page(
-          dgettext("dashboard", "Project Automations"),
-          root <> "/automations",
-          project.name,
-          project.build_system in [:xcode, :bazel, :mix, :cargo]
         ),
         page(
           dgettext("dashboard", "Bundle Settings"),

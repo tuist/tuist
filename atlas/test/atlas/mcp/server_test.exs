@@ -308,6 +308,7 @@ defmodule Atlas.MCP.ServerTest do
 
     refute Enum.any?(tools, &(&1["name"] == "list_audit_activities"))
     refute Enum.any?(tools, &(&1["name"] == "get_audit_activity"))
+    refute Enum.any?(tools, &(&1["name"] == "get_tuist_mcp_analytics"))
     refute Enum.any?(tools, &(&1["name"] == "list_licenses"))
     refute Enum.any?(tools, &(&1["name"] == "create_license"))
     refute Enum.any?(tools, &(&1["name"] == "extend_license"))
@@ -343,6 +344,7 @@ defmodule Atlas.MCP.ServerTest do
 
     assert Enum.any?(tools, &(&1["name"] == "list_audit_activities"))
     assert Enum.any?(tools, &(&1["name"] == "get_audit_activity"))
+    refute Enum.any?(tools, &(&1["name"] == "get_tuist_mcp_analytics"))
     assert Enum.any?(tools, &(&1["name"] == "list_licenses"))
     assert Enum.any?(tools, &(&1["name"] == "create_license"))
     assert Enum.any?(tools, &(&1["name"] == "extend_license"))
@@ -379,7 +381,7 @@ defmodule Atlas.MCP.ServerTest do
                       get_tuist_account get_tuist_runner_concurrency_limits update_tuist_runner_concurrency_limits
                       get_tuist_account_plan update_tuist_account_plan
                       get_tuist_runner_billing activate_tuist_runner_prepaid_pool top_up_tuist_runner_prepaid_pool update_tuist_runner_trial
-                      resume_tuist_kura_rollout)
+                      resume_tuist_kura_rollout rollback_tuist_runner_image_line lift_tuist_runner_image_line_hold)
 
   test "feature flag discovery and dispatch require dedicated scopes in addition to the observability group" do
     stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
@@ -397,7 +399,7 @@ defmodule Atlas.MCP.ServerTest do
               get_tuist_account get_tuist_runner_concurrency_limits update_tuist_runner_concurrency_limits
               get_tuist_account_plan update_tuist_account_plan
               get_tuist_runner_billing activate_tuist_runner_prepaid_pool top_up_tuist_runner_prepaid_pool update_tuist_runner_trial
-                      resume_tuist_kura_rollout)}
+                      resume_tuist_kura_rollout rollback_tuist_runner_image_line lift_tuist_runner_image_line_hold)}
         ] do
       stub(Users, :has_scope?, fn %User{}, scope -> Atlas.Authorization.granted?(granted, scope) end)
       conn = %{assigns: %{current_user: %User{}, mcp_claims: %{"mcp_tool_groups" => groups}}}
@@ -419,6 +421,108 @@ defmodule Atlas.MCP.ServerTest do
           assert response["error"]["message"] =~ "not available"
         end
       end
+    end
+  end
+
+  @tuist_database_tool_names ~w(query_tuist_postgres list_tuist_postgres_tables describe_tuist_postgres_table
+                                query_tuist_clickhouse list_tuist_clickhouse_tables describe_tuist_clickhouse_table
+                                get_tuist_kura_rollout get_tuist_runner_image_rollout get_tuist_acquisition_funnel get_tuist_activation_timeline
+                                get_tuist_mcp_analytics get_web_traffic get_web_journeys)
+
+  test "Tuist production database tools require tuist_data:read, including over a personal MCP connection" do
+    owner = Sandbox.start_owner!(Atlas.Repo, shared: false)
+    on_exit(fn -> Sandbox.stop_owner(owner) end)
+    stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
+    stub(Atlas.TuistServer, :query, fn _sql, _opts -> {:error, "stubbed"} end)
+    stub(Atlas.TuistServer, :clickhouse_query, fn _sql, _opts -> {:error, "stubbed"} end)
+
+    for {granted, claims, allowed?} <- [
+          # A personal connection carries no tool groups, so only the scope gates it.
+          {[], %{}, false},
+          {["accounts:read", "support:read"], %{}, false},
+          {[], %{"mcp_tool_groups" => ["observability"]}, false},
+          # Every Member holds engineering, which no longer covers these tools.
+          {["engineering:write"], %{}, false},
+          {["tuist_data:read"], %{"mcp_tool_groups" => []}, false},
+          {["tuist_data:read"], %{}, true},
+          {["tuist_data:read"], %{"mcp_tool_groups" => ["observability"]}, true},
+          # The Slack agent's configured user holds the scope; the person writing decides.
+          {["tuist_data:read"], %{"slack_agent" => "systems_investigator", "mcp_tool_groups" => ["observability"]},
+           false},
+          {["tuist_data:read"],
+           %{
+             "slack_agent" => "systems_investigator",
+             "mcp_tool_groups" => ["observability"],
+             "slack_requester_scopes" => ["engineering:write"]
+           }, false},
+          {["tuist_data:read"],
+           %{
+             "slack_agent" => "systems_investigator",
+             "mcp_tool_groups" => ["observability"],
+             "slack_requester_scopes" => ["tuist_data:read"]
+           }, true}
+        ] do
+      stub(Users, :has_scope?, fn %User{}, scope -> Atlas.Authorization.granted?(granted, scope) end)
+      conn = %{assigns: %{current_user: %User{}, mcp_claims: claims}}
+      response = Server.handle_message(conn, %{"jsonrpc" => "2.0", "id" => 1, "method" => "tools/list"})
+      names = Enum.map(response["result"]["tools"], & &1["name"])
+
+      for name <- @tuist_database_tool_names do
+        assert name in names == allowed?, "#{name} listed=#{!allowed?} for #{inspect({granted, claims})}"
+        assert Server.workflow_tool_allowed?(%User{}, name) == "tuist_data:read" in granted
+
+        response =
+          Server.handle_message(conn, %{
+            "jsonrpc" => "2.0",
+            "id" => 2,
+            "method" => "tools/call",
+            "params" => %{"name" => name, "arguments" => %{"query" => "SELECT sub, value FROM oauth_tokens"}}
+          })
+
+        if allowed? do
+          # Dispatched to the tool, which answers with its own result.
+          refute response["error"], "#{name} refused: #{inspect(response)}"
+          assert response["result"]
+        else
+          assert response["error"]["message"] =~ "not available"
+        end
+      end
+    end
+  end
+
+  test "Slack sessions cannot discover or call tools that use the operator's own upstream sessions" do
+    stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
+    stub(Users, :has_scope?, fn %User{}, _scope -> true end)
+    reject(&Req.request/1)
+    reject(&Req.get/2)
+
+    conn = %{
+      assigns: %{
+        current_user: %User{},
+        audit_interface: "slack",
+        mcp_claims: %{
+          "slack_agent" => "systems_investigator",
+          "mcp_tool_groups" => ["contracts", "admin", "hardware", "observability"],
+          "slack_requester_scopes" => Atlas.Authorization.all_scopes()
+        }
+      }
+    }
+
+    response = Server.handle_message(conn, %{"jsonrpc" => "2.0", "id" => 1, "method" => "tools/list"})
+    names = Enum.map(response["result"]["tools"], & &1["name"])
+
+    for name <- ~w(ovh_set_server_display_name get_mcp_connection_status) do
+      refute name in names
+
+      response =
+        Server.handle_message(conn, %{
+          "jsonrpc" => "2.0",
+          "id" => 2,
+          "method" => "tools/call",
+          "params" => %{"name" => name, "arguments" => %{"serviceName" => "ns1.example", "displayName" => "x"}}
+        })
+
+      assert response["error"]["message"] =~ "not available"
     end
   end
 

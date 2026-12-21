@@ -40,19 +40,7 @@ Once configured, Tuist sends automated daily reports to the selected channel:
 
 ### Alert rules {#alert-rules}
 
-Alert rules notify you in Slack when key metrics significantly regress, helping you catch slower builds, cache degradation, or test slowdowns as soon as possible.
-
-To create an alert rule, go to your project's notification settings and click **Add alert rule**. You can configure:
-
-- **Name**: A descriptive name for the alert
-- **Category**: What to measure (build duration, test duration, cache hit rate, or bundle size)
-- **Metric**: How to aggregate the data (p50, p90, p99, or average)
-- **Deviation**: The percentage change that triggers an alert
-- **Rolling window**: How many recent runs to compare against
-- **Branch**: For cache hit rate alerts, restrict the comparison to runs on a single branch. Leave it empty to consider every branch. Bundle size alerts always target a single branch.
-- **Slack channel**: The destination channel. You authorize the channel through the same `incoming-webhook` flow described above.
-
-For example, you might create an alert that triggers when the p90 build duration increases by more than 20% compared to the previous 100 builds.
+Use <.localized_link href="/guides/features/automations#create-a-rule">Automations</.localized_link> to send Slack alerts for slower builds or test runs, lower cache hit rates, or larger bundles. Under **What**, add **Send Slack notification** and authorize the destination channel. Add a separate Slack action under **Recovery** if you want a message when the metric returns to normal.
 
 Scoping a cache hit rate alert to your default branch is useful when only that branch populates the cache. Pull request branches that touch a low-level module legitimately miss the cache, and including them would make the alert fire on expected regressions.
 
@@ -64,18 +52,14 @@ When an alert triggers, you'll receive a message like this in your Slack channel
 
 > [!NOTE] COOLDOWN PERIOD
 > <!-- -->
-> After an alert triggers, it won't fire again for the same rule for 24 hours. This prevents notification fatigue when a metric stays elevated.
+> New regression automations trigger once and only trigger again after the metric recovers. Enable **Recovery** to send a separate message when that happens. Existing alert rules keep their 24-hour cooldown when they move to Automations. You can still edit rules in **Settings → Notifications** until they move.
 > <!-- -->
 
 ### Flaky test alerts {#flaky-test-alerts}
 
 Flaky test alerts trigger the moment Tuist detects a new flaky test, helping you catch test instability before it impacts your team.
 
-To create a flaky test alert rule, go to your project's notification settings and click **Add flaky test alert rule**. You can configure:
-
-- **Name**: A descriptive name for the alert
-- **Trigger threshold**: The minimum number of flaky runs in the last 30 days required to trigger an alert
-- **Slack channel**: The destination channel, authorized through the `incoming-webhook` flow.
+In **Automations**, click **Add automation**. Under **When**, choose **Flaky runs** and set a threshold and window. Select projects under **Where**. Under **What**, add **Send Slack notification** and choose a channel. Add **Mark as flaky** if you also want to flag the test.
 
 When a test becomes flaky and meets your threshold, you'll receive a notification with a direct link to investigate the test case:
 
@@ -85,7 +69,7 @@ When a test becomes flaky and meets your threshold, you'll receive a notificatio
 
 Slow test alerts notify you when an individual test case gets slower than a duration you set, so you don't have to check the Test Cases table for slow tests.
 
-To create one, go to your project's **Settings → Automations**, click **Add automation**, and under **When** pick **Test duration**. You can configure:
+To create one, go to your account's **Automations**, click **Add automation**, and under **When** pick **Test duration**. You can configure:
 
 - **Statistic**: Average, p50, p90, or p99 of the test case's run durations.
 - **Comparison** and **Seconds**: For example, greater or equal to 10 seconds.
@@ -93,6 +77,12 @@ To create one, go to your project's **Settings → Automations**, click **Add au
 - **Actions**: A **Send Slack notification** action is added by default. You can also mute or skip the test.
 
 Durations are computed the same way as in the Test Cases table, over CI and local runs on every branch. A test case needs at least five runs in the window before it's measured. Each test case triggers once when it crosses the threshold; with **Recovery** enabled, the automation re-arms (and runs its recovery actions) once the test is back under the threshold for the recovery window.
+
+### Grouped messages {#grouped-messages}
+
+For individual test cases, **Send Slack notification** posts one message per test as soon as it matches by default. When many tests match at once, for example several flaky tests from the same test run, set the action's **Delivery** to **Grouped** instead. Project events and regressions always send immediate notifications.
+
+Tuist then waits 5 minutes after the automation's first match and sends one message to the channel with every test case the automation matched in that time. The message names the automation and the project, then lists the test cases by module, each with a link and what happened to it, such as detected as flaky, muted, or slower than the threshold. Test cases that recovered are listed under their module with the others. To get one message a day instead, set **Delivery** to **Daily**. Tuist then sends the same message at 09:00 in the time zone of the project's [Slack report](#project-reports) schedule, or in UTC when the project has none, with every test case the automation matched since the previous one. Grouped and daily actions keep their own timing: an automation that groups its triggers and sends recoveries daily to the same channel posts the triggered tests within 5 minutes and the recovered ones at 09:00. When you change an action's delivery, the test cases it was still holding go out with the new delivery instead of being dropped. Instead of the message template, a grouped or daily action has a **Test line template** for each test's line. It takes the same variables plus `{{event}}`, what happened to the test, and defaults to `*<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}`, the test case's name as a bold link followed by what happened to it.
 
 ## Disconnecting the integration {#disconnect}
 

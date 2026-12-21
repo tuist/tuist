@@ -72,7 +72,7 @@ defmodule TuistCommon.Ingestion.Buffer do
     flush_interval_ms = opts[:flush_interval_ms] || default_flush_interval_ms(repo_config)
 
     Process.flag(:trap_exit, true)
-    timer = Process.send_after(self(), :tick, flush_interval_ms)
+    timer = :erlang.start_timer(flush_interval_ms, self(), :tick)
 
     {:ok,
      %{
@@ -150,8 +150,8 @@ defmodule TuistCommon.Ingestion.Buffer do
   @impl true
   def handle_call(:flush, _from, state) do
     %{timer: timer, flush_interval_ms: flush_interval_ms} = state
-    Process.cancel_timer(timer)
-    new_timer = Process.send_after(self(), :tick, flush_interval_ms)
+    Process.cancel_timer(timer, info: false)
+    new_timer = :erlang.start_timer(flush_interval_ms, self(), :tick)
 
     case do_flush(state) do
       :ok ->
@@ -164,8 +164,8 @@ defmodule TuistCommon.Ingestion.Buffer do
   end
 
   @impl true
-  def handle_info(:tick, state) do
-    timer = Process.send_after(self(), :tick, state.flush_interval_ms)
+  def handle_info({:timeout, ref, :tick}, %{timer: ref} = state) do
+    timer = :erlang.start_timer(state.flush_interval_ms, self(), :tick)
 
     case do_flush(state) do
       :ok ->
@@ -176,6 +176,8 @@ defmodule TuistCommon.Ingestion.Buffer do
         {:noreply, %{state | timer: timer, flush_deferred?: true}}
     end
   end
+
+  def handle_info({:timeout, _, :tick}, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, %{name: name} = state) do

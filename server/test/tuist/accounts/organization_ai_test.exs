@@ -319,7 +319,7 @@ defmodule Tuist.Accounts.OrganizationAITest do
         operation <- operations.(actor),
         do: assert(operation.() == {:error, :forbidden})
 
-    assert {:ok, _} = Accounts.update_user_role_in_organization(user, org, :user)
+    assert {:ok, _} = Accounts.update_user_role_in_organization(user, org, :user, enforce_last_admin: false)
     for operation <- operations.(user), do: assert(operation.() == {:error, :forbidden})
 
     stub(FeatureFlags, :organization_luft_enabled?, fn actor ->

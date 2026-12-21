@@ -169,7 +169,14 @@ defmodule Tuist.Runners.CacheVolumes.Schemas do
 
     base = if schema.items, do: Map.put(base, "items", json_schema(schema.items)), else: base
 
-    Enum.reduce([:enum, :minimum, :maximum, :minLength, :maxLength, :pattern, :format], base, fn key, acc ->
+    # A map of free keys, such as an environment, says what its values are.
+    base =
+      case schema.additionalProperties do
+        %Schema{} = values when is_nil(schema.properties) -> Map.put(base, "additionalProperties", json_schema(values))
+        _ -> base
+      end
+
+    Enum.reduce([:description, :enum, :minimum, :maximum, :minLength, :maxLength, :pattern, :format], base, fn key, acc ->
       if value = Map.get(schema, key), do: Map.put(acc, to_string(key), value), else: acc
     end)
   end

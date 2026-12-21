@@ -1,6 +1,7 @@
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistCore
 import TuistGit
@@ -8,6 +9,7 @@ import TuistServer
 import XcodeGraph
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TestImpactGraphMapperTests {
     private let gitController = MockGitControlling()
     private let resolveBaselineService = MockResolveTestImpactBaselineServicing()
@@ -35,8 +37,13 @@ struct TestImpactGraphMapperTests {
             gitHistoryService: gitHistoryService
         )
         given(gitHistoryService)
-            .publish(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .sync(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
             .willReturn(nil)
+        given(gitHistoryService)
+            .storeCommitFiles(
+                sha: .any, parentSHAs: .any, repositoryURL: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any
+            )
+            .willReturn(.unsupported)
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
         given(gitController).topLevelGitDirectory(workingDirectory: .any).willReturn(path)
         given(gitController).gitInfo(workingDirectory: .any)
@@ -103,6 +110,25 @@ struct TestImpactGraphMapperTests {
         #expect(gotGraph == graph)
         #expect(prunableTargetNames(gotGraph) == ["AppTests", "UITests"])
         #expect(gotEnvironment.targetTestCacheItems == environment.targetTestCacheItems)
+    }
+
+    @Test func undoes_what_hashing_skipped_when_the_branch_rules_run_every_test() async throws {
+        let (graph, environment) = graphs(hashMatched: ["AppTests", "CoreTests"])
+        given(resolveBaselineService).resolveTestImpactBaseline(
+            fullHandle: .any, serverURL: .any, commitSHA: .any, parentSHAs: .any, ancestorSHAs: .any,
+            platform: .any, scheme: .any, testPlan: .any, destination: .any
+        ).willReturn(.baseline(sha: "baseline", diffCached: true))
+        given(createRunService).createTestImpactRun(fullHandle: .any, serverURL: .any, request: .any)
+            .willReturn(.fallback(runID: "run", reason: .runPolicyAllTests, matchedPath: nil, coverageScope: "test"))
+
+        let (gotGraph, _, gotEnvironment) = try await TestImpactSelector.$current.withValue(selector) {
+            try await subject.map(graph: graph, environment: environment)
+        }
+
+        // `UITests` was prunable before hashing, so it stays so.
+        #expect(prunableTargetNames(gotGraph) == ["UITests"])
+        #expect(gotEnvironment.targetTestCacheItems.isEmpty)
+        #expect(await selector.outcome?.coverageScope == "test")
     }
 
     @Test func records_what_hashing_skipped_and_keeps_the_graph_when_every_target_matched() async throws {

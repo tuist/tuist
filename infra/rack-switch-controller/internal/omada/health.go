@@ -3,6 +3,7 @@ package omada
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"time"
 )
@@ -28,12 +29,28 @@ func (c *Client) SwitchHealth(ctx context.Context, siteID, mac string, start, en
 }
 
 // Optic is the digital diagnostics of the transceiver in one port. The
-// controller documents the temperature in Celsius, and dataReady as 1 when the
-// readings are valid and 0 when they are not.
+// controller documents the temperature in Celsius, the powers in dBm (6.3 adds
+// them beside the milliwatt ones), lossOfSignal as 1 when the receiver sees no
+// light, and dataReady as 1 when the readings are valid and 0 when they are
+// not.
 type Optic struct {
-	Port        int      `json:"port"`
-	Temperature *float64 `json:"temperature"`
-	DataReady   *int     `json:"dataReady"`
+	Port         int      `json:"port"`
+	Temperature  *float64 `json:"temperature"`
+	TxPowerDbm   *float64 `json:"txPowerDbm"`
+	RxPowerDbm   *float64 `json:"rxPowerDbm"`
+	LossOfSignal *int     `json:"lossOfSignal"`
+	DataReady    *int     `json:"dataReady"`
+}
+
+// RxPower is the received power in dBm, -Inf when the receiver reports loss
+// of signal (what rack_switch_optic_rx_power_dbm means by no light), and nil
+// when the controller gave none.
+func (o Optic) RxPower() *float64 {
+	if o.LossOfSignal != nil && *o.LossOfSignal == 1 {
+		v := math.Inf(-1)
+		return &v
+	}
+	return o.RxPowerDbm
 }
 
 // Valid reports whether the controller marked the readings valid. An invalid

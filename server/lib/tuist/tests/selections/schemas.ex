@@ -130,7 +130,12 @@ defmodule Tuist.Tests.Selections.Schemas do
           description:
             "The tracked-file pattern that matches it, a build system default or one the project configured; null when it isn't tracked."
         },
-        selected_tests_count: %Schema{type: :integer, description: "How many tests the file selected."}
+        selected_tests_count: %Schema{type: :integer, description: "How many tests the file selected."},
+        uncommitted: %Schema{
+          type: :boolean,
+          description:
+            "Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change."
+        }
       },
       required: [:path, :status, :tracked, :selected_tests_count]
     }

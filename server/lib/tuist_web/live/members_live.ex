@@ -67,6 +67,14 @@ defmodule TuistWeb.MembersLive do
     ~H"""
     <div id="members">
       <h2 data-part="title">{dgettext("dashboard_account", "Members")}</h2>
+      <.alert
+        :if={Phoenix.Flash.get(@flash, :error)}
+        id="members-error"
+        status="error"
+        type="secondary"
+        size="small"
+        title={Phoenix.Flash.get(@flash, :error)}
+      />
       <div data-part="members-section">
         <div data-part="row">
           <.form id="search-members-form" for={%{}} phx-change="search">
@@ -639,16 +647,30 @@ defmodule TuistWeb.MembersLive do
          {^member_id_int, new_role} <- socket.assigns.managing_member,
          [member, _role] <- Enum.find(socket.assigns.members, fn [m, _role] -> m.id == member_id_int end),
          {:ok, _} <-
-           Accounts.update_user_role_in_organization(member, organization, String.to_existing_atom(new_role)) do
+           Accounts.update_user_role_in_organization(member, organization, String.to_existing_atom(new_role),
+             actor: socket.assigns.current_user,
+             source: :dashboard
+           ) do
       socket =
         socket
         |> assign_members()
+        |> clear_flash(:error)
         |> assign(managing_member: nil)
         |> push_event("close-modal", %{id: "manage-role-modal-#{member_id}"})
 
       {:noreply, socket}
     else
-      _ -> {:noreply, socket}
+      {:error, :last_admin} ->
+        socket =
+          socket
+          |> assign(managing_member: nil)
+          |> push_event("close-modal", %{id: "manage-role-modal-#{member_id}"})
+          |> put_flash(:error, last_admin_message())
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -736,16 +758,34 @@ defmodule TuistWeb.MembersLive do
            Authorization.authorize(:member_delete, socket.assigns.current_user, socket.assigns.selected_account),
          [member, _role] <-
            Enum.find(socket.assigns.members, fn [m, _role] -> m.id == String.to_integer(member_id) end),
-         :ok <- Accounts.remove_user_from_organization(member, socket.assigns.organization) do
+         :ok <-
+           Accounts.remove_user_from_organization(member, socket.assigns.organization,
+             actor: socket.assigns.current_user,
+             source: :dashboard
+           ) do
       socket =
         socket
         |> assign_members()
+        |> clear_flash(:error)
         |> push_event("close-modal", %{id: "remove-member-modal-#{member_id}"})
 
       {:noreply, socket}
     else
-      _ -> {:noreply, socket}
+      {:error, :last_admin} ->
+        socket =
+          socket
+          |> push_event("close-modal", %{id: "remove-member-modal-#{member_id}"})
+          |> put_flash(:error, last_admin_message())
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
     end
+  end
+
+  defp last_admin_message do
+    dgettext("dashboard_account", "The organization needs at least one admin. Make another member an admin first.")
   end
 
   defp assign_organization(socket) do

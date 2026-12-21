@@ -54,6 +54,10 @@ chatgptClient:
   field: client_id
 
 postgresql:
+  # Connect over TLS and verify the server against CNPG's `<cluster>-ca`
+  # (mounts its ca.crt and sets DATABASE_SSL_CA_CERT_FILE). Revert: false,
+  # one deploy; the app falls back to plaintext without the variable.
+  clientTLS: true
   instances: 2
   storageSize: 5Gi
   storageClass: ""

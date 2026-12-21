@@ -7,7 +7,11 @@ import Testing
 
 #if canImport(Security)
     import Security
+    #if canImport(TestCoverageAttribution)
+        import TestCoverageAttribution
+    #endif
 
+    @Suite(.coverageAttribution)
     struct KeychainAuthorizationTests {
         @Test(arguments: [true, false])
         func queriesMatchNativeAttributesWithoutCredentialURLs(includeData: Bool) throws {

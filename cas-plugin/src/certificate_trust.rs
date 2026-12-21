@@ -54,6 +54,27 @@ fn blocked(hash: &str, additional: &[String]) -> bool {
     BLOCKED_SPKI_HASHES.contains(&hash) || additional.iter().any(|value| value == hash)
 }
 
+/// Set to `1` to keep X25519MLKEM768 out of the ClientHello: the proxy then offers
+/// the classical groups ring did (X25519, P-256, P-384). The hybrid share makes the
+/// ClientHello about 1.5 KB, more than one packet, and a middlebox that drops or
+/// truncates that breaks the cache connection; this is the way out without a
+/// release. The proxy reads it once, when it builds its first TLS endpoint.
+pub const CLASSICAL_KEY_EXCHANGE_ENV: &str = "TUIST_CAS_CLASSICAL_KEY_EXCHANGE";
+
+pub fn classical_key_exchange() -> bool {
+    std::env::var(CLASSICAL_KEY_EXCHANGE_ENV).as_deref() == Ok("1")
+}
+
+pub fn crypto_provider(classical_key_exchange: bool) -> rustls::crypto::CryptoProvider {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    if classical_key_exchange {
+        provider
+            .kx_groups
+            .retain(|group| group.name() != rustls::NamedGroup::X25519MLKEM768);
+    }
+    provider
+}
+
 pub fn verifier(
     mut roots: RootCertStore,
     additional_blocked: Vec<String>,
@@ -68,7 +89,7 @@ pub fn verifier(
     });
     let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(
         Arc::new(roots),
-        Arc::new(rustls::crypto::ring::default_provider()),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .build()?;
     Ok(Arc::new(PolicyVerifier {
@@ -83,14 +104,16 @@ pub fn client_config(
 ) -> Result<rustls::ClientConfig, String> {
     let verifier =
         verifier(roots, additional_blocked).map_err(|_| "no allowed TLS trust anchors")?;
-    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|_| "could not configure TLS protocols")?
-    .dangerous()
-    .with_custom_certificate_verifier(verifier)
-    .with_no_client_auth())
+    Ok(
+        rustls::ClientConfig::builder_with_provider(Arc::new(crypto_provider(
+            classical_key_exchange(),
+        )))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| "could not configure TLS protocols")?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth(),
+    )
 }
 
 /// Classify typed TLS failures without rendering URLs, tokens or transport bodies.

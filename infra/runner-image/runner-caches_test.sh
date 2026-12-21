@@ -62,6 +62,8 @@ test_caches_stage_their_volumes() {
   grep -qx "TUIST_CAS_DRAINED_STORE=$MANAGED_XCODE_CACHE" "$RUNNER_CACHES_DIR/xcode.env" || fail 'drained store not staged'
   grep -qx "COMPILATION_CACHE_CAS_PATH = $MANAGED_XCODE_CACHE" "$MANAGED_XCCONFIG" || fail 'xcconfig does not point at the volume'
   grep -qx "COMPILATION_CACHE_LIMIT_SIZE = 12000000000" "$MANAGED_XCCONFIG" || fail 'xcconfig does not bound the store'
+  grep -qx "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES" "$MANAGED_XCCONFIG" || fail 'xcconfig leaves cache hits unreported'
+  ! grep -q "COMPILATION_CACHE_ENABLE_CACHING" "$MANAGED_XCCONFIG" || fail 'xcconfig turns caching on'
   for name in TUIST_XDG_CACHE_HOME TUIST_CACHE_MAX_BYTES XCODE_XCCONFIG_FILE TUIST_COMPILATION_CACHE_CAS_PATH TUIST_CAS_DRAINED_STORE; do
     [ -z "${!name:-}" ] || fail "$name reaches the runner"
   done

@@ -7,7 +7,7 @@ public struct AccountUpdateCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "update",
             _superCommandName: "account",
-            abstract: "Update account settings."
+            abstract: "Update an account's handle and refresh the local authentication token."
         )
     }
 

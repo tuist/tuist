@@ -10,6 +10,8 @@ defmodule TuistWeb.ProjectSettingsLive do
   alias TuistWeb.Errors.UnauthorizedError
   alias TuistWeb.Helpers.OpenGraph
 
+  require Logger
+
   @logo_max_size 2 * 1024 * 1024
 
   @impl true
@@ -155,7 +157,7 @@ defmodule TuistWeb.ProjectSettingsLive do
   def handle_event(
         "update_sandbox_prebuild_schedule",
         %{"interval" => interval},
-        %{assigns: %{selected_project: selected_project}} = socket
+        %{assigns: %{selected_project: selected_project, current_user: current_user}} = socket
       ) do
     hours =
       case Integer.parse(interval) do
@@ -164,8 +166,19 @@ defmodule TuistWeb.ProjectSettingsLive do
       end
 
     case Projects.update_project(selected_project, %{sandbox_prebuild_interval_hours: hours}) do
-      {:ok, project} -> {:noreply, assign(socket, selected_project: project)}
-      {:error, _changeset} -> {:noreply, socket}
+      {:ok, project} ->
+        # Scheduled prebuilds run with the account-wide CI grant, so who
+        # turned them on or changed how often they run is recorded.
+        Logger.info(
+          "projects: sandbox prebuild schedule of project #{project.id} set to " <>
+            "#{schedule_text(project.sandbox_prebuild_interval_hours)} " <>
+            "(was #{schedule_text(selected_project.sandbox_prebuild_interval_hours)}) by user #{current_user.id}"
+        )
+
+        {:noreply, assign(socket, selected_project: project)}
+
+      {:error, _changeset} ->
+        {:noreply, socket}
     end
   end
 
@@ -304,4 +317,7 @@ defmodule TuistWeb.ProjectSettingsLive do
   def sandbox_prebuild_label(6), do: dgettext("dashboard_projects", "Every 6 hours")
   def sandbox_prebuild_label(24), do: dgettext("dashboard_projects", "Daily")
   def sandbox_prebuild_label(168), do: dgettext("dashboard_projects", "Weekly")
+
+  defp schedule_text(nil), do: "off"
+  defp schedule_text(hours), do: "every #{hours} hours"
 end

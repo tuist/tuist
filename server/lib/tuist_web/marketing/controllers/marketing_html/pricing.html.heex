@@ -588,10 +588,7 @@ runner_terms = pricing_runner_terms() %>
             </div>
           </article>
           <ul data-part="terms">
-            <li :for={term <- runner_terms} data-part="term">
-              <div data-part="term-title">{term.title}</div>
-              <div data-part="term-description">{term.description}</div>
-            </li>
+            <li :for={term <- runner_terms} data-part="term">{term.title}</li>
           </ul>
         </div>
 

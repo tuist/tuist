@@ -21,6 +21,7 @@ defmodule TuistWeb.Components.Terminal do
           variant="secondary"
           id={@id <> "-button"}
           size="small"
+          aria-label={dgettext("dashboard", "Copy command")}
           phx-hook="Clipboard"
           data-clipboard-value={@command}
         >

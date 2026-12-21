@@ -24,8 +24,9 @@ defmodule TuistOps.ProjectAccess.Token do
       jti            the Grant row id (audit join key)
       iat / exp      issued-at / expiry (the grant's expires_at)
 
-  The customer server pins `iss`/`aud`, enforces an `EdDSA`-only
-  verification, and caps `exp - iat` so a long-lived token can't be
+  The customer server pins `iss`/`aud`, verifies against an explicit
+  algorithm allowlist (EdDSA today) and the keys it trusts, picked by `kid`
+  when the header carries one, and caps `exp - iat` so a long-lived token can't be
   minted. See `TuistWeb.OperatorGrant.verify/1` on the server side.
   """
 
@@ -52,12 +53,19 @@ defmodule TuistOps.ProjectAccess.Token do
       "exp" => DateTime.to_unix(grant.expires_at)
     }
 
-    {_meta, token} =
-      signing_jwk()
-      |> JOSE.JWT.sign(%{"alg" => "EdDSA"}, claims)
-      |> JOSE.JWS.compact()
-
+    jwk = signing_jwk()
+    {_meta, token} = jwk |> JOSE.JWT.sign(header(jwk), claims) |> JOSE.JWS.compact()
     token
+  end
+
+  # `kid` (the key's RFC 7638 thumbprint) lets a server that trusts several
+  # keys, say an Ed25519 one and its ML-DSA successor, pick the one that
+  # signed. Stamped only once `PROJECT_ACCESS_KEY_ID` is set; servers that
+  # predate it ignore the header.
+  defp header(jwk) do
+    if Environment.project_access_key_id_enabled?(),
+      do: %{"alg" => "EdDSA", "kid" => JOSE.JWK.thumbprint(jwk)},
+      else: %{"alg" => "EdDSA"}
   end
 
   defp signing_jwk do

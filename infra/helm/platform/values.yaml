@@ -71,8 +71,8 @@ ingress-nginx:
     image: &ingressNginxControllerImage
       registry: ghcr.io
       image: tuist/ingress-nginx-controller
-      tag: v1.15.16-tuist.1
-      digest: sha256:85740990b9ec9a27dfa0f4bd62f522f16cda7d3406d7e6195a63be8ff39a5771
+      tag: v1.15.16-tuist.2
+      digest: sha256:a4f684a92eae39d5576e4c6675603bb873cd5495397697b087d7d309eb624986
       digestChroot: ""
     # The admission webhook certificate jobs use the certgen image from the
     # same build. Only this controller runs the admission webhook.
@@ -81,8 +81,8 @@ ingress-nginx:
         image:
           registry: ghcr.io
           image: tuist/ingress-nginx-kube-webhook-certgen
-          tag: v1.15.16-tuist.1
-          digest: sha256:e2fb85522b193171ffec2fdfe39d620c2014e1e4090fd50f73c5cf32f6e724bb
+          tag: v1.15.16-tuist.2
+          digest: sha256:d0fa7742700a116162b6ac36c3b5963db17ca45c70702d0831e3d76681ffb4dd
     # Annotation validation stays off on every ingress-nginx controller in
     # this file until it is enabled on purpose. Chart 4.11.8 only passes the
     # flag when this is true, and controller v1.11.8 defaults it to false;
@@ -120,6 +120,21 @@ ingress-nginx:
       upstream-keepalive-timeout: "10"
       # Never replay a POST, PATCH or LOCK nginx already started sending.
       retry-non-idempotent: "false"
+      # Keep idle client connections, which are Cloudflare's connections to
+      # the origin, a little longer than Cloudflare does (its Proxy Idle
+      # Timeout is 900 s), so Cloudflare closes them first and never sends a
+      # request on a connection nginx is closing (a 520). With nginx's 75 s
+      # default, a Cloudflare machine that saw no request for 75 s opens a
+      # new TCP and TLS connection to Berlin: from Sydney, every request
+      # after a 90 s or longer gap took about 0.65 s longer.
+      keep-alive: "910"
+      # One list without OpenSSL 3.5's `/` tuples, so nginx takes the key share
+      # a client sent: ML-KEM when it sent one, otherwise X25519. With the
+      # default groups, nginx answers Cloudflare's X25519 share with a
+      # HelloRetryRequest for ML-KEM, one more round trip on every new edge
+      # connection: about 290 ms from New Zealand on each sandbox
+      # port-forward WebSocket and each first request after idle.
+      ssl-ecdh-curve: "X25519MLKEM768:X25519:prime256v1:secp384r1"
       # Keep the client address nginx sees ($remote_addr, X-Real-IP, the
       # access log, limit-rps keys) as the address the load balancer declared
       # in the PROXY header, as it was up to controller v1.12. From v1.13,
@@ -513,6 +528,31 @@ kuraGatewayNetworkPolicy:
   # public peer hosts to.
   peerPort: 7443
 
+# Denies managed Kura pods the API server, metadata and other off-cluster
+# private addresses, and every pod except DNS, the Tuist server, the OTLP
+# receiver, the Pulse frontend and their own peers. Deny-only, so all other egress is unchanged;
+# see templates/kura-egress-fence.yaml.
+kuraEgressFence:
+  enabled: false
+  # Every namespace that runs KuraInstance pods (`kuraController.namespace` in
+  # the tuist chart, plus any second controller's, such as staging's
+  # kura-spec98). Pods in an unlisted namespace are not fenced.
+  namespaces:
+    - kura
+  # The tuist release's namespace, where the server pods run: `tuist` in
+  # production, `tuist-<env>` elsewhere (server-deployment.yml).
+  serverNamespace: tuist
+  # Where the OTLP receiver and Pulse run.
+  observabilityNamespace: observability
+  # Also deny node addresses (Cilium's host and remote-node) every port but
+  # the peer port and the NodePort range 30000-32767. Off by default so each
+  # environment can adopt it after the one before it has soaked.
+  nodeAddresses:
+    restrict: false
+    # kura-controller's `peerPort`, the only node port peers dial outside the
+    # NodePort range.
+    peerPort: 7443
+
 # Host policy that drops the cluster-internal node ports from `world`. Needs
 # Cilium with the host firewall enabled. See
 # templates/cluster-ports-host-policy.yaml.
@@ -642,6 +682,12 @@ cloudnative-pg:
   # "no matches for kind PodMonitor".
   monitoring:
     podMonitorEnabled: false
+  # A later operator upgrade swaps the instance manager inside the running
+  # pods instead of rolling every Postgres cluster with a switchover. An
+  # upgrade that changes the pod definition (1.31.0 did) still rolls them.
+  config:
+    data:
+      ENABLE_INSTANCE_MANAGER_INPLACE_UPDATES: "true"
 
 # Barman Cloud Plugin (CNPG-I) — the backup sidecar a CNPG cluster uses when
 # its backups run through the plugin instead of in-tree barman. As a subchart
@@ -790,7 +836,16 @@ clusterIssuer:
   enabled: true
   name: letsencrypt-cloudflare
   server: https://acme-v02.api.letsencrypt.org/directory
+  # Zones outside the DNS token's reach whose _acme-challenge record is a
+  # manual CNAME into tuist.dev, e.g. ports.staging.tuist.run.
+  delegatedChallengeZones: []
 
+# Key type of the cluster's Let's Encrypt certificates (every Certificate
+# whose issuer name starts with `letsencrypt`). Empty leaves them on
+# cert-manager's default, RSA-2048. `ecdsa-p384` moves them to ECDSA P-384
+# keys and P-384 intermediates; `rsa-2048` is the revert, and the only safe
+# way back from `ecdsa-p384` (see templates/origin-certificate-keys.yaml).
+# Each change reissues every matching certificate.
 # The alder rack's runner-cache gateway, on its storage nodes beside the rack's
 # minis, which reach it over the machines segment. A rack node runs a pod
 # network of its own and reaches no Service, so the gateway resolves through

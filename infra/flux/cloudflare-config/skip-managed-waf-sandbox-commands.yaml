@@ -11,11 +11,20 @@
 #   POST /api/accounts/:account/sandboxes/:sandbox/commands
 #   POST /api/accounts/:account/sandboxes/:sandbox/exec
 #   POST /api/accounts/:account/sandboxes/:sandbox/commands/:command/stdin
+#   POST /mcp with an Authorization header
 # The server authenticates every one of them and authorizes the caller
 # against the sandbox's account (members, or `account:sandboxes:write`
 # tokens; integration sandboxes need an administrator). See
 # server/lib/tuist_web/controllers/api/sandboxes_controller.ex. No other
 # Phoenix route has these shapes, so the regex cannot exempt anything else.
+#
+# The MCP tools `run_sandbox_command` and `start_sandbox_command` carry
+# the same scripts inside a JSON-RPC body at /mcp, and the same managed rule blocked them (Ray IDs
+# a68668fafadf6211 and a6866918af8e116b, 2026-12-11, a
+# `python3 -m http.server` script with `curl`). Cloudflare cannot read the
+# JSON-RPC method on this plan, so the exemption covers every POST /mcp
+# that presents a credential; anonymous /mcp traffic (discovery, census
+# bots) stays under the managed rules.
 #
 # Skip semantics: only `http_request_firewall_managed` is skipped. Custom
 # firewall rules (this rule's own phase), rate limits and SBFM handling
@@ -33,9 +42,10 @@ metadata:
   name: skip-managed-waf-sandbox-commands
 spec:
   zoneId: 4421110085237b867a891bd0a40da106
-  description: "Skip managed WAF rules on authenticated sandbox command endpoints"
+  description: "Skip managed WAF rules on authenticated sandbox command endpoints and MCP calls"
   expression: |-
-    (http.request.method eq "POST" and http.request.uri.path matches r"^/api/accounts/[^/]+/sandboxes/[^/]+/(exec|commands|commands/[^/]+/stdin)$")
+    (http.request.method eq "POST" and http.request.uri.path matches r"^/api/accounts/[^/]+/sandboxes/[^/]+/(exec|commands|commands/[^/]+/stdin)$") or
+    (http.request.method eq "POST" and http.request.uri.path eq "/mcp" and any(http.request.headers.names[*] == "authorization"))
   action: skip
   actionParameters:
     phases:

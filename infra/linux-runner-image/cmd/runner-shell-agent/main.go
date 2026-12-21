@@ -199,7 +199,12 @@ func discoveryURL() (string, error) {
 		return configured, nil
 	}
 
-	baseURL := strings.TrimRight(os.Getenv("TUIST_RUNNER_DISPATCH_URL"), "/")
+	// The internal API's TLS URL when the runners controller sets one
+	// (server.internalTLS.runnerDispatch); SSL_CERT_DIR then holds its CA.
+	baseURL := strings.TrimRight(os.Getenv("TUIST_RUNNER_DISPATCH_TLS_URL"), "/")
+	if baseURL == "" {
+		baseURL = strings.TrimRight(os.Getenv("TUIST_RUNNER_DISPATCH_URL"), "/")
+	}
 	if baseURL == "" {
 		return "", errors.New("TUIST_RUNNER_DISPATCH_URL is empty")
 	}

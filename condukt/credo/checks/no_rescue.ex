@@ -26,7 +26,7 @@ defmodule Condukt.Credo.Check.Readability.NoRescue do
   # Files where a `catch` is the design rather than debt. Each of these sits at
   # a boundary with something that signals failure by raising and cannot be
   # asked to stop: a subprocess, a decoder handed bytes from disk, a caller's
-  # own tool code, or the telemetry contract, which requires emitting an
+  # own tool or history-source code, or the telemetry contract, which emits an
   # `:exception` event when the work it wraps does not return.
   #
   # The list is file-level, so it exempts a whole file rather than a site. That
@@ -41,6 +41,7 @@ defmodule Condukt.Credo.Check.Readability.NoRescue do
     lib/condukt/session_store/disk.ex
     lib/condukt/telemetry.ex
     lib/condukt/tool.ex
+    lib/condukt/history.ex
     lib/condukt/tools/command.ex
   )
 

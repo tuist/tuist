@@ -30,8 +30,8 @@ func TestInfrastructureSDKDirectives(t *testing.T) {
 			t.Fatal(err)
 		}
 		pin := goDirective.FindSubmatch(data)
-		if len(pin) != 2 || string(pin[1]) != "1.26.10" {
-			t.Errorf("%s must require behaviorally qualified Go 1.26.10", path)
+		if len(pin) != 2 || string(pin[1]) != "1.26.12" {
+			t.Errorf("%s must require behaviorally qualified Go 1.26.12", path)
 		}
 		baseline := "go1.25"
 		if path == "kube-impersonator/go.mod" {

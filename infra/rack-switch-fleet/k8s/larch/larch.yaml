@@ -8,6 +8,8 @@ spec:
   contractedPower:
     - from: "2026-11-09"
       watts: 3000
+    - from: "2026-12-09"
+      watts: 4000
     - from: "2027-05-09"
       watts: 5000
     - from: "2027-08-09"

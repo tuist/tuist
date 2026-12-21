@@ -23,6 +23,23 @@ dashboard:
 # frontend restart is needed after the item is created or rotated. Keep the
 # password to letters and digits: it is placed in DSNs unescaped and the user
 # file splits on `=`.
+# TLS on the frontends' HTTP (4000) and Postgres (4003) ports, per environment
+# and one step per deploy: off -> serve -> only. Back the same way.
+#   serve: TLS beside plaintext on the same ports ([http.tls] and
+#          [postgres.tls] mode prefer); clients move to https:// one by one.
+#   only:  TLS only (require). Move every client first: the Alloy writers and
+#          `tuist_pulse_frontend` scrape, the server and its sentryPulse copies,
+#          symptoms, and Grafana.
+# cert-manager issues the certificate from a CA of this release's own
+# (templates/tls.yaml); clients verify against `ca.crt` in Secret
+# `pulse-tls-ca`. Workload clusters only.
+tls:
+  mode:
+    staging: "only"
+    canary: "only"
+    production: "only"
+  # Skips the one-step check, for an environment no client reaches yet.
+  allowModeJump: false
 sentryWriter:
   environments: [staging, canary, production]
 # Environments whose Pulse has the read-only `symptoms` user, from
@@ -95,11 +112,38 @@ cluster:
     # WAL until flushed to object storage, so a datanode may start empty.
     cacheSize: 10Gi
     writeCacheSize: 1GB
+    # Queries past the memory pool spill to the data volume up to this. With
+    # the write cache and up to 2GB of index build staging, at most about 5GB
+    # of cacheSize; the datanode deletes leftover spill files when it starts.
+    spillLimit: 2GiB
     # Memtables of every region on the datanode share this buffer; when it
     # fills, the largest region flushes. Each flush is a new SST file, and a
     # scan reserves a row group per overlapping file (see values-production.yaml).
     writeBufferSize: 128MB
     writeBufferRejectSize: 256MB
+    # Every pool and cache the datanode holds, so its total stays under the
+    # memory limit and an oversized query fails instead of the kernel killing
+    # the process. Percentages resolve against the container's limit. Left to
+    # Pulse's defaults the query pool and compaction are unbounded and the
+    # caches alone fill most of a 2Gi limit; Symptoms' 28-day baseline reads
+    # OOM-killed production datanodes hourly in December 2026. At 2Gi this
+    # is 256MB write buffer + 20% scan + 15% query + 10% compaction + about
+    # 380MB of caches, roughly 76% of the limit. Scans keep the basic mode:
+    # extended counts every batch a scan ever streamed and never releases it,
+    # so long log scans would fail with little live memory.
+    memory:
+      scanLimit: "20%"
+      queryPool: "15%"
+      # Compaction waits for memory past this rather than failing.
+      compactionLimit: "10%"
+      pageCache: 128MB
+      sstMetaCache: 64MB
+      # Each of the vector, selector and range result caches.
+      resultCache: 32MB
+      prefilterCache: 16MB
+      indexMetadataCache: 16MB
+      indexContentCache: 32MB
+      indexResultCache: 32MB
     resources:
       requests: {cpu: 250m, memory: 768Mi}
       limits: {memory: 2Gi}
@@ -110,9 +154,36 @@ cluster:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 512Mi}
   kafka:
-    image: docker.io/apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    # Kafka 4.3.2 on a Temurin 25 JRE that negotiates X25519MLKEM768
+    # (infra/kafka-image). It keeps Temurin 21 for the no-deploy revert,
+    # pulse-kafka-jre-override (README.md, "Kafka WAL TLS").
+    image: ghcr.io/tuist/kafka:4.3.2-tuist.2@sha256:8c0c60ecdf3025d62a269c81b0174aaf17fa604683be308270ff80743a41ba01
     # KRaft cluster ID, fixed at first format. Never change it on a live cluster.
     clusterId: BU3lmXwlRG6RgWY0S-ihGg
+    # TLS on the WAL's traffic, per environment and one step per deploy:
+    # off -> serve -> use -> internal -> quorum-serve -> quorum -> only. Back
+    # the same way.
+    #   serve: brokers add an SSL listener on 9094 beside PLAINTEXT 9092; the
+    #          clients stay on 9092. Rolls the brokers.
+    #   use:   metasrv, the datanodes and metasrv's wait-for-wal connect to 9094
+    #          and verify the broker certificate against `ca.crt` in Secret
+    #          `pulse-tls-ca`. 9092 stays open for a revert. Rolls the clients.
+    #   internal: the brokers also replicate to each other over 9094 and
+    #          verify each other against the same CA. Rolls the brokers.
+    #   quorum-serve: every node adds an SSL controller listener on 9095; the
+    #          voters stay on plaintext 9093. Rolls the brokers.
+    #   quorum: the voters and the controller quorum move to 9095. Rolls the
+    #          brokers.
+    #   only:  the nodes close plaintext 9092 and 9093, which nothing uses once
+    #          every node runs quorum. Rolls the brokers.
+    # Brokers replicate over plaintext 9092 until internal, and 9092 stays open
+    # until only. Revert by deploying one mode back. See README.md, "Kafka WAL
+    # TLS".
+    tls:
+      mode:
+        staging: "only"
+        canary: "only"
+        production: "only"
     heap: 512m
     # Hetzner's smallest volume.
     storageSize: 10Gi

@@ -33,6 +33,24 @@ func TestPasswordGoldenVectors(t *testing.T) {
 	}
 }
 
+// A BMC's passwords are the same derivation cut to 16 digits, the 20
+// characters an AMI MegaRAC BMC takes. Computed outside Go, with Node's HMAC
+// and BigInt.
+func TestBMCPasswordGoldenVectors(t *testing.T) {
+	for _, tc := range []struct {
+		role Role
+		want string
+	}{
+		{RoleBMCAdmin, "Rc7-ydUNVB0zgLDZ9J0C"},
+		{RoleBMCAdministrator, "Rc7-PcgDjrleYwPw4npl"},
+	} {
+		got := BMCPassword(testRootKey, "larch", "a0:ad:9f:25:c5:21", tc.role)
+		if got != tc.want || len(got) != BMCLength || BMCLength != 20 {
+			t.Errorf("BMCPassword(%s) = %q, want %q of 20 characters", tc.role, got, tc.want)
+		}
+	}
+}
+
 func TestIdentityIsTheLowerCaseMACOrTheName(t *testing.T) {
 	for _, tc := range []struct{ mac, name, want string }{
 		{"00:20:85:B8:0E:3E", "ber1-pdu-b", "00:20:85:b8:0e:3e"},

@@ -203,5 +203,14 @@ func installTools(root string) (string, error) {
 			return "", err
 		}
 	}
+	// The guest bridge compares this stamp instead of the binaries, which
+	// saves reading both on every guest call (tart.go guestBridge). Written
+	// last, so a stamp only names complete binaries.
+	version := filepath.Base(directory) + "\n"
+	if current, err := os.ReadFile(filepath.Join(directory, "version")); err != nil || string(current) != version {
+		if err = atomicFile(filepath.Join(directory, "version"), []byte(version)); err != nil {
+			return "", err
+		}
+	}
 	return directory, nil
 }

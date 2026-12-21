@@ -5,6 +5,7 @@ Tart Layer 2 over `macos-tahoe-xcode`: one VM per Pod, one ephemeral GitHub Acti
 ## Runtime contracts
 
 - Runtime identity/home/workspace remain `runner`, `/Users/runner`, `/Users/runner/work`; absolute paths are shared with GitHub-hosted cache artifacts. `admin` is Packer's provisioning identity, not a runtime service/auto-login target.
+- On macOS 26 guests, keep guest RPC in a LaunchDaemon running as runner and clipboard/display handling in the GUI LaunchAgent. macOS 27 guests (`*-macos-27` profiles) keep the base's GUI LaunchAgent RPC and get neither the daemon nor the wrapper: there the daemon logged the command but never returned it, so the bake's readiness check timed out (runner image release run 47637522878). Commands must enter runner's bootstrap and audit session through `guest-rpc-exec.sh`: a system-session process cannot capture the desktop even with TCC grants. Root is needed only for `launchctl asuser`; drop back to runner before executing the command and preserve its environment. The image bake runs `guest-rpc-exec_test.py` and a real desktop capture; run the same Python test as runner on a Mac when changing the wrapper.
 
 Because the base images provision as `admin` and jobs run as
 `runner`, anything the base installs under `admin` has to be
@@ -166,7 +167,15 @@ minute). On macOS 27 guests (27.2-macos-27: 4 of 5) and with Xcode 27.3 beta
 (0 of 4) simdiskimaged does not register every runtime that way, so the step
 keeps the runtimes that did become disk images, warns with the ones left as
 cryptexes and does not hold the release; it restores the original
-`images.plist` only when a runtime goes missing or none converted. The step
+`images.plist` only when none converted. When some converted but a runtime is
+still not available after the wait, the build fails and names the runtime.
+The wait is 45 s per runtime: 10 runtimes took about 4 minutes, and with
+Xcode 27.3's four more, bundle-27 had 13 of 14 available when the old fixed
+5 minutes ended, restored the cryptexes and shipped them in 0.88.3 (Tahoe) and
+0.88.4 (Golden Gate). Those runners registered every runtime twice, once
+`Unusable - Cryptex Mount Preferred`, and simdiskimaged unmounted the
+disk-image copies ("preferring cryptex variant") under running tests. The
+line probes fail a line whose runner registers a runtime twice. The step
 also moves aside the saved personalization manifests in
 `/Library/Developer/CoreSimulator/Cryptex/Personalization`: simdiskimaged
 registers a runtime that still has one as a cryptex again. bundle-27's image
@@ -206,6 +215,44 @@ clean file cache per extra Xcode). macOS sandboxes
 select theirs the same way at claim (`infra/tart-kubelet/macos-sandboxes.md`).
 Run `bash infra/runner-image/select-xcode_test.sh`.
 
+### Simulator runtimes per Xcode
+
+A VM's first CoreSimulator call (the first `simctl` or `xcodebuild` destination
+lookup) waits for simdiskimaged's full scan, which mounts every registered
+runtime and walks its files: about 5 s per iOS runtime. bundle-26 registers 16
+(each of its Xcodes installed its own 4), so the first call took 45 to 55 s,
+inside `xcodebuild`'s 60 s destination timeout, and sharded
+`test-without-building` jobs failed with "Unable to find a device matching the
+provided destination specifier". bundle-27's newer CoreSimulator does not walk
+(2 to 3 s for 10 runtimes). Warming at boot or at image build does not help:
+claims land on VMs up 30 s, and the scan's state does not survive the image.
+
+So a profile can list each Xcode's runtimes in
+`simulator-runtimes/<profile>.txt` (only `bundle-26.txt` today). The build
+installs the list as `/opt/tuist/simulator-runtimes.txt` and fails when it and
+the registered runtimes or installed Xcodes disagree (`select-xcode.sh
+check-runtimes`), so an Xcode added to the bundle needs its line. On the claim,
+right after `select`, `dispatch-poll.sh` runs `select-xcode.sh trim-runtimes`,
+which removes the other runtimes' entries from `images.plist` and moves their
+disk images to `/var/tmp/simulator-runtimes-trimmed` (about 0.4 s). Measured on
+bundle-26 runners on 2026-12-09: the destination lookup took 10 to 11 s and the
+first `simctl` call 13 s, against 45 to 55 s untrimmed.
+
+The cost: a job sees only its profile's Xcode's runtimes, as on the
+single-Xcode images before bundle-26, so testing an older OS than that Xcode
+ships (Xcode 26.6 with `OS=26.3`) or switching to another bundled Xcode inside
+the job finds no runtime for it. Nothing in a job can undo the trim: restored
+entries never appear without restarting CoreSimulator, and after a restart
+iOS 26.3 took over two minutes to return and an `OS=26.3` test still timed
+out. The trim does nothing when simdiskimaged is already running, the image
+has no list, or the list does not name the Xcode.
+
+Since the image build sees every runtime, `agent-guide.sh` reads the same list:
+the agent guide marks which Xcode's CI jobs see each runtime, and each
+pre-booted simulator in `prebooted-simulators.json` carries `xcodes`, from
+which the docs give each set of Xcodes its own row ("Pre-booted simulators").
+Sandboxes are not trimmed.
+
 Run `bash infra/runner-image/tcc-report_test.sh` from the checkout. It also
 covers `tcc-approvals.sh`. Tests use synthetic JSON and temporary
 SQLite/processes, never host privacy APIs. The existing release workflow
@@ -222,6 +269,12 @@ added to catch that failed on `admin`'s unwritable cache instead.
 - `/Users/runner/actions-runner/` — GitHub Actions runner binary
   (no registration; we register at runtime via JIT config minted
   by `Tuist.Runners.Reconciler` / `Tuist.Runners.Dispatch`).
+- `/opt/simstream/simstream` — a cloud simulator's live view daemon,
+  built from `infra/simstream` by `build-runner-image-binaries`. The
+  server's view scripts start it per simulator as a sandbox command; it
+  sends input through dtuhidd, as AXe does, so the two coexist. A change
+  under `infra/simstream` releases the image: it is in the release
+  workflow's paths and the plan's sources.
 - `/opt/tuist/buildkite-agent` — Buildkite agent binary, for jobs
   dispatched from a customer's Buildkite cluster. Both agents live in
   the one image because which one runs is decided per job at dispatch,
@@ -428,7 +481,13 @@ added to catch that failed on `admin`'s unwritable cache instead.
   (`COMPILATION_CACHE_*` exported as plain env vars does nothing). The xcconfig
   deliberately does **not** set `COMPILATION_CACHE_ENABLE_CACHING`: enabling the
   cache stays the project's opt-in, and this only says *where* an
-  already-caching build keeps its store. `XCODE_XCCONFIG_FILE` is an OVERRIDES
+  already-caching build keeps its store. It does set
+  `COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS`: a local-only cache logs no
+  caching steps, so without these remarks its builds report no cacheable tasks
+  and read as uncached. Both compilers leave the remarks out of cache keys
+  (Swift's `-Rcache-compile-job` is `CacheInvariant`; clang drops
+  `compile-job-cache*` remarks when it builds a key), so keys do not change.
+  `XCODE_XCCONFIG_FILE` is an OVERRIDES
   layer (swift-build's `environmentConfigPath`), so it FORCES the CAS path over
   project and target settings, `-xcconfig` and the command line alike. The
   escape hatches are a workflow's own xcconfig, which `tuist-runner-cache`
@@ -558,6 +617,24 @@ added to catch that failed on `admin`'s unwritable cache instead.
   first-run panes such as Apple Account, Privacy, Siri, Screen Time,
   and automatic software update so VNC opens on the runner desktop
   instead of Setup Assistant.
+- Background-item notices. `setup-assistant.sh` disables runner's
+  `com.apple.backgroundtaskmanagement.agent` (launchd's disabled list keeps
+  it off across boots) and deletes the notices the build already posted, so
+  VNC does not open on a stack of "App Background Activity" and "Multiple
+  Extensions Added" banners. backgroundtaskmanagementd then logs a failed
+  connection instead of posting; login items still load. Turning the sender
+  off in notification settings (`group.com.apple.usernoted` `apps` flags)
+  did not stop them on macOS 27.
+- Screen Recording. `tcc-approvals.sh screen-capture` grants
+  `kTCCServiceScreenCapture` to the same clients as the Finder rows in the
+  system TCC.db (SIP is off on these guests), and records them in runner's
+  `group.com.apple.replayd/ScreenCaptureApprovals.plist` as alerted in 2100.
+  Without the row `screencapture` fails with "could not create image from
+  display"; without the record the first capture leaves a Screen Recording
+  prompt on the desktop (checked on a macOS 27 runner: a past date alerted
+  again). replayd creates that container on its first capture, so the step
+  runs after the build's capture test, and `screen-capture-check` runs after
+  the final reboot.
 - `pmset`, `com.apple.screensaver`, and `com.apple.autologout`
   defaults — keep the ephemeral runner desktop from sleeping, locking,
   or auto-logging-out during interactive VNC sessions.
@@ -657,6 +734,11 @@ CI:
      then, for up to an hour after that image was first announced, and
      announces an image no announcement names before holding on it;
      dispatch the release with `skip_staging` to move the pools at once.
+     In production `skip_staging` skips the hosts' staging and the
+     rollout's waves, not its line probes: the server still opens each
+     line's candidate and promotes only once its probe passed
+     (`Tuist.Runners.ImageRollouts`), which on a host without the image
+     adds the probe's pull, about 10 minutes.
      A failed or cancelled build fails `announce`, and a failure in
      `announce` does not block the deploy. Hosts can stage images of a
      release that then fails to publish.
@@ -700,6 +782,49 @@ creating the runner user, the build moves admin's CoreSimulator
 directory into runner's home when its devices hold more than 1 GB. The
 move is a rename on the same volume, so it adds under 1 GB to the
 stacked overlay (measured: 1.18 to 2.10 GB allocated).
+
+The build then gives runner each warmed device's launchd_sim store
+(`/private/var/tmp/com.apple.CoreSimulator.SimDevice.<udid>`; under
+admin, `launchctl disable` inside the simulator is lost at shutdown)
+and sets `com.apple.PosterBoard` in its `disabled.plist`, the file
+`launchctl disable user/foreground/com.apple.PosterBoard` writes. The
+poster extensions hold every core for about 40 s after a boot; with them
+off, a job's first install took 13.3 s instead of 20.1 s (median of 12
+runs each, iPhone 18 Pro on Xcode 27.2). The wallpaper the warm boot
+rendered still shows, and UI tests, system alerts and screenshots
+behaved the same. Only warmed devices have a store, so devices a job
+creates keep PosterBoard.
+
+After the build's reboot, with runner logged in, it re-homes each warmed
+device: it deletes the device's LaunchServices database
+(`data/var/db/lsd`) and boots it once as runner. Layer 1's boot left that
+database and SpringBoard's preferences naming app containers under
+admin's device set, which the move leaves dangling. A boot does not
+rebuild the database by itself, and each clone xcodebuild makes for
+parallel testing copied the dead paths (bundle-26, 2026-12-16). Packer's
+shell runs as admin, which cannot list runner's home, so the step reaches
+the devices only through sudo. It fails the build if either file still
+names admin's device set. A clone xcodebuild makes for parallel testing
+copies its source's database, which names the source's own containers, so
+the clones' SpringBoards worked in the source device's folders and refused
+test runner launches (`Busy ("Application failed preflight checks")`).
+Deleting the database stopped that but made every boot of the warmed
+device about 10 s slower, since lsd rebuilds it. So the step ends by
+moving each device's main database to `<device>/lsd-store/` and leaving a
+relative symlink in `data/var/db/lsd`. The link resolves only from the
+device's own folder: the device boots on its warmed database, and a clone,
+which xcodebuild puts in `~/Library/Developer/XCTestDevices`, finds a
+dangling link and rebuilds its own. In a sandbox on 9b108f99, 4-worker
+xcodebuild runs on the warmed iPhone 17 Pro Max were refused in 7 of 36
+runs as shipped and 0 of 39 with the link, and the device booted in a
+median 5.3 s with the link against 4.5 s as shipped (8 boots each;
+15.3 s with the database deleted) (2026-12-17). lsd saves by
+renaming a temporary file, which leaves the link in place and its target
+unchanged; after an install and three more boots the device still booted
+in 4 to 6 s and still launched the installed app. The boot, settle wait
+and shutdown are each bounded by wall-clock time. macOS 27 guests skip the step: there a busy warmed device
+took over two hours to shut down (bundle-27-macos-27, 2026-12-17), and the
+clone failure was only seen on bundle-26.
 
 ### Stacked images
 
@@ -799,13 +924,18 @@ profile of its own: the chart renders no catalog pool for it, and only its
 `-macos-<major>` twin stays in `profiles.json`. A bundle marked `flagged`
 routes only accounts on the server's `runner_xcode_bundle_rollout` flag, so
 its Xcodes keep their own profiles and pools until the flag is dropped.
-Every Tahoe Xcode is in a bundle: bundle-27 (27.0-27.2), bundle-26 (26.0.1,
+Every Tahoe Xcode is in a bundle: bundle-27 (27.0-27.3), bundle-26 (26.0.1,
 26.1.1, 26.3, 26.5, 26.6; five Xcodes on a 330 GB disk) and
 bundle-pre (betas and RCs of any major). While bundle-pre
 holds one Xcode, `base-xcode-versions.json` builds it on that Xcode's own
-base (`27.3-beta`, whose channel tag moves with each beta, so a new beta
-rebuilds it with no repo edit); a second pre-release makes it a chained
-bundle on `macos-tahoe-xcode:bundle-pre`. Other jobs on a bundle keep its
+base (`27.3-rc`, whose channel tag moves with each RC, so an RC 2 rebuilds
+it with no repo edit). Like other providers, it holds one pre-release per
+minor: an RC replaces that minor's beta, and a migration moves the Runner
+Profiles naming the beta channel onto the RC
+(`20261208120000_move_xcode_27_3_beta_runner_profiles_to_rc.exs`). Its pools
+are named after the bundle, so queued jobs need no rewrite. Land the chart
+and migration only after a runner image release published the bundle with
+the new pre-release, or its profiles run on the old one's image. Other jobs on a bundle keep its
 default Xcode (the last one it added). The rack image cache's `prewarm`
 accepts bundle names (`bundle-27`) as well as catalog Xcodes. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the

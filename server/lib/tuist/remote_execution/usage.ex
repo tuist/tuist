@@ -61,6 +61,17 @@ defmodule Tuist.RemoteExecution.Usage do
 
   def record(_sandbox, _project_id, _mode, _result), do: :ok
 
+  @doc "Which of `account_ids` ran a remote action since `since`."
+  def active_account_ids(account_ids, %DateTime{} = since) do
+    ClickHouseRepo.all(
+      from(e in UsageEvent,
+        where: e.account_id in ^account_ids and e.inserted_at >= ^DateTime.to_naive(since),
+        distinct: true,
+        select: e.account_id
+      )
+    )
+  end
+
   @doc """
   The period's execution time per shape, its value per day, where the period
   lands at its rate so far, how much the previous period came to, and what
@@ -89,7 +100,8 @@ defmodule Tuist.RemoteExecution.Usage do
       end)
       |> Enum.sort_by(&{&1.vcpus, &1.memory_gb})
 
-    gross = rows |> Enum.map(&row_units/1) |> Enum.sum() |> cost()
+    compute_unit_ms = Enum.sum_by(rows, &row_units/1)
+    gross = cost(compute_unit_ms)
 
     days =
       rows
@@ -113,6 +125,7 @@ defmodule Tuist.RemoteExecution.Usage do
       previous_minutes: previous |> Enum.map(& &1.duration_ms) |> Enum.sum() |> Kernel./(60_000),
       projected_minutes: UsagePricing.project(round(minutes), period_start, period_end, usage_end),
       shapes: shapes,
+      compute_unit_ms: compute_unit_ms,
       gross: gross,
       billed: account |> Allowance.remote_execution_billed(period_start, usage_end) |> at_most(gross),
       days: days,

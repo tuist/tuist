@@ -126,6 +126,13 @@ defmodule Tuist.OAuth2.SSRFGuardTest do
       assert match_fun == :public_key.pkix_verify_hostname_match_fun(:https)
     end
 
+    test "transport_opts cap handshake messages below ssl's 256 KiB default" do
+      opts = SSRFGuard.connect_options("idp.example.com")
+      transport = Keyword.fetch!(opts, :transport_opts)
+
+      assert Keyword.fetch!(transport, :max_handshake_size) == 65_536
+    end
+
     test "transport_opts include a populated CA trust store" do
       opts = SSRFGuard.connect_options("idp.example.com")
       transport = Keyword.fetch!(opts, :transport_opts)

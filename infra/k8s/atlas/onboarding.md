@@ -132,13 +132,13 @@ helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
   --set controller.service.annotations."load-balancer\.hetzner\.cloud/name"=atlas-production-ingress \
   --set controller.image.registry=ghcr.io \
   --set controller.image.image=tuist/ingress-nginx-controller \
-  --set controller.image.tag=v1.15.16-tuist.1 \
-  --set controller.image.digest=sha256:85740990b9ec9a27dfa0f4bd62f522f16cda7d3406d7e6195a63be8ff39a5771 \
+  --set controller.image.tag=v1.15.16-tuist.2 \
+  --set controller.image.digest=sha256:a4f684a92eae39d5576e4c6675603bb873cd5495397697b087d7d309eb624986 \
   --set controller.image.digestChroot="" \
   --set controller.admissionWebhooks.patch.image.registry=ghcr.io \
   --set controller.admissionWebhooks.patch.image.image=tuist/ingress-nginx-kube-webhook-certgen \
-  --set controller.admissionWebhooks.patch.image.tag=v1.15.16-tuist.1 \
-  --set controller.admissionWebhooks.patch.image.digest=sha256:e2fb85522b193171ffec2fdfe39d620c2014e1e4090fd50f73c5cf32f6e724bb
+  --set controller.admissionWebhooks.patch.image.tag=v1.15.16-tuist.2 \
+  --set controller.admissionWebhooks.patch.image.digest=sha256:d0fa7742700a116162b6ac36c3b5963db17ca45c70702d0831e3d76681ffb4dd
 
 # Cloudflare token Secret (external-dns reads it)
 kubectl create namespace external-dns --dry-run=client -o yaml | kubectl apply -f -

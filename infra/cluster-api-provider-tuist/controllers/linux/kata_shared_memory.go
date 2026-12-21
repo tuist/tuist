@@ -32,6 +32,12 @@ if [ "$current_bytes" -lt "$target_bytes" ]; then
   mount -o "remount,size=${memory_kib}k" /dev/shm
 fi
 test "$(df -B1 --output=size /dev/shm | tail -n 1)" -ge "$target_bytes"
+
+# Guest RAM in 2 MiB pages: QEMU asks for them on its RAM (MADV_HUGEPAGE), and
+# the Kata QEMU wrapper aligns the mapping so the host can use them.
+huge() { findmnt -n -o OPTIONS --mountpoint /dev/shm | tr , '\n' | grep -qx huge=advise; }
+huge || mount -o remount,huge=advise /dev/shm
+huge
 `
 
 const kataSharedMemoryUnit = `[Unit]

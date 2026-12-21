@@ -1,0 +1,96 @@
+name: Kafka Image
+
+# Builds upstream apache/kafka at the version pinned in
+# infra/kafka-image/source.env with a Temurin 25 JRE that negotiates
+# X25519MLKEM768, and checks the handshake on a one-node broker. Pull requests
+# only build. Pushes to main and manual dispatches on main publish the
+# immutable `<version>-tuist.<n>` tag to ghcr.io/tuist/kafka.
+# See infra/kafka-image/README.md.
+
+on:
+  pull_request:
+    paths:
+      - infra/kafka-image/**
+      - "!infra/kafka-image/**/*.md"
+      - .github/workflows/kafka-image.yml
+  push:
+    branches:
+      - main
+    paths:
+      - infra/kafka-image/**
+      - "!infra/kafka-image/**/*.md"
+      - .github/workflows/kafka-image.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kafka-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and check (amd64)
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build image
+        env:
+          TUIST_REVISION: ${{ github.sha }}
+        run: bash infra/kafka-image/build.sh "$RUNNER_TEMP/kafka"
+      - name: Save image
+        run: |
+          set -euo pipefail
+          image=$(sed -n 's/^IMAGE=//p' "$RUNNER_TEMP/kafka/image.env")
+          docker save "$image" -o "$RUNNER_TEMP/kafka/image.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kafka-image
+          path: ${{ runner.temp }}/kafka/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Publish to GHCR
+    needs: [build]
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kafka-image
+          path: ${{ runner.temp }}/kafka
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push immutable tag
+        working-directory: ${{ runner.temp }}/kafka
+        run: |
+          set -euo pipefail
+          # image.env comes from the build job: read it as data, never source it.
+          ref=$(sed -n 's/^IMAGE=//p' image.env)
+          if [[ ! "$ref" =~ ^ghcr\.io/tuist/kafka:[0-9]+\.[0-9]+\.[0-9]+-tuist\.[0-9]+$ ]]; then
+            echo "::error::unexpected IMAGE in image.env: $ref"
+            exit 1
+          fi
+          if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
+            echo "::notice::$ref already exists. Published tags are immutable: bump TUIST_BUILD in infra/kafka-image/source.env to publish a change."
+            exit 0
+          fi
+          docker load -i image.tar
+          docker push "$ref"
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "Pushed ${ref}@${digest}"
+          echo "Pushed \`${ref}@${digest}\`" >> "$GITHUB_STEP_SUMMARY"

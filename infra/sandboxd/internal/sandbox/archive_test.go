@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -520,6 +521,12 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	mem.Close()
 	want, _ := os.ReadFile(memPath)
+	// The chunks the guest touched on its last resume, which the archive
+	// carries so the restore fetches them first; the restored memory must
+	// not depend on it.
+	if err := saveWorkingSet(vm.RootDir(h.jailBase, "src"), workingSetFile, []int{528, 2047, 80, 1024}); err != nil {
+		t.Fatal(err)
+	}
 
 	archiveArgs := archiveArgs(server, "src")
 	if res, err := h.m.Archive(ctx, archiveArgs); err != nil || res.TailOffset != 0 {
@@ -576,6 +583,17 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	if !bytes.Equal(inst.Memory(), want) {
 		t.Fatal("the restored guest memory differs from the archived image")
+	}
+	// The restore leaves its own list for the next archive: what it
+	// faulted on plus what the prefetch served, so the stored chunks the
+	// archive named ([16 63 2]) stay listed; local resumes' list is not
+	// touched.
+	dstRoot := vm.RootDir(other.jailBase, "dst")
+	if got := loadWorkingSet(dstRoot, archiveWorkingSetFile, 64); !slices.Contains(got, 16) || !slices.Contains(got, 63) || !slices.Contains(got, 2) || slices.Contains(got, 32) {
+		t.Fatalf("the restore's working set %v does not keep the stored chunks its archive named", got)
+	}
+	if _, err := os.Lstat(filepath.Join(dstRoot, workingSetFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a restore from archive wrote the local resumes' working set (%v)", err)
 	}
 	// Loaded, the memory is released: the VM no longer depends on this
 	// daemon, so an in-place upgrade keeps it running.
@@ -788,6 +806,85 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 // in the clear, and opens only with its own key and ID.
 func TestSealedArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 	testArchiveWithLazyDisks(t, &protocol.ArchiveSeal{Key: bytes.Repeat([]byte{7}, 32), ID: "2/9f1c"})
+}
+
+// A disk snapshot archived with lazy disks holds only their indexes in its
+// disk stream, and a create or a copy from it gets the snapshot's disks,
+// with no memory image ahead of them.
+func TestArchiveDisksWithLazyDisksRestoresAndCopies(t *testing.T) {
+	h := newHarness(t)
+	h.m.cloneFile = sparseCopy
+	ctx := context.Background()
+	_, server := newObjectStore(t)
+	if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.create(t, "source", 1)
+	root := vm.RootDir(h.jailBase, "source")
+	workspace, err := os.OpenFile(filepath.Join(root, "workspace.ext4"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One write straddles two 2 MiB chunks.
+	for _, at := range []int64{0, 300<<20 + 7, 4<<20 - 3} {
+		if _, err := workspace.WriteAt(bytes.Repeat([]byte(fmt.Sprintf("disk@%d ", at)), 100), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workspace.Close()
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	wantWorkspace, _ := os.ReadFile(filepath.Join(root, "workspace.ext4"))
+	wantRootfs, _ := os.ReadFile(filepath.Join(root, "rootfs.ext4"))
+
+	args := archiveArgs(server, "")
+	res, err := h.m.ArchiveDisks(ctx, protocol.ArchiveDisksArgs{SnapshotID: "snap1", PartSize: args.PartSize, PartURLs: args.PartURLs, LazyDisks: true})
+	if err != nil {
+		t.Fatalf("archive disks: %v", err)
+	}
+	if !res.LazyDisks || res.TailOffset <= 0 || res.TailSHA256 == "" || res.Compat != "" || res.MemoryBytes != 0 {
+		t.Fatalf("archive result %+v does not describe lazy disks without memory", res)
+	}
+	if tail := res.Bytes - res.TailOffset; tail > 64<<10 {
+		t.Fatalf("the disk stream is %d bytes; it must not hold the disks", tail)
+	}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256, LazyDisks: true}
+	sameDisks := func(t *testing.T, what, dir string) {
+		t.Helper()
+		gotWorkspace, _ := os.ReadFile(filepath.Join(dir, "workspace.ext4"))
+		gotRootfs, _ := os.ReadFile(filepath.Join(dir, "rootfs.ext4"))
+		if !bytes.Equal(gotWorkspace, wantWorkspace) || !bytes.Equal(gotRootfs, wantRootfs) {
+			t.Fatalf("%s: the disks differ from the snapshot's", what)
+		}
+		for _, name := range []string{"workspace.ext4.fill", "rootfs.ext4.fill", "workspace.ext4.index", "rootfs.ext4.index"} {
+			if vm.Exists(filepath.Join(dir, name)) {
+				t.Fatalf("%s: %s left behind", what, name)
+			}
+		}
+	}
+
+	other := newHarness(t)
+	other.m.cloneFile = sparseCopy
+	if err := os.RemoveAll(other.tmplDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: "fresh", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: source}); err != nil {
+		t.Fatalf("create from the lazy disk snapshot archive: %v", err)
+	}
+	sameDisks(t, "create", vm.RootDir(other.jailBase, "fresh"))
+
+	if _, err := other.m.CopyDisks(ctx, protocol.CopyDisksArgs{SnapshotID: "snap1", Template: "default", WorkspaceGB: 1, FromArchive: source}); err != nil {
+		t.Fatalf("copy disks: %v", err)
+	}
+	_, dir, err := other.m.loadDiskSnapshot("snap1")
+	if err != nil {
+		t.Fatalf("the copy must be a disk snapshot: %v", err)
+	}
+	sameDisks(t, "copy", dir)
 }
 
 func testArchiveWithLazyDisks(t *testing.T, seal *protocol.ArchiveSeal) {
@@ -1221,5 +1318,79 @@ func TestToolsDriveAsPmem(t *testing.T) {
 			}
 			checkBoot(h.launcher.Last(), "clone's cold boot")
 		})
+	}
+}
+
+func TestArchiveCarriesTheWorkingSetAsStoredMemoryChunks(t *testing.T) {
+	root := t.TempDir()
+	// 64 KiB resume chunks: 528 and 530 share 2 MiB chunk 16, 1024 is chunk
+	// 32 (zeros in the image below), and 9999 lies past a 128 MiB image.
+	if err := saveWorkingSet(root, workingSetFile, []int{528, 2047, 530, 80, 1024, 9999}); err != nil {
+		t.Fatal(err)
+	}
+	set := archiveWorkingSet(root, 128<<20)
+	if got := fmt.Sprint(set); got != "[16 63 2 32]" {
+		t.Fatalf("archived working set %s, expected [16 63 2 32] in touch order", got)
+	}
+	index := archive.MemoryIndex{ChunkSize: archive.MemoryChunkSize, Size: 128 << 20, Chunks: make([]archive.MemoryChunk, 64)}
+	for _, i := range []int{2, 16, 63} {
+		index.Chunks[i].Length = 100
+	}
+	// A header from another writer may name chunks past the image.
+	if got := fmt.Sprint(storedWorkingSet(index, append(set, 64, -1))); got != "[16 63 2]" {
+		t.Fatalf("restore prefetch %s, expected only the stored chunks [16 63 2]", got)
+	}
+	// After a restore from archive the jail holds its archive-chunk list;
+	// the newer of the two files wins.
+	if err := saveWorkingSet(root, archiveWorkingSetFile, []int{40, 7, 64, 41}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(filepath.Join(root, workingSetFile), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(archiveWorkingSet(root, 128<<20)); got != "[40 7 41]" {
+		t.Fatalf("with the restore's list newer, archived working set %s, expected [40 7 41]", got)
+	}
+	if err := os.Chtimes(filepath.Join(root, archiveWorkingSetFile), old.Add(-time.Minute), old.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(archiveWorkingSet(root, 128<<20)); got != "[16 63 2 32]" {
+		t.Fatalf("with a local resume's list newer, archived working set %s, expected [16 63 2 32]", got)
+	}
+	if set := archiveWorkingSet(t.TempDir(), 128<<20); set != nil {
+		t.Fatalf("a jail without a working set archived %v", set)
+	}
+}
+
+func TestARestoreListKeepsRoomForWhatItsConfigureFaultedOn(t *testing.T) {
+	// The guest faulted on 600 chunks before configure, 200 during it
+	// (one of them, 5, also before), and the archive had named 1000 and
+	// 1001, of which it touched 1000.
+	var touched, configured []int
+	for i := range 600 {
+		touched = append(touched, i)
+	}
+	configured = append(configured, 5)
+	for i := 2000; i < 2199; i++ {
+		configured = append(configured, i)
+	}
+	wasTouched := func(i int) bool { return i != 1001 }
+	set := restoreWorkingSet(touched[:maxArchiveWorkingSet], configured, []int{1000, 1001}, wasTouched)
+	if len(set) != maxArchiveWorkingSet {
+		t.Fatalf("list of %d chunks", len(set))
+	}
+	pre := maxArchiveWorkingSet - maxConfigureWorkingSet
+	// Chunk 5 moves to configure's part, so the first 384 run to 384.
+	if !slices.Equal(set[:6], []int{0, 1, 2, 3, 4, 6}) || set[pre-1] != pre {
+		t.Fatalf("the list starts %v and its pre-configure part ends with %d", set[:6], set[pre-1])
+	}
+	if !slices.Equal(set[pre:], configured[:maxConfigureWorkingSet]) {
+		t.Fatalf("configure's part %v", set[pre:pre+3])
+	}
+	// A short list keeps everything, configure's chunks after the rest,
+	// then the named chunk the guest never touched.
+	if got := fmt.Sprint(restoreWorkingSet([]int{9, 5, 7}, []int{7, 4}, []int{1000, 1001}, wasTouched)); got != "[9 5 7 4 1001]" {
+		t.Fatalf("short list %s", got)
 	}
 }

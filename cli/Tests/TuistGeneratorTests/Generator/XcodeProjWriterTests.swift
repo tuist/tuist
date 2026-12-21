@@ -193,6 +193,44 @@ final class XcodeProjWriterTests: TuistUnitTestCase {
         ])
     }
 
+    func test_generate_doesNotRewriteUnchangedSchemes() async throws {
+        // Given
+        let path = try temporaryPath()
+        let xcworkspacePath = path.appending(component: "Workspace.xcworkspace")
+        let xcodeProjPath = path.appending(component: "Project.xcodeproj")
+        let schemes = [
+            SchemeDescriptor.test(name: "Shared", shared: true),
+            SchemeDescriptor.test(name: "User", shared: false),
+        ]
+        let workspace = WorkspaceDescriptor.test(
+            path: path,
+            xcworkspacePath: xcworkspacePath,
+            projects: [ProjectDescriptor.test(path: path, xcodeprojPath: xcodeProjPath, schemes: schemes)],
+            schemes: schemes
+        )
+        try await subject.write(workspace: workspace)
+        let files = try await fileSystem.glob(
+            directory: path, include: ["**/*.xcscheme", "**/xcschememanagement.plist"]
+        ).collect()
+        XCTAssertEqual(files.count, 6)
+        // Pin the modification dates in the past so an unnecessary rewrite would be observable.
+        let pinnedDate = Date(timeIntervalSince1970: 0)
+        for file in files {
+            try FileManager.default.setAttributes([.modificationDate: pinnedDate], ofItemAtPath: file.pathString)
+        }
+
+        // When (re-generating the unchanged workspace)
+        try await subject.write(workspace: workspace)
+
+        // Then
+        for file in files {
+            let modificationDate = try XCTUnwrap(
+                FileManager.default.attributesOfItem(atPath: file.pathString)[.modificationDate] as? Date
+            )
+            XCTAssertEqual(modificationDate, pinnedDate, file.pathString)
+        }
+    }
+
     func test_generate_preservesProjectUserSchemes() async throws {
         // Given
         let path = try temporaryPath()

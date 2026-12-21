@@ -16,6 +16,20 @@ spec:
   storageClassName: {{ . | quote }}
   {{- end }}
 ---
+# Defaults for scepserver's environment. An operator overrides them
+# without a deploy through {{ $fullname }}-scep-overrides, which no chart
+# renders, so a later deploy keeps the override (see "Device identity
+# lifetime" in infra/mdm/README.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-scep-defaults
+  labels:
+    {{- include "mdm.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scep
+data:
+  SCEP_CERT_VALID: {{ .Values.scep.certValidityDays | quote }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,6 +47,9 @@ spec:
       app.kubernetes.io/component: scep
   template:
     metadata:
+      annotations:
+        # Roll the pod when the defaults ConfigMap changes.
+        tuist.dev/scep-cert-valid: {{ .Values.scep.certValidityDays | quote }}
       labels:
         {{- include "mdm.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: scep
@@ -72,10 +89,16 @@ spec:
             - /depot
             - -port
             - "8080"
-            - -crtvalid
-            - {{ .Values.scep.certValidityDays | quote }}
             - -allowrenew
             - {{ .Values.scep.allowRenewDays | quote }}
+          # scepserver reads -crtvalid from SCEP_CERT_VALID. A later
+          # envFrom source wins, so the override beats the defaults.
+          envFrom:
+            - configMapRef:
+                name: {{ $fullname }}-scep-defaults
+            - configMapRef:
+                name: {{ $fullname }}-scep-overrides
+                optional: true
           env:
             - name: SCEP_CHALLENGE_PASSWORD
               valueFrom:

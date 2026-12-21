@@ -11,6 +11,13 @@ GitLab entry points are in `ci/runner-caches/gradle-cache/`.
   GitLab `TUIST_GRADLE_CACHE_SIZE`) is passed as `--size` only when the client's
   `-h` output lists `-size`. Older clients attach without it and the step warns.
   A size the client rejects is a client failure: it warns and never fails the job.
+- The optional `key` input (`TUIST_GRADLE_CACHE_KEY`; Buildkite `key`, GitLab
+  `TUIST_GRADLE_CACHE_KEY`) attaches `tuist-gradle-<key>` instead. A key that is
+  not 1 to 64 of `[A-Za-z0-9._-]` warns and keeps the shared volume.
+- Cleanup runs once per job: the step leaves `$GRADLE_USER_HOME/tuist-gradle-cleanup`
+  (outside the volume's paths), and the root build that deletes it sets
+  `Cleanup.ALWAYS`; every later build sets `DISABLED`, since repeating the walk
+  over the whole cache costs time and only rewrites Gradle's bookkeeping.
 - The init script it writes must stay byte-identical across `setup.sh`, the
   Buildkite hook and the GitLab snippet; `ci/runner-caches/integrations_test.sh`
   enforces it. It must never fail a build: look the cleanup API up dynamically

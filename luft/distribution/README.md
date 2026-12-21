@@ -119,11 +119,18 @@ requires the installer marker, default install location and uninstaller.
 
 ## Signing and backend/feed contract
 
+Every manifest and payload is signed twice over the same bytes, and the
+updater requires both: minisign (Ed25519) and ML-DSA-65 (FIPS 204, empty
+context), so forging Ed25519 alone does not pass an update.
+
 `build --release` requires `DESKTOP_UPDATE_PUBLIC_KEY` (base64 minisign public-key
-box), `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and
+box), `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` (base64 of the raw 1952-byte ML-DSA-65
+public key), `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and
 `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` (present; may be empty for an
 intentionally unencrypted key). It stamps only the private copy's
-`crates/updater/src/public-key.txt` and `package-kind.txt` (`appimage`/`nsis`).
+`crates/updater/src/public-key.txt`, `mldsa65-public-key.txt` and
+`package-kind.txt` (`appimage`/`nsis`). A build without both keys (every
+development build) has updates disabled.
 The package version comes from `[workspace.package].version`; every local
 `tuist-*` Cargo.lock entry must agree. Missing key/input, lock drift, unsupported
 host, wrong signing key or failed signature verification is fatal.
@@ -146,8 +153,15 @@ bash distribution/release.sh feed --assets /absolute/assets \
   --output /absolute/feed/latest.json --notes 'Release notes'
 ```
 
-Feed generation verifies each payload signature and then signs **raw JSON
-bytes**, producing **both `latest.json` and `latest.json.sig`**. `.sig` files are
+Feed generation verifies each payload's minisign signature, signs the payload
+with ML-DSA-65 into its platform entry's `mldsa65_signature`, and then signs the
+**raw JSON bytes** with both, producing **`latest.json`, `latest.json.sig` and
+`latest.json.mldsa65`**. It needs `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` and
+`DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY` (the PKCS#8 PEM text), and OpenSSL 3.5 or
+later, so run it where that OpenSSL is on PATH; the native build hosts need
+neither. Every ML-DSA signature is checked against the public key the updater
+pins, so a private key that does not match it fails the feed. An ML-DSA `.mldsa65` file is base64 of the raw
+3,309-byte signature. `.sig` files are
 the base64 signature-box contents emitted by `cargo-packager signer sign`, not
 a filename or raw minisign box. The backend verifies the manifest before parsing
 and downloads/verifies the selected payload before constructing/installing an
@@ -158,13 +172,31 @@ upstream update. Its static updater 0.2.3 schema is:
   "version": "X.Y.Z",
   "notes": "Release notes",
   "platforms": {
-    "linux-x86_64": {"url": "https://github.com/tuist/tuist/releases/download/desktop@X.Y.Z/Luft_X.Y.Z_x86_64.AppImage", "signature": "BASE64_SIGNATURE_BOX", "format": "appimage"},
-    "windows-x86_64": {"url": "https://github.com/tuist/tuist/releases/download/desktop@X.Y.Z/Luft_X.Y.Z_x64-setup.exe", "signature": "BASE64_SIGNATURE_BOX", "format": "nsis"}
+    "linux-x86_64": {"url": "https://github.com/tuist/tuist/releases/download/desktop@X.Y.Z/Luft_X.Y.Z_x86_64.AppImage", "signature": "BASE64_SIGNATURE_BOX", "mldsa65_signature": "BASE64_MLDSA65_SIGNATURE", "format": "appimage"},
+    "windows-x86_64": {"url": "https://github.com/tuist/tuist/releases/download/desktop@X.Y.Z/Luft_X.Y.Z_x64-setup.exe", "signature": "BASE64_SIGNATURE_BOX", "mldsa65_signature": "BASE64_MLDSA65_SIGNATURE", "format": "nsis"}
   }
 }
 ```
 
 Names above are illustrative: generation uses the actual packager output names.
+Upstream's schema ignores `mldsa65_signature`; the backend reads it from the
+authenticated manifest.
+
+### Keys
+
+Pedro generates and stores the production keys; never generate them in CI or
+an agent sandbox. For ML-DSA-65, on a trusted machine with OpenSSL 3.5 or later:
+
+```sh
+openssl genpkey -algorithm ML-DSA-65 -out luft-update-mldsa65.pem
+openssl pkey -in luft-update-mldsa65.pem -pubout -outform DER | tail -c 1952 | openssl base64 -A
+```
+
+The second command prints `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY`. Store the PEM
+in 1Password next to the minisign key, as `DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY`,
+then delete the file. Rotating either key ships a build that pins the new key
+before the feed is signed with it, because installed builds trust only the
+keys they were built with.
 Linux payload is the **raw AppImage**, NOT tar.gz. Updater 0.2.3's stale source
 comment mentions tar.gz, but its implementation writes raw received bytes over
 the AppImage. Sign those exact bytes.
@@ -179,13 +211,15 @@ Publishing or configuring distribution credentials requires separate approval
 and native installed-app acceptance, including update/restart and credential
 retention checks on Linux and Windows.
 
-The publisher authenticates metadata and payloads again, refuses existing tags
-or release drafts, creates/uploads/publishes `desktop@X.Y.Z` without marking it
-repository latest, requires GitHub immutability, and downloads/compares every
-immutable asset before replacing the two feed assets. API/network errors never
+The publisher authenticates metadata and payloads again (both signatures, so it
+needs `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` and OpenSSL 3.5 or later), refuses
+existing tags or release drafts, creates/uploads/publishes `desktop@X.Y.Z`
+without marking it repository latest, requires GitHub immutability, and
+downloads/compares every immutable asset before replacing the three feed
+assets. API/network errors never
 mean "tag absent". A partial version release requires operator recovery using
 the original bytes, not rerunning with a different source under that version.
-Replacing two feed assets is not atomic: readers must reject a transient
+Replacing three feed assets is not atomic: readers must reject a transient
 manifest/signature mismatch and retry later. A valid signed old feed is not a
 freshness guarantee; signing does not independently prevent replay/freeze.
 

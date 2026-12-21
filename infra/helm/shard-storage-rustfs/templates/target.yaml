@@ -16,7 +16,7 @@
 {{- fail "snapshots.bucket needs a maxGB quota" }}
 {{- end }}
 {{- $reader := printf "%s-target-reader" .Release.Name }}
-{{- $inCluster := printf "http://%s-s3.%s.svc.cluster.local:9000" .Release.Name .Release.Namespace }}
+{{- $inCluster := include "rustfs.inClusterEndpoint" . }}
 {{- /* Without a public ingress the store is private: the server and the runners
   its entrances admit are its only callers. */}}
 {{- $config := dict
@@ -32,6 +32,12 @@
 {{- if .Values.privateNetwork.enabled }}
 {{- if $public }}
 {{- $_ := set $config "private_endpoint" $inCluster }}
+{{- end }}
+{{- /* The server moves in-cluster callers here only while its probes pass
+  (Tuist.Shards.PrivateTLS), so publishing it before the pods restart onto
+  the listener is harmless. */}}
+{{- if eq (include "rustfs.tlsListenerReady" .) "true" }}
+{{- $_ := set $config "private_tls_endpoint" (printf "https://%s:19443" .Values.tls.host) }}
 {{- end }}
 {{- with .Values.archiveBucket }}
 {{- $_ := set $config "archive_bucket" . }}

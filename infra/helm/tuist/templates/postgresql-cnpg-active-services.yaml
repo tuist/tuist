@@ -1,0 +1,69 @@
+{{/*
+  The Services clients reach Postgres through during the PostgreSQL 18
+  blue/green migration (infra/cnpg/README.md). Their selectors pick the pods
+  of the active cluster (`tuist.cnpgActiveCluster`), so moving clients
+  between clusters is a selector patch plus the `TUIST_PG_ACTIVE_CLUSTER`
+  key, which later deploys render the same way. They select the same pods
+  CNPG's own `-rw`, `-ro` and `-pooler-rw` Services do, so enabling them
+  changes no connection's destination.
+*/}}
+{{- if and (or .Values.postgresql.cnpg.enabled (eq .Values.postgresql.mode "cnpg")) .Values.postgresql.cnpg.activeEndpoint.enabled }}
+{{- $active := include "tuist.cnpgActiveCluster" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "pg-active-rw") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+  annotations:
+    tuist.dev/pg-active-cluster: {{ $active | quote }}
+spec:
+  type: ClusterIP
+  selector:
+    cnpg.io/cluster: {{ $active }}
+    cnpg.io/instanceRole: primary
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "pg-active-ro") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+  annotations:
+    tuist.dev/pg-active-cluster: {{ $active | quote }}
+spec:
+  type: ClusterIP
+  selector:
+    cnpg.io/cluster: {{ $active }}
+    cnpg.io/instanceRole: replica
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+{{- if .Values.postgresql.cnpg.pooler.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tuist.cnpgClientServicePooler" . }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+  annotations:
+    tuist.dev/pg-active-cluster: {{ $active | quote }}
+spec:
+  type: ClusterIP
+  selector:
+    cnpg.io/poolerName: {{ printf "%s-pooler-rw" $active }}
+  ports:
+    - name: pgbouncer
+      port: 5432
+      targetPort: pgbouncer
+{{- end }}
+{{- end }}

@@ -10,7 +10,7 @@
 > [!IMPORTANT]
 > **Invite-only**
 >
-> Snapshots are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account.
+> Snapshots are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Discord](https://discord.gg/VDX5Tq8x99) to request access for your account.
 
 Snapshot tests render your UI to images and compare them with reference images to catch visual regressions. Instead of committing those reference images to your repository, you upload the images every test run renders to Tuist. Tuist compares them with a **baseline**, shows what changed in the dashboard, and fails the run until someone approves the changes.
 
@@ -57,6 +57,11 @@ Pick the integration for your project:
     link="/guides/features/snapshots/gradle"
 />
 </.home_cards>
+
+> [!TIP]
+> **Fastest on Tuist Runners**
+>
+> On <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, snapshot uploads and baselines stay on the rack's private network, so images move between the runner and Tuist without crossing the public internet.
 
 ## Review changes in the dashboard {#dashboard}
 

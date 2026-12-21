@@ -17,9 +17,13 @@ defmodule Tuist.Sandboxes.SandboxCommand do
     field :command, :string
     field :cwd, :string
     field :stdin, :boolean, default: false
+    field :track_activation, :boolean, default: false
     field :status, Ecto.Enum, values: @statuses, default: :running
     field :exit_code, :integer
     field :deadline_at, :utc_datetime
+    # Started without a timeout of its own: `Sandboxes.extend/2` moves its
+    # deadline to the sandbox's new expiry.
+    field :default_timeout, :boolean, default: false
     field :finished_at, :utc_datetime
 
     belongs_to :sandbox, Sandbox, type: :binary_id

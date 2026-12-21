@@ -1,0 +1,39 @@
+title: Tuist cache volume
+summary: Attach a private persistent cache volume on a Tuist runner.
+description: |-
+  Attaches a cache volume at one or more paths of the build. A volume is shared
+  by every build of the app that uses the same key: the build gets the copy the
+  last successful branch build saved, and saves its own when it succeeds.
+  Pull request and tag builds read the volume without saving it.
+
+  Run this step before anything writes to the paths. Each path must be empty
+  or not exist yet.
+
+  Requires a build on a Tuist runner. The Tuist server decides which builds
+  save, from Bitrise's own record of the build; nothing in the build's
+  configuration changes that.
+website: https://github.com/tuist/cache-volume-bitrise
+source_code_url: https://github.com/tuist/cache-volume-bitrise
+support_url: https://github.com/tuist/tuist/issues
+type_tags:
+  - utility
+is_always_run: false
+is_skippable: false
+toolkit:
+  bash:
+    entry_file: step.sh
+inputs:
+  - key: ""
+    opts:
+      title: Key
+      summary: Names the volume. Keys starting with tuist- are reserved for Tuist.
+      is_required: true
+  - paths: ""
+    opts:
+      title: Paths
+      summary: One path per line, up to 16. All paths share the volume.
+      is_required: true
+  - size: ""
+    opts:
+      title: Size
+      summary: The volume's capacity, a whole number of GB from 1gb to 100gb, such as 50gb. Leave empty for the default.

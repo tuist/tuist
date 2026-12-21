@@ -10,3 +10,8 @@
 encryption:
   enabled: true
   type: wireguard
+  # The rack storage nodes' WireGuard leaves through their edge's
+  # masquerade; a keepalive keeps that NAT state from expiring on a quiet
+  # pair.
+  wireguard:
+    persistentKeepalive: 25s

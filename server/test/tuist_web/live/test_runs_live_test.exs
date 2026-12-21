@@ -278,6 +278,30 @@ defmodule TuistWeb.TestRunsLiveTest do
       assert html =~ "Regular"
       refute html =~ "Queued"
     end
+
+    test "Clear filters removes every active filter at once", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      query =
+        URI.encode_query(%{
+          "filter_status_op" => "==",
+          "filter_status_val" => "failure",
+          "filter_git_branch_op" => "=~",
+          "filter_git_branch_val" => "main"
+        })
+
+      {:ok, lv, _html} = live(conn, "/#{organization.account.name}/#{project.name}/tests/test-runs?#{query}")
+      assert has_element?(lv, "#status.noora-filter")
+      assert has_element?(lv, "#git_branch.noora-filter")
+
+      lv |> element("[data-part=active-filters] button", "Clear filters") |> render_click()
+
+      assert_patch(lv)
+      refute has_element?(lv, ".noora-filter")
+      refute has_element?(lv, "[data-part=active-filters]")
+    end
   end
 
   describe "code coverage" do

@@ -83,6 +83,14 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
   defp file(path, counts, opts \\ []), do: CoverageFixtures.file(path, counts, opts)
 
+  # Stores the listing, replacing one stored before, and runs the file
+  # changes' write it queues.
+  defp record_listing(repository_id, sha, files, opts) do
+    CoverageFixtures.forget_listing(repository_id, sha)
+    GitHistory.record_listing(repository_id, sha, files, opts)
+    CoverageFixtures.write_file_changes(repository_id, sha)
+  end
+
   defp test_case(name, suite, status \\ "success"), do: %{name: name, test_suite_name: suite, status: status, duration: 1}
 
   defp modules(cases), do: [%{name: "AppTests", status: "success", duration: 1, test_cases: cases}]
@@ -131,7 +139,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
             ]
           }
         },
-        Map.new(Keyword.take(opts, [:ran_at, :status]))
+        Map.new(Keyword.take(opts, [:ran_at, :status, :git_dirty, :test_impact_run_id]))
       )
     )
   end
@@ -768,7 +776,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
-    for sha <- ["root", "base", "head"], do: GitHistory.record_listing(repository_id, sha, listing, files_count: 1)
+    for sha <- ["root", "base", "head"], do: record_listing(repository_id, sha, listing, files_count: 1)
 
     test_pid = self()
 
@@ -959,11 +967,9 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     sources = [{"Sources/Math.swift", "blob-Sources/Math.swift"}, {"Sources/Text.swift", "blob-Sources/Text.swift"}]
     listing = fn files -> Enum.map(files, fn {path, blob} -> %{path: path, git_blob_id: blob, mode: 0o100644} end) end
     base_files = sources ++ [{"Tests/AppTests.swift", "blob-Tests/AppTests.swift"}]
-    GitHistory.record_listing(repository_id, "base", listing.(base_files), files_count: length(base_files))
+    record_listing(repository_id, "base", listing.(base_files), files_count: length(base_files))
 
-    GitHistory.record_listing(repository_id, "head", listing.(sources ++ head_test_files),
-      files_count: 2 + length(head_test_files)
-    )
+    record_listing(repository_id, "head", listing.(sources ++ head_test_files), files_count: 2 + length(head_test_files))
 
     base =
       CoverageFixtures.run_with_coverage(
@@ -1325,6 +1331,157 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
              Reported.compute(project, "head")
   end
 
+  # Swift Testing tests the selection skipped aren't left out: the
+  # `.coverageAttribution` trait cancels them, and the run reports them skipped.
+  test "carries a test coverage-based test selection skipped that the run reported as skipped", %{
+    project: project,
+    account: account
+  } do
+    base_run(project, account)
+
+    {:ok, %{run: impact_run}} =
+      Runs.create(project, %{
+        build_system: "xcode",
+        head_sha: "head",
+        baseline_sha: "base",
+        git_branch: "feature",
+        modules: [%{name: "AppTests", skipped: false}],
+        changed_files: [%{path: "Sources/Math.swift", status: "M", blob: "m2", affected_modules: ["AppTests"]}],
+        xcode: %{scheme: "App"}
+      })
+
+    CoverageFixtures.run_with_coverage(project, account, head_files(), %{
+      git_commit_sha: "head",
+      partial: true,
+      test_impact_run_id: impact_run.id,
+      test_modules: modules([test_case("testAdd()", "MathTests"), test_case("testTrim()", "TextTests", "skipped")])
+    })
+
+    assert %{kind: "reported", covered_lines: 5, skipped_tests_count: 1, carried_tests_count: 1} =
+             Reported.compute(project, "head")
+  end
+
+  # A CI job that regenerates Package.resolved, a tracked file, before every
+  # run: its dirty runs carry between each other while the regenerated file
+  # is alike.
+  test "carries between dirty checkouts whose uncommitted tracked files are alike, and not otherwise", %{
+    project: project,
+    account: account
+  } do
+    track_default_files()
+    repository_id = CoverageFixtures.repository_id(account)
+    listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
+    record_listing(repository_id, "base", listing, files_count: 1)
+    record_listing(repository_id, "head", listing, files_count: 1)
+
+    impact_run = fn sha, lock ->
+      {:ok, %{run: run}} =
+        Runs.create(project, %{
+          build_system: "xcode",
+          head_sha: sha,
+          git_branch: "main",
+          fallback_reason: "no_baseline",
+          dirty: true,
+          uncommitted_files: [%{path: "Package.resolved", status: "M", blob: lock, head_blob: "one"}],
+          modules: [%{name: "AppTests", skipped: false}],
+          xcode: %{scheme: "App"}
+        })
+
+      run.id
+    end
+
+    base_run(project, account, git_dirty: true, test_impact_run_id: impact_run.("base", "ci"))
+    head_run(project, account, head_files(), %{git_dirty: true, test_impact_run_id: impact_run.("head", "ci")})
+
+    assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
+
+    head_run(project, account, head_files(), %{git_dirty: true, test_impact_run_id: impact_run.("head", "other")})
+
+    assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
+    assert reasons(reported) == [:tracked_file_changed]
+  end
+
+  # Selection can leave nothing to run (every selected test ignored, or none
+  # selected): no test process runs, so the client reports an empty partial
+  # coverage block, and its commit had no figure until then.
+  test "folds a commit whose only run coverage-based test selection left nothing to run", %{
+    project: project,
+    account: account
+  } do
+    base_run(project, account)
+    CoverageFixtures.seed_listing(account, "head", ["Sources/Math.swift", "Sources/Text.swift", "Tests/AppTests.swift"])
+    impact_run = nothing_to_run_impact_run(project)
+
+    # The pipeline's completion signal lands first and is kept for the first fold.
+    assert Commits.signal_complete(project, "head", wait_ms: 0) == nil
+
+    {:ok, _run} =
+      nothing_to_run_test(project, account, "head", %{
+        test_impact_run_id: impact_run.id,
+        coverage: %{tool: "xccov", partial: true, files: []}
+      })
+
+    assert_enqueued(worker: CommitWorker, args: %{project_id: project.id, git_commit_sha: "head"})
+
+    row = Commits.recompute(project, "head")
+
+    assert %{reported_kind: "reported", covered_lines: 0, complete: true, completeness: "signal"} = row
+    assert {row.reported_covered_lines, row.reported_executable_lines} == {5, 7}
+    assert Commits.fully_carried?(row)
+  end
+
+  # A run that executed tests but whose client collected no coverage sends no
+  # block: its tests' lines are unknown, so it mustn't publish a figure built
+  # only from what was carried.
+  test "a run without a coverage block schedules no fold of an unmeasured commit", %{
+    project: project,
+    account: account
+  } do
+    impact_run = nothing_to_run_impact_run(project)
+
+    {:ok, _run} = nothing_to_run_test(project, account, "head", %{test_impact_run_id: impact_run.id})
+
+    refute_enqueued(worker: CommitWorker, args: %{project_id: project.id, git_commit_sha: "head"})
+  end
+
+  defp nothing_to_run_impact_run(project) do
+    {:ok, %{run: impact_run}} =
+      Runs.create(project, %{
+        build_system: "xcode",
+        head_sha: "head",
+        baseline_sha: "base",
+        git_branch: "main",
+        modules: [%{name: "AppTests", skipped: false}],
+        changed_files: [],
+        xcode: %{scheme: "App"}
+      })
+
+    impact_run
+  end
+
+  defp nothing_to_run_test(project, account, sha, attrs) do
+    Tests.create_test(
+      Map.merge(
+        %{
+          id: UUIDv7.generate(),
+          project_id: project.id,
+          account_id: account.id,
+          duration: 1,
+          status: "success",
+          scheme: "App",
+          git_branch: "main",
+          git_remote_url_origin: CoverageFixtures.remote_url(),
+          git_commit_sha: sha,
+          ran_at: NaiveDateTime.utc_now(),
+          is_ci: true,
+          coverage_enabled: true,
+          test_modules: []
+        },
+        attrs
+      )
+    )
+  end
+
   test "carries from the scheme's nearest baseline, although another scheme left that commit partial", %{
     project: project,
     account: account
@@ -1573,8 +1730,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("one"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("one"), files_count: 1)
     Commits.recompute(project, "head")
 
     carried = fn ->
@@ -1586,7 +1743,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     # The tracked file changes at the commit: the published version still
     # says what it said, and a fold settles the new answer.
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
     assert %{covered_lines: 3} = carried.()
 
     Commits.recompute(project, "head")
@@ -1616,13 +1773,13 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:tracked_file_changed]
 
-    GitHistory.record_listing(repository_id, "head", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("one"), files_count: 1)
     assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
   end
 
@@ -1658,13 +1815,13 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Fixtures/data.json", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:tracked_file_changed]
 
-    GitHistory.record_listing(repository_id, "head", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("one"), files_count: 1)
     assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
   end
 
@@ -1769,7 +1926,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
           %{path: path, git_blob_id: blob, mode: 0o100644}
         end)
 
-      GitHistory.record_listing(repository_id, sha, listing, files_count: length(listing))
+      record_listing(repository_id, sha, listing, files_count: length(listing))
     end
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "tip")
@@ -1781,7 +1938,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     for {sha, blobs} <- [{"base", base}, {"head", head}] do
       listing = Enum.map(blobs, fn {path, blob} -> %{path: path, git_blob_id: blob, mode: 0o100644} end)
-      GitHistory.record_listing(repository_id, sha, listing, files_count: length(listing))
+      record_listing(repository_id, sha, listing, files_count: length(listing))
     end
   end
 
@@ -1803,9 +1960,9 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "root", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "base", listing.("two"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("one"), files_count: 1)
+    record_listing(repository_id, "root", listing.("one"), files_count: 1)
+    record_listing(repository_id, "base", listing.("two"), files_count: 1)
+    record_listing(repository_id, "head", listing.("one"), files_count: 1)
 
     test_pid = self()
 
@@ -1837,8 +1994,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
-    GitHistory.record_listing(repository_id, "root", listing, files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing, files_count: 1)
+    record_listing(repository_id, "root", listing, files_count: 1)
+    record_listing(repository_id, "head", listing, files_count: 1)
 
     assert %{kind: "reported", carried_tests_count: 1, carried_from: ["root"]} = Reported.compute(project, "head")
 
@@ -1861,9 +2018,9 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "feature", listing.("two"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "feature", listing.("two"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
 
     assert %{kind: "reported", carried_tests_count: 1, carried_from: ["feature"]} = Reported.compute(project, "head")
 
@@ -1880,7 +2037,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
-    GitHistory.record_listing(repository_id, "base", listing, files_count: 1)
+    record_listing(repository_id, "base", listing, files_count: 1)
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:listing_missing]
@@ -1898,8 +2055,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
-    GitHistory.record_listing(repository_id, "base", listing, files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing, files_count: 1, truncated: true)
+    record_listing(repository_id, "base", listing, files_count: 1)
+    record_listing(repository_id, "head", listing, files_count: 1, truncated: true)
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:listing_missing]
@@ -1925,6 +2082,132 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     assert_same_from_file_changes(project)
   end
 
+  test "counts what was carried into an unbuilt file against the executable lines it keeps", %{
+    project: project,
+    account: account
+  } do
+    # The head's run reported Text.swift with fewer executable lines than the
+    # base's, as a Cargo run that loaded it from another binary does, and the
+    # next commit compiled no Text.swift: it keeps the head's two lines, so of
+    # the three lines carried from the base's evidence only two count.
+    CoverageFixtures.seed_history(account, [CoverageFixtures.commit("next", ["head"], 2)])
+    base_run(project, account)
+
+    head_run(project, account, [
+      file("Sources/Math.swift", [1, 1, 0]),
+      file("Sources/Text.swift", [0, 0]),
+      file("Tests/AppTests.swift", [1, 0], is_test: true)
+    ])
+
+    CoverageFixtures.seed_listing(account, "next", ["Sources/Math.swift", "Sources/Text.swift", "Tests/AppTests.swift"])
+
+    head_run(
+      project,
+      account,
+      [file("Sources/Math.swift", [1, 1, 0]), file("Tests/AppTests.swift", [1, 0], is_test: true)],
+      %{git_commit_sha: "next"}
+    )
+
+    assert %{kind: "reported", covered_lines: 4, executable_lines: 5, files: files} = Reported.compute(project, "next")
+    assert %{covered_lines: 2, executable_lines: 2} = files["Sources/Text.swift"]
+  end
+
+  # Cargo's line sets for an unchanged file depend on the test binaries a run
+  # exported, so the full baseline and a later selective run can list
+  # different lines for the same blob. A commit that ran nothing reads every
+  # file through the selective run (its basis) and carries from both.
+  test "carries every file of a commit that ran nothing against the line sets of its basis", %{
+    project: project,
+    account: account
+  } do
+    CoverageFixtures.seed_history(account, [
+      CoverageFixtures.commit("mid", ["base"], 1),
+      CoverageFixtures.commit("tip", ["mid"], 2)
+    ])
+
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      [file("Sources/Math.swift", [1, 1, 0]), file("Sources/Text.swift", [1, 1, 0])],
+      %{
+        git_commit_sha: "base",
+        test_modules: modules([test_case("testAdd()", "MathTests"), test_case("testTrim()", "TextTests")]),
+        coverage_evidence: %{
+          paths: ["Sources/Math.swift", "Sources/Text.swift"],
+          scopes: [
+            %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 2]]},
+            %{
+              kind: "test",
+              module: "AppTests",
+              suite: "TextTests",
+              name: "testTrim()",
+              files: [1, 0],
+              lines: [[1, 2], [1, 1]]
+            }
+          ]
+        }
+      }
+    )
+
+    # Only testAdd() ran, and its binary lists a line of Math.swift the
+    # baseline's binaries didn't.
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      [file("Sources/Math.swift", [1, 1, 0, 1]), file("Sources/Text.swift", [0, 0, 0])],
+      %{
+        git_commit_sha: "mid",
+        partial: true,
+        skip_test_identifiers: ["AppTests/TextTests/testTrim()"],
+        test_modules: modules([test_case("testAdd()", "MathTests")]),
+        coverage_evidence: %{
+          paths: ["Sources/Math.swift"],
+          scopes: [
+            %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 2, 4, 4]]}
+          ]
+        }
+      }
+    )
+
+    CoverageFixtures.seed_listing(account, "tip", ["Sources/Math.swift", "Sources/Text.swift"])
+
+    {:ok, %{run: impact_run}} =
+      Runs.create(project, %{
+        build_system: "xcode",
+        head_sha: "tip",
+        baseline_sha: "base",
+        git_branch: "main",
+        modules: [%{name: "AppTests", skipped: false}],
+        changed_files: [],
+        xcode: %{scheme: "App"}
+      })
+
+    {:ok, _run} =
+      Tests.create_test(%{
+        id: UUIDv7.generate(),
+        project_id: project.id,
+        account_id: account.id,
+        duration: 1,
+        status: "success",
+        scheme: "App",
+        git_branch: "main",
+        git_remote_url_origin: CoverageFixtures.remote_url(),
+        git_commit_sha: "tip",
+        ran_at: NaiveDateTime.utc_now(),
+        is_ci: true,
+        coverage_enabled: true,
+        test_impact_run_id: impact_run.id,
+        test_modules: []
+      })
+
+    assert %{kind: "reported", skipped_tests_count: 2, carried_tests_count: 2} =
+             reported = Reported.compute(project, "tip")
+
+    assert reasons(reported) == []
+    # Math.swift: lines 1, 2 and 4 of the basis's 4; Text.swift: 1 and 2 of 3.
+    assert {reported.covered_lines, reported.executable_lines} == {5, 7}
+  end
+
   test "lists as without coverage data only the unbuilt files the reported coverage does not keep", %{
     project: project,
     account: account
@@ -1944,7 +2227,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     # Changed since the base, Text.swift is a gap in the reported coverage and
     # has no coverage data at the commit.
-    GitHistory.record_listing(
+    record_listing(
       repository_id,
       "head",
       Enum.map(paths, fn
@@ -2475,8 +2758,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     track_default_files()
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
   end
 
   test "a target selective testing skipped that another run of the commit executed is measured, whatever the commit changed",

@@ -6,9 +6,15 @@ defmodule TuistWeb.RemoteExecutionController do
 
   plug(:authorize)
 
+  @allowance_exhausted "The account's free compute minutes for this month are used up, so remote execution is paused. Upgrade to Tuist Pro in the account's billing settings to keep building remotely, or run tuist bazel setup without --remote-execution to build locally."
+
   def capabilities(conn, params) do
-    case RemoteExecution.available_settings(conn.assigns.execution_project.account_id) do
+    account_id = conn.assigns.execution_project.account_id
+
+    case RemoteExecution.available_settings(account_id) do
       {:ok, settings} ->
+        RemoteExecution.place_near_compute(account_id)
+
         capabilities = %{
           image: settings.image_tag,
           endpoint: settings.executor_endpoint,
@@ -46,7 +52,14 @@ defmodule TuistWeb.RemoteExecutionController do
         conn |> put_status(:bad_request) |> json(%{message: "invalid execution request"})
 
       {:error, :allowance_exhausted} ->
-        conn |> put_status(:payment_required) |> json(%{message: "The account's free compute minutes are used up."})
+        conn |> put_status(:payment_required) |> json(%{message: @allowance_exhausted})
+
+      {:error, :fleet_full} ->
+        conn
+        |> put_status(:too_many_requests)
+        |> json(%{
+          message: "Remote execution is at capacity and is not starting new builds right now. Retry in a few minutes."
+        })
 
       {:error, :queue_full} ->
         conn |> put_status(:too_many_requests) |> json(%{message: "execution queue is full"})
@@ -65,7 +78,7 @@ defmodule TuistWeb.RemoteExecutionController do
         json(conn, lease)
 
       {:error, :allowance_exhausted} ->
-        conn |> put_status(:payment_required) |> json(%{message: "The account's free compute minutes are used up."})
+        conn |> put_status(:payment_required) |> json(%{message: @allowance_exhausted})
 
       {:error, :unsupported} ->
         conn |> put_status(:not_found) |> json(%{message: "direct execution is not available"})

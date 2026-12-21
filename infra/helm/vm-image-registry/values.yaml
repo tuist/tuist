@@ -1,0 +1,70 @@
+image:
+  repository: docker.io/library/registry
+  # distribution v3.0.0 multi-architecture index.
+  digest: sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+  pullPolicy: IfNotPresent
+
+# One bucket per environment, private, holding nothing else. Blob downloads
+# are answered with a 307 to a signed bucket URL, so image data goes from
+# Tigris straight to the puller and never through the registry pod or the
+# tailnet. Tart and zot both follow it (tested 2026-12-15).
+bucket:
+  name: ""
+  regionEndpoint: https://t3.storage.dev
+  region: auto
+  rootDirectory: /registry
+  existingSecret: vm-image-registry-s3
+
+externalSecret:
+  enabled: false
+  refreshInterval: "1h"
+  # Fields access_key_id and secret_access_key: a key scoped to the bucket.
+  item: VM_IMAGE_REGISTRY_S3
+  storeRef:
+    name: onepassword
+    kind: ClusterSecretStore
+
+# Read-only instance: Macs and the rack image caches pull from it. It has no
+# authentication; who can reach it is the access control.
+read:
+  replicas: 2
+  tailnet:
+    # Exposes the read instance as its own tailnet device. The tailnet ACL
+    # decides which devices reach it.
+    enabled: true
+    proxyGroup: tailnet-ingress
+    # The Tailscale Service is svc:<hostname>; infra/tailscale/acls.json
+    # auto-approves it and grants the Macs tcp:5000 on it.
+    hostname: ""
+    tags: ""
+  # Pods allowed to reach it inside the cluster, besides the tailnet proxy.
+  clients: []
+  #  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: tuist}}
+  #    podSelector: {matchLabels: {app.kubernetes.io/component: rack-image-cache}}
+
+# Write instance: only pods labelled with writerLabel in the release
+# namespace reach it. Never exposed on the tailnet.
+write:
+  enabled: true
+  writerLabel: tuist.dev/vm-image-registry-writer
+  # Each upload buffers a 64 MiB S3 part (bucket chunksize), and a copy
+  # sends several layers at once: 512 MiB was OOM-killed on the first copy.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+tailscaleNamespace: tailscale-operator
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+nodeSelector: {}

@@ -21,12 +21,17 @@ defmodule Tuist.Sandboxes.Nodes do
   alias Phoenix.Tracker
   alias Tuist.Sandboxes.NodePresence
 
+  require Logger
+
   @pubsub Tuist.PubSub
   @presence_topic "sandbox_nodes"
   @default_timeout to_timeout(minute: 1)
   @long_timeout to_timeout(second: 120)
   @presence_wait_ms 10_000
   @presence_poll_ms 250
+  # A call to a node normally takes about 100 ms; production stalls were
+  # 0.4 to 1.6 s (December 2026).
+  @slow_call_ms 250
 
   def presence_topic, do: @presence_topic
 
@@ -48,7 +53,16 @@ defmodule Tuist.Sandboxes.Nodes do
   """
   def track(node_name, info) when is_binary(node_name) and is_map(info) do
     :ok = PubSub.subscribe(@pubsub, topic(node_name))
-    :ok = PubSub.broadcast_from(@pubsub, self(), topic(node_name), :sandbox_node_superseded)
+    # A macOS connection names its control Pod, so an older socket can tell a
+    # control Pod handover, whose old connection still answers its commands,
+    # from a reconnect after a drop.
+    superseded =
+      case info do
+        %{control_uid: control_uid} when is_binary(control_uid) -> {:sandbox_node_superseded, control_uid}
+        _info -> :sandbox_node_superseded
+      end
+
+    :ok = PubSub.broadcast_from(@pubsub, self(), topic(node_name), superseded)
     meta = Map.merge(info, %{pid: self(), node: node(), connected_at: DateTime.utc_now()})
 
     case Tracker.track(NodePresence, self(), @presence_topic, node_name, meta) do
@@ -62,6 +76,17 @@ defmodule Tuist.Sandboxes.Nodes do
       {:ok, _ref} -> :ok
       {:error, _reason} -> {:error, :not_connected}
     end
+  end
+
+  @doc """
+  Runs on a socket the node replaced after the server asked it to
+  reconnect: offers its pending commands (`%{id => {ref, caller}}`) to the
+  node's newest socket, which answers `{:sandbox_node_adopted, answered_ids,
+  waiting_ids, pid}`.
+  The node answers them on its new connection.
+  """
+  def hand_over(node_name, pending) when is_binary(node_name) and is_map(pending) do
+    PubSub.broadcast_from(@pubsub, self(), topic(node_name), {:sandbox_node_adopt, self(), pending})
   end
 
   def untrack(node_name) when is_binary(node_name) do
@@ -129,22 +154,26 @@ defmodule Tuist.Sandboxes.Nodes do
     )
   end
 
+  @doc "How often `await/3` calls its function unless told otherwise."
+  def presence_poll_ms, do: @presence_poll_ms
+
   @doc """
-  Calls `fun` until it returns something other than `{:retry, last}`, for
-  at most `wait_ms`, and then answers `last`.
+  Calls `fun` every `poll_ms` until it returns something other than
+  `{:retry, last}`, for at most `wait_ms`, and then answers `last`.
   """
-  def await(fun, wait_ms) when is_function(fun, 0) and is_integer(wait_ms) do
-    do_await(fun, System.monotonic_time(:millisecond) + wait_ms)
+  def await(fun, wait_ms, poll_ms \\ @presence_poll_ms)
+      when is_function(fun, 0) and is_integer(wait_ms) and is_integer(poll_ms) do
+    do_await(fun, System.monotonic_time(:millisecond) + wait_ms, poll_ms)
   end
 
-  defp do_await(fun, deadline) do
+  defp do_await(fun, deadline, poll_ms) do
     case fun.() do
       {:retry, last} ->
         if System.monotonic_time(:millisecond) >= deadline do
           last
         else
-          Process.sleep(@presence_poll_ms)
-          do_await(fun, deadline)
+          Process.sleep(poll_ms)
+          do_await(fun, deadline, poll_ms)
         end
 
       result ->
@@ -202,12 +231,37 @@ defmodule Tuist.Sandboxes.Nodes do
 
     presence_wait = min(Keyword.get(opts, :presence_wait_ms, presence_wait_ms()), timeout)
 
+    started = System.monotonic_time(:millisecond)
+
     with {:ok, pid, _info} <- await_lookup(node_name, presence_wait) do
       ref = make_ref()
       monitor = Process.monitor(pid)
       :ok = PubSub.broadcast(@pubsub, topic(node_name), {:sandbox_command, ref, to_string(op), args, self()})
       deadline = System.monotonic_time(:millisecond) + timeout
-      await(ref, monitor, deadline, on_stream)
+      result = await(ref, monitor, deadline, on_stream)
+      log_slow_call(node_name, op, args, started)
+      result
+    end
+  end
+
+  @doc """
+  Calls and node round trips at least this long are logged: the call here,
+  the round trip by the socket that carried it
+  (`TuistWeb.SandboxNodeWebSock`), so a slow call splits into the node's
+  time, the connection's and the hops between replicas.
+  """
+  def slow_call_ms, do: @slow_call_ms
+
+  defp log_slow_call(node_name, op, args, started) do
+    duration_ms = System.monotonic_time(:millisecond) - started
+
+    if duration_ms >= @slow_call_ms do
+      Logger.info("sandboxes: slow node call",
+        node: node_name,
+        node_op: to_string(op),
+        sandbox_id: args[:sandbox_id] || args["sandbox_id"],
+        duration_ms: duration_ms
+      )
     end
   end
 
@@ -222,6 +276,13 @@ defmodule Tuist.Sandboxes.Nodes do
       {:sandbox_result, ^ref, result} ->
         Process.demonitor(monitor, [:flush])
         result
+
+      # The node's new connection took the command over (`hand_over/2`).
+      # The old socket sends this before it exits, so it arrives ahead of
+      # that socket's `:DOWN`.
+      {:sandbox_rehomed, ^ref, pid} ->
+        Process.demonitor(monitor, [:flush])
+        await(ref, Process.monitor(pid), deadline, on_stream)
 
       {:DOWN, ^monitor, :process, _pid, _reason} ->
         {:error, :node_disconnected}

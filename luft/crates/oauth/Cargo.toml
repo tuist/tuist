@@ -7,12 +7,13 @@ publish.workspace = true
 
 [features]
 default = ["network"]
-network = ["dep:reqwest"]
+network = ["dep:reqwest", "dep:rustls"]
 
 [dependencies]
 base64.workspace = true
 getrandom.workspace = true
 reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

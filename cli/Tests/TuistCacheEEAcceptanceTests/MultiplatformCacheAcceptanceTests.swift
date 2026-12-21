@@ -272,17 +272,29 @@ struct MultiplatformCacheAcceptanceTests {
             let result = try REAPI.ActionResult(serializedBytes: await fileSystem.readFile(at: path))
             if result.outputDirectories.first?.path == "outputs" { exact.append(result) }
         }
-        #expect(exact.count == 1)
+        // The bundle builds for iOS and macOS, and its compiled resources are platform-specific (#15876), so each
+        // platform's build has its own exact action.
+        #expect(exact.count == 2)
         let cache = try provider.cacheDirectory(for: .binaries)
         let bundles = try await fileSystem.glob(directory: cache, include: ["*/*.bundle"]).collect()
-        #expect(bundles.count == 1)
-        let original = try #require(bundles.first)
+        var bundlesByPlatform: [String: AbsolutePath] = [:]
+        for bundle in bundles {
+            let infoPlists = try await fileSystem.glob(directory: bundle, include: ["Info.plist", "Contents/Info.plist"])
+                .collect()
+            let infoPlist = try #require(infoPlists.first)
+            let plist = try PropertyListSerialization.propertyList(
+                from: try await fileSystem.readFile(at: infoPlist), format: nil
+            ) as? [String: Any]
+            bundlesByPlatform[try #require(plist?["DTPlatformName"] as? String)] = bundle
+        }
+        #expect(Set(bundlesByPlatform.keys) == ["iphonesimulator", "macosx"])
+        let original = try #require(bundlesByPlatform["macosx"])
         try await fileSystem.remove(original)
         try await TuistTest.run(GenerateCommand.self, ["--path", fixture.pathString, "--no-open", "MacConsumer"])
         let restoredFiles = try await fileSystem.glob(directory: original, include: ["**/value.txt"]).collect()
         let restoredResource = try #require(restoredFiles.first)
         #expect(try await fileSystem.readFile(at: restoredResource) == Data("cached-resource".utf8))
         let project = fixture.appending(components: ["Mac", "Mac.xcodeproj", "project.pbxproj"])
-        #expect(try await fileSystem.readTextFile(at: project).contains(original.basename))
+        #expect(try await fileSystem.readTextFile(at: project).contains(original.parentDirectory.basename))
     }
 }

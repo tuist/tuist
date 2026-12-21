@@ -7,8 +7,10 @@ import TuistEnvironment
 import TuistEnvironmentTesting
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistMachineMetrics
 
+@Suite(.coverageAttribution)
 struct MachineMetricsReaderTests {
     private let fileSystem = FileSystem()
 

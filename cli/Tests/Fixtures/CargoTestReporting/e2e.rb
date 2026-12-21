@@ -250,7 +250,17 @@ begin
       cases = report.fetch("test_modules").flat_map { |mod| mod.fetch("test_cases") }
       check(cases.length == count, "#{name}: #{cases.length} cases != #{count}")
       check(cases.count { |test| test["status"] == "failure" } == (failures || (fail ? 1 : 0)), "Wrong failed count")
-      check(cases.all? { |test| test["duration"].zero? }, "Invented per-test timing")
+      # Tuist's test runner times the tests it runs one process each, which a skip plan asks for in a module
+      # with a skipped test; the tests of a binary run whole, doctests and skipped tests have no time.
+      timed_modules = quarantine["skipped"].map { |test| test[:module][:name] }.reject { |mod| mod.include?("::doctest/") }
+      report.fetch("test_modules").each do |mod|
+        timed = timed_modules.include?(mod.fetch("name"))
+        mod.fetch("test_cases").each do |test|
+          expected = timed && test["status"] != "skipped"
+          check(expected ? test["duration"].positive? : test["duration"].zero?,
+                "#{name}: #{mod['name']} #{test['name']} #{expected ? 'untimed' : 'invented timing'}: #{test['duration']}")
+        end
+      end
       check(cases.none? { |test| test["name"].end_with?(" - compile") }, "Unnormalized no_run doctest")
       if name == "selected-member"
         check(report.fetch("test_modules").all? { |mod| mod.fetch("name").start_with?("reporting-member") }, "Misattributed member tests")

@@ -6,6 +6,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,10 +17,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/blobcache"
 	"github.com/tuist/tuist/infra/sandboxd/internal/checkout"
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/hostinfo"
 	"github.com/tuist/tuist/infra/sandboxd/internal/lazydisk"
@@ -56,10 +59,10 @@ type Config struct {
 	// (template.Builder.ToolsDrive), so a guest runs the drive's binaries
 	// whatever rootfs it boots, and a cold boot of a disk snapshot may take
 	// the current template's boot files (adoptCurrentBoot).
-	ToolsDrive  bool
-	BootTimeout time.Duration
-	WorkerPath         string
-	StopWorkerGrace    time.Duration
+	ToolsDrive      bool
+	BootTimeout     time.Duration
+	WorkerPath      string
+	StopWorkerGrace time.Duration
 	// AllowedShapes, when set, is the only set of shapes Create accepts.
 	// Every new shape costs a template build and a memory image on disk,
 	// so nodes only offer the shapes they are sized for.
@@ -131,12 +134,16 @@ type Deps struct {
 	// CacheImages copies granted runner-cache masters onto the node: the
 	// node's runner-cache agent. Nil refuses cache grants.
 	CacheImages CacheImageSource
+	// Installer, when set, installs template tags on demand
+	// (OpInstallTemplate). Nil refuses installs.
+	Installer *template.Installer
 }
 
 type Manager struct {
 	cfg       Config
 	store     *template.Store
 	builder   *template.Builder
+	installer *template.Installer
 	launcher  vm.Launcher
 	net       network.Interface
 	slots     *network.Slots
@@ -147,6 +154,8 @@ type Manager struct {
 	events    func(protocol.Event)
 	log       *slog.Logger
 	claims    *Claims
+	ptys      *PTYs
+	ports     *PTYs
 	blobs     *blobcache.Cache
 	// checkouts and checkoutLimits serve workers' checkout grants.
 	checkouts      checkout.Agent
@@ -157,6 +166,9 @@ type Manager struct {
 
 	// defaultTag is the current DefaultTemplateTag.
 	defaultTag atomic.Pointer[string]
+	// restoring counts the creates from an archive in flight
+	// (restoreStreaming).
+	restoring atomic.Int32
 
 	mu        sync.Mutex
 	sandboxes map[string]*Sandbox
@@ -215,6 +227,13 @@ type Sandbox struct {
 	// memoryLoading is closed once a warm restore's memory is all on the
 	// node; set only while that restore waits for its guest agent.
 	memoryLoading chan struct{}
+	// memoryServer serves that restore's memory from its archive, set
+	// alongside memoryLoading, so attach can log what configure waited on.
+	memoryServer *uffd.Server
+	// configureStarted is when attach began configuring that restore's
+	// guest, so its archive list can keep room for what configure faulted
+	// on; under mu.
+	configureStarted time.Time
 	// memoryServed is the instance whose guest memory this process serves
 	// through userfaultfd: a warm restore's, until its memory is all on the
 	// node and released (uffd.Options.Release). It cannot outlive the
@@ -270,7 +289,7 @@ func New(cfg Config, deps Deps) *Manager {
 		deps.HTTPClient = defaultHTTPClient()
 	}
 	m := &Manager{
-		cfg: cfg, store: deps.Store, builder: deps.Builder, launcher: deps.Launcher, net: deps.Network,
+		cfg: cfg, store: deps.Store, builder: deps.Builder, installer: deps.Installer, launcher: deps.Launcher, net: deps.Network,
 		slots: deps.Slots, agent: deps.Agent, metrics: deps.Metrics, events: deps.Events, log: deps.Log,
 		cloneFile: deps.CloneFile,
 		http:      deps.HTTPClient,
@@ -279,6 +298,8 @@ func New(cfg Config, deps Deps) *Manager {
 		cgroups:   deps.Cgroups,
 		sandboxes: map[string]*Sandbox{},
 		claims:    NewClaims(),
+		ptys:      NewPTYs(),
+		ports:     NewPTYs(),
 	}
 	m.SetDefaultTemplateTag(cfg.DefaultTemplateTag)
 	return m
@@ -345,6 +366,9 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 		if m.builder == nil || !m.builder.Balloon {
 			return res, fmt.Errorf("%w: this node's guests have no balloon, so they cannot burst above a memory request", ErrShape)
 		}
+	}
+	if _, err := egress.Parse(args.Egress); err != nil {
+		return res, err
 	}
 	if args.WorkspaceGB <= 0 {
 		args.WorkspaceGB = DefaultWorkspaceGB
@@ -420,7 +444,7 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 		ID: args.SandboxID, Template: tmpl.Name, Tag: tmpl.Tag, VCPUs: shape.VCPUs, MemoryMB: shape.MemoryMB,
 		MemoryRequestMB: args.MemoryRequestMB,
 		WorkspaceGB:     args.WorkspaceGB, Hostname: args.Hostname, CPUGuaranteeMilli: args.CPUGuaranteeMilli,
-		State: "creating", Slot: -1, CreatedAt: time.Now().UTC(),
+		State: "creating", Slot: -1, CreatedAt: time.Now().UTC(), Egress: args.Egress,
 	}}
 	m.mu.Lock()
 	// Check under the same lock that publishes the new sandbox. After the
@@ -586,6 +610,10 @@ func (m *Manager) spawn(ctx context.Context, sb *Sandbox, meta Metadata) (vm.Ins
 	if err := m.net.Setup(ctx, ns, meta.Slot); err != nil {
 		return nil, nil, fmt.Errorf("network setup: %w", err)
 	}
+	if err := m.net.SetEgress(ctx, ns, meta.Slot, meta.Egress); err != nil {
+		_ = m.net.Teardown(context.Background(), ns, meta.Slot)
+		return nil, nil, fmt.Errorf("egress policy: %w", err)
+	}
 	m.observePhase("network_setup", networkStarted)
 	launchStarted := time.Now()
 	spec := m.vmSpec(meta)
@@ -685,11 +713,44 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 		m.logStall("not ready", meta.ID, inst.PID())
 		return fail(err)
 	}
+	// Each step after the agent answers, timed: a restore from archive
+	// spent about 6 s at the median between its agent answering and the
+	// restore returning (production, 2026-12-12), with its disks still
+	// arriving through their mounts.
+	answered := time.Now()
+	step := answered
+	lap := func() time.Duration {
+		now := time.Now()
+		d := now.Sub(step)
+		step = now
+		return d
+	}
 	if err := agent.SetTime(ctx, time.Now()); err != nil {
 		return fail(fmt.Errorf("set_time: %w", err))
 	}
+	setTime := lap()
 	m.observePhase("agent_ready", started)
+	// A restore whose disks still arrive from its archive: what configure
+	// waits on from them.
+	sb.mu.Lock()
+	lazy := sb.lazy
+	memory := sb.memoryServer
+	sb.mu.Unlock()
+	var disksBefore []diskFaults
+	if lazy != nil {
+		disksBefore = lazy.faults()
+	}
+	// And what it waits on from its memory, still arriving from the archive:
+	// with the rootfs prefetched, configure still took 1.2 s at the median
+	// outside its disk waits (production, 2026-12-14).
+	var memoryBefore uffd.Stats
 	started = time.Now()
+	if memory != nil {
+		memoryBefore = memory.Stats()
+		sb.mu.Lock()
+		sb.configureStarted = started
+		sb.mu.Unlock()
+	}
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
 		if formatWorkspace || !rootfsFull(err) {
 			return fail(fmt.Errorf("configure: %w", err))
@@ -705,10 +766,31 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 		}
 	}
 	m.observePhase("guest_configure", started)
+	configure := lap()
+	var configureDisks []any
+	if lazy != nil {
+		configureDisks = append(lazy.faultsSince("configure", disksBefore), "rootfs_prefetched", lazy.rootfsPrefetched())
+		// What this restore faulted on, for the next archive to fetch first.
+		if err := saveWorkingSet(sb.root, rootfsWorkingSetFile, lazy.rootfsWorkingSet()); err != nil {
+			m.log.Warn("saving the rootfs working set failed", "sandbox", meta.ID, "error", err)
+		}
+	}
+	if memory != nil {
+		// A chunk's wait counts once it is installed, from the guest's
+		// first fault on it, which may predate configure.
+		now := memory.Stats()
+		configureDisks = append(configureDisks, "configure_memory_faults", now.Faulted-memoryBefore.Faulted,
+			"configure_memory_wait", now.FaultWait-memoryBefore.FaultWait, "configure_memory_queue", now.FaultQueue-memoryBefore.FaultQueue)
+	}
+	m.useKVMClock(ctx, agent, meta.ID)
+	kvmClock := lap()
 	if _, err := agent.Ping(ctx); err != nil {
 		return fail(fmt.Errorf("ping: %w", err))
 	}
+	ping := lap()
 	reinflated := m.holdBalloon(ctx, inst.API(), meta, meta.reinflateBudget())
+	m.log.Info("guest attached after its agent answered", append([]any{"sandbox", meta.ID, "elapsed", time.Since(answered),
+		"set_time", setTime, "configure", configure, "kvm_clock", kvmClock, "ping", ping, "balloon", lap()}, configureDisks...)...)
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch
@@ -778,17 +860,75 @@ func (m *Manager) restoreWith(ctx context.Context, sb *Sandbox, log *slog.Logger
 // 64 KiB chunks, against 1 to 4 ms with 2 MiB ones, and the whole fill
 // finished sooner (0.3 to 0.5 s against 0.6 to 1 s).
 const (
-	resumeChunkSize    = 64 << 10
-	resumeFaultWorkers = 2
+	resumeChunkSize = 64 << 10
+	// A resume waits on about 9,000 faults at the median (production,
+	// 2026-12-08 to 12-10), from guests of up to 16 vCPUs faulting at once;
+	// two workers left them queued behind each other.
+	resumeFaultWorkers = 8
 	resumeFillWorkers  = 4
+	// The prefetch installs the working set while the guest boots, taking
+	// the guest's faults first like the fill.
+	resumePrefetchWorkers = 4
+	// workingSetFile holds, beside the jail's memory file, the chunks its
+	// last served resume touched (uffd.Server.WorkingSet), in the order
+	// it touched them, as little-endian uint32 indexes.
+	workingSetFile = "/mem.ws"
+	// archiveWorkingSetFile holds, in the same format, the 2 MiB archive
+	// chunks a restore from archive touched before it answered, for the
+	// next archive to carry. It stays apart from workingSetFile: a local
+	// resume prefetching this coarser set read about ten times the chunks
+	// it faulted on and resumed no faster than with no list (2026-12-11).
+	archiveWorkingSetFile = "/mem.archive.ws"
 )
+
+// loadWorkingSet answers the chunks of the jail's working set file name
+// that lie within an image of chunks chunks, or nil when there is none.
+func loadWorkingSet(root, name string, chunks int) []int {
+	data, err := readNoFollow(filepath.Join(root, name))
+	if err != nil {
+		return nil
+	}
+	set := make([]int, 0, len(data)/4)
+	for off := 0; off+4 <= len(data); off += 4 {
+		if i := int(binary.LittleEndian.Uint32(data[off:])); i < chunks {
+			set = append(set, i)
+		}
+	}
+	return set
+}
+
+// saveWorkingSet replaces the jail's working set file name; like
+// Metadata.Save, it never writes through a planted symlink.
+func saveWorkingSet(root, name string, set []int) error {
+	data := make([]byte, 0, 4*len(set))
+	for _, i := range set {
+		data = binary.LittleEndian.AppendUint32(data, uint32(i))
+	}
+	path := filepath.Join(root, name)
+	tmp := path + ".tmp"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
 
 // restoreServed is restore with the guest's memory served from the jail's
 // memory file through userfaultfd (Config.UffdResumes) instead of mapped
 // from it: Firecracker maps the guest's memory anonymously, a fault
-// installs its chunk ahead of the rest, and a fill installs everything else
-// at once. Once every chunk is in, the memory is released and the VM no
-// longer depends on this process; until then a handover pauses it
+// installs its chunk ahead of the rest, and once the restore answers a fill
+// installs everything else. Once every chunk is in, the memory is released
+// and the VM no longer depends on this process; until then a handover pauses it
 // (memoryServed). Pages that are zero in the file stay the kernel's zero
 // page, so the guest holds what it held at its pause, now as anonymous
 // memory charged to its cgroup rather than clean page cache of the file.
@@ -829,14 +969,28 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	}
 	serveCtx, stopServing := context.WithCancel(context.Background())
 	served := make(chan error, 1)
+	// The fill waits for the restore to answer: reading the whole image
+	// while the resuming guest faults queued its chunks behind the fill's
+	// on the disk, which took resumes of cold images from about 0.1 s to
+	// 0.3 s and more (2026-12-07 to 12-09).
+	restored := make(chan struct{})
 	started := time.Now()
 	// Set once the memory is released, which may come before the restore
 	// below returns; under sb.mu.
 	released := false
+	// The chunks the guest touched while its last resume restored are read
+	// in a few large requests from the start, instead of one small read per
+	// fault: a resume waited 0.27 s at the median on about 2,200 faults,
+	// three quarters of it reading the image (2026-12-10).
+	prefetch := loadWorkingSet(sb.root, workingSetFile, int((source.Size()+resumeChunkSize-1)/resumeChunkSize))
 	go func() {
 		defer source.Close()
 		served <- server.Serve(serveCtx, source, uffd.Options{
-			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, Release: true,
+			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, FillAfter: restored, Release: true,
+			Prefetch: prefetch, PrefetchWorkers: resumePrefetchWorkers,
+			// Reading ahead around faults (twice) made the guest's own
+			// reads slower, so the prefetch and fill now wait for them.
+			YieldToFaults: true,
 			OnLoaded: func(stats uffd.Stats) {
 				sb.mu.Lock()
 				if stats.Released {
@@ -846,16 +1000,41 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 				sb.mu.Unlock()
 				m.observePhase("memory_fill", started)
 				log.Info("sandbox memory loaded from its image", "elapsed", time.Since(started), "chunks", stats.Chunks,
-					"faulted", stats.Faulted, "filled", stats.Filled, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
+					"faulted", stats.Faulted, "filled", stats.Filled, "prefetched", stats.Prefetched, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
 			},
 		})
 	}()
 	inst, agent, err := m.restoreWith(ctx, sb, log, memSocket, true, beforeAgent, formatWorkspace)
+	close(restored)
 	if err != nil {
 		stopServing()
 		server.Close()
 		<-served
 		return nil, nil, err
+	}
+	// What the guest waited on before it answered, split into waiting for
+	// a fault worker and reading the image, so a slow resume says which.
+	stats := server.Stats()
+	workingSet := server.WorkingSet()
+	// How well the last resume's faults predicted this one's: a fault on a
+	// listed chunk means the prefetch had not reached it yet, one on an
+	// unlisted chunk that the list missed it.
+	listed := make(map[int]bool, len(prefetch))
+	for _, i := range prefetch {
+		listed[i] = true
+	}
+	faultedListed := 0
+	for _, i := range workingSet {
+		if listed[i] {
+			faultedListed++
+		}
+	}
+	log.Info("sandbox memory faults before the resume answered", "elapsed", time.Since(started), "faulted", stats.Faulted,
+		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
+		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet),
+		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed, "yield_wait", stats.YieldWait)
+	if err := saveWorkingSet(sb.root, workingSetFile, workingSet); err != nil {
+		log.Warn("saving the memory working set failed", "error", err)
 	}
 	// The memory server lives as long as this Firecracker process.
 	go func() {
@@ -985,11 +1164,13 @@ const (
 // A guest whose available memory falls under balloonLowMiB gets up to
 // balloonStepMiB of its balloon back each poll. A re-inflation leaves
 // balloonMarginMiB available, above the low mark, so the two never chase
-// each other.
+// each other. A 16-vCPU build allocates faster than one step a poll: from
+// a 512 MiB low mark a production guest fell to 162 MiB available before
+// the first deflate landed, so the low mark leaves a poll's worth of room.
 const (
-	balloonLowMiB    = 512
+	balloonLowMiB    = 1024
 	balloonStepMiB   = 1024
-	balloonMarginMiB = 1024
+	balloonMarginMiB = 1536
 )
 
 // reinflateBudgetMiB bounds how far one Firecracker process's balloon is
@@ -1334,9 +1515,15 @@ func (m *Manager) watch(sb *Sandbox, inst vm.Instance, epoch uint64) {
 		sb.mu.Unlock()
 		return
 	}
-	reason := "firecracker exited"
+	reason := vmExitedReason
 	if err := inst.ExitError(); err != nil {
-		reason = fmt.Sprintf("firecracker exited: %v", err)
+		reason = fmt.Sprintf("%s: %v", vmExitedReason, err)
+	}
+	// Read before releaseCgroup removes the cgroup and its counters.
+	cause := "exited"
+	if kills, ok := m.cgroups.OOMKills(sb.meta.ID); ok && kills > 0 {
+		cause = "oom"
+		reason += " (out of memory in its cgroup)"
 	}
 	sb.inst = nil
 	sb.dropAgent()
@@ -1345,7 +1532,8 @@ func (m *Manager) watch(sb *Sandbox, inst vm.Instance, epoch uint64) {
 	meta := sb.meta
 	_ = sb.meta.Save(sb.root)
 	sb.mu.Unlock()
-	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "log", vm.LogTail(filepath.Join(sb.root, vm.LogFileName), 1024))
+	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "cause", cause, "log", vm.LogTail(filepath.Join(sb.root, vm.LogFileName), 1024))
+	m.metrics.died(cause)
 	m.releaseCgroup(meta.ID)
 	_ = m.net.Teardown(context.Background(), m.namespace(meta.ID), meta.Slot)
 	m.refreshGauges()
@@ -1475,7 +1663,7 @@ func (m *Manager) Resume(ctx context.Context, id string) (res protocol.ResumeRes
 			// The guest ran and its process may still write the disks, so
 			// neither they nor the image can be trusted, as in PauseWith.
 			// A second VM on them would corrupt them.
-			m.markDied(sb, fmt.Sprintf("resume: %v", err))
+			m.markDied(sb, fmt.Sprintf("resume: %v", err), "unusable")
 			return res, err
 		}
 		if err != nil && loaded {
@@ -1505,8 +1693,9 @@ func (m *Manager) Resume(ctx context.Context, id string) (res protocol.ResumeRes
 	m.growRootfs(ctx, sb, inst, agent, log)
 	if coldBoot {
 		// The old memory image can never be valid again; the next pause
-		// writes a fresh pair.
-		for _, stale := range []string{firecracker.MemPath, firecracker.SnapshotPath} {
+		// writes a fresh pair. Neither can the chunks its resumes touched,
+		// which an archive would otherwise send a restore to fetch first.
+		for _, stale := range []string{firecracker.MemPath, firecracker.SnapshotPath, workingSetFile, archiveWorkingSetFile} {
 			_ = os.Remove(filepath.Join(sb.root, stale))
 		}
 	}
@@ -1597,7 +1786,13 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 		}
 	}
 	api := inst.API()
-	if err := api.PatchVMState(ctx, firecracker.VMPaused); err != nil {
+	stopCtx, stop := context.WithTimeout(ctx, wedgedAPITimeout)
+	err = api.PatchVMState(stopCtx, firecracker.VMPaused)
+	stop()
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			m.killWedged(sb, inst, fmt.Sprintf("PATCH /vm did not answer in %s", wedgedAPITimeout))
+		}
 		return res, err
 	}
 	// The guest's CPU time up to its pause, read before the snapshot's own
@@ -1656,7 +1851,7 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 	if err := inst.Kill(killCtx); err != nil {
 		// The process may still be writing to the disks, so neither image
 		// can be trusted any more.
-		m.markDied(sb, fmt.Sprintf("pause: firecracker did not die: %v", err))
+		m.markDied(sb, fmt.Sprintf("pause: firecracker did not die: %v", err), "unusable")
 		return res, err
 	}
 	m.releaseCgroup(id)
@@ -1674,7 +1869,7 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 	// A restore whose disks still arrive from its archive holds them
 	// whole only once the fill ends.
 	if err := m.settleLazyDisks(context.Background(), sb); err != nil {
-		m.markDied(sb, fmt.Sprintf("pause: the restored disks could not be completed: %v", err))
+		m.markDied(sb, fmt.Sprintf("pause: the restored disks could not be completed: %v", err), "unusable")
 		return res, err
 	}
 	sb.mu.Lock()
@@ -1864,7 +2059,7 @@ func (m *Manager) installSnapshot(sb *Sandbox, memNew, snapNew string) error {
 
 // markDied moves a sandbox whose VM can no longer be trusted to the error
 // state, as watch does for an unexpected exit, and tells the server.
-func (m *Manager) markDied(sb *Sandbox, reason string) {
+func (m *Manager) markDied(sb *Sandbox, reason, cause string) {
 	sb.mu.Lock()
 	sb.inst = nil
 	sb.dropAgent()
@@ -1873,10 +2068,40 @@ func (m *Manager) markDied(sb *Sandbox, reason string) {
 	meta := sb.meta
 	_ = sb.meta.Save(sb.root)
 	sb.mu.Unlock()
-	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason)
+	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "cause", cause)
+	m.metrics.died(cause)
 	_ = m.net.Teardown(context.Background(), m.namespace(meta.ID), meta.Slot)
 	m.refreshGauges()
 	m.events(protocol.Event{Type: protocol.FrameEvent, Event: protocol.EventSandboxDied, SandboxID: meta.ID, Reason: reason})
+}
+
+// wedgedAPITimeout is how long a pause waits for Firecracker to stop its
+// vCPUs, which takes milliseconds. Firecracker's main thread serves its API
+// and vsock, so one that does not answer is stuck: on 2026-12-19 two
+// production VMs waited in the kernel on a userfaultfd event for hours, and
+// the server retried their pauses every 2.5 minutes until a rollout killed
+// them. A variable so tests do not wait it out.
+var wedgedAPITimeout = time.Minute
+
+// killWedged kills a VM whose Firecracker stopped answering and moves its
+// sandbox to the error the server recovers on its next use (vmExitedReason):
+// the guest loses its processes and unflushed writes, as in a crash, and
+// cold boots on its own disks. Left running, it could neither pause nor
+// serve anything until a daemon restart killed it the same way.
+func (m *Manager) killWedged(sb *Sandbox, inst vm.Instance, what string) {
+	sb.mu.Lock()
+	id := sb.meta.ID
+	sb.mu.Unlock()
+	m.logStall("firecracker stopped answering", id, inst.PID())
+	sb.detach()
+	killCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := inst.Kill(killCtx); err != nil {
+		m.markDied(sb, fmt.Sprintf("%s, and firecracker did not die: %v", what, err), "unusable")
+		return
+	}
+	m.releaseCgroup(id)
+	m.markDied(sb, fmt.Sprintf("%s: killed by sandboxd after %s", vmExitedReason, what), "wedged")
 }
 
 // dropAgent forgets the guest connection and closes a prewarmed one. The
@@ -2086,7 +2311,11 @@ func (m *Manager) Status(ctx context.Context, id string) (protocol.SandboxInfo, 
 	if err != nil {
 		return protocol.SandboxInfo{}, err
 	}
-	return sb.info(m.cgroups), nil
+	info := sb.info(m.cgroups)
+	if info.State == protocol.StatePaused {
+		info.DisksBytes = snapshotDisksBytes(sb.root)
+	}
+	return info, nil
 }
 
 func (sb *Sandbox) info(cgroups *hostinfo.VMCgroups) protocol.SandboxInfo {
@@ -2144,6 +2373,51 @@ func (m *Manager) Templates() []protocol.TemplateInfo {
 		infos = append(infos, info)
 	}
 	return infos
+}
+
+// InstallTemplate installs a template tag from its image when the node lacks
+// it. The server sends it before a create that names a template the node does
+// not report, so the download never runs inside a create's deadline.
+func (m *Manager) InstallTemplate(ctx context.Context, args protocol.InstallTemplateArgs) (protocol.InstallTemplateResult, error) {
+	if m.installer == nil {
+		return protocol.InstallTemplateResult{}, errors.New("this daemon does not install templates")
+	}
+	if args.Name == "" || args.Tag == "" || (args.Image == "") == (args.Artifact == nil) {
+		return protocol.InstallTemplateResult{}, errors.New("install_template needs a name, a tag and either an image or an artifact")
+	}
+	if args.Name == m.cfg.DefaultTemplate {
+		return protocol.InstallTemplateResult{}, fmt.Errorf("the default template %q is installed by its DaemonSet", args.Name)
+	}
+	start := time.Now()
+	var (
+		tmpl      template.Template
+		installed bool
+		err       error
+		// source is what the logs name: never the artifact's URL.
+		source = args.Image
+	)
+	if args.Artifact != nil {
+		source = "artifact sha256:" + args.Artifact.SHA256
+		// Account images boot with the guest binaries the node's default
+		// template ships, like disk snapshots of an older tag.
+		var boot template.Template
+		boot, err = m.store.Resolve(m.cfg.DefaultTemplate, m.DefaultTemplateTag())
+		if err == nil {
+			tmpl, installed, err = m.installer.EnsureArtifact(ctx, args.Name, args.Tag,
+				template.Artifact{URL: args.Artifact.URL, SHA256: args.Artifact.SHA256}, boot, args.RootfsBytes)
+		}
+	} else {
+		tmpl, installed, err = m.installer.Ensure(ctx, args.Name, args.Tag, args.Image, args.RootfsBytes)
+	}
+	if err != nil {
+		m.log.Warn("template install failed", "template", args.Name, "tag", args.Tag, "source", source, "error", err)
+		return protocol.InstallTemplateResult{}, err
+	}
+	res := protocol.InstallTemplateResult{Installed: installed, RootfsBytes: vm.FileSize(tmpl.Rootfs()), DurationMs: time.Since(start).Milliseconds()}
+	if installed {
+		m.log.Info("template installed", "template", args.Name, "tag", args.Tag, "source", source, "rootfs_bytes", res.RootfsBytes, "duration", time.Since(start))
+	}
+	return res, nil
 }
 
 // BuildTemplate builds a shape snapshot on demand (admin API, prebuild).
@@ -2408,6 +2682,9 @@ func (m *Manager) adopt(ctx context.Context, sb *Sandbox, attacher vm.Attacher) 
 	}
 	if err := m.net.Adopt(checkCtx, m.namespace(meta.ID), inst.PID()); err != nil {
 		return fail(fmt.Errorf("naming the network namespace: %w", err))
+	}
+	if err := m.net.SetEgress(checkCtx, m.namespace(meta.ID), meta.Slot, meta.Egress); err != nil {
+		return fail(fmt.Errorf("egress policy: %w", err))
 	}
 	agent := m.agent(inst.VsockPath())
 	if _, err := agent.Ping(checkCtx); err != nil {

@@ -1,7 +1,8 @@
 /* Cache feature page (/cache): left-aligned hero card followed by the
    features frame (intro text + 2x2 hairline grid) on the 1200px page frame
-   with 2px seams. */
-#marketing-cache {
+   with 2px seams. The sandboxes page (/sandboxes) uses the same frame, so
+   both pages keep identical spacing; each brings its own illustrations. */
+:is(#marketing-cache, #marketing-sandboxes) {
   display: flex;
   position: relative;
   flex-direction: column;
@@ -16,7 +17,10 @@
      same margin/width override that beats pages.css (its :not counts an
      ID, but the #id selector here still wins). */
   & > header[data-part="header"],
-  & > [data-part="features"] {
+  & > [data-part="features"],
+  & [data-part="use-cases"],
+  & [data-part="agent-context"],
+  & > [data-part="pricing"] {
     box-sizing: border-box;
     margin: 0 var(--noora-spacing-1);
     border: 1px solid var(--marketing-stroke-default);
@@ -49,15 +53,6 @@
       padding-inline: var(--noora-spacing-4) var(--noora-spacing-10);
       padding-block: var(--noora-spacing-13) var(--noora-spacing-10);
       height: auto;
-    }
-
-    /* Tab mode: the hero runs edge to edge — the 1200px cap only kicks in
-       on wide desktop viewports (narrower ones already stretch via the
-       base margin rule). */
-    @media (min-width: 1024px) and (max-width: 1439px) {
-      align-self: stretch;
-      margin: 0;
-      max-width: none;
     }
 
     /* The hero copy sits above the background chart. */
@@ -112,7 +107,10 @@
 
   /* Features frame: intro text (96px above the eyebrow, 8px sides — the
      same convention as the other pages' sections) followed by the grid. */
-  & > [data-part="features"] {
+  & > [data-part="features"],
+  & [data-part="use-cases"],
+  & [data-part="agent-context"],
+  & > [data-part="pricing"] {
     display: flex;
     flex-direction: column;
     gap: var(--noora-spacing-11);
@@ -139,7 +137,6 @@
 
       & > [data-part="description"] {
         margin-top: var(--noora-spacing-4);
-        max-width: 720px;
         color: var(--noora-surface-label-primary);
         font: var(--noora-font-weight-regular) var(--noora-font-body-large);
       }
@@ -760,7 +757,13 @@
           }
         }
 
+        /* Title, description paragraphs and the optional link sit one
+           even gap apart. */
         & > [data-part="text"] {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: var(--noora-spacing-3);
           padding: var(--noora-spacing-7);
 
           & > [data-part="title"] {
@@ -769,7 +772,6 @@
           }
 
           & > [data-part="description"] {
-            margin-top: var(--noora-spacing-3);
             color: var(--noora-surface-label-secondary);
             font: var(--noora-font-weight-regular) var(--noora-font-body-large);
           }
@@ -889,6 +891,967 @@
   to {
     background: transparent;
     color: var(--marketing-illustration-neutral-4);
+  }
+}
+
+#marketing-cache > [data-part="features"] > [data-part="text"] > [data-part="description"] {
+  max-width: 720px;
+}
+
+/* Sandboxes hero: the dunes run the full width like the launch post's
+   cover, so they fade back behind the copy on the left to keep it legible. */
+#marketing-sandboxes > header[data-part="header"] > [data-part="illustration"] {
+  mask-image: radial-gradient(ellipse 55% 58% at 0% 60%, rgb(0 0 0 / 0.12) 75%, #000 98%);
+}
+
+/* Balance the wide Amp wordmark and the denser square marks in the same logo slots. */
+#marketing-sandboxes > [data-part="logo-strip"] {
+  @media (max-width: 720px) {
+    & > [data-part="logos"] {
+      padding-inline-start: var(--noora-spacing-4);
+    }
+  }
+
+  & .icon-tabler-brand-amp {
+    transform-origin: right center;
+    scale: 1.35;
+
+    &:dir(rtl) {
+      transform-origin: left center;
+    }
+  }
+
+  & .icon-tabler-brand-opencode,
+  & .icon-tabler-brand-pi {
+    scale: 0.8;
+  }
+}
+
+/* "Isolated by design" card: the home page's dedicated-infrastructure stack
+   (see the infrastructure card in home.css), one face per machine. The
+   stack hangs from the top and runs past the slot's bottom edge, melting
+   into the shared fade band; hovering the card raises the purple faces
+   while their dither twins fill in. */
+#marketing-sandboxes [data-illustration="isolation"] {
+  /* The stack's dither pattern reads the home page's purple ramp. */
+  --marketing-transparency-dither-shallow: light-dark(var(--noora-purple-100), var(--noora-purple-500));
+  --marketing-transparency-dither-mid: light-dark(var(--noora-purple-200), var(--noora-purple-600));
+  --marketing-transparency-dither-deep: light-dark(var(--noora-purple-300), var(--noora-purple-700));
+  position: relative;
+  overflow: clip;
+
+  & > [data-part="faces"] {
+    display: flex;
+    position: absolute;
+    /* Low enough that even the leftmost face's bottom corner (the
+       highest one, at y≈182 in the 234px export) falls past the slot. */
+    top: 80px;
+    justify-content: center;
+    inset-inline: 0;
+
+    /* 12-face export for the two-column grid, 30-face export for the
+       full-width single column. */
+    & > [data-part="faces-desktop"] {
+      display: none;
+      flex: none;
+    }
+
+    & > [data-part="faces-wide"] {
+      flex: none;
+    }
+
+    @media (min-width: 721px) {
+      & > [data-part="faces-desktop"] {
+        display: block;
+      }
+
+      & > [data-part="faces-wide"] {
+        display: none;
+      }
+    }
+
+    & svg {
+      display: block;
+      overflow: visible;
+    }
+
+    /* Screen-space 1px strokes despite the skew matrix. */
+    & svg rect {
+      vector-effect: non-scaling-stroke;
+      transition: translate 0.4s ease;
+      stroke-width: 1;
+    }
+
+    & svg rect:nth-of-type(5n + 3) {
+      stroke: var(--noora-purple-400);
+    }
+
+    & svg [data-part="face-dither"] {
+      vector-effect: non-scaling-stroke;
+      opacity: 0;
+      transition:
+        translate 0.4s ease,
+        opacity 0s linear 0.5s;
+      stroke-width: 1;
+      pointer-events: none;
+    }
+
+    /* Dither dots dissolve out top-first after hover ends. */
+    & svg pattern [data-stage] {
+      opacity: 0;
+      transition: opacity 0.14s ease;
+    }
+
+    & svg pattern [data-stage="0"] {
+      transition-delay: 0.3s;
+    }
+
+    & svg pattern [data-stage="1"] {
+      transition-delay: 0.24s;
+    }
+
+    & svg pattern [data-stage="2"] {
+      transition-delay: 0.18s;
+    }
+
+    & svg pattern [data-stage="3"] {
+      transition-delay: 0.12s;
+    }
+
+    & svg pattern [data-stage="4"] {
+      transition-delay: 0.06s;
+    }
+
+    & svg pattern [data-stage="5"] {
+      transition-delay: 0s;
+    }
+  }
+}
+
+#marketing-sandboxes [data-part="cell"]:hover > [data-illustration="isolation"] [data-part="faces"] svg {
+  & rect:nth-of-type(5n + 3) {
+    translate: 0 -20px;
+  }
+
+  & [data-part="face-dither"] {
+    translate: 0 -20px;
+    opacity: 1;
+    transition:
+      translate 0.4s ease,
+      opacity 0s linear;
+  }
+
+  & pattern [data-stage] {
+    opacity: 1;
+  }
+
+  & pattern [data-stage="0"] {
+    transition-delay: 0s;
+  }
+
+  & pattern [data-stage="1"] {
+    transition-delay: 0.06s;
+  }
+
+  & pattern [data-stage="2"] {
+    transition-delay: 0.12s;
+  }
+
+  & pattern [data-stage="3"] {
+    transition-delay: 0.18s;
+  }
+
+  & pattern [data-stage="4"] {
+    transition-delay: 0.24s;
+  }
+
+  & pattern [data-stage="5"] {
+    transition-delay: 0.3s;
+  }
+}
+
+#marketing-sandboxes
+  :is(
+    [data-illustration="ready-to-build"],
+    [data-illustration="pause-resume"],
+    [data-illustration="compute-on-demand"]
+  ) {
+  --sandboxes-accent: light-dark(var(--noora-purple-500), var(--noora-purple-400));
+  position: relative;
+  overflow: clip;
+}
+
+#marketing-sandboxes [data-illustration="ready-to-build"] {
+  & > svg {
+    fill: var(--marketing-illustration-neutral-2);
+  }
+
+  & line {
+    stroke: var(--marketing-illustration-neutral-4);
+    stroke-width: 1.5;
+
+    &[data-fast] {
+      stroke: var(--sandboxes-accent);
+    }
+  }
+
+  & :is([data-part="needle"], [data-part="hub"]) {
+    fill: var(--noora-surface-label-primary);
+  }
+
+  & [data-part="needle"] {
+    transform: rotate(22deg);
+
+    @media (prefers-reduced-motion: no-preference) {
+      animation: sandboxes-needle 2.4s var(--ease-out-cubic) infinite;
+    }
+  }
+}
+
+/* The ticks start upright and the needle points right, so the first nine
+   purple ticks (80° to 112°) correspond to -10° through 22° here. */
+@keyframes sandboxes-needle {
+  7% {
+    transform: rotate(-10deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.8, 0.55);
+  }
+
+  22%,
+  33%,
+  54%,
+  64%,
+  87% {
+    transform: rotate(22deg);
+  }
+
+  26%,
+  59%,
+  92% {
+    transform: rotate(16deg);
+  }
+
+  46% {
+    transform: rotate(6deg);
+  }
+
+  72% {
+    transform: rotate(-2deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.8, 0.55);
+  }
+}
+
+/* Pick up where you left off: a stepped activity line, grey up to the
+   pause, a dotted gap while paused, purple once it resumes from the same
+   level. */
+#marketing-sandboxes [data-illustration="pause-resume"] {
+  mask-image: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent);
+  overflow: hidden;
+
+  & > svg {
+    display: block;
+    width: calc(100% - 2 * var(--noora-spacing-9));
+    max-width: 520px;
+    height: auto;
+    overflow: visible;
+  }
+
+  & [data-part="guide"] {
+    vector-effect: non-scaling-stroke;
+    stroke: var(--marketing-illustration-neutral-3);
+    stroke-dasharray: 2 4;
+    stroke-width: 1;
+  }
+
+  & :is([data-part="before"], [data-part="after"]) {
+    stroke-linejoin: round;
+    stroke-width: 1.5;
+  }
+
+  & [data-part="before"] {
+    stroke: var(--marketing-illustration-neutral-5);
+  }
+
+  & [data-part="paused-at"] {
+    fill: var(--noora-surface-background-primary);
+    stroke: var(--marketing-illustration-neutral-5);
+    stroke-width: 1.5;
+  }
+
+  & [data-part="after"] {
+    stroke: var(--sandboxes-accent);
+  }
+
+  & [data-part="resumed-at"] {
+    fill: var(--sandboxes-accent);
+  }
+}
+
+#marketing-sandboxes [data-illustration="compute-on-demand"] {
+  & > svg {
+    align-self: flex-end;
+    mask-image: linear-gradient(#000 80%, transparent), radial-gradient(ellipse 80% 90%, #000 52%, transparent 100%);
+    mask-composite: intersect;
+    stroke-width: 0.625;
+    width: min(358px, 90%);
+    color: var(--marketing-illustration-neutral-7);
+  }
+
+  & [data-part="frame"] {
+    color: var(--marketing-illustration-neutral-5);
+  }
+
+  & [data-demand] {
+    color: var(--sandboxes-accent);
+  }
+}
+
+/* Build intelligence: the shared title/description on the left (same 96px
+   top inset as the other sections, no eyebrow), a two-message exchange on
+   the right with no divider between them. Stacks below 720px. */
+#marketing-sandboxes [data-part="agent-context"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+
+  /* The copy and the conversation share a vertical center. The bubbles
+     sit in one 480px column at the end of the frame, so the question and
+     the answer overlap like a real thread instead of drifting to opposite
+     edges of the half. */
+  align-items: center;
+  gap: 0;
+  padding-top: 0;
+
+  /* :first-child matches the specificity of the shared frame's nested text
+     rule (its selector list includes a two-attribute selector). */
+  & > [data-part="text"]:first-child {
+    padding-block: var(--noora-spacing-16);
+
+    /* No eyebrow above it, so the title starts at the inset. */
+    & > [data-part="title"] {
+      margin-top: 0;
+    }
+  }
+
+  & > [data-part="conversation"] {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--noora-spacing-8);
+    box-sizing: border-box;
+    margin-inline-start: auto;
+    padding: var(--noora-spacing-11) var(--noora-spacing-9);
+    width: min(100%, 480px);
+  }
+
+  & [data-part="message"] {
+    --bubble-surface: var(--noora-surface-background-primary);
+    display: flex;
+    position: relative;
+    flex-direction: column;
+    align-items: flex-start;
+    max-width: 85%;
+
+    /* The developer's question sits on the right, the agent's answer on
+       the left, as in a chat. */
+    &[data-from="you"] {
+      --bubble-surface: var(--noora-surface-background-secondary);
+      align-items: flex-end;
+      align-self: flex-end;
+
+      & > [data-part="typing"] {
+        inset-inline: auto 0;
+      }
+
+      & > [data-part="bubble"] {
+        transform-origin: bottom right;
+      }
+
+      & > [data-part="bubble"],
+      & > [data-part="typing"] {
+        border-end-start-radius: var(--noora-radius-4);
+        border-end-end-radius: var(--noora-radius-1);
+      }
+    }
+
+    /* The bubble's border is painted by the copy-sweep recipe
+       (shared/css/copy-sweep.css), the same as the terminal's code box, so
+       the agent's answer can get its purple sweep. */
+    & > [data-part="bubble"],
+    & > [data-part="typing"] {
+      box-sizing: border-box;
+      margin: 0;
+      /* The outline is Noora's small default shadow, like the terminal; the
+         transparent border only carries the sweep. */
+      box-shadow: var(--noora-border-small-default);
+      border: 1px solid transparent;
+      /* 8px corners with a 2px tail corner on the speaker's side: bottom
+         start for the agent, bottom end for the developer (below). */
+      border-radius: var(--noora-radius-4);
+      border-end-start-radius: var(--noora-radius-1);
+      background:
+        linear-gradient(var(--bubble-surface), var(--bubble-surface)) padding-box,
+        var(--copy-sweep),
+        linear-gradient(var(--bubble-surface), var(--bubble-surface)) border-box;
+      padding: var(--noora-spacing-5) var(--noora-spacing-6);
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-large);
+    }
+
+    & > [data-part="bubble"] {
+      transform-origin: bottom left;
+      transition:
+        opacity 0.2s ease,
+        transform 0.35s var(--ease-out-cubic);
+    }
+
+    /* Typing indicator: three dots in a small bubble, laid over the top of
+       the message's reserved space. */
+    & > [data-part="typing"] {
+      display: flex;
+      position: absolute;
+      top: 0;
+      align-items: center;
+      gap: 5px;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+      inset-inline: 0 auto;
+      height: calc(var(--noora-spacing-5) * 2 + 24px);
+      pointer-events: none;
+
+      & > i {
+        border-radius: 50%;
+        background: var(--noora-surface-label-tertiary);
+        width: 7px;
+        height: 7px;
+      }
+    }
+
+    /* The dots vanish at once when the bubble lands, so they never show
+       through it. */
+    &[data-phase="sent"] > [data-part="typing"] {
+      transition: none;
+    }
+
+    &[data-phase="typing"] > [data-part="typing"] {
+      opacity: 1;
+
+      & > i {
+        animation: sandboxes-chat-typing 1s ease-in-out infinite;
+      }
+
+      & > i:nth-child(2) {
+        animation-delay: 0.15s;
+      }
+
+      & > i:nth-child(3) {
+        animation-delay: 0.3s;
+      }
+    }
+  }
+
+  /* Before a message is sent, its bubble keeps its space but stays hidden,
+     so nothing below moves when it lands. */
+  & > [data-part="conversation"][data-animating] [data-part="message"]:not([data-phase="sent"]) > [data-part="bubble"] {
+    transform: translateY(8px) scale(0.96);
+    opacity: 0;
+  }
+
+  & [data-part="message"][data-swept] > [data-part="bubble"] {
+    animation: copy-sweep var(--copy-sweep-duration) var(--ease-out-cubic);
+  }
+
+  @media (max-width: 720px) {
+    grid-template-columns: minmax(0, 1fr);
+
+    & > [data-part="text"]:first-child {
+      padding-bottom: var(--noora-spacing-11);
+    }
+
+    & > [data-part="conversation"] {
+      padding: 0 var(--noora-spacing-7) var(--noora-spacing-9);
+    }
+
+    & [data-part="message"] {
+      max-width: 92%;
+    }
+  }
+}
+
+/* Pricing calculator (ComputePricing hook): the controls on the left and
+   the breakdown on the right under one hairline, stacked on phones, after
+   the calculator card in tuist/seed. Both halves are equal and share three
+   1fr rows through subgrid, so every row takes the tallest row's height and
+   the hairlines on both sides line up. */
+:is(#sandboxes-pricing, #runners-pricing) {
+  display: grid;
+  grid-template-rows: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--marketing-stroke-default);
+
+  @media (max-width: 720px) {
+    grid-template-rows: repeat(6, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  & > [data-part="inputs"],
+  & > [data-part="breakdown"] {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 3;
+  }
+
+  & > [data-part="inputs"] {
+    border-inline-end: 1px solid var(--marketing-stroke-default);
+
+    @media (max-width: 720px) {
+      border-inline-end: 0;
+    }
+  }
+
+  & [data-part="control"] {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: var(--noora-spacing-5);
+    padding: var(--noora-spacing-9) var(--noora-spacing-7);
+
+    @media (max-width: 720px) {
+      padding-inline: var(--noora-spacing-6);
+    }
+
+    /* Six machines fit a phone only with their labels on one line. */
+    & [data-part="label"] {
+      white-space: nowrap;
+    }
+
+    & + [data-part="control"] {
+      border-top: 1px solid var(--marketing-stroke-default);
+    }
+
+    /* Each platform has its own machine group; only the active one shows. */
+    & > [data-platform]:not([data-active]) {
+      display: none;
+    }
+
+    /* All nine Linux machines show at once: the list keeps Noora's viewport
+       bound and drops its cap of eight and a half rows. Only on windows
+       tall enough that the longer panel, when zag flips it above the
+       trigger, still clears the sticky navbar. */
+    @media (min-height: 800px) {
+      & .noora-dropdown-content > [data-part="items"] {
+        max-height: calc(100vh - 8rem);
+      }
+    }
+
+    /* On phones the machine menu is a tray pinned to the bottom of the
+       viewport behind a modal scrim, the same treatment as the blog's
+       category menu. Zag positions the popover with inline styles, so
+       overriding its placement needs !important. */
+    @media (max-width: 767px) {
+      & .noora-dropdown > [data-part="positioner"] {
+        position: fixed !important;
+        transform: none !important;
+        z-index: var(--noora-z-index-12);
+        inset: auto 0 0 0 !important;
+        padding: 0;
+
+        &::before {
+          position: fixed;
+          backdrop-filter: blur(2.5px);
+          inset: 0;
+          background: var(--noora-surface-overlay);
+          content: "";
+        }
+      }
+
+      & .noora-dropdown-content {
+        position: relative;
+        box-shadow: var(--noora-border-small-default);
+        border-radius: var(--noora-radius-4) var(--noora-radius-4) 0 0;
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+        max-height: 60vh;
+
+        /* The tray has room for all nine Linux machines, so the list fills
+           it (less the panel's block padding) instead of stopping at
+           Noora's eight and a half rows. */
+        & > [data-part="items"] {
+          max-height: calc(60vh - 2 * var(--noora-spacing-2));
+        }
+      }
+    }
+  }
+
+  & [data-part="control-label"] {
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  }
+
+  & [data-part="spec"] {
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  /* Tick scrubber: the value label rides above one tall purple tick; the
+     range input lies invisibly over the ticks. Kept left to right, like a
+     chart axis, in right-to-left locales too. */
+  & [data-part="slider"] {
+    position: relative;
+    box-sizing: border-box;
+    padding-top: var(--noora-spacing-9);
+    width: 100%;
+    touch-action: pan-y;
+    direction: ltr;
+
+    & > [data-part="slider-value"] {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform: translateX(-50%);
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-large);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    & > input[type="range"] {
+      position: absolute;
+      top: var(--noora-spacing-9);
+      left: 0;
+      opacity: 0;
+      z-index: 1;
+      cursor: ew-resize;
+      margin: 0;
+      width: 100%;
+      height: 40px;
+    }
+
+    /* --lift (springy, may overshoot) sets a tick's height; --tone (0 to 1)
+       darkens it. */
+    & > [data-part="ticks"] {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      height: 40px;
+      pointer-events: none;
+
+      & > span {
+        --lift: 0;
+        --tone: 0;
+        border-radius: 1px;
+        background: color-mix(
+          in oklch,
+          var(--noora-surface-label-secondary) calc(var(--tone) * 100%),
+          var(--noora-surface-label-disabled)
+        );
+        width: 2px;
+        height: max(4px, calc(10px + var(--lift) * 28px));
+
+        &[data-major] {
+          background: color-mix(
+            in oklch,
+            var(--noora-surface-label-primary) calc(var(--tone) * 100%),
+            var(--noora-surface-label-tertiary)
+          );
+          height: max(8px, calc(18px + var(--lift) * 24px));
+        }
+
+        &[data-selected] {
+          border-radius: 3px;
+          background: var(--noora-purple-500);
+          width: 5px;
+          height: 32px;
+        }
+      }
+    }
+
+    & > input:focus-visible ~ [data-part="ticks"] > [data-selected] {
+      box-shadow: 0 0 0 3px color-mix(in oklch, var(--noora-purple-500) 35%, transparent);
+    }
+
+    & > [data-part="stops"] {
+      position: relative;
+      margin-top: var(--noora-spacing-2);
+      height: 16px;
+
+      & > span {
+        position: absolute;
+        top: 0;
+        transform: translateX(-50%);
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-code-small);
+        white-space: nowrap;
+
+        &:first-child {
+          transform: none;
+        }
+
+        &:last-child {
+          transform: translateX(-100%);
+        }
+      }
+    }
+  }
+
+  /* Breakdown: the total last and larger. */
+  & > [data-part="breakdown"] {
+    margin: 0;
+
+    @media (max-width: 720px) {
+      border-top: 1px solid var(--marketing-stroke-default);
+    }
+
+    & > [data-part="row"] {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--noora-spacing-9);
+      padding: var(--noora-spacing-9) var(--noora-spacing-7);
+
+      & + [data-part="row"] {
+        border-top: 1px solid var(--marketing-stroke-default);
+      }
+
+      & > dt {
+        display: flex;
+        flex-direction: column;
+        gap: var(--noora-spacing-2);
+      }
+
+      & > dd {
+        flex-shrink: 0;
+        margin: 0;
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-regular) var(--noora-font-heading-large);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* The font shorthand resets font-variant-numeric, so the total asks
+         for tabular figures again: the reel columns are as wide as the
+         widest digit, and a proportional 1 sits to one side of its column. */
+      &[data-total] > dd {
+        font: var(--noora-font-weight-regular) var(--noora-font-display-small);
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.025em;
+      }
+    }
+
+    & [data-part="row-label"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-large);
+    }
+
+    & [data-part="row-detail"] {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      /* The hours and rate change as the controls move; fixed-width
+         figures keep the line from jittering. */
+      font-variant-numeric: tabular-nums;
+
+      &[data-platform]:not([data-active]) {
+        display: none;
+      }
+    }
+  }
+
+  /* Odometer figures (lib/digit-reel.js), the same reels as the pricing
+     page's runner price: each digit column clips a reel of glyphs one line
+     tall, slid by --i lines, with soft edges while it rolls. */
+  & :is([data-part="slider-value"], dd > [aria-hidden], [data-out="compute-detail"] > [aria-hidden] > span) {
+    display: inline-flex;
+    align-items: baseline;
+
+    & > [data-part="char"] {
+      display: block;
+    }
+
+    & > [data-part="char"][data-digit] {
+      mask-image: linear-gradient(
+        180deg,
+        transparent 0,
+        black var(--noora-spacing-2),
+        black calc(100% - var(--noora-spacing-2)),
+        transparent 100%
+      );
+      box-sizing: content-box;
+      margin-block: calc(-1 * var(--noora-spacing-2));
+      padding-block: var(--noora-spacing-2);
+      height: 1lh;
+      overflow: hidden;
+
+      & > [data-part="reel"] {
+        --i: 0;
+        display: block;
+        transform: translateY(calc(var(--i) * -5%));
+        transition:
+          transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1),
+          filter 0.3s ease-out;
+
+        &[data-rolling] {
+          filter: blur(0.4px);
+        }
+
+        &[data-snap] {
+          transition: none;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          transition: none;
+
+          &[data-rolling] {
+            filter: none;
+          }
+        }
+
+        & > span {
+          display: block;
+          height: 1lh;
+        }
+      }
+    }
+  }
+}
+
+@keyframes sandboxes-chat-typing {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+/* Pin both frames together so their seam stays fixed until the last example. */
+#sandboxes-use-cases {
+  --stage-top: 0px;
+  width: 100%;
+  max-width: 1200px;
+
+  & > [data-part="stage"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-1);
+  }
+}
+
+#sandboxes-use-cases[data-pinned] {
+  &::after {
+    display: block;
+    height: 120svh;
+    content: "";
+  }
+
+  & > [data-part="stage"] {
+    position: sticky;
+    top: var(--stage-top);
+  }
+}
+
+#sandboxes-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--marketing-stroke-default);
+
+  & label {
+    display: grid;
+    position: relative;
+    gap: var(--noora-spacing-3);
+    cursor: pointer;
+    padding: var(--noora-spacing-8) var(--noora-spacing-7);
+
+    & + label {
+      border-top: 1px solid var(--marketing-stroke-default);
+    }
+
+    & > input {
+      position: absolute;
+      opacity: 0;
+    }
+
+    & > [data-part="title"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-heading-medium);
+    }
+
+    & > [data-part="description"] {
+      max-width: 44ch;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-large);
+    }
+
+    /* No hover fill: while scrolling, a resting pointer would make a
+       second row look selected. */
+    &:has(:checked) {
+      background: var(--noora-surface-background-secondary);
+    }
+
+    &:has(:focus-visible) {
+      outline: var(--noora-focus-ring-width) solid var(--noora-focus-ring-color);
+      outline-offset: calc(-1 * var(--noora-focus-ring-width));
+    }
+  }
+
+  & > [data-part="example"] {
+    /* Purple ramp for the dither behind the terminal: the home page's
+       lavenders in light mode, deeper purples in dark mode so the dots
+       stay behind the terminal. */
+    --sandboxes-dither-shallow: light-dark(var(--noora-purple-100), var(--noora-purple-900));
+    --sandboxes-dither-mid: light-dark(var(--noora-purple-200), var(--noora-purple-800));
+    --sandboxes-dither-deep: light-dark(var(--noora-purple-300), var(--noora-purple-700));
+    display: grid;
+    position: relative;
+    align-items: center;
+    border-inline-start: 1px solid var(--marketing-stroke-default);
+    padding: var(--noora-spacing-9);
+    overflow: hidden;
+
+    & > [data-part="dither"] {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    & > .tuist-terminal {
+      position: relative;
+      background: var(--noora-surface-background-primary);
+
+      /* Reserve the wrapped command's height so the terminal stays put. */
+      & > [data-part="body"] {
+        display: grid;
+        line-break: auto;
+        text-wrap: balance;
+        overflow-wrap: anywhere;
+
+        &::before,
+        & > [data-part="label"] {
+          grid-area: 1 / 1;
+        }
+
+        &::before {
+          visibility: hidden;
+          content: attr(data-longest-command);
+          font: var(--noora-font-weight-regular) var(--noora-font-code-large);
+        }
+      }
+    }
+  }
+
+  @media (max-width: 720px) {
+    grid-template-columns: minmax(0, 1fr);
+
+    & > [data-part="example"] {
+      border-top: 1px solid var(--marketing-stroke-default);
+      border-inline-start: none;
+      padding: var(--noora-spacing-9) var(--noora-spacing-7);
+    }
   }
 }
 

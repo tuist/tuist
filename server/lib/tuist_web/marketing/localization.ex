@@ -111,6 +111,19 @@ defmodule TuistWeb.Marketing.Localization do
     end)
   end
 
+  @doc """
+  A tuist.dev page path as the traffic tables count it: under its English
+  path, with the locale it was served in beside it ('' for English), and
+  without a trailing slash, so `/ko/blog/` and `/blog` are one page.
+  """
+  def counted_page(path) do
+    path = if path in [nil, ""], do: "/", else: path
+    page = path_without_locale(path)
+    locale = path |> String.split("/", trim: true) |> List.first()
+    locale = if page != path and locale in all_locales(), do: locale, else: ""
+    {if(page == "/", do: page, else: String.trim_trailing(page, "/")), locale}
+  end
+
   def path_without_locale(path) do
     Enum.reduce(all_locales(), path, fn locale, acc ->
       # For marketing URLs, English uses "/" as prefix

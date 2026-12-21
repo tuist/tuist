@@ -11,7 +11,7 @@ node only covers what is inside the VM and how the template reaches a node.
 |---|---|
 | `cmd/sbx-init` | PID 1. Mounts proc, sysfs, devtmpfs, devpts, /dev/shm, /run, /tmp and cgroup2; names the guest from the kernel command line; configures `lo` and `eth0` (`10.0.0.2/30`, default route `10.0.0.1`, MAC left to the VMM) with netlink; writes `/etc/resolv.conf`, `/etc/hostname` and `/etc/hosts`; creates `/workspace` and `/mnt/memory`; supervises `sbx-agent` with 1s to 30s backoff; reaps orphans; powers off on SIGTERM (and on SIGINT, which is what Firecracker's ctrl-alt-del becomes). Logs to the console and `/dev/kmsg`. Linux-only; the non-Linux build is a stub. |
 | `cmd/sbx-agent` | vsock server on port 5000. `-listen tcp://127.0.0.1:5000` runs it on a TCP socket for development. When the guest has a virtio balloon (sandboxd's `BALLOON_FREE_PAGE_REPORTING`), it also checks every 30 s and, after two intervals with the guest's CPU under 5% busy, writes the page cache above 64 MiB to the root cgroup's `memory.reclaim` (`internal/guest/reclaim.go`); free page reporting then hands those pages back to the host. Without a balloon it never reclaims. |
-| `cmd/sbx-worker` | Runs one already-claimed Managed Agents work item with the Anthropic Go SDK's `EnvironmentWorker.HandleItem`, or, with `SBX_CLAUDE_CODE_WORK_ORDER`, one Claude Code session's `claude self-hosted-runner` (see `infra/claude-code-runners/README.md`). Started by that runner with `CLAUDE_RUNNER_CLAUDE_BIN`, it is the session wrapper: it runs `SBX_CLAUDE_CODE_SETUP_SCRIPT` once (`session_setup.go`: in the checkout, output only in `~/.claude-code-setup.log`, without session credentials, 10 minutes at most), adds `TUIST_OIDC_TOKEN` and execs Claude Code, keeping stdin and fd 3. It must stay root-owned in the guest so sessions cannot change it. With `SBX_CHECKOUT_PATH` and `SBX_CHECKOUT_COMMIT` (`checkout.go`), it copies the host's checkout master to the runner's clone before the runner starts (macOS: the image in `SBX_CHECKOUT_SHARE`; Linux: a tar over vsock port `SBX_CHECKOUT_VSOCK`, accepted only with its end-of-archive blocks) and exports that commit's objects in CI's export format after the runner exits. A repository already at the path that holds `.git/sbx-checkout-prepared.json` came from the host's prepared workspace: the worker moves that marker to its export state instead of seeding. A failed checkout only costs the clone; it never stops the session. |
+| `cmd/sbx-worker` | Runs one already-claimed Managed Agents work item with the Anthropic Go SDK's `EnvironmentWorker.HandleItem`, one Gemini Managed Agents interaction (`SBX_GEMINI_INTERACTION_ID` + `SBX_GEMINI_LEASE_TOKEN` over `wss://.../v1beta/interactions:streamForEnvironmentRuntime`, executing the 7 built-in shell and `os.Root`-confined file tools with in-band heartbeats), or, with `SBX_CLAUDE_CODE_WORK_ORDER`, one Claude Code session's `claude self-hosted-runner` (see `infra/claude-code-runners/README.md`). Started by that runner with `CLAUDE_RUNNER_CLAUDE_BIN`, it is the session wrapper: it runs `SBX_CLAUDE_CODE_SETUP_SCRIPT` once (`session_setup.go`: in the checkout, output only in `~/.claude-code-setup.log`, without session credentials, 10 minutes at most), adds `TUIST_OIDC_TOKEN` and execs Claude Code, keeping stdin and fd 3. It must stay root-owned in the guest so sessions cannot change it. With `SBX_CHECKOUT_PATH` and `SBX_CHECKOUT_COMMIT` (`checkout.go`), it copies the host's checkout master to the runner's clone before the runner starts (macOS: the image in `SBX_CHECKOUT_SHARE`; Linux: a tar over vsock port `SBX_CHECKOUT_VSOCK`, accepted only with its end-of-archive blocks) and exports that commit's objects in CI's export format after the runner exits. A repository already at the path that holds `.git/sbx-checkout-prepared.json` came from the host's prepared workspace: the worker moves that marker to its export state instead of seeding. A failed checkout only costs the clone; it never stops the session. |
 | `cmd/sbx-macos` | Darwin-only stdin bridge for Tart guest execution and managed workers. Process-group fencing tests must run on macOS; the provider image workflow gates publication on that suite. |
 | `internal/protocol` | Request and response frames, newline-delimited JSON. |
 | `internal/exec` | Command registry: process groups, streamed stdout/stderr, timeouts (exit 124), kill by exec id. |
@@ -100,13 +100,26 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   default cwd and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
   `HOME=/root`, `LANG=C.UTF-8` merged under the request's env. A `started`
   frame carries the exec id that `kill` targets; a timed out command is
-  killed and reported as exit 124.
+  killed and reported as exit 124. `pty` (protocol version 2) runs a login
+  shell, or one `bash -lc` command, on a new terminal as `user` in
+  `/workspace` and, after its `started` frame, carries binary PTY frames
+  both ways (`internal/protocol`: data, resize, EOF, signal; exit last); a
+  caller that goes away hangs the shell up. `connect` (protocol version 3)
+  dials `port` on the guest's loopback (`127.0.0.1`, then `::1`) and, after
+  its `started` frame, carries that TCP connection's bytes both ways. The
+  caller's half-close reaches the guest's port as one, but the guest's end
+  of stream closes the whole vsock connection: Firecracker does not pass a
+  guest's vsock half-close to the host.
 - `sbx-worker` reads `ANTHROPIC_SESSION_ID`, `ANTHROPIC_WORK_ID`,
   `ANTHROPIC_ENVIRONMENT_ID`, `ANTHROPIC_ENVIRONMENT_KEY`,
   `ANTHROPIC_WORK_SECRET` and optionally `ANTHROPIC_BASE_URL` (honoured by the
   SDK client itself), plus `SBX_WORKDIR` (default `/workspace`) and
   `SBX_MAX_IDLE` (Go duration, default `30s`). It exits 0 after a clean end,
-  an idle timeout, a session termination or a SIGTERM, and 1 otherwise.
+  an idle timeout, a session termination, a lost lease or a SIGTERM, and 1
+  otherwise. A lost lease includes a claim whose heartbeats never succeed
+  (unreachable API, permanent heartbeat 4xx): the SDK retries for 5 minutes,
+  logs `lease assumed lost` at Error level and returns nil, so exit 0 means
+  done or released, not served.
 
 ## Building
 
@@ -155,6 +168,25 @@ budget for each sandbox, and 30 fit one `ci` sandbox per canary node). Like
 any size change, a new one reaches nodes with the next template tag. `validate-ci-template.sh` in
 sandboxd boots the same pin on KVM (`sandbox-orbs-validation.yml`,
 `ci_template` input).
+
+The `android` template is the Dockerfile's `android` stage (the default guest
+plus an Android SDK under `/opt/android`: pinned cmdline-tools, platform-tools,
+emulator and the Google APIs API 34 x86_64 system image, whose ARM
+translation runs arm64-only APKs (4.5 GB unzipped), each checked by SHA-256, and
+emuview, the emulators' live view, whose gRPC stubs the stage generates from
+the emulator's own proto) booting the KVM guest kernel that `android-kernel` names (its URL, then
+its SHA-256, which the build checks), a
+`sandbox-kvm-kernel@<kernel>-<revision>` release
+(`infra/sandbox-kvm-kernel`). `sandbox-image.yml` publishes it with every
+template tag as `<tag>-android` (`imagebuild.sh android android` with
+`KERNEL_URL`), so the kernel release must exist before a template build that
+names it. `sandboxes.androidTemplate.enabled` lists it in sandboxd's
+`INSTALLABLE_TEMPLATES` (always on demand, `rootfsGiB` 24), and the deploy
+then verifies the `-android` image's provenance too. The server's cloud
+Android emulators (`Tuist.Sandboxes.Simulators`) create sandboxes of it.
+The stage writes the emulator's `package.xml`, which its zip lacks and
+avdmanager needs, and creates and removes a Pixel AVD to prove the SDK
+works; emulators themselves need KVM, which no image build has.
 
 ## Tools drive
 
@@ -215,6 +247,16 @@ libarchive: the Dockerfile's `imagebuild` stage (Debian trixie) carries it,
 the binaries and `template-prepare.sh`.
 `metadata.json` adds `image_digest`.
 
+The conversion is reproducible: the same image, template name and builder
+produce the same `rootfs.ext4`, `metadata.json` and artifact SHA-256, so a
+rebuild that pushes an unchanged image keeps its `img-<sha256>` sandbox
+template and the copies nodes installed. Every time it writes (file mtimes,
+shadow's last-changed day, `built_at`, mke2fs's `SOURCE_DATE_EPOCH`) is the
+image config's `created`, never before 2025-01-01, since a shadow entry
+changed on day 0 forces a password change and breaks sudo. The filesystem
+UUID and directory hash seed are derived from the image digest and template
+name.
+
 `scripts/imagebuild-parity.sh` builds a template both ways and fails unless
 their inventories (`scripts/rootfs-inventory.py`: mode, owner, size, content
 hash, hard links, symlink targets and xattrs) match, apart from useradd's
@@ -226,6 +268,31 @@ are the only extra lines allowed. Then it packs the builder's rootfs into an
 installer image. `sandbox-orbs-validation.yml`'s `imagebuild` input runs it for the
 `default` and `ci` templates on a GitHub-hosted KVM runner and boots the result
 with `validate-firecracker.sh` and `validate-ci-template.sh`.
+
+Account images use `-source` instead of `-layout`: an anonymous pull of a
+docker.io or ghcr.io reference pinned by SHA-256 (fixed token endpoints, no
+Docker credentials, public addresses only, every blob checked, exactly one
+linux/amd64 manifest), with tighter limits (4 GiB encoded, 8 GiB content,
+12 GiB expanded layers including discarded content, 1M paths, 20 minutes).
+`-upload-url-file` and `-result-file` go together: the rootfs and metadata are
+tarred, gzipped and PUT to one presigned HTTPS URL without following
+redirects, and the result file gets the archive's SHA-256 and sizes. A failed
+build writes `{"error": ...}` there instead, bounded to 1 KiB with URLs
+replaced, which the server shows the image's owner as `build_message`; keep
+builder errors free of signed URLs and credentials.
+`sandbox-image.yml` publishes the `imagebuild` target as `<tag>-imagebuild`;
+the server (`Tuist.Images.Builds`) runs it as a non-root Kata Job in
+`tuist-image-builds` only when `accountImages.builderImage` pins it by
+digest. The Pod runs at most 20 minutes from its start on a node, after up to
+30 minutes waiting for a seat. It has no Pod priority, since a preempting
+one could evict a runner already running a customer's job; instead it is
+pinned to the Linux runner fleet (`node.cluster.x-k8s.io/pool`) and the
+runners-controller retires an idle warm runner for it when it waits.
+sandboxd installs a converted artifact as template `img-<sha256>`
+with `install_template`'s `artifact` (`ACCOUNT_IMAGES`); the server sends it
+before a create of that template (`Tuist.Sandboxes`, account-checked by
+`Tuist.Images.runnable/2`), and `validation/validate-account-image.sh` boots
+one by hand on staging.
 
 Releases use the builder. `sandbox-image.yml` runs `scripts/imagebuild.sh`
 (OCI layout of the guest, then sbx-imagebuild) for both templates and builds

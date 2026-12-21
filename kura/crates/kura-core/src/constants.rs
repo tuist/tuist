@@ -5,11 +5,22 @@
 // Uploads stream to the budgeted tmp dir (never RAM), so the binding ceiling
 // is MAX_SEGMENT_BYTES; 256 MiB stays well under it.
 pub const MAX_XCODE_BYTES: u64 = 256 * 1024 * 1024;
-pub const MAX_GRADLE_BYTES: u64 = 100 * 1024 * 1024;
+// Gradle entries have the same kind of tail: Android resource linking and
+// artifact transforms of native-binary jars pack 100-256 MiB of media and
+// already-compressed binaries. The Gradle plugin has no limit of its own: it
+// reads the 413 this produces and skips entries that large for the build.
+pub const MAX_GRADLE_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_MODULE_PART_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_MODULE_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_SEGMENT_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_REPLICATION_BODY_BYTES: u64 = 4 * MAX_SEGMENT_BYTES;
+// How far a replicated `version_ms` may run ahead of this node's clock.
+// Last-writer-wins and namespace tombstones compare versions with no expiry,
+// so a version far in the future outranks every later write until the clock
+// reaches it, and one at u64::MAX never does. Honest peers stamp from
+// NTP-synced clocks and skew alerts fire at 10 minutes (replication design
+// §4.6), so an hour refuses nothing a healthy mesh sends.
+pub const MAX_REPLICATED_VERSION_AHEAD_MS: u64 = 60 * 60 * 1000;
 pub const DEFAULT_TMP_DIR_MAX_BYTES: u64 = 4 * MAX_REPLICATION_BODY_BYTES;
 pub const DESIRED_OLD_SEGMENTS: usize = 1;
 pub const DESIRED_CURRENT_SEGMENTS: usize = 2;

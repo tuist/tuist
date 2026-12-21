@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -119,7 +120,7 @@ func TestWritesDuringTheFillKeepTheRestOfTheirChunks(t *testing.T) {
 
 func TestReadsFetchOnlyTheirChunks(t *testing.T) {
 	want := image(t)
-	src := &source{data: want, chunk: 65536, fail: -1}
+	src := &source{data: want, chunk: 65536, delay: 20 * time.Millisecond, fail: -1}
 	im := newImage(t, src)
 	got := make([]byte, 10)
 	if _, err := im.ReadAt(got, 7*65536-5); err != nil {
@@ -127,6 +128,14 @@ func TestReadsFetchOnlyTheirChunks(t *testing.T) {
 	}
 	if !bytes.Equal(got, want[7*65536-5:7*65536+5]) || src.fetches.Load() != 2 {
 		t.Fatalf("a read across two chunks fetched %d", src.fetches.Load())
+	}
+	// The read waited for both fetches; reading them again waits for none.
+	waited := im.FaultWait()
+	if waited < 40*time.Millisecond {
+		t.Fatalf("a read of two 20 ms fetches waited %v", waited)
+	}
+	if _, err := im.ReadAt(got, 7*65536-5); err != nil || im.FaultWait()-waited > 10*time.Millisecond {
+		t.Fatalf("a read of fetched chunks waited %v more (%v)", im.FaultWait()-waited, err)
 	}
 	// Complete chunks still read once the image is closed.
 	im.Close()
@@ -151,5 +160,29 @@ func TestAChunkThatCannotBeFetchedFailsTheImage(t *testing.T) {
 	case <-im.Loaded():
 		t.Fatal("an image with a missing chunk is not loaded")
 	default:
+	}
+}
+
+func TestPrefetchFetchesItsChunksAheadOfReadsAndListsOnlyFaults(t *testing.T) {
+	want := image(t)
+	src := &source{data: want, chunk: 65536, fail: -1}
+	im := newImage(t, src)
+	// Chunks outside the image are skipped.
+	im.Prefetch([]int{7, 2, 99, -1}, 2)
+	if got := im.Prefetched(); got != 2 || src.fetches.Load() != 2 {
+		t.Fatalf("prefetched %d chunks with %d fetches, expected 2 and 2", got, src.fetches.Load())
+	}
+	got := make([]byte, 65536)
+	for _, i := range []int{2, 8, 7, 0} {
+		if _, err := im.ReadAt(got, int64(i)*65536); err != nil || !bytes.Equal(got, want[i*65536:(i+1)*65536]) {
+			t.Fatalf("chunk %d read back wrong (%v)", i, err)
+		}
+	}
+	// A read of a prefetched chunk fetches nothing and is not a fault.
+	if src.fetches.Load() != 4 {
+		t.Fatalf("%d fetches, expected the two prefetched and two faulted", src.fetches.Load())
+	}
+	if got := fmt.Sprint(im.Faults()); got != "[8 0]" {
+		t.Fatalf("faults %s, expected [8 0] in the order asked for", got)
 	}
 }

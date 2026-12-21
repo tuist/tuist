@@ -20,6 +20,8 @@ extern int parse_xcresult(
 extern int decompress_archive(
     const char *source_path,
     const char *destination_dir,
+    unsigned long long max_bytes,
+    unsigned long long max_entries,
     char **error_ptr,
     int *error_len
 );
@@ -105,7 +107,13 @@ static ERL_NIF_TERM parse_nif(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[
 
 static ERL_NIF_TERM decompress_archive_nif(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    if (argc != 2) {
+    if (argc != 4) {
+        return enif_make_badarg(env);
+    }
+
+    ErlNifUInt64 max_bytes;
+    ErlNifUInt64 max_entries;
+    if (!enif_get_uint64(env, argv[2], &max_bytes) || !enif_get_uint64(env, argv[3], &max_entries)) {
         return enif_make_badarg(env);
     }
 
@@ -132,7 +140,7 @@ static ERL_NIF_TERM decompress_archive_nif(ErlNifEnv *env, int argc, const ERL_N
     char *error_output = NULL;
     int error_len = 0;
 
-    int result = decompress_archive(source, destination, &error_output, &error_len);
+    int result = decompress_archive(source, destination, max_bytes, max_entries, &error_output, &error_len);
 
     free(source);
     free(destination);
@@ -156,7 +164,7 @@ static ERL_NIF_TERM decompress_archive_nif(ErlNifEnv *env, int argc, const ERL_N
 
 static ErlNifFunc nif_funcs[] = {
     {"parse_nif", 2, parse_nif, ERL_NIF_DIRTY_JOB_CPU_BOUND},
-    {"decompress_archive_nif", 2, decompress_archive_nif, ERL_NIF_DIRTY_JOB_IO_BOUND}
+    {"decompress_archive_nif", 4, decompress_archive_nif, ERL_NIF_DIRTY_JOB_IO_BOUND}
 };
 
 ERL_NIF_INIT(Elixir.Tuist.Processor.XCResultNIF, nif_funcs, NULL, NULL, NULL, NULL)

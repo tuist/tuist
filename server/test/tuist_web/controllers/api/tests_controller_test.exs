@@ -20,6 +20,7 @@ defmodule TuistWeb.API.TestsControllerTest do
   alias TuistTestSupport.Fixtures.ShardsFixtures
   alias TuistTestSupport.Fixtures.TestSelectionFixtures
   alias TuistTestSupport.Fixtures.XcodeFixtures
+  alias TuistTestSupport.TestReports
   alias TuistWeb.Authentication
 
   describe "GET /api/projects/:account_handle/:project_handle/tests" do
@@ -695,6 +696,75 @@ defmodule TuistWeb.API.TestsControllerTest do
       assert response["message"] =~ "coverage storage key"
     end
 
+    test "a processing report's uploaded evidence goes to the processing job, not the placeholder", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      id = UUIDv7.generate()
+      key = Coverage.evidence_storage_key(project, id)
+
+      expect(Tests, :create_test, fn attrs ->
+        assert attrs.status == "processing"
+        assert attrs.coverage_evidence == nil
+
+        {:ok,
+         %Test{
+           id: attrs.id,
+           duration: 0,
+           project_id: project.id,
+           account_id: attrs.account_id,
+           build_system: "xcode",
+           status: "processing",
+           test_case_runs: []
+         }}
+      end)
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/projects/#{user.account.name}/#{project.name}/tests", %{
+        id: id,
+        duration: 0,
+        is_ci: false,
+        status: "processing",
+        test_modules: [],
+        coverage_evidence: %{storage_key: key, status: "collected", overlapped_tests: []},
+        coverage: %{tool: "llvm-cov", partial: false, files: [], paths: ["App/**", "!App/Generated/**"]}
+      })
+      |> json_response(:ok)
+
+      # The coverage block is published with the placeholder; the evidence written once the
+      # bundle is parsed is scoped by the paths the job carries.
+      assert_enqueued(
+        worker: ProcessXcresultWorker,
+        args: %{"test_run_id" => id},
+        meta: %{
+          "attrs" => %{
+            "coverage_evidence" => %{"storage_key" => key, "status" => "collected", "overlapped_tests" => []},
+            "coverage_paths" => ["App/**", "!App/Generated/**"]
+          }
+        }
+      )
+    end
+
+    test "rejects a processing report naming another run's evidence", %{conn: conn, user: user, project: project} do
+      response =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/tests", %{
+          id: UUIDv7.generate(),
+          duration: 0,
+          is_ci: false,
+          status: "processing",
+          test_modules: [],
+          coverage_evidence: %{storage_key: Coverage.evidence_storage_key(project, UUIDv7.generate())}
+        })
+        |> json_response(:bad_request)
+
+      assert response["message"] =~ "coverage storage key"
+      refute_enqueued(worker: ProcessXcresultWorker)
+    end
+
     test "creates a test run with gradle build system", %{conn: conn, user: user, project: project} do
       expect(Tests, :get_test, fn _id, _opts -> {:error, :not_found} end)
 
@@ -1144,12 +1214,14 @@ defmodule TuistWeb.API.TestsControllerTest do
 
       assert_enqueued(
         worker: ProcessXcresultWorker,
-        args: %{
-          "vcs_comment_params" => %{
-            "git_commit_sha" => "abc123",
-            "git_ref" => "refs/pull/42/merge",
-            "git_remote_url_origin" => "https://github.com/tuist/tuist.git",
-            "project_id" => project.id
+        meta: %{
+          "attrs" => %{
+            "vcs_comment_params" => %{
+              "git_commit_sha" => "abc123",
+              "git_ref" => "refs/pull/42/merge",
+              "git_remote_url_origin" => "https://github.com/tuist/tuist.git",
+              "project_id" => project.id
+            }
           }
         }
       )
@@ -1325,15 +1397,17 @@ defmodule TuistWeb.API.TestsControllerTest do
 
       assert_enqueued(
         worker: ProcessXcresultWorker,
-        args: %{
-          "test_run_id" => test_run_id,
-          "stress_storage_key" => "#{user.account.name}/#{project.name}/runs/#{test_run_id}/stress_result_bundle.zip",
-          "stress_mode" => "report",
-          "stress_outcome" => "disagreed",
-          "stress_new_count" => 2,
-          "stress_stressed_count" => 1,
-          "stress_excluded_count" => 1,
-          "stress_known_count" => 40
+        args: %{"test_run_id" => test_run_id},
+        meta: %{
+          "attrs" => %{
+            "stress_storage_key" => "#{user.account.name}/#{project.name}/runs/#{test_run_id}/stress_result_bundle.zip",
+            "stress_mode" => "report",
+            "stress_outcome" => "disagreed",
+            "stress_new_count" => 2,
+            "stress_stressed_count" => 1,
+            "stress_excluded_count" => 1,
+            "stress_known_count" => 40
+          }
         }
       )
     end
@@ -1355,9 +1429,9 @@ defmodule TuistWeb.API.TestsControllerTest do
       |> json_response(:ok)
 
       [job] = all_enqueued(worker: ProcessXcresultWorker)
-      assert job.args["actor_account_id"] == user.account.id
-      assert job.args["claimed_actor_id"] == "developer-123"
-      assert job.args["submission_auth"] == "token"
+      assert job.meta["attrs"]["actor_account_id"] == user.account.id
+      assert job.meta["attrs"]["claimed_actor_id"] == "developer-123"
+      assert job.meta["attrs"]["submission_auth"] == "token"
       expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
 
       expect(XCResultProcessor, :process_local, fn _, _ ->
@@ -1387,7 +1461,9 @@ defmodule TuistWeb.API.TestsControllerTest do
          }}
       end)
 
-      assert :ok = perform_job(ProcessXcresultWorker, job.args)
+      TestReports.stub_storage()
+      assert :ok = perform_job(ProcessXcresultWorker, job.args, meta: job.meta)
+      TestReports.write_all()
       {:ok, run} = Tests.get_test(id, preload: [:test_case_runs])
       assert run.actor_account_id == user.account.id
       assert run.claimed_actor_id == "developer-123"
@@ -1440,7 +1516,9 @@ defmodule TuistWeb.API.TestsControllerTest do
         {:ok, %{"status" => "success", "duration" => 10, "test_modules" => []}}
       end)
 
-      assert :ok = perform_job(ProcessXcresultWorker, job.args)
+      TestReports.stub_storage()
+      assert :ok = perform_job(ProcessXcresultWorker, job.args, meta: job.meta)
+      TestReports.write_all()
 
       {:ok, run} = Tests.get_test(test_run_id)
 
@@ -1518,6 +1596,7 @@ defmodule TuistWeb.API.TestsControllerTest do
 
     test "passes a Mix run's coverage on", %{conn: conn, user: user, project: project} do
       conn = Authentication.put_current_user(conn, user)
+      TestReports.stub_storage()
 
       expect(Tests, :create_test, fn attrs ->
         assert %{
@@ -1572,7 +1651,9 @@ defmodule TuistWeb.API.TestsControllerTest do
           }
         )
 
-      assert json_response(conn, 200)
+      assert json_response(conn, :ok)
+      # The run is written by the report's job, which passes the coverage on.
+      TestReports.write_all()
     end
 
     test "a temporarily invisible shard plan is retryable for legacy and immutable reports", %{
@@ -1690,13 +1771,12 @@ defmodule TuistWeb.API.TestsControllerTest do
           args: %{
             "test_run_id" => plan.id,
             "source_test_run_id" => id,
-            "reporting_version" => 1,
-            "coverage_enabled" => false,
             "shard_index" => index,
             "shard_attempt" => 2,
             "shard_report_revision" => 3,
             "storage_key" => "#{user.account.name}/#{project.name}/runs/#{id}/result_bundle.zip"
-          }
+          },
+          meta: %{"attrs" => %{"reporting_version" => 1, "coverage_enabled" => false}}
         )
       end
 

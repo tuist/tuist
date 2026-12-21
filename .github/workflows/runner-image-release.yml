@@ -21,8 +21,12 @@ on:
       - infra/certificate-trust/pem-store.sh
       - infra/certificate-trust/controls/**
       - infra/linux-runner-image/cmd/tuist-cache-volume/**
+      - infra/linux-runner-image/job-runner/**
+      - infra/simstream/**
+      - '!infra/simstream/**/*.md'
       - .github/actions/build-runner-image-binaries/**
       - .github/scripts/runner-image-release-plan.sh
+      - .github/scripts/ghcr-mount-base.sh
       - .github/workflows/runner-image-release.yml
   pull_request:
     paths:
@@ -33,21 +37,27 @@ on:
       - .github/workflows/runner-image-release.yml
       - .github/scripts/runner-image-staging-gate*
       - .github/scripts/runner-image-announce*
+      - .github/scripts/runner-image-base-announce*
+      - .github/workflows/runner-image-base-announce.yml
       - .github/scripts/runner-image-release-plan*
       - .github/scripts/runner-image-line-probes-plan*
-      - .github/scripts/runner-image-candidates*
+      - .github/scripts/runner-image-rollout-lines*
       - .github/scripts/ghcr-mount-base*
       - .github/actions/reclaim-tart-disk/**
   workflow_dispatch:
     inputs:
       skip_staging:
-        description: Move runner pools to the new images without waiting for hosts to pull them (an urgent fix)
+        description: Move runner pools to the new images without waiting for hosts to pull them or for rollout waves (an urgent fix); production lines still wait for their probes
         type: boolean
         default: false
       standalone:
         description: Also rebuild the standalone images, which hosts older than macOS 27 run
         type: boolean
         default: false
+      profiles:
+        description: Comma-separated profiles to rebuild (for example bundle-27-macos-27); every other profile keeps the previous release's images. Empty rebuilds what changed.
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -106,9 +116,10 @@ jobs:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - run: bash .github/scripts/runner-image-staging-gate.test.sh
       - run: bash .github/scripts/runner-image-announce.test.sh
+      - run: bash .github/scripts/runner-image-base-announce.test.sh
       - run: bash .github/scripts/runner-image-release-plan.test.sh
       - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
-      - run: bash .github/scripts/runner-image-candidates.test.sh
+      - run: bash .github/scripts/runner-image-rollout-lines.test.sh
       - run: bash .github/scripts/ghcr-mount-base.test.sh
 
   plan:
@@ -149,6 +160,7 @@ jobs:
           SHOULD_RELEASE: ${{ steps.check.outputs.runner-image-should-release }}
           NEXT_VERSION_NUMBER: ${{ steps.check.outputs.runner-image-next-version-number }}
           BUILD_STANDALONE: ${{ inputs.standalone && 'true' || 'false' }}
+          PROFILES: ${{ inputs.profiles }}
         run: .github/scripts/runner-image-release-plan.sh
 
   # The standalone images, for a release dispatched with `standalone` and for
@@ -205,22 +217,25 @@ jobs:
           # (release 46606175821), so it took 330 GB, leaving a job about 113 GiB.
           # Pre-booted simulators (macos-xcode-image warm_simulators) take up to
           # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
-          # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
+          # takes 350 GB and the Tahoe bundle-27 270 GB. Xcode 27.3, bundle-27's
+          # fourth Xcode, takes about 23 GiB of the 131 GiB its jobs had at 270 GB
+          # (release 49295367745), so it takes 280 GB. A Tahoe image grows its
           # container past its base's; a Golden Gate one cannot, so its bundle's
-          # Layer 1 is built at the 260 GB it runs with.
+          # Layer 1 is built at the 290 GB it runs with.
           # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
-          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
-          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
-          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # Golden Gate bundles: 294, not 290. Tart sizes a stacked disk in
+          # 512-byte blocks, but the Layer 1 base is rounded up to a
+          # 4096-byte multiple (260000002048 for 260 GB), so a same-size runner layer is
           # smaller than its base ("ASIF overlay block count shrinks the stacked
           # disk", release 46934513973). The guest cannot grow its container past
           # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=294 ;; bundle-27) DISK_SIZE_GB=280 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
+            -var "profile=${XCODE}" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
@@ -332,23 +347,26 @@ jobs:
           # (release 46606175821), so it took 330 GB, leaving a job about 113 GiB.
           # Pre-booted simulators (macos-xcode-image warm_simulators) take up to
           # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
-          # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
+          # takes 350 GB and the Tahoe bundle-27 270 GB. Xcode 27.3, bundle-27's
+          # fourth Xcode, takes about 23 GiB of the 131 GiB its jobs had at 270 GB
+          # (release 49295367745), so it takes 280 GB. A Tahoe image grows its
           # container past its base's; a Golden Gate one cannot, so its bundle's
-          # Layer 1 is built at the 260 GB it runs with.
+          # Layer 1 is built at the 290 GB it runs with.
           # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
-          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
-          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
-          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # Golden Gate bundles: 294, not 290. Tart sizes a stacked disk in
+          # 512-byte blocks, but the Layer 1 base is rounded up to a
+          # 4096-byte multiple (260000002048 for 260 GB), so a same-size runner layer is
           # smaller than its base ("ASIF overlay block count shrinks the stacked
           # disk", release 46934513973). The guest cannot grow its container past
           # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=294 ;; bundle-27) DISK_SIZE_GB=280 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
+            -var "profile=${XCODE}" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             -var "stacked=true" \
             -var "prebooted_simulators_path=${RUNNER_TEMP}/prebooted-simulators.json" \
@@ -432,6 +450,26 @@ jobs:
             .github/scripts/ghcr-mount-base.sh "$(.github/scripts/runner-image-base.sh "$profile")" \
               tuist/tuist-runner "base-${profile//./-}"
           done
+
+  announce-bases:
+    name: Prewarm published bases on runner hosts
+    needs: tag-bases
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/runner-image-base-announce.yml
+
+  # Once the release is published and its staging wait is over, the bases it is
+  # stacked on are what hosts hold, so this pass withdraws them and GC drops
+  # the plain copies the prewarm pulled.
+  withdraw-released-bases:
+    name: Withdraw the bases this release carries
+    needs: [release, announce]
+    if: always() && needs.release.result == 'success'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/runner-image-base-announce.yml
 
   carry:
     name: Re-tag unchanged runner images
@@ -586,12 +624,15 @@ jobs:
     name: Announce upcoming runner images (${{ matrix.environment }})
     needs: plan
     if: needs.plan.outputs.release == 'true'
-    runs-on: tuist-linux
+    # GitHub-hosted on purpose: our runner fleet also runs customer jobs,
+    # whose host could ask for this job's OIDC token.
+    runs-on: ubuntu-latest
     # Covers the build phase it runs alongside plus the hour of staging.
     timeout-minutes: 360
     permissions:
       actions: read
       contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -610,17 +651,13 @@ jobs:
           install_args: "--locked kubectl jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      # Signs in as github-actions:workflow:runner-image-release.yml, bound to
+      # tuist-ci-runner-image-reader and tuist-ci-runner-image-announcer
+      # (infra/k8s/mgmt/ci-deployers.yaml). The kubeconfig fetches a fresh
+      # token as each one expires, so the six-hour wait keeps working.
+      - uses: ./.github/actions/kube-oidc
         with:
-          version: 2.31.1
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
-            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          cluster: tuist-${{ matrix.environment }}
       - name: Write the upcoming runner images ConfigMap
         id: announce
         env:
@@ -723,7 +760,17 @@ jobs:
               echo "::warning::Could not check which runner images the hosts have staged; deploying."
               exit 0
             fi
-            if [ "$(jq -c '{digests, stacked}' <<< "$gated")" = "$want" ]; then
+            # A line an operator holds stays on its image for good, so the
+            # release's digest is wanted only for the others.
+            got="$(jq -c '{digests, stacked}' <<< "$gated")"
+            if [ "$(jq -c '.held // []' <<< "$gated")" != '[]' ]; then
+              want="$(jq -c --argjson gated "$gated" '
+                reduce ($gated.held // [])[] as $line (.;
+                  ($line | sub("\\.(stacked|standalone)$"; "")) as $xcode
+                  | if ($line | endswith(".stacked")) then .stacked[$xcode] = $gated.stacked[$xcode]
+                    else .digests[$xcode] = $gated.digests[$xcode] end)' <<< "$want")"
+            fi
+            if [ "$got" = "$want" ]; then
               echo "The hosts serving every pool hold its new image."
               exit 0
             fi
@@ -734,15 +781,106 @@ jobs:
             sleep 60
           done
 
+  rollout:
+    name: Start the production rollout
+    needs: [plan, release, announce]
+    # Like deploy below: release's own skipped needs would skip it, and it
+    # runs even when the hosts are still staging, which the server waits for.
+    if: always() && needs.release.result == 'success'
+    # GitHub-hosted for the OIDC token, as announce.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: server-k8s-production
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+    outputs:
+      body: ${{ steps.lines.outputs.body }}
+      probes: ${{ steps.lines.outputs.probes }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq yq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-production
+      - name: List the lines the release moves
+        id: lines
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SKIP_STAGING: ${{ inputs.skip_staging == true }}
+        run: |
+          set -euo pipefail
+          digests='{}'
+          stacked='{}'
+          for xcode in $(jq -r '.[]' infra/runner-image/profiles.json); do
+            tag="macos-${xcode//./-}-${VERSION}"
+            if digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-runner "$tag" 2>/dev/null)"; then
+              digests="$(jq -c --arg k "$xcode" --arg d "$digest" '. + {($k): $d}' <<< "$digests")"
+            fi
+            if digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-runner "${tag}-stacked" 2>/dev/null)"; then
+              stacked="$(jq -c --arg k "$xcode" --arg d "$digest" '. + {($k): $d}' <<< "$stacked")"
+            fi
+          done
+          kubectl --request-timeout=30s get runnerpools.tuist.dev -A -o json > "$RUNNER_TEMP/pools.json"
+          # Bundle pools are labelled with the bundle's key, named as
+          # tuist.macosBundles names it (as server-deployment.yml does).
+          chart=infra/helm/tuist
+          yq ea '. as $i ireduce ({}; . * $i) | .runnersFleet.bundles // []' \
+            "$chart/values.yaml" "$chart/values-managed-common.yaml" "$chart/values-managed-production.yaml" -o=json |
+            jq -c 'map({key: (if (.osVersion // "macos-26") == "macos-26" then .name else "\(.name)-\(.osVersion)" end), value: (.xcodeVersions | map(tostring))}) | from_entries' \
+            > "$RUNNER_TEMP/bundles.json"
+          # The lines the server holds (Tuist.Runners.LineHolds), which the
+          # release neither rolls out nor probes.
+          held="$(kubectl --request-timeout=30s --namespace tuist-runners get configmap tuist-upcoming-runner-images \
+            --ignore-not-found -o json | jq -c '(.metadata.annotations["tuist.dev/runner-image-held-lines"] // "{}") | fromjson')"
+          out="$(SERVER_HELD_LINES="$held" .github/scripts/runner-image-rollout-lines.sh "$RUNNER_TEMP/pools.json" "$digests" "$stacked" "$RUNNER_TEMP/bundles.json")"
+          echo "Lines: $(jq -c .lines <<< "$out")"
+          body="$(jq -c --arg release "$VERSION" --argjson skip "$SKIP_STAGING" \
+            '{release: $release, skip_staging: $skip, lines: .lines}' <<< "$out")"
+          {
+            echo "count=$(jq '.lines | length' <<< "$out")"
+            echo "body=$body"
+            echo "probes=$(jq -c .probes <<< "$out")"
+          } >> "$GITHUB_OUTPUT"
+      # The server pins each line to the image it runs before this returns,
+      # so the deploy dispatched next moves no production line; the rollout
+      # then moves them, wave by wave (Tuist.Runners.ImageRollouts).
+      - name: Report the release to the server
+        if: steps.lines.outputs.count != '0'
+        env:
+          BODY: ${{ steps.lines.outputs.body }}
+        run: |
+          set -euo pipefail
+          token="$(curl -fsS -m 10 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=tuist-runner-image-release" | jq -r .value)"
+          for attempt in 1 2 3 4 5; do
+            if response="$(curl -fsS -m 30 -X POST https://tuist.dev/api/internal/runners/image-releases \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$BODY")"; then
+              echo "$response" | jq .
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          echo "::error::The server did not start the rollout; the deploy would move every production line at once."
+          exit 1
+
   deploy:
     name: Deploy runner image
-    needs: [release, announce]
+    needs: [release, announce, rollout]
     # The implicit success() also requires release's own skipped needs (the
     # re-tag job) to have succeeded, which would skip every deploy of a
     # release that rebuilt all profiles. It waits for `announce`, which waits
-    # for the hosts to stage the images, and runs even if that failed: the
-    # deploy then moves the pools.
-    if: always() && needs.release.result == 'success'
+    # for the hosts to stage the images, and runs even if that failed. It
+    # waits for `rollout` to pin production's lines, and does not run when
+    # that failed: the deploy would then move them all at once.
+    if: always() && needs.release.result == 'success' && needs.rollout.result == 'success'
     runs-on: tuist-linux
     timeout-minutes: 5
     permissions:
@@ -752,3 +890,60 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run server-production-deployment.yml --repo "${{ github.repository }}" --ref main
+
+  probe:
+    name: Probe the candidate pools
+    needs: [rollout]
+    if: always() && needs.rollout.result == 'success' && needs.rollout.outputs.probes != '[]' && needs.rollout.outputs.probes != ''
+    # Waits on the server, which opens every line's candidate pool once its
+    # hosts hold the target (up to an hour, then three quarters of them),
+    # then dispatches the line probes at the candidates. The probes report
+    # back to the server themselves, and the rollout's wave 0 does not soak
+    # before every line's probe passed. The server cannot dispatch workflows.
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: write
+      contents: read
+      id-token: write
+    environment:
+      name: server-k8s-production
+    steps:
+      - name: Wait for the candidate pools
+        id: wait
+        env:
+          BODY: ${{ needs.rollout.outputs.body }}
+          PROBES: ${{ needs.rollout.outputs.probes }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date -u +%s) + 170 * 60 ))
+          while [ "$(date -u +%s)" -lt "$deadline" ]; do
+            token="$(curl -fsS -m 10 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=tuist-runner-image-release" | jq -r .value)"
+            # Reporting the same release again returns its rollout.
+            if rollout="$(curl -fsS -m 30 -X POST https://tuist.dev/api/internal/runners/image-releases \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$BODY")"; then
+              status="$(jq -r .status <<< "$rollout")"
+              if [ "$status" != running ] && [ "$status" != paused ]; then
+                echo "The rollout is $status; nothing to probe."
+                exit 0
+              fi
+              if jq -e '[.lines[] | select(.skipped | not)] | length > 0 and all(.candidate_open)' <<< "$rollout" >/dev/null; then
+                open="$(jq -c '[.lines[] | select(.candidate_open) | .line]' <<< "$rollout")"
+                echo "lines=$(jq -c --argjson open "$open" '[.[] | select(.line as $l | $open | index($l))]' <<< "$PROBES")" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "Waiting: $(jq -c '[.lines[] | {line, staged, candidate_open, skipped}]' <<< "$rollout")"
+            fi
+            sleep 60
+          done
+          echo "::warning::The candidate pools did not open in time; the rollout's wave deadline decides."
+      - name: Dispatch the line probes
+        if: steps.wait.outputs.lines != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINES: ${{ steps.wait.outputs.lines }}
+          VERSION: ${{ needs.rollout.outputs.body && fromJSON(needs.rollout.outputs.body).release }}
+        run: |
+          gh workflow run runner-image-line-probes.yml --repo "${{ github.repository }}" --ref main \
+            -f environment=production -f lines="$LINES" -f release="$VERSION"

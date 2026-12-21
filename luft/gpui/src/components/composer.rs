@@ -1,27 +1,43 @@
-use gpui::{Div, Entity, Stateful, div, prelude::*, px};
+use gpui::{App, Div, Entity, Stateful, Window, div, prelude::*, px};
 
 use crate::input::TextInput;
 use crate::theme::Theme;
 
-/// The bar docked at the bottom of a conversation pane: a text field and its
-/// send button, as in chat apps.
-pub fn composer(input: &Entity<TextInput>, send: Stateful<Div>, theme: Theme) -> Div {
-    div()
-        .flex_none()
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.sidebar)
-        .px_6()
-        .py_3()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .w_full()
-                .max_w(px(760.))
-                .mx_auto()
-                .child(div().flex_1().min_w_0().child(input.clone()))
-                .child(send),
-        )
+/// A single writing surface with secondary controls below the message.
+pub fn composer(
+    input: &Entity<TextInput>,
+    controls: Option<Stateful<Div>>,
+    send: Stateful<Div>,
+    theme: Theme,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    div().flex_none().px_4().py_3().child(
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(760.))
+            .mx_auto()
+            .rounded_lg()
+            .border_1()
+            .border_color(if input.read(cx).focus_handle.is_focused(window) {
+                theme.accent
+            } else {
+                theme.border
+            })
+            .bg(theme.background)
+            .child(input.clone())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .pb_2()
+                    .children(controls)
+                    .child(div().flex_1())
+                    .child(send),
+            ),
+    )
 }

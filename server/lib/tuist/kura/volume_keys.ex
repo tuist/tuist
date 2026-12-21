@@ -36,6 +36,7 @@ defmodule Tuist.Kura.VolumeKeys do
   alias Tuist.Kura.Identity
   alias Tuist.Kura.Server
   alias Tuist.Kura.VolumeKeys.HKDF
+  alias Tuist.Kura.VolumeKeys.MLKEM768
   alias Tuist.Kura.VolumeKeys.TenantKey
   alias Tuist.Kura.VolumeKeys.TuistRootShareProvider
   alias Tuist.Repo
@@ -47,7 +48,7 @@ defmodule Tuist.Kura.VolumeKeys do
   @passphrase_bytes 32
   @tenant_key_aad_prefix "kura-tenant-key/v1|"
   @volume_key_salt "kura-volume-key/v1"
-  @transport_info "kura-volume-key-transport/v2"
+  @hybrid_transport_info "kura-volume-key-transport/v3"
   @transport_nonce_bytes 12
   @transport_tag_bytes 16
   @x25519_public_key_bytes 32
@@ -119,8 +120,11 @@ defmodule Tuist.Kura.VolumeKeys do
 
   @doc """
   Issues the passphrase of `volume_id`, sealed to `client_public_key` with the
-  transport key behind the pinned `server_public_key`, to the CSI node plugin
-  presenting `token`.
+  transport key behind the pinned `server_public_key` and the ML-KEM-768
+  encapsulation key `mlkem_public_key:` (the hybrid v3 transport, `seal/6`),
+  to the CSI node plugin presenting `token`, whose audience must name both
+  request keys. A request without `mlkem_public_key:` is refused with
+  `:v2_transport_refused` after authentication.
 
   The caller must be the configured node plugin ServiceAccount, its token must
   be bound to a node and minted for the audience naming `client_public_key`,
@@ -129,18 +133,23 @@ defmodule Tuist.Kura.VolumeKeys do
   account is the one whose Kura instance owns the claim.
   """
   def issue(token, volume_id, client_public_key, server_public_key, opts \\ []) do
+    mlkem_public_key = Keyword.get(opts, :mlkem_public_key)
+
     with :ok <- validate_volume_id(volume_id),
          :ok <- validate_public_key(client_public_key),
+         :ok <- validate_mlkem_public_key(mlkem_public_key),
          {:ok, {_public, static_private} = transport_key} <- transport_key(server_public_key),
          # Rejects low-order keys before any TokenReview.
          {:ok, _static_shared} <- shared_secret(client_public_key, static_private),
          :ok <- ensure_available(),
-         {:ok, node_name} <- authenticate(token, audience(client_public_key)),
+         {:ok, node_name} <- authenticate(token, audience(client_public_key, mlkem_public_key)),
+         :ok <- ensure_transport_allowed(mlkem_public_key, "volume #{volume_id} on node #{node_name}"),
          {:ok, claim_ref, parent_id} <- authorize_volume(volume_id, node_name),
          {:ok, account} <- claim_account(claim_ref, parent_id),
          {:ok, tenant_key} <- tenant_key(account, Keyword.get(opts, :key_version)),
          {:ok, passphrase} <- volume_passphrase(account, tenant_key, volume_id),
-         {:ok, sealed} <- seal(passphrase, volume_id, tenant_key.version, client_public_key, transport_key) do
+         {:ok, sealed} <-
+           seal(passphrase, volume_id, tenant_key.version, client_public_key, transport_key, mlkem_public_key) do
       Logger.info(
         "[Kura.VolumeKeys] issued key version #{tenant_key.version} of account #{account.id} for volume #{volume_id} on node #{node_name}"
       )
@@ -189,38 +198,117 @@ defmodule Tuist.Kura.VolumeKeys do
   end
 
   @doc """
-  The token audience that authorizes a request for `client_public_key`.
+  The token audience that authorizes a request for `client_public_key` and
+  `mlkem_public_key`: the hash covers both, so a TLS terminator can neither
+  swap the ML-KEM key nor drop it without failing authentication.
   """
-  def audience(client_public_key),
-    do: @audience_prefix <> Base.encode16(:crypto.hash(:sha256, client_public_key), case: :lower)
+  def audience(client_public_key, mlkem_public_key \\ nil),
+    do:
+      @audience_prefix <>
+        Base.encode16(:crypto.hash(:sha256, client_public_key <> (mlkem_public_key || "")), case: :lower)
 
   @doc """
   Seals `passphrase` of `key_version` to the holder of the X25519 private key
   behind `client_public_key`, authenticated by the static `{public, private}`
-  transport key. See `TuistWeb.Internal.KuraVolumeKeysController` for the format.
+  transport key and an ML-KEM-768 shared secret encapsulated to
+  `mlkem_public_key` (`hybrid_sealing_key/1`); the result carries
+  `mlkem_ciphertext`. See `TuistWeb.Internal.KuraVolumeKeysController` for
+  the format.
   """
-  def seal(passphrase, volume_id, key_version, client_public_key, {static_public_key, static_private_key}) do
+  def seal(
+        passphrase,
+        volume_id,
+        key_version,
+        client_public_key,
+        {static_public_key, static_private_key},
+        mlkem_public_key
+      ) do
     {ephemeral_public_key, ephemeral_private_key} = :crypto.generate_key(:ecdh, :x25519)
 
     with {:ok, ephemeral_shared} <- shared_secret(client_public_key, ephemeral_private_key),
-         {:ok, static_shared} <- shared_secret(client_public_key, static_private_key) do
-      sealing_key =
-        HKDF.derive(
-          ephemeral_shared <> static_shared,
-          ephemeral_public_key <> client_public_key <> static_public_key,
-          @transport_info,
-          32
-        )
-
+         {:ok, static_shared} <- shared_secret(client_public_key, static_private_key),
+         {:ok, sealing_key, extra} <-
+           sealing_key(
+             ephemeral_shared,
+             static_shared,
+             ephemeral_public_key,
+             client_public_key,
+             static_public_key,
+             mlkem_public_key
+           ) do
       nonce = :crypto.strong_rand_bytes(@transport_nonce_bytes)
       aad = volume_id <> <<0>> <> Integer.to_string(key_version)
 
       {ciphertext, tag} =
         :crypto.crypto_one_time_aead(:aes_256_gcm, sealing_key, nonce, passphrase, aad, @transport_tag_bytes, true)
 
-      {:ok, %{ephemeral_public_key: ephemeral_public_key, nonce: nonce, ciphertext: ciphertext <> tag}}
+      {:ok, Map.merge(%{ephemeral_public_key: ephemeral_public_key, nonce: nonce, ciphertext: ciphertext <> tag}, extra)}
     end
   end
+
+  @doc """
+  The AES-256-GCM key of the hybrid v3 transport:
+
+      HKDF-SHA256(ikm = mlkem_shared || ephemeral_shared || static_shared,
+                  salt = ephemeral_public || client_public || server_public
+                         || mlkem_public_key || mlkem_ciphertext,
+                  info = "kura-volume-key-transport/v3", length = 32)
+
+  It stays secret while either ML-KEM-768 or X25519 holds, and the salt binds
+  every public value of the exchange. The Go clients derive the same bytes;
+  both test suites pin it to one vector.
+  """
+  def hybrid_sealing_key(%{
+        mlkem_shared: mlkem_shared,
+        ephemeral_shared: ephemeral_shared,
+        static_shared: static_shared,
+        ephemeral_public: ephemeral_public,
+        client_public: client_public,
+        server_public: server_public,
+        mlkem_public_key: mlkem_public_key,
+        mlkem_ciphertext: mlkem_ciphertext
+      }) do
+    HKDF.derive(
+      mlkem_shared <> ephemeral_shared <> static_shared,
+      ephemeral_public <> client_public <> server_public <> mlkem_public_key <> mlkem_ciphertext,
+      @hybrid_transport_info,
+      32
+    )
+  end
+
+  defp sealing_key(ephemeral_shared, static_shared, ephemeral_public, client_public, server_public, mlkem_public_key) do
+    with {:ok, mlkem_shared, mlkem_ciphertext} <- MLKEM768.encapsulate(mlkem_public_key) do
+      key =
+        hybrid_sealing_key(%{
+          mlkem_shared: mlkem_shared,
+          ephemeral_shared: ephemeral_shared,
+          static_shared: static_shared,
+          ephemeral_public: ephemeral_public,
+          client_public: client_public,
+          server_public: server_public,
+          mlkem_public_key: mlkem_public_key,
+          mlkem_ciphertext: mlkem_ciphertext
+        })
+
+      {:ok, key, %{mlkem_ciphertext: mlkem_ciphertext}}
+    end
+  end
+
+  @doc """
+  Refuses a request without `mlkem_public_key`, logging `subject`. Called
+  after authentication, so `subject` names a verified node and the refusal is
+  a 400, never a 401.
+  """
+  def ensure_transport_allowed(nil, subject) do
+    Logger.warning("[Kura.VolumeKeys] refused a key request without an ML-KEM key for #{subject}: v3 is required")
+    {:error, :v2_transport_refused}
+  end
+
+  def ensure_transport_allowed(_mlkem_public_key, _subject), do: :ok
+
+  @doc "Validates an optional ML-KEM-768 encapsulation key before any TokenReview."
+  def validate_mlkem_public_key(nil), do: :ok
+  def validate_mlkem_public_key(mlkem_public_key), do: MLKEM768.validate(mlkem_public_key)
 
   # OpenSSL refuses to derive from a low-order point, whose shared secret would
   # be all zeros; both outcomes are rejected.

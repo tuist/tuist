@@ -131,8 +131,11 @@ struct CargoCacheInvocation: CargoCacheAction { // swiftlint:disable:this type_b
               hostTarget.appendingPathComponent("lib") == URL(fileURLWithPath: paths[1]).standardizedFileURL,
               identity.admitsLoader(environment)
         else { return nil }
-        let inputHasher = CargoInputHasher(sessionDirectory: environment["TUIST_CARGO_SESSION"]
-            .map { URL(fileURLWithPath: $0) })
+        let inputHasher = CargoInputHasher(
+            sessionDirectory: environment["TUIST_CARGO_SESSION"].map { URL(fileURLWithPath: $0) },
+            persistentDirectory: environment["TUIST_CARGO_CACHE_DIR"]
+                .map { URL(fileURLWithPath: $0).appendingPathComponent("verified") }
+        )
         let externs = try CargoCacheInputs.resolveExterns(
             arguments: arguments, environment: environment, directory: directory, inputHasher: inputHasher
         )

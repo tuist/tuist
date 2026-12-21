@@ -62,6 +62,30 @@ defmodule TuistOps.JIT.SlackBlocksTest do
 
       refute hint =~ "cannot approve their own request"
     end
+
+    test "shows the intent as text, so it cannot forge lines, mentions or links" do
+      # Slash-command text as Slack delivers it: "&" already escaped, mentions
+      # and links as <...> sequences.
+      req = %{
+        sample_request()
+        | intent:
+            "fix &amp; restart\n*Approver:* <@U_OWNER|pedro> <!here> <https://evil.example|ticket>"
+      }
+
+      [%{text: section} | _] = SlackBlocks.pending(req)
+
+      assert section.verbatim
+
+      assert section.text =~
+               "*Intent:* fix &amp; restart *Approver:* &lt;@U_OWNER|pedro&gt; &lt;!here&gt; " <>
+                 "&lt;https://evil.example|ticket&gt;\n"
+
+      refute section.text =~ ~r/\n\*Approver:\*/
+
+      [%{text: closed}] = SlackBlocks.closed(req, "denied")
+      assert closed.verbatim
+      assert closed.text =~ "*Intent:* fix &amp; restart *Approver:* &lt;@U_OWNER|pedro&gt;"
+    end
   end
 
   describe "active/2" do

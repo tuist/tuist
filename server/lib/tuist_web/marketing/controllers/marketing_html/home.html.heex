@@ -1,3 +1,9 @@
+<.banner
+  id="home-wrapped-banner"
+  title={dgettext("marketing", "See how teams built in 2026")}
+  href={~p"/wrapped"}
+  dismissible
+/>
 <TuistWeb.Marketing.Layouts.marketing {assigns}>
   <main id="marketing-home">
     <section
@@ -40,7 +46,7 @@
         <p>
           {dgettext(
             "marketing",
-            "Build infrastructure for teams and coding agents using Xcode, Gradle, Bazel, Cargo, Mix, and more. Run CI on managed macOS and Linux machines, or start with caching on existing CI."
+            "Managed CI runners, sandboxes for coding agents, build caching, and test insights. Use Tuist with Xcode, Gradle, Bazel, Cargo, Mix, and Struo, with support varying by feature."
           )}
         </p>
         <div data-part="actions" role="group" aria-labelledby="hero-title">
@@ -98,75 +104,6 @@
     </section>
 
     <section data-part="features">
-      <div data-part="cache">
-        <div data-part="text">
-          <span data-part="eyebrow">{dgettext("marketing", "Cache")}</span>
-          <h2>{dgettext("marketing", "Never build the same thing twice.")}</h2>
-          <p>
-            {dgettext(
-              "marketing",
-              "Share build artifacts across your developers, CI, and agent environments, so no one waits on code that's already compiled."
-            )}
-          </p>
-          <.button
-            href={localized_href("/cache")}
-            variant="secondary"
-            size="medium"
-            label={dgettext("marketing", "Learn more")}
-          >
-            <:icon_right><.chevron_right /></:icon_right>
-          </.button>
-        </div>
-        <div data-part="illustration" id="cache-illustration" phx-hook="CacheChart">
-          <div data-part="panel" data-variant="without-cache">
-            <div data-part="stats">
-              <div data-part="stat">
-                <span>{dgettext("marketing", "Build time:")}</span>
-                <strong data-count-source="build-slow" data-count-format="time">
-                  {dgettext("marketing", "40m 00s")}
-                </strong>
-              </div>
-              <div data-part="stat">
-                <span>{dgettext("marketing", "Cache hit rate:")}</span>
-                <strong data-count-format="percent">0%</strong>
-              </div>
-            </div>
-            <div data-part="chart">
-              <span data-part="chart-label">{dgettext("marketing", "Without cache")}</span>
-              <canvas data-part="canvas" data-half="without" aria-hidden="true"></canvas>
-            </div>
-          </div>
-          <div data-part="panel" data-variant="with-cache">
-            <div data-part="stats">
-              <div data-part="stat">
-                <span>{dgettext("marketing", "Build time:")}</span>
-                <strong data-count-source="build-fast" data-count-format="time">
-                  {dgettext("marketing", "02m 00s")}
-                </strong>
-                <span
-                  class="noora-badge"
-                  data-style="light-fill"
-                  data-color="primary"
-                  data-size="large"
-                  data-icon="true"
-                >
-                  <div data-part="icon"><.trending_down /></div>
-                  <span data-count-source="savings" data-count-format="percent">95%</span>
-                </span>
-              </div>
-              <div data-part="stat">
-                <span>{dgettext("marketing", "Cache hit rate:")}</span>
-                <strong data-count-source="hit-fast" data-count-format="percent">92%</strong>
-              </div>
-            </div>
-            <div data-part="chart">
-              <span data-part="chart-label">{dgettext("marketing", "With cache")}</span>
-              <canvas data-part="canvas" data-half="with" aria-hidden="true"></canvas>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <div data-part="compute">
         <div data-part="text">
           <span data-part="eyebrow">{dgettext("marketing", "Runners")}</span>
@@ -178,7 +115,7 @@
             )}
           </p>
           <.button
-            href={localized_href("/runners")}
+            href={~p"/en/docs/guides/features/runners"}
             variant="secondary"
             size="medium"
             label={dgettext("marketing", "Learn more")}
@@ -486,6 +423,108 @@
                   </g>
                 </svg>
               </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div data-part="sandboxes">
+        <div data-part="text">
+          <span data-part="eyebrow">{dgettext("marketing", "Sandboxes")}</span>
+          <h2>{dgettext("marketing", "Your agent starts where CI left off.")}</h2>
+          <p>
+            {dgettext(
+              "marketing",
+              "Give coding agents an isolated Linux or macOS machine with access to your team's build cache and test history."
+            )}
+          </p>
+          <.button
+            href={localized_href("/sandboxes")}
+            variant="secondary"
+            size="medium"
+            label={dgettext("marketing", "Learn more")}
+          >
+            <:icon_right><.chevron_right /></:icon_right>
+          </.button>
+        </div>
+        <div
+          data-part="illustration"
+          id="home-sandboxes"
+          phx-hook="SandboxesHeroDunes"
+          phx-update="ignore"
+          aria-hidden="true"
+        >
+          <canvas data-part="canvas">
+            <img src={~p"/marketing/images/download/menubar/apple.svg"} alt="" />
+            <img src={~p"/marketing/images/home/linux.svg"} alt="" />
+          </canvas>
+        </div>
+      </div>
+
+      <div data-part="cache">
+        <div data-part="text">
+          <span data-part="eyebrow">{dgettext("marketing", "Cache")}</span>
+          <h2>{dgettext("marketing", "Never build the same thing twice.")}</h2>
+          <p>
+            {dgettext(
+              "marketing",
+              "Share build artifacts across your developers, CI, and agent environments, so no one waits on code that's already compiled."
+            )}
+          </p>
+          <.button
+            href={localized_href("/cache")}
+            variant="secondary"
+            size="medium"
+            label={dgettext("marketing", "Learn more")}
+          >
+            <:icon_right><.chevron_right /></:icon_right>
+          </.button>
+        </div>
+        <div data-part="illustration" id="cache-illustration" phx-hook="CacheChart">
+          <div data-part="panel" data-variant="without-cache">
+            <div data-part="stats">
+              <div data-part="stat">
+                <span>{dgettext("marketing", "Build time:")}</span>
+                <strong data-count-source="build-slow" data-count-format="time">
+                  {dgettext("marketing", "40m 00s")}
+                </strong>
+              </div>
+              <div data-part="stat">
+                <span>{dgettext("marketing", "Cache hit rate:")}</span>
+                <strong data-count-format="percent">0%</strong>
+              </div>
+            </div>
+            <div data-part="chart">
+              <span data-part="chart-label">{dgettext("marketing", "Without cache")}</span>
+              <canvas data-part="canvas" data-half="without" aria-hidden="true"></canvas>
+            </div>
+          </div>
+          <div data-part="panel" data-variant="with-cache">
+            <div data-part="stats">
+              <div data-part="stat">
+                <span>{dgettext("marketing", "Build time:")}</span>
+                <strong data-count-source="build-fast" data-count-format="time">
+                  {dgettext("marketing", "02m 00s")}
+                </strong>
+                <span
+                  class="noora-badge"
+                  data-style="light-fill"
+                  data-color="primary"
+                  data-size="large"
+                  data-icon="true"
+                >
+                  <div data-part="icon"><.trending_down /></div>
+                  <span data-count-source="savings" data-count-format="percent">95%</span>
+                </span>
+              </div>
+              <div data-part="stat">
+                <span>{dgettext("marketing", "Cache hit rate:")}</span>
+                <strong data-count-source="hit-fast" data-count-format="percent">92%</strong>
+              </div>
+            </div>
+            <div data-part="chart">
+              <span data-part="chart-label">{dgettext("marketing", "With cache")}</span>
+              <canvas data-part="canvas" data-half="with" aria-hidden="true"></canvas>
             </div>
           </div>
         </div>
@@ -940,13 +979,13 @@
           </p>
           <nav data-part="actions" aria-label={dgettext("marketing", "Community links")}>
             <.button
-              label={dgettext("marketing", "Slack")}
+              label={dgettext("marketing", "Discord")}
               variant="secondary"
-              href="https://slack.tuist.dev"
+              href="https://discord.gg/VDX5Tq8x99"
               target="_blank"
               rel="noopener noreferrer"
             >
-              <:icon_left><.brand_slack /></:icon_left>
+              <:icon_left><.brand_discord /></:icon_left>
             </.button>
             <.button
               label={dgettext("marketing", "Community forum")}

@@ -71,6 +71,11 @@ defmodule TuistWeb.RunnersController do
         # second job.
         conn |> put_status(:gone) |> json(%{error: "drain", reason: "pod already committed"})
 
+      {:error, :pod_retiring} ->
+        # 410 Gone: the controller is deleting this Pod (or already has), so
+        # its guest is halting and would never run a job handed to it.
+        conn |> put_status(:gone) |> json(%{error: "drain", reason: "pod retiring"})
+
       {:error, :missing_bearer} ->
         conn |> put_status(:unauthorized) |> json(%{error: "missing bearer token"})
 

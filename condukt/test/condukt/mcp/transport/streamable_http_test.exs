@@ -35,6 +35,18 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
                 }
             )
 
+          %{"id" => id, "method" => "server/discover"} ->
+            %{
+              status: 400,
+              headers: [{"content-type", "application/json"}],
+              body:
+                JSON.encode!(%{
+                  "jsonrpc" => "2.0",
+                  "id" => id,
+                  "error" => %{"code" => -32_601, "message" => "Method not found"}
+                })
+            }
+
           %{"method" => "notifications/" <> _} ->
             %{status: 202, headers: [], body: ""}
 
@@ -98,7 +110,7 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
     Client.stop(client)
   end
 
-  test "preserves configured MCP headers for automatic and pinned legacy connections" do
+  test "preserves configured MCP headers for legacy fallback and pinned legacy connections" do
     configured_headers = %{
       "MCP-Protocol-Version" => "2025-03-26",
       "MCP-Method" => "legacy-route",
@@ -110,10 +122,15 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
     legacy_request = fake_http_request(self())
 
     request = fn url, envelope, headers ->
-      if Enum.all?(expected_headers, &(&1 in headers)) do
-        legacy_request.(url, envelope, headers)
-      else
-        {:ok, 403, [], "Configured routing headers required"}
+      cond do
+        envelope["method"] == "server/discover" ->
+          legacy_request.(url, envelope, headers)
+
+        Enum.all?(expected_headers, &(&1 in headers)) ->
+          legacy_request.(url, envelope, headers)
+
+        true ->
+          {:ok, 403, [], "Configured routing headers required"}
       end
     end
 
@@ -126,6 +143,10 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
 
       assert {:ok, client} = Client.start_link(server, http_request: request)
       assert {:ok, "pong"} = Client.call_tool(client, "ping", %{})
+
+      if protocol == :auto do
+        assert_receive {:streamable_request, %{"method" => "server/discover"}, _}, 1_000
+      end
 
       for method <- ["initialize", "notifications/initialized", "tools/list", "tools/call"] do
         assert_receive {:streamable_request, %{"method" => ^method}, headers}, 1_000
@@ -182,6 +203,14 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
       send(parent, {:streamable_request, envelope, normalize_headers(headers)})
 
       case envelope do
+        %{"id" => id, "method" => "server/discover"} ->
+          {:ok, 400, [{"content-type", "application/json"}],
+           JSON.encode!(%{
+             "jsonrpc" => "2.0",
+             "id" => id,
+             "error" => %{"code" => -32_601, "message" => "Method not found"}
+           })}
+
         %{"id" => id, "method" => "initialize"} ->
           body =
             "event: message\ndata: " <>
@@ -246,6 +275,14 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
 
     http_request = fn _url, envelope, _headers ->
       case envelope do
+        %{"id" => id, "method" => "server/discover"} ->
+          {:ok, 400, [{"content-type", "application/json"}],
+           JSON.encode!(%{
+             "jsonrpc" => "2.0",
+             "id" => id,
+             "error" => %{"code" => -32_601, "message" => "Method not found"}
+           })}
+
         %{"id" => id, "method" => "initialize"} ->
           response = json_response(id, initialize_result())
           {:ok, response.status, response.headers, response.body}

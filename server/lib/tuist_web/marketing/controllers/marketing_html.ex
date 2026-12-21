@@ -132,7 +132,7 @@ defmodule TuistWeb.Marketing.MarketingHTML do
         name: "macOS",
         description: "Apple M5 Pro",
         machines: [
-          %{vcpus: 8, memory_gb: 24, price: "$0.05"},
+          %{vcpus: 9, memory_gb: 24, price: "$0.05"},
           %{vcpus: 16, memory_gb: 48, price: "$0.10"}
         ]
       },

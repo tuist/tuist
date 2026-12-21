@@ -6,8 +6,10 @@ import Testing
 import TuistCore
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistHasher
 
+@Suite(.coverageAttribution)
 struct BinaryCacheArchitectureResolverTests {
     @Test(.inTemporaryDirectory) func xcconfigExclusionNarrowsOnlyTheMatchingSDK() async throws {
         let target = try await target(projectXCConfig: "EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64 // arm64 Macs only")

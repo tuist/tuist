@@ -3,6 +3,7 @@ import FileSystemTesting
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import struct TSCUtility.Version
 import TuistConfig
@@ -15,6 +16,7 @@ import TuistTesting
 import XcodeGraph
 @testable import TuistGenerator
 
+@Suite(.coverageAttribution)
 struct XcodeCacheSettingsProjectMapperTests {
     /// Stubs the selected Xcode version. Required in every test: the mapper reads the
     /// version to decide whether to enable prefix mapping, and an unstubbed Mockable
@@ -335,7 +337,7 @@ struct XcodeCacheSettingsProjectMapperTests {
         // it reaches every frontend, including Xcode ⌘B builds.
         #expect(
             baseSettings["OTHER_SWIFT_FLAGS"]
-                == .array(["$(inherited)", "-cas-plugin-option", "tuist-instance=test-org/test-project"])
+                == .array(["-cas-plugin-option", "tuist-instance=test-org/test-project", "$(inherited)"])
         )
 
         #expect(mappedProject.settings.configurations == project.settings.configurations)
@@ -407,11 +409,11 @@ struct XcodeCacheSettingsProjectMapperTests {
         #expect(
             mappedProject.settings.base["OTHER_SWIFT_FLAGS"]
                 == .array([
-                    "$(inherited)",
                     "-cas-plugin-option",
                     "tuist-instance=test-org/test-project",
                     "-cas-plugin-option",
                     "tuist-upload=false",
+                    "$(inherited)",
                 ])
         )
     }
@@ -567,7 +569,7 @@ struct XcodeCacheSettingsProjectMapperTests {
         // don't shadow.
         #expect(
             mappedProject.settings.base["OTHER_SWIFT_FLAGS"]
-                == .array(["$(inherited)", "-cas-plugin-option", "tuist-instance=test-org/test-project"])
+                == .array(["-cas-plugin-option", "tuist-instance=test-org/test-project", "$(inherited)"])
         )
 
         // Then: the shadowing target's `OTHER_SWIFT_FLAGS` now also carries the CAS

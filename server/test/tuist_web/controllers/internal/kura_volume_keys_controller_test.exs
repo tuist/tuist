@@ -6,7 +6,7 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
   alias Tuist.Kubernetes.Client
   alias Tuist.Kura.Server
   alias Tuist.Kura.VolumeKeys
-  alias Tuist.Kura.VolumeKeys.HKDF
+  alias Tuist.Kura.VolumeKeys.MLKEM768
   alias Tuist.Kura.VolumeKeys.TenantKey
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -27,7 +27,17 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
     {client_public, client_private} = :crypto.generate_key(:ecdh, :x25519)
     {static_public, _static_private} = static_key = :crypto.generate_key(:ecdh, :x25519)
     stub(Environment, :kura_volume_transport_keys, fn -> [static_key] end)
-    audience = "kura-volume-keys.tuist.dev/v2/" <> Base.encode16(:crypto.hash(:sha256, client_public), case: :lower)
+    [mlkem_public_key, other_mlkem_public_key | _] = mlkem_public_keys()
+    audience = VolumeKeys.audience(client_public, mlkem_public_key)
+
+    # Records each encapsulation's shared secret so `open/4` can play the client.
+    test = self()
+
+    stub(MLKEM768, :encapsulate, fn ek ->
+      result = Mimic.call_original(MLKEM768, :encapsulate, [ek])
+      with {:ok, shared, ciphertext} <- result, do: send(test, {:mlkem_shared, ciphertext, shared})
+      result
+    end)
 
     # The apiserver only authenticates a token for the audience it was minted for.
     stub(Client, :create_bound_token_review, fn
@@ -49,7 +59,9 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
       server: server,
       client_public: client_public,
       client_private: client_private,
-      static_public: static_public
+      static_public: static_public,
+      mlkem_public_key: mlkem_public_key,
+      other_mlkem_public_key: other_mlkem_public_key
     }
   end
 
@@ -80,6 +92,80 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
 
     assert conn |> recycle() |> request(context, %{"key_version" => "1"}) |> json_response(400) ==
              %{"error" => "invalid_key_version"}
+  end
+
+  describe "requests without an ML-KEM key" do
+    test "are refused with 400 after authentication", %{conn: conn, account: account} = context do
+      audience = VolumeKeys.audience(context.client_public)
+
+      expect(Client, :create_bound_token_review, fn "node-token", ^audience, _opts ->
+        {:ok, %{username: @username, uid: "uid", extra: %{"authentication.kubernetes.io/node-name" => [@node]}}}
+      end)
+
+      reject(&Client.get_persistent_volume/2)
+
+      assert conn |> request(context, %{"mlkem_public_key" => nil}) |> json_response(400) ==
+               %{"error" => "v2_transport_refused"}
+
+      refute Repo.get_by(TenantKey, account_id: account.id)
+    end
+
+    test "are refused with 401 when the token does not authenticate", %{conn: conn} = context do
+      reject(&Client.get_persistent_volume/2)
+
+      assert conn |> request(context, %{"mlkem_public_key" => nil}) |> json_response(401) ==
+               %{"error" => "unauthenticated"}
+
+      assert conn |> recycle() |> request(context, %{"mlkem_public_key" => nil}, nil) |> json_response(401) ==
+               %{"error" => "unauthenticated"}
+    end
+  end
+
+  describe "hybrid transport" do
+    test "seals with both the ML-KEM-768 and the X25519 secrets", %{conn: conn, account: account} = context do
+      test = self()
+
+      expect(MLKEM768, :encapsulate, fn ek ->
+        result = Mimic.call_original(MLKEM768, :encapsulate, [ek])
+        send(test, {:mlkem, ek, result})
+        result
+      end)
+
+      response = conn |> request(context) |> json_response(200)
+
+      mlkem_ciphertext = Base.decode64!(response["mlkem_ciphertext"])
+      mlkem_public_key = context.mlkem_public_key
+      assert byte_size(mlkem_ciphertext) == 1088
+      assert_received {:mlkem, ^mlkem_public_key, {:ok, mlkem_shared, ^mlkem_ciphertext}}
+
+      key = Repo.get_by!(TenantKey, account_id: account.id)
+      {:ok, passphrase} = VolumeKeys.volume_passphrase(account, key, @volume_id)
+      assert open_with(response, context, mlkem_shared) == passphrase
+    end
+
+    test "rejects a request whose ML-KEM key was swapped", %{conn: conn} = context do
+      reject(&Client.get_persistent_volume/2)
+
+      assert conn
+             |> request(context, %{"mlkem_public_key" => Base.encode64(context.other_mlkem_public_key)})
+             |> json_response(401) == %{"error" => "unauthenticated"}
+    end
+
+    test "rejects an ML-KEM key that is not an encapsulation key", %{conn: conn} = context do
+      reject(&Client.create_bound_token_review/3)
+
+      for mlkem_public_key <- [
+            Base.encode64(binary_part(context.mlkem_public_key, 0, 1183)),
+            Base.encode64(<<0xFF, 0xFF>> <> binary_part(context.mlkem_public_key, 2, 1182)),
+            "not base64",
+            42
+          ] do
+        assert conn
+               |> recycle()
+               |> request(context, %{"mlkem_public_key" => mlkem_public_key})
+               |> json_response(400) == %{"error" => "invalid_mlkem_public_key"}
+      end
+    end
   end
 
   describe "borrowed child identity" do
@@ -354,31 +440,62 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
         %{
           "volume_id" => @volume_id,
           "public_key" => Base.encode64(context.client_public),
-          "server_public_key" => Base.encode64(context.static_public)
+          "server_public_key" => Base.encode64(context.static_public),
+          "mlkem_public_key" => Base.encode64(context.mlkem_public_key)
         },
         extra
       )
     )
   end
 
-  # The client side of the transport, written out from the documented format.
+  # Leaves the message in the mailbox, so a response can be opened repeatedly.
+  defp recorded_mlkem_shared(mlkem_ciphertext) do
+    receive do
+      {:mlkem_shared, ^mlkem_ciphertext, shared} = message ->
+        send(self(), message)
+        shared
+    after
+      0 -> flunk("no ML-KEM encapsulation produced this response")
+    end
+  end
+
+  # The client side of the transport, written out from the documented format,
+  # with the ML-KEM shared secret the setup recorded in place of decapsulation.
   defp open(response, context, volume_id \\ @volume_id, key_version \\ nil) do
+    mlkem_shared = recorded_mlkem_shared(Base.decode64!(response["mlkem_ciphertext"]))
+    open_with(response, context, mlkem_shared, volume_id, key_version)
+  end
+
+  defp open_with(response, context, mlkem_shared, volume_id \\ @volume_id, key_version \\ nil) do
     %{client_public: client_public, client_private: client_private, static_public: static_public} = context
     ephemeral_public = Base.decode64!(response["ephemeral_public_key"])
-    nonce = Base.decode64!(response["nonce"])
-    sealed = Base.decode64!(response["ciphertext"])
+    <<ciphertext::binary-size(32), tag::binary-size(16)>> = Base.decode64!(response["ciphertext"])
 
-    ikm =
-      :crypto.compute_key(:ecdh, ephemeral_public, client_private, :x25519) <>
-        :crypto.compute_key(:ecdh, static_public, client_private, :x25519)
+    key =
+      VolumeKeys.hybrid_sealing_key(%{
+        mlkem_shared: mlkem_shared,
+        ephemeral_shared: :crypto.compute_key(:ecdh, ephemeral_public, client_private, :x25519),
+        static_shared: :crypto.compute_key(:ecdh, static_public, client_private, :x25519),
+        ephemeral_public: ephemeral_public,
+        client_public: client_public,
+        server_public: static_public,
+        mlkem_public_key: context.mlkem_public_key,
+        mlkem_ciphertext: Base.decode64!(response["mlkem_ciphertext"])
+      })
 
-    key = HKDF.derive(ikm, ephemeral_public <> client_public <> static_public, "kura-volume-key-transport/v2", 32)
-    <<ciphertext::binary-size(32), tag::binary-size(16)>> = sealed
     aad = volume_id <> <<0>> <> Integer.to_string(key_version || response["key_version"])
-
+    nonce = Base.decode64!(response["nonce"])
     passphrase = :crypto.crypto_one_time_aead(:aes_256_gcm, key, nonce, ciphertext, aad, tag, false)
     assert passphrase == :error or byte_size(passphrase) == 32
     passphrase
+  end
+
+  defp mlkem_public_keys do
+    "../../../tuist/kura/volume_keys/fixtures/mlkem768.json"
+    |> Path.expand(__DIR__)
+    |> File.read!()
+    |> JSON.decode!()
+    |> Enum.map(&Base.decode16!(&1["ek"], case: :lower))
   end
 
   defp persistent_volume do

@@ -79,12 +79,7 @@ public struct XcodeProjWriter: XcodeProjWriting {
         }
         try workspace.xcworkspace.write(path: workspace.xcworkspacePath.path, override: true)
 
-        // Write all schemes (XCWorkspace doesn't manage any schemes like XcodeProj.sharedData)
-        try await writeSchemes(
-            schemeDescriptors: workspace.schemeDescriptors,
-            xccontainerPath: workspace.xcworkspacePath,
-            wipeSharedSchemesBeforeWriting: true
-        )
+        try await writeSchemes(schemeDescriptors: workspace.schemeDescriptors, xccontainerPath: workspace.xcworkspacePath)
         try await writeXCSchemeManagement(
             schemes: workspace.schemeDescriptors,
             xccontainerPath: workspace.xcworkspacePath,
@@ -107,16 +102,10 @@ public struct XcodeProjWriter: XcodeProjWriting {
     private func write(project: ProjectDescriptor, schemesOrderHint: [String: Int]?) async throws {
         let schemesOrderHint = schemesOrderHint ?? self.schemesOrderHint(schemes: project.schemeDescriptors)
 
-        // XcodeProj can manage writing of shared schemes, we have to manually manage the user schemes
-        let project = enrichingXcodeProjWithSharedSchemes(descriptor: project)
         try writePBXProj(project.xcodeProj, at: project.xcodeprojPath)
-
-        // Write user schemes only
-        try await writeSchemes(
-            schemeDescriptors: project.userSchemeDescriptors,
-            xccontainerPath: project.xcodeprojPath,
-            wipeSharedSchemesBeforeWriting: false // Since we are only writing user schemes
-        )
+        // Schemes are written here rather than through `XcodeProj.sharedData`, which deletes and rewrites every shared
+        // scheme on each write.
+        try await writeSchemes(schemeDescriptors: project.schemeDescriptors, xccontainerPath: project.xcodeprojPath)
         try await writeXCSchemeManagement(
             schemes: project.schemeDescriptors,
             xccontainerPath: project.xcodeprojPath,
@@ -202,14 +191,21 @@ public struct XcodeProjWriter: XcodeProjWriting {
         return try pbxproj.xcprojData()
     }
 
-    private func writeSchemes(
-        schemeDescriptors: [SchemeDescriptor],
-        xccontainerPath: AbsolutePath,
-        wipeSharedSchemesBeforeWriting: Bool
-    ) async throws {
+    /// Writes the schemes, leaving the files of unchanged ones untouched, and removes shared schemes that are no longer
+    /// generated. User schemes Tuist didn't generate are kept.
+    private func writeSchemes(schemeDescriptors: [SchemeDescriptor], xccontainerPath: AbsolutePath) async throws {
         let sharedSchemesPath = try schemeDirectory(path: xccontainerPath, shared: true)
-        if wipeSharedSchemesBeforeWriting, try await fileSystem.exists(sharedSchemesPath) {
-            try await fileSystem.remove(sharedSchemesPath)
+        let sharedSchemeFileNames = Set(schemeDescriptors.filter(\.shared).map { "\($0.xcScheme.name).xcscheme" })
+        if try await fileSystem.exists(sharedSchemesPath) {
+            if sharedSchemeFileNames.isEmpty {
+                try await fileSystem.remove(sharedSchemesPath)
+            } else {
+                for path in try await fileSystem.contentsOfDirectory(sharedSchemesPath)
+                    where !sharedSchemeFileNames.contains(path.basename)
+                {
+                    try await fileSystem.remove(path)
+                }
+            }
         }
         for schemeDescriptor in schemeDescriptors {
             try await write(scheme: schemeDescriptor, xccontainerPath: xccontainerPath)
@@ -221,23 +217,6 @@ public struct XcodeProjWriter: XcodeProjWriting {
             ($0.orderHint ?? .max, $0.xcScheme.name) < ($1.orderHint ?? .max, $1.xcScheme.name)
         }
         return sortedSchemes.reduceWithIndex(into: [String: Int]()) { $0[$1.xcScheme.name] = $2 }
-    }
-
-    private func enrichingXcodeProjWithSharedSchemes(descriptor: ProjectDescriptor) -> ProjectDescriptor {
-        // XcodeProj.sharedData manages writing / replacing of shared schemes
-        let xcodeProj = descriptor.xcodeProj
-        let sharedData = xcodeProj.sharedData ?? XCSharedData(schemes: [])
-
-        sharedData.schemes.append(contentsOf: descriptor.sharedSchemeDescriptors.map(\.xcScheme))
-        xcodeProj.sharedData = sharedData
-
-        return ProjectDescriptor(
-            path: descriptor.path,
-            xcodeprojPath: descriptor.xcodeprojPath,
-            xcodeProj: descriptor.xcodeProj,
-            schemeDescriptors: descriptor.schemeDescriptors,
-            sideEffectDescriptors: descriptor.sideEffectDescriptors
-        )
     }
 
     private func writeWorkspaceSettings(
@@ -308,12 +287,11 @@ public struct XcodeProjWriter: XcodeProjWriting {
                 isShown: !scheme.hidden
             )
         }
-        if try await fileSystem.exists(xcschememanagementPath) {
-            try await fileSystem.remove(xcschememanagementPath)
-        }
         try await fileSystem.makeDirectory(at: xcschememanagementPath.parentDirectory)
-        try XCSchemeManagement(schemeUserState: userStateSchemes, suppressBuildableAutocreation: nil)
-            .write(path: xcschememanagementPath.path)
+        try writeIfChanged(
+            XCSchemeManagement(schemeUserState: userStateSchemes, suppressBuildableAutocreation: nil).dataRepresentation(),
+            to: xcschememanagementPath
+        )
     }
 
     private func write(
@@ -323,7 +301,15 @@ public struct XcodeProjWriter: XcodeProjWriting {
         let schemeDirectory = try schemeDirectory(path: xccontainerPath, shared: scheme.shared)
         let schemePath = schemeDirectory.appending(component: "\(scheme.xcScheme.name).xcscheme")
         try await fileSystem.makeDirectory(at: schemeDirectory)
-        try scheme.xcScheme.write(path: schemePath.path, override: true)
+        try writeIfChanged(scheme.xcScheme.dataRepresentation(), to: schemePath)
+    }
+
+    /// Writes the data unless the file already holds it, so regenerating an unchanged project keeps the file's inode and
+    /// modification date.
+    private func writeIfChanged(_ data: Data?, to path: AbsolutePath) throws {
+        guard let data else { return }
+        if (try? Data(contentsOf: path.url)) == data { return }
+        try data.write(to: path.url, options: .atomic)
     }
 
     private func schemeDirectory(path: AbsolutePath, shared: Bool = true) throws -> AbsolutePath {
@@ -333,16 +319,6 @@ public struct XcodeProjWriter: XcodeProjWriting {
             let username = NSUserName()
             return path.appending(try RelativePath(validating: "xcuserdata/\(username).xcuserdatad/xcschemes"))
         }
-    }
-}
-
-extension ProjectDescriptor {
-    fileprivate var sharedSchemeDescriptors: [SchemeDescriptor] {
-        schemeDescriptors.filter(\.shared)
-    }
-
-    fileprivate var userSchemeDescriptors: [SchemeDescriptor] {
-        schemeDescriptors.filter { !$0.shared }
     }
 }
 

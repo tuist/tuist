@@ -8,7 +8,7 @@ public struct AccountTokensRevokeCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "revoke",
             _superCommandName: "tokens",
-            abstract: "Revoke a Tuist account token."
+            abstract: "Permanently revoke a Tuist account token."
         )
     }
 

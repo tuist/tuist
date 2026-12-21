@@ -41,6 +41,39 @@ public struct GitCommitFiles: Equatable, Sendable {
     }
 }
 
+/// What uploads a commit's files to the server: Git's raw diff (`git diff --raw -z --no-renames
+/// --no-abbrev <base> <sha>`) from `base`, or, without one, the whole tree (`git ls-tree -r -z
+/// --full-tree <sha>`), as Git wrote it.
+public struct GitCommitFilesUpload: Equatable, Sendable {
+    /// The commit the diff is from, nil for the whole tree.
+    public let base: String?
+    public let output: Data
+
+    public init(base: String?, output: Data) {
+        self.base = base
+        self.output = output
+    }
+}
+
+/// A tracked file the working tree (or the index) changed against HEAD.
+public struct GitUncommittedFile: Equatable, Sendable {
+    /// Relative to the repository's top level.
+    public let path: String
+    /// `A`, `M`, `D` or `T`, as `git diff --raw HEAD` reports it.
+    public let status: String
+    /// The working tree's blob, nil when the file is deleted.
+    public let blobId: String?
+    /// HEAD's blob, nil when the file is added.
+    public let headBlobId: String?
+
+    public init(path: String, status: String, blobId: String?, headBlobId: String?) {
+        self.path = path
+        self.status = status
+        self.blobId = blobId
+        self.headBlobId = headBlobId
+    }
+}
+
 /// How much history the client collects for a run. The server tells the client its values
 /// (`GET .../tests/git-history/settings`); these are the defaults when it cannot.
 public struct GitHistoryLimits: Equatable, Sendable {

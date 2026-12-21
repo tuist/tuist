@@ -9,6 +9,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   alias Tuist.Accounts
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserPasskey
+  alias Tuist.Accounts.UserSSHKey
   alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.OAuth2.SSOClientAssertion
@@ -44,12 +45,15 @@ defmodule TuistWeb.AuthenticationSettingsLive do
      |> assign(fresh_session?: UserMFA.fresh_session?(socket.assigns.current_user_session, current_user), mfa_secret: nil)
      |> assign(:mfa_enabled?, account.user_id == current_user.id and UserMFA.enabled?(current_user))
      |> assign(:passkeys, if(account.user_id == current_user.id, do: UserPasskey.list(current_user), else: []))
+     |> assign(:ssh_keys, if(account.user_id == current_user.id, do: UserSSHKey.list(current_user), else: []))
+     |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
+     |> assign(:ssh_host, Environment.sandbox_ssh_host())
      |> WorkloadIdentities.initialize()
      |> assign(:head_title, "#{dgettext("dashboard_account", "Authentication")} · #{account.name} · Tuist")}
   end
 
   def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
+    if Authorization.authorize(:account_authentication_update, current_user, selected_account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")
     end
@@ -95,11 +99,11 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   ## SSO events ----------------------------------------------------------
 
   # A socket outlives the role that opened it, so mount's answer is a snapshot.
-  # Every event that writes resolves `:account_update` again, which is what stops
+  # Every event that writes resolves `:account_authentication_update` again, which is what stops
   # an administrator demoted while this page is open from carrying on changing
   # the single sign-on configuration or minting SCIM tokens.
   defp authorize_account_update!(%{assigns: %{current_user: current_user, selected_account: selected_account}}) do
-    if Authorization.authorize(:account_update, current_user, selected_account) == :ok do
+    if Authorization.authorize(:account_authentication_update, current_user, selected_account) == :ok do
       :ok
     else
       raise UnauthorizedError,
@@ -135,6 +139,69 @@ defmodule TuistWeb.AuthenticationSettingsLive do
 
   def handle_event("open-security-modal", %{"id" => id}, socket) do
     {:noreply, push_event(socket, "open-modal", %{id: id})}
+  end
+
+  def handle_event("add_ssh_key", %{"ssh_key" => params}, %{assigns: %{organization: nil}} = socket) do
+    %{current_user: user, current_user_session: session, selected_account: account} = socket.assigns
+    if account.user_id != user.id, do: raise(UnauthorizedError)
+
+    case UserSSHKey.add(user, session, params["public_key"] || "", params["name"]) do
+      {:ok, _key} ->
+        {:noreply,
+         socket
+         |> assign(
+           ssh_keys: UserSSHKey.list(user),
+           flash_message: {"success", dgettext("dashboard_auth", "SSH key added.")}
+         )
+         |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
+         |> push_event("close-modal", %{id: "add-ssh-key-modal"})}
+
+      {:error, %Changeset{} = changeset} ->
+        {:noreply, assign(socket, :ssh_key_form, to_form(%{changeset | action: :insert}, as: :ssh_key))}
+
+      {:error, :sign_in_requirement} ->
+        {:noreply,
+         assign(socket,
+           flash_message:
+             {"error",
+              dgettext(
+                "dashboard_auth",
+                "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
+              )}
+         )}
+
+      {:error, :too_many_keys} ->
+        {:noreply,
+         assign(socket,
+           flash_message:
+             {"error", dgettext("dashboard_auth", "You can add up to %{count} SSH keys.", count: UserSSHKey.max_keys())}
+         )}
+
+      {:error, _} ->
+        {:noreply, assign(socket, fresh_session?: false)}
+    end
+  end
+
+  def handle_event("remove_ssh_key", %{"id" => id}, %{assigns: %{organization: nil}} = socket) do
+    %{current_user: user, current_user_session: session, selected_account: account} = socket.assigns
+    if account.user_id != user.id, do: raise(UnauthorizedError)
+
+    socket = push_event(socket, "close-modal", %{id: "remove-ssh-key-#{id}"})
+
+    case UserSSHKey.delete(user, session, id) do
+      {:ok, _} ->
+        {:noreply,
+         assign(socket,
+           ssh_keys: UserSSHKey.list(user),
+           flash_message: {"success", dgettext("dashboard_auth", "SSH key removed.")}
+         )}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, assign(socket, fresh_session?: false)}
+
+      {:error, _} ->
+        {:noreply, assign(socket, ssh_keys: UserSSHKey.list(user))}
+    end
   end
 
   def handle_event(event, params, socket)
