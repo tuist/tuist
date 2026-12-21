@@ -22,13 +22,11 @@ name: Server Deployment
 # public host = `<env>.tuist.dev` (except production = `tuist.dev`). Adding a
 # new environment is just adding the matching values files.
 #
-# Required secrets:
-#   OP_SERVICE_ACCOUNT_TOKEN (per GitHub Environment server-k8s-<env>) -
-#     1Password service-account token scoped read-only to the
-#     tuist-k8s-<env> vault, where the cluster's kubeconfig is stored
-#     as a Document item named `kubeconfig: tuist-<env>`. Each
-#     environment's secret value is the SA token for that environment's
-#     vault — staging deploys can't read canary/production kubeconfigs.
+# Cluster access: the jobs that touch a cluster authenticate with their GitHub
+# OIDC token through .github/actions/kube-oidc, which the cluster accepts only
+# from the server-k8s-<env> GitHub environment (and, on canary and production,
+# only from main). No cluster credential is stored in GitHub; see
+# infra/k8s/ci-deployers.md.
 # App secrets live inside the cluster (MASTER_KEY via ESO, DATABASE_URL /
 # ClickHouse / Tigris keys in priv/secrets/<env>.yml.enc baked into the
 # image).
@@ -874,6 +872,12 @@ jobs:
     # `build` is skipped when image_tag is supplied - keep running.
     if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_observability != false
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+      # kube-oidc: the cluster trusts this job's GitHub token.
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment }}
     concurrency:
@@ -890,19 +894,22 @@ jobs:
         with:
           install_args: "--locked helm kubectl jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - name: Check out the OIDC kubeconfig action
+        # The deployed ref may predate the action, so take it from the
+        # revision of this workflow run.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          version: 2.43.0
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Verify cluster reachability
-        # Fail fast if the 1P-stored kubeconfig points at an unreachable
+        # Fail fast if the kube-oidc cluster endpoint points at an unreachable
         # apiserver. Without this, the next step would hang for `--timeout`
         # on a phantom kubeconfig (e.g. a torn-down validation cluster
         # whose LB IP got reassigned to another tenant) and we'd find out
@@ -950,6 +957,12 @@ jobs:
     needs: [build, guard_production_source]
     if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_tailscale_operator != false
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+      # kube-oidc: the cluster trusts this job's GitHub token.
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment }}
     concurrency:
@@ -983,18 +996,21 @@ jobs:
           install_args: "--locked helm kubectl"
           cache: "false"
       - if: steps.check-values.outputs.exists == 'true'
-        uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        name: Check out the OIDC kubeconfig action
+        # The deployed ref may predate the action, so take it from the
+        # revision of this workflow run.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          version: 2.43.0
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
       - if: steps.check-values.outputs.exists == 'true'
-        name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+        name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - if: steps.check-values.outputs.exists == 'true'
         name: Verify cluster reachability
         run: |
@@ -1064,6 +1080,12 @@ jobs:
     needs: [build, guard_production_source]
     if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_platform != false
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+      # kube-oidc: the cluster trusts this job's GitHub token.
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment }}
     concurrency:
@@ -1088,17 +1110,20 @@ jobs:
           install_args: "--locked helm kubectl"
           working_directory: infra
           cache: "false"
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - name: Check out the OIDC kubeconfig action
+        # The deployed ref may predate the action, so take it from the
+        # revision of this workflow run.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          version: 2.43.0
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Verify cluster reachability
         run: |
           set -euo pipefail
@@ -1165,6 +1190,12 @@ jobs:
     # the in-cluster Postgres rollout) land before the app chart upgrade.
     if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.build-images.result == 'success' || needs.build-images.result == 'skipped') && (needs.build-sandbox-template.result == 'success' || needs.build-sandbox-template.result == 'skipped') && (needs.build-sandboxd.result == 'success' || needs.build-sandboxd.result == 'skipped') && (needs.build-kura-runtime.result == 'success' || needs.build-kura-runtime.result == 'skipped') && (needs.build-xcresult-processor-release.result == 'success' || needs.build-xcresult-processor-release.result == 'skipped') && (needs.observability-install.result == 'success' || (needs.observability-install.result == 'skipped' && inputs.install_observability == false)) && (needs.tailscale-operator-install.result == 'success' || (needs.tailscale-operator-install.result == 'skipped' && inputs.install_tailscale_operator == false)) && (needs.platform-install.result == 'success' || (needs.platform-install.result == 'skipped' && inputs.install_platform == false))
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+      # kube-oidc: the cluster trusts this job's GitHub token.
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment }}
       url: https://${{ inputs.environment == 'production' && 'tuist.dev' || format('{0}.tuist.dev', inputs.environment) }}
@@ -1446,19 +1477,22 @@ jobs:
           DEBIAN_SUITE: ${{ inputs.debian_suite }}
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
         run: yq -i '.server.image.debianSuite = strenv(DEBIAN_SUITE)' "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - name: Check out the OIDC kubeconfig action
+        # The deployed ref may predate the action, so take it from the
+        # revision of this workflow run.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          version: 2.43.0
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Verify cluster reachability
-        # Fail fast if the 1P-stored kubeconfig points at an unreachable
+        # Fail fast if the kube-oidc cluster endpoint points at an unreachable
         # apiserver. Without this, helm upgrade would hang for `--timeout`
         # against a phantom endpoint and partially mutate cluster state
         # before erroring.
