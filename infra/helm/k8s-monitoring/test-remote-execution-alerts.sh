@@ -6,7 +6,7 @@ temporary="$(mktemp -d)"
 trap 'rm -rf "${temporary}"' EXIT
 source="${directory}/remote-execution-alert-rules.json"
 
-jq -e 'length == 15 and all(.[];
+jq -e 'length == 17 and all(.[];
   .condition == "C" and .labels.severity == "warning" and
   .noDataState == "OK" and
   # The deadline rules were created through a tool that cannot set KeepLast.
@@ -32,6 +32,8 @@ jq -n --arg rules "${temporary}/rules.json" '
   def prepare: ["remote-execution-vm-preparation-failing", "tuist_remote_execution_prepare_duration_milliseconds_count", "outcome"];
   def lease: ["remote-execution-lease-timeouts", "tuist_remote_execution_leases_total", "outcome"];
   def deadline: ["remote-execution-action-deadlines", "reapi_gateway_action_deadlines_total", ""];
+  def failing: ["remote-execution-actions-failing", "reapi_gateway_executions_total", "code"];
+  def workers: ["remote-execution-workers-missing", "kube_daemonset_status_number_ready", "daemonset"];
   [
     ["server_errors", gateway, [["Internal", 1], ["OK", 9]], true],
     ["at_five_percent", gateway, [["Unavailable", 1], ["OK", 19]], false],
@@ -50,13 +52,23 @@ jq -n --arg rules "${temporary}/rules.json" '
     # in, and counters that only hold old ones.
     ["one_deadline", deadline, [["", "0x40 1x80"]], true],
     ["old_deadline", deadline, [["", "1x120"]], false],
-    ["no_deadlines", deadline, [["", 0]], false]
+    ["no_deadlines", deadline, [["", 0]], false],
+    # A count, not a share: 75 failures among 7,500 calls is 1%.
+    ["failed_actions", failing, [["Unavailable", 5], ["OK", 500]], true],
+    ["refusals", failing, [["ResourceExhausted", 4]], true],
+    ["few_failures", failing, [["Unavailable", 3], ["Internal", 0]], false],
+    ["plan_refusals", failing, [["FailedPrecondition", 10], ["OK", 1]], false],
+    # A gauge per kube-state-metrics pod; each reports the whole DaemonSet.
+    ["all_ready", workers, [["remote-execution-workers", "6x120"]], false],
+    ["hosts_unlabelled", workers, [["remote-execution-workers", "3x120"]], true],
+    ["worker_replaced", workers, [["remote-execution-workers", "6x20 5x20 6x80"]], false],
+    ["other_daemonset", workers, [["sandboxd", "3x120"]], false]
   ] | map(
     . as [$name, [$uid, $metric, $label], $rates, $firing] |
     {
       name: $name, interval: "1m",
       input_series: [$rates[] as [$value, $rate] | ("a", "b") as $pod | {
-        series: "\($metric){cluster=\"tuist-production\",pod=\"\($pod)\"\(if $label == "" then "" else ",\($label)=\"\($value)\"" end)}",
+        series: "\($metric){cluster=\"tuist-production\",namespace=\"tuist-sandboxes\",pod=\"\($pod)\"\(if $label == "" then "" else ",\($label)=\"\($value)\"" end)}",
         values: (if ($rate | type) == "string" then $rate else "0+\($rate / 2)x120" end)
       }],
       alert_rule_test: [

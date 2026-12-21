@@ -33,7 +33,7 @@ workers:
   # week to 2026-11-25.
   diskGiB: 300
   # Only the runners-linux hosts labelled tuist.dev/remote-execution-host=true,
-  # six of them since 2026-12-17 (three until then): up to 6 VMs each
+  # six of them (56pmr, cgggm, jdkg4, 48j4d, rn6f7, xt4zw): up to 6 VMs each
   # (25 GiB) ahead of queued CI, 36 slots.
   # A host whose worker holds warm slots or a build's VMs cannot also hold a
   # 16 vCPU runner, which pins 30 of its 31 CPUs. On every host, the learned
@@ -46,13 +46,24 @@ workers:
   #
   # Label the hosts before deploying a change to this selector: the
   # DaemonSet removes a worker, and the VMs in it, as soon as its host stops
-  # matching. A reinstalled host loses the label; label a replacement.
+  # matching. A reinstalled host loses the label; label a replacement. A host
+  # labelled tuist.dev/large-shape-host cannot also be one. On 2026-12-20
+  # three hosts lost the label (one became a large-shape host) and the fleet
+  # ran on 18 slots for two days unnoticed; the "Remote execution workers
+  # missing" alert now watches the count.
+  #
+  # One slot per worker always held (2 vCPUs, 5 GiB), so every host can start
+  # a VM at once. With 0, the runners controller packs the fleet's warm floor
+  # onto the busiest workers, and on 2026-12-19 four of six sat at 100m and
+  # 1 GiB with CI holding the rest of the host, so a build's first actions
+  # waited for runner jobs to end before their carve-outs could grow. 0 kept
+  # 15 whole cores for a 16 vCPU runner, which these hosts no longer take.
   sharedHosts:
     enabled: true
     nodeSelector:
       node.cluster.x-k8s.io/pool: runners-linux
       tuist.dev/remote-execution-host: "true"
-    floorSlots: 0
+    floorSlots: 1
     ceilingSlots: 6
     # The runners-controller's floor and reservation taints are tolerated so
     # neither ever counts a worker as misscheduled: under OnDelete, a deleted
@@ -73,10 +84,9 @@ workers:
     # vmm holds Firecracker under the running VMs; moving it replaces every
     # worker, so it moves only on purpose.
     tag: sha-70ff16fcc8b8
-    # 100m, not the chart's 250m: with floorSlots 0 this and vmm's 100m are
-    # all a worker without warm slots reserves, so a host keeps room for a
-    # 16 vCPU runner on 15 dedicated cores. The daemon used 16m on average
-    # in the week to 2026-11-30; it bursts into idle cores above it.
+    # 100m, not the chart's 250m: it comes out of the floor slot's 2 vCPUs.
+    # The daemon used 16m on average in the week to 2026-11-30; it bursts
+    # into idle cores above it.
     daemonResources:
       requests: {cpu: 100m, memory: 512Mi}
       limits: {memory: 2Gi}

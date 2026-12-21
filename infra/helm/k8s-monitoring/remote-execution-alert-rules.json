@@ -1287,5 +1287,177 @@
     "ruleGroup": "Remote execution",
     "title": "Remote execution actions stuck until their deadline",
     "uid": "remote-execution-action-deadlines-can"
+  },
+  {
+    "annotations": {
+      "description": "More than 50 Execute calls in 15 minutes ended in Internal, Unavailable, Unknown, DataLoss, Aborted or ResourceExhausted. One such action fails a whole Bazel build that runs without local fallback, so this counts failed calls instead of their share: on 2026-12-18 they were 1.3% of calls, under the 5% rule, and three large builds failed.\n\nResourceExhausted is the scheduler refusing work: a full account queue or a full fleet. FailedPrecondition, which also carries the plan refusal for accounts without remote execution, is left out.\n\nSplit by path and code: sum by (path, code) (increase(reapi_gateway_executions_total{cluster=\"{{ $labels.cluster }}\"}[15m])). Then check the VM preparation outcomes and that every remote execution worker is Ready.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#remote-execution-actions-failing",
+      "summary": "Remote execution answered {{ printf \"%.0f\" $values.A.Value }} Execute calls in {{ $labels.cluster }} with a server-side error or a refusal over 15 minutes"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster) (increase(reapi_gateway_executions_total{code=~\"Internal|Unavailable|Unknown|DataLoss|Aborted|ResourceExhausted\"}[15m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  50
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "5m",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Remote execution",
+    "title": "Remote execution actions failing",
+    "uid": "remote-execution-actions-failing"
+  },
+  {
+    "annotations": {
+      "description": "Fewer than 6 remote execution workers have been Ready for 30 minutes, so the fleet has fewer than 36 slots. Either fewer hosts carry tuist.dev/remote-execution-host=true (the DaemonSet's desired count drops), or a worker is Pending or not Ready.\n\nkubectl get nodes -l tuist.dev/remote-execution-host=true lists the labelled hosts. A reinstalled host loses its label, and a host labelled tuist.dev/large-shape-host must not carry it; label a replacement Linux runner host (infra/helm/remote-execution/values-managed-production.yaml). A Pending worker waits for runner jobs on its host to end.\n\nThe 6 is the host count in that values file: change both together.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#remote-execution-workers-missing",
+      "summary": "{{ printf \"%.0f\" $values.A.Value }} of the 6 remote execution workers in {{ $labels.cluster }} are not Ready"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "6 - min by (cluster) (kube_daemonset_status_number_ready{namespace=\"tuist-sandboxes\", daemonset=\"remote-execution-workers\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "30m",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Remote execution",
+    "title": "Remote execution workers missing",
+    "uid": "remote-execution-workers-missing"
   }
 ]

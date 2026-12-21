@@ -10186,9 +10186,11 @@ sum_over_time(clamp_min(
 
 ### Remote execution rules
 
-Five rules in folder `Alerts`, group `Remote execution`, each running as one
-copy per Pulse metrics source (15 in all), recorded in
+Seven rules in folder `Alerts`, group `Remote execution`, recorded in
 [`remote-execution-alert-rules.json`](remote-execution-alert-rules.json).
+The first five run as one copy per Pulse metrics source (15 in all). The
+last two, **Remote execution actions failing** and **Remote execution
+workers missing**, run on production Pulse only.
 Create them through `POST /api/v1/provisioning/alert-rules` with
 `X-Disable-Provenance: true` when remote execution is first enabled for an
 account (`infra/sandbox-image/remote-execution.md`). Merging the file does not
@@ -10316,6 +10318,43 @@ an account that saturates its concurrency also times leases out. Compare the
 submissions and queue-time panels first. If nothing is queued, check the
 preparation rule and the `unsupported` lease outcome (nodes without a direct
 exec endpoint).
+
+#### Remote execution actions failing
+
+```promql
+sum by (cluster) (increase(reapi_gateway_executions_total{code=~"Internal|Unavailable|Unknown|DataLoss|Aborted|ResourceExhausted"}[15m]))
+# C: A > 50, pending 5 minutes
+```
+
+One failed action fails a whole Bazel build that runs without local
+fallback, so this rule counts failures instead of their share. On
+2026-12-18 three builds of about 10,000 actions failed while server-side
+errors were 1.3% of calls, under the gateway rule's 5%. It includes
+`ResourceExhausted`, the scheduler refusing work (a full account queue or a
+full fleet), and leaves out `FailedPrecondition`, which also carries the plan
+refusal. Backtest over 2026-12-07 to 2026-12-21: the count passed 50 only on
+2026-12-18 (145 at 11:30 UTC, 135 at 12:30); the next highest was 27 on
+2026-12-11. Split by `path` and `code`, then check the preparation outcomes
+and the next rule.
+
+#### Remote execution workers missing
+
+```promql
+6 - min by (cluster) (kube_daemonset_status_number_ready{namespace="tuist-sandboxes", daemonset="remote-execution-workers"})
+# C: A > 0, pending 30 minutes
+```
+
+The 6 is the host count in
+`infra/helm/remote-execution/values-managed-production.yaml`; change both
+together. The rule fires when fewer hosts carry
+`tuist.dev/remote-execution-host=true` (the DaemonSet's desired count drops)
+or a worker stays Pending or not Ready. A worker replaced by a deploy waits
+up to 10 minutes for room, so the pending period is 30 minutes. From
+2026-12-20 to 2026-12-21 three of the six hosts lost the label (one became a
+large-shape host, which cannot also run a worker) and the fleet ran on 18
+slots without any alert. Run
+`kubectl get nodes -l tuist.dev/remote-execution-host=true` and label a
+replacement Linux runner host that is not a large-shape host.
 
 ### Pulse rejecting scans for lack of memory
 
