@@ -2269,6 +2269,9 @@ rackFleet:
     routeHosts: []
     # The registry the caches mirror. Only images from it are routed.
     upstream: ghcr.io
+    # The URLs the caches fetch those images from, tried in order when one is
+    # unreachable. Empty fetches from `https://<upstream>`.
+    syncFrom: []
     # The repositories the caches serve, as zot sync prefixes.
     repositories:
       - tuist/tuist-runner

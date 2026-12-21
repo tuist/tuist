@@ -1856,6 +1856,15 @@ rackFleet:
         address: 10.10.0.12
         site: ber1
     sizeGi: 2048
+    # The caches fetch from production's VM image registry
+    # (infra/helm/vm-image-registry), which holds every runner-image release
+    # (runner-image-release.yml's mirror job), so the rack keeps pulling once
+    # ghcr.io/tuist/tuist-runner is private. By tailnet name, then its Service
+    # address in case a storage node does not resolve the name. An image the
+    # registry lacks misses here and the host pulls it from ghcr.io.
+    syncFrom:
+      - http://tuist-vm-images-production.taild6d7bb.ts.net:5000
+      - http://100.119.92.79:5000
     prewarm:
       - "bundle-27"
       - "bundle-27-macos-27"

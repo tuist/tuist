@@ -845,18 +845,22 @@ takes the Kura region with it.
   asks again every 30 seconds for an image the cache is still fetching rather
   than letting Pods onto the host to wait on that fetch.
 - **Integrity.** Tart does not check a blob against its digest. The cache's
-  bytes are what zot fetched over TLS and wrote under its digest, and the hop
+  bytes are what zot fetched (from the VM image registry over the tailnet,
+  or ghcr.io over TLS) and wrote under its digest, and the hop
   to the mini is the machines segment, which carries only our hosts, or the
   tailnet, encrypted end to end and granted to the production minis only;
   guests are behind the hosts' NAT, and their pf refuses them both the
   machines segments and the tailnet range. zot takes pushes from anything
   that reaches it, which is why neither path may widen. Pulling by digest pins the manifest the probe
   saw.
-- **Private images.** Everything mirrored today is public, so the cache syncs
-  anonymously. A private repository needs zot's `credentialsFile` for the
-  upstream, from a 1Password item through ESO, mounted into the cache pod. The
-  credential stays on the storage node; the minis keep pulling unauthenticated
-  from the segment.
+- **Private images.** Production's caches fetch from production's VM image
+  registry (`syncFrom`, see [`../helm/vm-image-registry/README.md`](../helm/vm-image-registry/README.md))
+  over the tailnet, not from ghcr.io, so `ghcr.io/tuist/tuist-runner` can be
+  private without a credential on the storage nodes. Every runner-image
+  release is copied there (`runner-image-release.yml`'s `mirror` job); an
+  image the registry lacks misses the cache and the host pulls it from
+  ghcr.io, which works only while the package is public. Hosts still route
+  by `upstream` (ghcr.io), so Pods and goldens name images as before.
 
 Sizing, as of the 0.70.0 stacked runner images: the rack runs 20 images (10
 Xcodes on macOS 26 and 27), 58 to 76 GB compressed each and 1,109 GB of

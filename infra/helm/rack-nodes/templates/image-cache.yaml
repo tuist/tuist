@@ -31,7 +31,14 @@ time, from 19:04 to 23:00 that day, layer downloads were cut instead
 (unexpected EOF, short reads past their backoffs) while the release's 20
 images were fetched at once, and each cut discarded its whole image.
 */}}
-{{- $registries := list (dict "urls" (list (printf "https://%s" $cache.upstream)) "onDemand" true "tlsVerify" true "maxRetries" 3 "retryDelay" "1m" "disableHTTP2" true "reqConcurrent" 2 "content" $onDemand) }}
+{{- /*
+`syncFrom` fetches from another registry, such as the env's VM image registry
+(infra/helm/vm-image-registry), while hosts still route `upstream`'s images
+here; zot tries its URLs in order when one is unreachable.
+*/}}
+{{- $syncFrom := $cache.syncFrom | default (list (printf "https://%s" $cache.upstream)) }}
+{{- $tlsVerify := hasPrefix "https://" (first $syncFrom) }}
+{{- $registries := list (dict "urls" $syncFrom "onDemand" true "tlsVerify" $tlsVerify "maxRetries" 3 "retryDelay" "1m" "disableHTTP2" true "reqConcurrent" 2 "content" $onDemand) }}
 {{- /*
 Retention matches each prewarm Xcode's tags by a pattern that spans releases,
 not by this release's tags, so the config, and with it the pod, stays the same
