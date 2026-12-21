@@ -11089,6 +11089,7 @@ private struct HashSkippedTestImpactGenerator: Generating {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TestServiceDirtyCheckoutDetailTests {
     @Test func namesUpToFiveDirtyFilesAndCountsTheRest() {
         #expect(TestService.dirtyDetail([]) == nil)

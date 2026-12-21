@@ -2,9 +2,11 @@ import ArgumentParser
 import FileSystem
 import FileSystemTesting
 import Foundation
+import TestCoverageAttribution
 import Testing
 @testable import TuistRunnerCommand
 
+@Suite(.coverageAttribution)
 struct RemoteXcodeBuildServiceTests {
     @Test func request_reads_xcodebuild_arguments_in_any_order() throws {
         let request = try RemoteXcodeBuildService.request(from: [
@@ -89,6 +91,7 @@ struct RemoteXcodeBuildServiceTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct RemoteGradleTests {
     @Test(.inTemporaryDirectory) func gradle_runs_the_nearest_wrapper_within_the_repository() throws {
         let root = try #require(FileSystem.temporaryTestDirectory).pathString
