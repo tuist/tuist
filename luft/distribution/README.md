@@ -196,7 +196,12 @@ The second command prints `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY`. Store the PEM
 in 1Password next to the minisign key, as `DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY`,
 then delete the file. The production ML-DSA-65 key is the item
 `DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY` in the `tuist-apple-signing` vault: the
-PEM in `password`, `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` in `public_key`. Rotating either key ships a build that pins the new key
+PEM in `password`, `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` in `public_key`.
+The production minisign key (ID `67BAEECF80EC3B9F`, made with
+`cargo packager signer generate`) is the item
+`CARGO_PACKAGER_SIGN_PRIVATE_KEY` in the same vault: the private key in
+`password`, `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` in
+`private_key_password`, `DESKTOP_UPDATE_PUBLIC_KEY` in `public_key`. Rotating either key ships a build that pins the new key
 before the feed is signed with it, because installed builds trust only the
 keys they were built with.
 Linux payload is the **raw AppImage**, NOT tar.gz. Updater 0.2.3's stale source
