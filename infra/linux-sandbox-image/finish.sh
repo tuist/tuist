@@ -5,12 +5,19 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
-for package in $(dpkg-query -W -f '${Package}\n' 'linux-image-[0-9]*' 'linux-modules-[0-9]*' 'linux-modules-extra-[0-9]*' 'linux-headers-[0-9]*' 2>/dev/null); do
+# One purge for every installed kernel package but the running kernel's:
+# purging them one by one fails once an earlier purge took a dependent along.
+running=$(uname -r)
+running=${running%-generic}
+purge=()
+while read -r status package; do
+	[ "$status" = installed ] || continue
 	case "$package" in
-	*-6.8.*) ;;
-	*) apt-get purge -y "$package" ;;
+	*"-$running"*) ;;
+	*) purge+=("$package") ;;
 	esac
-done
+done < <(dpkg-query -W -f '${db:Status-Status} ${Package}\n' 'linux-image-[0-9]*' 'linux-modules-[0-9]*' 'linux-modules-extra-[0-9]*' 'linux-main-modules-*' 'linux-headers-[0-9]*' 2>/dev/null || true)
+[ ${#purge[@]} -eq 0 ] || apt-get purge -y "${purge[@]}"
 apt-get autoremove -y
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/log/journal/* /tmp/*
