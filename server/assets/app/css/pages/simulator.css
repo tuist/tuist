@@ -91,10 +91,14 @@
     gap: var(--noora-spacing-5);
   }
 
+  /* The device, with its gesture hints as a caption underneath. */
   & [data-part="stage"] {
     display: flex;
+    flex-direction: column;
     justify-content: center;
     align-items: center;
+    /* Clears the device's drop shadow before the hints. */
+    gap: var(--noora-spacing-11);
     /* A device on its side is as wide as the stage allows. */
     container-type: inline-size;
     border-radius: var(--noora-radius-4);
@@ -104,7 +108,7 @@
     );
     background-size: 16px 16px;
     background-color: var(--noora-surface-background-secondary);
-    padding: var(--noora-spacing-8) var(--noora-spacing-6);
+    padding: var(--noora-spacing-8) var(--noora-spacing-6) var(--noora-spacing-6);
     overflow: hidden;
   }
 
@@ -120,16 +124,34 @@
       translate: -50% -50%;
       --screen-h: min(
         calc(var(--stage-h) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw))),
-        calc((100cqw - 32px) / (1 + 2 * var(--bezel-y)))
+        calc((100cqw - 32px - var(--toolbar-w)) / (1 + 2 * var(--bezel-y)))
       );
     }
   }
 
-  & [data-part="device-actions"] {
+  /* The device with its toolbar on its left, beside it as Genymotion,
+     BrowserStack and the Android Studio emulator place theirs. */
+  & [data-part="device-row"] {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: var(--noora-spacing-3);
+    align-items: center;
+    gap: var(--noora-spacing-7);
+  }
+
+  & [data-part="device-toolbar"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+
+    & > [data-part="toolbar-group"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-3);
+    }
+  }
+
+  /* The reload arrow turns clockwise; mirrored, it rotates left. */
+  & [data-simulator-action="rotate"][data-direction="left"] svg {
+    scale: -1 1;
   }
 
   & [data-part="shortcuts"] {
@@ -137,7 +159,7 @@
     flex-wrap: wrap;
     justify-content: center;
     gap: var(--noora-spacing-4) var(--noora-spacing-7);
-    color: var(--noora-surface-label-secondary);
+    color: var(--noora-surface-label-tertiary);
     font: var(--noora-font-weight-regular) var(--noora-font-body-small);
 
     & > span {
@@ -155,6 +177,7 @@
      tall as the stage allows with its bezels, and narrow enough that the whole device fits
      its width. */
   & [data-part="device"] {
+    --toolbar-w: 64px;
     --simulator-aspect: 1206 / 2622;
     --simulator-hw: 2.1741;
     --simulator-rotation: 0deg;
@@ -162,11 +185,12 @@
     --bezel-y: 0.017;
     --screen-radius: 0.071;
     --body-radius: 0.088;
-    /* Leaves room for the header, the card's toolbar and the shortcuts. */
-    --stage-h: clamp(540px, calc(100vh - 300px), 880px);
+    /* Leaves room for the page header, the tabs, the card's toolbar and the
+       hints, so the whole device fits in the window. */
+    --stage-h: clamp(480px, calc(100vh - 400px), 880px);
     --screen-h: min(
       calc(var(--stage-h) / (1 + 2 * var(--bezel-y))),
-      calc((100cqw - 32px) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw)))
+      calc((100cqw - 32px - var(--toolbar-w)) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw)))
     );
     position: relative;
     rotate: var(--simulator-rotation);
@@ -177,7 +201,7 @@
       inset 0 0 0 1.5px #48484a,
       inset 0 0 0 4px #1c1c1e,
       0 1px 2px rgb(0 0 0 / 30%),
-      0 30px 60px -20px rgb(0 0 0 / 50%);
+      0 24px 48px -24px rgb(0 0 0 / 50%);
     border-radius: calc(var(--body-radius) * var(--screen-h));
     background: linear-gradient(145deg, #3a3a3c, #1c1c1e 40%, #111113);
     padding: calc(var(--bezel-y) * var(--screen-h)) calc(var(--bezel-x) * var(--screen-h));

@@ -71,15 +71,15 @@ defmodule TuistWeb.SimulatorLiveTest do
     simulator: simulator
   } do
     assert {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    refute has_element?(view, "#simulator-back")
-    assert has_element?(view, "#simulator-rotate-left")
+    refute has_element?(view, "[data-simulator-button='back']")
+    assert has_element?(view, "[data-simulator-action='rotate'][data-direction='left']")
     assert has_element?(view, "#simulator-device[data-frame='iphone'] [data-part='cutout'][data-kind='island']")
 
     simulator |> Ecto.Changeset.change(platform: :android, device_type: "pixel_7") |> Repo.update!()
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    assert has_element?(view, "#simulator-back[data-simulator-button='back']")
-    refute has_element?(view, "#simulator-rotate-left")
-    refute has_element?(view, "#simulator-shake")
+    assert has_element?(view, "#simulator-device-toolbar [data-simulator-button='back']")
+    refute has_element?(view, "[data-simulator-action='rotate']")
+    refute has_element?(view, "[data-simulator-action='shake']")
     # Its frame is a Pixel's, with a punch-hole camera, not an iPhone's.
     assert has_element?(view, "#simulator-device[data-frame='pixel'] [data-part='cutout'][data-kind='hole']")
   end

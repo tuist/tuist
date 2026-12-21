@@ -63,51 +63,6 @@
           <span data-part="connection-label">{dgettext("dashboard_sandboxes", "Connecting")}</span>
         </span>
         <.button
-          :if={@simulator.platform == :android}
-          id="simulator-back"
-          variant="secondary"
-          size="medium"
-          icon_only
-          aria-label={dgettext("dashboard_sandboxes", "Back")}
-          title={dgettext("dashboard_sandboxes", "Back")}
-          data-simulator-button="back"
-        >
-          <.icon name="arrow_left" />
-        </.button>
-        <.button
-          id="simulator-home"
-          variant="secondary"
-          size="medium"
-          icon_only
-          aria-label={dgettext("dashboard_sandboxes", "Home")}
-          title={dgettext("dashboard_sandboxes", "Home (⇧⌘H)")}
-          data-simulator-button="home"
-        >
-          <.icon name="smart_home" />
-        </.button>
-        <.button
-          id="simulator-lock"
-          variant="secondary"
-          size="medium"
-          icon_only
-          aria-label={dgettext("dashboard_sandboxes", "Lock")}
-          title={dgettext("dashboard_sandboxes", "Lock (⌘L)")}
-          data-simulator-button="lock"
-        >
-          <.icon name="lock" />
-        </.button>
-        <.button
-          id="simulator-screenshot"
-          variant="secondary"
-          size="medium"
-          icon_only
-          aria-label={dgettext("dashboard_sandboxes", "Save screenshot")}
-          title={dgettext("dashboard_sandboxes", "Save screenshot")}
-          data-simulator-screenshot
-        >
-          <.icon name="photo" />
-        </.button>
-        <.button
           id="simulator-fullscreen-button"
           phx-hook="RunnerVNCFullscreen"
           variant="secondary"
@@ -124,103 +79,99 @@
       </:actions>
       <.card_section data-part="stage-section">
         <div data-part="stage">
-          <%!-- LiveView still patches an ignored element's own attributes, which
-          would drop the state the hook sets on it, so the hook sits inside. --%>
-          <div id="simulator-device-container" phx-update="ignore">
-            <%!-- Holds the space the device takes once turned, which the hook sets. --%>
-            <div data-part="frame">
-              <div
-                id="simulator-device"
-                data-part="device"
-                data-frame={@frame.kind}
-                style={DeviceFrame.style(@frame)}
-                phx-hook="SimulatorScreen"
-                data-status-connecting={dgettext("dashboard_sandboxes", "Starting the stream…")}
-                data-status-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting…")}
-                data-status-unsupported={
-                  dgettext(
-                    "dashboard_sandboxes",
-                    "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
-                  )
-                }
-                data-label-connecting={dgettext("dashboard_sandboxes", "Connecting")}
-                data-label-streaming={dgettext("dashboard_sandboxes", "Live")}
-                data-label-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting")}
-                data-label-failed={dgettext("dashboard_sandboxes", "Unavailable")}
-                data-screenshot-name={"#{@simulator.device_type}-#{short_id(@simulator.id)}"}
-                tabindex="0"
-              >
-                <canvas data-part="screen"></canvas>
-                <span
-                  :for={button <- @frame.buttons}
-                  data-part="side-button"
-                  data-side={button.side}
-                  style={DeviceFrame.button_style(button)}
-                ></span>
-                <span :if={@frame[:cutout]} data-part="cutout" data-kind={@frame.cutout.kind}></span>
-                <span :if={@frame[:home_button]} data-part="home-button"></span>
-                <div data-part="status">
-                  <span data-part="spinner"></span>
-                  <span data-part="label">{dgettext("dashboard_sandboxes", "Starting the stream…")}</span>
+          <div data-part="device-row">
+            <div
+              id="simulator-device-toolbar"
+              role="toolbar"
+              aria-label={dgettext("dashboard_sandboxes", "Device controls")}
+              aria-orientation="vertical"
+              data-part="device-toolbar"
+            >
+              <div :for={group <- device_control_groups(@simulator)} data-part="toolbar-group">
+                <.tooltip
+                  :for={control <- group}
+                  id={"#{control.id}-tooltip"}
+                  title={control.title}
+                  placement="left"
+                >
+                  <:trigger :let={attrs}>
+                    <%!-- No id: the tooltip gives its trigger its own. --%>
+                    <.button
+                      variant="secondary"
+                      size="medium"
+                      icon_only
+                      aria-label={control.label}
+                      {attrs}
+                      {control.data}
+                    >
+                      <.icon name={control.icon} />
+                    </.button>
+                  </:trigger>
+                </.tooltip>
+              </div>
+            </div>
+            <%!-- LiveView still patches an ignored element's own attributes, which
+            would drop the state the hook sets on it, so the hook sits inside. --%>
+            <div id="simulator-device-container" phx-update="ignore">
+              <%!-- Holds the space the device takes once turned, which the hook sets. --%>
+              <div data-part="frame">
+                <div
+                  id="simulator-device"
+                  data-part="device"
+                  data-frame={@frame.kind}
+                  style={DeviceFrame.style(@frame)}
+                  phx-hook="SimulatorScreen"
+                  data-status-connecting={dgettext("dashboard_sandboxes", "Starting the stream…")}
+                  data-status-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting…")}
+                  data-status-unsupported={
+                    dgettext(
+                      "dashboard_sandboxes",
+                      "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
+                    )
+                  }
+                  data-label-connecting={dgettext("dashboard_sandboxes", "Connecting")}
+                  data-label-streaming={dgettext("dashboard_sandboxes", "Live")}
+                  data-label-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting")}
+                  data-label-failed={dgettext("dashboard_sandboxes", "Unavailable")}
+                  data-screenshot-name={"#{@simulator.device_type}-#{short_id(@simulator.id)}"}
+                  tabindex="0"
+                >
+                  <canvas data-part="screen"></canvas>
+                  <span
+                    :for={button <- @frame.buttons}
+                    data-part="side-button"
+                    data-side={button.side}
+                    style={DeviceFrame.button_style(button)}
+                  ></span>
+                  <span :if={@frame[:cutout]} data-part="cutout" data-kind={@frame.cutout.kind}></span>
+                  <span :if={@frame[:home_button]} data-part="home-button"></span>
+                  <div data-part="status">
+                    <span data-part="spinner"></span>
+                    <span data-part="label">{dgettext(
+                      "dashboard_sandboxes",
+                      "Starting the stream…"
+                    )}</span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-        <div data-part="device-actions">
-          <.button
-            :if={@simulator.platform != :android}
-            id="simulator-rotate-left"
-            variant="secondary"
-            size="small"
-            label={dgettext("dashboard_sandboxes", "Rotate left")}
-            title={dgettext("dashboard_sandboxes", "Rotate left (⌘←)")}
-            data-simulator-action="rotate"
-            data-direction="left"
-          />
-          <.button
-            :if={@simulator.platform != :android}
-            id="simulator-rotate-right"
-            variant="secondary"
-            size="small"
-            label={dgettext("dashboard_sandboxes", "Rotate right")}
-            title={dgettext("dashboard_sandboxes", "Rotate right (⌘→)")}
-            data-simulator-action="rotate"
-            data-direction="right"
-          />
-          <.button
-            :if={@simulator.platform != :android}
-            id="simulator-shake"
-            variant="secondary"
-            size="small"
-            label={dgettext("dashboard_sandboxes", "Shake")}
-            title={dgettext("dashboard_sandboxes", "Shake (⌃⌘Z)")}
-            data-simulator-action="shake"
-          />
-          <.button
-            id="simulator-app-switcher"
-            variant="secondary"
-            size="small"
-            label={dgettext("dashboard_sandboxes", "App switcher")}
-            title={dgettext("dashboard_sandboxes", "App switcher (⌃⇧⌘H)")}
-            data-simulator-action="appswitcher"
-          />
-        </div>
-        <div data-part="shortcuts">
-          <span><.shortcut_key size="small">Click</.shortcut_key>
-          {dgettext("dashboard_sandboxes", "Tap")}</span>
-          <span><.shortcut_key size="small">Drag</.shortcut_key>
-          {dgettext("dashboard_sandboxes", "Swipe")}</span>
-          <span>
-            <.shortcut_key size="small">⌥</.shortcut_key>
-            {dgettext("dashboard_sandboxes", "Two fingers")}
-          </span>
-          <span><.shortcut_key size="small">⌘V</.shortcut_key>
-          {dgettext("dashboard_sandboxes", "Paste")}</span>
-          <span :if={@simulator.platform != :android}><.shortcut_key size="small">
-            ⌘← ⌘→
-          </.shortcut_key>
-          {dgettext("dashboard_sandboxes", "Rotate")}</span>
+          <div data-part="shortcuts">
+            <span><.shortcut_key size="small">Click</.shortcut_key>
+            {dgettext("dashboard_sandboxes", "Tap")}</span>
+            <span><.shortcut_key size="small">Drag</.shortcut_key>
+            {dgettext("dashboard_sandboxes", "Swipe")}</span>
+            <span>
+              <.shortcut_key size="small">⌥</.shortcut_key>
+              {dgettext("dashboard_sandboxes", "Two fingers")}
+            </span>
+            <span><.shortcut_key size="small">⌘V</.shortcut_key>
+            {dgettext("dashboard_sandboxes", "Paste")}</span>
+            <span :if={@simulator.platform != :android}><.shortcut_key size="small">
+              ⌘← ⌘→
+            </.shortcut_key>
+            {dgettext("dashboard_sandboxes", "Rotate")}</span>
+          </div>
         </div>
       </.card_section>
     </.card>

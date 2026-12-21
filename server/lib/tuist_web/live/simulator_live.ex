@@ -136,6 +136,67 @@ defmodule TuistWeb.SimulatorLive do
 
   def short_id(id), do: String.slice(id, 0, 8)
 
+  @doc """
+  The device toolbar's buttons beside the device, in groups: navigation,
+  then (on iOS) orientation and shake, then lock and screenshot. Each has a
+  tooltip with its name and shortcut, as BrowserStack and Genymotion label
+  theirs.
+  """
+  def device_control_groups(simulator) do
+    android? = simulator.platform == :android
+
+    [
+      [
+        android? &&
+          control("back", "arrow_left", dgettext("dashboard_sandboxes", "Back"), nil, %{
+            "data-simulator-button" => "back"
+          }),
+        control("home", "smart_home", dgettext("dashboard_sandboxes", "Home"), "⇧⌘H", %{
+          "data-simulator-button" => "home"
+        }),
+        control("app-switcher", "stack_2", dgettext("dashboard_sandboxes", "App switcher"), "⌃⇧⌘H", %{
+          "data-simulator-action" => "appswitcher"
+        })
+      ],
+      [
+        !android? &&
+          control("rotate-left", "reload", dgettext("dashboard_sandboxes", "Rotate left"), "⌘←", %{
+            "data-simulator-action" => "rotate",
+            "data-direction" => "left"
+          }),
+        !android? &&
+          control("rotate-right", "reload", dgettext("dashboard_sandboxes", "Rotate right"), "⌘→", %{
+            "data-simulator-action" => "rotate",
+            "data-direction" => "right"
+          }),
+        !android? &&
+          control("shake", "arrows_exchange", dgettext("dashboard_sandboxes", "Shake"), "⌃⌘Z", %{
+            "data-simulator-action" => "shake"
+          })
+      ],
+      [
+        control("lock", "lock", dgettext("dashboard_sandboxes", "Lock"), "⌘L", %{
+          "data-simulator-button" => "lock"
+        }),
+        control("screenshot", "photo", dgettext("dashboard_sandboxes", "Save screenshot"), nil, %{
+          "data-simulator-screenshot" => true
+        })
+      ]
+    ]
+    |> Enum.map(fn group -> Enum.filter(group, & &1) end)
+    |> Enum.reject(&(&1 == []))
+  end
+
+  defp control(id, icon, label, shortcut, data) do
+    %{
+      id: "simulator-#{id}",
+      icon: icon,
+      label: label,
+      title: if(shortcut, do: "#{label} (#{shortcut})", else: label),
+      data: data
+    }
+  end
+
   def custom_log_app_value, do: @custom_log_app
 
   def log_app_options(simulator, installed_apps) do
