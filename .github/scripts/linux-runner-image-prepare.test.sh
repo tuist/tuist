@@ -92,6 +92,9 @@ run
 held
 test "$(grep -c 'apply -f' "$work/calls")" = 1
 test "$(grep -c 'get pods' "$work/calls")" = 1
+# Helpers live in their own namespace, never beside the RunnerPools.
+jq -e '.metadata.namespace == "tuist-linux-image-staging"' "$work/applied.json" >/dev/null
+grep -q -- '-n tuist-linux-image-staging get pods' "$work/calls"
 test -n "$(ls "$work/daemonsets/")"
 if grep -q 'delete daemonset' "$work/calls"; then echo 'Deleted background preparation' >&2; exit 1; fi
 run
@@ -102,8 +105,11 @@ moving
 # Keep readiness proof until the pools actually move, even if Helm rolls back.
 test -n "$(ls "$work/daemonsets/")"
 jq '{items:map(select(.spec.os=="linux"))}' "$work/render.json" > "$work/current.json"
+# Helpers earlier releases left beside the RunnerPools are removed too.
+jq '.metadata.name="legacy" | .metadata.namespace="runners"' "$work/applied.json" > "$work/daemonsets/legacy.json"
 run
 moving
+grep -q -- '-n runners delete daemonset legacy' "$work/calls"
 test -z "$(ls "$work/daemonsets/")"
 
 # The same target's first creation time bounds holds across deployments.

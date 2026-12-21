@@ -1,7 +1,7 @@
 # Preparation runs outside the waited Helm release and survives deployment.
 {
   apiVersion: "apps/v1", kind: "DaemonSet",
-  metadata: {name: $name, namespace: $target.namespace,
+  metadata: {name: $name, namespace: $namespace,
     labels: {"tuist.dev/linux-image-staging-owner": $owner}},
   spec: {
     selector: {matchLabels: {"tuist.dev/linux-image-prepull": $name}},
