@@ -77,11 +77,15 @@ class MacosSandboxImagesTests(unittest.TestCase):
         return documents(result.stdout) + documents(nodes.stdout)
 
     def rack(self, docs):
-        """The rack's sandbox templates and its CI pools' images, keyed by image key."""
+        """The rack's macOS sandbox templates and its CI pools' images, keyed by image key.
+
+        `linux-*` templates boot their own Linux image (sandboxes.macos.linuxImage),
+        which no CI pool runs, so they are left out."""
         control = next(doc for doc in docs if doc["kind"] == "DaemonSet"
                        and doc["metadata"]["name"] == "tuist-macos-sandboxd-rack")
         config = json.loads(control["spec"]["template"]["metadata"]["annotations"]["tuist.dev/macos-sandbox-config"])
-        templates = {template["template"]: template["image"] for template in config["templates"]}
+        templates = {template["template"]: template["image"] for template in config["templates"]
+                     if not template["template"].startswith("linux-")}
         fleet = control["spec"]["template"]["spec"]["nodeSelector"]["tuist.dev/fleet"]
         pools = {}
         for doc in docs:
