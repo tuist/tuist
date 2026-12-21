@@ -45,6 +45,9 @@ defmodule Tuist.Sandboxes.Commands do
   require Logger
 
   @residency "commands"
+  # A background command's `deadline_at`: it has none, and released CLIs
+  # require one.
+  @no_deadline ~U[9999-12-31 23:59:59Z]
   @lease_seconds 600
   @host_hold_slack_seconds 120
   @host_wait_ms 25_000
@@ -332,7 +335,8 @@ defmodule Tuist.Sandboxes.Commands do
   next retry.
   """
   def start(%Sandbox{} = sandbox, params) do
-    with {:ok, script} <- script(params),
+    with :ok <- background_allowed(sandbox, params),
+         {:ok, script} <- script(params),
          {:ok, env} <- validate_env(Map.get(params, :env) || %{}),
          {:ok, id} <- command_id(Map.get(params, :id)) do
       started = System.monotonic_time(:millisecond)
@@ -418,6 +422,22 @@ defmodule Tuist.Sandboxes.Commands do
 
   defp host_poll_ms, do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:host_poll_ms, @host_poll_ms)
 
+  # A background command keeps nothing awake, so only a sandbox that sleeps
+  # and wakes on its own, a persistent one, may run one: any other would
+  # lose it to its lifetime. It has no timeout, which would kill the server
+  # it runs.
+  defp background_allowed(sandbox, %{background: true} = params) do
+    cond do
+      not sandbox.persistent -> {:error, :background_requires_persistent}
+      Map.has_key?(params, :timeout_ms) or Map.has_key?(params, :residency) -> {:error, :invalid_parameters}
+      true -> :ok
+    end
+  end
+
+  defp background_allowed(_sandbox, _params), do: :ok
+
+  defp background?(params), do: Map.get(params, :background) == true
+
   defp command_id(nil), do: {:ok, nil}
 
   defp command_id(id) do
@@ -497,8 +517,13 @@ defmodule Tuist.Sandboxes.Commands do
       cwd: Map.get(params, :cwd),
       stdin: Map.get(params, :stdin) == true,
       track_activation: Map.get(params, :track_activation) == true,
-      default_timeout: is_nil(Map.get(params, :timeout_ms)),
-      deadline_at: DateTime.add(DateTime.utc_now(:second), div(timeout_ms, 1000) + 1)
+      default_timeout: is_nil(Map.get(params, :timeout_ms)) and not background?(params),
+      background: background?(params),
+      deadline_at:
+        if(background?(params),
+          do: @no_deadline,
+          else: DateTime.add(DateTime.utc_now(:second), div(timeout_ms, 1000) + 1)
+        )
     }
     |> Ecto.Changeset.change()
     |> Ecto.Changeset.unique_constraint(:id, name: :sandbox_commands_pkey)
@@ -521,8 +546,11 @@ defmodule Tuist.Sandboxes.Commands do
   defp launch_started(sandbox, command, env, params) do
     case hold_and_launch(sandbox, command, env, params) do
       {:ok, held, read} ->
-        # A command the start's own read saw end needs no watcher.
-        if is_nil(read) or read.status == :running do
+        # A command the start's own read saw end needs no watcher, nor does
+        # a background one: it has no deadline, and the watcher records a
+        # command of a sleeping sandbox as lost, while its process resumes
+        # with the sandbox. Reading it records how it ended.
+        if not command.background and (is_nil(read) or read.status == :running) do
           {:ok, _job} =
             %{
               sandbox_id: held.id,
@@ -542,6 +570,15 @@ defmodule Tuist.Sandboxes.Commands do
         release_if_idle(sandbox, lease: sandbox.residency_work_id == @residency)
         {:error, reason}
     end
+  end
+
+  # Without the residency the sandbox sleeps around the command; without the
+  # credential no token outlives the commands that exchange it, since a
+  # background command never ends on its own.
+  defp hold_and_launch(sandbox, %SandboxCommand{background: true} = command, env, params) do
+    with {:ok, read} <-
+           launch(sandbox, command, Map.merge(env, deadline_env(params)), false, inline_wait(params), nil),
+         do: {:ok, sandbox, read}
   end
 
   defp hold_and_launch(sandbox, command, env, params) do
@@ -881,8 +918,12 @@ defmodule Tuist.Sandboxes.Commands do
   resuming it, leaving `note` at the end of each one's stderr, and records
   them `cancelled`. Leaves the residency to the pause that follows.
   """
+  # Background commands are spared: only persistent sandboxes run them, which
+  # never expire, and the 24-hour run cap pauses the sandbox, which the
+  # process survives.
   def cancel_expired(%Sandbox{} = sandbox, note) do
-    from(c in SandboxCommand, where: c.sandbox_id == ^sandbox.id and c.status == :running)
+    from(c in SandboxCommand, where: c.sandbox_id == ^sandbox.id)
+    |> holding()
     |> Repo.all()
     |> Enum.each(fn command ->
       _ = kill(sandbox, command.id, "cancelled", &Sandboxes.exec_running/3, note)
@@ -1033,7 +1074,7 @@ defmodule Tuist.Sandboxes.Commands do
     {:ok, outcome} =
       Repo.transaction(fn ->
         sandbox = Repo.one(from(s in Sandbox, where: s.id == ^sandbox_id, lock: "FOR UPDATE"))
-        running = Repo.exists?(from(c in SandboxCommand, where: c.sandbox_id == ^sandbox_id and c.status == :running))
+        running = Repo.exists?(holding(from(c in SandboxCommand, where: c.sandbox_id == ^sandbox_id)))
         if match?(%Sandbox{residency_work_id: @residency}, sandbox) and not running, do: fun.(sandbox)
       end)
 
@@ -1112,12 +1153,22 @@ defmodule Tuist.Sandboxes.Commands do
     )
   end
 
+  @doc """
+  Narrows `query` to the running commands that hold their sandbox: every one
+  but background commands, which keep it from neither the idle pause nor
+  the residency's end.
+  """
+  def holding(query), do: from(c in query, where: c.status == :running and not c.background)
+
+  # Released CLIs reject keys they don't know, so only a background command,
+  # which only newer clients start, carries `background`.
   def serialize(%SandboxCommand{} = command) do
     command
     |> Map.take([:id, :command, :cwd, :stdin, :status, :exit_code, :deadline_at, :finished_at, :inserted_at])
     |> Map.update!(:status, &Atom.to_string/1)
     |> Map.put(:started_at, command.inserted_at)
     |> Map.delete(:inserted_at)
+    |> then(&if(command.background, do: Map.put(&1, :background, true), else: &1))
   end
 
   defp parse(%{exit_code: @missing_exit_code}, _so, _se), do: {:error, :not_found}

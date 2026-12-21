@@ -1289,6 +1289,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   into Linux compute units. The rate passes on our storage cost; persistent
   sandboxes earn on compute. Every `UsageEvent` writer sets
   `stored_mib_ms`: the buffer needs every field.
+  Two opt-ins serve long-lived servers on one (T3 Code, dev servers), both
+  refused on other sandboxes with `requires_persistent` (422). A background
+  command (`sandbox_commands.background`, `Commands.start/2`'s
+  `background: true`) takes no residency, credential env or watch job, has
+  a 9999 `deadline_at` and no `timeout_ms`, and is left out of
+  `Commands.holding/1`, so idle pauses, `cancel_expired/0` and the 24-hour
+  cap ignore it: its process sleeps with the VM and runs again on wake. A
+  waking exposure (`sandbox_ports.wake`) makes the internal gateway connect
+  call `open_port(..., resume: true)` instead of refusing a paused or
+  archived sandbox; the gateway gives `connect` 90 seconds for a restore.
 - `Tuist.Sandboxes.Workers.RetentionWorker`: daily cron (shared crons in
   `Tuist.Oban.RuntimeConfig`) that deletes sandboxes paused, or errored,
   for longer than 14 days (both may still hold their disk; a failed macOS

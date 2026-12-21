@@ -111,6 +111,48 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
     gateway |> post("/_internal/sandboxes/ports", connect) |> response(401)
   end
 
+  test "a request to a persistent sandbox's waking exposure resumes it; other exposures stay refused", %{
+    conn: conn,
+    user: user,
+    account: account
+  } do
+    sandbox = SandboxesFixtures.sandbox_fixture(account: account, platform: :linux, persistent: true, state: :archived)
+    path = "/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports"
+    waking = conn |> put(path <> "/3773?visibility=public&wake=true") |> json_response(200)
+    assert waking["wake"] == true
+    {:ok, sleeping} = Ports.expose(sandbox, 3000, visibility: "public", by: user)
+
+    plain = SandboxesFixtures.sandbox_fixture(account: account, platform: :linux, state: :running)
+
+    assert %{"code" => "requires_persistent"} =
+             conn
+             |> put("/api/accounts/#{account.name}/sandboxes/#{plain.id}/ports/3773?wake=true")
+             |> json_response(422)
+
+    stub(Environment, :sandbox_ports_service_account_username, fn -> "system:serviceaccount:tuist:ports" end)
+    stub(Client, :create_bound_token_review, fn _, _, _ -> {:ok, %{username: "system:serviceaccount:tuist:ports"}} end)
+
+    gateway =
+      build_conn()
+      |> put_req_header("authorization", "Bearer gateway")
+      |> put_req_header("content-type", "application/json")
+
+    expect(Sandboxes, :open_port, fn admitted, 3773, [resume: true] ->
+      assert admitted.id == sandbox.id
+      {:ok, %{relay_host: "node.internal", relay_port: 5910, ticket: "woken"}}
+    end)
+
+    assert %{"ticket" => "woken"} =
+             gateway
+             |> post("/_internal/sandboxes/ports", %{id: waking["id"], operation: "connect"})
+             |> json_response(200)
+
+    assert %{"reason" => "archived"} =
+             gateway
+             |> post("/_internal/sandboxes/ports", %{id: sleeping.id, operation: "connect"})
+             |> json_response(409)
+  end
+
   test "a member's API token reaches the port through the gateway only while they keep access", %{user: user} do
     owner = AccountsFixtures.user_fixture()
     organization = AccountsFixtures.organization_fixture(creator: owner, preload: [:account])

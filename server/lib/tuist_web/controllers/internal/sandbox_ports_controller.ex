@@ -20,10 +20,15 @@ defmodule TuistWeb.Internal.SandboxPortsController do
   def create(conn, %{"id" => id, "operation" => op} = params) when op in ["connect", "validate"] do
     with {:ok, port} <- admit(id, params),
          # A link never resumes a paused/expired sandbox or spends compute
-         # merely because someone visits it. Resume explicitly through the API.
-         :ok <- available(port.sandbox) do
+         # merely because someone visits it, unless the persistent
+         # sandbox's exposure opted in with `wake`. Resume explicitly
+         # through the API otherwise.
+         wake? = port.wake and port.sandbox.persistent,
+         :ok <- if(wake?, do: :ok, else: available(port.sandbox)) do
       if op == "connect" do
-        case Sandboxes.open_port(port.sandbox, port.port, resume: false) do
+        # A wake restores an archived sandbox, which takes 15 to 45 s; the
+        # gateway waits for it (`connectTimeout` in infra/sandbox-ports).
+        case Sandboxes.open_port(port.sandbox, port.port, resume: wake?) do
           {:ok, relay} -> json(conn, Map.take(relay, [:relay_host, :relay_port, :ticket]))
           _ -> send_resp(conn, :service_unavailable, "")
         end

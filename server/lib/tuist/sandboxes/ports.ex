@@ -51,51 +51,63 @@ defmodule Tuist.Sandboxes.Ports do
 
   @doc """
   Exposes `port`, idempotently. Options: `visibility` (`"members"` or
-  `"public"`, kept when omitted), `rotate_token: true`, which revokes every
-  access token, and `by`, the subject logged as changing either.
+  `"public"`, kept when omitted), `wake` (whether a request resumes the
+  sandbox when it sleeps; persistent sandboxes only, kept when omitted),
+  `rotate_token: true`, which revokes every access token, and `by`, the
+  subject logged as changing any of them.
+
+  A link otherwise never resumes a sandbox: visiting it must not spend
+  compute. `wake` opts a persistent sandbox in, for an application that
+  clients reconnect to, such as a T3 Code server; a public exposure with it
+  lets anyone with the URL wake the sandbox.
   """
   def expose(sandbox, port, opts \\ [])
 
   def expose(sandbox, port, opts) when is_integer(port) and port in 1..65_535 do
     visibility = Keyword.get(opts, :visibility)
+    wake = Keyword.get(opts, :wake)
 
-    cond do
-      is_nil(Environment.sandbox_ports_domain()) ->
-        {:error, :ports_unavailable}
+    with :ok <- check(sandbox, visibility, wake) do
+      rotate_token = Keyword.get(opts, :rotate_token, false)
 
-      sandbox.platform not in [:darwin, :linux] ->
-        {:error, :ports_unsupported}
-
-      not is_nil(visibility) and visibility not in @visibilities ->
-        {:error, :invalid_parameters}
-
-      true ->
-        rotate_token = Keyword.get(opts, :rotate_token, false)
-
-        with {:ok, exposed} <- upsert(sandbox, port, visibility, rotate_token) do
-          if visibility, do: log_change(sandbox, "HTTPS port #{port} visibility #{visibility}", opts)
-          if rotate_token, do: log_change(sandbox, "HTTPS port #{port} access token rotation", opts)
-          {:ok, exposed}
-        end
+      with {:ok, exposed} <- upsert(sandbox, port, visibility, wake, rotate_token) do
+        if visibility, do: log_change(sandbox, "HTTPS port #{port} visibility #{visibility}", opts)
+        if is_boolean(wake), do: log_change(sandbox, "HTTPS port #{port} wake #{wake}", opts)
+        if rotate_token, do: log_change(sandbox, "HTTPS port #{port} access token rotation", opts)
+        {:ok, exposed}
+      end
     end
   end
 
   def expose(_sandbox, _port, _opts), do: {:error, :invalid_port}
+
+  defp check(sandbox, visibility, wake) do
+    cond do
+      is_nil(Environment.sandbox_ports_domain()) -> {:error, :ports_unavailable}
+      sandbox.platform not in [:darwin, :linux] -> {:error, :ports_unsupported}
+      visibility not in [nil | @visibilities] or wake not in [nil, true, false] -> {:error, :invalid_parameters}
+      wake == true and not sandbox.persistent -> {:error, :wake_requires_persistent}
+      true -> :ok
+    end
+  end
 
   defp log_change(sandbox, kind, opts), do: Sandboxes.log_guest_action(sandbox, kind, plain(Keyword.fetch!(opts, :by)))
 
   defp plain({:mcp_user, subject}), do: subject
   defp plain(subject), do: subject
 
-  defp upsert(sandbox, port, visibility, rotate_token) do
+  defp upsert(sandbox, port, visibility, wake, rotate_token) do
     now = DateTime.truncate(Tuist.Time.utc_now(), :second)
 
     update = [
-      set: [updated_at: now] ++ if(visibility, do: [visibility: visibility], else: []),
+      set:
+        [updated_at: now] ++
+          if(visibility, do: [visibility: visibility], else: []) ++ if(is_boolean(wake), do: [wake: wake], else: []),
       inc: [token_generation: if(rotate_token, do: 1, else: 0)]
     ]
 
-    Repo.insert(%ExposedPort{sandbox_id: sandbox.id, port: port, visibility: visibility || "members"},
+    Repo.insert(
+      %ExposedPort{sandbox_id: sandbox.id, port: port, visibility: visibility || "members", wake: wake == true},
       on_conflict: update,
       conflict_target: [:sandbox_id, :port],
       returning: true
@@ -127,7 +139,7 @@ defmodule Tuist.Sandboxes.Ports do
   def serialize(port, viewer) do
     token = access_token(port, viewer)
 
-    %{
+    serialized = %{
       id: port.id,
       port: port.port,
       url: url(port),
@@ -135,6 +147,10 @@ defmodule Tuist.Sandboxes.Ports do
       access_token: token,
       access_url: url(port) <> "?tuist_port_token=" <> token
     }
+
+    # Released CLIs reject keys they don't know, so only an exposure that
+    # wakes its sandbox, which only newer clients set, carries `wake`.
+    if port.wake, do: Map.put(serialized, :wake, true), else: serialized
   end
 
   @doc """

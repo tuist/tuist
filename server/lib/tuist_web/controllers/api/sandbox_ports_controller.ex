@@ -41,7 +41,8 @@ defmodule TuistWeb.API.SandboxPortsController do
       in: :query,
       type: :boolean,
       description: "Revoke every access token of the exposure and return a new one."
-    ]
+    ],
+    wake: [in: :query, type: Schemas.wake_input(), description: Schemas.wake_input().description]
   ]
 
   operation :expose,
@@ -59,6 +60,7 @@ defmodule TuistWeb.API.SandboxPortsController do
       opts = [
         visibility: Map.get(conn.params, :visibility),
         rotate_token: Map.get(conn.params, :rotate_token, false),
+        wake: Map.get(conn.params, :wake),
         by: viewer
       ]
 

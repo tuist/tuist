@@ -144,6 +144,24 @@ defmodule Tuist.Sandboxes.PortsTest do
     assert [] = Ports.list(sandbox)
   end
 
+  test "only a persistent sandbox's exposure wakes it; omitting wake keeps it, and only waking ones say so", %{
+    user: user
+  } do
+    plain = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :linux)
+    persistent = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :linux, persistent: true)
+
+    assert {:error, :wake_requires_persistent} = Ports.expose(plain, 3773, wake: true, by: user)
+    assert {:error, :invalid_parameters} = Ports.expose(persistent, 3773, wake: "yes", by: user)
+    assert [] = Ports.list(plain)
+
+    assert {:ok, %{wake: true} = port} = Ports.expose(persistent, 3773, wake: true, visibility: "public", by: user)
+    assert %{wake: true} = Ports.serialize(port, user)
+    assert {:ok, %{wake: true}} = Ports.expose(persistent, 3773, by: user)
+    assert {:ok, %{wake: false} = port} = Ports.expose(persistent, 3773, wake: false, by: user)
+    # Released CLIs reject keys they don't know.
+    refute Map.has_key?(Ports.serialize(port, user), :wake)
+  end
+
   test "browser admission never resumes a sandbox that paused after authorization", %{sandbox: sandbox} do
     stale = sandbox |> Ecto.Changeset.change(state: :running) |> Repo.update!()
     current = stale |> Ecto.Changeset.change(state: :paused) |> Repo.update!()

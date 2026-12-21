@@ -24,6 +24,9 @@ defmodule Tuist.Sandboxes.SandboxCommand do
     # Started without a timeout of its own: `Sandboxes.extend/2` moves its
     # deadline to the sandbox's new expiry.
     field :default_timeout, :boolean, default: false
+    # A persistent sandbox's command that keeps no residency and has no
+    # deadline: the sandbox sleeps around it (`Tuist.Sandboxes.Commands`).
+    field :background, :boolean, default: false
     field :finished_at, :utc_datetime
 
     belongs_to :sandbox, Sandbox, type: :binary_id

@@ -541,6 +541,50 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
   end
 
+  test "a persistent sandbox's background command lets it sleep, survives expiry's cancellation and has no deadline" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a", persistent: true)
+
+    expect(Nodes, :call, fn "node-a", "exec", %{env: env}, _opts ->
+      assert env["TUIST_COMMAND"] == "t3 serve"
+      # No guest watchdog: the server it runs outlives any timeout.
+      assert env["TUIST_TIMEOUT_MS"] == ""
+      {:ok, %{"exit_code" => 0}}
+    end)
+
+    assert {:ok, %{id: id, status: "running", background: true, deadline_at: ~U[9999-12-31 23:59:59Z]}} =
+             Commands.start(sandbox, %{command: "t3 serve", background: true})
+
+    assert %Sandbox{residency_work_id: nil} = Repo.reload!(sandbox)
+    assert [] = all_enqueued(worker: CommandWatchWorker)
+
+    # An ordinary command's end gives the sandbox back while the server runs.
+    other = running_command(sandbox)
+    sandbox |> Repo.reload!() |> Ecto.Changeset.change(residency_work_id: "commands") |> Repo.update!()
+    expect(Nodes, :call, guest_read("exited 0 0 0 -", ""))
+    assert {:ok, %{status: "exited"}} = Commands.read(sandbox, other.id)
+    assert %Sandbox{residency_work_id: nil} = Repo.reload!(sandbox)
+
+    # The run cap's cancellation spares it: the pause that follows keeps the process.
+    assert :ok = Commands.cancel_expired(sandbox, "ran too long")
+    assert %SandboxCommand{status: :running, background: true} = Repo.get!(SandboxCommand, id)
+
+    stub(Nodes, :call, fn "node-a", _op, _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+    refute match?({:ok, :skipped}, Sandboxes.pause_idle(sandbox.id))
+  end
+
+  test "background commands are refused outside persistent sandboxes and with a timeout" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+    persistent = sandbox_fixture(state: :running, node_name: "node-a", persistent: true)
+    reject(&Nodes.call/4)
+
+    assert {:error, :background_requires_persistent} = Commands.start(sandbox, %{command: "x", background: true})
+
+    assert {:error, :invalid_parameters} =
+             Commands.start(persistent, %{command: "x", background: true, timeout_ms: 1000})
+
+    assert [] = Repo.all(SandboxCommand)
+  end
+
   test "pause_idle/2 leaves a sandbox with running commands up" do
     sandbox = sandbox_fixture(state: :running, node_name: "node-a")
     running_command(sandbox)

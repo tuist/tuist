@@ -23,7 +23,8 @@ defmodule Tuist.Sandboxes.Schemas do
   def sorts, do: @sorts
 
   def exposed_port do
-    object("SandboxExposedPort", %{
+    "SandboxExposedPort"
+    |> object(%{
       id: uuid(),
       port: %Schema{type: :integer, minimum: 1, maximum: 65_535},
       url: %Schema{type: :string},
@@ -38,9 +39,33 @@ defmodule Tuist.Sandboxes.Schemas do
         description:
           "Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one."
       },
-      access_url: %Schema{type: :string, description: "`url` with `access_token` as its query parameter."}
+      access_url: %Schema{type: :string, description: "`url` with `access_token` as its query parameter."},
+      wake: %Schema{
+        type: :boolean,
+        description:
+          "Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused."
+      }
     })
+    |> optional([:wake])
   end
+
+  # Fields only some responses carry, such as ones released CLIs, which
+  # reject keys they don't know, never see.
+  defp optional(%Schema{required: required} = schema, keys), do: %{schema | required: required -- keys}
+
+  def wake_input,
+    do: %Schema{
+      type: :boolean,
+      description:
+        "Persistent sandboxes only: resume the sandbox when a request reaches the URL while it sleeps, instead of refusing it, so a client that reconnects, such as T3 Code, wakes it. Omitted keeps the current setting; new exposures don't wake. With `visibility: public`, anyone with the URL can wake the sandbox and bill its compute."
+    }
+
+  def background_input,
+    do: %Schema{
+      type: :boolean,
+      description:
+        "Persistent sandboxes only: run a long-lived process, such as a server, without keeping the sandbox awake. It has no timeout and gets no Tuist credential; the sandbox still sleeps when idle, and the process resumes with it. Its status updates when it is read. Leave out the timeout."
+    }
 
   def prebuild(logs? \\ false) do
     text = %Schema{type: :string, nullable: true}
@@ -666,8 +691,8 @@ defmodule Tuist.Sandboxes.Schemas do
       }
     end
 
-    object(
-      "SandboxCommandOutput",
+    "SandboxCommandOutput"
+    |> object(
       Map.merge(command_fields(), %{
         stdout: %Schema{type: :string},
         stderr: %Schema{type: :string},
@@ -681,6 +706,7 @@ defmodule Tuist.Sandboxes.Schemas do
         }
       })
     )
+    |> optional([:background])
   end
 
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
@@ -831,7 +857,7 @@ defmodule Tuist.Sandboxes.Schemas do
         state: %Schema{type: :string, description: "`Booted`, `Shutdown` or `Booting`; an open string."}
       })
 
-  def command, do: object("SandboxCommand", command_fields())
+  def command, do: "SandboxCommand" |> object(command_fields()) |> optional([:background])
 
   defp command_fields do
     %{
@@ -846,8 +872,17 @@ defmodule Tuist.Sandboxes.Schemas do
       },
       exit_code: %Schema{type: :integer, nullable: true},
       started_at: timestamp(),
-      deadline_at: timestamp(),
-      finished_at: %Schema{type: :string, format: "date-time", nullable: true}
+      deadline_at: %Schema{
+        type: :string,
+        format: "date-time",
+        description: "When the command is killed. A background command has none: it shows 9999-12-31."
+      },
+      finished_at: %Schema{type: :string, format: "date-time", nullable: true},
+      background: %Schema{
+        type: :boolean,
+        description:
+          "Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read."
+      }
     }
   end
 
@@ -1420,14 +1455,15 @@ defmodule Tuist.Sandboxes.Schemas do
         uuid()
         | description:
             "A UUID you choose. Starting again with the same one answers the command the first start began instead of starting another."
-      }
+      },
+      background: background_input()
     }
   end
 
   defp fields(:run_command) do
     :start_command
     |> fields()
-    |> Map.delete(:command_id)
+    |> Map.drop([:command_id, :background])
     |> Map.put(:timeout_seconds, %Schema{
       type: :integer,
       minimum: 1,
@@ -1511,7 +1547,8 @@ defmodule Tuist.Sandboxes.Schemas do
       rotate_token: %Schema{
         type: :boolean,
         description: "Revoke every access token of the exposure and return a new one."
-      }
+      },
+      wake: wake_input()
     })
   end
 

@@ -1738,8 +1738,17 @@ defmodule TuistWeb.API.SandboxesController do
       },
       exit_code: %Schema{type: :integer, nullable: true},
       started_at: %Schema{type: :string, format: "date-time"},
-      deadline_at: %Schema{type: :string, format: "date-time"},
-      finished_at: %Schema{type: :string, format: "date-time", nullable: true}
+      deadline_at: %Schema{
+        type: :string,
+        format: "date-time",
+        description: "When the command is killed. A background command has none: it shows 9999-12-31."
+      },
+      finished_at: %Schema{type: :string, format: "date-time", nullable: true},
+      background: %Schema{
+        type: :boolean,
+        description:
+          "Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read."
+      }
     },
     required: [:id, :command, :stdin, :status, :started_at, :deadline_at]
   }
@@ -1828,7 +1837,8 @@ defmodule TuistWeb.API.SandboxesController do
              maximum: 10,
              description:
                "Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets."
-           }
+           },
+           background: SandboxSchemas.background_input()
          },
          required: [:command]
        }},
@@ -1851,7 +1861,7 @@ defmodule TuistWeb.API.SandboxesController do
 
       params =
         body_params
-        |> Map.take([:command, :args, :env, :cwd, :stdin, :timeout_ms, :id, :wait_seconds])
+        |> Map.take([:command, :args, :env, :cwd, :stdin, :timeout_ms, :id, :wait_seconds, :background])
         |> Map.put(:started_by, TuistWeb.Authentication.authenticated_subject(conn))
         |> Map.put(:track_activation, Sandboxes.member_sandbox?(sandbox))
 

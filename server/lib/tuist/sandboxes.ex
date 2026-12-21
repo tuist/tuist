@@ -2944,7 +2944,7 @@ defmodule Tuist.Sandboxes do
   end
 
   defp commands_running?(%Sandbox{id: id}) do
-    Repo.exists?(from(c in SandboxCommand, where: c.sandbox_id == ^id and c.status == :running))
+    Repo.exists?(Commands.holding(from(c in SandboxCommand, where: c.sandbox_id == ^id)))
   end
 
   # Every pause flushes the guest's page cache first: an archive or disk
