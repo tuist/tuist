@@ -52,7 +52,7 @@ if ! command -v mc >/dev/null; then
 fi
 phase='operator credentials and cluster preflight'
 op document get 'kubeconfig: tuist-staging' --account tuist.1password.com \
-  --vault tuist-k8s-staging >"$work/kubeconfig"
+  --vault tuist-k8s-staging-admin >"$work/kubeconfig"
 k() { kubectl --kubeconfig "$work/kubeconfig" "$@"; }
 m() { mc "$@" >"$work/mc-output" 2>&1; }
 k -n rustfs-staging wait --for=condition=Ready pod -l app="$release" --timeout=60s
