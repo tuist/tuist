@@ -1139,12 +1139,6 @@ defmodule Tuist.Sandboxes.Archives do
 
   # A macOS snapshot is the overlay its host measured, not a whole root disk.
   defp archive_ceiling_bytes(%DiskSnapshot{platform: :darwin, disk_bytes: bytes}, _node) when is_integer(bytes), do: bytes
-
-  # A sandbox's memory is `memory_allowance/1`'s; the snapshot ceiling would
-  # count its `memory_mb` a second time.
-  defp archive_ceiling_bytes(%Sandbox{} = sandbox, node),
-    do: Capacity.disk_snapshot_ceiling_bytes(%{sandbox | memory_mb: nil}, node)
-
   defp archive_ceiling_bytes(subject, node), do: Capacity.disk_snapshot_ceiling_bytes(subject, node)
 
   defp memory_allowance(%Sandbox{platform: :darwin}), do: 0
