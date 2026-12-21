@@ -59,7 +59,15 @@ if [[ $1 == api ]]; then
     elif [[ $* == *releases?per_page=100 ]]; then
         if [[ $TEST_FAILURE == existing-draft ]]; then
             jq -n --arg tag "desktop@$TEST_VALUE" '[[{tag_name:$tag,draft:true}]]'
-        else printf '[]'; fi
+        else
+            # The newest published release decides; drafts and the feed channel do not.
+            newest=true
+            [[ $TEST_FAILURE != immutability-off ]] || newest=false
+            jq -n --argjson newest "$newest" '[[{tag_name:"older",draft:false,immutable:false,published_at:"2026-01-01T00:00:00Z"},
+              {tag_name:"newest",draft:false,immutable:$newest,published_at:"2026-02-01T00:00:00Z"},
+              {tag_name:"desktop-updates",draft:false,immutable:false,published_at:"2026-03-01T00:00:00Z"},
+              {tag_name:"draft",draft:true,immutable:false,published_at:null}]]'
+        fi
     else exit 99
     fi
 elif [[ $1 == release ]]; then
@@ -103,7 +111,7 @@ feed=$(grep -n '^gh release upload desktop-updates ' "$temp/events" | cut -d: -f
 grep -Fq -- "$temp/feed/latest.json $temp/feed/latest.json.sig $temp/feed/latest.json.mldsa65" "$temp/events"
 printf 'PASS: authenticated immutable publication and readback precede feed\n'
 
-for TEST_FAILURE in existing-tag existing-draft api channel mutable missing-asset readback advanced signature payload-signature mldsa-signature mldsa-payload-signature create upload edit download; do
+for TEST_FAILURE in existing-tag existing-draft immutability-off api channel mutable missing-asset readback advanced signature payload-signature mldsa-signature mldsa-payload-signature create upload edit download; do
     export TEST_FAILURE
     : > "$temp/events"
     if bash "$here/publish.sh" --assets "$temp/assets" --feed "$temp/feed" --sha "$GITHUB_SHA" > "$temp/output" 2>&1; then
@@ -112,8 +120,11 @@ for TEST_FAILURE in existing-tag existing-draft api channel mutable missing-asse
     if grep -q '^gh release upload desktop-updates ' "$temp/events"; then
         printf 'FAIL: feed touched for %s\n' "$TEST_FAILURE" >&2; exit 1
     fi
+    if [[ $TEST_FAILURE == immutability-off ]] && { grep -q '^gh release create ' "$temp/events" || ! grep -q 'Enable GitHub immutable releases first' "$temp/output"; }; then
+        printf 'FAIL: created a version release without immutable releases\n' >&2; exit 1
+    fi
 done
-printf 'PASS: 16 boundary failures leave feed untouched\n'
+printf 'PASS: 17 boundary failures leave feed untouched\n'
 export TEST_FAILURE=
 for bad in branch sha repository; do
     : > "$temp/events"

@@ -46,9 +46,10 @@ The staging directory must not exist. It contains:
 - `packager.json`: explicit pinned-schema config, without build hooks; `icon.png`
   and a PNG-backed Windows ICO generated from the real 256px brand icon.
 - `packages/`: native packages, not assumed Cargo `target/release` products.
-- `assets/`: final raw `.AppImage` or NSIS `.exe`, optional `.sig`, and a platform
-  record (`linux-x86_64.json` / `windows-x86_64.json`). Unsigned CI records cannot
-  generate a release feed.
+- `assets/`: final raw `.AppImage` or NSIS `.exe` and a platform record
+  (`linux-x86_64.json` / `windows-x86_64.json`). A release record names the
+  public keys the binary pins; `feed` refuses any other record and writes the
+  payload's `.sig`.
 
 ### Struo optimization qualification
 
@@ -123,11 +124,10 @@ Every manifest and payload is signed twice over the same bytes, and the
 updater requires both: minisign (Ed25519) and ML-DSA-65 (FIPS 204, empty
 context), so forging Ed25519 alone does not pass an update.
 
-`build --release` requires `DESKTOP_UPDATE_PUBLIC_KEY` (base64 minisign public-key
-box), `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` (base64 of the raw 1952-byte ML-DSA-65
-public key), `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and
-`CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` (present; may be empty for an
-intentionally unencrypted key). It stamps only the private copy's
+`build --release` requires only public keys: `DESKTOP_UPDATE_PUBLIC_KEY` (base64
+minisign public-key box) and `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` (base64 of the
+raw 1952-byte ML-DSA-65 public key). Private keys never reach a build host;
+`feed` signs every payload. It stamps only the private copy's
 `crates/updater/src/public-key.txt`, `mldsa65-public-key.txt` and
 `package-kind.txt` (`appimage`/`nsis`). A build without both keys (every
 development build) has updates disabled.
@@ -144,7 +144,10 @@ uninstaller and installer. The script checks the final installer's Windows trust
 status, exact certificate and timestamp before minisign signing. Apple Developer
 ID is not accepted as Windows signing configuration. Hardware/cloud-only signing
 providers need a separately reviewed integration rather than substituting an
-unapproved custom command.
+unapproved custom command. Since June 2023, publicly trusted CAs issue
+code-signing keys only on hardware or cloud HSMs, so none sells an exportable
+PFX: an approved certificate from Azure Artifact Signing or a cloud-HSM CA
+needs that integration in place of the PFX import.
 
 ```sh
 mise exec -- bash distribution/release.sh build --release --output /absolute/new/staging
@@ -153,13 +156,16 @@ bash distribution/release.sh feed --assets /absolute/assets \
   --output /absolute/feed/latest.json --notes 'Release notes'
 ```
 
-Feed generation verifies each payload's minisign signature, signs the payload
-with ML-DSA-65 into its platform entry's `mldsa65_signature`, and then signs the
+Feed generation checks that both platform records pin the given public keys,
+signs each payload with minisign (`<payload>.sig`) and ML-DSA-65 (its platform
+entry's `mldsa65_signature`), and then signs the
 **raw JSON bytes** with both, producing **`latest.json`, `latest.json.sig` and
-`latest.json.mldsa65`**. It needs `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` and
-`DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY` (the PKCS#8 PEM text), and OpenSSL 3.5 or
-later, so run it where that OpenSSL is on PATH; the native build hosts need
-neither. Every ML-DSA signature is checked against the public key the updater
+`latest.json.mldsa65`**. It needs both public keys, `CARGO_PACKAGER_SIGN_PRIVATE_KEY`
+and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` (present; may be empty for an
+intentionally unencrypted key), `DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY` (the PKCS#8
+PEM text), and OpenSSL 3.5 or later on PATH (`install-openssl.sh DESTINATION`
+builds the pinned 3.5 LTS into `DESTINATION/bin`); the native build hosts need
+none of these. Every ML-DSA signature is checked against the public key the updater
 pins, so a private key that does not match it fails the feed. An ML-DSA `.mldsa65` file is base64 of the raw
 3,309-byte signature. `.sig` files are
 the base64 signature-box contents emitted by `cargo-packager signer sign`, not
@@ -208,22 +214,38 @@ Linux payload is the **raw AppImage**, NOT tar.gz. Updater 0.2.3's stale source
 comment mentions tar.gz, but its implementation writes raw received bytes over
 the AppImage. Sign those exact bytes.
 
-## Internal previews only
+## Publishing
 
-The native jobs in `luft.yml` are credential-free build/test/package/smoke CI for
-Luft. Its artifacts are internal previews, not public releases.
-The public `desktop-release.yml` workflow has been removed. The signing/feed
-scripts below remain offline tooling; no publication workflow invokes them.
-Publishing or configuring distribution credentials requires separate approval
-and native installed-app acceptance, including update/restart and credential
-retention checks on Linux and Windows.
+The native jobs in `luft.yml` are credential-free build/test/package/smoke CI;
+their artifacts are internal previews. Public releases go through
+[`luft-desktop-release.yml`](../../.github/workflows/luft-desktop-release.yml),
+dispatched from `main` with `source_sha` (the current `main` SHA, already at
+the new version) and `notes`. Its jobs:
+
+1. `keys` checks the SHA and reads the two **public** keys from 1Password.
+2. `native` builds, tests, packages and smoke-tests on Ubuntu 22.04 and
+   Windows 2022, pinning those keys. Only the Windows leg holds a credential,
+   its Authenticode certificate.
+3. `publish` reads the private keys, runs `release.sh feed`, then `publish.sh`.
+
+`keys`, the Windows leg and `publish` run in the main-only `desktop-release`
+environment. Its `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` belongs to a read-only
+service account for the `tuist-apple-signing` vault; it also holds
+`DESKTOP_WINDOWS_PFX_BASE64` and `DESKTOP_WINDOWS_PFX_PASSWORD` (secrets) and
+`DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT` and `DESKTOP_WINDOWS_TIMESTAMP_URL`
+(variables). Before the first release, publish an empty, mutable,
+non-prerelease `desktop-updates` release (not marked latest) and only then turn
+on immutable releases for the repository: releases published afterwards are
+immutable, including a channel created later.
 
 The publisher authenticates metadata and payloads again (both signatures, so it
 needs `DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY` and OpenSSL 3.5 or later), refuses
-existing tags or release drafts, creates/uploads/publishes `desktop@X.Y.Z`
-without marking it repository latest, requires GitHub immutability, and
-downloads/compares every immutable asset before replacing the three feed
-assets. API/network errors never
+existing tags or release drafts, refuses when the newest published release is
+mutable (GitHub reports immutability only after publishing, so this catches the
+setting being off before anything is created), creates/uploads/publishes
+`desktop@X.Y.Z` without marking it repository latest, requires GitHub
+immutability, and downloads/compares every immutable asset before replacing the
+three feed assets. API/network errors never
 mean "tag absent". A partial version release requires operator recovery using
 the original bytes, not rerunning with a different source under that version.
 Replacing three feed assets is not atomic: readers must reject a transient
@@ -235,7 +257,7 @@ freshness guarantee; signing does not independently prevent replay/freeze.
 ```sh
 for test in luft/distribution/test_*.sh; do bash "$test"; done
 shellcheck luft/distribution/*.sh
-actionlint .github/workflows/luft.yml
+actionlint .github/workflows/luft.yml .github/workflows/luft-desktop-release.yml
 ```
 
 With cargo-packager and minisign on PATH, the test suite also generates disposable

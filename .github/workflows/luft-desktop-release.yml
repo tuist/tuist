@@ -1,0 +1,230 @@
+# Publishes Luft desktop releases (Linux AppImage, Windows NSIS) as
+# desktop@X.Y.Z and updates the signed desktop-updates feed. Contract and
+# prerequisites: luft/distribution/README.md.
+name: Luft desktop release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current main SHA, with luft/Cargo.toml and Cargo.lock already at the new version
+        type: string
+        required: true
+      notes:
+        description: Release notes shown in the update prompt
+        type: string
+        required: true
+permissions:
+  contents: read
+env:
+  MISE_CEILING_PATHS: ${{ github.workspace }}
+  MISE_IGNORED_CONFIG_PATHS: ${{ github.workspace }}/mise.toml
+concurrency:
+  group: luft-desktop-release
+  cancel-in-progress: false
+jobs:
+  keys:
+    name: Guard source and read the pinned update keys
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    outputs:
+      sha: ${{ steps.guard.outputs.sha }}
+      public_key: ${{ steps.keys.outputs.public_key }}
+      mldsa65_public_key: ${{ steps.keys.outputs.mldsa65_public_key }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            luft
+            .github/actions/mise
+      - id: guard
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ $SOURCE_SHA =~ ^[0-9a-f]{40}$ ]] || { echo 'source_sha must be a full commit SHA' >&2; exit 1; }
+          test "$SOURCE_SHA" = "$GITHUB_SHA" || { echo 'source_sha must be the main commit this run started from' >&2; exit 1; }
+          test "$SOURCE_SHA" = "$(git ls-remote origin refs/heads/main | cut -f1)" || { echo 'main advanced; dispatch again from current main' >&2; exit 1; }
+          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/mise
+        with:
+          working_directory: luft
+          install_args: 1password-cli
+          cache: "false"
+      # Public keys only: builds pin them; the private keys stay in the publish job.
+      - id: keys
+        working-directory: luft
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          set -euo pipefail
+          public_key=$(op read 'op://tuist-apple-signing/CARGO_PACKAGER_SIGN_PRIVATE_KEY/public_key' | tr -d '\r\n')
+          mldsa65_public_key=$(op read 'op://tuist-apple-signing/DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY/public_key' | tr -d '\r\n')
+          test -n "$public_key" && test -n "$mldsa65_public_key"
+          echo "public_key=$public_key" >> "$GITHUB_OUTPUT"
+          echo "mldsa65_public_key=$mldsa65_public_key" >> "$GITHUB_OUTPUT"
+  native:
+    name: Build ${{ matrix.os }}
+    needs: keys
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    # Only Windows holds a credential here: the Authenticode certificate.
+    environment: ${{ matrix.os == 'windows-2022' && 'desktop-release' || '' }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: luft
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.keys.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            luft
+            app/Fixtures/Navigation
+            .github/actions/mise
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+      - name: Prefer MSVC tools in every Bash process
+        if: runner.os == 'Windows'
+        run: |
+          cat > "$RUNNER_TEMP/desktop-bash-env.sh" <<'EOF'
+          # Git Bash otherwise places its GNU link.exe ahead of MSVC's linker.
+          msvc_bin="$(cygpath -u "${VCToolsInstallDir:?}bin/Hostx64/x64")"
+          test -x "$msvc_bin/link.exe" || exit 1
+          export PATH="$msvc_bin:$PATH"
+          EOF
+          echo "BASH_ENV=$RUNNER_TEMP/desktop-bash-env.sh" >> "$GITHUB_ENV"
+      - name: Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang pkg-config libasound2-dev libfontconfig1-dev libfreetype6-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libvulkan-dev libssl-dev libglib2.0-dev libgtk-3-dev libfuse2
+      - name: Windows packaging tools
+        if: runner.os == 'Windows'
+        run: choco install nsis -y --no-progress
+      - uses: ./.github/actions/mise
+        with:
+          working_directory: luft
+          install_args: rust github:tuist/struo jq yq
+          cache: "false"
+      - name: Install pinned packager (tool only, never builds the app)
+        run: cargo install --locked cargo-packager --version '=0.11.7'
+      - name: Script tests
+        run: for test in distribution/test_*.sh; do bash "$test"; done
+      - name: Provision approved Authenticode certificate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.DESKTOP_WINDOWS_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.DESKTOP_WINDOWS_PFX_PASSWORD }}
+          APPROVED_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!$env:PFX -or !$env:PFX_PASSWORD -or !$env:APPROVED_THUMBPRINT) { throw 'Provision approved Windows signing access (luft/distribution/README.md)' }
+          $path = Join-Path $env:RUNNER_TEMP 'desktop-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:PFX))
+            $cert = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force)
+            if ($cert.Thumbprint -ne $env:APPROVED_THUMBPRINT -or !$cert.HasPrivateKey) { throw 'Unapproved Windows signing certificate' }
+          } finally { Remove-Item $path -Force -ErrorAction SilentlyContinue }
+      - name: Isolated optimized build, tests and package pinning the update keys
+        env:
+          DESKTOP_UPDATE_PUBLIC_KEY: ${{ needs.keys.outputs.public_key }}
+          DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY: ${{ needs.keys.outputs.mldsa65_public_key }}
+          DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT }}
+          DESKTOP_WINDOWS_TIMESTAMP_URL: ${{ vars.DESKTOP_WINDOWS_TIMESTAMP_URL }}
+        run: |
+          python3 prepare-native.py
+          mise exec -- bash distribution/release.sh build --release --output "$RUNNER_TEMP/desktop-package"
+      - name: Install and uninstall smoke
+        run: bash distribution/smoke.sh "$RUNNER_TEMP/desktop-package"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-release-${{ runner.os }}
+          path: ${{ runner.temp }}/desktop-package/assets/*
+          if-no-files-found: error
+      - name: Remove imported signing certificate
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          APPROVED_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT }}
+        run: |
+          if ($env:APPROVED_THUMBPRINT -match '^[A-Fa-f0-9]{40}$') {
+            Remove-Item "Cert:\CurrentUser\My\$env:APPROVED_THUMBPRINT" -Force -ErrorAction SilentlyContinue
+          }
+  publish:
+    name: Sign and publish
+    needs: [keys, native]
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: luft
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.keys.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            luft
+            .github/actions/mise
+      - uses: ./.github/actions/mise
+        with:
+          working_directory: luft
+          install_args: rust jq yq 1password-cli
+          cache: "false"
+      - name: Signing tools
+        run: |
+          bash distribution/install-openssl.sh "$RUNNER_TEMP/openssl"
+          bash distribution/install-minisign.sh "$RUNNER_TEMP/minisign-bin"
+          echo "$RUNNER_TEMP/openssl/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/minisign-bin" >> "$GITHUB_PATH"
+          cargo install --locked cargo-packager --version '=0.11.7'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: desktop-release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/desktop-assets
+      # Signs each payload and the feed with minisign and ML-DSA-65; every
+      # signature is checked against the keys the builds pinned.
+      - name: Sign payloads and feed
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN }}
+          DESKTOP_UPDATE_PUBLIC_KEY: ${{ needs.keys.outputs.public_key }}
+          DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY: ${{ needs.keys.outputs.mldsa65_public_key }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          export CARGO_PACKAGER_SIGN_PRIVATE_KEY CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY=$(op read 'op://tuist-apple-signing/CARGO_PACKAGER_SIGN_PRIVATE_KEY/password')
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD=$(op read 'op://tuist-apple-signing/CARGO_PACKAGER_SIGN_PRIVATE_KEY/private_key_password')
+          DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY=$(op read 'op://tuist-apple-signing/DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY/password')
+          unset OP_SERVICE_ACCOUNT_TOKEN
+          mise exec -- bash distribution/release.sh feed --assets "$RUNNER_TEMP/desktop-assets" \
+            --output "$RUNNER_TEMP/desktop-feed/latest.json" --notes "$NOTES"
+      - name: Publish immutable payloads, then the feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.keys.outputs.sha }}
+          DESKTOP_UPDATE_PUBLIC_KEY: ${{ needs.keys.outputs.public_key }}
+          DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY: ${{ needs.keys.outputs.mldsa65_public_key }}
+        run: |
+          mise exec -- bash distribution/publish.sh --assets "$RUNNER_TEMP/desktop-assets" \
+            --feed "$RUNNER_TEMP/desktop-feed" --sha "$SOURCE_SHA"

@@ -51,6 +51,11 @@ publish_main() (
     releases=$(gh api --paginate --slurp 'repos/tuist/tuist/releases?per_page=100')
     jq -e --arg tag "$tag" 'type == "array" and all(.[]; type == "array") and all(.[][]; .tag_name != $tag)' <<< "$releases" >/dev/null ||
         { publish_error 'Version release already exists, including drafts'; exit 1; }
+    # GitHub reports immutability only after publishing. With the repository
+    # setting on, every release published since is immutable, so check the
+    # newest one before creating anything that would need recovery.
+    jq -e '[.[][] | select(.draft == false and .tag_name != "desktop-updates")] | max_by(.published_at) | .immutable == true' <<< "$releases" >/dev/null ||
+        { publish_error 'Enable GitHub immutable releases first: the newest published release is mutable'; exit 1; }
     [[ -d $assets ]] || { publish_error 'Missing assets directory'; exit 1; }
     checked=$(mktemp -d)
     # Globs preserve spaces/newlines and include dotfiles, as Path.iterdir did.

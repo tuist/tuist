@@ -107,8 +107,8 @@ vault. Jobs that also build pull
 requests enter it only on main (`environment: ${{ github.ref == 'refs/heads/main' && 'cloudflare' || '' }}`).
 
 Signing and publish credentials never use it. A job that signs or publishes
-names a main-only environment (`apple-signing`, `app-release`, `google-play`,
-`gradle-plugin-portal`) and reads `secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN`,
+names a main-only environment (`apple-signing`, `app-release`, `desktop-release`,
+`google-play`, `gradle-plugin-portal`) and reads `secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN`,
 which exists only as an environment secret, so a job outside the environment
 gets nothing rather than a broader token. A job that also runs on pull requests
 enters the environment only on main (`environment: ${{ github.ref == 'refs/heads/main' && 'apple-signing' || '' }}`).
