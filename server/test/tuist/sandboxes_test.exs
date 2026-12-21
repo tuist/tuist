@@ -599,7 +599,10 @@ defmodule Tuist.SandboxesTest do
 
       stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["27.2"] end)
 
-      expect(Capacity, :place, fn %{template: template} -> send(self(), {:placed, template}) && {:error, :no_capacity} end)
+      expect(Capacity, :place, fn %{template: template} ->
+        send(self(), {:placed, template})
+        {:error, :no_capacity}
+      end)
 
       Sandboxes.create_unowned_sandbox(%{
         platform: :darwin,
