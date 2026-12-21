@@ -409,7 +409,7 @@ defmodule Tuist.RemoteExecution.VMs do
 
   defp delete_vm(%Sandbox{node_name: nil}), do: :ok
 
-  defp delete_vm(%Sandbox{node_name: node, id: id} = sandbox) do
+  defp delete_vm(%Sandbox{node_name: node} = sandbox) do
     case Nodes.call(node, "delete", delete_args(sandbox), timeout: @node_timeout_ms) do
       {:ok, _} -> :ok
       {:error, reason} -> {:error, reason}
