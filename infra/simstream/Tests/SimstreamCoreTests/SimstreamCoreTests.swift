@@ -174,3 +174,53 @@ final class InputPacerTests: XCTestCase {
         XCTAssertLessThanOrEqual(pacer.due(sentAt: 1000, receivedAt: 1020), 1020 + InputPacer.maxDelay)
     }
 }
+
+final class DesktopInputTests: XCTestCase {
+    private func parse(_ json: String) throws -> DesktopInputMessage { try DesktopInputMessage.parse(Data(json.utf8)) }
+
+    func test_mouse_clampsPointsAndDefaultsToAMoveOfTheLeftButton() throws {
+        XCTAssertEqual(try parse(#"{"t":"mouse","x":1.4,"y":-1,"id":3}"#),
+                       DesktopInputMessage(input: .mouse(x: 1, y: 0, button: .left, phase: .move), id: 3))
+        XCTAssertEqual(try parse(#"{"t":"mouse","x":0.25,"y":0.5,"p":0,"b":2}"#).input,
+                       .mouse(x: 0.25, y: 0.5, button: .right, phase: .start))
+        XCTAssertThrowsError(try parse(#"{"t":"mouse","x":0.5,"y":0.5,"b":3}"#)) { XCTAssertEqual($0 as? InputError, .invalid("b")) }
+        XCTAssertThrowsError(try parse(#"{"t":"mouse","x":0.5,"y":0.5,"p":1.5}"#)) { XCTAssertEqual($0 as? InputError, .invalid("p")) }
+    }
+
+    func test_scroll_capsDeltasAndKeepsTheirSign() throws {
+        XCTAssertEqual(try parse(#"{"t":"scroll","x":0.5,"y":0.5,"dy":-120,"dx":1e9}"#).input,
+                       .scroll(x: 0.5, y: 0.5, dx: 10000, dy: -120))
+        XCTAssertThrowsError(try parse(#"{"t":"scroll","dy":3}"#)) { XCTAssertEqual($0 as? InputError, .missing("x")) }
+    }
+
+    func test_keyAcceptsOnlyUsagesWithAMacKey_andTextAndPastePassThrough() throws {
+        XCTAssertEqual(try parse(#"{"t":"key","u":227,"d":false}"#).input, .key(usage: 0xE3, down: false))
+        XCTAssertThrowsError(try parse(#"{"t":"key","u":50}"#)) { XCTAssertEqual($0 as? InputError, .invalid("u")) }
+        XCTAssertEqual(try parse(#"{"t":"text","s":"héllo 👋"}"#).input, .text("héllo 👋"))
+        XCTAssertEqual(try parse(#"{"t":"paste","s":"x"}"#).input, .paste("x"))
+        XCTAssertThrowsError(try parse(#"{"t":"touch","x":0,"y":0}"#)) { XCTAssertEqual($0 as? InputError, .unknownType("touch")) }
+    }
+
+    func test_keyCodesFollowTheANSILayout() {
+        // Mac key codes are not in alphabetical order: A is 0, S is 1, Z is 6, Q is 12.
+        XCTAssertEqual(DesktopKeys.keyCode(usage: 0x04), 0x00)
+        XCTAssertEqual(DesktopKeys.keyCode(usage: 0x16), 0x01)
+        XCTAssertEqual(DesktopKeys.keyCode(usage: 0x1D), 0x06)
+        XCTAssertEqual(DesktopKeys.keyCode(usage: 0x14), 0x0C)
+        XCTAssertEqual(DesktopKeys.keyCode(usage: 0x27), 0x1D) // 0
+        XCTAssertEqual(DesktopKeys.keyCode(usage: 0x28), 0x24) // Return
+        XCTAssertEqual(DesktopKeys.keyCode(usage: 0x50), 0x7B) // Left arrow
+        XCTAssertEqual(DesktopKeys.modifier(usage: 0xE7), .command)
+        XCTAssertNil(DesktopKeys.modifier(usage: 0x04))
+    }
+
+    func test_clickCounter_countsOnlyNearbyPressesOfOneButtonInTime() {
+        var c = ClickCounter(interval: 500, radius: 4)
+        XCTAssertEqual(c.press(x: 10, y: 10, time: 0, button: .left), 1)
+        XCTAssertEqual(c.press(x: 12, y: 11, time: 300, button: .left), 2)
+        XCTAssertEqual(c.press(x: 12, y: 11, time: 700, button: .left), 3)
+        XCTAssertEqual(c.press(x: 12, y: 11, time: 1300, button: .left), 1) // too late
+        XCTAssertEqual(c.press(x: 30, y: 11, time: 1400, button: .left), 1) // too far
+        XCTAssertEqual(c.press(x: 30, y: 11, time: 1500, button: .right), 1) // another button
+    }
+}

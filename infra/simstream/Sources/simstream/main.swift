@@ -16,11 +16,14 @@ do {
         if a.hasPrefix("--") { opts[String(a.dropFirst(2))] = it.next() ?? "" } else { positional.append(a) }
     }
 }
-// Lets the create script tell a simstream that has `agent` from an older one.
+// Lets the create script tell a simstream that has `agent` from an older one. With `--all` it
+// lists every capability on one line; an older build ignores the flag and prints `agent`.
 if positional.first == "capabilities" {
-    print("agent")
+    print(opts["all"] != nil ? "agent display" : "agent")
     exit(0)
 }
+// The Mac's own screen; needs no simulator.
+if positional.first == "display" { runDisplay(opts: opts) }
 guard let command = positional.first, let udid = opts["udid"] else {
     log("usage: simstream serve|agent|engine|tap --udid <udid> [options]")
     exit(2)

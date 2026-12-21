@@ -71,6 +71,35 @@ cancels the running op; closing the connection cancels it and everything queued.
 0 when its device is gone or shut down, so launchd (`KeepAlive` on failure only) leaves it.
 `simstream capabilities` prints `agent` so the install script can tell this build from older ones.
 
+## Display
+
+`SIMSTREAM_TOKEN=<t> simstream display [--port 3290] [--bitrate 16] [--fps 60] [--idle-exit <seconds>]`
+streams the Mac's whole main display instead of a simulator: a macOS sandbox's Screen card and
+the `open_sandbox_view` MCP tool (`Tuist.Sandboxes.DesktopView`). ScreenCaptureKit captures the
+display at its native pixels (2560x1600 on a sandbox) without the cursor, since the viewer's own
+pointer stands in for it, and sends a frame only when the screen changed, so an idle desktop costs about 0.5 Mbit/s. The
+capture restarts when the display's size changes. It prints `{"port","token","width","height","input"}`;
+`input` is false when macOS refuses to post events (`CGPreflightPostEventAccess`), as it does for
+a process without Accessibility approval. Sandbox commands have it without a prompt.
+`simstream capabilities --all` lists `display`, which the server checks before starting it.
+
+Video and authentication are those of the simulator view. Input is its own set of JSON
+messages, posted as CGEvents (`SimstreamCore/DesktopInput.swift`):
+
+- `{"t":"mouse","x":0.5,"y":0.6,"p":0,"b":0}`: `p` as for touches (1 without a button pressed
+  only moves the pointer); `b` the DOM's button numbering, 0 left, 1 middle, 2 right. Double
+  clicks are counted from the Mac's double-click interval.
+- `{"t":"scroll","x":0.5,"y":0.6,"dx":0,"dy":120}`: pixels, signed as a browser's wheel event's.
+- `{"t":"key","u":4,"d":true}`: HID usage as for simulators, plus F1-F12 and both Command keys.
+  Modifier keys are held until their key up; every event carries exactly the held modifiers,
+  and navigation keys the Fn flag a Mac keyboard adds.
+- `{"t":"text","s":"héllo 👋"}`: Unicode key events, so any character types whatever the
+  keyboard layout.
+- `{"t":"paste","s":"…"}`: put on the Mac's pasteboard, then Cmd+V.
+
+Measured through the production port gateway from western Europe on a 2560x1600 sandbox: a
+click to the first changed frame takes 53 ms at the median, 56 ms at p90 (2026-12-19).
+
 ## Protocol
 
 Clients authenticate with `Authorization: Bearer <token>`, or, from a browser, the

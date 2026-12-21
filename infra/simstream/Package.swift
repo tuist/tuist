@@ -31,6 +31,8 @@ let package = Package(
                 .linkedFramework("CoreMedia"),
                 .linkedFramework("IOSurface"),
                 .linkedFramework("Network"),
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("AppKit"),
             ]
         ),
         .testTarget(name: "SimstreamCoreTests", dependencies: ["SimstreamCore"], path: "Tests/SimstreamCoreTests"),
