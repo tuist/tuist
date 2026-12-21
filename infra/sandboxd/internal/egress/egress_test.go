@@ -3,6 +3,7 @@ package egress
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -212,5 +213,122 @@ func TestFilterFailsALookupItCouldNotAdmit(t *testing.T) {
 	// Nothing half-admitted lingers, so the next lookup tries again.
 	if len(f.sandboxes[sandbox].admitted) != 0 {
 		t.Fatalf("admitted %v", f.sandboxes[sandbox].admitted)
+	}
+}
+
+func TestParseMode(t *testing.T) {
+	for mode, observe := range map[string]bool{"": false, "enforce": false, "observe": true} {
+		p, err := Parse(&protocol.Egress{Mode: mode})
+		if err != nil || p.Observe != observe {
+			t.Errorf("mode %q: observe %v, %v", mode, p != nil && p.Observe, err)
+		}
+	}
+	if _, err := Parse(&protocol.Egress{Mode: "log"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an unknown mode parsed: %v", err)
+	}
+}
+
+// records is the drained log of ns as "kind host verdict count" lines.
+func records(t *testing.T, l *Log, ns string) map[string]int64 {
+	t.Helper()
+	byNS, _ := l.Drain()
+	got := map[string]int64{}
+	for _, r := range byNS[ns] {
+		got[r.Kind+" "+r.Host+r.Addr+" "+r.Verdict] += r.Count
+	}
+	return got
+}
+
+func TestFilterLogsLookupsAndObservesWithoutAdmitting(t *testing.T) {
+	server, seen := upstream(t)
+	rules := &fakeRules{}
+	traffic := &Log{}
+	f := &Filter{Upstream: []string{server}, Rules: rules, Log: slog.Default(), Traffic: traffic}
+	ctx := context.Background()
+	enforced := netip.MustParseAddr("172.31.0.22")
+	observed := netip.MustParseAddr("172.31.0.26")
+	enforce, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com"}})
+	observe, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com"}, Mode: "observe"})
+	f.Register(enforced, "sbx-a", enforce)
+	f.Register(observed, "sbx-b", observe)
+
+	for range 2 {
+		_ = f.answer(ctx, enforced, query(t, "evil.example.com."), "udp")
+	}
+	_ = f.answer(ctx, enforced, query(t, "api.example.com."), "udp")
+	if got := records(t, traffic, "sbx-a"); got["dns evil.example.com denied"] != 2 || got["dns api.example.com allowed"] != 1 || len(got) != 2 {
+		t.Fatalf("enforced log %v", got)
+	}
+	rules.admit = nil
+	before := *seen
+
+	// Observe mode answers a refused name, so the guest connects, but its
+	// address is not admitted: the chains' last rule lets it through and
+	// logs it as observed.
+	if got := rcode(t, f.answer(ctx, observed, query(t, "evil.example.com."), "udp")); got != dnsmessage.RCodeSuccess {
+		t.Fatalf("observe mode answered %v", got)
+	}
+	if *seen != before+1 || len(rules.admit) != 0 {
+		t.Fatalf("observed name: upstream saw %d, admitted %v", *seen-before, rules.admit)
+	}
+	if got := records(t, traffic, "sbx-b"); got["dns evil.example.com observed"] != 1 || len(got) != 1 {
+		t.Fatalf("observed log %v", got)
+	}
+	// A connection to the answer's address is attributed to the name.
+	if got := f.NameOf("sbx-b", netip.MustParseAddr("203.0.113.7")); got != "evil.example.com" {
+		t.Fatalf("NameOf = %q", got)
+	}
+}
+
+func TestReplaceKeepsOnlyAddressesOfNamesStillAllowed(t *testing.T) {
+	server, _ := upstream(t)
+	f := &Filter{Upstream: []string{server}, Rules: &fakeRules{}, Log: slog.Default()}
+	ctx := context.Background()
+	sandbox := netip.MustParseAddr("172.31.0.22")
+	adopted := netip.MustParseAddr("198.51.100.9")
+	policy, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com", "other.example.com"}})
+	// As after a restart: the firewall admitted an address the filter
+	// cannot name.
+	f.Register(sandbox, "sbx-a", policy, adopted)
+	_ = f.answer(ctx, sandbox, query(t, "api.example.com."), "udp")
+	addr := netip.MustParseAddr("203.0.113.7")
+
+	still, _ := Parse(&protocol.Egress{Domains: []string{"*.example.com"}})
+	if kept := f.Replace("sbx-a", still); len(kept) != 1 || kept[0] != addr {
+		t.Fatalf("kept %v, want only %v: an address of unknown origin must go", kept, addr)
+	}
+	narrower, _ := Parse(&protocol.Egress{Domains: []string{"other.example.com"}})
+	if kept := f.Replace("sbx-a", narrower); len(kept) != 0 {
+		t.Fatalf("kept %v after api.example.com was dropped", kept)
+	}
+	if got := rcode(t, f.answer(ctx, sandbox, query(t, "api.example.com."), "udp")); got != dnsmessage.RCodeNameError {
+		t.Fatalf("the replaced policy still answers api.example.com: %v", got)
+	}
+}
+
+func TestLogSumsByDestinationAndBoundsItsRecords(t *testing.T) {
+	l := &Log{}
+	dst := netip.MustParseAddr("203.0.113.7")
+	for range 3 {
+		l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressConnection, Port: 443, Protocol: "tcp", Verdict: protocol.EgressDenied}, dst)
+	}
+	l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressConnection, Port: 80, Protocol: "tcp", Verdict: protocol.EgressDenied}, dst)
+	byNS, dropped := l.Drain()
+	if dropped != 0 || len(byNS["sbx-a"]) != 2 {
+		t.Fatalf("drained %v, dropped %d", byNS, dropped)
+	}
+	for _, r := range byNS["sbx-a"] {
+		if want := map[int]int64{443: 3, 80: 1}[r.Port]; r.Count != want || r.Addr != "203.0.113.7" {
+			t.Fatalf("record %+v, want count %d", r, want)
+		}
+	}
+	if again, _ := l.Drain(); len(again) != 0 {
+		t.Fatalf("a drain starts over, got %v", again)
+	}
+	for i := range MaxLogRecords + 5 {
+		l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressDNS, Host: fmt.Sprintf("h%d.test", i), Verdict: protocol.EgressDenied}, netip.Addr{})
+	}
+	if _, dropped := l.Drain(); dropped != 5 {
+		t.Fatalf("dropped %d, want 5", dropped)
 	}
 }

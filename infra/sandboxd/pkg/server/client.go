@@ -23,11 +23,14 @@ import (
 const (
 	ConnectPath           = "/api/internal/sandboxes/nodes/connect"
 	DefaultReportInterval = 30 * time.Second
-	DefaultMinBackoff     = time.Second
-	DefaultMaxBackoff     = 30 * time.Second
-	writeTimeout          = 15 * time.Second
-	readLimit             = 8 << 20
-	eventQueueSize        = 1024
+	// DefaultEgressLogInterval is how often restricted guests' traffic
+	// reaches the server.
+	DefaultEgressLogInterval = 15 * time.Second
+	DefaultMinBackoff        = time.Second
+	DefaultMaxBackoff        = 30 * time.Second
+	writeTimeout             = 15 * time.Second
+	readLimit                = 8 << 20
+	eventQueueSize           = 1024
 	// A handed-over connection stays open until the server has moved its
 	// commands to the new one and closes it; this bounds a server that
 	// never does.
@@ -52,15 +55,20 @@ type Config struct {
 	TokenPath string
 	// Token mints a fresh host-only credential for each connection. When set,
 	// TokenPath is ignored; credentials never enter the guest or a disk journal.
-	Token   func(context.Context) (string, error)
-	Hello   func() protocol.Hello
-	Report  func() protocol.Report
-	Handler Handler
-	Log     *slog.Logger
+	Token  func(context.Context) (string, error)
+	Hello  func() protocol.Hello
+	Report func() protocol.Report
+	// EgressLog drains restricted guests' traffic every EgressLogInterval;
+	// nil sends none. A frame that fails to send is lost: the log is best
+	// effort.
+	EgressLog func() *protocol.EgressLog
+	Handler   Handler
+	Log       *slog.Logger
 
-	ReportInterval time.Duration
-	MinBackoff     time.Duration
-	MaxBackoff     time.Duration
+	ReportInterval    time.Duration
+	EgressLogInterval time.Duration
+	MinBackoff        time.Duration
+	MaxBackoff        time.Duration
 	// HTTPClient overrides the dialer's client (tests).
 	HTTPClient *http.Client
 }
@@ -81,6 +89,9 @@ type Client struct {
 func New(cfg Config) *Client {
 	if cfg.ReportInterval == 0 {
 		cfg.ReportInterval = DefaultReportInterval
+	}
+	if cfg.EgressLogInterval == 0 {
+		cfg.EgressLogInterval = DefaultEgressLogInterval
 	}
 	if cfg.MinBackoff == 0 {
 		cfg.MinBackoff = DefaultMinBackoff
@@ -431,6 +442,8 @@ func (c *Client) deliver(ctx context.Context, result protocol.Result) error {
 func (c *Client) pushLoop(ctx context.Context) error {
 	ticker := time.NewTicker(c.cfg.ReportInterval)
 	defer ticker.Stop()
+	egressTicker := time.NewTicker(c.cfg.EgressLogInterval)
+	defer egressTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -448,6 +461,15 @@ func (c *Client) pushLoop(ctx context.Context) error {
 		case <-c.reportNow:
 			if err := c.sendReport(ctx); err != nil {
 				return err
+			}
+		case <-egressTicker.C:
+			if c.cfg.EgressLog == nil {
+				continue
+			}
+			if frame := c.cfg.EgressLog(); frame != nil {
+				if err := c.send(ctx, frame); err != nil {
+					return fmt.Errorf("sending egress log: %w", err)
+				}
 			}
 		}
 	}

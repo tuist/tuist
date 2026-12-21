@@ -496,30 +496,61 @@ deployment whose public URL is the in-cluster Service.
 `CreateArgs.Egress` restricts a guest to the addresses in `cidrs` (IPv4
 CIDRs or addresses) and the addresses the names in `domains` resolve to (an
 exact name, or `*.suffix` for the suffix and its subdomains). Absent is open; both
-lists empty is no network. The policy is in the sandbox's metadata, which no operation changes yet,
-and every spawn (create, resume, cold boot) and re-attach applies it after
-`Setup` (`network.SetEgress`). Only nodes whose hello says `egress` get one;
-a policy on a daemon without the DNS filter fails the spawn.
+lists empty is no network. `mode: "observe"` lets everything through and
+logs what the default `enforce` would have refused. The policy is in the
+sandbox's metadata; every spawn (create, resume, cold boot) and re-attach
+applies it after `Setup` (`network.SetEgress`), and `set_egress`
+(`SetEgressArgs`, the whole new policy, null to open) replaces it: a running
+guest gets it at once (`network.ChangeEgress`), a paused one at its next
+spawn. Only nodes whose hello says `egress` get a policy, and only those that
+say `egress_changes` get `set_egress`, an observe policy, or send the log
+below; a policy on a daemon without the DNS filter fails the spawn.
 
 In the sandbox's netns, `FORWARD -i tap0` jumps to `SBX-EGRESS`: established
-traffic, the DNS filter, each CIDR, then `SBX-EGRESS-DNS`, then `REJECT`
-(`icmp-admin-prohibited`, so a refused connect fails at once). `nat
-PREROUTING` DNATs the guest's port 53, UDP and TCP, to any address, to the
-filter on its slot's pod address (`EGRESS_DNS_PORT`, default 10053), and the
-pod namespace accepts that port from the slot network ahead of its `INPUT`
-drop. The filter (`internal/egress`) tells sandboxes apart by their netns
-address, answers names the policy refuses `NXDOMAIN` without asking
-upstream (so a refused name never leaves the node, nor does data encoded in
-it), forwards the rest to the Pod's resolvers, and adds each IPv4 address of
-the answer, CNAME targets' included, to `SBX-EGRESS-DNS` before replying,
-until the record's TTL plus five minutes pass. An address it could not admit
-fails the lookup (`SERVFAIL`). It admits at most 4096 addresses per sandbox
-at a time.
+traffic, the DNS filter, each CIDR (to `SBX-EGRESS-OK`), then
+`SBX-EGRESS-DNS`, whose admitted addresses also go to `SBX-EGRESS-OK`, then
+`REJECT` (`icmp-admin-prohibited`, so a refused connect fails at once), or
+`ACCEPT` in observe mode. `SBX-EGRESS-OK` accepts. One `iptables-restore
+--noflush` writes all three chains, so a change replaces them in one step and
+the guest never sees a partial or empty policy. `nat PREROUTING` DNATs the
+guest's port 53, UDP and TCP, to any address, to the filter on its slot's pod
+address (`EGRESS_DNS_PORT`, default 10053), and the pod namespace accepts
+that port from the slot network ahead of its `INPUT` drop. The filter
+(`internal/egress`) tells sandboxes apart by their netns address, answers
+names the policy refuses `NXDOMAIN` without asking upstream (so a refused
+name never leaves the node, nor does data encoded in it), forwards the rest
+to the Pod's resolvers, and adds each IPv4 address of the answer, CNAME
+targets' included, to `SBX-EGRESS-DNS` before replying, until the record's
+TTL plus five minutes pass. An address it could not admit fails the lookup
+(`SERVFAIL`). It admits at most 4096 addresses per sandbox at a time. In
+observe mode it also answers refused names, without admitting their
+addresses.
+
+A change keeps the admitted addresses the guest resolved from names the new
+policy still allows, drops the rest, and deletes the guest's conntrack
+entries to destinations the new policy refuses, so their next packet is a new
+connection the chains refuse; inbound flows (port forwards, SSH) and the DNS
+filter are untouched. `null` deletes the jump and the DNS redirect first,
+then the chains.
 
 The chains live in the netns, so a daemon restart keeps them: `SetEgress`
-sees the `FORWARD` jump, which it adds last, and only registers the sandbox
-with the new daemon's filter again. Addresses the previous daemon admitted
-then stay admitted until the netns goes.
+sees the `FORWARD` jump, which it adds last, and registers the sandbox with
+the new daemon's filter again, with the addresses `SBX-EGRESS-DNS` admits,
+for five more minutes. The filter no longer knows their names, so a change
+drops them and the guest resolves again. A netns without `SBX-EGRESS-OK`
+(chains from before the traffic log) is rebuilt with its admitted addresses.
+
+**Traffic log.** The filter counts every lookup with its verdict
+(`allowed`, `denied`, `observed`), and the chains log the first packet of
+each new connection with `NFLOG` group 37 (prefix = verdict, 64 bytes copied,
+at most 20 a second per rule): the daemon reads each restricted netns's group
+on its own netlink socket (`network/egress_linux.go`) and names the address
+from the filter's last answer for it. `egress.Log` sums both by sandbox,
+destination and verdict (at most 20,000 records, the rest counted as
+`dropped`), and every 15 s the client sends them as an `egress_log` frame
+(`protocol.EgressLog`) and starts over. A frame that fails to send is lost.
+A node whose iptables cannot build the `NFLOG` rules (the retry without them
+succeeds) builds every later policy unlogged and logs only lookups.
 
 Port forwards and SSH go over vsock and the daemon's relay, and the cache
 drive is a block device, so a policy affects none of them. The server adds

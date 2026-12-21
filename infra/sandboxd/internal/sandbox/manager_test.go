@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
 	"github.com/tuist/tuist/infra/sandboxd/internal/fakevm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/network"
@@ -2412,5 +2415,70 @@ func TestEgressPolicyHoldsAcrossAResume(t *testing.T) {
 	}
 	if applied != 2 {
 		t.Fatalf("the policy must apply at create and at resume, got %d:\n%s", applied, strings.Join(h.net.Snapshot(), "\n"))
+	}
+}
+
+func TestSetEgressChangesARunningGuestAndAPausedOnesNextResume(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ns := network.NamespaceName(testID)
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.SetEgress(ctx, protocol.SetEgressArgs{SandboxID: testID, Egress: &protocol.Egress{Mode: "loud"}}); err == nil {
+		t.Fatal("took an invalid policy")
+	}
+	observe := &protocol.Egress{Domains: []string{"api.example.com"}, Mode: protocol.EgressObserve}
+	if err := h.m.SetEgress(ctx, protocol.SetEgressArgs{SandboxID: testID, Egress: observe}); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(h.net.Snapshot(), "\n")
+	if !strings.Contains(calls, "change egress "+ns+" 0 cidrs=[] domains=[api.example.com] mode=observe") {
+		t.Fatalf("the running guest was not changed:\n%s", calls)
+	}
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	before := len(h.net.Snapshot())
+	if err := h.m.SetEgress(ctx, protocol.SetEgressArgs{SandboxID: testID, Egress: &protocol.Egress{}}); err != nil {
+		t.Fatal(err)
+	}
+	if after := h.net.Snapshot()[before:]; len(after) != 0 {
+		t.Fatalf("a paused sandbox has no network to change: %v", after)
+	}
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if last := h.net.Snapshot(); !slices.Contains(last[before:], "egress "+ns+" 0 cidrs=[] domains=[]") {
+		t.Fatalf("the resume did not apply the new policy:\n%s", strings.Join(last[before:], "\n"))
+	}
+	sb, err := h.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := LoadMetadata(sb.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Egress == nil || len(meta.Egress.Domains) != 0 || meta.Egress.Mode != "" {
+		t.Fatalf("saved policy %+v", meta.Egress)
+	}
+}
+
+func TestEgressLogNamesSandboxesByID(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	traffic := &egress.Log{}
+	if h.m.EgressLog(traffic) != nil {
+		t.Fatal("an empty log sends a frame")
+	}
+	traffic.Record(network.NamespaceName(testID), protocol.EgressRecord{Kind: protocol.EgressDNS, Host: "example.com", Verdict: protocol.EgressDenied}, netip.Addr{})
+	traffic.Record("sbx-gone", protocol.EgressRecord{Kind: protocol.EgressDNS, Host: "example.com", Verdict: protocol.EgressDenied}, netip.Addr{})
+	frame := h.m.EgressLog(traffic)
+	if frame == nil || frame.Type != protocol.FrameEgressLog || len(frame.Sandboxes) != 1 || frame.Sandboxes[0].SandboxID != testID || frame.Sandboxes[0].Records[0].Host != "example.com" {
+		t.Fatalf("frame %+v", frame)
 	}
 }

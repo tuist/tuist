@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
@@ -34,6 +35,9 @@ type Interface interface {
 	// SetEgress restricts what the guest in ns reaches (see egress.go).
 	// Called after Setup and after Adopt; nil leaves the guest open.
 	SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error
+	// ChangeEgress replaces the policy of the live guest in ns; nil opens
+	// it.
+	ChangeEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error
 }
 
 // Runner executes a command and returns its combined output.
@@ -68,9 +72,18 @@ type Manager struct {
 	// DNSFilter, when set, answers restricted sandboxes' DNS on
 	// DNSFilterPort of their slot's pod address; without it SetEgress
 	// refuses policies.
-	DNSFilter      *egress.Filter
-	DNSFilterPort  int
+	DNSFilter     *egress.Filter
+	DNSFilterPort int
+	// Traffic receives restricted guests' new connections, which their
+	// chains log to EgressLogGroup; nil logs none.
+	Traffic *egress.Log
+	// RunInput runs iptables-restore; nil is ExecInputRunner.
+	RunInput       InputRunner
 	configureLinks func(context.Context, string, Addresses) error
+	// nflogOff is set once the node failed to build logged chains.
+	nflogOff atomic.Bool
+	watchMu  sync.Mutex
+	watchers map[string]context.CancelFunc
 
 	natOnce sync.Once
 	natErr  error
@@ -268,6 +281,7 @@ func (m *Manager) Teardown(ctx context.Context, ns string, slot int) error {
 	if m.DNSFilter != nil {
 		m.DNSFilter.Unregister(ns)
 	}
+	m.unwatchEgress(ns)
 	var errs []error
 	absent := []string{"No such file", "Cannot find device", "does not exist", "Cannot remove namespace"}
 	if err := m.runTolerant(ctx, absent, "ip", "netns", "del", ns); err != nil {

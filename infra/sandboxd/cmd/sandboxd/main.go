@@ -303,8 +303,10 @@ func main() {
 	}
 	// Restricted guests resolve through the daemon's DNS filter, which asks
 	// the Pod's resolvers for the names their policy allows.
-	dnsFilter := &egress.Filter{Upstream: dns, Rules: netManager, Log: logger}
+	traffic := &egress.Log{}
+	dnsFilter := &egress.Filter{Upstream: dns, Rules: netManager, Log: logger, Traffic: traffic}
 	netManager.DNSFilter = dnsFilter
+	netManager.Traffic = traffic
 	netManager.DNSFilterPort = intEnv(logger, "EGRESS_DNS_PORT", egress.DefaultPort)
 	go func() {
 		if err := dnsFilter.Serve(ctx, fmt.Sprintf("0.0.0.0:%d", netManager.DNSFilterPort)); err != nil {
@@ -726,12 +728,14 @@ func main() {
 	if serverURL != "" {
 		serverClient = server.New(server.Config{
 			URL: serverURL, NodeName: nodeName, TokenPath: tokenPath, Log: logger,
+			EgressLog: func() *protocol.EgressLog { return manager.EgressLog(traffic) },
 			Hello: func() protocol.Hello {
 				sandboxes := manager.List()
 				disk := diskReport()
 				return protocol.Hello{
 					ExecutionDeadlines:     true,
 					Egress:                 true,
+					EgressChanges:          true,
 					ExecutionSlots:         executionSlots,
 					DirectExecEndpoint:     directExecEndpoint,
 					PortRelayEndpoint:      portRelayAddr,

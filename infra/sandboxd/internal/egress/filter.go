@@ -8,10 +8,13 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 // DefaultPort is where the filter listens in the daemon Pod. Each restricted
@@ -36,12 +39,14 @@ type Rules interface {
 // the address their network namespace sends from, answers names their
 // policy allows through Upstream, admits the IPv4 addresses in those answers,
 // and answers every other name NXDOMAIN, so a disallowed name never leaves
-// the node.
+// the node. In observe mode it answers every name, admitting only the
+// allowed ones' addresses. Traffic counts each lookup and its verdict.
 type Filter struct {
 	// Upstream are resolvers, as addresses with or without a port.
 	Upstream []string
 	Rules    Rules
 	Log      *slog.Logger
+	Traffic  *Log
 
 	mu        sync.Mutex
 	sandboxes map[netip.Addr]*registration
@@ -51,21 +56,73 @@ type registration struct {
 	ns       string
 	policy   *Policy
 	admitted map[netip.Addr]time.Time
+	// names are the names the guest's answers gave each address, admitted
+	// or not, so a connection's log record names its host.
+	names map[netip.Addr]resolved
+}
+
+type resolved struct {
+	name  string
+	until time.Time
 }
 
 // Register routes DNS from source, a sandbox namespace's address, through
-// policy. Registering again replaces the policy and keeps what was admitted.
-func (f *Filter) Register(source netip.Addr, ns string, policy *Policy) {
+// policy. Registering again keeps what was admitted. existing are addresses
+// the namespace's firewall already admits, from before a daemon restart:
+// they stay admitted for admitGrace, so they are revoked again.
+func (f *Filter) Register(source netip.Addr, ns string, policy *Policy, existing ...netip.Addr) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.sandboxes == nil {
 		f.sandboxes = map[netip.Addr]*registration{}
 	}
-	if reg, ok := f.sandboxes[source]; ok && reg.ns == ns {
-		reg.policy = policy
-		return
+	reg, ok := f.sandboxes[source]
+	if !ok || reg.ns != ns {
+		reg = &registration{ns: ns, admitted: map[netip.Addr]time.Time{}, names: map[netip.Addr]resolved{}}
+		f.sandboxes[source] = reg
 	}
-	f.sandboxes[source] = &registration{ns: ns, policy: policy, admitted: map[netip.Addr]time.Time{}}
+	reg.policy = policy
+	until := time.Now().Add(admitGrace)
+	for _, addr := range existing {
+		if _, known := reg.admitted[addr]; !known && len(reg.admitted) < MaxAdmitted {
+			reg.admitted[addr] = until
+		}
+	}
+}
+
+// Replace gives ns policy and returns the admitted addresses it keeps: those
+// the guest resolved from a name policy still allows. The caller rebuilds
+// the firewall's admitted addresses from them.
+func (f *Filter) Replace(ns string, policy *Policy) []netip.Addr {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var kept []netip.Addr
+	for _, reg := range f.sandboxes {
+		if reg.ns != ns {
+			continue
+		}
+		reg.policy = policy
+		for addr := range reg.admitted {
+			if named, ok := reg.names[addr]; ok && policy.AllowsName(named.name) {
+				kept = append(kept, addr)
+			} else {
+				delete(reg.admitted, addr)
+			}
+		}
+	}
+	return kept
+}
+
+// NameOf is the name the guest in ns last resolved addr from, if any.
+func (f *Filter) NameOf(ns string, addr netip.Addr) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, reg := range f.sandboxes {
+		if reg.ns == ns {
+			return reg.names[addr].name
+		}
+	}
+	return ""
 }
 
 // Unregister forgets ns. Its admitted addresses go with its namespace.
@@ -174,15 +231,32 @@ func (f *Filter) answer(ctx context.Context, source netip.Addr, query []byte, ne
 	if err != nil {
 		return reply(header, nil, dnsmessage.RCodeFormatError)
 	}
-	if !policy.AllowsName(question.Name.String()) {
+	name := strings.TrimSuffix(strings.ToLower(question.Name.String()), ".")
+	allowed := policy.AllowsName(name)
+	verdict := protocol.EgressAllowed
+	switch {
+	case allowed:
+	case policy.Observe:
+		verdict = protocol.EgressObserved
+	default:
+		verdict = protocol.EgressDenied
+	}
+	// Only the questions the guest asks are counted, not its retries'
+	// record types: an A and an AAAA lookup of a name are two.
+	f.Traffic.Record(reg.ns, protocol.EgressRecord{Kind: protocol.EgressDNS, Host: name, Verdict: verdict}, netip.Addr{})
+	if verdict == protocol.EgressDenied {
 		return reply(header, &question, dnsmessage.RCodeNameError)
 	}
 	upstream, err := f.forward(ctx, query, network)
 	if err != nil {
-		f.Log.Warn("egress DNS upstream failed", "name", question.Name.String(), "error", err)
+		f.Log.Warn("egress DNS upstream failed", "name", name, "error", err)
 		return reply(header, &question, dnsmessage.RCodeServerFailure)
 	}
-	if err := f.admit(ctx, source, upstream); err != nil {
+	if !allowed {
+		f.remember(source, name, upstream)
+		return upstream
+	}
+	if err := f.admit(ctx, source, name, upstream); err != nil {
 		f.Log.Warn("admitting a sandbox's resolved addresses failed", "ns", reg.ns, "name", question.Name.String(), "error", err)
 		return reply(header, &question, dnsmessage.RCodeServerFailure)
 	}
@@ -257,40 +331,73 @@ func exchange(ctx context.Context, server string, query []byte, network string) 
 	return buf[:n], nil
 }
 
-// admit lets the sandbox reach every IPv4 address in answer, CNAME targets'
-// included, until its TTL and admitGrace pass.
-func (f *Filter) admit(ctx context.Context, source netip.Addr, answer []byte) error {
+type found struct {
+	addr  netip.Addr
+	until time.Time
+}
+
+// addresses are the IPv4 addresses in answer, CNAME targets' included, each
+// until its TTL and admitGrace pass.
+func addresses(answer []byte) ([]found, error) {
 	var parser dnsmessage.Parser
 	if _, err := parser.Start(answer); err != nil {
-		return err
+		return nil, err
 	}
 	if err := parser.SkipAllQuestions(); err != nil {
-		return err
-	}
-	type found struct {
-		addr  netip.Addr
-		until time.Time
+		return nil, err
 	}
 	var addrs []found
 	for {
 		header, err := parser.AnswerHeader()
 		if errors.Is(err, dnsmessage.ErrSectionDone) {
-			break
+			return addrs, nil
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if header.Type != dnsmessage.TypeA {
 			if err := parser.SkipAnswer(); err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
 		a, err := parser.AResource()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		addrs = append(addrs, found{netip.AddrFrom4(a.A), time.Now().Add(time.Duration(header.TTL)*time.Second + admitGrace)})
+	}
+}
+
+// remember notes that answer's addresses came from name, without admitting
+// them.
+func (f *Filter) remember(source netip.Addr, name string, answer []byte) {
+	addrs, err := addresses(answer)
+	if err != nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if reg, ok := f.sandboxes[source]; ok {
+		for _, a := range addrs {
+			reg.name(a, name)
+		}
+	}
+}
+
+// name notes addr's name under f.mu, within MaxAdmitted names.
+func (reg *registration) name(a found, name string) {
+	if _, known := reg.names[a.addr]; known || len(reg.names) < MaxAdmitted {
+		reg.names[a.addr] = resolved{name: name, until: a.until}
+	}
+}
+
+// admit lets the sandbox reach every address in answer, the answer to name,
+// until its TTL and admitGrace pass.
+func (f *Filter) admit(ctx context.Context, source netip.Addr, name string, answer []byte) error {
+	addrs, err := addresses(answer)
+	if err != nil {
+		return err
 	}
 	for _, a := range addrs {
 		f.mu.Lock()
@@ -299,6 +406,7 @@ func (f *Filter) admit(ctx context.Context, source netip.Addr, answer []byte) er
 			f.mu.Unlock()
 			return errors.New("sandbox unregistered")
 		}
+		reg.name(a, name)
 		until, known := reg.admitted[a.addr]
 		if !known && len(reg.admitted) >= MaxAdmitted {
 			f.mu.Unlock()
@@ -348,6 +456,11 @@ func (f *Filter) Expire(ctx context.Context, now time.Time) {
 			if until.Before(now) {
 				delete(reg.admitted, addr)
 				due = append(due, expired{reg.ns, addr})
+			}
+		}
+		for addr, named := range reg.names {
+			if _, admitted := reg.admitted[addr]; !admitted && named.until.Before(now) {
+				delete(reg.names, addr)
 			}
 		}
 	}

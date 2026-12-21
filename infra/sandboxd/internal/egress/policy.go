@@ -23,7 +23,10 @@ var ErrInvalid = errors.New("invalid egress policy")
 // Policy is a parsed protocol.Egress.
 type Policy struct {
 	Prefixes []netip.Prefix
-	exact    map[string]bool
+	// Observe lets everything through and only logs what the policy would
+	// refuse (protocol.EgressObserve).
+	Observe bool
+	exact   map[string]bool
 	// suffixes are wildcard domains without their "*", such as
 	// ".example.com"; the domain itself is in exact.
 	suffixes []string
@@ -38,6 +41,13 @@ func Parse(egress *protocol.Egress) (*Policy, error) {
 		return nil, fmt.Errorf("%w: more than %d entries", ErrInvalid, MaxEntries)
 	}
 	p := &Policy{exact: map[string]bool{}}
+	switch egress.Mode {
+	case "", protocol.EgressEnforce:
+	case protocol.EgressObserve:
+		p.Observe = true
+	default:
+		return nil, fmt.Errorf("%w: mode %q is not %q or %q", ErrInvalid, egress.Mode, protocol.EgressEnforce, protocol.EgressObserve)
+	}
 	for _, cidr := range egress.CIDRs {
 		prefix, err := netip.ParsePrefix(cidr)
 		if err != nil {
@@ -94,6 +104,16 @@ func validName(name string) bool {
 		}
 	}
 	return true
+}
+
+// AllowsAddr says whether one of the policy's CIDRs holds addr.
+func (p *Policy) AllowsAddr(addr netip.Addr) bool {
+	for _, prefix := range p.Prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // AllowsName says whether the guest may resolve name.

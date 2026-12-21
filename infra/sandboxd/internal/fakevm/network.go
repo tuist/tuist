@@ -52,6 +52,17 @@ func (n *Network) SetEgress(ctx context.Context, ns string, slot int, policy *pr
 	return nil
 }
 
+func (n *Network) ChangeEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if policy == nil {
+		n.Calls = append(n.Calls, fmt.Sprintf("open egress %s %d", ns, slot))
+	} else {
+		n.Calls = append(n.Calls, fmt.Sprintf("change egress %s %d cidrs=%v domains=%v mode=%s", ns, slot, policy.CIDRs, policy.Domains, policy.Mode))
+	}
+	return nil
+}
+
 func (n *Network) Namespaces(ctx context.Context) ([]string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

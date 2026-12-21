@@ -301,6 +301,23 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 			return protocol.ErrorResult(cmd.ID, err)
 		}
 		return protocol.OKResult(cmd.ID, struct{}{})
+	case protocol.OpSetEgress:
+		var args protocol.SetEgressArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		setter, ok := ops.(interface {
+			SetEgress(context.Context, protocol.SetEgressArgs) error
+		})
+		if !ok {
+			return protocol.ErrorResult(cmd.ID, fmt.Errorf("unknown op %q", cmd.Op))
+		}
+		opCtx, cancel := detached(deleteTimeout)
+		defer cancel()
+		if err := setter.SetEgress(opCtx, args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, struct{}{})
 	case protocol.OpReclaim:
 		var args protocol.ReclaimArgs
 		if err := decode(&args); err != nil {

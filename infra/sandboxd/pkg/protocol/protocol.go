@@ -17,6 +17,9 @@ const (
 	FrameEvent   = "event"
 	FrameReport  = "report"
 	FrameCommand = "command"
+	// FrameEgressLog carries what restricted guests looked up and connected
+	// to since the last one (EgressLog), node to server.
+	FrameEgressLog = "egress_log"
 	// FrameReconnect asks a node that said Hello.Handover to open a new
 	// connection while this one stays open: the server sending it is
 	// shutting down, and the commands it carries keep running and answer
@@ -88,7 +91,18 @@ const (
 	// restore of an earlier release does not pull its image again. A host
 	// keeps only those on a base it already holds.
 	OpKeepImages = "keep_images"
+	// OpSetEgress replaces a sandbox's egress policy (SetEgressArgs): a
+	// running guest gets it at once and loses the connections it no longer
+	// allows, a paused one at its next resume. Only a daemon that says
+	// Hello.EgressChanges takes it.
+	OpSetEgress = "set_egress"
 )
+
+// SetEgressArgs is the whole new policy of a sandbox; a nil Egress opens it.
+type SetEgressArgs struct {
+	SandboxID string  `json:"sandbox_id"`
+	Egress    *Egress `json:"egress"`
+}
 
 // KeepImagesArgs are the digest-pinned images the server's archives of
 // macOS sandboxes and disk snapshots were made on.
@@ -355,6 +369,9 @@ type Hello struct {
 	// Egress: the daemon enforces CreateArgs.Egress. The server places a
 	// sandbox with an egress policy only on such a node.
 	Egress bool `json:"egress,omitempty"`
+	// EgressChanges: the daemon takes OpSetEgress and Egress.Mode
+	// "observe", and sends FrameEgressLog.
+	EgressChanges bool `json:"egress_changes,omitempty"`
 }
 
 type Result struct {
@@ -487,11 +504,60 @@ type CreateArgs struct {
 // Egress is the whole of what a guest may reach: the addresses in CIDRs, and
 // the addresses the names in Domains resolve to through the daemon's DNS
 // filter. A domain is an exact name or `*.` and a suffix, which matches the
-// suffix and its subdomains. Both empty is no network.
+// suffix and its subdomains. Both empty is no network. Mode "observe" lets
+// everything through and logs what "enforce" (the default, "") would have
+// refused.
 type Egress struct {
 	CIDRs   []string `json:"cidrs,omitempty"`
 	Domains []string `json:"domains,omitempty"`
+	Mode    string   `json:"mode,omitempty"`
 }
+
+const (
+	EgressEnforce = "enforce"
+	EgressObserve = "observe"
+)
+
+// EgressLog is a FrameEgressLog: per sandbox, what its guest looked up and
+// connected to, summed by destination and verdict.
+type EgressLog struct {
+	Type      string             `json:"type"`
+	Sandboxes []EgressLogSandbox `json:"sandboxes"`
+	// Dropped counts records the node had no room for since the last frame.
+	Dropped int64 `json:"dropped,omitempty"`
+}
+
+type EgressLogSandbox struct {
+	SandboxID string         `json:"sandbox_id"`
+	Records   []EgressRecord `json:"records"`
+}
+
+// EgressRecord sums one kind of traffic to one destination with one
+// verdict. A "dns" record counts lookups of Host; a "connection" record
+// counts new connections to Addr:Port over Protocol ("tcp", "udp" or
+// "icmp"), with Host the name the guest last resolved Addr from, if any.
+type EgressRecord struct {
+	Kind     string `json:"kind"`
+	Host     string `json:"host,omitempty"`
+	Addr     string `json:"addr,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+	// Verdict is "allowed", "denied", or "observed": refused by the policy
+	// but let through in observe mode.
+	Verdict     string `json:"verdict"`
+	Count       int64  `json:"count"`
+	FirstSeenMs int64  `json:"first_seen_ms"`
+	LastSeenMs  int64  `json:"last_seen_ms"`
+}
+
+const (
+	EgressDNS        = "dns"
+	EgressConnection = "connection"
+
+	EgressAllowed  = "allowed"
+	EgressDenied   = "denied"
+	EgressObserved = "observed"
+)
 
 // CacheGrant is the saved head of a runner-cache volume a sandbox may read: a
 // one-way copy, nothing the sandbox writes reaches the volume. ID names the
@@ -898,7 +964,8 @@ func ErrorResult(id string, err error) Result {
 }
 
 // Decode parses one text frame into its typed struct. The returned value is
-// one of *Hello, *Result, *Stream, *Event, *Report, *Command or *Reconnect.
+// one of *Hello, *Result, *Stream, *Event, *Report, *Command, *Reconnect or
+// *EgressLog.
 func Decode(data []byte) (any, error) {
 	var env Envelope
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -920,6 +987,8 @@ func Decode(data []byte) (any, error) {
 		target = &Command{}
 	case FrameReconnect:
 		target = &Reconnect{}
+	case FrameEgressLog:
+		target = &EgressLog{}
 	case "":
 		return nil, errors.New("frame has no type")
 	default:
