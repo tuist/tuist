@@ -14,6 +14,11 @@ defmodule TuistWeb.SimulatorLive do
   (`TuistWeb.SimulatorsLive`) arrives still booting, so the page polls it
   until it is ready. Members who may create sandboxes also delete the
   simulator and install a Preview on it from here.
+
+  The Artifacts tab lists the simulator's kept screenshots and recordings
+  (`TuistWeb.SimulatorLive.Artifacts`), a page at a time. They outlive the
+  simulator, so once it is deleted the page still opens with that tab alone
+  while any are kept.
   """
   use TuistWeb, :live_view
   use Noora
@@ -23,10 +28,12 @@ defmodule TuistWeb.SimulatorLive do
   alias Tuist.Authorization
   alias Tuist.FeatureFlags
   alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.Sandboxes.Simulators
   alias Tuist.Utilities.ByteFormatter
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
+  alias TuistWeb.SimulatorLive.Artifacts
   alias TuistWeb.SimulatorLive.DeviceFrame
 
   @custom_log_app "__custom__"
@@ -48,6 +55,7 @@ defmodule TuistWeb.SimulatorLive do
   }
 
   @previews_page 20
+  @artifacts_page 24
 
   @impl true
   def mount(
@@ -58,12 +66,36 @@ defmodule TuistWeb.SimulatorLive do
     SandboxesLive.ensure_available!(user, account)
     if !FeatureFlags.cloud_simulators_enabled?(account), do: raise(NotFoundError)
 
-    simulator =
-      case Simulators.get(account, id) do
-        {:ok, simulator} -> simulator
-        {:error, _} -> raise NotFoundError
-      end
+    case Simulators.get(account, id) do
+      {:ok, simulator} -> {:ok, mount_simulator(socket, simulator, params)}
+      {:error, _} -> {:ok, mount_ended(socket, id)}
+    end
+  end
 
+  # A deleted simulator's page shows what it kept, while anything is kept.
+  defp mount_ended(%{assigns: %{selected_account: account}} = socket, id) do
+    case SimulatorArtifacts.list(account, id, limit: 1) do
+      [] ->
+        raise NotFoundError
+
+      [latest] ->
+        socket
+        |> clear_flash()
+        |> assign(
+          head_title:
+            "#{latest.device_type} · #{dgettext("dashboard_sandboxes", "Simulators")} · #{account.name} · Tuist",
+          simulator: nil,
+          simulator_id: id,
+          device: %{device_type: latest.device_type, platform: latest.platform},
+          can_manage: false,
+          can_capture: false,
+          capturing: false
+        )
+        |> load_artifacts()
+    end
+  end
+
+  defp mount_simulator(%{assigns: %{selected_account: account, current_user: user}} = socket, simulator, params) do
     # A flash left over from another page, such as the login's "Welcome
     # back!", would otherwise surface here: the page only shows its own.
     socket =
@@ -96,19 +128,39 @@ defmodule TuistWeb.SimulatorLive do
         launch_preview: if(is_binary(params["preview"]) and can_manage?(user, account), do: params["preview"]),
         deleting: false,
         state: :starting,
-        viewed?: false
+        viewed?: false,
+        simulator_id: simulator.id,
+        device: %{device_type: simulator.device_type, platform: simulator.platform},
+        artifact_entries: [],
+        artifact_count: 0,
+        can_capture: Authorization.authorize(:sandboxes_update, user, account) == :ok,
+        capturing: false
       )
       |> load_activity(@activity_page)
 
     if connected?(socket), do: Simulators.subscribe_activity(simulator)
 
-    {:ok, if(connected?(socket), do: open_when_ready(socket), else: socket)}
+    if connected?(socket), do: open_when_ready(socket), else: socket
   end
 
   @impl true
+  def handle_params(_params, _uri, %{assigns: %{simulator: nil}} = socket),
+    do: {:noreply, assign(socket, selected_tab: :artifacts)}
+
   def handle_params(params, _uri, socket) do
-    tab = if params["tab"] == "logs", do: :logs, else: :live
-    {:noreply, socket |> assign(selected_tab: tab) |> refresh_apps_on_logs_tab(tab) |> drop_preview_param(params)}
+    tab =
+      case params["tab"] do
+        "logs" -> :logs
+        "artifacts" -> :artifacts
+        _ -> :live
+      end
+
+    {:noreply,
+     socket
+     |> assign(selected_tab: tab)
+     |> refresh_apps_on_logs_tab(tab)
+     |> load_artifacts_on_tab(tab)
+     |> drop_preview_param(params)}
   end
 
   # The connected mount took the Preview to launch, so a reload or a shared
@@ -219,6 +271,33 @@ defmodule TuistWeb.SimulatorLive do
     {:noreply, socket}
   end
 
+  # The toolbar's Save screenshot downloads the frame in the browser; this
+  # keeps a full capture of the device as an artifact beside it.
+  def handle_event("keep_screenshot", _params, %{assigns: %{simulator: %{} = simulator, capturing: false}} = socket) do
+    %{selected_account: account, current_user: user} = socket.assigns
+
+    if Authorization.authorize(:sandboxes_update, user, account) == :ok do
+      {:noreply,
+       socket
+       |> assign(capturing: true)
+       |> start_async(:keep_screenshot, fn -> Simulators.screenshot(simulator) end)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("load_more_artifacts", _params, %{assigns: %{artifact_entries: [_ | _] = entries}} = socket) do
+    %{selected_account: account, simulator_id: id} = socket.assigns
+    last = List.last(entries).artifact
+
+    more =
+      account
+      |> SimulatorArtifacts.list(id, limit: @artifacts_page, before: last)
+      |> Artifacts.entries(account)
+
+    {:noreply, assign(socket, artifact_entries: entries ++ more)}
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
@@ -275,6 +354,17 @@ defmodule TuistWeb.SimulatorLive do
       end
 
     {:noreply, socket |> assign(deleting: false) |> put_flash(:error, action_error_message(reason))}
+  end
+
+  def handle_async(:keep_screenshot, {:ok, {:ok, _shot}}, socket) do
+    {:noreply, socket |> assign(capturing: false) |> load_artifacts()}
+  end
+
+  def handle_async(:keep_screenshot, _result, socket) do
+    {:noreply,
+     socket
+     |> assign(capturing: false)
+     |> put_flash(:error, dgettext("dashboard_sandboxes", "The screenshot could not be kept. Try again in a moment."))}
   end
 
   def handle_async(:view, {:ok, {:ok, view}}, socket) do
@@ -433,6 +523,19 @@ defmodule TuistWeb.SimulatorLive do
     |> start_async(:apps, fn -> Simulators.page_apps(simulator, session) end)
   end
 
+  # Agents add artifacts through the API, so the tab reads them as it opens.
+  defp load_artifacts_on_tab(socket, :artifacts), do: load_artifacts(socket)
+  defp load_artifacts_on_tab(socket, _tab), do: socket
+
+  # The tab shows the newest page; Load more reads the next one after the
+  # last shown, so captures made meanwhile don't shift it.
+  defp load_artifacts(%{assigns: %{selected_account: account, simulator_id: id}} = socket) do
+    assign(socket,
+      artifact_entries: account |> SimulatorArtifacts.list(id, limit: @artifacts_page) |> Artifacts.entries(account),
+      artifact_count: SimulatorArtifacts.count(account, id)
+    )
+  end
+
   def short_id(id), do: String.slice(id, 0, 8)
 
   @doc """
@@ -478,7 +581,8 @@ defmodule TuistWeb.SimulatorLive do
           "data-simulator-button" => "lock"
         }),
         control("screenshot", "photo", dgettext("dashboard_sandboxes", "Save screenshot"), nil, %{
-          "data-simulator-screenshot" => true
+          "data-simulator-screenshot" => true,
+          "phx-click" => "keep_screenshot"
         })
       ]
     ]

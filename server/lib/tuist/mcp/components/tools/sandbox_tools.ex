@@ -1166,7 +1166,7 @@ defmodule Tuist.MCP.Components.Tools.StopSimulatorRecording do
   @impl EMCP.Tool
   def description,
     do:
-      "Stop the recording `start_simulator_recording` started on a cloud simulator, by its `simulator_id`, and return a `url` to download the MP4 from for an hour, to show the user what happened. Fails with `not_recording` when no recording is running or kept. Requires an account member."
+      "Stop the recording `start_simulator_recording` started on a cloud simulator, by its `simulator_id`, and return a `url` to download the MP4 from for an hour, to show the user what happened. The recording, like the simulator's screenshots, also stays on its dashboard page (the `dashboard_url` of `open_simulator_view`, Artifacts tab) for 30 days, also after the simulator is deleted. Fails with `not_recording` when no recording is running or kept. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:stop_simulator_recording, conn, args)
 end

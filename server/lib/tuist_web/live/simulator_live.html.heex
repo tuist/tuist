@@ -11,13 +11,21 @@
 
   <div data-part="header">
     <div data-part="title">
-      <h1>{@simulator.device_type}</h1>
+      <h1>{@device.device_type}</h1>
       <.badge
         label={
-          if @simulator.platform == :android,
+          if @device.platform == :android,
             do: dgettext("dashboard_sandboxes", "Android emulator"),
             else: dgettext("dashboard_sandboxes", "iOS simulator")
         }
+        color="neutral"
+        style="light-fill"
+        size="medium"
+      />
+      <.badge
+        :if={is_nil(@simulator)}
+        id="simulator-deleted-badge"
+        label={dgettext("dashboard_sandboxes", "Deleted")}
         color="neutral"
         style="light-fill"
         size="medium"
@@ -53,7 +61,7 @@
     </div>
   </div>
 
-  <dl id="simulator-details" data-part="details">
+  <dl :if={@simulator} id="simulator-details" data-part="details">
     <div>
       <dt>{dgettext("dashboard_sandboxes", "Simulator ID")}</dt>
       <dd title={@simulator.id}>{@simulator.id}</dd>
@@ -110,22 +118,30 @@
 
   <.tab_menu_horizontal data-part="tabs">
     <.tab_menu_horizontal_item
+      :if={@simulator}
       id="simulator-tab-live"
       label={dgettext("dashboard_sandboxes", "Live view")}
       selected={@selected_tab == :live}
-      patch={~p"/#{@selected_account.name}/simulators/#{@simulator.id}"}
+      patch={~p"/#{@selected_account.name}/simulators/#{@simulator_id}"}
     />
     <.tab_menu_horizontal_item
+      :if={@simulator}
       id="simulator-tab-logs"
       label={dgettext("dashboard_sandboxes", "Logs")}
       selected={@selected_tab == :logs}
-      patch={~p"/#{@selected_account.name}/simulators/#{@simulator.id}?tab=logs"}
+      patch={~p"/#{@selected_account.name}/simulators/#{@simulator_id}?tab=logs"}
+    />
+    <.tab_menu_horizontal_item
+      id="simulator-tab-artifacts"
+      label={dgettext("dashboard_sandboxes", "Artifacts")}
+      selected={@selected_tab == :artifacts}
+      patch={~p"/#{@selected_account.name}/simulators/#{@simulator_id}?tab=artifacts"}
     />
   </.tab_menu_horizontal>
 
   <%!-- Both tabs stay rendered: the SimulatorScreen hook streams the device and
   follows the log, so hiding a tab keeps the stream and the log's lines. --%>
-  <div data-part="workspace" hidden={@selected_tab != :live}>
+  <div :if={@simulator} data-part="workspace" hidden={@selected_tab != :live}>
     <.card
       id="simulator-card"
       title={dgettext("dashboard_sandboxes", "Live view")}
@@ -376,7 +392,7 @@
     </div>
   </div>
 
-  <div data-part="logs-panel" hidden={@selected_tab != :logs}>
+  <div :if={@simulator} data-part="logs-panel" hidden={@selected_tab != :logs}>
     <.card
       id="simulator-logs-card"
       title={dgettext("dashboard_sandboxes", "App log")}
@@ -510,6 +526,10 @@
         </div>
       </.card_section>
     </.card>
+  </div>
+
+  <div :if={@selected_tab == :artifacts} data-part="artifacts-panel">
+    <Artifacts.list entries={@artifact_entries} count={@artifact_count} />
   </div>
 
   <.modal

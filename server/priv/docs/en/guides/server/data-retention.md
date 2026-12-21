@@ -79,6 +79,7 @@ Bazel indexed profile steps include nullable per-action remote queue, input-fetc
 | Webhook delivery history | No fixed deletion schedule |
 | External MCP tool listings and calls (usage measurements only) | 30 days for individual measurements, 12 months for daily aggregates |
 | Sandbox command records (command, working directory, status and exit code) | 7 days after the command finishes |
+| Cloud simulator screenshots and screen recordings | 30 days after they were taken, also after the simulator is deleted |
 | A sandbox's disks, memory and archive, including its commands' stdin, stdout and stderr | Until the sandbox is deleted. Tuist deletes a sandbox paused or errored for 14 days, with exceptions for Amp orbs and persistent sandboxes, which are kept until deleted, or for a persistent sandbox with a retention, until it has slept that many days. See <.localized_link href="/guides/features/sandboxes#security-retention">sandbox data retention</.localized_link> |
 
 Persistent detail URLs do not depend on a particular build remaining available. Their identity metadata can outlive individual observations, so a detail page may have no history in the selected period. New history is indexed from reports received after the feature is deployed; existing run-level history is not retroactively copied.

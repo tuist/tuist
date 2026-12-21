@@ -20,6 +20,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Simulators
@@ -603,10 +604,110 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     assert_received {:upload_url, upload_url}
     assert is_binary(upload_url) and upload_url != url
-    assert url =~ Tuist.Sandboxes.Uploads.object_prefix(account.id)
+    # Kept as the simulator's artifact, outliving the simulator.
+    assert url =~ SimulatorArtifacts.object_prefix(account.id)
+
+    assert [%{kind: :recording, size_bytes: 3_577_509, device_type: "iPhone 18 Pro"} = recording] =
+             SimulatorArtifacts.list(account, simulator.id)
+
+    assert upload_url =~ SimulatorArtifacts.key(recording)
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 11, stdout: "", stderr: ""}} end)
     assert {:error, :not_recording} = Query.run({:simulator, :record_stop}, account, args)
+    # A failed stop keeps nothing.
+    assert [_recording] = SimulatorArtifacts.list(account, simulator.id)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "", stderr: ""}} end)
+    assert {:ok, _} = Simulators.delete(Repo.get!(Simulator, simulator.id))
+    assert [%{id: id}] = SimulatorArtifacts.list(account, simulator.id)
+    assert id == recording.id
+  end
+
+  test "a simulator's screenshot is kept in the account's storage, and a storage failure still answers the capture" do
+    account = AccountsFixtures.account_fixture()
+    other = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    args = %{"simulator_id" => simulator.id}
+    test_pid = self()
+    jpeg = <<0xFF, 0xD8, 0xFF, 0xE0>> <> :crypto.strong_rand_bytes(64)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 0, stdout: "1206 2622\n" <> Base.encode64(jpeg), stderr: ""}}
+    end)
+
+    expect(Tuist.Storage, :put_object, fn key, content, actor ->
+      send(test_pid, {:put, key, content, actor.id})
+      :ok
+    end)
+
+    assert {:ok, %{data: data, width: 1206, height: 2622, target: "device"}} =
+             Query.run({:simulator, :screenshot}, account, args)
+
+    assert Base.decode64!(data) == jpeg
+
+    assert [%{kind: :screenshot, width: 1206, height: 2622, content_type: "image/jpeg"} = shot] =
+             SimulatorArtifacts.list(account, simulator.id)
+
+    assert shot.size_bytes == byte_size(jpeg)
+    assert_received {:put, key, ^jpeg, account_id}
+    assert {key, account_id} == {SimulatorArtifacts.key(shot), account.id}
+    assert String.starts_with?(key, SimulatorArtifacts.object_prefix(account.id) <> simulator.id <> "/")
+    # Another account sees none of them.
+    assert SimulatorArtifacts.list(other, simulator.id) == []
+    assert {:error, :artifact_not_found} = SimulatorArtifacts.get(other, shot.id)
+
+    # Agents also capture a simulator through the sandbox device tool, naming
+    # its host and session; a session that is no simulator keeps nothing.
+    stub(Tuist.Storage, :put_object, fn _key, _content, _actor -> :ok end)
+    device_args = %{"sandbox_id" => simulator.sandbox_id, "session" => simulator.id, "device" => simulator.device_id}
+    assert {:ok, %{width: 1206}} = Query.run(:screenshot, account, device_args)
+    assert [_, _] = SimulatorArtifacts.list(account, simulator.id)
+    assert {:ok, _} = Query.run(:screenshot, account, %{device_args | "session" => Ecto.UUID.generate()})
+    assert [_, _] = SimulatorArtifacts.list(account, simulator.id)
+
+    expect(Tuist.Storage, :put_object, fn _key, _content, _actor -> {:error, :unavailable} end)
+    assert {:ok, %{width: 1206}} = Query.run({:simulator, :screenshot}, account, args)
+    assert [_, _] = SimulatorArtifacts.list(account, simulator.id)
+  end
+
+  test "artifacts past their retention are deleted with their objects, and kept when storage refuses" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    now = DateTime.utc_now(:second)
+    days = SimulatorArtifacts.retention_days()
+
+    insert = fn age_days ->
+      Repo.insert!(%Tuist.Sandboxes.SimulatorArtifact{
+        id: Ecto.UUID.generate(),
+        account_id: account.id,
+        simulator_id: simulator.id,
+        platform: :ios,
+        device_type: "iPhone 18 Pro",
+        kind: :screenshot,
+        content_type: "image/jpeg",
+        size_bytes: 10,
+        inserted_at: DateTime.add(now, -age_days, :day)
+      })
+    end
+
+    expired = insert.(days + 1)
+    kept = insert.(days - 1)
+    test_pid = self()
+
+    expect(Tuist.Storage, :delete_objects, fn _keys, _actor -> {:error, :unavailable} end)
+    assert :ok = SimulatorArtifacts.delete_expired(now)
+    assert length(SimulatorArtifacts.list(account, simulator.id)) == 2
+
+    expect(Tuist.Storage, :delete_objects, fn keys, _actor ->
+      send(test_pid, {:deleted, keys})
+      :ok
+    end)
+
+    assert :ok = SimulatorArtifacts.delete_expired(now)
+    assert_received {:deleted, [key]}
+    assert key == SimulatorArtifacts.key(expired)
+    assert [%{id: id}] = SimulatorArtifacts.list(account, simulator.id)
+    assert id == kept.id
   end
 
   test "each Android emulator gets its own android Linux host, apart from the account's Macs, and installs APK Previews" do

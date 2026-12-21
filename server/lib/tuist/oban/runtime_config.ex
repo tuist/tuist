@@ -58,6 +58,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Sandboxes.Workers.ExpireSandboxesWorker},
     {"*/15 * * * *", Tuist.Sandboxes.Workers.MeterStorageWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ReapSimulatorsWorker},
+    {"15 5 * * *", Tuist.Sandboxes.Workers.SimulatorArtifactsRetentionWorker},
     {"*/5 * * * *", Tuist.Sandboxes.Workers.PauseLongRunningSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ShrinkCarveOutsWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ReleaseRemovedNodesWorker},

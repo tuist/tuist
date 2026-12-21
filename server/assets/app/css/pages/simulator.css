@@ -785,6 +785,89 @@
     font: var(--noora-font-weight-regular) var(--noora-font-body-small);
   }
 
+  /* The Artifacts tab: a grid of small tiles, each a preview above its
+     kind, age, size and download, with Load more below the newest page. */
+  & [data-part="artifacts-panel"] {
+    container-type: inline-size;
+  }
+
+  /* Column counts divide the page size (24, `@artifacts_page` in
+     `TuistWeb.SimulatorLive`), so each page ends on a full row. */
+  & [data-part="artifacts"] {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--noora-spacing-6);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    @container (width < 960px) {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    @container (width < 680px) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    @container (width < 480px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  & [data-part="artifacts-more"] {
+    display: flex;
+    justify-content: center;
+    margin-block-start: var(--noora-spacing-7);
+  }
+
+  & [data-part="artifact"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-4);
+    min-width: 0;
+
+    & [data-part="preview"] {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      border-radius: var(--noora-radius-4);
+      background: var(--noora-surface-background-secondary);
+      aspect-ratio: 9 / 16;
+      width: 100%;
+      overflow: hidden;
+
+      & img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+    }
+
+    & video[data-part="preview"] {
+      object-fit: contain;
+    }
+
+    /* Kind and age on the first row, size and Download on the second,
+       so every card lines up the same way. */
+    & [data-part="meta"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-3);
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+      & [data-part="row"] {
+        display: flex;
+        align-items: center;
+        gap: var(--noora-spacing-3);
+      }
+
+      & [data-part="download"] {
+        margin-inline-start: auto;
+      }
+    }
+  }
+
   /* The Logs tab follows the runner job's log: a toolbar above a recessed
      viewport with a time column and a message column per line. */
   & [data-part="logs-section"] {

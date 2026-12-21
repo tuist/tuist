@@ -2074,8 +2074,20 @@ socket, the poller and the caller share a replica:
   `crashes`, `crash`, `record_start`, `record_stop`): logs are always one
   app's process (the whole device logs about 70 MB/s), crash reports are the
   Mac's `.ips` files whose `coalitionName` names the device, and a recording
-  runs as a sandbox command, capped at 5 minutes, which stop uploads as a
-  sandbox upload and answers its download URL.
+  runs as a sandbox command, capped at 5 minutes, which stop uploads into the
+  account's storage and answers a download URL.
+  Recordings and device screenshots are kept as the simulator's artifacts
+  (`SimulatorArtifacts`, table `simulator_artifacts`, objects under
+  `simulator-artifacts/<account>/<simulator>/`): every stopped recording, and
+  every screenshot taken through the simulator endpoint, the
+  `get_sandbox_screenshot` tool naming a simulator's `session`
+  (`Simulators.keep_screenshot/3`) or the page's Save screenshot. Keeping a
+  screenshot never fails its capture. A row names its simulator without a
+  foreign key and copies its device type, so the page's Artifacts tab, which
+  plays and downloads them through hour-long signed URLs, still opens once the
+  simulator is gone, with that tab alone. They are deleted 30 days after
+  capture (`SimulatorArtifactsRetentionWorker`, daily) and with the account.
+  Nothing bills their storage.
   The simulated world and settings (`set_location`, `push`, `settings`,
   `status_bar`, `clipboard`, `set_clipboard`, `privacy`, `apps`) are thin
   `simctl` scripts, like the other verbs, so a per-simulator helper can take

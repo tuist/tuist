@@ -58,6 +58,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Runners.Profiles, as: RunnerProfiles
   alias Tuist.Runners.RemoteBuilds
   alias Tuist.Sandboxes.Archives, as: SandboxArchives
+  alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.ThreatIndicators
 
   require Logger
@@ -4109,6 +4110,10 @@ defmodule Tuist.Accounts do
   # Best-effort, like the cache-master purge.
   defp purge_account_sandbox_archives(account) do
     SandboxArchives.purge_account(account)
+    # Simulator screenshots and recordings sit under their own prefix, and
+    # their rows cascade with the account.
+    SimulatorArtifacts.purge_account(account)
+    :ok
   rescue
     e ->
       Logger.warning(

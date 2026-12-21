@@ -46,6 +46,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
   alias Tuist.Sandboxes.SimulatorActivity
+  alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Tasks
@@ -1209,28 +1210,74 @@ defmodule Tuist.Sandboxes.Simulators do
     do: on_device(simulator, &Devices.record_start(&1, device: simulator.device_id, session: simulator.id))
 
   @doc """
-  Stops the recording and puts it in the account's storage, as an upload
-  (`Uploads`), so it is deleted soon after its download `url` expires at
-  `expires_at`.
+  Stops the recording and keeps it as one of the simulator's artifacts
+  (`SimulatorArtifacts`), listed on its dashboard page for
+  `SimulatorArtifacts.retention_days/0`, after the simulator is gone too.
+  The download `url` expires at `expires_at`; the page signs new ones.
   """
   def record_stop(%Simulator{} = simulator) do
     account = Repo.get!(Account, simulator.account_id)
 
     on_device(simulator, fn host ->
-      upload = Uploads.create(account, host)
+      {artifact, upload_url} = SimulatorArtifacts.prepare_recording(simulator)
 
       with {:ok, %{size_bytes: size}} <-
-             Devices.record_stop(host, upload.upload_url, device: simulator.device_id, session: simulator.id) do
+             Devices.record_stop(host, upload_url, device: simulator.device_id, session: simulator.id),
+           {:ok, artifact} <- SimulatorArtifacts.record_uploaded(artifact, size) do
         {:ok,
          %{
            device: simulator.device_id,
            mime_type: "video/mp4",
            size_bytes: size,
-           url: upload.download_url,
-           expires_at: upload.expires_at
+           url: SimulatorArtifacts.url(artifact, account),
+           expires_at: DateTime.add(DateTime.utc_now(:second), SimulatorArtifacts.url_ttl_seconds())
          }}
       end
     end)
+  end
+
+  @doc """
+  Captures the simulator's device as a JPEG (`Devices.screenshot/2`) and
+  keeps a copy as one of its artifacts. Keeping it is best-effort: a storage
+  failure is logged and the capture still answers.
+  """
+  def screenshot(%Simulator{} = simulator) do
+    on_device(simulator, fn host ->
+      with {:ok, shot} <- Devices.screenshot(host, device: simulator.device_id, session: simulator.id) do
+        keep_screenshot(simulator, shot)
+        {:ok, shot}
+      end
+    end)
+  end
+
+  @doc """
+  Keeps a device screenshot taken through the sandbox device tools
+  (`get_sandbox_screenshot`) when its `session` names a simulator on
+  `sandbox`, as agents capture simulators that way. Anything else is left
+  alone.
+  """
+  def keep_screenshot(%Sandbox{simulator_host: true, id: sandbox_id}, session, shot) when is_binary(session) do
+    with {:ok, id} <- Ecto.UUID.cast(session),
+         %Simulator{} = simulator <- Repo.get_by(Simulator, id: id, sandbox_id: sandbox_id) do
+      keep_screenshot(simulator, shot)
+    end
+
+    :ok
+  end
+
+  def keep_screenshot(_sandbox, _session, _shot), do: :ok
+
+  defp keep_screenshot(%Simulator{} = simulator, shot) do
+    case SimulatorArtifacts.put_screenshot(simulator, shot) do
+      {:ok, _artifact} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: simulator screenshot not kept (#{simulator.id})", reason: inspect(reason))
+    end
+  rescue
+    e ->
+      Logger.warning("sandboxes: simulator screenshot not kept (#{simulator.id})", reason: Exception.message(e))
   end
 
   defp on_device(%Simulator{} = simulator, fun) do

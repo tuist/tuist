@@ -435,6 +435,7 @@ defmodule Tuist do
       Sandboxes.Router,
       Sandboxes.Sandbox,
       Sandboxes.Schemas,
+      Sandboxes.SimulatorArtifacts,
       Sandboxes.Simulators,
       Sandboxes.Uploads,
       # Customer-runner pool. The Tuist GitHub App fires

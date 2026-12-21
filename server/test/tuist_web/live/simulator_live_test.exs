@@ -12,6 +12,8 @@ defmodule TuistWeb.SimulatorLiveTest do
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.SimulatorArtifact
+  alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.Sandboxes.Simulators
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
@@ -635,5 +637,101 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert path == "/#{account.name}/simulators/#{created.id}"
 
     assert [%{action: "created", source: :dashboard, user_id: ^user_id}] = Simulators.activity(created)
+  end
+
+  test "the Artifacts tab plays and downloads kept recordings and screenshots, and outlives the simulator", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    artifact = fn kind, simulator_id, account_id ->
+      Repo.insert!(%SimulatorArtifact{
+        id: Ecto.UUID.generate(),
+        account_id: account_id,
+        simulator_id: simulator_id,
+        platform: :ios,
+        device_type: "iPhone 18 Pro",
+        kind: kind,
+        content_type: if(kind == :recording, do: "video/mp4", else: "image/jpeg"),
+        size_bytes: 2_000_000,
+        width: if(kind == :screenshot, do: 1206),
+        height: if(kind == :screenshot, do: 2622),
+        inserted_at: DateTime.utc_now(:second)
+      })
+    end
+
+    recording = artifact.(:recording, simulator.id, account.id)
+    screenshot = artifact.(:screenshot, simulator.id, account.id)
+    # Another account's artifact under the same id never shows.
+    foreign = artifact.(:screenshot, simulator.id, AccountsFixtures.account_fixture().id)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?tab=artifacts")
+    assert has_element?(view, "#simulator-artifact-#{recording.id} video[controls]")
+    assert has_element?(view, "#simulator-artifact-#{screenshot.id} img")
+    assert has_element?(view, "#simulator-artifact-#{screenshot.id}", "1206×2622")
+    refute has_element?(view, "#simulator-artifact-#{foreign.id}")
+
+    html = render(view)
+
+    [download] =
+      html
+      |> Floki.parse_document!()
+      |> Floki.find("#simulator-artifact-#{recording.id} a[href*='attachment']")
+      |> Floki.attribute("href")
+
+    assert download =~ SimulatorArtifacts.key(recording)
+
+    # The simulator is gone: its page keeps the artifacts and drops the device.
+    Repo.delete!(simulator)
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert has_element?(view, "#simulator-deleted-badge")
+    assert has_element?(view, "#simulator-artifact-#{recording.id}")
+    refute has_element?(view, "#simulator-device")
+    refute has_element?(view, "#simulator-tab-live")
+
+    Repo.delete_all(SimulatorArtifact)
+    assert_raise NotFoundError, fn -> live(conn, ~p"/#{account.name}/simulators/#{simulator.id}") end
+  end
+
+  test "the Artifacts tab shows the newest 24 and loads the rest on request", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    # Captured in the same second, so the next page must continue by id too.
+    at = DateTime.utc_now(:second)
+
+    ids =
+      for _ <- 1..26 do
+        Repo.insert!(%SimulatorArtifact{
+          id: Ecto.UUID.generate(),
+          account_id: account.id,
+          simulator_id: simulator.id,
+          platform: :ios,
+          device_type: "iPhone 18 Pro",
+          kind: :screenshot,
+          content_type: "image/jpeg",
+          size_bytes: 1_000,
+          inserted_at: at
+        }).id
+      end
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?tab=artifacts")
+
+    shown = fn ->
+      view |> render() |> Floki.parse_document!() |> Floki.find("[id^='simulator-artifact-'][data-part='artifact']")
+    end
+
+    assert length(shown.()) == 24
+    assert has_element?(view, "#simulator-artifacts-card", "Artifacts · 26")
+    assert has_element?(view, "#simulator-artifacts-load-more", "Load more")
+
+    view |> element("#simulator-artifacts-load-more") |> render_click()
+
+    rendered =
+      shown.() |> Enum.flat_map(&Floki.attribute(&1, "id")) |> Enum.map(&String.trim_leading(&1, "simulator-artifact-"))
+
+    assert Enum.sort(rendered) == Enum.sort(ids)
+    refute has_element?(view, "#simulator-artifacts-load-more")
   end
 end

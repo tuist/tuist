@@ -237,6 +237,8 @@ defmodule Tuist.Sandboxes.Query do
       case action do
         :device_input -> with {:ok, host} <- find(account, params), do: DeviceActions.input(host, params, helper: found)
         :device_ui -> with {:ok, host} <- find(account, params), do: DeviceActions.describe(host, params, helper: found)
+        # Kept as one of the simulator's artifacts, too.
+        :screenshot -> simulator_screenshot(found)
         action -> run(action, account, params)
       end
     end
@@ -328,6 +330,8 @@ defmodule Tuist.Sandboxes.Query do
 
     with {:ok, found} <- find(account, params),
          {:ok, shot} <- Devices.screenshot(found, target: target, device: params["device"], session: params["session"]) do
+      if target == :device, do: Simulators.keep_screenshot(found, params["session"], shot)
+
       {:ok,
        Map.merge(shot, %{
          target: Atom.to_string(target),
@@ -1939,6 +1943,11 @@ defmodule Tuist.Sandboxes.Query do
   defp command_result(error, _fun), do: error
 
   # A device action on a cloud simulator's `session` keeps the simulator.
+  defp simulator_screenshot(simulator) do
+    with {:ok, shot} <- Simulators.screenshot(simulator),
+         do: {:ok, Map.merge(shot, %{target: "device", device: simulator.device_id})}
+  end
+
   defp find(account, params) do
     with {:ok, id} <- uuid(params["sandbox_id"]),
          {:ok, found} <- Sandboxes.get_sandbox(account, id) do
