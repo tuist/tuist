@@ -202,18 +202,25 @@ extension SandboxCommandService {
             return try output(try await open(), options: options) { $0.websocket_url }
         }
         #if os(macOS)
-            // The device type picks the window's frame; a failed lookup only costs the frame and the subtitle.
+            // The device type picks Xcode's frame for the window, and the platform its controls; a failed lookup
+            // only costs those and the subtitle, and the view's own frame still draws the device.
             let simulators = try? await simulatorsService.listSimulators(accountHandle: accountHandle, serverURL: serverURL)
             let simulator = simulators?.first(where: { $0.id == simulatorID })
             Noora.current.passthrough("Showing simulator \(simulatorID). Closing the window leaves it running.\n")
             try await SimulatorWindow.show(
                 title: simulator?.device_type ?? "Simulator \(simulatorID.prefix(8))",
                 subtitle: simulator?.runtime ?? "",
-                deviceType: simulator?.device_type
+                deviceType: simulator?.device_type,
+                platform: simulator?.platform
             ) {
                 let view = try await open()
                 guard let url = URL(string: view.websocket_url) else { throw URLError(.badURL) }
-                return .init(url: url, accessToken: view.access_token, streamToken: view.stream_token)
+                return .init(
+                    url: url,
+                    accessToken: view.access_token,
+                    streamToken: view.stream_token,
+                    frame: view.frame.map(SimulatorFrame.init)
+                )
             }
         #else
             throw SandboxCommandError.simulatorWindowUnsupported
@@ -634,3 +641,22 @@ private struct SimulatorURLOpened: Codable {
     let id: String
     let url: String
 }
+
+#if os(macOS)
+    extension SimulatorFrame {
+        init(_ frame: ServerSimulatorView.framePayload) {
+            self.init(
+                kind: frame.kind,
+                screenWidth: frame.screen_width,
+                screenHeight: frame.screen_height,
+                bezelX: frame.bezel_x,
+                bezelY: frame.bezel_y,
+                radius: frame.radius,
+                bodyRadius: frame.body_radius,
+                homeButton: frame.home_button,
+                cutout: frame.cutout.map { .init(kind: $0.kind, width: $0.width, height: $0.height, top: $0.top) },
+                buttons: frame.buttons.map { .init(side: $0.side, start: $0.start, length: $0.length) }
+            )
+        }
+    }
+#endif

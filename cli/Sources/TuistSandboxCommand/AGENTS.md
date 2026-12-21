@@ -65,7 +65,10 @@
   the view for a fresh access token, five times in a row at most. `--json` prints the view instead,
   and is the only form off macOS. The window opens before the view does, with a spinner until the first
   frame, and draws the device's frame from Xcode's DeviceKit chrome (`DeviceChrome`, read from the device
-  type's `capabilities.plist` and `chrome.json`), so a Mac without Xcode gets a plain rounded screen.
+  type's `capabilities.plist` and `chrome.json`), or else from the view's `frame` (`DeviceChrome.drawn`, the
+  dashboard's `Tuist.Sandboxes.DeviceFrame`), as for an Android emulator or a Mac without Xcode. An Android
+  emulator's window has the dashboard's Android controls: Back (⌘⌫), Home and App Switcher, and no Rotate or
+  Shake, which emuview rejects.
   `simulator create --open` opens it after the create. The window copies Simulator.app: a clear window
   whose content is the device's frame under a title bar (`TitlebarBackdropView` draws its material) with the
   device and runtime on the left and Home, Save Screen, Record Screen and Rotate as a trailing titlebar

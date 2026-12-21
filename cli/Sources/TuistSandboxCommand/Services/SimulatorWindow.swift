@@ -23,14 +23,18 @@
             let url: URL
             let accessToken: String
             let streamToken: String
+            /// The frame the window draws when Xcode has none for the device; nil from servers that predate it.
+            let frame: SimulatorFrame?
         }
 
         /// Shows the window, opens the view behind its spinner, and runs until the window closes; throws what
-        /// ended it otherwise. `subtitle` is the runtime, such as "iOS 27.2", under the device's name.
+        /// ended it otherwise. `subtitle` is the runtime, such as "iOS 27.2", under the device's name. An `android`
+        /// `platform` gets Android's controls: Back, Home and the app switcher, and no rotating or shaking.
         static func show(
             title: String,
             subtitle: String,
             deviceType: String?,
+            platform: String?,
             open: @escaping @Sendable () async throws -> Endpoint
         ) async throws {
             try await MainActor.run {
@@ -42,6 +46,7 @@
                     title: title,
                     subtitle: subtitle,
                     chrome: deviceType.flatMap(DeviceChrome.load),
+                    android: platform == "android",
                     open: open
                 )
                 app.mainMenu = viewer.mainMenu()
@@ -53,6 +58,7 @@
         }
 
         private let title: String
+        private let android: Bool
         private let open: @Sendable () async throws -> Endpoint
         private let window: NSWindow
         private let rotator: RotatingView
@@ -97,9 +103,11 @@
             title: String,
             subtitle: String,
             chrome: DeviceChrome?,
+            android: Bool,
             open: @escaping @Sendable () async throws -> Endpoint
         ) {
             self.title = title
+            self.android = android
             self.open = open
             device = DeviceView(chrome: chrome)
             rotator = RotatingView(content: device)
@@ -119,7 +127,7 @@
             // stays whole on a window as narrow as the device, where toolbar items fold into an overflow menu.
             window.toolbar = NSToolbar(identifier: "simulator")
             window.toolbarStyle = .unifiedCompact
-            let buttons = NSStackView(views: Self.titlebarButtons.map { entry in
+            let buttons = NSStackView(views: (android ? Self.androidTitlebarButtons : Self.titlebarButtons).map { entry in
                 let button = NSButton(
                     image: NSImage(systemSymbolName: entry.symbol, accessibilityDescription: entry.title) ?? NSImage(),
                     target: self,
@@ -174,6 +182,7 @@
                     Self.onMain { [weak self] in
                         guard let self, !closed else { return }
                         screen.showStatus("Connecting…")
+                        if device.chrome == nil, let frame = endpoint.frame { applyChrome(.drawn(frame)) }
                         connect(endpoint)
                     }
                 } catch {
@@ -184,6 +193,13 @@
                     }
                 }
             }
+        }
+
+        /// Draws the server's frame once the view brings it, and gives the window its shape.
+        private func applyChrome(_ chrome: DeviceChrome) {
+            device.apply(chrome)
+            shape = sideways ? NSSize(width: chrome.size.height, height: chrome.size.width) : chrome.size
+            window.setContentSize(windowSize(forHeight: window.frame.height))
         }
 
         // MARK: Connection
@@ -550,6 +566,7 @@
 
         // MARK: Device menu and control bar
 
+        @objc private func pressBack() { button("back") }
         @objc private func pressHome() { button("home") }
         @objc private func pressLock() { button("lock") }
         @objc private func rotateLeft() { send(["t": "rotate", "dir": "left"]) }
@@ -705,7 +722,18 @@
         private static let arrowLeft = String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!))
         private static let arrowRight = String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
 
-        /// The Device menu, with Simulator.app's shortcuts, in groups.
+        /// The Device menu, with Simulator.app's shortcuts, in groups. An Android emulator's has Back, with the Android
+        /// Emulator's shortcut, and no rotating or shaking, which emuview can't do yet.
+        private static func actions(android: Bool) -> [[Action]] {
+            android ? androidActions : actions
+        }
+
+        private static let androidActions: [[Action]] = [
+            [
+                Action(title: "Back", selector: #selector(SimulatorWindow.pressBack), key: "\u{8}", modifiers: [.command]),
+            ] + actions[0],
+        ] + actions.dropFirst(2)
+
         private static let actions: [[Action]] = [
             [
                 Action(title: "Home", selector: #selector(SimulatorWindow.pressHome), key: "h", modifiers: [.command, .shift]),
@@ -784,7 +812,7 @@
                 .separator(),
                 item("Quit \(name)", #selector(SimulatorWindow.closeWindow), "q"),
             ]))
-            let device = Self.actions.enumerated().flatMap { index, group in
+            let device = Self.actions(android: android).enumerated().flatMap { index, group in
                 (index > 0 ? [NSMenuItem.separator()] : []) + group.map { item($0.title, $0.selector, $0.key, $0.modifiers) }
             }
             main.addItem(submenu("Device", device))
@@ -807,6 +835,16 @@
             TitlebarButton(symbol: "camera", title: "Save Screen", selector: #selector(SimulatorWindow.saveScreenshot)),
             TitlebarButton(symbol: "record.circle", title: "Record Screen", selector: #selector(SimulatorWindow.toggleRecording)),
             TitlebarButton(symbol: "rotate.left", title: "Rotate", selector: #selector(SimulatorWindow.rotateLeft)),
+        ]
+
+        /// The dashboard's Android controls (`TuistWeb.SimulatorLive.device_control_groups/1`): Back, Home and the app
+        /// switcher in Android's order, then Save Screen. Recording stays in the Device menu: a fifth button leaves no
+        /// room for the title on a window as narrow as a phone.
+        private static let androidTitlebarButtons = [
+            TitlebarButton(symbol: "chevron.backward", title: "Back", selector: #selector(SimulatorWindow.pressBack)),
+            TitlebarButton(symbol: "house", title: "Home", selector: #selector(SimulatorWindow.pressHome)),
+            TitlebarButton(symbol: "square.on.square", title: "App Switcher", selector: #selector(SimulatorWindow.appSwitcher)),
+            TitlebarButton(symbol: "camera", title: "Save Screen", selector: #selector(SimulatorWindow.saveScreenshot)),
         ]
 
         /// Shift, Option, Control and Caps Lock, by side. Command stays on this Mac for the shortcuts above.
@@ -1024,6 +1062,8 @@
         let screen: NSRect
         let cornerRadius: CGFloat
         let buttons: [Button]
+        /// Drawn over the screen, such as a camera cutout; nil for Xcode's chrome, whose screen shows its own.
+        var overlay: NSImage?
 
         static func load(deviceType: String) -> DeviceChrome? {
             let resources = "/Library/Developer/CoreSimulator/Profiles/DeviceTypes/\(deviceType).simdevicetype/Contents/Resources"
@@ -1073,6 +1113,217 @@
                 buttons: buttons
             )
         }
+
+        /// The frame the dashboard draws (`Tuist.Sandboxes.DeviceFrame`), for a device Xcode has no chrome for, such
+        /// as an Android emulator, or a Mac without Xcode: the same bezels, corners, cutout and side buttons, in the
+        /// same colors. The top button, or else the first on the right, is the side button (`power`).
+        static func drawn(_ frame: SimulatorFrame) -> DeviceChrome {
+            // Units of a screen 800 tall; DeviceView scales them to the window.
+            let height: CGFloat = 800
+            let screenSize = NSSize(
+                width: height * CGFloat(frame.screenWidth) / CGFloat(max(1, frame.screenHeight)),
+                height: height
+            )
+            let bezel = NSSize(width: frame.bezelX * height, height: frame.bezelY * height)
+            let body = NSSize(width: screenSize.width + 2 * bezel.width, height: height + 2 * bezel.height)
+            let thickness = (0.0045 * height).rounded(.up)
+            let hasTop = frame.buttons.contains { $0.side == "top" }
+            let compositeRect = NSRect(origin: NSPoint(x: thickness, y: hasTop ? thickness : 0), size: body)
+            let buttons = sideButtons(frame.buttons, around: compositeRect, thickness: thickness)
+            let homeButton = frame.homeButton
+                ? (center: NSPoint(x: body.width / 2, y: body.height - bezel.height / 2), diameter: 0.1 * height)
+                : nil
+            return DeviceChrome(
+                composite: Self.body(
+                    size: body,
+                    radius: frame.bodyRadius * height,
+                    android: frame.kind == "pixel" || frame.kind == "android-tablet",
+                    homeButton: homeButton
+                ),
+                size: NSSize(width: body.width + 2 * thickness, height: body.height + (hasTop ? thickness : 0)),
+                compositeRect: compositeRect,
+                screen: NSRect(
+                    origin: NSPoint(x: compositeRect.minX + bezel.width, y: compositeRect.minY + bezel.height),
+                    size: screenSize
+                ),
+                cornerRadius: frame.radius * height,
+                buttons: buttons,
+                overlay: frame.cutout.map { cutout($0, screen: screenSize) }
+            )
+        }
+
+        /// The side buttons outside `body`'s edges, `thickness` deep.
+        private static func sideButtons(
+            _ buttons: [SimulatorFrame.SideButton],
+            around body: NSRect,
+            thickness: CGFloat
+        ) -> [Button] {
+            let power = buttons.firstIndex { $0.side == "top" } ?? buttons.firstIndex { $0.side == "right" }
+            return buttons.enumerated().map { index, button in
+                let start = CGFloat(button.start) / 100
+                let length = CGFloat(button.length) / 100
+                let rect = switch button.side {
+                case "top":
+                    NSRect(x: body.minX + start * body.size.width, y: 0, width: length * body.size.width, height: thickness)
+                case "left":
+                    NSRect(x: 0, y: body.minY + start * body.size.height, width: thickness, height: length * body.size.height)
+                default:
+                    NSRect(
+                        x: body.maxX,
+                        y: body.minY + start * body.size.height,
+                        width: thickness,
+                        height: length * body.size.height
+                    )
+                }
+                return Button(
+                    name: index == power ? "power" : "button",
+                    image: sideButton(rect.size, side: button.side),
+                    rect: rect
+                )
+            }
+        }
+
+        /// The camera cutout over the screen: a pill for the Dynamic Island and a punch hole, else a notch.
+        private static func cutout(_ cutout: SimulatorFrame.Cutout, screen: NSSize) -> NSImage {
+            NSImage(size: screen, flipped: true) { _ in
+                let size = NSSize(width: cutout.width * screen.height, height: cutout.height * screen.height)
+                let rect = NSRect(
+                    origin: NSPoint(x: (screen.width - size.width) / 2, y: cutout.top * screen.height),
+                    size: size
+                )
+                let path = if cutout.kind == "notch" {
+                    notch(rect)
+                } else {
+                    NSBezierPath(roundedRect: rect, xRadius: size.height / 2, yRadius: size.height / 2)
+                }
+                NSColor.black.setFill()
+                path.fill()
+                return true
+            }
+        }
+
+        private static func color(_ hex: UInt32) -> NSColor {
+            NSColor(
+                srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
+                green: CGFloat(hex >> 8 & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1
+            )
+        }
+
+        /// The body under the screen, as `simulator.css` draws `[data-part="device"]`: a dark gradient with a light
+        /// rim, an aluminium one on a Pixel.
+        private static func body(
+            size: NSSize,
+            radius: CGFloat,
+            android: Bool,
+            homeButton: (center: NSPoint, diameter: CGFloat)?
+        ) -> NSImage {
+            NSImage(size: size, flipped: true) { _ in
+                let bounds = NSRect(origin: .zero, size: size)
+                let gradient = android
+                    ? NSGradient(colorsAndLocations: (color(0x2F3134), 0), (color(0x1B1C1E), 0.45), (color(0x121314), 1))
+                    : NSGradient(colorsAndLocations: (color(0x3A3A3C), 0), (color(0x1C1C1E), 0.4), (color(0x111113), 1))
+                gradient?.draw(in: NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius), angle: android ? 70 : 55)
+                // `simulator.css`'s inset shadows: a 4 point band, and the rim over its outer edge.
+                let (rim, rimWidth, band) = android ? (color(0x5A5D63), 2.0, color(0x202124)) : (
+                    color(0x48484A),
+                    1.5,
+                    color(0x1C1C1E)
+                )
+                for (stroke, width) in [(band, 4.0), (rim, rimWidth)] {
+                    let inset = width / 2
+                    let path = NSBezierPath(
+                        roundedRect: bounds.insetBy(dx: inset, dy: inset),
+                        xRadius: max(0, radius - inset),
+                        yRadius: max(0, radius - inset)
+                    )
+                    path.lineWidth = width
+                    stroke.setStroke()
+                    path.stroke()
+                }
+                if let homeButton {
+                    let ring = NSBezierPath(ovalIn: NSRect(
+                        x: homeButton.center.x - homeButton.diameter / 2,
+                        y: homeButton.center.y - homeButton.diameter / 2,
+                        width: homeButton.diameter,
+                        height: homeButton.diameter
+                    ).insetBy(dx: 0.75, dy: 0.75))
+                    ring.lineWidth = 1.5
+                    color(0x48484A).setStroke()
+                    ring.stroke()
+                }
+                return true
+            }
+        }
+
+        /// Lighter toward the outside, as `simulator.css` shades `[data-part="side-button"]`.
+        private static func sideButton(_ size: NSSize, side: String) -> NSImage {
+            let angle: CGFloat = switch side {
+            case "left": 180
+            case "top": -90
+            default: 0
+            }
+            return NSImage(size: size, flipped: true) { rect in
+                let radius = min(rect.width, rect.height) / 2
+                NSGradient(starting: color(0x2C2C2E), ending: color(0x48484A))?
+                    .draw(in: NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius), angle: angle)
+                return true
+            }
+        }
+
+        /// A notch: square top corners against the screen's edge, round bottom ones.
+        private static func notch(_ rect: NSRect) -> NSBezierPath {
+            let radius = 0.6 * rect.height
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: rect.minX, y: rect.minY))
+            path.line(to: NSPoint(x: rect.maxX, y: rect.minY))
+            path.line(to: NSPoint(x: rect.maxX, y: rect.maxY - radius))
+            path.appendArc(
+                withCenter: NSPoint(x: rect.maxX - radius, y: rect.maxY - radius),
+                radius: radius,
+                startAngle: 0,
+                endAngle: 90
+            )
+            path.line(to: NSPoint(x: rect.minX + radius, y: rect.maxY))
+            path.appendArc(
+                withCenter: NSPoint(x: rect.minX + radius, y: rect.maxY - radius),
+                radius: radius,
+                startAngle: 90,
+                endAngle: 180
+            )
+            path.close()
+            return path
+        }
+    }
+
+    /// The device frame the server sends with the view (`Tuist.Sandboxes.DeviceFrame`): lengths are fractions of the
+    /// screen's height in its native orientation, and a button's `start` and `length` percentages of the frame along
+    /// its side.
+    struct SimulatorFrame: Sendable {
+        struct Cutout: Sendable {
+            let kind: String
+            let width: CGFloat
+            let height: CGFloat
+            let top: CGFloat
+        }
+
+        struct SideButton: Sendable {
+            let side: String
+            let start: Double
+            let length: Double
+        }
+
+        let kind: String
+        let screenWidth: Int
+        let screenHeight: Int
+        let bezelX: CGFloat
+        let bezelY: CGFloat
+        let radius: CGFloat
+        let bodyRadius: CGFloat
+        let homeButton: Bool
+        let cutout: Cutout?
+        let buttons: [SideButton]
     }
 
     /// The window's content: a material under the title bar, which the window's clear background leaves bare, and the
@@ -1147,40 +1398,52 @@
     }
 
     /// The device: its frame and side buttons, when there is a frame, with the screen inset and rounded, all scaling
-    /// together with the window. Clicking a side button calls `onButton` with its chrome name, such as `power`.
+    /// together with the window. Clicking a side button calls `onButton` with its chrome name, such as `power`. The
+    /// chrome can arrive after the window opens (`apply(_:)`), with the server's frame.
     final class DeviceView: NSView {
-        let chrome: DeviceChrome?
+        private(set) var chrome: DeviceChrome?
         let screen = SimulatorScreenView()
         var onButton: ((String) -> Void)?
         private let frameLayer = CALayer()
-        private let buttonLayers: [CALayer]
+        private var buttonLayers: [CALayer] = []
+        /// Above the screen, for a cutout; passes clicks through to it.
+        private let overlay = PassthroughLayerView()
         private var factor: CGFloat = 1
         private var origin = CGPoint.zero
 
         init(chrome: DeviceChrome?) {
-            self.chrome = chrome
-            buttonLayers = chrome?.buttons.map { button in
-                let layer = CALayer()
-                layer.contents = button.image
-                layer.contentsGravity = .resize
-                return layer
-            } ?? []
             super.init(frame: .zero)
             wantsLayer = true
             layer?.backgroundColor = NSColor.clear.cgColor
-            if let chrome {
-                buttonLayers.forEach { layer?.addSublayer($0) }
-                frameLayer.contents = chrome.composite
-                frameLayer.contentsGravity = .resize
-                layer?.addSublayer(frameLayer)
-            }
+            frameLayer.contentsGravity = .resize
+            layer?.addSublayer(frameLayer)
             addSubview(screen)
+            addSubview(overlay)
+            apply(chrome)
         }
 
         @available(*, unavailable)
         required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
         override var isFlipped: Bool { true }
+
+        func apply(_ chrome: DeviceChrome?) {
+            self.chrome = chrome
+            buttonLayers.forEach { $0.removeFromSuperlayer() }
+            buttonLayers = chrome?.buttons.map { button in
+                let layer = CALayer()
+                layer.contents = button.image
+                layer.contentsGravity = .resize
+                self.layer?.insertSublayer(layer, below: frameLayer)
+                return layer
+            } ?? []
+            frameLayer.contents = chrome?.composite
+            frameLayer.isHidden = chrome == nil
+            overlay.layer?.contents = chrome?.overlay
+            overlay.isHidden = chrome?.overlay == nil
+            if chrome == nil { screen.layer?.cornerRadius = 0 }
+            needsLayout = true
+        }
 
         /// Presses a side button, or drags the window by its frame like Simulator.app.
         override func mouseDown(with event: NSEvent) {
@@ -1221,7 +1484,22 @@
             screen.frame = scaled(chrome.screen)
             screen.layer?.cornerRadius = chrome.cornerRadius * factor
             screen.layer?.masksToBounds = true
+            overlay.frame = screen.frame
             CATransaction.commit()
         }
+    }
+
+    /// A layer-backed view that draws its layer's contents and lets clicks reach the view under it.
+    final class PassthroughLayerView: NSView {
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.contentsGravity = .resize
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_: NSPoint) -> NSView? { nil }
     }
 #endif
