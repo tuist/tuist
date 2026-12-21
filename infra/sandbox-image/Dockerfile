@@ -112,7 +112,11 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
-    go vet ./... && go test ./...
+    go vet ./... && \
+    # sbx-macos is the bridge of Tart guests on rack Macs, not of this image.
+    # Its fencing tests need an init that reaps orphans, which a build step
+    # lacks; the provider image workflow runs them on macOS.
+    go test $(go list ./... | grep -v /cmd/sbx-macos)
 ARG VERSION
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
