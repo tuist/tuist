@@ -3343,6 +3343,11 @@ sandboxes:
     # hold them all.
     # Empty follows the same released, digest-pinned image as the CI pool.
     image: ""
+    # The linux-arm64 template's image (.github/workflows/linux-sandbox-image.yml),
+    # an arm64 Ubuntu sandbox with /dev/kvm through nested virtualization.
+    # Rack hosts on M3 or later serve it; empty serves no Linux template. The
+    # server offers it only to accounts with :apple_silicon_linux_sandboxes.
+    linuxImage: ""
     # Pre-booted 8 vCPU sandbox VMs that a create of the same image and shape
     # claims instead of cold-booting. Each image and entry of `memoryMB`
     # (8192, 16384 or 24576) is a RunnerPool on `fleetSelector` (default: the

@@ -46,6 +46,9 @@ func (t *TartRuntime) snapshotDirectory(id string) string {
 // after its checkpoint, into the snapshot id. Saving an id that exists
 // answers it unchanged, so a retried save whose answer was lost succeeds.
 func (t *TartRuntime) SaveDisks(ctx context.Context, r *Record, id string) (protocol.DiskSnapshotInfo, error) {
+	if linuxTemplate(r.Template) {
+		return protocol.DiskSnapshotInfo{}, errLinuxCheckpoint
+	}
 	if info, err := t.DiskSnapshot(id); err == nil {
 		return info, nil
 	} else if !errors.Is(err, errSnapshotNotFound) {

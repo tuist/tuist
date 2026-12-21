@@ -305,7 +305,7 @@ func (t *TartRuntime) bridgeStream(ctx context.Context, r *Record, req map[strin
 		return nil, err
 	}
 	c := t.client(r)
-	cmd := exec.CommandContext(ctx, c.Binary, "exec", "-i", r.VMName(), "/bin/sh", "-c", guestBridge)
+	cmd := exec.CommandContext(ctx, c.Binary, "exec", "-i", r.VMName(), "/bin/sh", "-c", r.bridge())
 	cmd.Env = append(os.Environ(), "TART_HOME="+c.HomeDir)
 	cmd.WaitDelay = time.Second
 	stdin, err := cmd.StdinPipe()

@@ -544,7 +544,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		// Adopt the new Pod's identity before preparing any images. A server
 		// rollout may close the socket during a cold pull, and the deleted
 		// control Pod can no longer mint the token needed to reconnect.
-		configured := cfg.templates()
+		configured := hostTemplates(cfg.templates(), nestedVirtualization())
 		tartRuntime, _ := m.Runtime.(*TartRuntime)
 		if err = atomicFile(filepath.Join(s.Root, "config.json"), []byte(control.Annotations[ConfigAnnotation])); err != nil {
 			return err
@@ -917,6 +917,9 @@ func validateConfig(cfg Config) error {
 			return errors.New("sandbox requires uniquely named templates and versioned images")
 		}
 		seen[t.Template] = true
+	}
+	if linuxTemplate(cfg.Template) {
+		return errors.New("the default sandbox template must be a macOS template")
 	}
 	// A kubelet that only reads Image and Template serves the default.
 	if len(cfg.Templates) > 0 && (cfg.Templates[0].Template != cfg.Template || cfg.Templates[0].Image != cfg.Image) {

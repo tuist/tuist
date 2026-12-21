@@ -187,6 +187,9 @@ func (t *TartRuntime) options(r *Record) tart.RunOptions {
 	if r.CheckoutShare != "" {
 		shares = append(shares, checkoutShareName+":"+r.CheckoutShare)
 	}
+	if linuxTemplate(r.Template) {
+		return tart.RunOptions{Nested: true, DetachedLogs: true, SharedDirs: shares}
+	}
 	return tart.RunOptions{Suspendable: true, DetachedLogs: true, SharedDirs: shares}
 }
 
@@ -251,6 +254,9 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	source, snapshot := image, protocol.DiskSnapshotInfo{}
 	if r.FromDiskSnapshot != "" {
 		var err error
+		if linuxTemplate(r.Template) {
+			return errLinuxCheckpoint
+		}
 		if snapshot, err = t.DiskSnapshot(r.FromDiskSnapshot); err != nil {
 			return err
 		}
@@ -273,18 +279,24 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	if err := c.Set(ctx, r.VMName(), r.VCPUs, r.MemoryMB); err != nil {
 		return err
 	}
-	t.setDisplay(ctx, c, r)
+	linux := linuxTemplate(r.Template)
+	if !linux {
+		t.setDisplay(ctx, c, r)
+	}
 	if err := t.checkDisk(ctx, r); err != nil {
 		return err
 	}
-	if err := c.RegenerateIdentity(ctx, r.VMName()); err != nil {
-		return err
+	if !linux {
+		if err := c.RegenerateIdentity(ctx, r.VMName()); err != nil {
+			return err
+		}
 	}
 	if err := t.writeEnv(c.HomeDir, r); err != nil {
 		return err
 	}
 	// Without the cache the VM boots without a share, and its sessions clone.
-	if t.Checkouts != nil {
+	// Checkouts are paths in the macOS guest.
+	if t.Checkouts != nil && !linux {
 		if share, err := t.Checkouts.SandboxShare(r.envName()); err == nil {
 			r.CheckoutShare = share
 		} else {
@@ -301,6 +313,12 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	lap("guest_ready")
 	phases = append(phases, "probes", strings.Join(probes, ","))
 	if err != nil {
+		return err
+	}
+	if linux {
+		_, err = c.Exec(ctx, r.VMName(), "/bin/sh", "-c", linuxWorkspace)
+		r.WorkspaceVolumeGB = r.WorkspaceGB
+		lap("workspace")
 		return err
 	}
 	// The switch runs beside the rest of the boot: on a guest that just booted
@@ -395,9 +413,15 @@ func (t *TartRuntime) Claim(ctx context.Context, r *Record) error {
 		}
 	}
 	workspace := time.Since(start)
-	t.nameGuest(ctx, r)
+	if linuxTemplate(r.Template) {
+		t.nameLinuxGuest(ctx, r)
+	} else {
+		t.nameGuest(ctx, r)
+	}
 	name := time.Since(start) - workspace
-	t.selectXcode(ctx, r)
+	if !linuxTemplate(r.Template) {
+		t.selectXcode(ctx, r)
+	}
 	xcode := time.Since(start) - workspace - name
 	_, err := t.control(ctx, r, "status")
 	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "name_ms", name.Milliseconds(), "xcode_ms", xcode.Milliseconds(), "status_ms", (time.Since(start) - workspace - name - xcode).Milliseconds())
@@ -723,6 +747,9 @@ func (t *TartRuntime) syncGuest(ctx context.Context, r *Record) {
 	}
 }
 func (t *TartRuntime) Save(ctx context.Context, r *Record) error {
+	if linuxTemplate(r.Template) {
+		return errLinuxCheckpoint
+	}
 	if err := t.checkDisk(ctx, r); err != nil {
 		return err
 	}
@@ -995,7 +1022,7 @@ func (t *TartRuntime) guest(ctx context.Context, r *Record, request any, out fun
 		return result, err
 	}
 	c := t.client(r)
-	cmd := exec.CommandContext(ctx, c.Binary, "exec", "-i", r.VMName(), "/bin/sh", "-c", guestBridge)
+	cmd := exec.CommandContext(ctx, c.Binary, "exec", "-i", r.VMName(), "/bin/sh", "-c", r.bridge())
 	cmd.Env = append(os.Environ(), "TART_HOME="+c.HomeDir)
 	cmd.Stdin = strings.NewReader(string(data) + "\n")
 	cmd.WaitDelay = time.Second

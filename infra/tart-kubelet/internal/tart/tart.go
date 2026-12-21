@@ -439,6 +439,11 @@ type RunOptions struct {
 	// API. Keep this and all disk/share attachments identical across resumptions.
 	Suspendable bool
 
+	// Nested exposes virtualization extensions to a Linux guest (`tart run
+	// --nested`, Apple Silicon M3 or later on macOS 15 or later), so the guest
+	// gets /dev/kvm. Apple offers it to Linux guests only.
+	Nested bool
+
 	// SharedDirs are Tart --dir mounts, for example env:/path:ro.
 	SharedDirs []string
 
@@ -514,6 +519,9 @@ func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOpti
 	args := []string{"run", name}
 	if opts.Suspendable {
 		args = append(args, "--suspendable")
+	}
+	if opts.Nested {
+		args = append(args, "--nested")
 	}
 	if opts.VNC {
 		// Keep Tart's generated-password VNC server, but attach the VM view so

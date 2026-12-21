@@ -286,6 +286,9 @@ func (m *Manager) warmRecord(pod *corev1.Pod) (*Record, string) {
 	if !ok {
 		return nil, fmt.Sprintf("image %q is not one of the host's prepared sandbox templates", c.Image)
 	}
+	if linuxTemplate(template) {
+		return nil, "Linux templates have no warm VMs"
+	}
 	cpu, memory := c.Resources.Requests.Cpu().MilliValue(), c.Resources.Requests.Memory().Value()
 	vcpus, memoryMB := int(cpu/1000), int(memory/(1024*1024))
 	if cpu%1000 != 0 || vcpus != 8 || (memoryMB != 8192 && memoryMB != 16384 && memoryMB != 24576) || memory%(1024*1024) != 0 {

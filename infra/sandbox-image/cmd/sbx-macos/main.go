@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || linux
 
 // sbx-macos is a stdin-only bridge over Tart's host-local vsock transport.
 // Credentials travel through stdin and process environments, never argv or journals.
@@ -95,7 +95,7 @@ func main() {
 }
 func root() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "Application Support", "TuistSandbox")
+	return filepath.Join(home, stateDir)
 }
 func statePath() string { return filepath.Join(root(), "worker.json") }
 func save(r response) error {
@@ -674,10 +674,6 @@ func orbBootstrap() error {
 	}
 	return nil
 }
-
-// The guest can read, but not execute, the share after a resume, so the CLI
-// runs from a copy in the place Amp's installer uses.
-var sharedAmp = "/Volumes/My Shared Files/sandbox-tools/amp"
 
 func copyAmpBinary(home, source string) (string, error) {
 	in, err := os.Open(source)

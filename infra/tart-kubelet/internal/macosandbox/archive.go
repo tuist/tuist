@@ -101,6 +101,9 @@ func (m *Manager) interruptArchive(id string) {
 }
 
 func (t *TartRuntime) Archive(ctx context.Context, r *Record, a protocol.ArchiveArgs) (protocol.ArchiveResult, error) {
+	if linuxTemplate(r.Template) {
+		return protocol.ArchiveResult{}, errLinuxCheckpoint
+	}
 	header := archive.Header{Template: r.Template, Tag: r.TemplateTag, WorkspaceGB: r.WorkspaceGB, SourceSandbox: r.SandboxID, CreatedAt: time.Now().UTC(), DisksSynced: true}
 	res, err := uploadDisk(ctx, t.directory(r), header, a.PartURLs, a.PartSize)
 	if err == nil {

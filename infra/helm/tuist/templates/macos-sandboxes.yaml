@@ -61,6 +61,11 @@ since its hosts do not run a later macOS.
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* Rack Macs on M3 or later also boot the arm64 Linux template with nested
+virtualization; tart-kubelet drops it on older hosts. */}}
+{{- with .Values.sandboxes.macos.linuxImage }}
+{{- $rackTemplates = append $rackTemplates (dict "template" "linux-arm64" "image" .) }}
+{{- end }}
 {{- $fleets := list (dict "key" "rack" "fleet" (include "tuist.rackFleetName" .) "image" $rackImage "templates" $rackTemplates) }}
 {{- if or .Values.sandboxes.macos.image (eq $default.osVersion "macos-26") }}
 {{- $fleets = prepend $fleets (dict "key" "runners" "fleet" (include "tuist.runnersFleetName" .) "image" $image "templates" $runnersTemplates) }}

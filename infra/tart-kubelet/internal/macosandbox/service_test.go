@@ -265,12 +265,17 @@ func TestConfigServesTemplatesWithTheDefaultFirst(t *testing.T) {
 		"duplicate name":          {[]TemplateConfig{{"macos", def}, {"macos", other}}, false},
 		"unversioned other image": {[]TemplateConfig{{"macos", def}, {"macos-xcode-27-0", "ghcr.io/tuist/tuist-runner:latest"}}, false},
 		"unnamed other template":  {[]TemplateConfig{{"macos", def}, {"", other}}, false},
+		"Linux other template":    {[]TemplateConfig{{"macos", def}, {"linux-arm64", "ghcr.io/tuist/linux-sandbox@sha256:abc"}}, true},
 	} {
 		cfg := base
 		cfg.Templates = c.templates
 		if err := validateConfig(cfg); (err == nil) != c.valid {
 			t.Errorf("%s: valid=%v, error=%v", name, c.valid, err)
 		}
+	}
+	linux := Config{URL: "https://tuist.dev", Image: "ghcr.io/tuist/linux-sandbox@sha256:abc", Template: "linux-arm64"}
+	if validateConfig(linux) == nil {
+		t.Error("a Linux default template was accepted")
 	}
 }
 

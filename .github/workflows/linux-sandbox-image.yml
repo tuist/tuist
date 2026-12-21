@@ -1,0 +1,51 @@
+name: Linux Sandbox Image
+
+# Builds the linux-arm64 sandbox template (infra/linux-sandbox-image): Ubuntu
+# 24.04 arm64 on the 6.8 kernel with QEMU and /dev/kvm access, which rack Macs
+# boot with nested virtualization. Publishing does not reach any host: the
+# rack fleet serves the tag only once linuxSandboxes names it.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: linux-sandbox-image
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ["self-hosted", "macos", "bare-metal", "vm-image-builder"]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # The registry needs a credential for reads too, so log in before the
+      # base image is cloned.
+      - name: Log in to GHCR (crane)
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
+
+      - uses: ./.github/actions/reclaim-tart-disk
+
+      - name: Build image
+        run: infra/linux-sandbox-image/build.sh linux-sandbox
+
+      - name: Push image to GHCR
+        timeout-minutes: 30
+        env:
+          TART_REGISTRY_HOSTNAME: ghcr.io
+          TART_REGISTRY_USERNAME: tuist-bot
+          TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        uses: ./.github/actions/tart-push
+        with:
+          local-name: linux-sandbox
+          remote-names: ghcr.io/tuist/linux-sandbox:ubuntu-24.04-${{ github.sha }}
+
+      - name: Cleanup
+        if: always()
+        run: tart delete linux-sandbox 2>/dev/null || true
