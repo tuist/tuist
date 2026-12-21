@@ -72,7 +72,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     booting = simulator |> Ecto.Changeset.change(state: :creating, sandbox_id: nil) |> Repo.update!()
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    assert_push_event(view, "simulator-status", %{message: "Booting the simulator…"})
+    assert_push_event(view, "simulator-status", %{message: "Booting the simulator… " <> _seconds})
     refute_push_event(view, "simulator-view", %{})
     assert has_element?(view, "#simulator-delete-button[disabled]")
 
@@ -169,6 +169,60 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert render(view) =~ "The preview was installed and launched."
     assert has_element?(view, "#simulator-activity li", "Installed dev.tuist.Runnable")
     assert has_element?(view, "#simulator-activity li [data-part='activity-source']", "Dashboard")
+  end
+
+  test "launches the preview it was opened with once the simulator boots, over its stream", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+    preview = AppBuildsFixtures.preview_fixture(project: project, supported_platforms: [:ios_simulator])
+    preview_id = preview.id
+    simulator_id = simulator.id
+    test_pid = self()
+    booting = simulator |> Ecto.Changeset.change(state: :creating) |> Repo.update!()
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?#{[preview: preview.id]}")
+    assert_push_event(view, "simulator-status", %{message: "Booting the simulator… " <> _seconds})
+    refute has_element?(view, "#simulator-launching")
+
+    expect(Simulators, :install, fn %Simulator{id: ^simulator_id, state: :ready}, {:preview, ^preview_id}, opts ->
+      assert opts[:launch] == true
+      send(test_pid, {:installing, self()})
+
+      receive do
+        :finish -> {:ok, %{app_id: "dev.tuist.Runnable", launched: true}}
+      end
+    end)
+
+    booting |> Ecto.Changeset.change(state: :ready) |> Repo.update!()
+    send(view.pid, :poll_boot)
+    assert_receive {:installing, install_pid}
+    assert view |> element("#simulator-launching") |> render() =~ "Launching the preview"
+
+    send(install_pid, :finish)
+    render_async(view)
+    assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
+    refute has_element?(view, "#simulator-launching")
+    assert render(view) =~ "The preview was installed and launched."
+  end
+
+  test "streams the simulator and says why when the preview it was opened with does not install", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    expect(Simulators, :install, fn _simulator, {:preview, "missing"}, _opts -> {:error, :preview_not_found} end)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?preview=missing")
+    render_async(view)
+    assert render(view) =~ "No Preview with that ID"
+    assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
   end
 
   test "an Android emulator's page offers Back and no rotate or shake", %{

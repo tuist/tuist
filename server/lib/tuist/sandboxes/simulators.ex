@@ -561,6 +561,33 @@ defmodule Tuist.Sandboxes.Simulators do
     )
   end
 
+  @doc """
+  The simulator platform a Preview runs on: `:ios` when it has a simulator
+  .app, `:android` when it has an APK, else `nil`. Its `app_builds` are
+  loaded.
+  """
+  def preview_platform(%Preview{} = preview) do
+    Enum.find([:ios, :android], &match?({:ok, _build}, simulator_build(preview, &1)))
+  end
+
+  @doc """
+  The user's newest simulator of `platform` in the account that is ready or
+  still booting, which the preview page's Run in simulator launches the
+  Preview on rather than boot another. Simulators of teammates and agents
+  are left alone: launching an app would take over what they are doing.
+  """
+  def reusable(%Account{id: account_id}, %User{id: user_id}, platform) do
+    Repo.one(
+      from(s in Simulator,
+        where:
+          s.account_id == ^account_id and s.created_by_user_id == ^user_id and s.platform == ^platform and
+            s.state in [:ready, :creating],
+        order_by: [desc: s.inserted_at, desc: s.id],
+        limit: 1
+      )
+    )
+  end
+
   @doc "A presigned URL to PUT a zipped .app to, and the `id` `install/3` takes as `{:upload, id}`."
   def upload(%Simulator{} = simulator) do
     with :ok <- ready(simulator) do

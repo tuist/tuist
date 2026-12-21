@@ -3,9 +3,14 @@ defmodule TuistWeb.PreviewLiveTest do
   use TuistTestSupport.Cases.LiveCase
   use TuistTestSupport.Cases.StubCase, dashboard_project: true
 
+  import Ecto.Query
   import Phoenix.LiveViewTest
 
   alias Tuist.AppBuilds
+  alias Tuist.Repo
+  alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Simulators
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Errors.NotFoundError
@@ -279,7 +284,7 @@ defmodule TuistWeb.PreviewLiveTest do
       AppBuildsFixtures.app_build_fixture(preview: public_preview)
     )
 
-    private_project = [visibility: :private] |> ProjectsFixtures.project_fixture() |> Tuist.Repo.preload(:account)
+    private_project = [visibility: :private] |> ProjectsFixtures.project_fixture() |> Repo.preload(:account)
     private_preview = AppBuildsFixtures.preview_fixture(project: private_project, display_name: "SecretApp")
 
     AppBuilds.update_preview_with_app_build(
@@ -306,7 +311,7 @@ defmodule TuistWeb.PreviewLiveTest do
     # Given
     conn = conn |> delete(~p"/users/log_out") |> recycle()
     public_preview = AppBuildsFixtures.preview_fixture(project: project, visibility: :public)
-    private_project = [visibility: :private] |> ProjectsFixtures.project_fixture() |> Tuist.Repo.preload(:account)
+    private_project = [visibility: :private] |> ProjectsFixtures.project_fixture() |> Repo.preload(:account)
     {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/previews/#{public_preview.id}")
 
     # When
@@ -323,7 +328,7 @@ defmodule TuistWeb.PreviewLiveTest do
     # Given
     conn = conn |> delete(~p"/users/log_out") |> recycle()
     public_preview = AppBuildsFixtures.preview_fixture(project: project, visibility: :public)
-    other_project = [visibility: :private] |> ProjectsFixtures.project_fixture() |> Tuist.Repo.preload(:account)
+    other_project = [visibility: :private] |> ProjectsFixtures.project_fixture() |> Repo.preload(:account)
 
     other_preview =
       AppBuildsFixtures.preview_fixture(project: other_project, visibility: :public, display_name: "OtherApp")
@@ -433,5 +438,96 @@ defmodule TuistWeb.PreviewLiveTest do
 
     # Then
     refute has_element?(lv, "div[data-part='title']", "Track")
+  end
+
+  describe "Run in simulator" do
+    setup %{project: project} do
+      preview = AppBuildsFixtures.preview_fixture(project: project, supported_platforms: [:ios_simulator])
+      AppBuildsFixtures.app_build_fixture(preview: preview, type: :app_bundle, supported_platforms: [:ios_simulator])
+      %{runnable: preview}
+    end
+
+    test "boots a new simulator that fits the build and takes the person to it to launch the preview", %{
+      conn: conn,
+      user: user,
+      project: project,
+      runnable: preview
+    } do
+      account_id = project.account.id
+      user_id = user.id
+      # A teammate's simulator is not taken over.
+      insert_simulator(account_id, AccountsFixtures.user_fixture().id, :ios, :ready)
+
+      expect(Simulators, :create, fn %{id: ^account_id}, "iPhone 18 Pro", opts ->
+        assert opts[:platform] == :ios
+        assert opts[:wait_ms] == 0
+        assert opts[:created_by_user_id] == user_id
+        {:ok, insert_simulator(account_id, user_id, :ios, :creating)}
+      end)
+
+      {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
+      view |> element("#preview-run-in-simulator") |> render_click()
+
+      {path, _flash} = assert_redirect(view)
+      [simulator] = Repo.all(from(s in Simulator, where: s.created_by_user_id == ^user_id))
+      assert path == "/#{project.account.name}/simulators/#{simulator.id}?preview=#{preview.id}"
+    end
+
+    test "reuses the person's own simulator of the build's platform", %{
+      conn: conn,
+      user: user,
+      project: project,
+      runnable: preview
+    } do
+      own = insert_simulator(project.account.id, user.id, :ios, :ready)
+      insert_simulator(project.account.id, user.id, :android, :ready)
+      reject(&Simulators.create/3)
+
+      {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
+      view |> element("#preview-run-in-simulator") |> render_click()
+
+      assert_redirect(view, "/#{project.account.name}/simulators/#{own.id}?preview=#{preview.id}")
+    end
+
+    test "shows why the simulator could not start", %{conn: conn, project: project, runnable: preview} do
+      expect(Simulators, :create, fn _account, _device, _opts -> {:error, :allowance_exhausted} end)
+
+      {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
+      view |> element("#preview-run-in-simulator") |> render_click()
+      render_async(view)
+
+      assert has_element?(view, "#preview-run-in-simulator-error")
+      refute has_element?(view, "#preview-run-in-simulator[disabled]")
+    end
+
+    test "is disabled, with the reason, for a preview without a simulator build", %{
+      conn: conn,
+      project: project,
+      preview: preview
+    } do
+      {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
+
+      assert has_element?(view, "#preview-run-in-simulator[disabled]")
+      assert has_element?(view, "#preview-run-in-simulator-tooltip", "No simulator build")
+    end
+
+    test "is not offered without the account's cloud simulators flag", %{conn: conn, project: project, runnable: preview} do
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> false end)
+
+      {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
+
+      refute has_element?(view, "#preview-run-in-simulator")
+    end
+  end
+
+  defp insert_simulator(account_id, user_id, platform, state) do
+    Repo.insert!(%Simulator{
+      account_id: account_id,
+      created_by_user_id: user_id,
+      platform: platform,
+      device_type: Simulators.default_device(platform),
+      state: state,
+      last_active_at: DateTime.utc_now(:second)
+    })
   end
 end

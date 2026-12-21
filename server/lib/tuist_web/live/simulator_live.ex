@@ -47,7 +47,11 @@ defmodule TuistWeb.SimulatorLive do
   }
 
   @impl true
-  def mount(%{"simulator_id" => id}, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
+  def mount(
+        %{"simulator_id" => id} = params,
+        _session,
+        %{assigns: %{selected_account: account, current_user: user}} = socket
+      ) do
     SandboxesLive.ensure_available!(user, account)
     if !FeatureFlags.cloud_simulators_enabled?(account), do: raise(NotFoundError)
 
@@ -77,6 +81,9 @@ defmodule TuistWeb.SimulatorLive do
         previews: nil,
         installing: nil,
         installing_name: nil,
+        # A Preview to launch once the device is ready, which the preview
+        # page's Run in simulator sends as `?preview=`.
+        launch_preview: if(is_binary(params["preview"]) and can_manage?(user, account), do: params["preview"]),
         deleting: false,
         state: :starting,
         viewed?: false
@@ -91,8 +98,22 @@ defmodule TuistWeb.SimulatorLive do
   @impl true
   def handle_params(params, _uri, socket) do
     tab = if params["tab"] == "logs", do: :logs, else: :live
-    {:noreply, socket |> assign(selected_tab: tab) |> refresh_apps_on_logs_tab(tab)}
+    {:noreply, socket |> assign(selected_tab: tab) |> refresh_apps_on_logs_tab(tab) |> drop_preview_param(params)}
   end
+
+  # The connected mount took the Preview to launch, so a reload or a shared
+  # link does not launch it again. The dead render keeps the parameter for it.
+  defp drop_preview_param(socket, %{"preview" => _} = params) do
+    if connected?(socket) do
+      %{selected_account: account, simulator: simulator} = socket.assigns
+      query = Map.take(params, ["tab"])
+      push_patch(socket, to: ~p"/#{account.name}/simulators/#{simulator.id}?#{query}", replace: true)
+    else
+      socket
+    end
+  end
+
+  defp drop_preview_param(socket, _params), do: socket
 
   @impl true
   # The hook asks again when its socket drops, for a fresh grant.
@@ -122,20 +143,13 @@ defmodule TuistWeb.SimulatorLive do
 
   def handle_event("install_preview", %{"id" => id}, %{assigns: %{installing: nil}} = socket) do
     if allowed?(socket) do
-      %{selected_account: account, current_user: user, simulator: simulator} = socket.assigns
-      params = %{"simulator_id" => simulator.id, "preview_id" => id, "launch" => true}
       preview = Enum.find(socket.assigns.previews || [], &(&1.id == id))
 
       # The modal closes at once; the stage shows the launch until it ends.
       {:noreply,
        socket
-       |> assign(installing: id, installing_name: preview && (preview.display_name || preview.bundle_identifier))
        |> push_event("close-modal", %{id: "simulator-install-modal"})
-       |> start_async(:install, fn ->
-         simulator
-         |> Simulators.install({:preview, id}, launch: true, subject: user)
-         |> Query.record_activity({:simulator, :install}, account, params, user, :dashboard)
-       end)}
+       |> launch(id, preview && (preview.display_name || preview.bundle_identifier))}
     else
       {:noreply, socket}
     end
@@ -296,10 +310,13 @@ defmodule TuistWeb.SimulatorLive do
     case Simulators.get(account, simulator.id) do
       {:ok, %{state: :creating}} ->
         Process.send_after(self(), :poll_boot, @boot_poll_ms)
+        seconds = max(DateTime.diff(DateTime.utc_now(), simulator.inserted_at), 0)
 
         socket
         |> assign(state: :booting)
-        |> push_event("simulator-status", %{message: dgettext("dashboard_sandboxes", "Booting the simulator…")})
+        |> push_event("simulator-status", %{
+          message: dgettext("dashboard_sandboxes", "Booting the simulator… %{seconds}\u00A0s", seconds: seconds)
+        })
 
       {:ok, current} ->
         open_when_ready(assign(socket, simulator: current, frame: DeviceFrame.for_simulator(current)))
@@ -316,7 +333,26 @@ defmodule TuistWeb.SimulatorLive do
     )
   end
 
+  # The page opened to launch a Preview streams the device and launches it
+  # at once, under the stage's launching banner.
+  defp open_when_ready(%{assigns: %{launch_preview: id}} = socket) when is_binary(id) do
+    socket = socket |> assign(launch_preview: nil) |> open()
+    if allowed?(socket), do: launch(socket, id, nil), else: socket
+  end
+
   defp open_when_ready(socket), do: open(socket)
+
+  defp launch(%{assigns: %{selected_account: account, current_user: user, simulator: simulator}} = socket, id, name) do
+    params = %{"simulator_id" => simulator.id, "preview_id" => id, "launch" => true}
+
+    socket
+    |> assign(installing: id, installing_name: name)
+    |> start_async(:install, fn ->
+      simulator
+      |> Simulators.install({:preview, id}, launch: true, subject: user)
+      |> Query.record_activity({:simulator, :install}, account, params, user, :dashboard)
+    end)
+  end
 
   # Authorization and the flag are rechecked on every action, since an open
   # page can outlive both.
