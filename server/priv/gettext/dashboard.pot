@@ -450,7 +450,7 @@ msgstr ""
 #: lib/tuist_web/live/ops_account_live.ex:1161
 #: lib/tuist_web/live/sandboxes_live.ex:809
 #: lib/tuist_web/live/simulator_live.html.heex:195
-#: lib/tuist_web/live/simulators_live.html.heex:44
+#: lib/tuist_web/live/simulators_live.html.heex:47
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr ""
