@@ -38,6 +38,12 @@ echo 'runner ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/runner
 chmod 0440 /etc/sudoers.d/runner
 install -d -o runner -g runner /home/runner/work
 
+# Let nested guests' RAM use huge pages. crosvm (Cuttlefish) backs it with a
+# memfd it madvises, and Ubuntu leaves shmem huge pages off; on 4 KB pages each
+# nested stage-2 fault is so costly that Android 17 did not boot in 20 minutes
+# on ber1-runner-b01, where with huge pages it boots in about 2.
+echo 'w /sys/kernel/mm/transparent_hugepage/shmem_enabled - - - - advise' >/etc/tmpfiles.d/tuist-shmem-hugepages.conf
+
 # Tart shares every --dir under one VirtioFS tag; macOS mounts it under
 # /Volumes/My Shared Files, this image at /mnt/shared (tart-kubelet linux.go).
 install -d /mnt/shared

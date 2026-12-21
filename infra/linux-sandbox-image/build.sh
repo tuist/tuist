@@ -64,6 +64,7 @@ esac
 tart exec "$name" sh -c '
 	id -nG runner | grep -qw kvm || { echo "runner is not in the kvm group: $(id runner)" >&2; exit 1; }
 	grep -q com.apple.virtio-fs.automount /etc/fstab || { echo "/etc/fstab has no virtiofs entry" >&2; cat /etc/fstab >&2; exit 1; }
+	grep -q "\[advise\]" /sys/kernel/mm/transparent_hugepage/shmem_enabled || { echo "shmem huge pages are off: $(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled)" >&2; exit 1; }
 	# QEMU with its default devices, stopped before the first instruction: it
 	# exits at once when a ROM they need is missing (efi-virtio.rom, ipxe-qemu).
 	status=0; timeout 5 qemu-system-aarch64 -machine virt -cpu cortex-a57 -nographic -S -monitor none -serial none || status=$?
