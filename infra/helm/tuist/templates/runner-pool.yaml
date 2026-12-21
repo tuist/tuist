@@ -522,6 +522,10 @@ shape pool can keep a warm floor while the shape's other pools stay cold.
 {{- $shapeGuestVcpus = int (required (printf "rackFleet.runners.guestShapes.%s.vcpus required" $shapeKey) .vcpus) }}
 {{- $shapeGuestMemoryGb = int (required (printf "rackFleet.runners.guestShapes.%s.memoryGb required" $shapeKey) .memoryGb) }}
 {{- $shapeGuestDiskGb = int (.diskGb | default 0) }}
+{{- /* A macOS 27 guest cannot grow its APFS container into the space: in the three days to 2026-12-18 all 221 jobs on b27-macos-27-16vcpu-48gb ran on the image's 284 GB disk, after five failed resizes held each boot about 35 s before its first poll. Without podDiskGB the host stages TUIST_GUEST_DISK_GROW=0 and the guest skips the look. */}}
+{{- if regexMatch "-macos-[0-9]+$" $xcodeVersion }}
+{{- $shapeGuestDiskGb = 0 }}
+{{- end }}
 {{- if or (lt $shapeGuestVcpus $vcpus) (lt $shapeGuestMemoryGb $memoryGb) }}
 {{- fail (printf "rackFleet.runners.guestShapes.%s is smaller than the shape it serves; a guest must be at least %d vCPU / %d GB" $shapeKey $vcpus $memoryGb) }}
 {{- end }}

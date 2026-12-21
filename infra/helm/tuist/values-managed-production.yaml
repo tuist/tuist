@@ -2443,6 +2443,9 @@ rackFleet:
     # 200 GB disk on 2026-11-24. The image's own `disk_size_gb` stays 200
     # for every other shape. Needs a runner image whose dispatch-poll.sh
     # grows the APFS container at boot; older images ignore the space.
+    # macOS 27 guests (`*-macos-27` pools) keep the image's disk: their
+    # resize fails every time and held each boot about 35 s (see
+    # `templates/runner-pool.yaml`).
     guestShapes:
       # Every 8 vCPU / 24 GB pool runs a 9 vCPU guest, billed and counted as
       # 8 vCPU. Measured against 8 vCPU guests in December 2026: runnersbench's
