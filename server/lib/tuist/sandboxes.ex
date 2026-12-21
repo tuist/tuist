@@ -1055,10 +1055,14 @@ defmodule Tuist.Sandboxes do
   `adopt/4` gives it one, so Tuist covers its idle time.
   """
   def create_unowned_sandbox(attrs) when is_map(attrs) do
-    changeset =
-      Sandbox.create_changeset(%Sandbox{id: Ecto.UUID.generate(), simulator_host: true}, platform_defaults(attrs))
+    attrs = platform_defaults(attrs)
 
-    with {:ok, sandbox} <- Repo.insert(changeset) do
+    # A Mac boots the bundle template of its Xcode and macOS release, as
+    # `create_sandbox/3` resolves it: under the bare `macos` template every
+    # host answered `no_template` (production, 2026-12-21).
+    with {:ok, attrs} <- if(attrs[:platform] == :darwin, do: boot_template(nil, attrs, nil), else: {:ok, attrs}),
+         changeset = Sandbox.create_changeset(%Sandbox{id: Ecto.UUID.generate(), simulator_host: true}, attrs),
+         {:ok, sandbox} <- Repo.insert(changeset) do
       result = boot(sandbox, nil)
 
       if result == {:error, :no_capacity},

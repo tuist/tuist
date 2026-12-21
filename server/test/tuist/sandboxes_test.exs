@@ -592,6 +592,26 @@ defmodule Tuist.SandboxesTest do
       assert Repo.all(from(s in Sandbox, where: is_nil(s.account_id), select: s.id)) == [sandbox.id]
     end
 
+    test "an unowned Mac boots the bundle template of its Xcode and macOS release" do
+      stub(Tuist.Environment, :macos_sandbox_bundles, fn ->
+        [%{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.2"]}]
+      end)
+
+      stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["27.2"] end)
+
+      expect(Capacity, :place, fn %{template: template} -> send(self(), {:placed, template}) && {:error, :no_capacity} end)
+
+      Sandboxes.create_unowned_sandbox(%{
+        platform: :darwin,
+        vcpus: 8,
+        memory_mb: 24_576,
+        xcode_version: "27.2",
+        os_version: "macos-27"
+      })
+
+      assert_received {:placed, "macos-bundle-27-macos-27-xcode-27-2"}
+    end
+
     test "marks the sandbox as errored when the node rejects the create" do
       account = account_fixture()
       expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)
