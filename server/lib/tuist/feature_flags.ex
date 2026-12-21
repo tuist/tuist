@@ -237,6 +237,19 @@ defmodule Tuist.FeatureFlags do
     not sandboxes_flag_required?() or FunWithFlags.enabled?(:sandbox_desktop_view, for: account)
   end
 
+  @doc """
+  Whether the account may create arm64 Linux sandboxes on Apple Silicon hosts:
+  `platform: "darwin"` with the `linux-arm64` template, a Linux VM with
+  `/dev/kvm` through Apple's nested virtualization. Needs
+  `sandbox_platform_enabled?(account, :darwin)`, and in canary and production
+  the account's `:apple_silicon_linux_sandboxes` flag too while they are an
+  experiment.
+  """
+  def apple_silicon_linux_sandboxes_enabled?(account) do
+    sandbox_platform_enabled?(account, :darwin) and
+      (not sandboxes_flag_required?() or FunWithFlags.enabled?(:apple_silicon_linux_sandboxes, for: account))
+  end
+
   defp sandbox_platform_flag(:linux), do: :linux_sandboxes
   defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
 

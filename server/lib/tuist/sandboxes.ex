@@ -281,12 +281,17 @@ defmodule Tuist.Sandboxes do
   Fills the shape and template `attrs` leave out with the defaults of their
   platform. An `xcode_version` or `os_version` without a platform is macOS,
   and the Xcode picks its template (`Tuist.Sandboxes.Xcode`); the changesets
-  validate both.
+  validate both. A `linux-*` template without a platform is a Linux VM on a
+  Mac (`linux-arm64`), which runs on the macOS hosts.
   """
   def platform_defaults(attrs) do
     attrs = attrs |> Enum.reject(fn {_key, value} -> is_nil(value) end) |> Map.new()
     xcode_version = Map.get(attrs, :xcode_version)
-    attrs = if xcode_version || Map.get(attrs, :os_version), do: Map.put_new(attrs, :platform, :darwin), else: attrs
+
+    attrs =
+      if xcode_version || Map.get(attrs, :os_version) || match?("linux-" <> _, Map.get(attrs, :template)),
+        do: Map.put_new(attrs, :platform, :darwin),
+        else: attrs
 
     defaults =
       if Map.get(attrs, :platform) in [:darwin, "darwin"] do
@@ -298,6 +303,7 @@ defmodule Tuist.Sandboxes do
     Map.merge(defaults, attrs)
   end
 
+  def workspace(%{platform: :darwin, template: "linux-" <> _}), do: "/home/runner/work"
   def workspace(%{platform: :darwin}), do: "/Users/runner/work"
   def workspace(_sandbox), do: "/workspace"
 
@@ -1126,6 +1132,21 @@ defmodule Tuist.Sandboxes do
     case Images.runnable(account, template) do
       {:ok, _image} -> {:ok, attrs}
       {:error, :not_found} -> {:error, :image_not_runnable}
+    end
+  end
+
+  # A Linux template on a Mac (`linux-arm64`) runs no Xcode or macOS release.
+  defp boot_template(account, %{platform: platform, template: "linux-" <> _} = attrs, _snapshot)
+       when platform in [:darwin, "darwin"] do
+    cond do
+      not Tuist.FeatureFlags.apple_silicon_linux_sandboxes_enabled?(account) ->
+        {:error, {:platform_not_enabled, :apple_silicon_linux}}
+
+      Map.get(attrs, :xcode_version) || Map.get(attrs, :os_version) ->
+        {:error, :invalid_parameters}
+
+      true ->
+        {:ok, attrs}
     end
   end
 

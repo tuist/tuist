@@ -241,7 +241,8 @@ defmodule Tuist.Sandboxes.Analytics do
       |> clip(from, to)
       |> Enum.split_with(& &1.simulator_host?)
 
-    sessions = sessions ++ if(simulators_from, do: clip(simulators, simulators_from, to), else: [])
+    sessions =
+      Enum.reject(sessions ++ if(simulators_from, do: clip(simulators, simulators_from, to), else: []), & &1.unbilled?)
 
     {macos, linux} = Enum.split_with(sessions, &(&1.platform == :darwin))
 
@@ -524,6 +525,7 @@ defmodule Tuist.Sandboxes.Analytics do
           memory_mb: e.memory_mb,
           guaranteed_cpu_milli: e.guaranteed_cpu_milli,
           platform: e.platform,
+          template: e.template,
           inserted_at: e.inserted_at
         }
       )
@@ -577,7 +579,9 @@ defmodule Tuist.Sandboxes.Analytics do
       bursting?: guaranteed < event.vcpus * 1000,
       memory_mb: event.memory_mb,
       platform: platform(event, guaranteed),
-      simulator_host?: event.source == "simulator"
+      simulator_host?: event.source == "simulator",
+      # Linux VMs on Macs (`linux-arm64`) are an unpriced experiment.
+      unbilled?: match?("linux-" <> _, event.template)
     }
   end
 

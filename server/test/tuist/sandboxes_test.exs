@@ -624,6 +624,33 @@ defmodule Tuist.SandboxesTest do
 
       assert {:ok, %Sandbox{platform: :linux, state: :running}} = Sandboxes.create_sandbox(account, %{})
     end
+
+    test "refuses a Linux VM on a Mac without its flag, or with an Xcode, before touching a node" do
+      account = account_fixture()
+      account_id = account.id
+      stub(Tuist.FeatureFlags, :apple_silicon_linux_sandboxes_enabled?, fn %{id: ^account_id} -> false end)
+
+      assert {:error, {:platform_not_enabled, :apple_silicon_linux}} =
+               Sandboxes.create_sandbox(account, %{template: "linux-arm64"})
+
+      stub(Tuist.FeatureFlags, :apple_silicon_linux_sandboxes_enabled?, fn %{id: ^account_id} -> true end)
+
+      assert {:error, :invalid_parameters} =
+               Sandboxes.create_sandbox(account, %{template: "linux-arm64", xcode_version: "26.0"})
+
+      assert Repo.all(from(s in Sandbox, where: s.account_id == ^account_id)) == []
+    end
+  end
+
+  test "platform_defaults/1 puts a Linux template without a platform on the Macs" do
+    assert %{platform: :darwin, template: "linux-arm64", vcpus: 8, memory_mb: 8192} =
+             Sandboxes.platform_defaults(%{template: "linux-arm64"})
+
+    assert %{platform: :linux, template: "linux-arm64"} =
+             Sandboxes.platform_defaults(%{platform: :linux, template: "linux-arm64"})
+
+    assert Sandboxes.workspace(%Sandbox{platform: :darwin, template: "linux-arm64"}) == "/home/runner/work"
+    assert Sandboxes.workspace(%Sandbox{platform: :darwin, template: "macos"}) == "/Users/runner/work"
   end
 
   describe "pause/1 and resume/1" do

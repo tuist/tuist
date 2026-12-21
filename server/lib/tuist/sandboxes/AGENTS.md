@@ -238,6 +238,12 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   there since, or still creating, count as claims of them. Don't
   rely on `Nodes.connected_nodes/0`'s order: it is by name, so it fills one
   site's hosts (ber1) before another's (larch).
+- A `linux-*` template on `platform: :darwin` (`linux-arm64`) is an arm64
+  Linux VM on a rack Mac with `/dev/kvm` through nested virtualization
+  (`infra/tart-kubelet/internal/macosandbox/linux.go`). It takes the macOS
+  path end to end, behind `FeatureFlags.apple_silicon_linux_sandboxes_enabled?/1`,
+  runs no Xcode, works in `/home/runner/work`, stays in memory when paused
+  (no checkpoints, disk snapshots or archives) and is not billed.
 - Bursting and metering: a Linux agent sandbox boots with
   `Sandbox.burst_vcpus/0` (16) vCPUs whatever shape it asks for; the shape
   picks its memory. Each node report bills a running one the larger of its

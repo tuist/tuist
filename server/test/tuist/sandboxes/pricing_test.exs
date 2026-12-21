@@ -24,7 +24,7 @@ defmodule Tuist.Sandboxes.PricingTest do
   end
 
   # One run of a sandbox between `started` and `paused`.
-  defp ran(account, platform, {vcpus, memory_mb}, from, to, source \\ "api") do
+  defp ran(account, platform, {vcpus, memory_mb}, from, to, source \\ "api", template \\ "") do
     sandbox_id = Ecto.UUID.generate()
 
     SandboxEvent.Buffer.insert_all(
@@ -44,7 +44,7 @@ defmodule Tuist.Sandboxes.PricingTest do
           guaranteed_cpu_milli: vcpus * 1000,
           error_message: "",
           node_name: "",
-          template: "",
+          template: template,
           platform: platform,
           repository: "",
           inserted_at: %{DateTime.to_naive(at) | microsecond: {0, 6}}
@@ -75,6 +75,14 @@ defmodule Tuist.Sandboxes.PricingTest do
       {from, to} = @period
 
       assert Pricing.metered_units(account.id, from, to) == %{macos: 120 * 60_000, linux: 1_000 * 60_000}
+    end
+
+    test "leaves out Linux VMs on Macs, which are unpriced", %{account: account} do
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z], "api", "macos")
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 12:00:00Z], "api", "linux-arm64")
+      {from, to} = @period
+
+      assert Pricing.metered_units(account.id, from, to) == %{macos: 60 * 60_000}
     end
 
     test "counts nothing before billing starts, and nothing at all while it is unset", %{account: account} do

@@ -47,6 +47,19 @@ defmodule Tuist.FeatureFlagsTest do
       end
     end
 
+    test "canary and production open Linux VMs on Macs only with :apple_silicon_linux_sandboxes on top of macOS" do
+      account = %Account{id: 42}
+
+      for env <- [:can, :prod],
+          on <- [[:macos_sandboxes], [:apple_silicon_linux_sandboxes], [:macos_sandboxes, :apple_silicon_linux_sandboxes]] do
+        stub(Environment, :env, fn -> env end)
+        stub(FunWithFlags, :enabled?, fn flag, [for: ^account] -> flag in on end)
+
+        assert FeatureFlags.apple_silicon_linux_sandboxes_enabled?(account) ==
+                 (on == [:macos_sandboxes, :apple_silicon_linux_sandboxes])
+      end
+    end
+
     test "canary and production show Devin only with :devin_integration on top of a sandbox flag" do
       account = %Account{id: 42}
 
