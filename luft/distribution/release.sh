@@ -164,7 +164,9 @@ config() {
             required DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT
             required DESKTOP_WINDOWS_TIMESTAMP_URL
             [[ $DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT =~ ^[A-Fa-f0-9]{40}$ ]] || fail 'Require approved Authenticode certificate SHA1 thumbprint'
-            [[ $DESKTOP_WINDOWS_TIMESTAMP_URL == https://* ]] || fail 'Require HTTPS Authenticode timestamp server'
+            # SignTool rejects https:// timestamp URLs. The RFC 3161 token is
+            # signed, and verify-authenticode.ps1 requires it on the installer.
+            [[ $DESKTOP_WINDOWS_TIMESTAMP_URL =~ ^https?://[^[:space:]]+$ ]] || fail 'Require an RFC 3161 Authenticode timestamp URL'
             jq --arg thumb "$DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT" --arg url "$DESKTOP_WINDOWS_TIMESTAMP_URL" '
               .windows += {certificateThumbprint:$thumb,digestAlgorithm:"sha256",timestampUrl:$url,tsp:true}' \
               "$stage/packager.json" > "$stage/config.tmp"

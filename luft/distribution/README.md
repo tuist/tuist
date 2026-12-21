@@ -136,8 +136,10 @@ The package version comes from `[workspace.package].version`; every local
 host, wrong signing key or failed signature verification is fatal.
 
 Windows release config additionally requires an approved Authenticode certificate
-thumbprint in `DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT` and HTTPS RFC3161 timestamp
-URL in `DESKTOP_WINDOWS_TIMESTAMP_URL`. The protected workflow imports a PFX
+thumbprint in `DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT` and an RFC 3161 timestamp
+URL in `DESKTOP_WINDOWS_TIMESTAMP_URL`, such as `http://timestamp.sectigo.com`.
+SignTool rejects `https://` timestamp URLs; the timestamp token is itself
+signed, and the installer check below requires it. The protected workflow imports a PFX
 from `DESKTOP_WINDOWS_PFX_BASE64` / `DESKTOP_WINDOWS_PFX_PASSWORD`, checks its
 identity/private key and removes it afterwards. Packager signs the app,
 uninstaller and installer. The script checks the final installer's Windows trust

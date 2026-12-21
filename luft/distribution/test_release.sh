@@ -31,8 +31,10 @@ echo 'PASS updater stamping and version/key rejection'
 config "$temp/config" windows-x86_64 1.2.3 false
 jq -e '.nsis.installMode == "currentUser" and .deepLinkProtocols == [{schemes:["tuist","luft"]}] and .resources[0].target == "tuist-installation" and (.nsis.preinstallSection | contains("Function un.onUninstSuccess")) and (has("beforePackagingCommand") | not)' "$temp/config/packager.json" >/dev/null
 if (unset DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT DESKTOP_WINDOWS_TIMESTAMP_URL; config "$temp/config" windows-x86_64 1.2.3 true) >/dev/null 2>&1; then fail 'Accepted missing Authenticode config'; fi
-(export DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA DESKTOP_WINDOWS_TIMESTAMP_URL=https://timestamp.example; config "$temp/config" windows-x86_64 1.2.3 true)
-jq -e '.windows.certificateThumbprint == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" and .windows.tsp == true' "$temp/config/packager.json" >/dev/null
+if (export DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA DESKTOP_WINDOWS_TIMESTAMP_URL=timestamp.example; config "$temp/config" windows-x86_64 1.2.3 true) >/dev/null 2>&1; then fail 'Accepted a timestamp server without a URL scheme'; fi
+# SignTool accepts only http:// timestamp URLs.
+(export DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA DESKTOP_WINDOWS_TIMESTAMP_URL=http://timestamp.example; config "$temp/config" windows-x86_64 1.2.3 true)
+jq -e '.windows.certificateThumbprint == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" and .windows.tsp == true and .windows.timestampUrl == "http://timestamp.example"' "$temp/config/packager.json" >/dev/null
 echo 'PASS native packager configuration and signing guard'
 
 icon "$ROOT/gpui/resources/icon.png" "$temp/icon.ico"
