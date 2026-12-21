@@ -194,8 +194,12 @@ defmodule Tuist.Sandboxes.Simulators do
     |> Repo.all()
     |> Enum.find_value(:none, fn {warm, host} ->
       case adopt(account, warm, host, creator) do
-        {:ok, simulator} -> {:ok, simulator}
-        {:error, _reason} -> nil
+        {:ok, simulator} ->
+          Events.record(%{host | account_id: account.id}, "simulator_started")
+          {:ok, simulator}
+
+        {:error, _reason} ->
+          nil
       end
     end)
   end
@@ -271,16 +275,22 @@ defmodule Tuist.Sandboxes.Simulators do
          {:ok, device} <- Devices.create(host, simulator.device_type, simulator.id, helper: helper) do
       hold_host(host)
 
-      simulator
-      |> Ecto.Changeset.change(
-        device_id: device.id,
-        runtime: device.runtime,
-        state: :ready,
-        last_active_at: now(),
-        # A Mac whose image predates the helper runs actions as scripts.
-        helper_port: if(Map.get(device, :helper), do: simulator.helper_port)
-      )
-      |> Repo.update()
+      with {:ok, ready} <-
+             simulator
+             |> Ecto.Changeset.change(
+               device_id: device.id,
+               runtime: device.runtime,
+               state: :ready,
+               last_active_at: now(),
+               # A Mac whose image predates the helper runs actions as scripts.
+               helper_port: if(Map.get(device, :helper), do: simulator.helper_port)
+             )
+             |> Repo.update() do
+        # Billed from here; a warm one's host has no account, so records
+        # nothing until it is claimed.
+        Events.record(host, "simulator_started")
+        {:ok, ready}
+      end
     else
       {:error, reason} = error ->
         fail(simulator, reason)
@@ -916,12 +926,20 @@ defmodule Tuist.Sandboxes.Simulators do
     end
 
     # Read as deleted, since a view may have opened after the caller loaded it.
-    {_, ports} = Repo.delete_all(from(s in Simulator, where: s.id == ^simulator.id, select: s.view_port))
+    {_, deleted} =
+      Repo.delete_all(
+        from(s in Simulator, where: s.id == ^simulator.id, select: %{view_port: s.view_port, state: s.state})
+      )
+
+    if host, do: release(host, deleted)
+  end
+
+  defp release(host, deleted) do
+    # Only the call that deleted a ready one ends its billing.
+    for %{state: :ready} <- deleted, do: Events.record(host, "simulator_stopped")
     # Another simulator on the Mac can take the port later; it gets a fresh exposure.
-    if host do
-      for port <- ports, port, do: Ports.unexpose(host, port)
-      delete_empty_host(host)
-    end
+    for %{view_port: port} <- deleted, port, do: Ports.unexpose(host, port)
+    delete_empty_host(host)
   end
 
   # The host's last simulator takes the host with it. Checked and marked under

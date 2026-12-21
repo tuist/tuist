@@ -54,6 +54,36 @@ defmodule Tuist.Sandboxes.PricingTest do
     )
   end
 
+  # A simulator host's simulator events, and its own deletion.
+  defp host(account, platform, events) do
+    sandbox_id = Ecto.UUID.generate()
+
+    SandboxEvent.Buffer.insert_all(
+      for {event, at} <- events do
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          sandbox_id: sandbox_id,
+          event: event,
+          source: "simulator",
+          vcpus: 8,
+          memory_mb: 24_576,
+          workspace_gb: 10,
+          boot_source: "",
+          duration_ms: 0,
+          wait_ms: 0,
+          guaranteed_cpu_milli: 8000,
+          error_message: "",
+          node_name: "",
+          template: "",
+          platform: platform,
+          repository: "",
+          inserted_at: %{DateTime.to_naive(at) | microsecond: {0, 6}}
+        }
+      end
+    )
+  end
+
   defp runner_minutes(by_platform) do
     stub(RunnerBilling, :compute_units_by_platform, fn _account_id, _from, _to ->
       for {platform, minutes} <- by_platform, do: %{platform: platform, total_units: minutes * 60_000}
@@ -97,16 +127,42 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert Pricing.metered_units(account.id, from, to) == %{}
     end
 
-    test "counts a simulator host only once simulators are billed", %{account: account} do
-      ran(account, "darwin", {8, 24_576}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z], "simulator")
+    test "bills each simulator's and emulator's minutes at $0.02, never their host's, once simulators are billed", %{
+      account: account
+    } do
+      # A Mac's own hour, billed as a Mac.
       ran(account, "darwin", {8, 24_576}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z])
+      # A simulator Mac up 41 minutes runs one simulator 10:00-10:10, two
+      # 10:10-10:30 and one 10:30-10:40: 60 simulator minutes, $1.20, which
+      # is 24 macOS minutes. Its own 41 minutes bill nothing.
+      ran(account, "darwin", {8, 24_576}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 10:41:00Z], "simulator")
+
+      host(account, "darwin", [
+        {"simulator_started", ~U[2026-10-05 10:00:00Z]},
+        {"simulator_started", ~U[2026-10-05 10:10:00Z]},
+        {"simulator_stopped", ~U[2026-10-05 10:30:00Z]},
+        {"simulator_stopped", ~U[2026-10-05 10:40:00Z]},
+        {"deleted", ~U[2026-10-05 10:41:00Z]}
+      ])
+
+      # An emulator whose host was deleted under it, so it never stopped:
+      # 6 minutes, $0.12, which is 50 minutes of the $0.0024 Linux baseline.
+      host(account, "linux", [
+        {"simulator_started", ~U[2026-10-05 11:00:00Z]},
+        {"deleted", ~U[2026-10-05 11:06:00Z]}
+      ])
+
       {from, to} = @period
 
       stub(Environment, :simulators_billing_starts_at, fn -> nil end)
       assert Pricing.metered_units(account.id, from, to) == %{macos: 60 * 60_000}
 
-      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-10-05 10:45:00Z] end)
-      assert Pricing.metered_units(account.id, from, to) == %{macos: 75 * 60_000}
+      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-10-01 00:00:00Z] end)
+      assert Pricing.metered_units(account.id, from, to) == %{macos: 84 * 60_000, linux: 50 * 60_000}
+
+      # From 10:20: 20 minutes of two simulators and 10 of one, 12 macOS minutes.
+      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-10-05 10:20:00Z] end)
+      assert Pricing.metered_units(account.id, from, to) == %{macos: 72 * 60_000, linux: 50 * 60_000}
     end
 
     test "bills sleeping persistent sandboxes' archives beyond 10 GiB at $0.03 per GiB-month, once per interval", %{
@@ -250,6 +306,59 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert macos.included_credit == Money.new(200, :USD)
       assert macos.billed == Money.new(100, :USD)
       assert breakdown.billed == Money.new(100, :USD)
+    end
+
+    test "splits a meter between sandboxes and simulators by what each adds to it", %{account: account} do
+      stub(DateTime, :utc_now, fn -> ~U[2026-11-02 00:00:00.000000Z] end)
+      stub(Billing, :current_billing_period, fn _account -> nil end)
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-10-10 00:00:00Z] end)
+      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-10-01 00:00:00Z] end)
+      runner_minutes(macos: 60)
+
+      # 50 simulator minutes before billing started: $1.00 of early access.
+      host(account, "darwin", [
+        {"simulator_started", ~U[2026-10-05 10:00:00Z]},
+        {"simulator_stopped", ~U[2026-10-05 10:50:00Z]}
+      ])
+
+      # After: a Mac's hour, $3.00 or 60 macOS minutes, and 100 simulator
+      # minutes, $2.00 or 40. The 40 free minutes left after runners cover
+      # 2/5 of the $5.00, so the simulators get $0.80 of them and $1.20 of the
+      # $3.00 billed, and the Mac the other $1.20 and $1.80.
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-12 10:00:00Z], ~U[2026-10-12 11:00:00Z])
+
+      host(account, "darwin", [
+        {"simulator_started", ~U[2026-10-12 10:00:00Z]},
+        {"simulator_started", ~U[2026-10-12 10:00:00Z]},
+        {"simulator_stopped", ~U[2026-10-12 10:50:00Z]},
+        {"simulator_stopped", ~U[2026-10-12 10:50:00Z]}
+      ])
+
+      breakdown = Pricing.period_breakdown(account, @period)
+      [mac, _linux] = breakdown.sandboxes.platforms
+      [ios, android] = breakdown.simulators.platforms
+
+      assert breakdown.billed == Money.new(300, :USD)
+
+      assert {mac.gross, mac.early_access_credit, mac.included_credit, mac.billed} ==
+               {Money.new(300, :USD), Money.new(0, :USD), Money.new(120, :USD), Money.new(180, :USD)}
+
+      assert ios.minutes == 150
+
+      assert {ios.gross, ios.early_access_credit, ios.included_credit, ios.billed} ==
+               {Money.new(300, :USD), Money.new(100, :USD), Money.new(80, :USD), Money.new(120, :USD)}
+
+      assert android.gross == Money.new(0, :USD)
+      assert breakdown.sandboxes.billed == Money.new(180, :USD)
+      assert breakdown.simulators.billed == Money.new(120, :USD)
+      assert breakdown.sandboxes.used? and breakdown.simulators.used?
+
+      assert Enum.map(breakdown.simulators.days, &{&1.date, &1.ios, &1.android}) == [
+               {~D[2026-10-05], 1.0, 0.0},
+               {~D[2026-10-12], 2.0, 0.0}
+             ]
+
+      assert Enum.map(breakdown.sandboxes.days, &{&1.date, &1.dollars}) == [{~D[2026-10-12], 3.0}]
     end
   end
 

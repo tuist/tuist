@@ -118,6 +118,17 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     {:ok, _} = Simulators.delete(second)
     refute Repo.get(Sandbox, first.sandbox_id)
 
+    # Each simulator is billed from its boot to its delete, on its Mac.
+    SandboxEvent.Buffer.flush()
+
+    assert ClickHouseRepo.all(
+             from(e in SandboxEvent,
+               where: e.sandbox_id == ^first.sandbox_id and e.event in ["simulator_started", "simulator_stopped"],
+               order_by: e.inserted_at,
+               select: e.event
+             )
+           ) == ["simulator_started", "simulator_started", "simulator_stopped", "simulator_stopped"]
+
     # The next create boots a new Mac.
     {:ok, third} = Simulators.create(account, "iPhone 18 Pro")
     refute third.sandbox_id == first.sandbox_id
@@ -677,7 +688,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                order_by: e.event,
                select: {e.account_id, e.event, e.boot_source}
              )
-           ) == [{account.id, "created", ""}, {account.id, "started", "warm"}]
+           ) == [{account.id, "created", ""}, {account.id, "simulator_started", ""}, {account.id, "started", "warm"}]
 
     # The pool refills, and its emulators outlive the idle timeout until they
     # are an hour old.

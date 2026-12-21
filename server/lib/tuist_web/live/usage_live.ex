@@ -58,6 +58,11 @@ defmodule TuistWeb.UsageLive do
        FeatureFlags.sandboxes_enabled?(account) and
          Authorization.authorize(:sandboxes_read, current_user, account) == :ok
      )
+     |> assign(
+       :simulators_enabled,
+       FeatureFlags.cloud_simulators_enabled?(account) and
+         Authorization.authorize(:sandboxes_read, current_user, account) == :ok
+     )
      |> assign(:cache_view, "charge")
      |> assign(:prepaid_balance, prepaid_balance)}
   end
@@ -103,7 +108,9 @@ defmodule TuistWeb.UsageLive do
   # coverage together rather than three that would have to wait on each
   # other.
   defp assign_metered_usage(socket, account, period, runner_breakdown, balance) do
-    %{remote_execution_enabled: remote_execution?, sandboxes_enabled: sandboxes?} = socket.assigns
+    %{remote_execution_enabled: remote_execution?} = socket.assigns
+    # Simulators bill on the sandbox meters, so one breakdown serves both cards.
+    sandboxes? = socket.assigns.sandboxes_enabled or socket.assigns.simulators_enabled
 
     keys =
       Enum.filter(
@@ -130,7 +137,8 @@ defmodule TuistWeb.UsageLive do
           prepaid_coverage(balance,
             runners: runner_breakdown.billed,
             remote_execution: billed_or_zero(remote_execution, runner_breakdown.billed),
-            sandboxes: billed_or_zero(sandboxes, runner_breakdown.billed)
+            sandboxes: card_billed(sandboxes, :sandboxes, runner_breakdown.billed),
+            simulators: card_billed(sandboxes, :simulators, runner_breakdown.billed)
           )
 
         {:ok,
@@ -144,6 +152,10 @@ defmodule TuistWeb.UsageLive do
 
   defp billed_or_zero(nil, %Money{currency: currency}), do: Money.new(0, currency)
   defp billed_or_zero(%{billed: billed}, _), do: billed
+
+  # What one of the sandbox breakdown's cards, sandboxes or simulators, billed.
+  defp card_billed(nil, _card, money), do: billed_or_zero(nil, money)
+  defp card_billed(breakdown, card, money), do: billed_or_zero(Map.fetch!(breakdown, card), money)
 
   @doc """
   The period whose start matches the `period` param, or the current one.
@@ -634,7 +646,7 @@ defmodule TuistWeb.UsageLive do
     Enum.map(dates, fn date -> [date, chart_value(Map.get(per_day, date, 0), field)] end)
   end
 
-  defp chart_value(value, :dollars), do: Float.round(value / 1, 2)
+  defp chart_value(value, field) when field in [:dollars, :ios, :android], do: Float.round(value / 1, 2)
   defp chart_value(value, _field), do: round(value)
 
   @doc """
@@ -692,6 +704,27 @@ defmodule TuistWeb.UsageLive do
     [bar_series(dgettext("dashboard_usage", "Sandboxes"), "primary", dates, days, :dollars)] ++
       projected_series(projected_days, dates, :dollars)
   end
+
+  @doc """
+  The daily value of the period's iOS simulators and Android emulators,
+  followed by the projection for the days the period has not reached yet.
+  """
+  def simulator_chart_series(%{days: days, projected_days: projected_days} = simulators) do
+    dates = usage_chart_dates(simulators)
+
+    [
+      bar_series(simulator_label(:ios), "primary", dates, days, :ios),
+      bar_series(simulator_label(:android), "p50", dates, days, :android)
+    ] ++ projected_series(projected_days, dates, :dollars)
+  end
+
+  def simulator_label(:ios), do: dgettext("dashboard_usage", "iOS simulators")
+  def simulator_label(:android), do: dgettext("dashboard_usage", "Android emulators")
+
+  def simulator_minute_rate_label,
+    do:
+      "$#{:erlang.float_to_binary(SandboxPricing.cents_per_simulator_minute() / 100, decimals: 2)} " <>
+        dgettext("dashboard_usage", "per minute")
 
   @doc """
   The daily value of the period's remote execution time by project, followed by the

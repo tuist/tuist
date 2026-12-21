@@ -89,7 +89,7 @@ defmodule TuistWeb.UsageLiveTest do
     stub(FeatureFlags, :sandboxes_enabled?, fn _account -> true end)
 
     stub(SandboxPricing, :period_breakdown, fn _account, _period ->
-      %{
+      sandboxes = %{
         period_start: ~D[2026-08-24],
         period_end: ~D[2026-09-24],
         used?: false,
@@ -99,6 +99,9 @@ defmodule TuistWeb.UsageLiveTest do
         days: [],
         projected_days: []
       }
+
+      simulators = %{sandboxes | platforms: [], gross: Money.new(0, :USD), billed: Money.new(0, :USD)}
+      Map.merge(sandboxes, %{sandboxes: sandboxes, simulators: simulators})
     end)
   end
 
@@ -855,10 +858,68 @@ defmodule TuistWeb.UsageLiveTest do
 
     test "is hidden while the account has no sandboxes", %{conn: conn, account: account} do
       stub(FeatureFlags, :sandboxes_enabled?, fn _account -> false end)
+      stub(FeatureFlags, :cloud_simulators_enabled?, fn _account -> false end)
 
       {:ok, _lv, html} = live(conn, ~p"/#{account.name}/usage")
 
       refute html =~ "Sandbox usage"
+      refute html =~ "Simulator usage"
+    end
+
+    test "shows simulators on their own card, not the sandboxes'", %{conn: conn, account: account} do
+      stub(DateTime, :utc_now, fn -> ~U[2026-01-17 12:00:00.000000Z] end)
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-01-01 00:00:00Z] end)
+      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-01-01 00:00:00Z] end)
+      stub(FeatureFlags, :cloud_simulators_enabled?, fn _account -> true end)
+      host = Ecto.UUID.generate()
+
+      # A simulator Mac running one simulator for 30 minutes: $0.60, which
+      # the free macOS minutes cover. The Mac's own hour bills nothing.
+      SandboxEvent.Buffer.insert_all(
+        for {event, at} <- [
+              {"started", ~N[2026-01-12 08:00:00.000000]},
+              {"simulator_started", ~N[2026-01-12 08:00:00.000000]},
+              {"simulator_stopped", ~N[2026-01-12 08:30:00.000000]},
+              {"paused", ~N[2026-01-12 09:00:00.000000]}
+            ] do
+          %{
+            id: UUIDv7.generate(),
+            account_id: account.id,
+            sandbox_id: host,
+            event: event,
+            source: "simulator",
+            vcpus: 8,
+            memory_mb: 24_576,
+            workspace_gb: 10,
+            boot_source: "",
+            duration_ms: 0,
+            wait_ms: 0,
+            guaranteed_cpu_milli: 8000,
+            error_message: "",
+            node_name: "",
+            template: "",
+            platform: "darwin",
+            repository: "",
+            inserted_at: at
+          }
+        end
+      )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "[data-part='sandbox-usage-empty']")
+      assert has_element?(lv, "#widget-simulator-minutes", "30")
+      assert has_element?(lv, "#widget-simulator-gross", "0.60")
+      assert has_element?(lv, "#widget-simulator-billed", "0.00")
+      assert has_element?(lv, "#simulator-spend-chart")
+
+      ios = ~s([data-kind="simulators-ios"])
+      assert has_element?(lv, ios, "iOS simulators")
+      assert has_element?(lv, "#{ios} [data-part=line]", "30 minutes run")
+      assert has_element?(lv, "#{ios} [data-kind=credit]", "Free runner minutes")
+      assert has_element?(lv, "#{ios} [data-kind=credit]", "0.60")
+      refute has_element?(lv, ~s([data-kind="simulators-android"]))
     end
   end
 

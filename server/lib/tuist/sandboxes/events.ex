@@ -2,13 +2,16 @@ defmodule Tuist.Sandboxes.Events do
   @moduledoc """
   Records sandbox lifecycle and activation events to `sandbox_events`.
   A sandbox runs from a `started` event until the next `paused`,
-  `archived`, `failed` or `deleted` one.
+  `archived`, `failed` or `deleted` one. A simulator host's
+  `simulator_started` and `simulator_stopped` events mark one of its
+  simulators becoming its account's and going away, which
+  `Tuist.Sandboxes.Pricing` bills.
   """
 
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
 
-  @events ~w(created started paused archived failed deleted setup api_command_succeeded simulator_app_launched)
+  @events ~w(created started paused archived failed deleted setup api_command_succeeded simulator_app_launched simulator_started simulator_stopped)
   @stop_events ~w(paused archived failed deleted)
   @boot_sources ~w(template template_fallback disk_snapshot disk_snapshot_archive memory_snapshot archive warm)
 

@@ -182,7 +182,7 @@ defmodule Tuist.Sandboxes.Analytics do
     query_end_dt = DateTime.add(end_dt, 1, :second)
 
     buckets = buckets(start_dt, end_dt, :day)
-    metered = metered_usage(account_id, start_dt, query_end_dt, start_dt)
+    metered = metered_usage(account_id, start_dt, query_end_dt, true)
 
     sessions =
       account_id
@@ -227,25 +227,38 @@ defmodule Tuist.Sandboxes.Analytics do
   archives sleeping persistent sandboxes kept beyond the account's free
   storage (`linux_storage_gib_ms`). Days with no usage are left out.
 
-  `:simulators_from` counts simulator hosts' usage (events with source
-  `simulator`) only from that time, and none of it when nil; without it,
-  their usage counts like any other.
+  A simulator host (events with source `simulator`) is billed as its
+  simulators, never as a Mac or a Linux sandbox: the milliseconds its iOS
+  simulators ran (`simulator_ms`, each simulator's own) or its Android
+  emulator ran (`emulator_ms`), from `simulator_runs/3`.
+  `:simulators_from` counts them only from that time, and none of them
+  when nil; without it, from `from`.
   """
   def billable_usage(account_id, %DateTime{} = from, %DateTime{} = to, opts \\ []) when is_integer(account_id) do
     simulators_from = Keyword.get(opts, :simulators_from, from)
     buckets = buckets(from, DateTime.add(to, -1, :microsecond), :day)
-    metered = metered_usage(account_id, from, to, simulators_from)
+    metered = metered_usage(account_id, from, to, false)
 
-    {simulators, sessions} =
+    sessions =
       account_id
       |> lifecycle_events(from, to)
       |> Enum.chunk_by(& &1.sandbox_id)
       |> sessions(to)
       |> clip(from, to)
-      |> Enum.split_with(& &1.simulator_host?)
+      |> Enum.reject(&(&1.simulator_host? or &1.unbilled?))
 
-    sessions =
-      Enum.reject(sessions ++ if(simulators_from, do: clip(simulators, simulators_from, to), else: []), & &1.unbilled?)
+    {simulators, emulators} =
+      if simulators_from do
+        account_id
+        |> simulator_runs(from, to)
+        |> clip(Enum.max([from, simulators_from], DateTime), to)
+        |> Enum.split_with(&(&1.platform == :darwin))
+      else
+        {[], []}
+      end
+
+    simulator_ms = bucket_milliseconds(simulators, buckets, & &1.devices)
+    emulator_ms = bucket_milliseconds(emulators, buckets, & &1.devices)
 
     {macos, linux} = Enum.split_with(sessions, &(&1.platform == :darwin))
 
@@ -273,22 +286,72 @@ defmodule Tuist.Sandboxes.Analytics do
         linux_vcpu_ms: round(Map.get(vcpu_ms, index, 0)),
         linux_gib_ms: round(Map.get(gib_ms, index, 0)),
         # `sum_by_bucket/3` sums seconds, as the sessions' do.
-        linux_storage_gib_ms: round(Map.get(storage_gib_ms, index, 0) * 1000)
+        linux_storage_gib_ms: round(Map.get(storage_gib_ms, index, 0) * 1000),
+        simulator_ms: round(Map.get(simulator_ms, index, 0)),
+        emulator_ms: round(Map.get(emulator_ms, index, 0))
       }
     end)
     |> Enum.reject(
-      &(&1.macos_ms == 0 and &1.linux_vcpu_ms == 0 and &1.linux_gib_ms == 0 and &1.linux_storage_gib_ms == 0)
+      &(&1.macos_ms == 0 and &1.linux_vcpu_ms == 0 and &1.linux_gib_ms == 0 and &1.linux_storage_gib_ms == 0 and
+          &1.simulator_ms == 0 and &1.emulator_ms == 0)
     )
   end
 
+  # How many simulators each simulator host of the account ran at once, as
+  # runs of a constant count (`devices`) on its platform: its
+  # `simulator_started` events add one, its `simulator_stopped` events take
+  # one away, and the host's own `deleted` or `failed` ends them all, since
+  # deleting a host deletes its simulators' rows without their events. A run
+  # still going lasts until now.
+  defp simulator_runs(account_id, from_dt, end_dt) do
+    lookback_dt = DateTime.add(from_dt, -@session_lookback_days, :day)
+    open_until = open_until(end_dt)
+
+    from(e in SandboxEvent,
+      where:
+        e.account_id == ^account_id and e.source == "simulator" and
+          e.event in ^["simulator_started", "simulator_stopped", "deleted", "failed"] and
+          e.inserted_at >= ^lookback_dt and e.inserted_at < ^end_dt,
+      order_by: [e.sandbox_id, e.inserted_at],
+      select: %{sandbox_id: e.sandbox_id, event: e.event, platform: e.platform, inserted_at: e.inserted_at}
+    )
+    |> ClickHouseRepo.all()
+    |> Enum.chunk_by(& &1.sandbox_id)
+    |> Enum.flat_map(&count_runs(&1, open_until))
+  end
+
+  defp count_runs([%{platform: platform} | _] = events, open_until) do
+    platform = if platform == "darwin", do: :darwin, else: :linux
+    run = &%{platform: platform, devices: &1, started_at: &2, ended_at: &3}
+
+    {runs, {devices, since}} =
+      Enum.reduce(events, {[], {0, nil}}, fn event, {runs, {devices, since}} ->
+        at = to_utc(event.inserted_at)
+        runs = if devices > 0, do: [run.(devices, since, at) | runs], else: runs
+
+        devices =
+          case event.event do
+            "simulator_started" -> devices + 1
+            "simulator_stopped" -> max(devices - 1, 0)
+            _host_gone -> 0
+          end
+
+        {runs, {devices, at}}
+      end)
+
+    if devices > 0, do: [run.(devices, since, Enum.max([since, open_until], DateTime)) | runs], else: runs
+  end
+
   # Billed CPU of bursting sandboxes, by the bucket of the report that
-  # metered it, and each metered sandbox's first report.
-  defp metered_usage(account_id, start_dt, end_dt, simulators_from) do
+  # metered it, and each metered sandbox's first report. Billing leaves out
+  # simulator hosts' reports (`simulator_hosts?` false), since a host is
+  # billed as its simulators.
+  defp metered_usage(account_id, start_dt, end_dt, simulator_hosts?) do
     rows =
       ClickHouseRepo.all(
         from(u in UsageEvent,
           where: u.account_id == ^account_id and u.inserted_at >= ^start_dt and u.inserted_at < ^end_dt,
-          where: ^billable_simulators(simulators_from),
+          where: ^simulator_hosts? or u.source != "simulator",
           group_by: [u.sandbox_id, fragment("toStartOfHour(?)", u.inserted_at)],
           select: %{
             sandbox_id: u.sandbox_id,
@@ -338,9 +401,6 @@ defmodule Tuist.Sandboxes.Analytics do
     end)
     |> sum_by_bucket(buckets, & &1.gib_seconds)
   end
-
-  defp billable_simulators(nil), do: dynamic([u], u.source != "simulator")
-  defp billable_simulators(from), do: dynamic([u], u.source != "simulator" or u.inserted_at >= ^from)
 
   defp sum_by_bucket(rows, buckets, amount) do
     Enum.reduce(rows, %{}, fn row, acc ->

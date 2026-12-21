@@ -1726,9 +1726,9 @@ socket, the poller and the caller share a replica:
   (`Allowance.sandbox_charges/3`). Usage before
   `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),
   and all of it while that is unset, is early access: never reported,
-  spends no free minutes, and refuses no create. Simulator and emulator
-  hosts' usage stays early access until `TUIST_SIMULATORS_BILLING_STARTS_AT`
-  as well (see Simulators below). Setting it is what turns
+  spends no free minutes, and refuses no create. Simulators and emulators
+  stay early access until `TUIST_SIMULATORS_BILLING_STARTS_AT` as well (see
+  Simulators below). Setting it is what turns
   billing on; the nightly meter sync reports the previous UTC day, so set
   it no earlier than the deploy.
 - `TuistWeb.API.AgentSessionsController`: account-admin API under
@@ -1865,7 +1865,13 @@ socket, the poller and the caller share a replica:
   they keep counting against the account's macOS limit, marked
   `simulator_host` (set by the server, never cast from a caller), so their
   events carry source `simulator`. A simulator host is billed as its
-  simulators, so nothing but the device and simulator tools reaches inside
+  simulators, never its own time: $0.02 a minute each (0.4 macOS minutes
+  for an iOS simulator, 25/3 Linux baseline minutes for an emulator), from
+  the host's `simulator_started` event (a cold boot's ready, a warm claim)
+  to its `simulator_stopped` (`remove/1`) or the host's own `deleted` or
+  `failed`, which ends them all since a host's delete cascades to its
+  simulator rows without their events (`Analytics.simulator_runs/3`). So
+  nothing but the device and simulator tools reaches inside
   it: the API's guest actions (`require_guest_access/2`), the ports API, the
   MCP command, port, view and snapshot tools and SSH refuse it
   (`:simulator_host`, code `forbidden`), or a simulator would buy a whole
@@ -1873,7 +1879,11 @@ socket, the poller and the caller share a replica:
   `TUIST_SIMULATORS_BILLING_STARTS_AT` (Helm `sandboxes.simulatorsBillingStartsAt`,
   unset everywhere until simulators and emulators are generally available),
   and the allowance refuses them only from then; the Usage page shows it as
-  early access. A host
+  early access. The Usage page gives simulators their own card
+  (`:cloud_simulators`) beside the Sandbox usage card:
+  `Pricing.period_breakdown/2` keeps the meter rows whole for spend, prepaid
+  credit and the MCP usage tool, and splits each meter's trial, free minutes
+  and bill between its sandboxes and its simulators by billable value. A host
   slot is taken under an advisory lock per account (namespace 7304), never
   across the Mac's boot; the Mac goes with its last simulator, marked with
   `delete_requested_at` under the same lock so no create takes a slot on it
