@@ -17,6 +17,9 @@ on:
       - main
     paths:
       - infra/runner-image/**
+      # The shared simulator tier's scripts: nothing in the runner image
+      # installs them; runner-image-sip-on.yml bakes them into its own tags.
+      - '!infra/runner-image/shared-tenants/**'
       - infra/certificate-trust/policy.json
       - infra/certificate-trust/pem-store.sh
       - infra/certificate-trust/controls/**

@@ -47,6 +47,7 @@ if [ -n "$latest_tag" ]; then
     ':(exclude)infra/runner-image/base-xcode-versions.json' \
     ':(exclude)infra/runner-image/stacked-builders.json' \
     ':(exclude)infra/runner-image/cliff.toml' \
+    ':(exclude)infra/runner-image/shared-tenants' \
     ':(glob,exclude)infra/runner-image/**/*.md' \
     ':(glob,exclude)infra/simstream/**/*.md')"
   if [ "$SHOULD_RELEASE" != "true" ] || [ -z "$changed_sources" ]; then
