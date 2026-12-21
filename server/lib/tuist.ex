@@ -408,6 +408,7 @@ defmodule Tuist do
       Sandboxes.CommandCredentials,
       Sandboxes.Commands,
       Sandboxes.DesktopView,
+      Sandboxes.DeviceFrame,
       Sandboxes.Files,
       Sandboxes.Anthropic.Client,
       Sandboxes.Anthropic.Federation,
