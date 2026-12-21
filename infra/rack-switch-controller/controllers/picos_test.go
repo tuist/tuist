@@ -219,6 +219,45 @@ func TestPicOSReportsDriftWithoutWriting(t *testing.T) {
 	}
 }
 
+func TestPicOSFrameSizeIsSetOnEveryPortAndGoesBackWhenUnset(t *testing.T) {
+	cfg := torConfig()
+	cfg.FrameSize = 9216
+	h, sw := picosHarness(t, picosSwitch("larch-tor-a", cfg))
+	h.reconcile("larch-tor-a")
+
+	var mtus []string
+	for _, line := range sw.Lines() {
+		if strings.HasSuffix(line, " mtu 9216") {
+			mtus = append(mtus, line)
+		}
+	}
+	want := []string{
+		"set interface gigabit-ethernet te-1/1/1 mtu 9216",
+		"set interface gigabit-ethernet te-1/1/29 mtu 9216",
+		"set interface gigabit-ethernet te-1/1/32 mtu 9216",
+	}
+	if !reflect.DeepEqual(mtus, want) {
+		t.Fatalf("mtu lines = %q, want %q", mtus, want)
+	}
+	if rs := h.get("larch-tor-a"); rs.Status.Drift != v1alpha1.DriftNone {
+		t.Fatalf("drift = %q", rs.Status.Drift)
+	}
+
+	h.editSpec("larch-tor-a", func(s *v1alpha1.RackSwitchSpec) {
+		s.Config.FrameSize = 0
+		s.ConfigRevision = "rev2"
+	})
+	h.reconcile("larch-tor-a")
+	for _, line := range sw.Lines() {
+		if strings.Contains(line, " mtu ") {
+			t.Fatalf("an unset frame size left %q", line)
+		}
+	}
+	if rs := h.get("larch-tor-a"); rs.Status.Drift != v1alpha1.DriftNone || rs.Status.ObservedRevision != "rev2" {
+		t.Fatalf("status = %+v", rs.Status)
+	}
+}
+
 func request(name string) ctrl.Request {
 	return ctrl.Request{NamespacedName: types.NamespacedName{Namespace: namespace, Name: name}}
 }

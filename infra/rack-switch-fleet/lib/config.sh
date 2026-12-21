@@ -1156,10 +1156,11 @@ fleet_render_k8s() {
       spanningTree: $s.services.spanning_tree,
       lldp: $s.services.lldp,
       snmp: $s.services.snmp,
+      frameSize: $d.frame_size,
       vlans: [$s.vlans[]? | select(.carried_by == null or (.id as $i | $carried | index($i))) | {id, name}],
       lags: [$d.lags[]? | {id, name: (.name // "lag\(.id)"), ports}],
       ports: $ports
-    }')"
+    } | if .frameSize == null then del(.frameSize) else . end')"
   # A PicOS switch has no configuration text: the rack switch controller writes
   # it from this object alone, so its revision is the digest of what it asks.
   local os

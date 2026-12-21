@@ -103,6 +103,9 @@ func Desired(cfg *v1alpha1.SwitchConfig) ([]Item, error) {
 		if p.Description != "" {
 			items = append(items, Item{Path: ge + " description", Value: quote(p.Description)})
 		}
+		if cfg.FrameSize != 0 {
+			items = append(items, Item{Path: ge + " mtu", Value: strconv.Itoa(cfg.FrameSize)})
+		}
 		if _, ok := member[p.Port]; ok {
 			continue
 		}

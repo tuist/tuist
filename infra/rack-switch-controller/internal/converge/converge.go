@@ -27,7 +27,7 @@ type Report struct {
 }
 
 // Converge compares a connected switch with its spec. With apply it writes,
-// in order: the management address (gated), the hostname, link aggregation
+// in order: the management address (gated), the hostname, the frame size, link aggregation
 // (gated), each port's description, the spanning-tree mode, and then each
 // other step whose gate is on (site networks, port overrides, site services). What
 // the API can read back is written only where it differs; what it cannot
@@ -53,7 +53,7 @@ func (e *Engine) Converge(ctx context.Context, siteID string, rs *v1alpha1.RackS
 	if e.Gates.ManagementAddressing {
 		steps = append(steps, w.management)
 	}
-	steps = append(steps, w.hostname)
+	steps = append(steps, w.hostname, w.frameSize)
 	// LAGs before the per-port steps: a port a LAG gives back takes its own
 	// description and override in the same pass.
 	if e.Gates.LAGs {
@@ -83,7 +83,7 @@ func (e *Engine) Converge(ctx context.Context, siteID string, rs *v1alpha1.RackS
 }
 
 type observed struct {
-	hostname       string
+	general        omada.SwitchGeneral
 	ports          []omada.Port
 	networks       []omada.LANNetwork
 	switchNetworks []omada.SwitchNetwork
@@ -96,7 +96,7 @@ func (e *Engine) observe(ctx context.Context, siteID, mac string, cfg *v1alpha1.
 		s   observed
 		err error
 	)
-	if s.hostname, err = e.Omada.SwitchName(ctx, siteID, mac); err != nil {
+	if s.general, err = e.Omada.SwitchGeneral(ctx, siteID, mac); err != nil {
 		return nil, err
 	}
 	if s.ports, err = e.Omada.SwitchPorts(ctx, siteID, mac); err != nil {
@@ -138,8 +138,11 @@ func (e *Engine) differences(rs *v1alpha1.RackSwitch, s *observed) []string {
 		drift = append(drift, managementDifferences(rs, s)...)
 	}
 
-	if cfg.Hostname != "" && s.hostname != cfg.Hostname {
-		drift = append(drift, fmt.Sprintf("hostname is %q, want %q", s.hostname, cfg.Hostname))
+	if cfg.Hostname != "" && s.general.Name != cfg.Hostname {
+		drift = append(drift, fmt.Sprintf("hostname is %q, want %q", s.general.Name, cfg.Hostname))
+	}
+	if cfg.FrameSize != 0 && !frameSizeMatches(s.general, cfg.FrameSize) {
+		drift = append(drift, fmt.Sprintf("frame size is %s, want %d", frameSizeString(s.general), cfg.FrameSize))
 	}
 
 	lagMembers := e.lagMembers(cfg)
@@ -232,14 +235,38 @@ func (w *writer) record(c Change) { w.changes = append(w.changes, c) }
 
 func (w *writer) hostname() error {
 	want := w.cfg.Hostname
-	if want == "" || w.state.hostname == want {
+	if want == "" || w.state.general.Name == want {
 		return nil
 	}
 	if err := w.e.Omada.SetSwitchName(w.ctx, w.siteID, w.mac, want); err != nil {
 		return err
 	}
-	w.record(Change{Subject: "hostname", From: w.state.hostname, To: want})
+	w.record(Change{Subject: "hostname", From: w.state.general.Name, To: want})
 	return nil
+}
+
+// frameSize gives the switch the spec's frame size as its own, not the site's.
+func (w *writer) frameSize() error {
+	want := w.cfg.FrameSize
+	if want == 0 || frameSizeMatches(w.state.general, want) {
+		return nil
+	}
+	if err := w.e.Omada.SetSwitchJumbo(w.ctx, w.siteID, w.mac, want); err != nil {
+		return err
+	}
+	w.record(Change{Subject: "frame size", From: frameSizeString(w.state.general), To: strconv.Itoa(want)})
+	return nil
+}
+
+func frameSizeMatches(g omada.SwitchGeneral, want int) bool {
+	return !g.JumboFollowSite && g.Jumbo == want
+}
+
+func frameSizeString(g omada.SwitchGeneral) string {
+	if g.JumboFollowSite {
+		return "the site's"
+	}
+	return strconv.Itoa(g.Jumbo)
 }
 
 // portDescriptions writes each port's description where it differs. A LAG's

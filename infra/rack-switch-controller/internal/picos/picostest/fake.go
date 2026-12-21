@@ -340,8 +340,8 @@ func readMessage(r *bufio.Reader) (string, error) {
 }
 
 type iface struct {
-	description, lag, lacp, portMode, native string
-	members                                  []string
+	description, mtu, lag, lacp, portMode, native string
+	members                                       []string
 }
 
 func esc(s string) string {
@@ -388,6 +388,8 @@ func runningXML(config map[string]string) string {
 			switch rest := strings.Join(f[3:], " "); {
 			case rest == "description":
 				i.description = unquote(v)
+			case rest == "mtu":
+				i.mtu = v
 			case rest == "ether-options 802.3ad":
 				i.lag = v
 			case rest == "aggregated-ether-options lacp enable":
@@ -413,7 +415,11 @@ func runningXML(config map[string]string) string {
 	b.WriteString(`</vlans><interface xmlns="http://pica8.com/xorplus/interface">`)
 	for _, name := range sortedKeys(ports) {
 		p := ports[name]
-		fmt.Fprintf(&b, "<gigabit-ethernet><name>%s</name><description>%s</description><mtu>1514</mtu>", name, esc(p.description))
+		mtu := p.mtu
+		if mtu == "" {
+			mtu = "1514"
+		}
+		fmt.Fprintf(&b, "<gigabit-ethernet><name>%s</name><description>%s</description><mtu>%s</mtu>", name, esc(p.description), mtu)
 		if p.lag != "" {
 			fmt.Fprintf(&b, "<ether-options><flow-control>false</flow-control><_802.3ad>%s</_802.3ad></ether-options>", p.lag)
 		}

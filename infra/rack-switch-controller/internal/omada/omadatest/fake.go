@@ -54,6 +54,8 @@ type Switch struct {
 	Model    string
 	State    State
 	Hostname string
+	// The switch's own frame size; 0 follows the site's.
+	Jumbo    int
 	Ports    []omada.Port
 	Loopback *omada.Loopback
 	// Logins adoption succeeds with; any other fails.
@@ -435,9 +437,27 @@ func (s *Server) route(method, path string, body map[string]any) (any, error) {
 			return nil, err
 		}
 		if method == http.MethodGet {
-			return map[string]any{"name": sw.Hostname}, nil
+			jumbo := sw.Jumbo
+			if jumbo == 0 {
+				jumbo = 1518
+			}
+			return map[string]any{"name": sw.Hostname, "jumbo": jumbo, "jumboFollowSite": sw.Jumbo == 0}, nil
 		}
-		sw.Hostname, _ = body["name"].(string)
+		if name, ok := body["name"].(string); ok {
+			sw.Hostname = name
+		}
+		if _, ok := body["jumbo"]; ok {
+			// From the 6.3 API reference, not measured: jumbo is taken
+			// only with jumboFollowSite false.
+			if follow, _ := body["jumboFollowSite"].(bool); follow {
+				return nil, fmt.Errorf("jumbo with jumboFollowSite true")
+			}
+			size, _ := body["jumbo"].(float64)
+			if size < 1518 || size > 9216 {
+				return nil, fmt.Errorf("jumbo %v out of range", body["jumbo"])
+			}
+			sw.Jumbo = int(size)
+		}
 		return nil, nil
 	}
 	if m := routePort.FindStringSubmatch(path); m != nil && method == http.MethodPatch {

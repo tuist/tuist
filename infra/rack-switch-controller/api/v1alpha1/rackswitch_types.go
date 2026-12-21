@@ -134,6 +134,15 @@ type SwitchConfig struct {
 	Gateway string `json:"gateway,omitempty"`
 	// +optional
 	SpanningTree SpanningTreeMode `json:"spanningTree,omitempty"`
+	// The largest frame the switch's ports accept, in bytes; 9216 for jumbo
+	// frames. An Omada switch takes it switch-wide (its jumbo setting), a
+	// PicOS switch on every port in ports (each port's mtu). Unset leaves the
+	// switch's own setting alone. A larger frame size only lets frames
+	// through; it makes no host send them.
+	// +kubebuilder:validation:Minimum=1518
+	// +kubebuilder:validation:Maximum=9216
+	// +optional
+	FrameSize int `json:"frameSize,omitempty"`
 	// Site-wide in the controller: every switch of a site has to agree.
 	// +optional
 	LLDP *bool `json:"lldp,omitempty"`
