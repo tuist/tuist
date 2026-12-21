@@ -23,6 +23,9 @@ jobs:
         environment: [staging, canary, production]
     runs-on: tuist-linux
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: server-k8s-${{ matrix.environment }}
     concurrency:
@@ -39,17 +42,11 @@ jobs:
         with:
           install_args: "--locked kubectl jq"
           cache: "false"
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
         with:
-          version: 2.43.0
-      - name: Load deployment identity
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-$DEPLOY_ENV" --vault "tuist-k8s-$DEPLOY_ENV" --output "$KUBECONFIG"
+          cluster: tuist-${{ env.DEPLOY_ENV }}
       - name: Rebalance datanode regions
         run: |
           set -euo pipefail

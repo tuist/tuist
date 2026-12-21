@@ -219,6 +219,9 @@ jobs:
       needs.test.result == 'success' && needs.validate.result == 'success' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 20
     strategy:
       # One environment at a time, in order; a failed environment cancels the
@@ -228,8 +231,8 @@ jobs:
       matrix:
         environment: ${{ fromJSON((inputs.environment == '' || inputs.environment == 'all') && '["staging","canary","production"]' || format('["{0}"]', inputs.environment)) }}
     environment:
-      # Same environments, OP_SERVICE_ACCOUNT_TOKEN scope and approval rules
-      # as server-deployment.yml and pulse-deployment.yml.
+      # Same environments and approval rules as server-deployment.yml and
+      # pulse-deployment.yml; the clusters trust OIDC tokens from them.
       name: server-k8s-${{ matrix.environment }}
     concurrency:
       group: server-deploy-${{ matrix.environment }}-symptoms
@@ -247,17 +250,19 @@ jobs:
         with:
           install_args: "--locked helm kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      # The deployed ref can predate the action, so check it out from the
+      # workflow's own commit.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          version: 2.43.0
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-$DEPLOY_ENV" \
-            --vault "tuist-k8s-$DEPLOY_ENV" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ env.DEPLOY_ENV }}
       - name: Verify cluster reachability
         run: |
           set -euo pipefail
