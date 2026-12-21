@@ -135,6 +135,11 @@ jobs:
     needs: [guard, build-template, build-sandboxd]
     if: always() && needs.guard.result == 'success' && needs.guard.outputs.enabled == 'true' && (needs.build-template.result == 'success' || needs.build-template.result == 'skipped') && (needs.build-sandboxd.result == 'success' || needs.build-sandboxd.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+      id-token: write
     # Allow time for the gateway rollout, rollback, rolling workers (each
     # replacement may wait five minutes for its worker to drain, and on a
     # full host for a runner job to end) and DNS publication.
@@ -213,17 +218,19 @@ jobs:
           verify "tuist/tuist-remote-execution:$TEMPLATE_IMAGE_TAG" sandbox-image.yml "$TEMPLATE_IMAGE_TAG"
           verify "tuist/sandboxd:$SANDBOXD_IMAGE_TAG" sandboxd-image.yml "$SANDBOXD_IMAGE_TAG"
           if [ "$failed" = 1 ] && [ "$ENFORCE" = true ]; then exit 1; fi
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      # The deployed ref can predate the action, so check it out from the
+      # workflow's own commit.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          version: 2.43.0
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Verify cluster reachability
         run: kubectl --request-timeout=10s get --raw /version >/dev/null
       - name: Require the sandbox namespace

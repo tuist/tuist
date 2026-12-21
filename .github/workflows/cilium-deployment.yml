@@ -65,6 +65,9 @@ jobs:
       && (github.event_name != 'workflow_dispatch'
       || inputs.environment == 'all'
       || inputs.environment == 'staging')
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/cilium-apply.yml
     with:
       environment: staging
@@ -85,6 +88,9 @@ jobs:
       && (github.event_name != 'workflow_dispatch'
           || inputs.environment == 'all'
           || inputs.environment == 'canary')
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/cilium-apply.yml
     with:
       environment: canary
@@ -99,6 +105,9 @@ jobs:
       && (github.event_name != 'workflow_dispatch'
           || inputs.environment == 'all'
           || inputs.environment == 'production')
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/cilium-apply.yml
     with:
       environment: production
