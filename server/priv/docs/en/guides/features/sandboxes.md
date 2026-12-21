@@ -455,8 +455,8 @@ A persistent sandbox is a Linux machine you keep: it has no lifetime, sleeps whe
 | --- | --- | --- | --- |
 | Create one | `tuist sandbox create --persistent` | `POST /api/accounts/{account_handle}/sandboxes` with `{"persistent": true}` | `create_sandbox` with `persistent: true` |
 | Delete it after a month asleep | `tuist sandbox create --persistent --retention-days 30` | `{"persistent": true, "retention_days": 30}` | `create_sandbox` with `persistent: true, retention_days: 30` |
-| Run a server that lets it sleep | | `POST .../sandboxes/{sandbox_id}/commands` with `{"background": true}` | `start_sandbox_command` with `background: true` |
-| Wake it when its URL is opened | | `PUT .../sandboxes/{sandbox_id}/ports/{port}?wake=true` | `expose_sandbox_port` with `wake: true` |
+| Run a server that lets it sleep | `tuist sandbox exec <sandbox-id> --background -- <command>` | `POST .../sandboxes/{sandbox_id}/commands` with `{"background": true}` | `start_sandbox_command` with `background: true` |
+| Wake it when its URL is opened | `tuist sandbox expose <sandbox-id> <port> --wake` | `PUT .../sandboxes/{sandbox_id}/ports/{port}?wake=true` | `expose_sandbox_port` with `wake: true` |
 
 - **It sleeps when idle.** With no command, exec or SSH session running, it pauses like any sandbox. After a few hours paused, its files, and its memory when it can, move to object storage, so it holds no host's disk while it sleeps.
 - **Any command wakes it.** A paused one resumes in under a second. One asleep in storage is restored on any host with room, in about 15 seconds at the median and 45 seconds at the 90th percentile; it keeps its running processes when its memory was stored, and otherwise boots with its files.

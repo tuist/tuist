@@ -8,17 +8,25 @@ public struct SandboxExposeCommand: AsyncParsableCommand, NooraReadyCommand {
         commandName: "expose",
         abstract: "Get a members-only HTTPS URL for a macOS sandbox's HTTP/WebSocket port.",
         discussion: "Viewers sign in to Tuist with guest access to the sandbox. This command exits after printing the URL; "
-            + "it does not start the application or resume the sandbox. Use unexpose to revoke the URL."
+            + "it does not start the application or resume the sandbox, unless a persistent sandbox's port has --wake. "
+            + "Use unexpose to revoke the URL."
     )
 
     @OptionGroup var sandbox: SandboxID
     @Argument(help: "The HTTP port inside the sandbox (1–65535).") var port: Int
+    @Flag(
+        inversion: .prefixedNo,
+        help: "Persistent sandboxes only: wake the sandbox when a request reaches the URL while it sleeps. Without either flag, the current setting stays."
+    )
+    var wake: Bool?
     @OptionGroup var options: SandboxOptions
 
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
-        try await SandboxCommandService().expose(options: options.values, sandboxID: sandbox.sandboxID, port: port)
+        try await SandboxCommandService().expose(
+            options: options.values, sandboxID: sandbox.sandboxID, port: port, wake: wake
+        )
     }
 }
 

@@ -8404,6 +8404,13 @@ public struct Client: APIProtocol {
                     name: "rotate_token",
                     value: input.query.rotate_token
                 )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "wake",
+                    value: input.query.wake
+                )
                 converter.setAcceptHeader(
                     in: &request.headerFields,
                     contentTypes: input.headers.accept

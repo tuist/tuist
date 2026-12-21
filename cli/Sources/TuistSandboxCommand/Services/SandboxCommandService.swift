@@ -174,11 +174,11 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try output(sandbox, options: options) { SandboxOutput.details($0) }
     }
 
-    func expose(options: SandboxOptions.Values, sandboxID: String, port: Int) async throws {
+    func expose(options: SandboxOptions.Values, sandboxID: String, port: Int, wake: Bool? = nil) async throws {
         guard (1 ... 65535).contains(port) else { throw ValidationError("The port must be between 1 and 65535.") }
         let (accountHandle, serverURL) = try await resolve(options)
         let exposure = try await sandboxesService.exposeSandboxPort(
-            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID, port: port
+            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID, port: port, wake: wake
         )
         if options.json {
             try Noora.current.json(exposure)
@@ -400,6 +400,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         cwd: String?,
         environment: [String: String],
         timeoutMs: Int?,
+        background: Bool = false,
         waitSeconds: Int? = nil,
         attach: String? = nil,
         offsets: SandboxRemote.Offsets = .init(),
@@ -426,6 +427,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 cwd: cwd,
                 environment: environment,
                 timeoutMs: timeoutMs,
+                background: background,
                 waitSeconds: min(Self.startWaitSeconds, waitSeconds ?? Self.startWaitSeconds),
                 until: deadline
             )
@@ -437,6 +439,23 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             }
         }
         let commandID = attach ?? started!.id
+        // A background command, such as a server, runs until it stops on its own, so return once it has started
+        // instead of following it; one that already ended reports like any other.
+        if background, let started, started.complete != true {
+            if options.json {
+                try Noora.current.json(SandboxExecOutput(
+                    commandID: commandID, status: "running", exitCode: nil, stdout: stdout, stderr: stderr,
+                    stdoutOffset: offsets.stdout, stderrOffset: offsets.stderr
+                ))
+            } else {
+                Self.note(
+                    "Command \(commandID) runs in the background. Follow its output with: tuist sandbox exec \(sandboxID) "
+                        + "--account \(remote.accountHandle) --attach \(commandID) --stdout-offset \(offsets.stdout) "
+                        + "--stderr-offset \(offsets.stderr) --wait 30"
+                )
+            }
+            return
+        }
         let interrupt = Self.onInterrupt {
             try? await remote.cancel(commandID)
             await afterInterrupt?()

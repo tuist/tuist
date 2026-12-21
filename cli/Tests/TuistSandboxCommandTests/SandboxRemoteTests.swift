@@ -108,13 +108,13 @@ struct SandboxRemoteTests {
         let unavailable = SandboxesServiceError.unavailable(.init(message: "Not now.", code: code))
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+            environment: .any, stdin: .any, timeoutMs: .any, background: .any, waitSeconds: .any
         ).willThrow(unavailable)
 
         await #expect(throws: unavailable) { _ = try await remote.start("make") }
         verify(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+            environment: .any, stdin: .any, timeoutMs: .any, background: .any, waitSeconds: .any
         ).called(1)
     }
 
@@ -130,8 +130,8 @@ struct SandboxRemoteTests {
         )
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .value("make"), cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _ in
+            environment: .any, stdin: .any, timeoutMs: .any, background: .any, waitSeconds: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _ in
             // Retries back off 2, 4 and then 5 seconds, so the fourteenth refusal comes a minute in.
             if calls.increment() <= 14 { throw SandboxesServiceError.unavailable("The Mac is busy with CI jobs.") }
             return command
@@ -165,7 +165,8 @@ struct SandboxRemoteTests {
         )
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .value(["TUIST_UPLOAD": "/remote/upload"]), stdin: .value(true), timeoutMs: .any, waitSeconds: .any
+            environment: .value(["TUIST_UPLOAD": "/remote/upload"]), stdin: .value(true), timeoutMs: .any,
+            background: .any, waitSeconds: .any
         ).willReturn(command)
         let writes = Recorder()
         given(sandboxesService).writeSandboxCommandStdin(
@@ -196,8 +197,8 @@ struct SandboxRemoteTests {
         let ids = Recorder()
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
-        ).willProduce { _, _, _, id, _, _, _, _, _, _ in
+            environment: .any, stdin: .any, timeoutMs: .any, background: .any, waitSeconds: .any
+        ).willProduce { _, _, _, id, _, _, _, _, _, _, _ in
             ids.append(Data(id.utf8), 0, false)
             if ids.entries.count == 1 { throw SandboxesServiceError.unknownError(502) }
             return command

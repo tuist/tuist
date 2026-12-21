@@ -12228,6 +12228,11 @@ components:
           type: array
           x-struct:
           x-validate:
+        background:
+          description: 'Persistent sandboxes only: run a long-lived process, such as a server, without keeping the sandbox awake. It has no timeout and gets no Tuist credential; the sandbox still sleeps when idle, and the process resumes with it. Its status updates when it is read. Leave out the timeout.'
+          type: boolean
+          x-struct:
+          x-validate:
         command:
           description: A shell script run with `/bin/bash -l`, or the program to run when `args` is given.
           minLength: 1
@@ -16183,6 +16188,11 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              wake:
+                description: Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
+                type: boolean
+                x-struct:
+                x-validate:
             required:
               - access_token
               - access_url
@@ -16205,6 +16215,11 @@ components:
       x-validate:
     SandboxStartedCommand:
       properties:
+        background:
+          description: 'Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.'
+          type: boolean
+          x-struct:
+          x-validate:
         command:
           description: The shell script the command runs; argv commands appear quoted.
           type: string
@@ -16221,6 +16236,7 @@ components:
           x-struct:
           x-validate:
         deadline_at:
+          description: 'When the command is killed. A background command has none: it shows 9999-12-31.'
           format: date-time
           type: string
           x-struct:
@@ -16981,6 +16997,11 @@ components:
       x-validate:
     SandboxCommand:
       properties:
+        background:
+          description: 'Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.'
+          type: boolean
+          x-struct:
+          x-validate:
         command:
           description: The shell script the command runs; argv commands appear quoted.
           type: string
@@ -16992,6 +17013,7 @@ components:
           x-struct:
           x-validate:
         deadline_at:
+          description: 'When the command is killed. A background command has none: it shows 9999-12-31.'
           format: date-time
           type: string
           x-struct:
@@ -21492,6 +21514,11 @@ components:
           type: string
           x-struct:
           x-validate:
+        wake:
+          description: Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
+          type: boolean
+          x-struct:
+          x-validate:
       required:
         - access_token
         - access_url
@@ -23616,6 +23643,11 @@ components:
         commands:
           items:
             properties:
+              background:
+                description: 'Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.'
+                type: boolean
+                x-struct:
+                x-validate:
               command:
                 description: The shell script the command runs; argv commands appear quoted.
                 type: string
@@ -23627,6 +23659,7 @@ components:
                 x-struct:
                 x-validate:
               deadline_at:
+                description: 'When the command is killed. A background command has none: it shows 9999-12-31.'
                 format: date-time
                 type: string
                 x-struct:
@@ -37010,6 +37043,11 @@ paths:
             application/json:
               schema:
                 properties:
+                  background:
+                    description: 'Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   command:
                     description: The shell script the command runs; argv commands appear quoted.
                     type: string
@@ -37021,6 +37059,7 @@ paths:
                     x-struct:
                     x-validate:
                   deadline_at:
+                    description: 'When the command is killed. A background command has none: it shows 9999-12-31.'
                     format: date-time
                     type: string
                     x-struct:
@@ -37486,6 +37525,15 @@ paths:
             type: boolean
             x-struct:
             x-validate:
+        - description: "Persistent sandboxes only: resume the sandbox when a request reaches the URL while it sleeps, instead of refusing it, so a client that reconnects, such as T3 Code, wakes it. Omitted keeps the current setting; new exposures don't wake. With `visibility: public`, anyone with the URL can wake the sandbox and bill its compute."
+          in: query
+          name: wake
+          required: false
+          schema:
+            description: "Persistent sandboxes only: resume the sandbox when a request reaches the URL while it sleeps, instead of refusing it, so a client that reconnects, such as T3 Code, wakes it. Omitted keeps the current setting; new exposures don't wake. With `visibility: public`, anyone with the URL can wake the sandbox and bill its compute."
+            type: boolean
+            x-struct:
+            x-validate:
       responses:
         '200':
           content:
@@ -37524,6 +37572,11 @@ paths:
                       - members
                       - public
                     type: string
+                    x-struct:
+                    x-validate:
+                  wake:
+                    description: Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
+                    type: boolean
                     x-struct:
                     x-validate:
                 required:
@@ -44805,6 +44858,11 @@ paths:
             application/json:
               schema:
                 properties:
+                  background:
+                    description: 'Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   command:
                     description: The shell script the command runs; argv commands appear quoted.
                     type: string
@@ -44816,6 +44874,7 @@ paths:
                     x-struct:
                     x-validate:
                   deadline_at:
+                    description: 'When the command is killed. A background command has none: it shows 9999-12-31.'
                     format: date-time
                     type: string
                     x-struct:
@@ -45384,6 +45443,11 @@ paths:
                   commands:
                     items:
                       properties:
+                        background:
+                          description: 'Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.'
+                          type: boolean
+                          x-struct:
+                          x-validate:
                         command:
                           description: The shell script the command runs; argv commands appear quoted.
                           type: string
@@ -45395,6 +45459,7 @@ paths:
                           x-struct:
                           x-validate:
                         deadline_at:
+                          description: 'When the command is killed. A background command has none: it shows 9999-12-31.'
                           format: date-time
                           type: string
                           x-struct:
@@ -45528,6 +45593,11 @@ paths:
                   type: array
                   x-struct:
                   x-validate:
+                background:
+                  description: 'Persistent sandboxes only: run a long-lived process, such as a server, without keeping the sandbox awake. It has no timeout and gets no Tuist credential; the sandbox still sleeps when idle, and the process resumes with it. Its status updates when it is read. Leave out the timeout.'
+                  type: boolean
+                  x-struct:
+                  x-validate:
                 command:
                   description: A shell script run with `/bin/bash -l`, or the program to run when `args` is given.
                   minLength: 1
@@ -45587,6 +45657,11 @@ paths:
             application/json:
               schema:
                 properties:
+                  background:
+                    description: 'Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   command:
                     description: The shell script the command runs; argv commands appear quoted.
                     type: string
@@ -45603,6 +45678,7 @@ paths:
                     x-struct:
                     x-validate:
                   deadline_at:
+                    description: 'When the command is killed. A background command has none: it shows 9999-12-31.'
                     format: date-time
                     type: string
                     x-struct:
@@ -46309,6 +46385,11 @@ paths:
             application/json:
               schema:
                 properties:
+                  background:
+                    description: 'Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   command:
                     description: The shell script the command runs; argv commands appear quoted.
                     type: string
@@ -46320,6 +46401,7 @@ paths:
                     x-struct:
                     x-validate:
                   deadline_at:
+                    description: 'When the command is killed. A background command has none: it shows 9999-12-31.'
                     format: date-time
                     type: string
                     x-struct:
@@ -92793,6 +92875,11 @@ paths:
                             - members
                             - public
                           type: string
+                          x-struct:
+                          x-validate:
+                        wake:
+                          description: Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
+                          type: boolean
                           x-struct:
                           x-validate:
                       required:

@@ -140,6 +140,11 @@
   --stdout-offset … --stderr-offset …` command that continues it, or, with `--json`,
   `status: running` and those values: agents' tool calls have time limits, so they
   run builds in the foreground this way instead of backgrounding and polling.
+  `exec --background` (persistent sandboxes only, refused with `--timeout`,
+  `--wait` and `--attach`) sends `background: true` and returns once the start
+  answers the command still running, printing the `--attach … --wait 30`
+  command that follows it (a plain attach would cancel the server on Ctrl-C);
+  `expose --wake/--no-wake` sends `wake`; without either the setting stays.
   Progress notes go to stderr, never stdout. The synchronous
   `POST .../exec` endpoint stays in the API; the CLI no longer uses it.
 - `cp` takes `<sandbox-id>:<path>` on exactly one side (only a UUID before the

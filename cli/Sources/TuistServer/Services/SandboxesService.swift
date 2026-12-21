@@ -43,7 +43,9 @@ public protocol SandboxesServicing: Sendable {
         pageSize: Int
     ) async throws -> SandboxesPage
     func getSandbox(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandbox
-    func exposeSandboxPort(accountHandle: String, serverURL: URL, sandboxID: String, port: Int) async throws -> ServerSandboxPort
+    /// Exposes a port over HTTPS. `wake` turns waking a sleeping persistent sandbox on a request on or off; nil keeps it.
+    func exposeSandboxPort(accountHandle: String, serverURL: URL, sandboxID: String, port: Int, wake: Bool?) async throws
+        -> ServerSandboxPort
     func listSandboxPorts(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandboxPorts
     func unexposeSandboxPort(accountHandle: String, serverURL: URL, sandboxID: String, port: Int) async throws
     func getSandboxAnalytics(accountHandle: String, serverURL: URL, start: Date?, end: Date?) async throws
@@ -99,6 +101,7 @@ public protocol SandboxesServicing: Sendable {
     /// Starts a command detached in the sandbox (`POST .../commands`), which outlives any one request. Sent again with the
     /// same `id`, it answers the command the first request started instead of starting another. With `waitSeconds`, the
     /// server waits that long for the command to end and answers its output; servers without it ignore the field.
+    /// `background` starts a long-lived process on a persistent sandbox that lets it sleep, with no timeout.
     func startSandboxCommand(
         accountHandle: String,
         serverURL: URL,
@@ -109,6 +112,7 @@ public protocol SandboxesServicing: Sendable {
         environment: [String: String],
         stdin: Bool,
         timeoutMs: Int?,
+        background: Bool,
         waitSeconds: Int?
     ) async throws -> ServerSandboxCommand
     /// The command's output from the given byte offsets, line by line as the server streams it. The last line is
@@ -276,11 +280,12 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
     }
 
     public func exposeSandboxPort(
-        accountHandle: String, serverURL: URL, sandboxID: String, port: Int
+        accountHandle: String, serverURL: URL, sandboxID: String, port: Int, wake: Bool?
     ) async throws -> ServerSandboxPort {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).exposeSandboxPort(.init(
-                path: .init(account_handle: accountHandle, sandbox_id: sandboxID, port: port)
+                path: .init(account_handle: accountHandle, sandbox_id: sandboxID, port: port),
+                query: .init(wake: wake)
             ))
         }
         switch response {
@@ -597,12 +602,14 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         environment: [String: String],
         stdin: Bool,
         timeoutMs: Int?,
+        background: Bool,
         waitSeconds: Int?
     ) async throws -> ServerSandboxCommand {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).startSandboxCommand(.init(
                 path: .init(account_handle: accountHandle, sandbox_id: sandboxID),
                 body: .json(.init(
+                    background: background ? true : nil,
                     command: command,
                     cwd: cwd,
                     env: environment.isEmpty ? nil : .init(additionalProperties: environment),

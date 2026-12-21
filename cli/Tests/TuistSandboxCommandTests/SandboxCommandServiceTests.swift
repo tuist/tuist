@@ -84,13 +84,15 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         )
         given(sandboxesService).exposeSandboxPort(
             accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL),
-            sandboxID: .value(Self.id), port: .value(3200)
+            sandboxID: .value(Self.id), port: .value(3200), wake: .value(json ? true : nil)
         ).willReturn(exposure)
         given(sandboxesService).getSandbox(
             accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL), sandboxID: .value(Self.id)
         ).willReturn(try Self.decode(Self.sandbox(status: "active")))
 
-        try await subject().expose(options: Self.values(json: json), sandboxID: Self.id, port: 3200)
+        try await subject().expose(
+            options: Self.values(json: json), sandboxID: Self.id, port: 3200, wake: json ? true : nil
+        )
 
         if json {
             let output: ServerSandboxPort = try Self.decode(ui())
@@ -1179,7 +1181,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             cwd: .value("/work"),
             environment: .value(["CI": "1"]),
             stdin: .value(false),
-            timeoutMs: .value(30000), waitSeconds: .any
+            timeoutMs: .value(30000), background: .any, waitSeconds: .any
         ).willReturn(try Self.decode("""
         {"id":"\(commandID)","command":"make test","stdin":false,"status":"running",
          "started_at":"2026-11-08T10:00:00Z","deadline_at":"2026-11-08T11:00:00Z"}
@@ -1220,7 +1222,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         let commandID = "6a1c0d2e-3b4f-4a5b-9c6d-7e8f90a1b2c3"
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .value("swift --version"),
-            cwd: .any, environment: .any, stdin: .any, timeoutMs: .any,
+            cwd: .any, environment: .any, stdin: .any, timeoutMs: .any, background: .any,
             waitSeconds: .value(SandboxCommandService.startWaitSeconds)
         ).willReturn(try Self.decode("""
         {"id":"\(commandID)","command":"swift --version","stdin":false,"status":"exited","exit_code":3,
@@ -1244,6 +1246,40 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(printed["stdout"] as? String == "Swift 6\n")
         #expect(printed["stderr"] as? String == "warn")
         #expect(printed["stdout_offset"] as? Int == 8)
+        verify(sandboxesService).streamSandboxCommandLogs(
+            accountHandle: .any, serverURL: .any, sandboxID: .any, commandID: .any, stdoutOffset: .any, stderrOffset: .any
+        ).called(0)
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func execInTheBackgroundReturnsOnceTheServerRunsWithoutFollowingIt() async throws {
+        let commandID = "6a1c0d2e-3b4f-4a5b-9c6d-7e8f90a1b2c3"
+        given(sandboxesService).startSandboxCommand(
+            accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .value("t3 serve"),
+            cwd: .any, environment: .any, stdin: .any, timeoutMs: .value(nil), background: .value(true),
+            waitSeconds: .any
+        ).willReturn(try Self.decode("""
+        {"id":"\(commandID)","command":"t3 serve","stdin":false,"status":"running","background":true,
+         "stdout":"listening\\n","stderr":"","stdout_offset":10,"stderr_offset":0,"complete":false,
+         "started_at":"2026-11-08T10:00:00Z","deadline_at":"9999-12-31T23:59:59Z"}
+        """) as ServerSandboxCommand)
+
+        try await subject().exec(
+            options: Self.values(json: true),
+            sandboxID: Self.id,
+            command: "t3 serve",
+            cwd: nil,
+            environment: [:],
+            timeoutMs: nil,
+            background: true
+        )
+
+        let output = ui()
+        let json = try #require(output.firstIndex(of: "{").map { output[$0...] })
+        let printed = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        #expect(printed["status"] as? String == "running")
+        #expect(printed["command_id"] as? String == commandID)
+        #expect(printed["stdout"] as? String == "listening\n")
         verify(sandboxesService).streamSandboxCommandLogs(
             accountHandle: .any, serverURL: .any, sandboxID: .any, commandID: .any, stdoutOffset: .any, stderrOffset: .any
         ).called(0)
@@ -1289,7 +1325,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(printed["exit_code"] == nil)
         verify(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+            environment: .any, stdin: .any, timeoutMs: .any, background: .any, waitSeconds: .any
         ).called(0)
     }
 
@@ -1304,7 +1340,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             cwd: .value(nil),
             environment: .value(["TUIST_TARGET": "simulator", "TUIST_DEVICE": "booted"]),
             stdin: .value(false),
-            timeoutMs: .any, waitSeconds: .any
+            timeoutMs: .any, background: .any, waitSeconds: .any
         ).willReturn(try Self.decode("""
         {"id":"\(commandID)","command":"","stdin":false,"status":"running",
          "started_at":"2026-11-08T10:00:00Z","deadline_at":"2026-11-08T11:00:00Z"}
@@ -1430,7 +1466,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+            environment: .any, stdin: .any, timeoutMs: .any, background: .any, waitSeconds: .any
         ).willThrow(SandboxesServiceError.invalidShape)
         given(sandboxesService).deleteSandbox(accountHandle: .any, serverURL: .any, sandboxID: .any).willReturn(())
 

@@ -46,6 +46,7 @@ struct SandboxRemote {
         environment: [String: String] = [:],
         stdin: Bool = false,
         timeoutMs: Int? = nil,
+        background: Bool = false,
         waitSeconds: Int? = nil,
         until deadline: Date? = nil
     ) async throws -> ServerSandboxCommand {
@@ -61,6 +62,7 @@ struct SandboxRemote {
                 environment: environment,
                 stdin: stdin,
                 timeoutMs: timeoutMs,
+                background: background,
                 waitSeconds: waitSeconds
             )
         }

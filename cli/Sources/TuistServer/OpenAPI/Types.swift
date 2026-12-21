@@ -26702,6 +26702,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/StartSandboxCommand/args`.
             public var args: [Swift.String]?
+            /// Persistent sandboxes only: run a long-lived process, such as a server, without keeping the sandbox awake. It has no timeout and gets no Tuist credential; the sandbox still sleeps when idle, and the process resumes with it. Its status updates when it is read. Leave out the timeout.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartSandboxCommand/background`.
+            public var background: Swift.Bool?
             /// A shell script run with `/bin/bash -l`, or the program to run when `args` is given.
             ///
             /// - Remark: Generated from `#/components/schemas/StartSandboxCommand/command`.
@@ -26754,6 +26758,7 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - args: Run `command` with these arguments directly, without shell interpretation.
+            ///   - background: Persistent sandboxes only: run a long-lived process, such as a server, without keeping the sandbox awake. It has no timeout and gets no Tuist credential; the sandbox still sleeps when idle, and the process resumes with it. Its status updates when it is read. Leave out the timeout.
             ///   - command: A shell script run with `/bin/bash -l`, or the program to run when `args` is given.
             ///   - cwd: Working directory. Defaults to the sandbox's workspace.
             ///   - env: Environment variables for the command. Never stored.
@@ -26763,6 +26768,7 @@ public enum Components {
             ///   - wait_seconds: Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets.
             public init(
                 args: [Swift.String]? = nil,
+                background: Swift.Bool? = nil,
                 command: Swift.String,
                 cwd: Swift.String? = nil,
                 env: Components.Schemas.StartSandboxCommand.envPayload? = nil,
@@ -26772,6 +26778,7 @@ public enum Components {
                 wait_seconds: Swift.Int? = nil
             ) {
                 self.args = args
+                self.background = background
                 self.command = command
                 self.cwd = cwd
                 self.env = env
@@ -26782,6 +26789,7 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case args
+                case background
                 case command
                 case cwd
                 case env
@@ -32790,6 +32798,10 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/visibility`.
                 public var visibility: Components.Schemas.SandboxExposedPorts.portsPayloadPayload.visibilityPayload
+                /// Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/wake`.
+                public var wake: Swift.Bool?
                 /// Creates a new `portsPayloadPayload`.
                 ///
                 /// - Parameters:
@@ -32799,13 +32811,15 @@ public enum Components {
                 ///   - port:
                 ///   - url:
                 ///   - visibility: members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
+                ///   - wake: Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
                 public init(
                     access_token: Swift.String,
                     access_url: Swift.String,
                     id: Swift.String,
                     port: Swift.Int,
                     url: Swift.String,
-                    visibility: Components.Schemas.SandboxExposedPorts.portsPayloadPayload.visibilityPayload
+                    visibility: Components.Schemas.SandboxExposedPorts.portsPayloadPayload.visibilityPayload,
+                    wake: Swift.Bool? = nil
                 ) {
                     self.access_token = access_token
                     self.access_url = access_url
@@ -32813,6 +32827,7 @@ public enum Components {
                     self.port = port
                     self.url = url
                     self.visibility = visibility
+                    self.wake = wake
                 }
                 public enum CodingKeys: String, CodingKey {
                     case access_token
@@ -32821,6 +32836,7 @@ public enum Components {
                     case port
                     case url
                     case visibility
+                    case wake
                 }
                 public init(from decoder: any Decoder) throws {
                     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -32848,13 +32864,18 @@ public enum Components {
                         Components.Schemas.SandboxExposedPorts.portsPayloadPayload.visibilityPayload.self,
                         forKey: .visibility
                     )
+                    self.wake = try container.decodeIfPresent(
+                        Swift.Bool.self,
+                        forKey: .wake
+                    )
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                         "access_token",
                         "access_url",
                         "id",
                         "port",
                         "url",
-                        "visibility"
+                        "visibility",
+                        "wake"
                     ])
                 }
             }
@@ -32885,6 +32906,10 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand`.
         public struct SandboxStartedCommand: Codable, Hashable, Sendable {
+            /// Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/background`.
+            public var background: Swift.Bool?
             /// The shell script the command runs; argv commands appear quoted.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/command`.
@@ -32895,6 +32920,8 @@ public enum Components {
             public var complete: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/cwd`.
             public var cwd: Swift.String?
+            /// When the command is killed. A background command has none: it shows 9999-12-31.
+            ///
             /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/deadline_at`.
             public var deadline_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/exit_code`.
@@ -32942,10 +32969,11 @@ public enum Components {
             /// Creates a new `SandboxStartedCommand`.
             ///
             /// - Parameters:
+            ///   - background: Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
             ///   - command: The shell script the command runs; argv commands appear quoted.
             ///   - complete: The command ended and all its output is here.
             ///   - cwd:
-            ///   - deadline_at:
+            ///   - deadline_at: When the command is killed. A background command has none: it shows 9999-12-31.
             ///   - exit_code:
             ///   - finished_at:
             ///   - id:
@@ -32957,6 +32985,7 @@ public enum Components {
             ///   - stdout: With `wait_seconds`: the output so far.
             ///   - stdout_offset: Where `GET .../logs` continues stdout.
             public init(
+                background: Swift.Bool? = nil,
                 command: Swift.String,
                 complete: Swift.Bool? = nil,
                 cwd: Swift.String? = nil,
@@ -32972,6 +33001,7 @@ public enum Components {
                 stdout: Swift.String? = nil,
                 stdout_offset: Swift.Int? = nil
             ) {
+                self.background = background
                 self.command = command
                 self.complete = complete
                 self.cwd = cwd
@@ -32988,6 +33018,7 @@ public enum Components {
                 self.stdout_offset = stdout_offset
             }
             public enum CodingKeys: String, CodingKey {
+                case background
                 case command
                 case complete
                 case cwd
@@ -34054,12 +34085,18 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/SandboxCommand`.
         public struct SandboxCommand: Codable, Hashable, Sendable {
+            /// Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxCommand/background`.
+            public var background: Swift.Bool?
             /// The shell script the command runs; argv commands appear quoted.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxCommand/command`.
             public var command: Swift.String
             /// - Remark: Generated from `#/components/schemas/SandboxCommand/cwd`.
             public var cwd: Swift.String?
+            /// When the command is killed. A background command has none: it shows 9999-12-31.
+            ///
             /// - Remark: Generated from `#/components/schemas/SandboxCommand/deadline_at`.
             public var deadline_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/SandboxCommand/exit_code`.
@@ -34091,9 +34128,10 @@ public enum Components {
             /// Creates a new `SandboxCommand`.
             ///
             /// - Parameters:
+            ///   - background: Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
             ///   - command: The shell script the command runs; argv commands appear quoted.
             ///   - cwd:
-            ///   - deadline_at:
+            ///   - deadline_at: When the command is killed. A background command has none: it shows 9999-12-31.
             ///   - exit_code:
             ///   - finished_at:
             ///   - id:
@@ -34101,6 +34139,7 @@ public enum Components {
             ///   - status: `lost` means the command's process is gone without an exit code, such as after the guest restarted.
             ///   - stdin: Whether stdin stays open for `POST .../stdin`.
             public init(
+                background: Swift.Bool? = nil,
                 command: Swift.String,
                 cwd: Swift.String? = nil,
                 deadline_at: Foundation.Date,
@@ -34111,6 +34150,7 @@ public enum Components {
                 status: Components.Schemas.SandboxCommand.statusPayload,
                 stdin: Swift.Bool
             ) {
+                self.background = background
                 self.command = command
                 self.cwd = cwd
                 self.deadline_at = deadline_at
@@ -34122,6 +34162,7 @@ public enum Components {
                 self.stdin = stdin
             }
             public enum CodingKeys: String, CodingKey {
+                case background
                 case command
                 case cwd
                 case deadline_at
@@ -41503,6 +41544,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/visibility`.
             public var visibility: Components.Schemas.SandboxExposedPort.visibilityPayload
+            /// Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/wake`.
+            public var wake: Swift.Bool?
             /// Creates a new `SandboxExposedPort`.
             ///
             /// - Parameters:
@@ -41512,13 +41557,15 @@ public enum Components {
             ///   - port:
             ///   - url:
             ///   - visibility: members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
+            ///   - wake: Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
             public init(
                 access_token: Swift.String,
                 access_url: Swift.String,
                 id: Swift.String,
                 port: Swift.Int,
                 url: Swift.String,
-                visibility: Components.Schemas.SandboxExposedPort.visibilityPayload
+                visibility: Components.Schemas.SandboxExposedPort.visibilityPayload,
+                wake: Swift.Bool? = nil
             ) {
                 self.access_token = access_token
                 self.access_url = access_url
@@ -41526,6 +41573,7 @@ public enum Components {
                 self.port = port
                 self.url = url
                 self.visibility = visibility
+                self.wake = wake
             }
             public enum CodingKeys: String, CodingKey {
                 case access_token
@@ -41534,6 +41582,7 @@ public enum Components {
                 case port
                 case url
                 case visibility
+                case wake
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -41561,13 +41610,18 @@ public enum Components {
                     Components.Schemas.SandboxExposedPort.visibilityPayload.self,
                     forKey: .visibility
                 )
+                self.wake = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .wake
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "access_token",
                     "access_url",
                     "id",
                     "port",
                     "url",
-                    "visibility"
+                    "visibility",
+                    "wake"
                 ])
             }
         }
@@ -44528,12 +44582,18 @@ public enum Components {
         public struct SandboxCommands: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxCommands/commandsPayload`.
             public struct commandsPayloadPayload: Codable, Hashable, Sendable {
+                /// Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxCommands/commandsPayload/background`.
+                public var background: Swift.Bool?
                 /// The shell script the command runs; argv commands appear quoted.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxCommands/commandsPayload/command`.
                 public var command: Swift.String
                 /// - Remark: Generated from `#/components/schemas/SandboxCommands/commandsPayload/cwd`.
                 public var cwd: Swift.String?
+                /// When the command is killed. A background command has none: it shows 9999-12-31.
+                ///
                 /// - Remark: Generated from `#/components/schemas/SandboxCommands/commandsPayload/deadline_at`.
                 public var deadline_at: Foundation.Date
                 /// - Remark: Generated from `#/components/schemas/SandboxCommands/commandsPayload/exit_code`.
@@ -44565,9 +44625,10 @@ public enum Components {
                 /// Creates a new `commandsPayloadPayload`.
                 ///
                 /// - Parameters:
+                ///   - background: Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
                 ///   - command: The shell script the command runs; argv commands appear quoted.
                 ///   - cwd:
-                ///   - deadline_at:
+                ///   - deadline_at: When the command is killed. A background command has none: it shows 9999-12-31.
                 ///   - exit_code:
                 ///   - finished_at:
                 ///   - id:
@@ -44575,6 +44636,7 @@ public enum Components {
                 ///   - status: `lost` means the command's process is gone without an exit code, such as after the guest restarted.
                 ///   - stdin: Whether stdin stays open for `POST .../stdin`.
                 public init(
+                    background: Swift.Bool? = nil,
                     command: Swift.String,
                     cwd: Swift.String? = nil,
                     deadline_at: Foundation.Date,
@@ -44585,6 +44647,7 @@ public enum Components {
                     status: Components.Schemas.SandboxCommands.commandsPayloadPayload.statusPayload,
                     stdin: Swift.Bool
                 ) {
+                    self.background = background
                     self.command = command
                     self.cwd = cwd
                     self.deadline_at = deadline_at
@@ -44596,6 +44659,7 @@ public enum Components {
                     self.stdin = stdin
                 }
                 public enum CodingKeys: String, CodingKey {
+                    case background
                     case command
                     case cwd
                     case deadline_at
@@ -76753,12 +76817,18 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel/POST/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel/POST/responses/200/content/json/background`.
+                        public var background: Swift.Bool?
                         /// The shell script the command runs; argv commands appear quoted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel/POST/responses/200/content/json/command`.
                         public var command: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel/POST/responses/200/content/json/cwd`.
                         public var cwd: Swift.String?
+                        /// When the command is killed. A background command has none: it shows 9999-12-31.
+                        ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel/POST/responses/200/content/json/deadline_at`.
                         public var deadline_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel/POST/responses/200/content/json/exit_code`.
@@ -76790,9 +76860,10 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - background: Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
                         ///   - command: The shell script the command runs; argv commands appear quoted.
                         ///   - cwd:
-                        ///   - deadline_at:
+                        ///   - deadline_at: When the command is killed. A background command has none: it shows 9999-12-31.
                         ///   - exit_code:
                         ///   - finished_at:
                         ///   - id:
@@ -76800,6 +76871,7 @@ public enum Operations {
                         ///   - status: `lost` means the command's process is gone without an exit code, such as after the guest restarted.
                         ///   - stdin: Whether stdin stays open for `POST .../stdin`.
                         public init(
+                            background: Swift.Bool? = nil,
                             command: Swift.String,
                             cwd: Swift.String? = nil,
                             deadline_at: Foundation.Date,
@@ -76810,6 +76882,7 @@ public enum Operations {
                             status: Operations.cancelSandboxCommand.Output.Ok.Body.jsonPayload.statusPayload,
                             stdin: Swift.Bool
                         ) {
+                            self.background = background
                             self.command = command
                             self.cwd = cwd
                             self.deadline_at = deadline_at
@@ -76821,6 +76894,7 @@ public enum Operations {
                             self.stdin = stdin
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case background
                             case command
                             case cwd
                             case deadline_at
@@ -78469,17 +78543,24 @@ public enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/query/rotate_token`.
                 public var rotate_token: Swift.Bool?
+                /// Persistent sandboxes only: resume the sandbox when a request reaches the URL while it sleeps, instead of refusing it, so a client that reconnects, such as T3 Code, wakes it. Omitted keeps the current setting; new exposures don't wake. With `visibility: public`, anyone with the URL can wake the sandbox and bill its compute.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/query/wake`.
+                public var wake: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - visibility: `members` (the default for a new exposure) or `public`; omitted keeps the current one.
                 ///   - rotate_token: Revoke every access token of the exposure and return a new one.
+                ///   - wake: Persistent sandboxes only: resume the sandbox when a request reaches the URL while it sleeps, instead of refusing it, so a client that reconnects, such as T3 Code, wakes it. Omitted keeps the current setting; new exposures don't wake. With `visibility: public`, anyone with the URL can wake the sandbox and bill its compute.
                 public init(
                     visibility: Operations.exposeSandboxPort.Input.Query.visibilityPayload? = nil,
-                    rotate_token: Swift.Bool? = nil
+                    rotate_token: Swift.Bool? = nil,
+                    wake: Swift.Bool? = nil
                 ) {
                     self.visibility = visibility
                     self.rotate_token = rotate_token
+                    self.wake = wake
                 }
             }
             public var query: Operations.exposeSandboxPort.Input.Query
@@ -78542,6 +78623,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/visibility`.
                         public var visibility: Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload.visibilityPayload
+                        /// Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/wake`.
+                        public var wake: Swift.Bool?
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
@@ -78551,13 +78636,15 @@ public enum Operations {
                         ///   - port:
                         ///   - url:
                         ///   - visibility: members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
+                        ///   - wake: Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
                         public init(
                             access_token: Swift.String,
                             access_url: Swift.String,
                             id: Swift.String,
                             port: Swift.Int,
                             url: Swift.String,
-                            visibility: Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload.visibilityPayload
+                            visibility: Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload.visibilityPayload,
+                            wake: Swift.Bool? = nil
                         ) {
                             self.access_token = access_token
                             self.access_url = access_url
@@ -78565,6 +78652,7 @@ public enum Operations {
                             self.port = port
                             self.url = url
                             self.visibility = visibility
+                            self.wake = wake
                         }
                         public enum CodingKeys: String, CodingKey {
                             case access_token
@@ -78573,6 +78661,7 @@ public enum Operations {
                             case port
                             case url
                             case visibility
+                            case wake
                         }
                         public init(from decoder: any Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -78600,13 +78689,18 @@ public enum Operations {
                                 Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload.visibilityPayload.self,
                                 forKey: .visibility
                             )
+                            self.wake = try container.decodeIfPresent(
+                                Swift.Bool.self,
+                                forKey: .wake
+                            )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "access_token",
                                 "access_url",
                                 "id",
                                 "port",
                                 "url",
-                                "visibility"
+                                "visibility",
+                                "wake"
                             ])
                         }
                     }
@@ -101947,12 +102041,18 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/GET/responses/200/content/json/background`.
+                        public var background: Swift.Bool?
                         /// The shell script the command runs; argv commands appear quoted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/GET/responses/200/content/json/command`.
                         public var command: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/GET/responses/200/content/json/cwd`.
                         public var cwd: Swift.String?
+                        /// When the command is killed. A background command has none: it shows 9999-12-31.
+                        ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/GET/responses/200/content/json/deadline_at`.
                         public var deadline_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/GET/responses/200/content/json/exit_code`.
@@ -101984,9 +102084,10 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - background: Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
                         ///   - command: The shell script the command runs; argv commands appear quoted.
                         ///   - cwd:
-                        ///   - deadline_at:
+                        ///   - deadline_at: When the command is killed. A background command has none: it shows 9999-12-31.
                         ///   - exit_code:
                         ///   - finished_at:
                         ///   - id:
@@ -101994,6 +102095,7 @@ public enum Operations {
                         ///   - status: `lost` means the command's process is gone without an exit code, such as after the guest restarted.
                         ///   - stdin: Whether stdin stays open for `POST .../stdin`.
                         public init(
+                            background: Swift.Bool? = nil,
                             command: Swift.String,
                             cwd: Swift.String? = nil,
                             deadline_at: Foundation.Date,
@@ -102004,6 +102106,7 @@ public enum Operations {
                             status: Operations.getSandboxCommand.Output.Ok.Body.jsonPayload.statusPayload,
                             stdin: Swift.Bool
                         ) {
+                            self.background = background
                             self.command = command
                             self.cwd = cwd
                             self.deadline_at = deadline_at
@@ -102015,6 +102118,7 @@ public enum Operations {
                             self.stdin = stdin
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case background
                             case command
                             case cwd
                             case deadline_at
@@ -103704,12 +103808,18 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/GET/responses/200/content/json/commandsPayload`.
                         public struct commandsPayloadPayload: Codable, Hashable, Sendable {
+                            /// Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/GET/responses/200/content/json/commandsPayload/background`.
+                            public var background: Swift.Bool?
                             /// The shell script the command runs; argv commands appear quoted.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/GET/responses/200/content/json/commandsPayload/command`.
                             public var command: Swift.String
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/GET/responses/200/content/json/commandsPayload/cwd`.
                             public var cwd: Swift.String?
+                            /// When the command is killed. A background command has none: it shows 9999-12-31.
+                            ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/GET/responses/200/content/json/commandsPayload/deadline_at`.
                             public var deadline_at: Foundation.Date
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/GET/responses/200/content/json/commandsPayload/exit_code`.
@@ -103741,9 +103851,10 @@ public enum Operations {
                             /// Creates a new `commandsPayloadPayload`.
                             ///
                             /// - Parameters:
+                            ///   - background: Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
                             ///   - command: The shell script the command runs; argv commands appear quoted.
                             ///   - cwd:
-                            ///   - deadline_at:
+                            ///   - deadline_at: When the command is killed. A background command has none: it shows 9999-12-31.
                             ///   - exit_code:
                             ///   - finished_at:
                             ///   - id:
@@ -103751,6 +103862,7 @@ public enum Operations {
                             ///   - status: `lost` means the command's process is gone without an exit code, such as after the guest restarted.
                             ///   - stdin: Whether stdin stays open for `POST .../stdin`.
                             public init(
+                                background: Swift.Bool? = nil,
                                 command: Swift.String,
                                 cwd: Swift.String? = nil,
                                 deadline_at: Foundation.Date,
@@ -103761,6 +103873,7 @@ public enum Operations {
                                 status: Operations.listSandboxCommands.Output.Ok.Body.jsonPayload.commandsPayloadPayload.statusPayload,
                                 stdin: Swift.Bool
                             ) {
+                                self.background = background
                                 self.command = command
                                 self.cwd = cwd
                                 self.deadline_at = deadline_at
@@ -103772,6 +103885,7 @@ public enum Operations {
                                 self.stdin = stdin
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case background
                                 case command
                                 case cwd
                                 case deadline_at
@@ -104113,6 +104227,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/requestBody/json/args`.
                     public var args: [Swift.String]?
+                    /// Persistent sandboxes only: run a long-lived process, such as a server, without keeping the sandbox awake. It has no timeout and gets no Tuist credential; the sandbox still sleeps when idle, and the process resumes with it. Its status updates when it is read. Leave out the timeout.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/requestBody/json/background`.
+                    public var background: Swift.Bool?
                     /// A shell script run with `/bin/bash -l`, or the program to run when `args` is given.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/requestBody/json/command`.
@@ -104165,6 +104283,7 @@ public enum Operations {
                     ///
                     /// - Parameters:
                     ///   - args: Run `command` with these arguments directly, without shell interpretation.
+                    ///   - background: Persistent sandboxes only: run a long-lived process, such as a server, without keeping the sandbox awake. It has no timeout and gets no Tuist credential; the sandbox still sleeps when idle, and the process resumes with it. Its status updates when it is read. Leave out the timeout.
                     ///   - command: A shell script run with `/bin/bash -l`, or the program to run when `args` is given.
                     ///   - cwd: Working directory. Defaults to the sandbox's workspace.
                     ///   - env: Environment variables for the command. Never stored.
@@ -104174,6 +104293,7 @@ public enum Operations {
                     ///   - wait_seconds: Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets.
                     public init(
                         args: [Swift.String]? = nil,
+                        background: Swift.Bool? = nil,
                         command: Swift.String,
                         cwd: Swift.String? = nil,
                         env: Operations.startSandboxCommand.Input.Body.jsonPayload.envPayload? = nil,
@@ -104183,6 +104303,7 @@ public enum Operations {
                         wait_seconds: Swift.Int? = nil
                     ) {
                         self.args = args
+                        self.background = background
                         self.command = command
                         self.cwd = cwd
                         self.env = env
@@ -104193,6 +104314,7 @@ public enum Operations {
                     }
                     public enum CodingKeys: String, CodingKey {
                         case args
+                        case background
                         case command
                         case cwd
                         case env
@@ -104228,6 +104350,10 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/background`.
+                        public var background: Swift.Bool?
                         /// The shell script the command runs; argv commands appear quoted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/command`.
@@ -104238,6 +104364,8 @@ public enum Operations {
                         public var complete: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/cwd`.
                         public var cwd: Swift.String?
+                        /// When the command is killed. A background command has none: it shows 9999-12-31.
+                        ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/deadline_at`.
                         public var deadline_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/exit_code`.
@@ -104285,10 +104413,11 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - background: Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
                         ///   - command: The shell script the command runs; argv commands appear quoted.
                         ///   - complete: The command ended and all its output is here.
                         ///   - cwd:
-                        ///   - deadline_at:
+                        ///   - deadline_at: When the command is killed. A background command has none: it shows 9999-12-31.
                         ///   - exit_code:
                         ///   - finished_at:
                         ///   - id:
@@ -104300,6 +104429,7 @@ public enum Operations {
                         ///   - stdout: With `wait_seconds`: the output so far.
                         ///   - stdout_offset: Where `GET .../logs` continues stdout.
                         public init(
+                            background: Swift.Bool? = nil,
                             command: Swift.String,
                             complete: Swift.Bool? = nil,
                             cwd: Swift.String? = nil,
@@ -104315,6 +104445,7 @@ public enum Operations {
                             stdout: Swift.String? = nil,
                             stdout_offset: Swift.Int? = nil
                         ) {
+                            self.background = background
                             self.command = command
                             self.complete = complete
                             self.cwd = cwd
@@ -104331,6 +104462,7 @@ public enum Operations {
                             self.stdout_offset = stdout_offset
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case background
                             case command
                             case complete
                             case cwd
@@ -106433,12 +106565,18 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/stdin/POST/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/stdin/POST/responses/200/content/json/background`.
+                        public var background: Swift.Bool?
                         /// The shell script the command runs; argv commands appear quoted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/stdin/POST/responses/200/content/json/command`.
                         public var command: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/stdin/POST/responses/200/content/json/cwd`.
                         public var cwd: Swift.String?
+                        /// When the command is killed. A background command has none: it shows 9999-12-31.
+                        ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/stdin/POST/responses/200/content/json/deadline_at`.
                         public var deadline_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/stdin/POST/responses/200/content/json/exit_code`.
@@ -106470,9 +106608,10 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - background: Present and true for a background command: it does not keep the sandbox awake, has no deadline, and its status updates when it is read.
                         ///   - command: The shell script the command runs; argv commands appear quoted.
                         ///   - cwd:
-                        ///   - deadline_at:
+                        ///   - deadline_at: When the command is killed. A background command has none: it shows 9999-12-31.
                         ///   - exit_code:
                         ///   - finished_at:
                         ///   - id:
@@ -106480,6 +106619,7 @@ public enum Operations {
                         ///   - status: `lost` means the command's process is gone without an exit code, such as after the guest restarted.
                         ///   - stdin: Whether stdin stays open for `POST .../stdin`.
                         public init(
+                            background: Swift.Bool? = nil,
                             command: Swift.String,
                             cwd: Swift.String? = nil,
                             deadline_at: Foundation.Date,
@@ -106490,6 +106630,7 @@ public enum Operations {
                             status: Operations.writeSandboxCommandStdin.Output.Ok.Body.jsonPayload.statusPayload,
                             stdin: Swift.Bool
                         ) {
+                            self.background = background
                             self.command = command
                             self.cwd = cwd
                             self.deadline_at = deadline_at
@@ -106501,6 +106642,7 @@ public enum Operations {
                             self.stdin = stdin
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case background
                             case command
                             case cwd
                             case deadline_at
@@ -242517,6 +242659,10 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/visibility`.
                             public var visibility: Operations.listSandboxPorts.Output.Ok.Body.jsonPayload.portsPayloadPayload.visibilityPayload
+                            /// Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/wake`.
+                            public var wake: Swift.Bool?
                             /// Creates a new `portsPayloadPayload`.
                             ///
                             /// - Parameters:
@@ -242526,13 +242672,15 @@ public enum Operations {
                             ///   - port:
                             ///   - url:
                             ///   - visibility: members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
+                            ///   - wake: Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused.
                             public init(
                                 access_token: Swift.String,
                                 access_url: Swift.String,
                                 id: Swift.String,
                                 port: Swift.Int,
                                 url: Swift.String,
-                                visibility: Operations.listSandboxPorts.Output.Ok.Body.jsonPayload.portsPayloadPayload.visibilityPayload
+                                visibility: Operations.listSandboxPorts.Output.Ok.Body.jsonPayload.portsPayloadPayload.visibilityPayload,
+                                wake: Swift.Bool? = nil
                             ) {
                                 self.access_token = access_token
                                 self.access_url = access_url
@@ -242540,6 +242688,7 @@ public enum Operations {
                                 self.port = port
                                 self.url = url
                                 self.visibility = visibility
+                                self.wake = wake
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case access_token
@@ -242548,6 +242697,7 @@ public enum Operations {
                                 case port
                                 case url
                                 case visibility
+                                case wake
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -242575,13 +242725,18 @@ public enum Operations {
                                     Operations.listSandboxPorts.Output.Ok.Body.jsonPayload.portsPayloadPayload.visibilityPayload.self,
                                     forKey: .visibility
                                 )
+                                self.wake = try container.decodeIfPresent(
+                                    Swift.Bool.self,
+                                    forKey: .wake
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "access_token",
                                     "access_url",
                                     "id",
                                     "port",
                                     "url",
-                                    "visibility"
+                                    "visibility",
+                                    "wake"
                                 ])
                             }
                         }

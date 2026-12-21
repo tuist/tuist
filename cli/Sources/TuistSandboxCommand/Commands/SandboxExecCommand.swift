@@ -24,6 +24,10 @@ public struct SandboxExecCommand: AsyncParsableCommand, NooraReadyCommand {
         the sandbox with `tuist sandbox extend`: extending moves such a command's deadline to the new end. That keeps \
         a server, such as serve-sim behind `tuist sandbox expose` or `port-forward`, running for as long as the \
         sandbox does. A command stopped by its timeout or by the end of the lifetime says so on stderr.
+
+        On a persistent sandbox, --background starts a long-lived server, such as `t3 serve`, and returns once it is \
+        running. It has no timeout, gets no Tuist credentials and doesn't keep the sandbox awake: the sandbox sleeps \
+        when idle and the server carries on when it wakes. Pair it with `tuist sandbox expose --wake`.
         """
     )
 
@@ -47,6 +51,12 @@ public struct SandboxExecCommand: AsyncParsableCommand, NooraReadyCommand {
         help: "Return after this many seconds (1–21600) if the command is still running, leaving it running, and exit with 75."
     )
     var wait: Int?
+
+    @Flag(
+        name: .long,
+        help: "Persistent sandboxes only: start a long-lived server that lets the sandbox sleep, and return once it runs."
+    )
+    var background = false
 
     @Option(name: .long, help: "Continue a command started earlier, by its ID, instead of starting one.")
     var attach: String?
@@ -91,6 +101,9 @@ public struct SandboxExecCommand: AsyncParsableCommand, NooraReadyCommand {
                 throw ValidationError("--stdout-offset and --stderr-offset go with --attach.")
             }
         }
+        if background, timeout != nil || wait != nil || attach != nil {
+            throw ValidationError("--background runs until the server stops, so it takes no --timeout, --wait or --attach.")
+        }
         if [stdoutOffset, stderrOffset].contains(where: { ($0 ?? 0) < 0 }) {
             throw ValidationError("Offsets can't be negative.")
         }
@@ -106,6 +119,7 @@ public struct SandboxExecCommand: AsyncParsableCommand, NooraReadyCommand {
             cwd: cwd,
             environment: environment,
             timeoutMs: timeout.map { $0 * 1000 },
+            background: background,
             waitSeconds: wait,
             attach: attach?.lowercased(),
             offsets: SandboxRemote.Offsets(stdout: stdoutOffset ?? 0, stderr: stderrOffset ?? 0)
