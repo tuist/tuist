@@ -66,7 +66,9 @@ tart exec "$name" sh -c '
 	grep -q com.apple.virtio-fs.automount /etc/fstab || { echo "/etc/fstab has no virtiofs entry" >&2; cat /etc/fstab >&2; exit 1; }
 	id -nG runner | grep -qw cvdnetwork || { echo "runner is not in the cvdnetwork group: $(id runner)" >&2; exit 1; }
 	[ -x /opt/cuttlefish/bin/launch_cvd ] && [ -s /opt/cuttlefish/super.img ] || { echo "/opt/cuttlefish has no Cuttlefish build" >&2; ls /opt/cuttlefish >&2; exit 1; }
-	systemctl is-active --quiet cuttlefish-host-resources || { echo "cuttlefish-host-resources is not running" >&2; exit 1; }
+	# This VM has no nested virtualization; the emulator script starts the
+	# service in a sandbox when it is not running yet.
+	systemctl is-enabled --quiet cuttlefish-host-resources || { echo "cuttlefish-host-resources is not enabled" >&2; exit 1; }
 	grep -q "\[advise\]" /sys/kernel/mm/transparent_hugepage/shmem_enabled || { echo "shmem huge pages are off: $(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled)" >&2; exit 1; }
 	# QEMU with its default devices, stopped before the first instruction: it
 	# exits at once when a ROM they need is missing (efi-virtio.rom, ipxe-qemu).
