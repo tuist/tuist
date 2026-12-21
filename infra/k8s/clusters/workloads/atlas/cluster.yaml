@@ -90,8 +90,11 @@ spec:
         value: ""
       - name: kubeletPreferredAddressTypes
         value: ExternalIP,Hostname,InternalDNS,ExternalDNS
+      # Below Kubernetes 1.35, a joining control-plane kubelet otherwise
+      # bootstraps against its own not-yet-running API server and the etcd
+      # learner never starts (see the ClusterClass patch of the same name).
       - name: disableControlPlaneKubeletLocalMode
-        value: false
+        value: true
       - name: workerNodeTaints
         value: ""
       - name: workerResolvConf
