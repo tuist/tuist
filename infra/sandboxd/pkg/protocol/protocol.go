@@ -876,6 +876,11 @@ type ArchiveResult struct {
 type ExecResult struct {
 	ExitCode   int   `json:"exit_code"`
 	DurationMs int64 `json:"duration_ms"`
+	// CPUMs is the CPU time the VM's vCPUs ran on the host while the
+	// command ran (SandboxInfo.CPUMs over the exec), which remote execution
+	// records. It is time the host gave the guest, so it never counts steal
+	// time. Omitted when the VM's CPU time cannot be read.
+	CPUMs *int64 `json:"cpu_ms,omitempty"`
 	// Unclaimed: a claimed exec expired before a caller claimed it.
 	Unclaimed bool `json:"unclaimed,omitempty"`
 }

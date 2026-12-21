@@ -1758,6 +1758,26 @@ func TestCPUTimeIsReportedWhileRunningAndAtPause(t *testing.T) {
 	}
 }
 
+func TestExecReportsTheCPUTimeTheCommandRan(t *testing.T) {
+	h := newHarness(t)
+	h.create(t, testID, 1)
+	inst := h.launcher.Last()
+	// CPU the VM used before the exec, such as its boot, is not the command's.
+	inst.SetCPUTime(4 * time.Second)
+	inst.Agent.ExecHook = func(map[string]any, func(string, []byte)) (int, bool) {
+		inst.SetCPUTime(4*time.Second + 2750*time.Millisecond)
+		return 0, true
+	}
+
+	res, err := h.m.Exec(context.Background(), protocol.ExecArgs{SandboxID: testID, Cmd: []string{"/usr/local/bin/sbx-executor"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.CPUMs == nil || *res.CPUMs != 2750 {
+		t.Fatalf("exec cpu_ms = %v, want 2750", res.CPUMs)
+	}
+}
+
 func TestListReportsMemoryOfRunningSandboxesOnly(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

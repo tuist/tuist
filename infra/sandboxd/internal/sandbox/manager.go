@@ -2165,10 +2165,16 @@ func (m *Manager) Exec(ctx context.Context, args protocol.ExecArgs, out vsock.Ou
 			m.log.Warn("reweighing the sandbox's cgroup failed", "sandbox", sb.meta.ID, "error", err)
 		}
 	}
+	cpuBefore, cpuOK := sb.cpuTime()
 	start := time.Now()
 	code, err := vsock.RunProcess(ctx, agent, vsock.ExecRequest{Cmd: args.Cmd, Env: args.Env, Cwd: cwd, TimeoutMs: args.TimeoutMs}, out)
 	if err != nil {
 		return res, err
+	}
+	res = protocol.ExecResult{ExitCode: code, DurationMs: time.Since(start).Milliseconds()}
+	if cpuAfter, ok := sb.cpuTime(); ok && cpuOK {
+		cpuMs := (cpuAfter - cpuBefore).Milliseconds()
+		res.CPUMs = &cpuMs
 	}
 	// An execution VM's action follows its preparation, and the VM is never
 	// paused in between: open the connection the action will use now.
@@ -2179,7 +2185,18 @@ func (m *Manager) Exec(ctx context.Context, args protocol.ExecArgs, out vsock.Ou
 			prewarmer.Prewarm(ctx)
 		}()
 	}
-	return protocol.ExecResult{ExitCode: code, DurationMs: time.Since(start).Milliseconds()}, nil
+	return res, nil
+}
+
+// cpuTime is the running VM's guest CPU time (vm.Instance.CPUTime).
+func (sb *Sandbox) cpuTime() (time.Duration, bool) {
+	sb.mu.Lock()
+	inst := sb.inst
+	sb.mu.Unlock()
+	if inst == nil {
+		return 0, false
+	}
+	return inst.CPUTime()
 }
 
 func (m *Manager) StartWorker(ctx context.Context, args protocol.StartWorkerArgs) (res protocol.StartWorkerResult, err error) {

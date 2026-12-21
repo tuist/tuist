@@ -847,7 +847,10 @@ time of its Firecracker process's `fc_vcpu` threads
 (`/proc/<pid>/task/*/stat`), without the VMM thread's device emulation,
 restarting from zero with each new VM process (a process without such
 threads counts whole); the server uses it to pause idle Amp Orbs and to bill
-bursting sandboxes. Hosts without `/proc` omit it. A `pause` result carries
+bursting sandboxes. Hosts without `/proc` omit it. An `exec` result carries
+the same reading's growth over the command as `cpu_ms`, which remote
+execution records; it counts only time a host core ran the guest, so steal
+time is never in it. A `pause` result carries
 the same reading, taken as the VM's vCPUs stop and before the snapshot, so
 the server bills the time since the last report; a paused sandbox keeps
 reporting it (`paused_cpu_ms` in its metadata), so a pause the server only
