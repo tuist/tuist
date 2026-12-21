@@ -748,8 +748,18 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
         {:ok, %{exit_code: 0, stdout: list, stderr: ""}}
       end)
 
+      args = %{"account_handle" => account.name, "sandbox_id" => linux.id}
+
       assert %{"structuredContent" => %{"devices" => [%{"id" => "127.0.0.1:6520", "platform" => "android"}]}} =
-               ListSandboxDevices.call(conn, %{"account_handle" => account.name, "sandbox_id" => linux.id})
+               ListSandboxDevices.call(conn, args)
+
+      expect(Sandboxes, :exec, fn _sandbox, ["/bin/bash", "-c", _script], opts ->
+        assert opts[:env]["TUIST_DEVICE"] == "127.0.0.1:6520"
+        {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+      end)
+
+      assert %{"structuredContent" => %{"id" => "127.0.0.1:6520", "deleted" => true}} =
+               DeleteSandboxDevice.call(conn, Map.put(args, "device", "127.0.0.1:6520"))
     end
 
     test "only admins reach the devices of a sandbox that serves an integration", %{conn: conn, account: account} do

@@ -1246,7 +1246,9 @@ defmodule Tuist.Sandboxes.Schemas do
       sandbox_id: uuid(),
       device: %Schema{
         type: :string,
-        pattern: "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+        # A simulator's UDID, or the adb serial of a Linux sandbox's emulator.
+        pattern:
+          "^([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}|127\\.0\\.0\\.1:[0-9]{1,5})$",
         description: "The ID of a device `create_sandbox_device` made."
       }
     }
