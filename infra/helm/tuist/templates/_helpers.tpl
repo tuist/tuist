@@ -181,10 +181,21 @@ same tag, and later deploys render the tag they set. Temporary: remove once
 every environment runs the trixie operand.
 */}}
 {{- define "tuist.cnpgImage" -}}
-{{- $switches := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) -}}
+{{- $overrideName := include "tuist.componentName" (dict "root" . "component" "server-overrides") -}}
+{{- $switches := lookup "v1" "ConfigMap" .Release.Namespace $overrideName -}}
 {{- $tag := "" -}}
 {{- if $switches -}}
 {{- $tag = index ($switches.data | default dict) "TUIST_CNPG_IMAGE_TAG" | default "" -}}
+{{- end -}}
+{{/*
+The switch is operator-owned but writable by anyone who can patch that
+ConfigMap, and it renders into the Cluster's `imageName`, so validate it as a
+container image tag (OCI spec) and nothing else. Without this a newline in the
+value injects whole extra documents into the manifest the cluster-admin deploy
+applies.
+*/}}
+{{- if and (ne $tag "") (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$" $tag)) -}}
+{{- fail (printf "TUIST_CNPG_IMAGE_TAG in the %s ConfigMap must be a valid image tag ([A-Za-z0-9_][A-Za-z0-9._-]{0,127}), got %q." $overrideName $tag) -}}
 {{- end -}}
 {{- printf "%s:%s" .Values.postgresql.cnpg.image.repository ($tag | default .Values.postgresql.cnpg.image.tag) -}}
 {{- end -}}
@@ -574,11 +585,25 @@ See "PostgreSQL 18 blue/green migration" in infra/cnpg/README.md.
 */}}
 {{- define "tuist.cnpgActiveCluster" -}}
 {{- $active := "" -}}
+{{- $overrideName := include "tuist.componentName" (dict "root" . "component" "server-overrides") -}}
 {{- if .Values.postgresql.cnpg.activeEndpoint.enabled -}}
-{{- $switches := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) -}}
+{{- $switches := lookup "v1" "ConfigMap" .Release.Namespace $overrideName -}}
 {{- if $switches -}}
 {{- $active = index ($switches.data | default dict) "TUIST_PG_ACTIVE_CLUSTER" | default "" -}}
 {{- end -}}
+{{- end -}}
+{{/*
+The switch is operator-owned but writable by anyone who can patch that
+ConfigMap, and it becomes a CNPG cluster name, Service selector values and the
+migration Secret name, so validate it as a DNS-1123 label and nothing else.
+Without this a newline in the value injects whole extra documents into the
+manifest the cluster-admin deploy applies, or silently repoints every DB client.
+*/}}
+{{- if and (ne $active "") (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $active)) -}}
+{{- fail (printf "TUIST_PG_ACTIVE_CLUSTER in the %s ConfigMap must be a DNS-1123 label ([a-z0-9] and -, <=63 chars), got %q." $overrideName $active) -}}
+{{- end -}}
+{{- if gt (len $active) 63 -}}
+{{- fail (printf "TUIST_PG_ACTIVE_CLUSTER in the %s ConfigMap must be at most 63 characters, got %d." $overrideName (len $active)) -}}
 {{- end -}}
 {{- $active | default (include "tuist.cnpgClusterName" .) -}}
 {{- end -}}

@@ -50,7 +50,7 @@ metadata:
   {{- end }}
 spec:
   instances: {{ .Values.postgresql.cnpg.instances }}
-  imageName: {{ include "tuist.cnpgImage" . }}
+  imageName: {{ include "tuist.cnpgImage" . | quote }}
   primaryUpdateStrategy: {{ .Values.postgresql.cnpg.primaryUpdateStrategy | default "unsupervised" }}
   primaryUpdateMethod: {{ .Values.postgresql.cnpg.primaryUpdateMethod | default "switchover" }}
   smartShutdownTimeout: {{ .Values.postgresql.cnpg.smartShutdownTimeout }}

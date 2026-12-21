@@ -48,7 +48,7 @@ environment.
                   {{- if .Values.server.managedSecrets }}
                   name: {{ include "tuist.cnpgWebRoleSecretName" . }}
                   {{- else }}
-                  name: {{ include "tuist.cnpgAppSecretName" . }}
+                  name: {{ include "tuist.cnpgAppSecretName" . | quote }}
                   {{- end }}
                   key: uri
             {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
