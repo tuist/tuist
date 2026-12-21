@@ -841,7 +841,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       {:ok, %{id: Ecto.UUID.generate()}}
     end)
 
-    assert {:ok, emulator_view} = Query.run({:simulator, :view}, account, %{"simulator_id" => emulator.id}, user)
+    assert {:ok, emulator_view} =
+             Query.run({:simulator, :view}, account, %{"simulator_id" => emulator.id, "frame" => true}, user)
+
     assert_received {:serve, host_id, %{args: ["-c", script], env: env}}
     assert host_id == android_host.id
     assert script =~ "emuview serve"
@@ -861,6 +863,10 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
              cutout: %{kind: "hole"},
              buttons: [%{side: "right", start: 25}, %{side: "right", start: 35}]
            } = emulator_view.frame
+
+    # Released CLIs reject a view with keys they don't know.
+    assert {:ok, plain_view} = Query.run({:simulator, :view}, account, %{"simulator_id" => emulator.id}, user)
+    refute Map.has_key?(plain_view, :frame)
   end
 
   test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do

@@ -496,8 +496,13 @@ defmodule Tuist.Sandboxes.Query do
          do: {:ok, simulator(created)}
   end
 
+  # Released CLIs reject keys they don't know in the view, so only a client
+  # that asks for the device frame gets it.
   def run({:simulator, :view}, account, params, viewer) do
-    with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.view(found, viewer)
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]),
+         {:ok, view} <- Simulators.view(found, viewer) do
+      {:ok, if(params["frame"] == true, do: view, else: Map.delete(view, :frame))}
+    end
   end
 
   def run({:simulator, :install}, account, params, subject) do

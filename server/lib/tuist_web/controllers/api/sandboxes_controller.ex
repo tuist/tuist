@@ -1211,7 +1211,16 @@ defmodule TuistWeb.API.SandboxesController do
     description:
       "Starts streaming the simulator's screen and returns a WebSocket that sends it as H.264 and takes touches, keys and text. Connect with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as the subprotocol. The stream stops 5 minutes after its last viewer leaves; opening it again restarts it.",
     operation_id: "openSimulatorView",
-    parameters: @simulator_parameters,
+    parameters:
+      @simulator_parameters ++
+        [
+          frame: [
+            in: :query,
+            type: :boolean,
+            required: false,
+            description: "Include the device's `frame`, for drawing its bezels around the stream."
+          ]
+        ],
     responses:
       Map.put(
         @simulator_error_responses,
