@@ -36,6 +36,12 @@ pub const CAS_CAPACITY_MAX_DISK_PERCENT: u64 = 80;
 pub const MAX_DESIRED_SEGMENTS: usize = 16_384;
 pub const ROCKSDB_BYTES_PER_SYNC: u64 = 1024 * 1024;
 pub const ROCKSDB_WAL_BYTES_PER_SYNC: u64 = 1024 * 1024;
+// A metadata SST is marked for compaction when any run of this many entries
+// holds at least the trigger in deletes, or deletes make up the ratio of the
+// whole file (RocksDB's CompactOnDeletionCollector).
+pub const ROCKSDB_DELETION_COMPACTION_WINDOW: usize = 128 * 1024;
+pub const ROCKSDB_DELETION_COMPACTION_TRIGGER: usize = 16 * 1024;
+pub const ROCKSDB_DELETION_COMPACTION_RATIO: f64 = 0.5;
 /// Obsolete WAL files RocksDB keeps for reuse; together with the WAL bound this caps
 /// retained WAL at the memtable budget plus this many files.
 pub const ROCKSDB_RECYCLE_LOG_FILE_NUM: usize = 4;
