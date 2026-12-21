@@ -37,7 +37,7 @@ defmodule Atlas.Ingestion.BufferTest do
       %{}
     end)
 
-    expect(DropAlerter, :report_flush_failure, fn __MODULE__, 5, %DBConnection.ConnectionError{} -> :ok end)
+    expect(DropAlerter, :report_flush_failure, fn __MODULE__, 5, %DBConnection.ConnectionError{}, 0 -> :ok end)
     reject(&DropAlerter.report_buffer_drop/4)
 
     state = start(max_buffer_size: 1, flush_interval_ms: 1_000)
@@ -66,7 +66,7 @@ defmodule Atlas.Ingestion.BufferTest do
       %{}
     end)
 
-    stub(DropAlerter, :report_flush_failure, fn _, _, _ -> :ok end)
+    stub(DropAlerter, :report_flush_failure, fn _, _, _, _ -> :ok end)
     expect(DropAlerter, :report_buffer_drop, fn __MODULE__, 1, 4, :buffer_full -> :ok end)
 
     state = start(max_buffer_size: 1024, max_retained_size: 10)
@@ -78,6 +78,31 @@ defmodule Atlas.Ingestion.BufferTest do
     {:reply, :ok, _state} = Buffer.handle_call(:flush, nil, state)
 
     assert_received {:inserted, "123456789"}
+  end
+
+  test "reports how long flushes have been failing, from the first failure until one succeeds" do
+    test_pid = self()
+    stub(IngestRepo, :query!, fn _, _, _ -> raise DBConnection.ConnectionError, "connection refused" end)
+    stub(DropAlerter, :report_flush_failure, fn _, _, _, outage_ms -> send(test_pid, {:outage, outage_ms}) end)
+
+    state = start(max_buffer_size: 1024)
+    {:noreply, state} = Buffer.handle_cast({:insert, "row"}, state)
+    {:reply, :ok, state} = Buffer.handle_call(:flush, nil, state)
+    assert_received {:outage, 0}
+
+    # Pretend the first failure was two minutes ago.
+    state = %{state | failing_since: state.failing_since - :timer.minutes(2)}
+    {:reply, :ok, state} = Buffer.handle_call(:flush, nil, state)
+    assert_received {:outage, outage_ms}
+    assert outage_ms >= :timer.minutes(2)
+
+    stub(IngestRepo, :query!, fn _, _, _ -> %{} end)
+    {:reply, :ok, state} = Buffer.handle_call(:flush, nil, state)
+
+    stub(IngestRepo, :query!, fn _, _, _ -> raise DBConnection.ConnectionError, "connection refused" end)
+    {:noreply, state} = Buffer.handle_cast({:insert, "row"}, state)
+    {:reply, :ok, _state} = Buffer.handle_call(:flush, nil, state)
+    assert_received {:outage, 0}
   end
 
   defp start(opts) do

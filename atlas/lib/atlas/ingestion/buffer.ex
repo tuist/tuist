@@ -7,7 +7,7 @@ defmodule Atlas.Ingestion.Buffer do
   and retries it with exponential backoff (capped at
   `:max_retry_interval_ms`), so a ClickHouse restart or reschedule loses
   nothing. Each failed attempt is reported to `DropAlerter` as a
-  `:flush_failure`. Retained data is bounded by `:max_retained_size`:
+  `:flush_failure`, with how long flushes have been failing. Retained data is bounded by `:max_retained_size`:
   once the buffer holds that many bytes, new writes are dropped and
   reported as a `:buffer_drop`. A batch ClickHouse itself rejects with a
   non-transient `Ch.Error` is dropped rather than retried, so one bad row
@@ -59,6 +59,7 @@ defmodule Atlas.Ingestion.Buffer do
        buffer_size: IO.iodata_length(buffer),
        buffer_count: length(buffer),
        failures: 0,
+       failing_since: nil,
        max_buffer_size: opts[:max_buffer_size] || default_max_buffer_size(),
        max_retained_size: opts[:max_retained_size] || default_max_retained_size(),
        flush_interval_ms: flush_interval_ms,
@@ -139,7 +140,7 @@ defmodule Atlas.Ingestion.Buffer do
         clear(state)
 
       {:error, :retry, _error} ->
-        %{state | failures: state.failures + 1}
+        %{state | failures: state.failures + 1, failing_since: state.failing_since || now_ms()}
 
       {:error, :rejected, error} ->
         drop(state, error)
@@ -147,7 +148,9 @@ defmodule Atlas.Ingestion.Buffer do
     end
   end
 
-  defp clear(state), do: %{state | buffer: [], buffer_size: 0, buffer_count: 0, failures: 0}
+  defp clear(state), do: %{state | buffer: [], buffer_size: 0, buffer_count: 0, failures: 0, failing_since: nil}
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp schedule(state) do
     %{state | timer: :erlang.start_timer(next_flush_in(state), self(), :tick)}
@@ -189,7 +192,8 @@ defmodule Atlas.Ingestion.Buffer do
         if rejected?(error) do
           {:error, :rejected, error}
         else
-          DropAlerter.report_flush_failure(name, buffer_size, error)
+          outage_ms = if state.failing_since, do: now_ms() - state.failing_since, else: 0
+          DropAlerter.report_flush_failure(name, buffer_size, error, outage_ms)
 
           Logger.error(
             "#{name} flush failed: #{inspect(error.__struct__)}. Keeping #{buffer_size} byte(s) to retry.",

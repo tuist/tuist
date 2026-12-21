@@ -80,7 +80,7 @@ defmodule Atlas.Engineering.Errors.DropAlerterTest do
         {:ok, %{}}
       end)
 
-      DropAlerter.report_flush_failure(Event.Buffer, 100, %DBConnection.ConnectionError{})
+      DropAlerter.report_flush_failure(Event.Buffer, 100, %DBConnection.ConnectionError{}, :timer.minutes(6))
       DropAlerter.report_buffer_drop(Event.Buffer, 1, 10, :buffer_full)
       DropAlerter.report_buffer_drop(Event.Buffer, 3, 30, :shutdown)
       :ok = DropAlerter.flush()
@@ -90,6 +90,29 @@ defmodule Atlas.Engineering.Errors.DropAlerterTest do
       [held, dropped] = Enum.sort_by([first, second], &String.contains?(&1, "dropped"))
       assert held =~ "holding events for retry"
       assert dropped =~ "4 event(s) dropped"
+    end
+
+    test "pages for held flush failures only once flushes have failed for five minutes" do
+      Application.put_env(:atlas, :default_alert_slack_channel, "C_TEST_CHANNEL")
+      parent = self()
+
+      expect(API, :post_message, fn _, _, text, _ ->
+        send(parent, {:posted, text})
+        {:ok, %{}}
+      end)
+
+      # A ClickHouse move during a node roll: retries fail for under five minutes.
+      DropAlerter.report_flush_failure(Event.Buffer, 100, %DBConnection.ConnectionError{}, 0)
+      DropAlerter.report_flush_failure(Event.Buffer, 100, %DBConnection.ConnectionError{}, :timer.seconds(299))
+      :ok = DropAlerter.flush()
+      refute_received {:posted, _}
+
+      # The same outage still failing a window later, now past five minutes.
+      DropAlerter.report_flush_failure(Event.Buffer, 100, %DBConnection.ConnectionError{}, :timer.seconds(300))
+      DropAlerter.report_flush_failure(Event.Buffer, 100, %DBConnection.ConnectionError{}, 0)
+      :ok = DropAlerter.flush()
+      assert_received {:posted, text}
+      assert text =~ "2 failed flush attempt(s)"
     end
 
     test "coalesces repeated flush failures into a single Slack post",

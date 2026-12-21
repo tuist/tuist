@@ -46,15 +46,22 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
+  # A held batch loses nothing, and moving ClickHouse to another node
+  # (every worker replacement in a cluster roll) fails flushes for a minute
+  # or two. Page only once flushes have kept failing this long.
+  @flush_failure_page_after_ms :timer.minutes(5)
+
   @doc """
   Reports a failed ClickHouse flush whose batch the buffer keeps and
   retries. `name` is the buffer module, `byte_size` is the RowBinary
-  payload size held for retry, `exception` is the raised error.
+  payload size held for retry, `exception` is the raised error, and
+  `outage_ms` is how long the buffer's flushes have been failing.
   """
-  def report_flush_failure(name, byte_size, exception) do
+  def report_flush_failure(name, byte_size, exception, outage_ms) do
     GenServer.cast(
       __MODULE__,
-      {:report, :flush_failure, %{name: inspect(name), byte_size: byte_size, sample: failure_type(exception)}}
+      {:report, :flush_failure,
+       %{name: inspect(name), byte_size: byte_size, sample: failure_type(exception), outage_ms: outage_ms}}
     )
   end
 
@@ -129,7 +136,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
         %{reason: reason, first_at: bucket.first_at, last_at: bucket.last_at}
       )
 
-      case post_to_slack(reason, bucket) do
+      case maybe_post_to_slack(reason, bucket) do
         {:ok, text} ->
           Logger.warning(
             "atlas_alerts: paged Slack — #{text}",
@@ -171,7 +178,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
         "text" => %{
           "type" => "mrkdwn",
           "text" =>
-            "<!channel> — the ClickHouse buffer can't flush, so new errors are not visible in Atlas. " <>
+            "<!channel> — the ClickHouse buffer has failed to flush for over 5 minutes, so new errors are not visible in Atlas. " <>
               "The buffer keeps them in memory and retries with backoff; once it reaches its cap " <>
               "it drops new events and a separate *dropping events* alert fires. *Investigate now.*"
         }
@@ -181,6 +188,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
         "fields" => [
           %{"type" => "mrkdwn", "text" => "*What broke*\nClickHouse buffer flush"},
           %{"type" => "mrkdwn", "text" => "*Failed flushes*\n#{bucket.count}"},
+          %{"type" => "mrkdwn", "text" => "*Failing for*\n#{div(Map.get(bucket, :outage_ms, 0), 60_000)} min"},
           %{"type" => "mrkdwn", "text" => "*Buffer*\n`#{Map.get(bucket, :name, "?")}`"},
           %{
             "type" => "mrkdwn",
@@ -344,6 +352,14 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   rescue
     _ -> nil
   end
+
+  defp maybe_post_to_slack(:flush_failure, %{outage_ms: outage_ms} = bucket)
+       when outage_ms < @flush_failure_page_after_ms do
+    {:error,
+     {:short_outage, "#{bucket.count} failed flush attempt(s) of #{bucket.name}, failing for #{div(outage_ms, 1000)}s"}}
+  end
+
+  defp maybe_post_to_slack(reason, bucket), do: post_to_slack(reason, bucket)
 
   defp post_to_slack(reason, bucket) do
     {blocks, fallback} = slack_payload(reason, bucket)
