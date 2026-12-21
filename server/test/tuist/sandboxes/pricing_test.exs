@@ -315,7 +315,7 @@ defmodule Tuist.Sandboxes.PricingTest do
       stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-10-01 00:00:00Z] end)
       runner_minutes(macos: 60)
 
-      # 50 simulator minutes before billing started: $1.00 of early access.
+      # 50 simulator minutes before sandbox billing started: $1.00 of early access.
       host(account, "darwin", [
         {"simulator_started", ~U[2026-10-05 10:00:00Z]},
         {"simulator_stopped", ~U[2026-10-05 10:50:00Z]}
@@ -343,10 +343,13 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert {mac.gross, mac.early_access_credit, mac.included_credit, mac.billed} ==
                {Money.new(300, :USD), Money.new(0, :USD), Money.new(120, :USD), Money.new(180, :USD)}
 
-      assert ios.minutes == 150
+      # The simulators' card starts with their billing: the 50 minutes before
+      # it are the meter's early access, on neither card.
+      assert ios.minutes == 100
+      assert breakdown.platforms |> hd() |> Map.fetch!(:early_access_credit) == Money.new(100, :USD)
 
-      assert {ios.gross, ios.early_access_credit, ios.included_credit, ios.billed} ==
-               {Money.new(300, :USD), Money.new(100, :USD), Money.new(80, :USD), Money.new(120, :USD)}
+      assert {ios.gross, ios.included_credit, ios.billed} ==
+               {Money.new(200, :USD), Money.new(80, :USD), Money.new(120, :USD)}
 
       assert android.gross == Money.new(0, :USD)
       assert breakdown.sandboxes.billed == Money.new(180, :USD)
@@ -354,7 +357,6 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert breakdown.sandboxes.used? and breakdown.simulators.used?
 
       assert Enum.map(breakdown.simulators.days, &{&1.date, &1.ios, &1.android}) == [
-               {~D[2026-10-05], 1.0, 0.0},
                {~D[2026-10-12], 2.0, 0.0}
              ]
 

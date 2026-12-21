@@ -123,7 +123,8 @@ defmodule Tuist.Sandboxes.Pricing do
   `simulators` split the period between the dashboard's two cards: each
   meter's trial, free minutes and bill go to its sandboxes and its
   simulators in proportion to what each of them adds to the billable units,
-  so the two cards add up to the meters.
+  so the two cards add up to the meters. The simulators' card counts from
+  their billing start only.
   """
   def period_breakdown(%Account{id: account_id} = account, {%DateTime{} = period_start, %DateTime{} = period_end}) do
     now = DateTime.utc_now()
@@ -164,25 +165,41 @@ defmodule Tuist.Sandboxes.Pricing do
       })
     ]
 
+    previous_billable = account_id |> billable_days(Timex.shift(period_start, months: -1), period_start) |> totals()
+
+    # The simulators' card starts when their billing does: earlier minutes
+    # stay in the meter rows' early access credit and nowhere else.
     devices =
-      for {row, platform, key} <- [{hd(platforms), :ios, :simulator_ms}, {List.last(platforms), :android, :emulator_ms}] do
-        device_row(row, platform, %{
-          minutes: Map.fetch!(totals, key) / 60_000,
-          gross: device_value(Map.fetch!(totals, key)),
-          billable: device_value(Map.fetch!(billable_totals, key)),
-          previous_minutes: div(Map.fetch!(previous_totals, key), 60_000),
-          projected_minutes: project.(div(Map.fetch!(totals, key), 60_000))
+      for {meter, platform, key} <- [{hd(platforms), :ios, :simulator_ms}, {List.last(platforms), :android, :emulator_ms}] do
+        ms = Map.fetch!(billable_totals, key)
+
+        device_row(meter, platform, %{
+          minutes: ms / 60_000,
+          gross: device_value(ms),
+          previous_minutes: div(Map.fetch!(previous_billable, key), 60_000),
+          projected_minutes: project.(div(ms, 60_000))
         })
       end
 
-    sandbox_rows = Enum.zip_with(platforms, devices, &subtract_row/2)
+    sandbox_rows =
+      [platforms, devices, [totals.simulator_ms, totals.emulator_ms]]
+      |> Enum.zip()
+      |> Enum.map(fn {meter, device, ms} -> subtract_row(meter, device, device_value(ms)) end)
 
     days =
       Enum.map(usage, fn day ->
-        ios = device_ms_dollars(Map.get(day, :simulator_ms, 0))
-        android = device_ms_dollars(Map.get(day, :emulator_ms, 0))
+        devices = device_ms_dollars(Map.get(day, :simulator_ms, 0) + Map.get(day, :emulator_ms, 0))
         dollars = day_dollars(day)
-        %{date: day.date, dollars: dollars, sandboxes: dollars - ios - android, ios: ios, android: android}
+        %{date: day.date, dollars: dollars, sandboxes: dollars - devices}
+      end)
+
+    device_days =
+      Enum.map(billable_days, fn day ->
+        %{
+          date: day.date,
+          ios: device_ms_dollars(Map.get(day, :simulator_ms, 0)),
+          android: device_ms_dollars(Map.get(day, :emulator_ms, 0))
+        }
       end)
 
     %{
@@ -207,12 +224,12 @@ defmodule Tuist.Sandboxes.Pricing do
       simulators: %{
         period_start: DateTime.to_date(period_start),
         period_end: DateTime.to_date(period_end),
-        used?: totals.simulator_ms > 0 or totals.emulator_ms > 0,
+        used?: billable_totals.simulator_ms > 0 or billable_totals.emulator_ms > 0,
         platforms: devices,
         gross: sum(devices, :gross),
         billed: sum(devices, :billed),
-        days: card_days(days, :devices, [:ios, :android]),
-        projected_days: projected_days(days, :devices, period_start, period_end, usage_end)
+        days: card_days(device_days, :devices, [:ios, :android]),
+        projected_days: projected_days(device_days, :devices, period_start, period_end, usage_end)
       }
     }
   end
@@ -236,23 +253,20 @@ defmodule Tuist.Sandboxes.Pricing do
     )
   end
 
-  # The share of a meter row that its simulators or emulators make up. They
-  # get the meter's early access credit for the minutes not billed yet, and
-  # its trial, free minutes and bill in proportion to their billable value.
-  defp device_row(meter, platform, %{gross: gross, billable: billable} = figures) do
+  # The share of a meter row that its simulators or emulators make up from
+  # their billing start: the meter's trial, free minutes and bill in
+  # proportion to their value.
+  defp device_row(meter, platform, %{gross: gross} = figures) do
     meter_billable = Money.subtract(meter.gross, meter.early_access_credit)
-    share = &share(&1, billable, meter_billable)
+    share = &share(&1, gross, meter_billable)
     trial_covered = share.(meter.trial_covered)
     billed = share.(meter.billed)
 
-    figures
-    |> Map.delete(:billable)
-    |> Map.merge(%{
+    Map.merge(figures, %{
       id: to_string(platform),
       platform: platform,
-      early_access_credit: positive(Money.subtract(gross, billable)),
       trial_covered: trial_covered,
-      included_credit: billable |> Money.subtract(trial_covered) |> Money.subtract(billed) |> positive(),
+      included_credit: gross |> Money.subtract(trial_covered) |> Money.subtract(billed) |> positive(),
       billed: billed
     })
   end
@@ -262,11 +276,19 @@ defmodule Tuist.Sandboxes.Pricing do
 
   defp share(%Money{currency: currency}, _part, _whole), do: Money.new(0, currency)
 
-  # A meter row without its simulators or emulators: its sandboxes.
-  defp subtract_row(meter, device) do
-    Enum.reduce([:gross, :early_access_credit, :trial_covered, :included_credit, :billed], meter, fn key, row ->
+  # A meter row without its simulators or emulators, `value` all of
+  # theirs and the device row the part billed: its sandboxes.
+  defp subtract_row(meter, device, value) do
+    early_access = Money.subtract(value, device.gross)
+
+    [:trial_covered, :included_credit, :billed]
+    |> Enum.reduce(meter, fn key, row ->
       Map.put(row, key, positive(Money.subtract(Map.fetch!(meter, key), Map.fetch!(device, key))))
     end)
+    |> Map.merge(%{
+      gross: positive(Money.subtract(meter.gross, value)),
+      early_access_credit: positive(Money.subtract(meter.early_access_credit, early_access))
+    })
   end
 
   defp platform_row(platform, totals, billable, charges, figures) do

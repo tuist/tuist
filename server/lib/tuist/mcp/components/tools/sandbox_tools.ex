@@ -527,7 +527,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxUsage do
   @impl EMCP.Tool
   def description,
     do:
-      "Get what an account's sandboxes cost this billing period: Mac minutes and Linux vCPU- and GiB-hours, their value, what early access, a runner trial and the free runner minutes cover, what is billed, the value per day, and the projection for the period. Amounts are in cents."
+      "Get what an account's sandboxes, cloud simulators and emulators cost this billing period: Mac minutes and Linux vCPU- and GiB-hours, iOS simulator and Android emulator minutes, their value, what early access, a runner trial and the free runner minutes cover, what is billed, the value per day, and the projection for the period. Amounts are in cents."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:usage, conn, args)
 end

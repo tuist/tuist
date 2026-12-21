@@ -869,12 +869,13 @@ defmodule TuistWeb.UsageLiveTest do
     test "shows simulators on their own card, not the sandboxes'", %{conn: conn, account: account} do
       stub(DateTime, :utc_now, fn -> ~U[2026-01-17 12:00:00.000000Z] end)
       stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-01-01 00:00:00Z] end)
-      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-01-01 00:00:00Z] end)
+      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-01-12 08:10:00Z] end)
       stub(FeatureFlags, :cloud_simulators_enabled?, fn _account -> true end)
       host = Ecto.UUID.generate()
 
-      # A simulator Mac running one simulator for 30 minutes: $0.60, which
-      # the free macOS minutes cover. The Mac's own hour bills nothing.
+      # A simulator Mac running one simulator for 30 minutes, 20 of them once
+      # simulators are billed: $0.40, which the free macOS minutes cover. The
+      # first 10 are not on the card, and the Mac's own hour bills nothing.
       SandboxEvent.Buffer.insert_all(
         for {event, at} <- [
               {"started", ~N[2026-01-12 08:00:00.000000]},
@@ -909,16 +910,17 @@ defmodule TuistWeb.UsageLiveTest do
       render_async(lv, @render_async_timeout)
 
       assert has_element?(lv, "[data-part='sandbox-usage-empty']")
-      assert has_element?(lv, "#widget-simulator-minutes", "30")
-      assert has_element?(lv, "#widget-simulator-gross", "0.60")
+      assert has_element?(lv, "#widget-simulator-minutes", "20")
+      assert has_element?(lv, "#widget-simulator-gross", "0.40")
       assert has_element?(lv, "#widget-simulator-billed", "0.00")
       assert has_element?(lv, "#simulator-spend-chart")
 
       ios = ~s([data-kind="simulators-ios"])
       assert has_element?(lv, ios, "iOS simulators")
-      assert has_element?(lv, "#{ios} [data-part=line]", "30 minutes run")
+      assert has_element?(lv, "#{ios} [data-part=line]", "20 minutes run")
       assert has_element?(lv, "#{ios} [data-kind=credit]", "Free runner minutes")
-      assert has_element?(lv, "#{ios} [data-kind=credit]", "0.60")
+      assert has_element?(lv, "#{ios} [data-kind=credit]", "0.40")
+      refute has_element?(lv, "#{ios} [data-kind=credit]", "Covered during early access")
       refute has_element?(lv, ~s([data-kind="simulators-android"]))
     end
   end

@@ -335,11 +335,12 @@ defmodule Tuist.Sandboxes.Query do
   # is for account admins, which the HTTP API and MCP tools check.
   def run(:settings, account, _params), do: {:ok, settings(account)}
 
-  # The dashboard's Sandbox usage card for the current billing period.
+  # The dashboard's Sandbox and Simulator usage cards for the current billing period.
   def run(:usage, account, _params) do
     usage = Pricing.period_breakdown(account, hd(Tuist.Billing.recent_billing_periods(account, 1)))
-    macos = Enum.find(usage.platforms, &(&1.platform == :macos))
-    linux = Enum.find(usage.platforms, &(&1.platform == :linux))
+    [macos, linux] = usage.sandboxes.platforms
+    [ios, android] = usage.simulators.platforms
+    simulator_days = Map.new(usage.simulators.days, &{&1.date, &1.dollars})
 
     charges = fn row ->
       %{
@@ -373,7 +374,22 @@ defmodule Tuist.Sandboxes.Query do
            cents_per_vcpu_hour: Pricing.cents_per_vcpu_hour(),
            cents_per_gib_hour: Pricing.cents_per_gib_hour()
          }),
-       days: Enum.map(usage.days, &%{date: Date.to_iso8601(&1.date), value_cents: round(&1.dollars * 100)})
+       simulators: %{
+         value_cents: usage.simulators.gross.amount,
+         billed_cents: usage.simulators.billed.amount,
+         cents_per_minute: Pricing.cents_per_simulator_minute(),
+         ios: simulator_usage(ios),
+         android: simulator_usage(android)
+       },
+       days:
+         Enum.map(
+           usage.days,
+           &%{
+             date: Date.to_iso8601(&1.date),
+             value_cents: round(&1.dollars * 100),
+             simulators_value_cents: round(Map.get(simulator_days, &1.date, 0) * 100)
+           }
+         )
      }}
   end
 
@@ -644,6 +660,18 @@ defmodule Tuist.Sandboxes.Query do
          :ok <- limit_refused_creates(account) do
       account |> create(attrs, params, created_by) |> count_refused_create(account)
     end
+  end
+
+  defp simulator_usage(row) do
+    %{
+      minutes: trunc(row.minutes),
+      previous_period_minutes: row.previous_minutes,
+      projected_minutes: row.projected_minutes,
+      value_cents: row.gross.amount,
+      trial_credit_cents: row.trial_covered.amount,
+      free_minutes_credit_cents: row.included_credit.amount,
+      billed_cents: row.billed.amount
+    }
   end
 
   defp create(account, attrs, params, created_by) do

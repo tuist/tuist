@@ -976,10 +976,6 @@
                 </dt>
                 <dd>{TuistWeb.UsageLive.money_label(row.gross)}</dd>
               </div>
-              <div :if={row.early_access_credit.amount > 0} data-part="line" data-kind="credit">
-                <dt>{dgettext("dashboard_usage", "Covered during early access")}</dt>
-                <dd>{TuistWeb.UsageLive.credit_label(row.early_access_credit)}</dd>
-              </div>
               <% trial_credit = TuistWeb.UsageLive.trial_credit(row) %>
               <div :if={trial_credit} data-part="line" data-kind="credit">
                 <dt>{dgettext("dashboard_usage", "Covered by your trial")}</dt>

@@ -743,6 +743,22 @@ defmodule Tuist.Sandboxes.Schemas do
       billed_cents: cents.("What is billed: the value less the three credits.")
     }
 
+    simulator_usage = fn name, devices ->
+      object(name, %{
+        minutes: %{integer() | description: "Minutes #{devices} ran this period, each counted on its own."},
+        previous_period_minutes: %{integer() | description: "Minutes #{devices} ran in the period before."},
+        projected_minutes: %{
+          integer()
+          | nullable: true,
+            description: "Where the period lands at its rate so far; null before a tenth of it has passed."
+        },
+        value_cents: cents.("What their minutes are worth, before credits."),
+        trial_credit_cents: cents.("What a runner trial covered."),
+        free_minutes_credit_cents: cents.("What the free monthly runner minutes covered."),
+        billed_cents: cents.("What is billed: the value less the two credits.")
+      })
+    end
+
     object("SandboxUsage", %{
       period:
         object("SandboxUsagePeriod", %{
@@ -750,8 +766,8 @@ defmodule Tuist.Sandboxes.Schemas do
           end: %Schema{type: :string, format: "date", description: "The day after the billing period's last day."}
         }),
       currency: %Schema{type: :string, description: "The currency of every `_cents` amount, such as `USD`."},
-      value_cents: cents.("What both platforms' usage is worth, before credits."),
-      billed_cents: cents.("What both platforms bill this period."),
+      value_cents: cents.("What sandboxes, simulators and emulators are worth together, before credits."),
+      billed_cents: cents.("What sandboxes, simulators and emulators bill this period together."),
       macos:
         object(
           "SandboxUsageMacOS",
@@ -782,11 +798,20 @@ defmodule Tuist.Sandboxes.Schemas do
             cents_per_gib_hour: number()
           })
         ),
+      simulators:
+        object("SandboxUsageSimulators", %{
+          value_cents: cents.("What simulators and emulators are worth since their billing started, before credits."),
+          billed_cents: cents.("What simulators and emulators bill this period."),
+          cents_per_minute: %{number() | description: "What each simulator or emulator costs for every minute it runs."},
+          ios: simulator_usage.("SandboxUsageIOS", "iOS simulators"),
+          android: simulator_usage.("SandboxUsageAndroid", "Android emulators")
+        }),
       days:
         array(
           object("SandboxUsageDay", %{
             date: %Schema{type: :string, format: "date"},
-            value_cents: cents.("What that day's usage is worth, before credits.")
+            value_cents: cents.("What that day's usage is worth, before credits, simulators and emulators included."),
+            simulators_value_cents: cents.("What that day's simulators and emulators are worth, before credits.")
           })
         )
     })

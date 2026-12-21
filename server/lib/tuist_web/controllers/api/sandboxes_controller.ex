@@ -868,9 +868,9 @@ defmodule TuistWeb.API.SandboxesController do
 
   operation(:usage,
     tags: ["Sandboxes"],
-    summary: "Get sandbox usage and charges for the current billing period.",
+    summary: "Get sandbox and simulator usage and charges for the current billing period.",
     description:
-      "What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.",
+      "What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card in `macos` and `linux`, and its Simulator usage card in `simulators`. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour; each iOS simulator and Android emulator per minute it runs, from simulator billing's start. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.",
     operation_id: "getSandboxUsage",
     parameters: SandboxSchemas.parameters(:usage),
     responses: Map.put(@error_responses, :ok, {"Sandbox usage", "application/json", SandboxSchemas.response(:usage)})

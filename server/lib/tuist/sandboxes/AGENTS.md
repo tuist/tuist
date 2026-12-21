@@ -1883,7 +1883,11 @@ socket, the poller and the caller share a replica:
   (`:cloud_simulators`) beside the Sandbox usage card:
   `Pricing.period_breakdown/2` keeps the meter rows whole for spend, prepaid
   credit and the MCP usage tool, and splits each meter's trial, free minutes
-  and bill between its sandboxes and its simulators by billable value. A host
+  and bill between its sandboxes and its simulators by billable value. The
+  simulator card counts only from their billing start, so it has no early
+  access line. The usage API, MCP `get_sandbox_usage` and `tuist sandbox
+  usage` answer the same split: `macos` and `linux` are the sandbox card,
+  `simulators` the simulator card, and the top-level totals both. A host
   slot is taken under an advisory lock per account (namespace 7304), never
   across the Mac's boot; the Mac goes with its last simulator, marked with
   `delete_requested_at` under the same lock so no create takes a slot on it

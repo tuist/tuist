@@ -3721,17 +3721,19 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       :ok
     end
 
-    defp ran_mac(account, from, to) do
+    defp ran_mac(account, from, to), do: mac_events(account, "api", [{"started", from}, {"paused", to}])
+
+    defp mac_events(account, source, events) do
       sandbox_id = Ecto.UUID.generate()
 
       SandboxEvent.Buffer.insert_all(
-        for {event, at} <- [{"started", from}, {"paused", to}] do
+        for {event, at} <- events do
           %{
             id: UUIDv7.generate(),
             account_id: account.id,
             sandbox_id: sandbox_id,
             event: event,
-            source: "api",
+            source: source,
             vcpus: 8,
             memory_mb: 8192,
             workspace_gb: 10,
@@ -3759,11 +3761,34 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       ran_mac(account, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 12:00:00Z])
       ran_mac(account, ~U[2026-10-12 10:00:00Z], ~U[2026-10-12 11:00:00Z])
 
+      # A simulator's 10 minutes before simulators were billed ($0.20 of
+      # early access, left off its card) and 25 after ($0.50, 10 macOS
+      # minutes). The meter's 70 billable minutes spend the 40 free ones and
+      # bill 30 ($1.50), and the simulator's 1/7 share of them is 21 cents.
+      stub(Environment, :simulators_billing_starts_at, fn -> ~U[2026-10-10 00:00:00Z] end)
+
+      mac_events(account, "simulator", [
+        {"simulator_started", ~U[2026-10-05 10:00:00Z]},
+        {"simulator_stopped", ~U[2026-10-05 10:10:00Z]},
+        {"simulator_started", ~U[2026-10-12 10:00:00Z]},
+        {"simulator_stopped", ~U[2026-10-12 10:25:00Z]}
+      ])
+
+      no_simulators = %{
+        "minutes" => 0,
+        "previous_period_minutes" => 0,
+        "projected_minutes" => 0,
+        "value_cents" => 0,
+        "trial_credit_cents" => 0,
+        "free_minutes_credit_cents" => 0,
+        "billed_cents" => 0
+      }
+
       assert conn |> get(~p"/api/accounts/#{account.name}/sandboxes/usage") |> json_response(:ok) == %{
                "period" => %{"start" => "2026-10-01", "end" => "2026-11-01"},
                "currency" => "USD",
-               "value_cents" => 900,
-               "billed_cents" => 100,
+               "value_cents" => 970,
+               "billed_cents" => 150,
                "macos" => %{
                  "minutes" => 180,
                  "previous_period_minutes" => 0,
@@ -3773,8 +3798,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                  "value_cents" => 900,
                  "early_access_credit_cents" => 600,
                  "trial_credit_cents" => 0,
-                 "free_minutes_credit_cents" => 200,
-                 "billed_cents" => 100
+                 "free_minutes_credit_cents" => 171,
+                 "billed_cents" => 129
                },
                "linux" => %{
                  "vcpu_hours" => 0.0,
@@ -3789,9 +3814,24 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                  "free_minutes_credit_cents" => 0,
                  "billed_cents" => 0
                },
+               "simulators" => %{
+                 "value_cents" => 50,
+                 "billed_cents" => 21,
+                 "cents_per_minute" => 2,
+                 "ios" => %{
+                   no_simulators
+                   | "minutes" => 25,
+                     # 25 minutes in 19 of October's 31 days.
+                     "projected_minutes" => 40,
+                     "value_cents" => 50,
+                     "free_minutes_credit_cents" => 29,
+                     "billed_cents" => 21
+                 },
+                 "android" => no_simulators
+               },
                "days" => [
-                 %{"date" => "2026-10-05", "value_cents" => 600},
-                 %{"date" => "2026-10-12", "value_cents" => 300}
+                 %{"date" => "2026-10-05", "value_cents" => 620, "simulators_value_cents" => 0},
+                 %{"date" => "2026-10-12", "value_cents" => 350, "simulators_value_cents" => 50}
                ]
              }
     end
