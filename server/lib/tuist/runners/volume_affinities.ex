@@ -282,6 +282,18 @@ defmodule Tuist.Runners.VolumeAffinities do
   """
   def fleet_node_names(fleet_name), do: Enum.map(fleet_nodes(fleet_name), & &1.name)
 
+  @doc """
+  Whether `node_name`, a Node of `fleet_name`, advertises a custom volume the
+  queued `candidate` is predicted to attach, read through the same caches as
+  dispatch.
+  """
+  def holds_candidate?(fleet_name, node_name, candidate) do
+    case Enum.find(fleet_nodes(fleet_name), &(&1.name == node_name)) do
+      %{custom: custom} -> custom_resident?(custom, candidate)
+      nil -> false
+    end
+  end
+
   defp idle?(fleet_name, node_name),
     do: KeyValueStore.get(idle_key(fleet_name, node_name), persist_across_deployments: true) == true
 

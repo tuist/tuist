@@ -409,7 +409,7 @@ config :logger, :console,
     # A runner's dispatch poll count and its outcome (`Tuist.Runners.dispatch_for_sa/3`).
     :attempt,
     :outcome,
-    # The quiet Macs a shadow quiet-host decision would leave a job to (`Tuist.Runners.QuietHosts`).
+    # The quiet Macs a quiet-host decision leaves a job to (`Tuist.Runners.QuietHosts`).
     :quiet_nodes,
     :claim_id,
     :stopped_pod,

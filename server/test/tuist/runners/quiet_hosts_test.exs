@@ -16,7 +16,8 @@ defmodule Tuist.Runners.QuietHostsTest do
     stub(KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
 
     fleet = "macos-#{System.unique_integer([:positive])}"
-    nodes = ["mac-01", "mac-02", "mac-03"]
+    # The spares stay empty, the Macs the rule keeps for whole-host guests.
+    nodes = ["mac-01", "mac-02", "mac-03", "spare-1", "spare-2", "spare-3"]
 
     stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => fleet}}} end)
 
@@ -54,7 +55,7 @@ defmodule Tuist.Runners.QuietHostsTest do
     VolumeAffinities.note_idle(fleet, "mac-02")
     job = queued(2)
 
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", [job], job, :no_residency) == :would_defer
+    assert QuietHosts.decide(fleet, "mac-01", [job], job, :no_residency) == {:ok, job, :would_defer}
   end
 
   test "an idle runner on a Mac with a running job is not a quiet runner", %{fleet: fleet, account: account} do
@@ -63,7 +64,7 @@ defmodule Tuist.Runners.QuietHostsTest do
     VolumeAffinities.note_idle(fleet, "mac-02")
     job = queued(2)
 
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", [job], job, :no_residency) == :no_quiet_runner
+    assert QuietHosts.decide(fleet, "mac-01", [job], job, :no_residency) == {:ok, job, :no_quiet_runner}
   end
 
   test "leaves only as many young jobs as there are quiet runners", %{fleet: fleet, account: account} do
@@ -71,11 +72,11 @@ defmodule Tuist.Runners.QuietHostsTest do
     VolumeAffinities.note_idle(fleet, "mac-02")
     [first, second] = candidates = [queued(4), queued(2)]
 
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", candidates, first, :no_residency) == :would_defer
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", candidates, second, :no_residency) == :beyond_quiet
+    assert QuietHosts.decide(fleet, "mac-01", candidates, first, :no_residency) == {:ok, first, :would_defer}
+    assert QuietHosts.decide(fleet, "mac-01", candidates, second, :no_residency) == {:ok, second, :beyond_quiet}
 
     VolumeAffinities.note_idle(fleet, "mac-03")
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", candidates, second, :no_residency) == :would_defer
+    assert QuietHosts.decide(fleet, "mac-01", candidates, second, :no_residency) == {:ok, second, :would_defer}
   end
 
   test "an overdue job ahead does not use up a quiet runner", %{fleet: fleet, account: account} do
@@ -83,7 +84,7 @@ defmodule Tuist.Runners.QuietHostsTest do
     VolumeAffinities.note_idle(fleet, "mac-02")
     [_overdue, young] = candidates = [queued(60), queued(2)]
 
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", candidates, young, :no_residency) == :would_defer
+    assert QuietHosts.decide(fleet, "mac-01", candidates, young, :no_residency) == {:ok, young, :would_defer}
   end
 
   test "keeps the job on a Mac with no running job, past the tolerance, or holding its volumes", %{
@@ -92,18 +93,66 @@ defmodule Tuist.Runners.QuietHostsTest do
   } do
     VolumeAffinities.note_idle(fleet, "mac-02")
     job = queued(2)
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", [job], job, :no_residency) == :not_busy
+    assert QuietHosts.decide(fleet, "mac-01", [job], job, :no_residency) == {:ok, job, :not_busy}
 
     running_job(account, "mac-01")
     old = queued(60)
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", [old], old, :no_residency) == :overdue
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", [job], job, :resident) == :resident_kept
+    assert QuietHosts.decide(fleet, "mac-01", [old], old, :no_residency) == {:ok, old, :overdue}
+    assert QuietHosts.decide(fleet, "mac-01", [job], job, :resident) == {:ok, job, :resident_kept}
+  end
+
+  test "leaves a job whose volumes this Mac holds only to a quiet Mac that holds them too", %{
+    fleet: fleet,
+    account: account
+  } do
+    running_job(account, "mac-01")
+    VolumeAffinities.note_idle(fleet, "mac-02")
+    VolumeAffinities.note_idle(fleet, "mac-03")
+    stub(VolumeAffinities, :holds_candidate?, fn ^fleet, node, _job -> node == "mac-03" end)
+    [first, second, third] = candidates = [queued(4), queued(3), queued(2)]
+
+    assert QuietHosts.decide(fleet, "mac-01", candidates, first, :head_resident) == {:ok, first, :would_defer}
+    assert QuietHosts.decide(fleet, "mac-01", candidates, second, :resident) == {:ok, second, :beyond_quiet}
+
+    stub(VolumeAffinities, :holds_candidate?, fn _fleet, _node, _job -> false end)
+    assert QuietHosts.decide(fleet, "mac-01", candidates, third, :resident) == {:ok, third, :resident_kept}
+  end
+
+  test "never fills the last three empty Macs, which whole-host guests reserve at once", %{
+    fleet: fleet,
+    account: account
+  } do
+    running_job(account, "mac-01")
+    VolumeAffinities.note_idle(fleet, "mac-02")
+    VolumeAffinities.note_idle(fleet, "mac-03")
+    [first, second] = candidates = [queued(4), queued(2)]
+
+    running_job(account, "spare-1")
+    assert QuietHosts.decide(fleet, "mac-01", candidates, first, :no_residency) == {:ok, first, :would_defer}
+    assert QuietHosts.decide(fleet, "mac-01", candidates, second, :no_residency) == {:ok, second, :whole_hosts_kept}
+
+    running_job(account, "spare-2")
+    assert QuietHosts.decide(fleet, "mac-01", candidates, first, :no_residency) == {:ok, first, :whole_hosts_kept}
+  end
+
+  test "an enforced pool hands the busy Mac the first job past the quiet runners, or nothing", %{account: account} do
+    fleet = "macos-#{System.unique_integer([:positive])}-b27-macos-27"
+    stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => fleet}}} end)
+    running_job(account, "mac-01")
+    VolumeAffinities.note_idle(fleet, "mac-02")
+    [first, second] = candidates = [queued(4), queued(2)]
+
+    assert QuietHosts.decide(fleet, "mac-01", candidates, first, :no_residency) == {:ok, second, :beyond_quiet}
+    assert QuietHosts.decide(fleet, "mac-01", [first], first, :no_residency) == :defer
+
+    old = queued(60)
+    assert QuietHosts.decide(fleet, "mac-01", [old], old, :no_residency) == {:ok, old, :overdue}
   end
 
   test "reports an error instead of failing dispatch", %{fleet: fleet} do
     stub(K8sClient, :list_nodes, fn _selector -> raise "apiserver down" end)
     job = queued(2)
 
-    assert QuietHosts.shadow_outcome(fleet, "mac-01", [job], job, :no_residency) == :error
+    assert QuietHosts.decide(fleet, "mac-01", [job], job, :no_residency) == {:ok, job, :error}
   end
 end

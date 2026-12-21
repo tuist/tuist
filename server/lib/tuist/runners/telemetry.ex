@@ -34,8 +34,8 @@ defmodule Tuist.Runners.Telemetry do
   # where cache volumes exist.
   def event_name_dispatch_affinity, do: [:tuist, :runners, :dispatch, :affinity]
 
-  # What a quiet-host preference would have decided for a committed macOS
-  # dispatch (`Tuist.Runners.QuietHosts`). Shadow mode: nothing acts on it.
+  # The quiet-host decision for a committed macOS dispatch, or `deferred` for a
+  # poll that left its job to a quiet runner (`Tuist.Runners.QuietHosts`).
   def event_name_dispatch_quiet_host, do: [:tuist, :runners, :dispatch, :quiet_host]
   def event_name_recovery, do: [:tuist, :runners, :recovery]
   def event_name_webhook, do: [:tuist, :runners, :webhook]

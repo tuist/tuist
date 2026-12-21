@@ -1617,23 +1617,34 @@ defmodule Tuist.Runners do
           {:error, :empty}
       end
 
+    result =
+      case {result, picked} do
+        {{:ok, candidate, affinity_outcome}, {:ok, candidates}} ->
+          apply_quiet_host(fleet_name, node_name, candidates, candidate, affinity_outcome)
+
+        _ ->
+          result
+      end
+
     note_poll(fleet_name, node_name, result)
-
-    case {result, picked} do
-      {{:ok, candidate, affinity_outcome}, {:ok, candidates}} ->
-        {:ok, candidate, affinity_outcome,
-         quiet_host_outcome(fleet_name, node_name, candidates, candidate, affinity_outcome)}
-
-      _ ->
-        result
-    end
+    result
   end
 
-  # Shadow mode: reports whether a quiet-host preference would have left this
-  # job to an idle runner on a Mac with no running job, without acting on it.
-  defp quiet_host_outcome(fleet_name, node_name, candidates, candidate, affinity_outcome) do
-    if macos_fleet?(fleet_name),
-      do: QuietHosts.shadow_outcome(fleet_name, node_name, candidates, candidate, affinity_outcome)
+  # Leaves a young job to an idle runner on a Mac with no running job, on the
+  # pools `Tuist.Runners.QuietHosts` enforces; elsewhere it only reports.
+  defp apply_quiet_host(fleet_name, node_name, candidates, candidate, affinity_outcome) do
+    if macos_fleet?(fleet_name) do
+      case QuietHosts.decide(fleet_name, node_name, candidates, candidate, affinity_outcome) do
+        {:ok, candidate, quiet_host_outcome} ->
+          {:ok, candidate, affinity_outcome, quiet_host_outcome}
+
+        :defer ->
+          record_quiet_host_outcome(fleet_name, :deferred)
+          {:error, :empty}
+      end
+    else
+      {:ok, candidate, affinity_outcome, nil}
+    end
   end
 
   # Whether this Node's runner is waiting for work is what lets other Nodes leave
@@ -1641,7 +1652,7 @@ defmodule Tuist.Runners do
   defp note_poll(fleet_name, node_name, result) do
     if volume_affinity_enabled?(fleet_name) do
       case result do
-        {:ok, %{}, _outcome} -> VolumeAffinities.note_busy(fleet_name, node_name)
+        {:ok, %{}, _affinity_outcome, _quiet_host_outcome} -> VolumeAffinities.note_busy(fleet_name, node_name)
         _ -> VolumeAffinities.note_idle(fleet_name, node_name)
       end
     end
