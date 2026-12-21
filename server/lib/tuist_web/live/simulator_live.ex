@@ -52,17 +52,14 @@ defmodule TuistWeb.SimulatorLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    {:noreply, assign(socket, selected_tab: if(params["tab"] == "logs", do: :logs, else: :live))}
+    tab = if params["tab"] == "logs", do: :logs, else: :live
+    {:noreply, socket |> assign(selected_tab: tab) |> refresh_apps_on_logs_tab(tab)}
   end
 
   @impl true
   # The hook asks again when its socket drops, for a fresh grant.
   def handle_event("reopen", _params, %{assigns: %{state: state}} = socket) when state != :starting do
     {:noreply, open(socket)}
-  end
-
-  def handle_event("refresh_apps", _params, %{assigns: %{state: :streaming, apps_loading: false}} = socket) do
-    {:noreply, load_apps(socket)}
   end
 
   def handle_event("select_log_app", %{"value" => [value]}, socket) when is_binary(value) and value != "" do
@@ -123,6 +120,13 @@ defmodule TuistWeb.SimulatorLive do
     |> assign(state: :starting)
     |> start_async(:view, fn -> Simulators.page_view(simulator, session) end)
   end
+
+  # Opening the Logs tab reloads the installed apps, so an app installed
+  # since the page opened shows up in the picker.
+  defp refresh_apps_on_logs_tab(%{assigns: %{state: :streaming, apps_loading: false}} = socket, :logs),
+    do: load_apps(socket)
+
+  defp refresh_apps_on_logs_tab(socket, _tab), do: socket
 
   defp load_apps(%{assigns: %{simulator: simulator, current_user_session: session}} = socket) do
     socket

@@ -163,12 +163,12 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "#simulator-logs-app-id")
     refute_push_event(view, "simulator-logs-select", %{app: "__custom__"})
 
-    # Refreshing loads newly installed apps without overriding the current selection.
+    # Opening the Logs tab reloads the installed apps without overriding the current selection.
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
       {:ok, %{exit_code: 0, stdout: "dev.tuist.App\tTuist\t1.0\t[]\ndev.tuist.Beta\tBeta\t2.0\t[]\n", stderr: ""}}
     end)
 
-    view |> element("#simulator-apps-refresh") |> render_click()
+    view |> element("#simulator-tab-logs") |> render_click()
     render_async(view, 1_000)
 
     assert has_element?(view, "#simulator-logs-app-select [data-value='dev.tuist.Beta']", "Beta (dev.tuist.Beta)")

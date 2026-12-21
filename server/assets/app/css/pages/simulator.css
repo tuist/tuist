@@ -402,14 +402,30 @@
     }
   }
 
-  & [data-part="logs-picker"] {
+  /* The Logs tab follows the runner job's log: a toolbar above a recessed
+     viewport with a time column and a message column per line. */
+  & [data-part="logs-section"] {
     display: flex;
     flex-direction: column;
+    gap: var(--noora-spacing-5);
+  }
+
+  & [data-part="logs-toolbar"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-5);
+  }
+
+  & [data-part="logs-picker"] {
+    display: flex;
+    align-items: center;
     gap: var(--noora-spacing-4);
-    max-inline-size: 480px;
+    min-width: 0;
 
     & > .noora-dropdown {
-      width: 100%;
+      width: 260px;
+      max-width: 100%;
 
       & [data-part="trigger"] {
         width: 100%;
@@ -429,54 +445,57 @@
 
   & [data-part="logs-form"] {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: var(--noora-spacing-4);
 
     & > :first-child {
-      flex: 1;
+      width: 220px;
       min-width: 0;
     }
   }
 
-  & [data-part="logs-bar"] {
+  & [data-part="logs-tools"] {
     display: flex;
-    justify-content: space-between;
+    flex: 1;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--noora-spacing-3);
-    margin-top: var(--noora-spacing-5);
-  }
+    gap: var(--noora-spacing-4);
+    min-width: 0;
 
-  & [data-part="logs-controls"]:not([hidden]) {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: var(--noora-spacing-2);
-  }
+    & > :first-child {
+      flex: 1;
+      min-width: 160px;
+      max-width: 360px;
+    }
 
-  & [data-part="logs"] {
-    margin: var(--noora-spacing-4) 0 0;
-    border-radius: var(--noora-radius-3);
-    background: light-dark(var(--noora-neutral-light-200), var(--noora-neutral-dark-1200));
-    padding: var(--noora-spacing-5);
-    /* The Logs tab gives the log the rest of the window. */
-    height: max(360px, calc(100vh - 440px));
-    overflow: auto;
-    overscroll-behavior: contain;
-    color: var(--noora-surface-label-primary);
-    font: var(--noora-font-weight-regular) var(--noora-font-code-small);
-    direction: ltr;
-    white-space: pre;
+    &[data-show-timestamps="true"] [data-part="timestamps-off"],
+    &[data-show-timestamps="false"] [data-part="timestamps-on"] {
+      display: none;
+    }
+
+    /* Stop shows a pause icon while following; otherwise it reads Follow. */
+    &[data-state="following"] [data-part="toggle-follow"],
+    &:not([data-state="following"]) [data-part="toggle-stop"] {
+      display: none;
+    }
+
+    & [data-part="timestamps-on"],
+    & [data-part="timestamps-off"],
+    & [data-part="toggle-stop"],
+    & [data-part="toggle-follow"] {
+      display: contents;
+    }
   }
 
   & [data-part="logs-status"] {
-    margin: 0;
+    margin: 0 0 0 auto;
     min-width: 0;
     color: var(--noora-surface-label-secondary);
     font: var(--noora-font-weight-regular) var(--noora-font-body-small);
     overflow-wrap: anywhere;
   }
 
-  & [data-simulator-logs][data-state="following"] [data-part="logs-status"]::before {
+  & [data-part="logs-tools"][data-state="following"] [data-part="logs-status"]::before {
     display: inline-block;
     vertical-align: middle;
     animation: simulator-pulse 2s ease-in-out infinite;
@@ -488,8 +507,81 @@
     content: "";
   }
 
-  & [data-simulator-logs][data-state="failed"] [data-part="logs-status"] {
+  & [data-part="logs-tools"][data-state="failed"] [data-part="logs-status"] {
     color: var(--noora-red-500);
+  }
+
+  & [data-part="logs-controls"]:not([hidden]) {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+  }
+
+  & [data-part="log-viewport"] {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--noora-radius-4);
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-5) var(--noora-spacing-7);
+    /* The Logs tab gives the log the rest of the window. */
+    height: max(360px, calc(100vh - 400px));
+    overflow: auto;
+    overscroll-behavior-y: contain;
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
+  & [data-part="log-empty"] {
+    margin: 0;
+    padding: var(--noora-spacing-4);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  }
+
+  & [data-part="log-stream"] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  & [data-show-timestamps="false"] [data-part="log-ts"] {
+    display: none;
+  }
+
+  & [data-part="log-line"] {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--noora-spacing-5);
+    line-height: 1.45;
+
+    &[hidden] {
+      display: none;
+    }
+
+    & > [data-part="log-ts"] {
+      flex-shrink: 0;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-code-medium);
+      line-height: inherit;
+    }
+
+    & > [data-part="log-message"] {
+      flex: 1;
+      min-width: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-code-medium);
+      line-height: inherit;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    &[data-annotation="error"] {
+      background: var(--noora-badge-light-fill-destructive-background);
+    }
+
+    &[data-annotation="warning"] {
+      background: var(--noora-badge-light-fill-warning-background);
+    }
   }
 }
 

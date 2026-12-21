@@ -61,8 +61,33 @@ const leftCommand = 0xe3;
 const maxReopens = 5;
 // Degrees the device turns on the page for each orientation simstream reports.
 const rotations = { portrait: 0, landscapeLeft: -90, landscapeRight: 90, portraitUpsideDown: 180 };
-// Characters of log kept on the page; older lines go first.
-const maxLogLength = 400_000;
+// Log lines kept on the page; older lines go first.
+const maxLogLines = 5_000;
+// Android's `logcat -v threadtime`: "12-21 10:40:00.123  4821  4821 I Tag: message".
+const logcatLine = /^\d\d-\d\d (\d\d:\d\d:\d\d\.\d{3})\s+\d+\s+\d+\s+([VDIWEFA]) (.*)$/;
+// iOS's `log stream --style compact`: "2026-12-21 10:40:00.123 E  App[12:34] message".
+const osLogLine = /^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d\.\d{3})\s+(\w+)\s+(.*)$/;
+// Headers `log stream` prints before the first line.
+const osLogHeader = /^(Filtering the log data|Timestamp\s+Ty\s)/;
+
+// Splits a log line into its time, its message and, for errors and warnings,
+// the tint the runner job log uses.
+function parseLogLine(line) {
+  const logcat = logcatLine.exec(line);
+  if (logcat) {
+    const level = logcat[2];
+    const annotation = "EFA".includes(level) ? "error" : level === "W" ? "warning" : null;
+    return { ts: logcat[1], message: `${level} ${logcat[3]}`, annotation };
+  }
+  const osLog = osLogLine.exec(line);
+  if (osLog) {
+    const annotation = osLog[2] === "E" || osLog[2] === "F" ? "error" : null;
+    return { ts: osLog[1], message: osLog[3], annotation };
+  }
+  const now = new Date();
+  const ts = `${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, "0")}`;
+  return { ts, message: line, annotation: null };
+}
 
 export default {
   mounted() {
@@ -417,27 +442,47 @@ export default {
   installLogs() {
     this.logsCard = document.querySelector('[data-part="logs-card"]');
     this.logsEl = document.querySelector("[data-simulator-logs]");
-    if (!this.logsEl) return;
-    this.logOutput = this.logsEl.querySelector('[data-part="logs"]');
-    this.logStatus = this.logsEl.querySelector('[data-part="logs-status"]');
-    this.logControls = this.logsEl.querySelector('[data-part="logs-controls"]');
-    this.logToggle = this.logsEl.querySelector('[data-part="logs-toggle"]');
-    this.logToggleLabel = this.logToggle?.querySelector('[data-part="label"]') || this.logToggle;
-    this.logClear = this.logsEl.querySelector('[data-part="logs-clear"]');
+    if (!this.logsEl || !this.logsCard) return;
+    this.logStream = this.logsEl.querySelector('[data-part="log-stream"]');
+    this.logEmpty = this.logsEl.querySelector('[data-part="log-empty"]');
+    this.logTools = this.logsCard.querySelector('[data-part="logs-tools"]');
+    this.logStatus = this.logTools.querySelector('[data-part="logs-status"]');
+    this.logControls = this.logTools.querySelector('[data-part="logs-controls"]');
+    this.logToggle = this.logTools.querySelector('[data-part="logs-toggle"]');
+    // The label is the button's plain span; the icon wrappers carry a data-part.
+    this.logToggleLabel = this.logToggle?.querySelector(":scope > span:not([data-part])") || this.logToggle;
+    this.logClear = this.logTools.querySelector('[data-part="logs-clear"]');
+    this.logPartial = "";
+    this.logFilter = "";
 
     // The custom app form is rendered by LiveView outside `phx-update="ignore"`,
     // so listen on the card rather than binding to the form element directly.
-    if (this.logsCard) {
-      this.listen(this.logsCard, "submit", (event) => {
-        const form = event.target.closest('[data-part="logs-form"]');
-        if (!form) return;
-        event.preventDefault();
-        const app = form.querySelector("input")?.value.trim();
-        if (!app) {
-          if (!this.logApp) this.setLogState("idle", this.logsEl.dataset.statusMissing);
-          return;
-        }
-        this.followLogs(app);
+    this.listen(this.logsCard, "submit", (event) => {
+      const form = event.target.closest('[data-part="logs-form"]');
+      if (!form) return;
+      event.preventDefault();
+      const app = form.querySelector("input")?.value.trim();
+      if (!app) {
+        if (!this.logApp) this.setLogState("idle", this.logsEl.dataset.statusMissing);
+        return;
+      }
+      this.followLogs(app);
+    });
+
+    const search = this.logTools.querySelector('input[data-part="logs-search"]');
+    if (search) {
+      this.listen(search, "input", () => {
+        this.logFilter = search.value.trim().toLowerCase();
+        for (const line of this.logStream.children) this.filterLogLine(line);
+      });
+    }
+
+    const timestamps = this.logTools.querySelector('[data-part="logs-timestamps"]');
+    if (timestamps) {
+      this.listen(timestamps, "click", () => {
+        const show = this.logsEl.dataset.showTimestamps !== "true";
+        this.logsEl.dataset.showTimestamps = String(show);
+        this.logTools.dataset.showTimestamps = String(show);
       });
     }
 
@@ -454,24 +499,24 @@ export default {
       });
     }
 
-    if (this.logClear) {
-      this.listen(this.logClear, "click", () => {
-        this.logOutput.textContent = "";
-        this.logOutput.hidden = true;
-        this.logClear.hidden = true;
-      });
-    }
+    if (this.logClear) this.listen(this.logClear, "click", () => this.clearLogs());
+  },
+
+  clearLogs() {
+    this.logStream.replaceChildren();
+    this.logPartial = "";
+    this.logEmpty.hidden = false;
+  },
+
+  filterLogLine(line) {
+    line.hidden = this.logFilter !== "" && !line.textContent.toLowerCase().includes(this.logFilter);
   },
 
   followLogs(app, { clear = true } = {}) {
     if (!this.logsEl) return;
     this.logApp = app;
     this.lastLogApp = app;
-    if (clear) {
-      this.logOutput.textContent = "";
-      this.logOutput.hidden = true;
-      if (this.logClear) this.logClear.hidden = true;
-    }
+    if (clear) this.clearLogs();
     this.requestLogs();
   },
 
@@ -492,6 +537,7 @@ export default {
   setLogState(state, status) {
     if (!this.logsEl) return;
     this.logsEl.dataset.state = state;
+    this.logTools.dataset.state = state;
     if (this.logControls) this.logControls.hidden = !this.lastLogApp;
     if (this.logToggleLabel) {
       this.logToggleLabel.textContent =
@@ -502,16 +548,32 @@ export default {
   },
 
   appendLog(text) {
-    if (!this.logOutput || !this.logApp) return;
-    const output = this.logOutput;
-    const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 24;
-    output.hidden = false;
-    if (this.logClear) this.logClear.hidden = false;
-    output.append(text);
-    if (output.textContent.length > maxLogLength) {
-      const kept = output.textContent.slice(-maxLogLength);
-      output.textContent = kept.slice(kept.indexOf("\n") + 1);
+    if (!this.logStream || !this.logApp) return;
+    const viewport = this.logsEl;
+    const atBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24;
+    const lines = (this.logPartial + text).split("\n");
+    this.logPartial = lines.pop();
+    const rows = [];
+    for (const line of lines) {
+      if (line.trim() === "" || osLogHeader.test(line)) continue;
+      const { ts, message, annotation } = parseLogLine(line);
+      const row = document.createElement("div");
+      row.dataset.part = "log-line";
+      if (annotation) row.dataset.annotation = annotation;
+      const tsEl = document.createElement("span");
+      tsEl.dataset.part = "log-ts";
+      tsEl.textContent = ts;
+      const messageEl = document.createElement("span");
+      messageEl.dataset.part = "log-message";
+      messageEl.textContent = message;
+      row.append(tsEl, messageEl);
+      this.filterLogLine(row);
+      rows.push(row);
     }
-    if (atBottom) output.scrollTop = output.scrollHeight;
+    if (rows.length === 0) return;
+    this.logEmpty.hidden = true;
+    this.logStream.append(...rows);
+    while (this.logStream.childElementCount > maxLogLines) this.logStream.firstElementChild.remove();
+    if (atBottom) viewport.scrollTop = viewport.scrollHeight;
   },
 };
